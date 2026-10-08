@@ -11,7 +11,7 @@ import { guardNearbyReply, type NearbyReplyState } from './nearbyReplyGuard.ts';
 import { withStrippedAddressTerms } from './replyAddressStrip.ts';
 import { deriveAtlasTurn, type AtlasTurnDerived, type AtlasTurnInput } from './atlasPrompt.ts';
 import { MANUAL_ACTION_DIRECTIONS } from './personaCore.ts';
-import { forgetPendingSentence, isForgetClaimSentence, isMemoryClaimSentence, matchExistingRecord, type SelectedMemory } from './atlasMemory.ts';
+import { MEMORY_WORDING_RE, forgetPendingSentence, isForgetClaimSentence, isMemoryClaimSentence, matchExistingRecord, recordsHeldForMemories, type SelectedMemory } from './atlasMemory.ts';
 import { isConfirmation } from './atlasIntent.ts';
 import { V2_KINDS } from './clientCaps.ts';
 import { amountsInText, parseSpendList, purchaseVerdictSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
@@ -394,6 +394,12 @@ export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'
  */
 /** "...and added the goal": a second claim riding on a first. */
 const COMPOUND_TAIL_CLAIM_RE = /(?:,|;|\band)\s+(?:i(?:'ve| have)\s+)?(?:added|created|logged|saved|set up|updated|deleted|removed|recorded|moved|transferred)\b/i;
+/**
+ * A memory claim with a second claim riding on it ("I've noted that in memory and
+ * added the goal"). Both halves must be present: an ordinary sentence such as "you
+ * cut back and saved £40" says nothing about memory and is never a claim.
+ */
+const COMPOUND_MEMORY_CLAIM_RE = new RegExp(`^(?=[\\s\\S]*${MEMORY_WORDING_RE.source})(?=[\\s\\S]*${COMPOUND_TAIL_CLAIM_RE.source})`, 'i');
 const BARE_CLAIM_RE = /^\s*(?:(?:got it|ok(?:ay)?|sure|right|nice|perfect|all set|no wahala|sorted)[,!.:\s-]+)?(?:updated|logged|deleted|removed|changed|corrected|added|saved|recorded|fixed|amended|edited|done)\b/i;
 
 /** They asked to delete something ("delete the cinema one", "comot am"). */
@@ -979,13 +985,16 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
         if (!linked) delete sanitized.memory_id;
         else if (linked.linked_record_id || linked.possibly_recorded) return { ...none, setBalanceReason };
     }
-    // A bill or goal Stash already holds (same label word and the same amount or a date within a week) is never created twice.
-    if (d.memory && d.memory.records.length > 0 && (finalKind === 'add_planned_bill' || finalKind === 'create_goal')) {
+    // A bill or goal a retrieved memory is already recorded as (same label word and the same
+    // amount or a date within a week) is never created twice. Only records those memories
+    // point at count: an unrelated goal or bill never blocks a card the user asked for.
+    const heldRecords = d.memory && (finalKind === 'add_planned_bill' || finalKind === 'create_goal') ? recordsHeldForMemories(d.memory.selected) : [];
+    if (heldRecords.length > 0) {
         const duplicate = matchExistingRecord({
             label: String(sanitized.label ?? sanitized.name ?? ''),
             amount: typeof sanitized.amount === 'number' ? sanitized.amount : typeof sanitized.target_amount === 'number' ? sanitized.target_amount : null,
             due_date: typeof sanitized.due_date === 'string' ? sanitized.due_date : typeof sanitized.target_date === 'string' ? sanitized.target_date : null,
-        }, d.memory.records);
+        }, heldRecords);
         if (duplicate) return { ...none, setBalanceReason };
     }
     // A pot is not a goal: "put 5k inside my emergency pot" gets directions, never a goal card.
@@ -1144,7 +1153,7 @@ export function finalizeAtlasResponse(
             textReply,
             outcome.hintKind ?? (deleteAsk ? 'delete_transaction' : null),
             // A memory claim joined to another claim ("...and added the goal") is still a claim about the other thing.
-            d.memory ? (deleteAsk ? new RegExp(`${GONE_CLAIM_RE.source}|${COMPOUND_TAIL_CLAIM_RE.source}`, 'i') : COMPOUND_TAIL_CLAIM_RE) : deleteAsk ? GONE_CLAIM_RE : null,
+            d.memory ? (deleteAsk ? new RegExp(`${GONE_CLAIM_RE.source}|${COMPOUND_MEMORY_CLAIM_RE.source}`, 'i') : COMPOUND_MEMORY_CLAIM_RE) : deleteAsk ? GONE_CLAIM_RE : null,
             d.memory ? isMemoryClaimSentence : null,
         );
         if (fixed.rewritten) {

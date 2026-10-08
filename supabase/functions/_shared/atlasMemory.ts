@@ -76,8 +76,6 @@ export interface AtlasMemoryInput {
     focusId?: string | null;
     /** The user's local calendar day, YYYY-MM-DD. */
     todayIso: string;
-    /** Records Stash already holds (for the duplicate-proposal guard). */
-    records?: ExistingRecord[];
 }
 
 export interface MemoryRef { id: string; fact: string; revision: number }
@@ -447,6 +445,31 @@ export function matchExistingRecord(
         if (!best || (match.exact && !best.exact)) best = match;
     }
     return best;
+}
+
+/**
+ * The Stash records the memories retrieved this turn are already about: the record a
+ * memory is linked to, or the one it looks recorded as. A proposal that matches one
+ * of these would record the same obligation twice. Records no retrieved memory
+ * points at are never in this list, so an unrelated goal or bill never blocks a card.
+ */
+export function recordsHeldForMemories(selected: readonly MemoryRow[]): ExistingRecord[] {
+    const out: ExistingRecord[] = [];
+    for (const m of selected) {
+        if (m.linked_record_kind && m.linked_record_id) {
+            out.push({
+                kind: m.linked_record_kind,
+                id: m.linked_record_id,
+                label: m.subject,
+                amount: m.linked_record ? m.linked_record.amount : m.amount,
+                due_date: m.linked_record ? m.linked_record.due_date : m.due_date,
+            });
+        } else if (m.possibly_recorded) {
+            const pr = m.possibly_recorded;
+            out.push({ kind: pr.kind, id: m.id, label: `${pr.label} ${m.subject}`, amount: pr.amount, due_date: pr.due_date });
+        }
+    }
+    return out;
 }
 
 const CONNECTOR = new Set(['of', 'by', 'on', 'for', 'at', 'to', 'in', 'before', 'until', 'from', 'around', 'about', 'approximately', 'roughly', 'and', 'then', 'with', 'is', 'are']);
@@ -1022,7 +1045,7 @@ const ACTION_VERB_RE = /\b(?:saved|added|created|logged|set|updated|recorded|del
 /** An offer or a promise that depends on the user confirming something: never a claim about memory. */
 const CONDITIONAL_RE = /\b(?:if you|once you|when you|unless|should you|provided)\b/i;
 /** Wording that is explicitly about memory or remembering. */
-const MEMORY_WORDING_RE = /\b(?:memory|remember(?:ed|ing)?|noted|make a note|made a note|keep (?:that|this|it) in mind|bear (?:that|this|it) in mind|won'?t forget)\b/i;
+export const MEMORY_WORDING_RE = /\b(?:memory|remember(?:ed|ing)?|noted|make a note|made a note|keep (?:that|this|it) in mind|bear (?:that|this|it) in mind|won'?t forget)\b/i;
 
 /** A sentence that claims memory was saved, noted, remembered or updated (what guardMemoryClaims removes). */
 function isMemoryClaim(sentence: string): boolean {
@@ -1143,8 +1166,6 @@ export interface MemoryContext {
     focusId: string | null;
     /** Rows read, for telemetry (a count, never content). */
     rowCount: number;
-    /** Records Stash already holds, for the duplicate-proposal guard (empty when not read). */
-    records: ExistingRecord[];
     /** Memories linked to an exact-match record this turn (a count, for telemetry). */
     autoLinked: number;
 }
@@ -1170,7 +1191,7 @@ function toRow(r: Record<string, unknown>): MemoryRow {
 }
 
 const unavailable = (): MemoryContext => ({
-    state: 'unavailable', generation: 0, rows: [], offerDismissed: false, conversationId: null, focusId: null, rowCount: 0, records: [], autoLinked: 0,
+    state: 'unavailable', generation: 0, rows: [], offerDismissed: false, conversationId: null, focusId: null, rowCount: 0, autoLinked: 0,
 });
 
 /**
@@ -1191,10 +1212,10 @@ export async function loadMemoryContext(
         const generation = Number(s?.generation ?? 0);
         const offerDismissed = !!s?.offer_dismissed_at;
         if (s?.enabled == null) {
-            return { state: 'undecided', generation, rows: [], offerDismissed, conversationId: null, focusId: null, rowCount: 0, records: [], autoLinked: 0 };
+            return { state: 'undecided', generation, rows: [], offerDismissed, conversationId: null, focusId: null, rowCount: 0, autoLinked: 0 };
         }
         if (s.enabled === false) {
-            return { state: 'off', generation, rows: [], offerDismissed, conversationId: null, focusId: null, rowCount: 0, records: [], autoLinked: 0 };
+            return { state: 'off', generation, rows: [], offerDismissed, conversationId: null, focusId: null, rowCount: 0, autoLinked: 0 };
         }
 
         const wantConversation = isUuid(args.conversationId);
@@ -1243,9 +1264,9 @@ export async function loadMemoryContext(
 
         // Already in Stash? An unlinked commitment that matches a bill, goal, obligation or
         // subscription is flagged (or, on an exact match, linked), so nothing is counted or proposed twice.
-        const { records, autoLinked } = await reconcileWithRecords(db, userId, rows);
+        const autoLinked = await reconcileWithRecords(db, userId, rows);
 
-        return { state: paused ? 'paused' : 'on', generation, rows, offerDismissed, conversationId, focusId, rowCount: rows.length, records, autoLinked };
+        return { state: paused ? 'paused' : 'on', generation, rows, offerDismissed, conversationId, focusId, rowCount: rows.length, autoLinked };
     } catch {
         return unavailable();
     }
@@ -1269,11 +1290,11 @@ async function readExistingRecords(db: MemoryDb, userId: string): Promise<Existi
     return out.filter((r) => r.label.trim().length > 0);
 }
 
-async function reconcileWithRecords(db: MemoryDb, userId: string, rows: MemoryRow[]): Promise<{ records: ExistingRecord[]; autoLinked: number }> {
+async function reconcileWithRecords(db: MemoryDb, userId: string, rows: MemoryRow[]): Promise<number> {
     const candidates = rows.filter((r) => r.status === 'active' && !r.linked_record_id && (r.kind === 'commitment' || r.kind === 'saving_intention'));
-    if (candidates.length === 0) return { records: [], autoLinked: 0 };
+    if (candidates.length === 0) return 0;
     let records: ExistingRecord[] = [];
-    try { records = await readExistingRecords(db, userId); } catch { return { records: [], autoLinked: 0 }; }
+    try { records = await readExistingRecords(db, userId); } catch { return 0; }
     let autoLinked = 0;
     for (const row of candidates) {
         const match = matchExistingRecord({ label: `${row.subject} ${row.fact}`, amount: row.amount, due_date: row.due_precision === 'exact' ? row.due_date : null }, records);
@@ -1294,7 +1315,7 @@ async function reconcileWithRecords(db: MemoryDb, userId: string, rows: MemoryRo
         }
         row.possibly_recorded = { kind: rec.kind, label: rec.label, amount: rec.amount, due_date: rec.due_date };
     }
-    return { records, autoLinked };
+    return autoLinked;
 }
 
 /** Counts only: what a log line or ai_calls.meta may carry about this turn's memory. */
