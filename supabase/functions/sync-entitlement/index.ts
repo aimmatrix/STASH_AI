@@ -51,7 +51,9 @@ Deno.serve(async (req: Request) => {
 
     try {
         const ctx = await requireAuthenticatedUser(req);
-        const isPro = await reconcileProEntitlement(ctx.serviceClient, ctx.user.id);
+        // Always ask RevenueCat here, so store evidence stays current; an unknown
+        // answer falls back to the DB verdict.
+        const isPro = await reconcileProEntitlement(ctx.serviceClient, ctx.user.id, { alwaysAskRevenueCat: true });
         return json({ isPro }, 200, req);
     } catch (err) {
         return authErrorResponse(err, getCorsHeaders(req));

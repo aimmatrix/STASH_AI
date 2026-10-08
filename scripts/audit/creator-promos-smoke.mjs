@@ -55,14 +55,26 @@ try {
   }
 
   // ── Program launch: a store trial waits, a gift is banked ──────────────
+  // The shipped migration pins the launch to 1 October 2026 UTC. Check that
+  // once, then rehearse before/at/after-launch on an isolated test clock: the
+  // launch moves to a fixed instant ten days from now, so this result never
+  // depends on the date the harness runs. Production time semantics are unchanged.
+  await db.exec('reset role');
+  assert.equal(new Date((await query('select public.creator_promos_launch_at() t'))[0].t).toISOString(),
+    '2026-10-01T00:00:00.000Z', 'the shipped launch boundary is exactly 1 October UTC');
+  const LAUNCH_AT = new Date(Math.ceil((Date.now() + 10 * DAY) / 1000) * 1000).toISOString();
+  const BEFORE_LAUNCH = new Date(Date.parse(LAUNCH_AT) - 1000).toISOString();
+  await db.exec(`create or replace function public.creator_promos_launch_at() returns timestamptz
+    language sql immutable set search_path = '' as 'select timestamptz ''${LAUNCH_AT}''';`);
+  await asService();
   const launch = await gift('LAUNCH');
   const launchRow = (await query('select starts_at from creator_promo_codes where id=$1', [launch.code_id]))[0];
-  assert.equal(new Date(launchRow.starts_at).toISOString(), '2026-10-01T00:00:00.000Z',
+  assert.equal(new Date(launchRow.starts_at).toISOString(), LAUNCH_AT,
     'creator codes start when the all-Pro promotion ends');
   assert.equal((await query(
-    "select starts_at > timestamptz '2026-09-30 23:59:59+00' and starts_at <= timestamptz '2026-10-01 00:00:00+00' ok from creator_promo_codes where id=$1",
-    [launch.code_id],
-  ))[0].ok, true, 'the launch boundary is exactly 1 October UTC');
+    'select starts_at > $2::timestamptz and starts_at <= $3::timestamptz ok from creator_promo_codes where id=$1',
+    [launch.code_id, BEFORE_LAUNCH, LAUNCH_AT],
+  ))[0].ok, true, 'the launch boundary is exact to the second');
   // A store trial still cannot be queued: Apple and Google begin the free month
   // the instant the code is accepted, so redeeming one now would spend it inside
   // the all-Pro promotion, while Stash is free anyway.
@@ -72,7 +84,7 @@ try {
   await asUser(21);
   const storeEarly = await redeem('LAUNCHTRIAL', 'app_store');
   assert.equal(storeEarly.status, 'not_started', 'a store trial cannot be queued before launch');
-  assert.equal(new Date(storeEarly.starts_at).toISOString(), '2026-10-01T00:00:00.000Z');
+  assert.equal(new Date(storeEarly.starts_at).toISOString(), LAUNCH_AT);
   await asService();
   assert.equal((await query('select count(*)::int n from creator_promo_redemptions'))[0].n, 0,
     'checking a store code early never reserves a seat or grants Pro');
@@ -81,11 +93,11 @@ try {
   // start date. This claimer is promo-shaped: free Pro until the promotion ends.
   await db.exec('reset role');
   await query(`update profiles set is_pro=true, subscription_status='active',
-    subscription_current_period_end=timestamptz '2026-10-01 00:00:00+00' where id=$1`, [uid(22)]);
+    subscription_current_period_end=$2::timestamptz where id=$1`, [uid(22), LAUNCH_AT]);
   await asUser(22);
   const banked = await redeem('LAUNCH');
   assert.equal(banked.status, 'confirmed', 'a gift is claimable before the program opens');
-  assert.equal(new Date(banked.starts_at).toISOString(), '2026-10-01T00:00:00.000Z',
+  assert.equal(new Date(banked.starts_at).toISOString(), LAUNCH_AT,
     'the banked month starts when the promotion ends, not on the day it was claimed');
   assert.equal(await monthExact(banked), true, 'a banked gift is still exactly one calendar month');
   await db.exec('reset role');
@@ -95,7 +107,7 @@ try {
 
   // Without any existing access the code's own start date still floors it.
   await asUser(23);
-  assert.equal(new Date((await redeem('LAUNCH')).starts_at).toISOString(), '2026-10-01T00:00:00.000Z',
+  assert.equal(new Date((await redeem('LAUNCH')).starts_at).toISOString(), LAUNCH_AT,
     "the code's start date floors the window even with no access to stack behind");
 
   // iOS always asks for the App Store; a gift code with no verified Apple offer
@@ -104,7 +116,7 @@ try {
   const android = await redeem('LAUNCH', 'play_store');
   assert.equal(android.status, 'confirmed', 'an Android device asking for Google Play gets the gift');
   assert.equal(android.delivery, 'gift', 'with no Play offer, product or option configured on the code');
-  assert.equal(new Date(android.starts_at).toISOString(), '2026-10-01T00:00:00.000Z',
+  assert.equal(new Date(android.starts_at).toISOString(), LAUNCH_AT,
     'and the same banked start date as iPhone');
   await asUser(24);
   const resolved = await redeem('LAUNCH', 'app_store');
@@ -122,15 +134,18 @@ try {
   assert.equal(Number(banking.s), 4, 'banked months report as scheduled');
   assert.equal(Number(banking.a), 0, 'and never as already running');
 
-  const clamped = await gift('EARLY', { starts_at: '2026-09-30T23:59:59Z' });
+  const clamped = await gift('EARLY', { starts_at: BEFORE_LAUNCH });
   assert.equal(new Date((await query(
     'select starts_at from creator_promo_codes where id=$1', [clamped.code_id],
-  ))[0].starts_at).toISOString(), '2026-10-01T00:00:00.000Z',
+  ))[0].starts_at).toISOString(), LAUNCH_AT,
   'the server clamps a trusted RPC call that asks for an early start');
   await assert.rejects(query(
-    "update creator_promo_codes set starts_at=timestamptz '2026-09-30 23:59:59+00' where id=$1",
-    [clamped.code_id],
+    'update creator_promo_codes set starts_at=$2::timestamptz where id=$1',
+    [clamped.code_id, BEFORE_LAUNCH],
   ), /creator_program_launch/, 'the table constraint rejects direct early writes');
+  await query('update creator_promo_codes set starts_at=$2::timestamptz where id=$1', [clamped.code_id, LAUNCH_AT]);
+  assert.equal(new Date((await query('select starts_at from creator_promo_codes where id=$1', [clamped.code_id]))[0].starts_at)
+    .toISOString(), LAUNCH_AT, 'and accepts a start exactly at launch');
   // The rest of this end-to-end rehearsal exercises post-launch behavior.
   await db.exec(`reset role;
     create or replace function public.creator_promos_launch_at() returns timestamptz

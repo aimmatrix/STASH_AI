@@ -2,6 +2,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { shortAccountName, unwrapEmbeddedAccount } from './accountOptions';
 import { getNotificationPermissionState, requestFullPermission } from './notificationPermission';
+import { reminderSound } from './notificationSounds';
 import { supabase } from './supabase';
 
 // Configure notification handler (shows notification while app is in foreground)
@@ -123,6 +124,8 @@ export async function scheduleSubscriptionReminder(
         // Cancel any existing notification for this subscription first
         await cancelSubscriptionReminder(subscriptionId);
 
+        const { sound, channelId } = await reminderSound('subscriptionDue');
+
         // Calculate triggers
         const billingDate = new Date(nextBillingDate);
         const trigger48h = new Date(billingDate.getTime() - (48 * 60 * 60 * 1000));
@@ -137,11 +140,12 @@ export async function scheduleSubscriptionReminder(
                     title: 'Stash AI',
                     body: bodyForSubscriptionReminder48h(merchant, currencySymbol, amount, accountName),
                     ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
-                    sound: 'default',
+                    sound,
                     data: { subscriptionId, merchant, amount },
                 },
                 trigger: {
                     type: Notifications.SchedulableTriggerInputTypes.DATE,
+                    ...(channelId ? { channelId } : {}),
                     date: trigger48h,
                 },
             });
@@ -156,11 +160,12 @@ export async function scheduleSubscriptionReminder(
                     title: 'Stash AI',
                     body: bodyForSubscriptionReminder24h(merchant, currencySymbol, amount, accountName),
                     ...(Platform.OS === 'android' ? { color: '#F59E0B' } : {}),
-                    sound: 'default',
+                    sound,
                     data: { subscriptionId, merchant, amount },
                 },
                 trigger: {
                     type: Notifications.SchedulableTriggerInputTypes.DATE,
+                    ...(channelId ? { channelId } : {}),
                     date: trigger24h,
                 },
             });
@@ -222,6 +227,7 @@ export async function scheduleFreeTrialEndingReminder(
         // Always cancel existing trial reminders before scheduling fresh ones.
         await cancelFreeTrialEndingReminder(subscriptionId);
 
+        const { sound, channelId } = await reminderSound('subscriptionDue');
         const endDate = new Date(trialEndDate);
         const now = new Date();
         const trigger3d = new Date(endDate.getTime() - (3 * 24 * 60 * 60 * 1000));
@@ -234,11 +240,12 @@ export async function scheduleFreeTrialEndingReminder(
                     title: 'Stash AI',
                     body: bodyForTrialEndingReminder3d(merchant, currencySymbol, amount, accountName),
                     ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
-                    sound: 'default',
+                    sound,
                     data: { subscriptionId, merchant, amount, kind: 'trial_end_3d' },
                 },
                 trigger: {
                     type: Notifications.SchedulableTriggerInputTypes.DATE,
+                    ...(channelId ? { channelId } : {}),
                     date: trigger3d,
                 },
             });
@@ -252,11 +259,12 @@ export async function scheduleFreeTrialEndingReminder(
                     title: 'Stash AI',
                     body: bodyForTrialEndingReminder1d(merchant, currencySymbol, amount, accountName),
                     ...(Platform.OS === 'android' ? { color: '#F59E0B' } : {}),
-                    sound: 'default',
+                    sound,
                     data: { subscriptionId, merchant, amount, kind: 'trial_end_1d' },
                 },
                 trigger: {
                     type: Notifications.SchedulableTriggerInputTypes.DATE,
+                    ...(channelId ? { channelId } : {}),
                     date: trigger1d,
                 },
             });

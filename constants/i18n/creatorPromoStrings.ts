@@ -48,6 +48,8 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'Check creator code',
   'Check redemption',
   'Refresh offer terms',
+  'Use a different code',
+  'Could not change your creator code. Please try again.',
   "We'll keep this code with your plan while you create your account.",
   'Continue without this offer',
   'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.',
@@ -76,6 +78,8 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'This creator code becomes available on {date}, after the current free-Pro promotion ends.',
   'This creator code has reached its redemption limit.',
   'Too many attempts. Please try again in 15 minutes.',
+  'This code is very popular right now. Please try again in an hour.',
+  'We are checking this offer for your account. Try the code again tomorrow.',
   'Creator offers are available during your first 30 days with Stash.',
   'You already have paid or unlimited Pro access. This offer does not change your billing.',
   'A creator offer is already linked to this account. Only one creator code can be used per account.',
@@ -117,6 +121,8 @@ export const CREATOR_PROMO_UI_STRINGS = [
 
 export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   ar: {
+    'This code is very popular right now. Please try again in an hour.': 'هذا الرمز مطلوب جدًا الآن. يرجى المحاولة مرة أخرى بعد ساعة.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'نتحقق من هذا العرض لحسابك. جرّب الرمز مرة أخرى غدًا.',
     'Have a code?':
       'هل لديك رمز؟',
     'Friend or creator code':
@@ -170,6 +176,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'تحقق من رمز منشئ المحتوى',
     'Check redemption': 'تحقق من الاسترداد',
     'Refresh offer terms': 'تحديث شروط العرض',
+    'Use a different code': 'استخدم رمزًا آخر',
+    'Could not change your creator code. Please try again.': 'تعذّر تغيير رمز المبدع. حاول مرة أخرى.',
     "We'll keep this code with your plan while you create your account.":
       'سنحتفظ بهذا الرمز مع خطتك أثناء إنشاء حسابك.',
     'Continue without this offer': 'المتابعة بدون هذا العرض',
@@ -249,6 +257,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     '6 months': '6 أشهر',
   },
   de: {
+    'This code is very popular right now. Please try again in an hour.': 'Dieser Code ist gerade sehr gefragt. Bitte versuche es in einer Stunde erneut.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'Wir prüfen dieses Angebot für dein Konto. Versuche den Code morgen erneut.',
     'Have a code?':
       'Hast du einen Code?',
     'Friend or creator code':
@@ -302,6 +312,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'Creator-Code prüfen',
     'Check redemption': 'Einlösung prüfen',
     'Refresh offer terms': 'Angebotsbedingungen aktualisieren',
+    'Use a different code': 'Anderen Code verwenden',
+    'Could not change your creator code. Please try again.': 'Dein Creator-Code konnte nicht geändert werden. Bitte versuche es erneut.',
     "We'll keep this code with your plan while you create your account.":
       'Wir bewahren diesen Code bei deinem Plan auf, während du dein Konto erstellst.',
     'Continue without this offer': 'Ohne dieses Angebot fortfahren',
@@ -379,6 +391,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     '6 months': '6 Monate',
   },
   fr: {
+    'This code is very popular right now. Please try again in an hour.': 'Ce code est très demandé en ce moment. Réessaie dans une heure.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'Nous vérifions cette offre pour ton compte. Réessaie le code demain.',
     'Have a code?':
       'Tu as un code ?',
     'Friend or creator code':
@@ -432,6 +446,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'Vérifier le code créateur',
     'Check redemption': "Vérifier l'utilisation",
     'Refresh offer terms': "Actualiser les conditions de l'offre",
+    'Use a different code': 'Utiliser un autre code',
+    'Could not change your creator code. Please try again.': 'Impossible de changer ton code créateur. Réessaie.',
     "We'll keep this code with your plan while you create your account.":
       'Nous conserverons ce code avec ton plan pendant que tu crées ton compte.',
     'Continue without this offer': 'Continuer sans cette offre',
@@ -508,6 +524,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     '6 months': '6 mois',
   },
   es: {
+    'This code is very popular right now. Please try again in an hour.': 'Este código está muy solicitado ahora mismo. Vuelve a intentarlo en una hora.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'Estamos revisando esta oferta para tu cuenta. Vuelve a probar el código mañana.',
     'Have a code?':
       '¿Tienes un código?',
     'Friend or creator code':
@@ -561,6 +579,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'Comprobar código de creador',
     'Check redemption': 'Comprobar el canje',
     'Refresh offer terms': 'Actualizar las condiciones de la oferta',
+    'Use a different code': 'Usar otro código',
+    'Could not change your creator code. Please try again.': 'No se pudo cambiar tu código de creador. Inténtalo de nuevo.',
     "We'll keep this code with your plan while you create your account.":
       'Guardaremos este código con tu plan mientras creas tu cuenta.',
     'Continue without this offer': 'Continuar sin esta oferta',
@@ -636,6 +656,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     '6 months': '6 meses',
   },
   it: {
+    'This code is very popular right now. Please try again in an hour.': 'Questo codice è molto richiesto in questo momento. Riprova tra un\'ora.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'Stiamo verificando questa offerta per il tuo account. Riprova il codice domani.',
     'Have a code?':
       'Hai un codice?',
     'Friend or creator code':
@@ -689,6 +711,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'Controlla codice creator',
     'Check redemption': 'Controlla il riscatto',
     'Refresh offer terms': "Aggiorna i termini dell'offerta",
+    'Use a different code': 'Usa un altro codice',
+    'Could not change your creator code. Please try again.': 'Impossibile cambiare il tuo codice creator. Riprova.',
     "We'll keep this code with your plan while you create your account.":
       'Conserveremo questo codice con il tuo piano mentre crei il tuo account.',
     'Continue without this offer': 'Continua senza questa offerta',
@@ -764,6 +788,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     '6 months': '6 mesi',
   },
   nl: {
+    'This code is very popular right now. Please try again in an hour.': 'Deze code is nu erg populair. Probeer het over een uur opnieuw.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'We controleren deze aanbieding voor je account. Probeer de code morgen opnieuw.',
     'Have a code?':
       'Heb je een code?',
     'Friend or creator code':
@@ -817,6 +843,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'Creator-code controleren',
     'Check redemption': 'Verzilvering controleren',
     'Refresh offer terms': 'Aanbiedingsvoorwaarden vernieuwen',
+    'Use a different code': 'Andere code gebruiken',
+    'Could not change your creator code. Please try again.': 'Je creatorcode kon niet worden gewijzigd. Probeer het opnieuw.',
     "We'll keep this code with your plan while you create your account.":
       'We bewaren deze code bij je plan terwijl je je account aanmaakt.',
     'Continue without this offer': 'Doorgaan zonder deze aanbieding',
@@ -894,6 +922,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     '6 months': '6 maanden',
   },
   tr: {
+    'This code is very popular right now. Please try again in an hour.': 'Bu kod şu anda çok popüler. Lütfen bir saat sonra tekrar dene.',
+    'We are checking this offer for your account. Try the code again tomorrow.': 'Bu teklifi hesabın için kontrol ediyoruz. Kodu yarın tekrar dene.',
     'Have a code?':
       'Kodun var mı?',
     'Friend or creator code':
@@ -947,6 +977,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'Yaratıcı kodunu kontrol et',
     'Check redemption': 'Kullanımı kontrol et',
     'Refresh offer terms': 'Teklif şartlarını yenile',
+    'Use a different code': 'Farklı bir kod kullan',
+    'Could not change your creator code. Please try again.': 'İçerik üreticisi kodun değiştirilemedi. Lütfen tekrar dene.',
     "We'll keep this code with your plan while you create your account.":
       'Hesabını oluştururken bu kodu planınla birlikte saklayacağız.',
     'Continue without this offer': 'Bu teklif olmadan devam et',
