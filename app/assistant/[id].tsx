@@ -5,7 +5,7 @@ import { localShoppingAtlasSnapshot } from '../../lib/shoppingAtlasContext';
 import { isFeatureAvailable } from '../../lib/featureGates';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet from '@gorhom/bottom-sheet';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
@@ -44,6 +44,7 @@ import { MemoryNotice } from '../../components/chat/MemoryNotice';
 import { MemoryOptInCard } from '../../components/chat/MemoryOptInCard';
 import { MemoryForgetCard } from '../../components/chat/MemoryForgetCard';
 import { MemoryFocusChip } from '../../components/chat/MemoryFocusChip';
+import { AtlasMemoryPrompt } from '../../components/chat/AtlasMemoryPrompt';
 import {
     createTurnRefStore,
     fetchMemoryById,
@@ -134,6 +135,7 @@ import { RoastHeatSheet } from '../../components/RoastHeatSheet';
 import { SolonCharacterPickerSheet } from '../../components/SolonCharacterPicker';
 import { ShareSolonSheet, type SolonShareTarget } from '../../components/share/ShareCardSolon';
 import { useCoachIntensity } from '../../hooks/useCoachIntensity';
+import { useAtlasMemoryPrompt } from '../../hooks/useAtlasMemoryPrompt';
 import { useSolonSwearing } from '../../hooks/useSolonSwearing';
 import { useSolonCharacter } from '../../hooks/useSolonCharacter';
 import { COACH_INTENSITY_META } from '../../lib/coachIntensity';
@@ -712,6 +714,8 @@ export default function Chat() {
     const [paywallTrigger, setPaywallTrigger] = useState<string | undefined>(undefined);
     // Atlas free-tier UI state
     const [atlasIntroVisible, setAtlasIntroVisible] = useState(false);
+    // True once the entitlement read has decided whether the intro shows (or failed).
+    const [atlasIntroChecked, setAtlasIntroChecked] = useState(false);
     const [atlasRemaining, setAtlasRemaining] = useState(FREE_ATLAS_LIMIT);
     const [atlasResetAt, setAtlasResetAt] = useState<Date | null>(null);
     // null = not yet resolved; false = free user; true = Pro.
@@ -1120,6 +1124,9 @@ export default function Chat() {
                                 setAtlasIntroVisible(true);
                             }
                         }
+                        // The intro question is answered either way: other first-run
+                        // prompts (the Atlas memory popup) wait for this.
+                        setAtlasIntroChecked(true);
 
                         // Growth plan #7 — is a free Solon call available? Only the
                         // Solon persona surfaces the call button + banner.
@@ -1135,6 +1142,8 @@ export default function Chat() {
                             setSolonFreeCallAvailable(false);
                         }
                     } catch { /* non-fatal */ }
+                    // A failed entitlement read must not hold the popup back forever.
+                    setAtlasIntroChecked(true);
                 })();
 
                 try {
@@ -4034,6 +4043,31 @@ export default function Chat() {
         router.push('/scan-expenses' as never);
     }, []);
 
+    // ── Atlas memory opt-in popup ──────────────────────────────────────────────
+    //
+    // Asks once, in the private Atlas chat only, whether Atlas may remember what
+    // the user tells it (hooks/useAtlasMemoryPrompt.ts, lib/atlasMemoryPrompt.ts).
+    // It never competes with another surface: it waits for a calm screen, and it
+    // sits out the whole visit when the user is already doing something (sending,
+    // or arrived by a deep link: ?ask=, ?roast=, a check-in, "Discuss with
+    // Atlas") or has just met the first-visit intro. Latched the moment a param
+    // shows up (at mount, or on a link delivered to an already-open Atlas),
+    // because those params are cleared as soon as they are consumed.
+    const memoryPromptEntryRef = useRef(false);
+    if (params.ask || params.roast || params.checkin || params.findMoney || params.memory) {
+        memoryPromptEntryRef.current = true;
+    }
+    // A screen covered by another route must neither show the popup nor spend its
+    // once-per-session ask.
+    const isScreenFocused = useIsFocused();
+    const memoryPrompt = useAtlasMemoryPrompt({
+        userId: user?.id,
+        eligible: persona === 'atlas' && !loading && atlasIntroChecked,
+        blocked: !isScreenFocused || drawerVisible || paywallVisible || proSheetVisible || personaMenuVisible
+            || historyCoachActive || personaCoachActive || heatSheetVisible || roastPreparing,
+        engaged: sending || atlasIntroVisible || memoryPromptEntryRef.current,
+    });
+
     // ── Chat-history coach-mark ────────────────────────────────────────────────
     //
     // The single most common "where did my chat go?" confusion: users tap + for
@@ -4061,7 +4095,7 @@ export default function Chat() {
         // Never stack on top of a focus-capturing surface — including the other
         // coach-mark and the roast heat sheet.
         if (drawerVisible || paywallVisible || atlasIntroVisible || sending || proSheetVisible) return;
-        if (personaCoachActive || heatSheetVisible) return;
+        if (personaCoachActive || heatSheetVisible || memoryPrompt.shownThisVisit) return;
         const timer = setTimeout(() => {
             historyCoachAttemptedRef.current = true;
             setHistoryCoachActive(true);
@@ -4071,6 +4105,7 @@ export default function Chat() {
         user?.id, loading, conversations, currentConversationId,
         drawerVisible, paywallVisible, atlasIntroVisible, proSheetVisible,
         sending, historyCoachActive, personaCoachActive, heatSheetVisible,
+        memoryPrompt.shownThisVisit,
     ]);
 
     // ── Persona-switcher coach-mark ────────────────────────────────────────────
@@ -4106,6 +4141,8 @@ export default function Chat() {
         // One teaching moment per mount: if the history mark fired (or is up),
         // the persona mark waits for a future visit rather than queuing behind it.
         if (personaMenuVisible || historyCoachActive || historyCoachAttemptedRef.current) return;
+        // The memory popup, once shown, is this visit's teaching moment.
+        if (memoryPrompt.shownThisVisit) return;
         const timer = setTimeout(() => {
             personaCoachAttemptedRef.current = true;
             setPersonaCoachActive(true);
@@ -4115,6 +4152,7 @@ export default function Chat() {
         user?.id, loading, heatSheetVisible, roastPreparing,
         drawerVisible, paywallVisible, atlasIntroVisible, proSheetVisible,
         sending, personaMenuVisible, historyCoachActive, personaCoachActive,
+        memoryPrompt.shownThisVisit,
     ]);
 
     // The user found the pill on their own → the lesson is learnt. Burn the
@@ -5474,6 +5512,17 @@ export default function Chat() {
                     </View>
                 </View>
             </ScreenOverlay>
+
+            {/* One-time "Want Atlas to remember?" — private Atlas chat only (hooks/useAtlasMemoryPrompt). */}
+            {persona === 'atlas' ? (
+                <AtlasMemoryPrompt
+                    visible={memoryPrompt.visible}
+                    status={memoryPrompt.status}
+                    onTurnOn={memoryPrompt.turnOn}
+                    onNotNow={memoryPrompt.notNow}
+                    onClose={memoryPrompt.close}
+                />
+            ) : null}
 
             {cameraElement}
 
