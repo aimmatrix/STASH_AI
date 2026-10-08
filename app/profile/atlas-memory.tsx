@@ -27,7 +27,7 @@ import {
     clearAllMemories,
     fetchMemories,
     fetchMemorySettings,
-    forgetMemory,
+    forgetMemoryConfirmed,
     memoryBadge,
     memoryDueLabel,
     memoryStampLabel,
@@ -47,8 +47,11 @@ const COLORS = {
     danger: '#F87171',
 };
 
-const memoryAmountLabel = (row: MemoryRow): string => {
-    if (row.amount == null) return translateUiString('Amount not known');
+// A preference or circumstance has no amount to be "not known": no line at all.
+const memoryAmountLabel = (row: MemoryRow): string | null => {
+    if (row.amount == null) {
+        return row.kind === 'commitment' || row.kind === 'saving_intention' ? translateUiString('Amount not known') : null;
+    }
     return row.currency_code
         ? formatIsolatedAmount('', formatMoneyAnyCurrency(row.amount, row.currency_code))
         : row.amount.toLocaleString();
@@ -59,6 +62,8 @@ export default function AtlasMemoryScreen() {
     const [rows, setRows] = useState<MemoryRow[]>([]);
     const [loaded, setLoaded] = useState(false);
     const [loadFailed, setLoadFailed] = useState(false);
+    // A refresh that failed while rows are showing: say so once, quietly.
+    const [refreshFailed, setRefreshFailed] = useState(false);
     const [switchSaving, setSwitchSaving] = useState(false);
     const [switchError, setSwitchError] = useState(false);
     const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -80,6 +85,7 @@ export default function AtlasMemoryScreen() {
             if (!switchBusy.current) setEnabled(settings.enabled === true);
             setRows(memories);
             setLoadFailed(false);
+            setRefreshFailed(false);
             loadedRef.current = true;
             setLoaded(true);
         } catch {
@@ -87,6 +93,7 @@ export default function AtlasMemoryScreen() {
             // A refresh that fails keeps what is already on screen; only a first
             // load with nothing to show becomes the error state.
             if (!loadedRef.current) setLoadFailed(true);
+            else setRefreshFailed(true);
         }
     }, []);
 
@@ -127,7 +134,7 @@ export default function AtlasMemoryScreen() {
         setForgettingId(row.id);
         setRowErrors((prev) => { const { [row.id]: _gone, ...rest } = prev; return rest; });
         try {
-            const ok = await forgetMemory(row.id);
+            const ok = await forgetMemoryConfirmed(row.id);
             if (ok) {
                 setRows((prev) => prev.filter((r) => r.id !== row.id));
                 setExpandedId((cur) => (cur === row.id ? null : cur));
@@ -237,6 +244,20 @@ export default function AtlasMemoryScreen() {
 
                 {loaded ? (
                     <>
+                        {refreshFailed ? (
+                            <View style={styles.refreshRow} testID="memory-refresh-failed">
+                                <Text style={styles.refreshText}>Couldn't refresh. Showing what was loaded.</Text>
+                                <Pressable
+                                    onPress={() => { void load(); }}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Try again')}
+                                    style={styles.refreshLink}
+                                    testID="memory-refresh-retry"
+                                >
+                                    <Text style={styles.refreshLinkText}>Try again</Text>
+                                </Pressable>
+                            </View>
+                        ) : null}
                         <Text style={styles.explainer}>
                             What you tell Atlas, saved so it can plan with you. Your balances and bills in Stash don't change because of it.
                         </Text>
@@ -345,7 +366,7 @@ function MemoryListRow({ row, last, expanded, forgetting, failed, onToggle, onDi
             >
                 <View style={styles.rowMain}>
                     <Text style={[styles.fact, resolved && styles.factResolved]} translate={false}>{row.fact}</Text>
-                    <Text style={styles.detail} translate={false}>{amount}</Text>
+                    {amount ? <Text style={styles.detail} translate={false}>{amount}</Text> : null}
                     {due ? <Text style={styles.detail} translate={false}>{due}</Text> : null}
                     <Text style={styles.meta} translate={false}>{stamp}</Text>
                     {row.source_conversation_id ? <Text style={styles.meta}>From an Atlas chat</Text> : null}
@@ -413,6 +434,10 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     retryText: { fontSize: 14, fontWeight: '600', color: COLORS.text },
+    refreshRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+    refreshText: { flexShrink: 1, fontSize: 12, color: COLORS.hint },
+    refreshLink: { minHeight: 44, justifyContent: 'center' },
+    refreshLinkText: { fontSize: 12, fontWeight: '600', color: COLORS.textMuted },
     explainer: { fontSize: 14, lineHeight: 20, color: COLORS.textMuted, marginBottom: 16 },
     caption: { fontSize: 13, fontWeight: '600', color: COLORS.textMuted, marginTop: 28, marginBottom: 8, marginLeft: 4 },
     card: { backgroundColor: COLORS.surface, borderRadius: 16, paddingHorizontal: 16 },

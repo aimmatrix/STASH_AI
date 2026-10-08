@@ -159,6 +159,18 @@ describe('turn refs', () => {
         expect(store.refFor('something else')).not.toBe(first);
     });
 
+    it('never reuses a ref across conversations', () => {
+        let n = 0;
+        const store = createTurnRefStore(() => `ref-${++n}-00000000`);
+        const a = store.refFor('Same words', 'conv-a');
+        const b = store.refFor('Same words', 'conv-b');
+        expect(b).not.toBe(a);
+        expect(store.refFor('Same words', 'conv-a')).toBe(a);
+        store.settle('Same words', 'conv-a');
+        expect(store.refFor('Same words', 'conv-a')).not.toBe(a);
+        expect(store.refFor('Same words', 'conv-b')).toBe(b);
+    });
+
     it('a settled message gets a fresh ref next time', () => {
         let n = 0;
         const store = createTurnRefStore(() => `ref-${++n}-00000000`);

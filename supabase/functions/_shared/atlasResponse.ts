@@ -392,6 +392,8 @@ export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'
  * A bare completion claim at the start of a sentence ("Got it, updated that
  * to 3,100.", "Logged!"). Only used to clean a reply that has no card.
  */
+/** "...and added the goal": a second claim riding on a first. */
+const COMPOUND_TAIL_CLAIM_RE = /(?:,|;|\band)\s+(?:i(?:'ve| have)\s+)?(?:added|created|logged|saved|set up|updated|deleted|removed|recorded|moved|transferred)\b/i;
 const BARE_CLAIM_RE = /^\s*(?:(?:got it|ok(?:ay)?|sure|right|nice|perfect|all set|no wahala|sorted)[,!.:\s-]+)?(?:updated|logged|deleted|removed|changed|corrected|added|saved|recorded|fixed|amended|edited|done)\b/i;
 
 /** They asked to delete something ("delete the cinema one", "comot am"). */
@@ -1093,7 +1095,8 @@ export function finalizeAtlasResponse(
         const fixed = rewriteClaimWithoutCard(
             textReply,
             outcome.hintKind ?? (deleteAsk ? 'delete_transaction' : null),
-            deleteAsk ? GONE_CLAIM_RE : null,
+            // A memory claim joined to another claim ("...and added the goal") is still a claim about the other thing.
+            d.memory ? (deleteAsk ? new RegExp(`${GONE_CLAIM_RE.source}|${COMPOUND_TAIL_CLAIM_RE.source}`, 'i') : COMPOUND_TAIL_CLAIM_RE) : deleteAsk ? GONE_CLAIM_RE : null,
             d.memory ? isMemoryClaimSentence : null,
         );
         if (fixed.rewritten) {

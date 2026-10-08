@@ -69,7 +69,7 @@ describe('atlas_memory migration (text guards)', () => {
         expect(memorySql).toMatch(/revoke all on function public\.atlas_memory_apply_turn\(uuid, text, int, uuid, jsonb\) from public, anon, authenticated/);
         expect(memorySql).toMatch(/grant execute on function public\.atlas_memory_apply_turn\(uuid, text, int, uuid, jsonb\) to service_role/);
         expect(memorySql).not.toMatch(/grant execute on function public\.atlas_memory_apply_turn[^;]*(authenticated|anon|public)\s*;/);
-        for (const internal of ['_atlas_memory_apply_ops', '_atlas_memory_hydrate', '_atlas_memory_strip', '_atlas_memory_dedupe_key']) {
+        for (const internal of ['_atlas_memory_apply_ops', '_atlas_memory_hydrate', '_atlas_memory_strip', '_atlas_memory_dedupe_key', '_atlas_memory_is_sensitive']) {
             expect(memorySql).toMatch(new RegExp(`revoke all on function public\\.${internal}\\([^)]*\\) from public, anon, authenticated`));
             expect(memorySql).not.toMatch(new RegExp(`grant execute on function public\\.${internal}`));
         }
@@ -77,7 +77,7 @@ describe('atlas_memory migration (text guards)', () => {
 
     it('revokes the client RPCs from anon and grants them to authenticated only', () => {
         for (const fn of ['atlas_memory_set_enabled', 'atlas_memory_dismiss_offer', 'atlas_memory_save_from_offer', 'atlas_memory_forget',
-            'atlas_memory_clear_all', 'atlas_memory_dismiss_suggestion', 'atlas_memory_pause_conversation', 'atlas_memory_link_record']) {
+            'atlas_memory_clear_all', 'atlas_memory_dismiss_suggestion', 'atlas_memory_pause_conversation', 'atlas_memory_link_record', 'atlas_memory_link_state']) {
             expect(memorySql).toMatch(new RegExp(`revoke all on function public\\.${fn}\\([^)]*\\) from public, anon;`));
             expect(memorySql).toMatch(new RegExp(`grant execute on function public\\.${fn}\\([^)]*\\) to authenticated;`));
         }
@@ -88,7 +88,7 @@ describe('atlas_memory migration (text guards)', () => {
         expect(fns.length).toBeGreaterThanOrEqual(13);
         for (const fn of fns) {
             const name = fn[1];
-            if (name === '_atlas_memory_dedupe_key' || name === '_atlas_memory_strip') continue; // pure SQL helpers
+            if (['_atlas_memory_dedupe_key', '_atlas_memory_strip', '_atlas_memory_is_sensitive'].includes(name)) continue; // pure SQL helpers
             expect(fn[0]).toMatch(/security definer/);
             expect(fn[0]).toMatch(/set search_path = public/);
         }
@@ -436,9 +436,15 @@ try {
   await asOwner();
   eq(await count("select count(*)::int n from public.goals where user_id=$1 and name='Laptop again'", [uid(1)]), 0, 'and the second goal was rolled back');
   await asUser(1);
-  await rejects(act('goal-ref-3', { kind: 'create_goal', name: 'Not mine', target_amount: 5, target_date: null, memory_id: memId }), /Memory not found/, 'a memory that does not exist (or was forgotten) cannot be linked');
+  // A memory that was forgotten meanwhile no longer fails a confirmed card: the goal is created unlinked.
+  const orphan = await act('goal-ref-3', { kind: 'create_goal', name: 'Orphan', target_amount: 5, target_date: null, memory_id: memId });
+  eq([!!orphan.id, orphan.memory_linked], [true, false], 'a forgotten memory does not fail the card: the goal is created with memory_linked false');
+  eq((await act('goal-ref-3', { kind: 'create_goal', name: 'Orphan', target_amount: 5, target_date: null, memory_id: memId })), orphan, 'and the same reference replays it');
   await asUser(2);
-  await rejects(act('goal-ref-4', { kind: 'create_goal', name: 'Steal', target_amount: 5, target_date: null, memory_id: laptop }), /Memory not found/, 'user B cannot link user A\'s memory');
+  const stolen = await act('goal-ref-4', { kind: 'create_goal', name: 'Steal', target_amount: 5, target_date: null, memory_id: laptop });
+  eq(stolen.memory_linked, false, 'user B using user A\'s memory id gets an unlinked goal, never a link');
+  await asOwner();
+  eq((await q('select linked_record_id::text i from public.atlas_memories where id=$1', [laptop]))[0].i, g1.id, 'and A\'s link is untouched');
   await asUser(1);
   await rejects(act('goal-ref-5', { kind: 'create_goal', name: 'Bad', target_amount: 5, target_date: null, memory_id: 'not-a-uuid' }), /Invalid memory/, 'a malformed memory id is refused');
 
@@ -474,6 +480,42 @@ try {
   await rejects(act('bill-ref-5', { kind: 'add_planned_bill', label: '', amount: 5, due_date: dueDate }), /Invalid name/, 'an empty label is refused');
   await rejects(act('bill-ref-6', { kind: 'add_planned_bill', label: 'X', amount: 5, due_date: dueDate }).then(() => act('bill-ref-6', { kind: 'add_planned_bill', label: 'Y', amount: 5, due_date: dueDate })), /Action already used/, 'reusing a reference for a different action is refused');
   await rejects(act('bill-ref-7', { kind: 'nope' }), /Unsupported action/, 'an unknown kind is still refused');
+
+  // ── Review regressions ────────────────────────────────────────────────────
+  await asService();
+  const resolvedMem = (await apply(1, 'turn-aaaaaad1', 2, [tuition({ subject: 'passport', fact: 'Passport fee', kind: 'commitment' })])).saved[0].id;
+  await apply(1, 'turn-aaaaaad2', 2, [{ op: 'resolve', memory_id: resolvedMem }]);
+  await asUser(1);
+  const afterResolve = await act('bill-ref-8', { kind: 'add_planned_bill', label: 'Passport', amount: 82, due_date: dueDate, memory_id: resolvedMem });
+  eq([!!afterResolve.id, afterResolve.memory_linked], [true, false], 'a bill whose memory was resolved meanwhile is still created, unlinked');
+  eq(await act('bill-ref-8', { kind: 'add_planned_bill', label: 'Passport', amount: 82, due_date: dueDate, memory_id: resolvedMem }), afterResolve, 'and a retry of the same reference succeeds');
+  const noMemId = await act('bill-ref-9', { kind: 'add_planned_bill', label: 'Plain bill', amount: 9, due_date: dueDate });
+  eq(Object.keys(noMemId), ['id'], 'an action without memory_id returns exactly {id}');
+
+  await asService();
+  const cur = (await apply(1, 'turn-aaaaaad3', 2, [tuition({ subject: 'visa', fact: 'Visa fee' })])).saved[0];
+  await apply(1, 'turn-aaaaaad4', 2, [{ op: 'update', memory_id: cur.id, expected_revision: 1, fields: { amount: 700, currency_code: null, recurrence: null } }]);
+  await asOwner();
+  eq((await q('select amount::float8 a, currency_code c, due_date::text d from public.atlas_memories where id=$1', [cur.id]))[0], { a: 700, c: 'GBP', d: '2026-11-15' },
+    'an update with null currency, recurrence keeps them (null means unchanged)');
+
+  await asUser(1);
+  await q('select public.atlas_memory_set_enabled(true)');
+  const cand = (over = {}) => JSON.stringify({ ...candidate(), subject: 'offer test', fact: 'Offer test fact', ...over });
+  for (const [label, over] of [
+    ['a card number', { fact: 'Card 4111 1111 1111 1111' }], ['a password', { fact: 'my password is x' }], ['a PIN', { subject: 'PIN 1234' }],
+    ['an OTP', { fact: 'the OTP is 482913' }], ['a verification code', { due_text: 'verification code 5592' }],
+    ['a bad kind', { kind: 'bank_login' }], ['an over-long fact', { fact: 'x'.repeat(201) }], ['a 2-char fact', { fact: 'ab' }],
+    ['an over-long subject', { subject: 'y'.repeat(61) }], ['a bad precision', { due_precision: 'whenever' }], ['a bad recurrence', { recurrence: 'daily' }],
+    ['a bad currency', { currency_code: 'gbp' }], ['a negative amount', { amount: -4 }], ['exact without a date', { due_precision: 'exact', due_date: null }],
+  ]) {
+    await rejects(q('select public.atlas_memory_save_from_offer($1,$2::jsonb)', ['turn-ofr' + Math.random().toString(36).slice(2, 9), cand(over)]), /Invalid memory/, 'save_from_offer refuses ' + label);
+  }
+  const fine = await q('select public.atlas_memory_save_from_offer($1,$2::jsonb) r', ['turn-ofrfine01', cand()]).then(r => r[0].r);
+  eq(fine.saved.length, 1, 'save_from_offer still accepts an ordinary candidate');
+  await asService();
+  const sneaky = await apply(1, 'turn-aaaaaad5', 2, [tuition({ subject: 'sneak', fact: 'my password is hunter2' })]);
+  eq(sneaky.saved, [], 'apply_turn skips a sensitive save even if the proxy let it through');
 
   // ── Account deletion cascades ─────────────────────────────────────────────
   await asOwner();

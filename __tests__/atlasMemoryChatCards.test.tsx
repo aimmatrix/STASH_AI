@@ -12,6 +12,7 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 
 const mockRpc = jest.fn();
 const mockCount = jest.fn();
+const mockById = jest.fn();
 const ID_A = '0b6f9f1e-3f0c-4a53-9d0a-aaaaaaaaaaaa';
 const ID_B = '0b6f9f1e-3f0c-4a53-9d0a-bbbbbbbbbbbb';
 
@@ -26,7 +27,7 @@ jest.mock('../lib/i18n/translationStore', () => ({
     fillTokens: (template: string, vars: Record<string, string>) =>
         Object.entries(vars).reduce((acc, [k, v]) => acc.split(k).join(v), template),
 }));
-jest.mock('../lib/supabase', () => ({ supabase: { rpc: (...a: unknown[]) => mockRpc(...a), from: () => ({ select: () => mockCount() }) } }));
+jest.mock('../lib/supabase', () => ({ supabase: { rpc: (...a: unknown[]) => mockRpc(...a), from: () => ({ select: () => Object.assign(Promise.resolve(mockCount()), { eq: () => ({ maybeSingle: () => mockById() }) }) }) } }));
 
 import { MemoryNotice } from '../components/chat/MemoryNotice';
 import { MemoryOptInCard } from '../components/chat/MemoryOptInCard';
@@ -45,6 +46,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     __resetMemoryCardOutcomesForTests();
     mockRpc.mockResolvedValue({ data: null, error: null });
+    mockById.mockResolvedValue({ data: { id: ID_B, kind: 'commitment', fact: 'Phone bill' }, error: null });
 });
 
 describe('MemoryNotice', () => {
@@ -173,6 +175,15 @@ describe('MemoryForgetCard', () => {
         await act(async () => { fireEvent.press(ui.getByTestId('memory-forget-confirm')); });
         await settle();
         expect(mockRpc.mock.calls.map((c) => c[1])).toEqual([{ p_memory_id: ID_B }]);
+        expect(ui.queryByTestId('memory-forget-done')).not.toBeNull();
+    });
+
+    it('a false answer for a memory that is already gone counts as forgotten', async () => {
+        mockRpc.mockResolvedValue({ data: false, error: null });
+        mockById.mockResolvedValue({ data: null, error: null });
+        const ui = setup();
+        await act(async () => { fireEvent.press(ui.getByTestId('memory-forget-confirm')); });
+        await settle();
         expect(ui.queryByTestId('memory-forget-done')).not.toBeNull();
     });
 

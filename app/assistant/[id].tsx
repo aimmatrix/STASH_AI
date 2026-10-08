@@ -51,6 +51,7 @@ import {
     memoryEnvelopeHasUi,
     memoryNoticeKind,
     memoryOfferToShow,
+    subscribeMemoriesChanged,
 } from '../../lib/atlasMemory';
 import { AffordabilityResultCard } from '../../components/chat/AffordabilityResultCard';
 import { parseAffordabilityResult } from '../../lib/affordabilityResult';
@@ -612,6 +613,16 @@ export default function Chat() {
             .catch(() => { /* no chip: the chat itself is unaffected */ });
         return () => { live = false; };
     }, [persona, memoryParam]);
+    // The focused memory was forgotten (here or on Profile): the chip goes too.
+    useEffect(() => {
+        const id = focusMemory?.id;
+        if (!id) return;
+        return subscribeMemoriesChanged(() => {
+            fetchMemoryById(id)
+                .then((row) => { if (!row) setFocusMemory((cur) => (cur?.id === id ? null : cur)); })
+                .catch(() => { /* keep the chip when we cannot tell */ });
+        });
+    }, [focusMemory?.id]);
     const clearFocusMemory = useCallback(() => {
         setFocusMemory(null);
         try { router.setParams({ memory: '' } as never); } catch { /* non-fatal */ }
@@ -2233,6 +2244,7 @@ export default function Chat() {
         if (newConv) {
             explicitConversationRef.current = true;
             setCurrentConversationId(newConv.id);
+            clearFocusMemory();
             setMessages([]);
             hasFetchedOpener.current = false;
             // A deliberate fresh thread abandons any check-in interview — its
@@ -2241,7 +2253,7 @@ export default function Chat() {
             return true;
         }
         return false;
-    }, [createNewConversation, endCheckinInterview]);
+    }, [createNewConversation, endCheckinInterview, clearFocusMemory]);
 
     const startNewChat = useCallback(async () => {
         shoppingListRef.current = undefined;
@@ -2257,7 +2269,8 @@ export default function Chat() {
         // even if the picked conversation is old.
         explicitConversationRef.current = true;
         setCurrentConversationId(conversationId);
-    }, []);
+        clearFocusMemory();
+    }, [clearFocusMemory]);
 
     const saveMessage = async (role: 'user' | 'assistant', content: string, conversationId: string, id?: string) => {
         if (!user) return null;
@@ -2611,7 +2624,7 @@ export default function Chat() {
                         // Solon, voice and roast). Never memory text: ids only.
                         memory: persona === 'atlas' && !roastTurn
                             ? {
-                                turnRef: memoryTurnRefs.current.refFor(userMessage),
+                                turnRef: memoryTurnRefs.current.refFor(userMessage, convId),
                                 conversationId: convId,
                                 focusMemoryId: focusMemoryIdRef.current,
                             }
@@ -2635,6 +2648,9 @@ export default function Chat() {
                     || atlasResponse.code === 'SERVICE_UNAVAILABLE'
                     || atlasResponse.code === 'NETWORK'
                     || atlasResponse.code === 'UNKNOWN';
+                // A final failure (Pro gate, dead session) is a settled turn; only a
+                // retryable one keeps its ref for the tap-to-retry resend.
+                if (!retryable) memoryTurnRefs.current.settle(userMessage, convId);
                 const localErrMsg: Message = {
                     id: `err-${Date.now()}`,
                     role: 'assistant',
@@ -2653,7 +2669,7 @@ export default function Chat() {
 
             // The reply arrived: this message is settled, so the next identical
             // message is a new one and gets a new ref.
-            memoryTurnRefs.current.settle(userMessage);
+            memoryTurnRefs.current.settle(userMessage, convId);
 
             if (atlasResponse.places_data?.halal_filter === true) {
                 track('halal_search_shown', { surface: 'atlas' });

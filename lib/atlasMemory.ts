@@ -180,6 +180,23 @@ export async function forgetMemory(id: string): Promise<boolean> {
     return ok;
 }
 
+/**
+ * Forget with a safety net: `atlas_memory_forget` answers false both for a
+ * failure and for a row that is already gone (deleted on another screen or a
+ * retry). On false, look the row up: confirmed gone counts as forgotten; a row
+ * still there, or a lookup that fails, does not.
+ */
+export async function forgetMemoryConfirmed(id: string): Promise<boolean> {
+    if (await forgetMemory(id)) return true;
+    try {
+        if ((await fetchMemoryById(id)) === null) {
+            emitMemoriesChanged();
+            return true;
+        }
+    } catch { /* cannot tell: not forgotten */ }
+    return false;
+}
+
 /** Delete every memory. ok carries the number removed. */
 export async function clearAllMemories(): Promise<RpcResult<{ count: number }>> {
     const res = await callRpc('atlas_memory_clear_all');
