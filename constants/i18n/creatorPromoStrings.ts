@@ -43,6 +43,8 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'Check creator code',
   'Check redemption',
   'Refresh offer terms',
+  'Use a different code',
+  'Could not change your creator code. Please try again.',
   "We'll keep this code with your plan while you create your account.",
   'Continue without this offer',
   'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.',
@@ -157,6 +159,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'تحقق من رمز منشئ المحتوى',
     'Check redemption': 'تحقق من الاسترداد',
     'Refresh offer terms': 'تحديث شروط العرض',
+    'Use a different code': 'استخدم رمزًا آخر',
+    'Could not change your creator code. Please try again.': 'تعذّر تغيير رمز المبدع. حاول مرة أخرى.',
     "We'll keep this code with your plan while you create your account.":
       'سنحتفظ بهذا الرمز مع خطتك أثناء إنشاء حسابك.',
     'Continue without this offer': 'المتابعة بدون هذا العرض',
@@ -280,6 +284,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'Creator-Code prüfen',
     'Check redemption': 'Einlösung prüfen',
     'Refresh offer terms': 'Angebotsbedingungen aktualisieren',
+    'Use a different code': 'Anderen Code verwenden',
+    'Could not change your creator code. Please try again.': 'Dein Creator-Code konnte nicht geändert werden. Bitte versuche es erneut.',
     "We'll keep this code with your plan while you create your account.":
       'Wir bewahren diesen Code bei deinem Plan auf, während du dein Konto erstellst.',
     'Continue without this offer': 'Ohne dieses Angebot fortfahren',
@@ -401,6 +407,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'Vérifier le code créateur',
     'Check redemption': "Vérifier l'utilisation",
     'Refresh offer terms': "Actualiser les conditions de l'offre",
+    'Use a different code': 'Utiliser un autre code',
+    'Could not change your creator code. Please try again.': 'Impossible de changer ton code créateur. Réessaie.',
     "We'll keep this code with your plan while you create your account.":
       'Nous conserverons ce code avec ton plan pendant que tu crées ton compte.',
     'Continue without this offer': 'Continuer sans cette offre',
@@ -521,6 +529,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'Comprobar código de creador',
     'Check redemption': 'Comprobar el canje',
     'Refresh offer terms': 'Actualizar las condiciones de la oferta',
+    'Use a different code': 'Usar otro código',
+    'Could not change your creator code. Please try again.': 'No se pudo cambiar tu código de creador. Inténtalo de nuevo.',
     "We'll keep this code with your plan while you create your account.":
       'Guardaremos este código con tu plan mientras creas tu cuenta.',
     'Continue without this offer': 'Continuar sin esta oferta',
@@ -640,6 +650,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'Controlla codice creator',
     'Check redemption': 'Controlla il riscatto',
     'Refresh offer terms': "Aggiorna i termini dell'offerta",
+    'Use a different code': 'Usa un altro codice',
+    'Could not change your creator code. Please try again.': 'Impossibile cambiare il tuo codice creator. Riprova.',
     "We'll keep this code with your plan while you create your account.":
       'Conserveremo questo codice con il tuo piano mentre crei il tuo account.',
     'Continue without this offer': 'Continua senza questa offerta',
@@ -759,6 +771,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'Creator-code controleren',
     'Check redemption': 'Verzilvering controleren',
     'Refresh offer terms': 'Aanbiedingsvoorwaarden vernieuwen',
+    'Use a different code': 'Andere code gebruiken',
+    'Could not change your creator code. Please try again.': 'Je creatorcode kon niet worden gewijzigd. Probeer het opnieuw.',
     "We'll keep this code with your plan while you create your account.":
       'We bewaren deze code bij je plan terwijl je je account aanmaakt.',
     'Continue without this offer': 'Doorgaan zonder deze aanbieding',
@@ -880,6 +894,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check creator code': 'Yaratıcı kodunu kontrol et',
     'Check redemption': 'Kullanımı kontrol et',
     'Refresh offer terms': 'Teklif şartlarını yenile',
+    'Use a different code': 'Farklı bir kod kullan',
+    'Could not change your creator code. Please try again.': 'İçerik üreticisi kodun değiştirilemedi. Lütfen tekrar dene.',
     "We'll keep this code with your plan while you create your account.":
       'Hesabını oluştururken bu kodu planınla birlikte saklayacağız.',
     'Continue without this offer': 'Bu teklif olmadan devam et',
