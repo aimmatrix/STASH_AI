@@ -42,6 +42,10 @@ import {
     type CheckResult, type Purchase, type SavingPlanResult, type StretchResult,
 } from './purchaseCheck.ts';
 import { isThinData, renderUserSignalsBlock, type UserSignals } from './userSignals.ts';
+import {
+    isMemoryEligibleTurn, memoryCaptureEnabled, renderMemoryPromptSection, selectMemoriesForTurn,
+    type AtlasMemoryInput, type ExistingRecord, type MemoryState, type SelectedMemory,
+} from './atlasMemory.ts';
 
 /**
  * 'on' = tool enabled; 'upsell' = coords sent but user isn't Pro;
@@ -129,6 +133,26 @@ export interface AtlasTurnInput {
      * says no bank linking works and points at the manual ways.
      */
     openBankingEnabled?: boolean;
+    /**
+     * Atlas memory (docs/atlas-memory/DESIGN.md): the proxy's memory read for
+     * this turn. Only gemini-proxy sets it, and only on a private Atlas text
+     * turn from a build that declares `memory.v1`; deriveAtlasTurn ignores it
+     * on every other turn (Solon, voice, roast), so nothing of it can reach
+     * those prompts. Absent = exactly the prompt that has always been built.
+     */
+    memory?: AtlasMemoryInput | null;
+}
+
+/** What memory contributes to one eligible turn. Never feeds a computed number. */
+export interface AtlasMemoryDerived {
+    state: MemoryState;
+    /** The memories retrieved for this turn: the only ids update/resolve/forget/link may name. */
+    selected: SelectedMemory[];
+    todayIso: string;
+    /** The model is asked for memory_ops (state on, undecided or paused). */
+    capture: boolean;
+    /** Records Stash already holds: a proposal that duplicates one is dropped. */
+    records: ExistingRecord[];
 }
 
 /** Flags the handler, the prompt and the finaliser all derive the same way. */
@@ -187,6 +211,8 @@ export interface AtlasTurnDerived {
      * say it rests on their balance and income only and invite one log.
      */
     thinDataCaveat: boolean;
+    /** Atlas memory for this turn; null on every ineligible turn and for a build without memory.v1. */
+    memory: AtlasMemoryDerived | null;
 }
 
 // ── FX false positives ───────────────────────────────────────────────────────
@@ -359,6 +385,22 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
     const thinDataCaveat = !roastMode && isThinData(input.userSignals ?? null)
         && (purchaseCheck != null || stretch != null || intent.primary === 'afford' || intent.primary === 'money');
 
+    // Atlas memory: private Atlas text only (isMemoryEligibleTurn). Selection reads
+    // the message and the purchase/afford intent; its output is prompt text and
+    // proposal linking only, never an input to the checks above.
+    let memory: AtlasMemoryDerived | null = null;
+    if (input.memory && isMemoryEligibleTurn({ action: 'atlas_chat', persona, voiceCall: voice, roastMode, caps })) {
+        const selected = input.memory.state === 'on' || input.memory.state === 'paused'
+            ? selectMemoriesForTurn(input.memory.rows, {
+                userMessage,
+                todayIso: input.memory.todayIso,
+                affordability: intent.primary === 'afford' || purchase != null,
+                focusId: input.memory.focusId ?? null,
+            })
+            : [];
+        memory = { state: input.memory.state, selected, todayIso: input.memory.todayIso, capture: memoryCaptureEnabled(input.memory.state), records: input.memory.records ?? [] };
+    }
+
     const derived: AtlasTurnDerived = {
         persona,
         voice,
@@ -388,6 +430,7 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
         stretch,
         savingPlan,
         thinDataCaveat,
+        memory,
     };
     derivedCache.set(input, derived);
     return derived;
@@ -685,6 +728,10 @@ TROUBLESHOOTING (use this when the user reports a problem):
     const proposalSchemaBlock = allowedKinds.length ? `,
   "action_proposal": null | { "kind": "<one kind from ACTIONS>", "...": "ONLY the fields that kind's shape lists" }` : `,
   "action_proposal": null`;
+    // Memory is rendered only for a genuine Atlas text turn (the Solon builder never reads it).
+    const memory = turn.persona === 'atlas' ? d.memory : null;
+    const memoryOpsSchemaBlock = memory?.capture ? `,
+  "memory_ops": []` : '';
 
     // ── Assembly: static rules first, per-user and per-turn data last. ──────
     const staticCore = `${personaIdentity('atlas')}
@@ -759,7 +806,7 @@ ${appKnowledgeBlock}${budgetMealsBlock}${merchantAveragesNote}${roastBlock}${roa
 OUTPUT (always this exact shape, as ONE valid JSON object — no markdown, no code fences, zero text outside the JSON):
 {
   "type": ${typeUnion},
-  "text_reply": "A brief, natural answer"${complaintSchemaBlock}${proposalSchemaBlock}
+  "text_reply": "A brief, natural answer"${complaintSchemaBlock}${proposalSchemaBlock}${memoryOpsSchemaBlock}
 }`;
 
     const perUser = `${sharedPersonaCore}
@@ -773,7 +820,7 @@ CURRENCY EXCHANGE: ${exchangeRateNote
 ${perUser}${memoryRule(input)}
 
 LIVE FINANCIAL CONTEXT:
-${enrichedContextJSON}${computedBlocks(input, d)}${greetingRule(d)}
+${enrichedContextJSON}${computedBlocks(input, d)}${memory ? renderMemoryPromptSection(memory.selected, memory.state, memory.todayIso) : ''}${greetingRule(d)}
 
 Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachIntensityTail(coachIntensity) + ATLAS_BREVITY_TAIL}`;
 
@@ -961,7 +1008,7 @@ export function atlasResponseSchema(d: AtlasTurnDerived): Record<string, unknown
         const p: Record<string, unknown> = { kind: { type: 'STRING', enum: kinds } };
         const order = ['kind'];
         const add = (key: string, schema: Record<string, unknown>) => { p[key] = nullable(schema); order.push(key); };
-        if (has('log_transaction') || has('create_pot') || has('contribute_to_goal') || has('delete_transaction') || has('edit_transaction') || has('plan_day')) add('amount', { type: 'NUMBER' });
+        if (has('log_transaction') || has('create_pot') || has('contribute_to_goal') || has('delete_transaction') || has('edit_transaction') || has('plan_day') || has('add_planned_bill')) add('amount', { type: 'NUMBER' });
         if (has('log_transaction')) add('type', { type: 'STRING', enum: ['income', 'expense'] });
         if (has('log_transaction') || has('delete_transaction') || has('edit_transaction')) add('description', { type: 'STRING' });
         if (has('log_transaction') || has('set_category_budget')) add('category', { type: 'STRING', enum: CATEGORY_ENUM });
@@ -992,7 +1039,9 @@ export function atlasResponseSchema(d: AtlasTurnDerived): Record<string, unknown
         if (has('contribute_to_goal')) add('goal_name', { type: 'STRING' });
         if (has('delete_transaction') || has('edit_transaction')) add('transaction_id', { type: 'STRING' });
         if (has('delete_transaction') || has('plan_day')) add('date', { type: 'STRING' });
-        if (has('plan_day')) add('label', { type: 'STRING' });
+        if (has('plan_day') || has('add_planned_bill')) add('label', { type: 'STRING' });
+        if (has('add_planned_bill')) add('due_date', { type: 'STRING' });
+        if ((has('create_goal') || has('add_planned_bill')) && d.memory) add('memory_id', { type: 'STRING' });
         if (has('edit_transaction')) {
             // Not nullable and required: with a nullable object the model
             // often wrote "changes": null (or left it out) and the edit card
@@ -1041,6 +1090,31 @@ export function atlasResponseSchema(d: AtlasTurnDerived): Record<string, unknown
         const required = has('edit_transaction') ? ['kind', 'changes'] : ['kind'];
         properties.action_proposal = nullable({ type: 'OBJECT', properties: p, required, propertyOrdering: order });
         ordering.push('action_proposal');
+    }
+    if (d.memory?.capture) {
+        properties.memory_ops = {
+            type: 'ARRAY',
+            items: {
+                type: 'OBJECT',
+                properties: {
+                    op: { type: 'STRING', enum: ['save', 'update', 'resolve', 'forget', 'forget_all', 'pause_conversation'] },
+                    kind: nullable({ type: 'STRING', enum: ['commitment', 'saving_intention', 'circumstance', 'preference'] }),
+                    fact: nullable({ type: 'STRING' }),
+                    subject: nullable({ type: 'STRING' }),
+                    amount: nullable({ type: 'NUMBER' }),
+                    currency_code: nullable({ type: 'STRING' }),
+                    due_date: nullable({ type: 'STRING' }),
+                    due_text: nullable({ type: 'STRING' }),
+                    due_precision: nullable({ type: 'STRING', enum: ['exact', 'month', 'approximate', 'none'] }),
+                    recurrence: nullable({ type: 'STRING', enum: ['one_off', 'weekly', 'monthly', 'yearly'] }),
+                    certainty: nullable({ type: 'STRING', enum: ['stated', 'tentative'] }),
+                    memory_id: nullable({ type: 'STRING' }),
+                    source_quote: nullable({ type: 'STRING' }),
+                },
+                required: ['op'],
+            },
+        };
+        ordering.push('memory_ops');
     }
     return { type: 'OBJECT', properties, required: ['type', 'text_reply'], propertyOrdering: ordering };
 }
