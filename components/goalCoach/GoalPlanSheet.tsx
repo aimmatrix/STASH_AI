@@ -187,7 +187,11 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
         if (!impact) return t('We couldn’t work out the effect on your daily spending right now.');
         if (impact.reservesOff) return t('Your daily spending number doesn’t hold money back for goals (you turned this off), so it won’t change.');
         if (cadence === 'when_paid') return t('With no set dates, your daily spending number won’t hold money back for this goal.');
-        const parts = [fillTokens(t('Daily spending today: {before} → {after}'), { '{before}': homeMoney(impact.dailyBefore), '{after}': homeMoney(impact.dailyAfter) })];
+        // Same figure Home headlines: the week when there is one, else the day.
+        const weekly = impact.weekLeftBefore != null && impact.weekLeftAfter != null;
+        const parts = [weekly
+            ? fillTokens(t('Left this week: {before} → {after}'), { '{before}': homeMoney(impact.weekLeftBefore!), '{after}': homeMoney(impact.weekLeftAfter!) })
+            : fillTokens(t('Daily spending today: {before} → {after}'), { '{before}': homeMoney(impact.dailyBefore), '{after}': homeMoney(impact.dailyAfter) })];
         if (impact.capped) parts.push(t('Your goals together ask for more than your daily number can hold back, so part of this plan isn’t protected.'));
         return parts.join('. ');
     })();

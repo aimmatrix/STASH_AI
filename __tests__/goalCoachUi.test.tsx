@@ -80,7 +80,7 @@ describe('GoalCoachSection', () => {
 });
 
 describe('GoalPlanSheet', () => {
-    const impact = { dailyBefore: 30, dailyAfter: 27.14, heldPerDayBefore: 0, heldPerDayAfter: 2.86, capped: false, reservesOff: false, homeCurrency: 'GBP' };
+    const impact = { dailyBefore: 30, dailyAfter: 27.14, heldPerDayBefore: 0, heldPerDayAfter: 2.86, capped: false, reservesOff: false, homeCurrency: 'GBP', weekLeftBefore: null, weekLeftAfter: null };
 
     function setup(over: Partial<React.ComponentProps<typeof GoalPlanSheet>> = {}) {
         const ref = createRef<GoalPlanSheetRef>();
@@ -117,6 +117,13 @@ describe('GoalPlanSheet', () => {
         expect(screen.getByText('Tracking only. A plan doesn’t move or record any money.')).toBeTruthy();
         // Optional fields stay out of the first read.
         expect(screen.queryByText('What are you looking forward to about this?')).toBeNull();
+    });
+
+    it('shows the weekly figure, as Home does, when there is a week', () => {
+        const { ref } = setup({ impactFor: () => ({ ...impact, weekLeftBefore: 210, weekLeftAfter: 190 }) });
+        act(() => ref.current!.open('review'));
+        expect(screen.getByText('Left this week: £210.00 → £190.00')).toBeTruthy();
+        expect(screen.queryByText(/Daily spending today/)).toBeNull();
     });
 
     it('reuses the same request id when a save is retried, and mints a new one after a conflict', async () => {

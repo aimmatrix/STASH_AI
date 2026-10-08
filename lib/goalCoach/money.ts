@@ -27,6 +27,11 @@ export interface PlanImpact {
     /** profiles.sts_reserve_basis = false: goals are never taken off the daily number. */
     reservesOff: boolean;
     homeCurrency: string;
+    /** What is left this week now, and with the draft (result.weekly.left): the
+     *  figure Home headlines. Null when the engine has no weekly figure or the
+     *  week has no allowance, in which case the sheet shows the daily number. */
+    weekLeftBefore: number | null;
+    weekLeftAfter: number | null;
 }
 
 function heldForGoal(result: SafeToSpendResult, goalId: string): number {
@@ -77,6 +82,11 @@ export function capacityForGoal(
     return { capacity, result };
 }
 
+function weekLeft(result: ReturnType<typeof computeSafeToSpend>): number | null {
+    const week = result.weekly;
+    return week && !week.noAllowance && Number.isFinite(week.left) ? week.left : null;
+}
+
 /** What accepting `draft` (or clearing the plan, with null) would do today. */
 export function planImpact(
     inputs: LoadedSafeToSpendInputs,
@@ -96,6 +106,8 @@ export function planImpact(
             capped: after.goalReserve.capped,
             reservesOff: inputs.reserveForTargets === false,
             homeCurrency: inputs.homeCurrency || '',
+            weekLeftBefore: weekLeft(before),
+            weekLeftAfter: weekLeft(after),
         };
     } catch {
         return null;

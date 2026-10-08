@@ -102,6 +102,17 @@ describe('with a plan', () => {
         expect(run({ plan: plan({ snoozedUntil: '2026-10-14' }) }).state).toBe('plan_on_track');
     });
 
+    it('after "Not this time" the next date is the one after the skip, not today', () => {
+        const snoozed = plan({ snoozedUntil: snoozeUntilKey(plan(), TODAY) });
+        const v = run({ plan: snoozed });
+        expect(v.detail).toContain('Next: 2026-10-15');
+        expect(v.detail).not.toContain(`Next: ${TODAY}`);
+        const line = planSummaryLine(snoozed, { id: 'g', target_amount: 300, current_amount: 100, currency: 'GBP' }, TODAY, (k) => k);
+        expect(line).toContain('next 2026-10-15');
+        // A snooze that has run out no longer moves anything.
+        expect(planSummaryLine(plan({ snoozedUntil: '2026-10-01' }), { id: 'g', target_amount: 300, current_amount: 100, currency: 'GBP' }, TODAY, (k) => k)).toContain(`next ${TODAY}`);
+    });
+
     it('does not claim "due" when the activity read failed', () => {
         expect(run({ plan: plan(), activity: null }).state).toBe('plan_on_track');
     });
