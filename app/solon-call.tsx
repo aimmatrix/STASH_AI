@@ -45,7 +45,7 @@ import type { AtlasFinancialContext } from '../lib/gemini_v2';
 import { supabase } from '../lib/supabase';
 import { useCoachIntensity } from '../hooks/useCoachIntensity';
 import { currentSolonCharacter, loadSolonCharacter, useSolonCharacter } from '../hooks/useSolonCharacter';
-import { useSolonSwearing } from '../hooks/useSolonSwearing';
+import { useSolonSwearingSwitch } from '../hooks/useSolonSwearingSwitch';
 import { CALL_CHARACTER_DEADLINE_MS, CALL_GREETING_IDENTITY_DEADLINE_MS, awaitWithDeadline, resolveCallIdentity } from '../lib/solonCallIdentity';
 import { markSolonCallMounted } from '../lib/solonCallRoute';
 import { SOLON_CHARACTER_CHIP_A11Y, type SolonCharacter } from '../lib/solonCharacter';
@@ -167,7 +167,7 @@ export default function SolonCall() {
     // controls as the Solon chat sheet. The server reads both from the profile
     // on every turn, so a change takes effect on the next thing Solon says.
     const { level: coachLevel, setLevel: setCoachLevel } = useCoachIntensity(userId);
-    const { on: solonSwearing, saving: solonSwearingSaving, setOn: setSolonSwearing } = useSolonSwearing(userId);
+    const { on: solonSwearing, saving: solonSwearingSaving, setOn: setSolonSwearing } = useSolonSwearingSwitch(userId, 'call');
     const [characterPickerVisible, setCharacterPickerVisible] = useState(false);
 
     const activeRef = useRef(true);                       // false once the user ends the call
@@ -1518,7 +1518,12 @@ export default function SolonCall() {
                     accessibilityState={{ disabled: characterChipDisabled }}
                     style={[styles.header, characterChipDisabled && styles.headerDisabled]}
                 >
-                    <Text style={styles.headerTitle}>Solon</Text>
+                    {/* The chevron is what says this title opens something: the
+                        picker holds who Solon is, his style and "Let Solon swear". */}
+                    <View style={styles.headerTitleRow}>
+                        <Text style={styles.headerTitle}>Solon</Text>
+                        <ChevronDown size={16} color={textTok.secondary} strokeWidth={2} />
+                    </View>
                     <Text style={styles.headerTimer}>{elapsedLabel}</Text>
                 </Pressable>
                 <View style={styles.headerSideRight}>
@@ -1765,6 +1770,7 @@ const styles = StyleSheet.create({
     headerSideRight: { width: 44, alignItems: 'flex-end' },
     header: { alignItems: 'center', flex: 1, gap: 1 },
     headerDisabled: { opacity: 0.45 },
+    headerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     headerTitle: {
         color: textTok.primary,
         fontSize: 17,

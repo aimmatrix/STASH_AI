@@ -118,7 +118,7 @@ import { RoastHeatSheet } from '../../components/RoastHeatSheet';
 import { SolonCharacterPickerSheet } from '../../components/SolonCharacterPicker';
 import { ShareSolonSheet, type SolonShareTarget } from '../../components/share/ShareCardSolon';
 import { useCoachIntensity } from '../../hooks/useCoachIntensity';
-import { useSolonSwearing } from '../../hooks/useSolonSwearing';
+import { useSolonSwearingSwitch } from '../../hooks/useSolonSwearingSwitch';
 import { useSolonCharacter } from '../../hooks/useSolonCharacter';
 import { COACH_INTENSITY_META } from '../../lib/coachIntensity';
 import {
@@ -738,7 +738,9 @@ export default function Chat() {
     // below; only 'roast' (Roast me) gets a 🔥 on the header chip — a legacy
     // stored 'direct' is blunt but never insulting, so it gets none.
     const { level: coachLevel, setLevel: setCoachLevel } = useCoachIntensity(user?.id);
-    const { on: solonSwearing, saving: solonSwearingSaving, setOn: setSolonSwearing } = useSolonSwearing(user?.id);
+    // "Let Solon swear": on means Solon will swear, so it is off on Gentle /
+    // Balanced and turning it on picks Roast me (the only style the server swears in).
+    const { on: solonSwearing, saving: solonSwearingSaving, setOn: setSolonSwearing } = useSolonSwearingSwitch(user?.id, 'chat');
     // The roast sheet is presentational, so it edits this pending copy and the
     // commit happens on confirm — a dismissed sheet must change nothing.
     const [pendingCharacter, setPendingCharacter] = useState<SolonCharacter>(solonCharacter);

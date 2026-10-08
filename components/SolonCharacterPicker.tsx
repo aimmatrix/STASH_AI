@@ -13,11 +13,12 @@
 //     section at the top of the scroll content: a "Solon's style" heading and
 //     a three-segment control (Gentle | Balanced | Roast me), one line under it
 //     describing the SELECTED style (nothing for a legacy stored 'direct'), then
-//     a divider before "Who's talking?"; without them it is hidden. While Roast
-//     me is selected, mounts that also pass `swearing` + `onSwearingChange` get
-//     a "Let Solon swear" switch under that line (lib/solonSwearing.ts): turning
-//     it on asks "Are you 18 or over?" first, and it only shows on a native
-//     build at or above SOLON_SWEARING_MIN_NATIVE_VERSION.
+//     a divider before "Who's talking?"; without them it is hidden. Mounts that
+//     pass `swearing` + `onSwearingChange` get a "Let Solon swear" switch in
+//     that same section, whatever style is picked, with or without the style
+//     control above it (lib/solonSwearing.ts): turning it on asks "Are you 18
+//     or over?" first, and it only shows on a native build at or above
+//     SOLON_SWEARING_MIN_NATIVE_VERSION.
 //
 // Built on components/ScreenOverlay, NOT `<Modal transparent>`: a transparent
 // RN Modal torn down across backgrounding can be orphaned as an invisible
@@ -188,9 +189,10 @@ export interface SolonCharacterPickerSheetProps {
     onStyleChange?: (level: CoachIntensityChoice) => void;
     /**
      * "Let Solon swear" (profiles.solon_swearing_confirmed_at). Pass BOTH
-     * `swearing` and `onSwearingChange` (and `style` above) to show the switch
-     * while Roast me is selected. `onSwearingChange(true)` is called only after
-     * the user answered "Yes, I'm 18+".
+     * `swearing` and `onSwearingChange` to show the switch (it does not need
+     * `style`). `swearing` is what Solon will actually do, so it must already
+     * account for the style (hooks/useSolonSwearingSwitch.ts). `onSwearingChange(true)`
+     * is called only after the user answered "Yes, I'm 18+".
      */
     swearing?: boolean;
     swearingSaving?: boolean;
@@ -201,7 +203,7 @@ export interface SolonCharacterPickerSheetProps {
 const SWITCH_OFF_TRACK = '#374151';
 
 /** Read once: the installed binary cannot change while the app runs. */
-const SWEARING_AVAILABLE = solonSwearingAvailable(readNativeAppVersion());
+export const SWEARING_AVAILABLE = solonSwearingAvailable(readNativeAppVersion());
 
 /** Turning it on asks first; turning it off never does. */
 export function confirmSwearingThen(next: boolean, apply: (on: boolean) => void): void {
@@ -217,6 +219,36 @@ export function confirmSwearingThen(next: boolean, apply: (on: boolean) => void)
             { text: translateUiString(SOLON_SWEAR_CONFIRM_YES), onPress: () => apply(true) },
         ],
         { cancelable: true },
+    );
+}
+
+/**
+ * The "Let Solon swear" switch itself, shared by the sheet below and the Profile
+ * row so the 18+ question is asked the same way everywhere. Turning it on asks
+ * first (confirmSwearingThen); `onChange(true)` only follows "Yes, I'm 18+".
+ */
+export function SolonSwearSwitch({
+    value,
+    saving = false,
+    onChange,
+    testID = 'solon-swear-switch',
+}: {
+    value: boolean;
+    saving?: boolean;
+    onChange: (on: boolean) => void;
+    testID?: string;
+}): React.JSX.Element {
+    return (
+        <Switch
+            value={value}
+            disabled={saving}
+            onValueChange={(next) => confirmSwearingThen(next, onChange)}
+            accessibilityLabel={translateUiString(SOLON_SWEAR_ROW_TITLE)}
+            accessibilityHint={translateUiString(SOLON_SWEAR_ROW_LINE)}
+            trackColor={{ false: SWITCH_OFF_TRACK, true: accent.base }}
+            ios_backgroundColor={SWITCH_OFF_TRACK}
+            testID={testID}
+        />
     );
 }
 
@@ -258,6 +290,12 @@ export function SolonCharacterPickerSheet({
         [onSelect],
     );
 
+    const showStyle = styleLevel !== undefined && !!onStyleChange;
+    // Always shown (not only under Roast me): a switch you must first find a
+    // different control to reveal is a switch nobody finds. Flipping it on
+    // selects Roast me itself (hooks/useSolonSwearingSwitch.ts).
+    const showSwear = SWEARING_AVAILABLE && swearing !== undefined && !!onSwearingChange;
+
     return (
         <ScreenOverlay
             visible={visible}
@@ -292,9 +330,11 @@ export function SolonCharacterPickerSheet({
                         showsVerticalScrollIndicator={false}
                         bounces={false}
                     >
-                    {styleLevel !== undefined && onStyleChange ? (
+                    {showStyle || showSwear ? (
                         <>
                         <View style={styles.styleBlock}>
+                            {styleLevel !== undefined && onStyleChange ? (
+                            <>
                             <Text style={styles.styleHeading} accessibilityRole="header">
                                 {COACH_STYLE_ROW_TITLE}
                             </Text>
@@ -337,21 +377,18 @@ export function SolonCharacterPickerSheet({
                                     {COACH_INTENSITY_META[styleLevel].line}
                                 </Text>
                             ) : null}
-                            {styleLevel === 'roast' && SWEARING_AVAILABLE && swearing !== undefined && onSwearingChange ? (
+                            </>
+                            ) : null}
+                            {showSwear && swearing !== undefined && onSwearingChange ? (
                                 <View style={styles.swearRow} testID="solon-swear-row">
                                     <View style={styles.swearText}>
                                         <Text style={styles.swearTitle}>{SOLON_SWEAR_ROW_TITLE}</Text>
                                         <Text style={styles.styleDescription}>{SOLON_SWEAR_ROW_LINE}</Text>
                                     </View>
-                                    <Switch
+                                    <SolonSwearSwitch
                                         value={swearing}
-                                        disabled={swearingSaving}
-                                        onValueChange={(next) => confirmSwearingThen(next, onSwearingChange)}
-                                        accessibilityLabel={translateUiString(SOLON_SWEAR_ROW_TITLE)}
-                                        accessibilityHint={translateUiString(SOLON_SWEAR_ROW_LINE)}
-                                        trackColor={{ false: SWITCH_OFF_TRACK, true: accent.base }}
-                                        ios_backgroundColor={SWITCH_OFF_TRACK}
-                                        testID="solon-swear-switch"
+                                        saving={swearingSaving}
+                                        onChange={onSwearingChange}
                                     />
                                 </View>
                             ) : null}
