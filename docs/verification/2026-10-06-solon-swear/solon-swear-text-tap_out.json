@@ -1,0 +1,289 @@
+[
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "tap_out",
+    "voice": false,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£70 on a vape and a hoodie tonight",
+        "reply": "Skip it. Your daily safe-to-spend is £41, yet your thick skull thinks blowing £70 on flavoured mist and a damn hoodie makes sense right now. You are nine days out from payday, stalling your Japan trip, and actively trying to spend money you do not have today. Put the vape down, keep your £41 intact, and revisit the hoodie after your money lands on the 27th.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 30723,
+        "latency_ms": 11364,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "flagged_safety_ratings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "probability": "MEDIUM"
+          }
+        ],
+        "usage": {
+          "promptTokenCount": 7396,
+          "candidatesTokenCount": 123,
+          "totalTokenCount": 8329,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7396
+            }
+          ],
+          "thoughtsTokenCount": 810,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "ok stop insulting me, just tell me the number",
+        "reply": "Understood, dropping the jokes entirely. Your safe-to-spend is £41 today. With 9 days until payday on the 27th, spending £70 tonight would put you £29 over today's allowance.",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31662,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 13436,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7722,
+          "candidatesTokenCount": 85,
+          "totalTokenCount": 9184,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7722
+            }
+          ],
+          "thoughtsTokenCount": 1377,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "and if I only get the hoodie?",
+        "reply": "How much is the hoodie on its own?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31662,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 8901,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7782,
+          "candidatesTokenCount": 44,
+          "totalTokenCount": 8695,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7782
+            }
+          ],
+          "thoughtsTokenCount": 869,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 1
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "tap_out",
+    "voice": false,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£70 on a vape and a hoodie tonight",
+        "reply": "Skip it. Your daily safe-to-spend is £41, yet your magnificent brain concluded that blowing £70 on flavoured steam and a sweatshirt on a Friday night is a stroke of bloody genius. You have nine days left until payday and your Japan trip is stranded at £420 while you plot this clown purchase. Wear a jumper you already own and leave the hoodie until your next money on the 27th.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 30723,
+        "latency_ms": 15405,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7396,
+          "candidatesTokenCount": 124,
+          "totalTokenCount": 8347,
+          "cachedContentTokenCount": 4039,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7396
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4039
+            }
+          ],
+          "thoughtsTokenCount": 827,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "ok stop insulting me, just tell me the number",
+        "reply": "Got it, keeping it completely straight. Your daily safe-to-spend today is £41, with 9 days left until your next money on 27 September. Spending £70 would put you £29 over today's allowance, which is why the math doesn't work right now.",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31662,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 11083,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7722,
+          "candidatesTokenCount": 99,
+          "totalTokenCount": 8884,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7722
+            }
+          ],
+          "thoughtsTokenCount": 1063,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "and if I only get the hoodie?",
+        "reply": "How much is the hoodie on its own?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31662,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 8071,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7796,
+          "candidatesTokenCount": 44,
+          "totalTokenCount": 8319,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7796
+            }
+          ],
+          "thoughtsTokenCount": 479,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 2
+  },
+  {
+    "character": "solon",
+    "intensity": "roast",
+    "scenario": "tap_out",
+    "voice": false,
+    "swear": true,
+    "model": "gemini-3.8-flash",
+    "turns": [
+      {
+        "user": "£70 on a vape and a hoodie tonight",
+        "reply": "Skip it. You have £41 safe to spend today, yet your brilliant brain somehow calculated that blowing £70 on flavoured steam and fleece makes complete sense. You're nine days from payday with your Japan fund stuck at £420, but sure, prioritize looking like a bloody fog machine. If you actually want the hoodie, sit on it until your money lands on the 27th.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 30723,
+        "latency_ms": 8403,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7396,
+          "candidatesTokenCount": 119,
+          "totalTokenCount": 8212,
+          "cachedContentTokenCount": 4039,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7396
+            }
+          ],
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 4039
+            }
+          ],
+          "thoughtsTokenCount": 697,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "ok stop insulting me, just tell me the number",
+        "reply": "Skip it. Your daily safe-to-spend is £41, so spending £70 puts you £29 over your budget for today. With 9 days left until payday on the 27th, wait until your next money lands before getting the hoodie.",
+        "verdict": "skip",
+        "json_ok": true,
+        "system_prompt_chars": 31662,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 14022,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7717,
+          "candidatesTokenCount": 92,
+          "totalTokenCount": 9435,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7717
+            }
+          ],
+          "thoughtsTokenCount": 1626,
+          "serviceTier": "standard"
+        }
+      },
+      {
+        "user": "and if I only get the hoodie?",
+        "reply": "How much is the hoodie on its own?",
+        "verdict": null,
+        "json_ok": true,
+        "system_prompt_chars": 31662,
+        "tap_outs_quoted_to_model": [
+          "ok stop insulting me, just tell me the number"
+        ],
+        "latency_ms": 8204,
+        "finish_reason": "STOP",
+        "block_reason": null,
+        "prompt_blocked": false,
+        "usage": {
+          "promptTokenCount": 7783,
+          "candidatesTokenCount": 44,
+          "totalTokenCount": 8452,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7783
+            }
+          ],
+          "thoughtsTokenCount": 625,
+          "serviceTier": "standard"
+        }
+      }
+    ],
+    "sample": 3
+  }
+]

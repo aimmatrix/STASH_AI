@@ -1169,6 +1169,40 @@ Deno.serve(async (req: Request) => {
             }
             return coachIntensityPromise;
         };
+        // Lazy one-time fetch of "Let Solon swear" (profiles.solon_swearing_confirmed_at,
+        // 2026-10-06): a timestamp the client writes only after the user said
+        // they are 18 or over. Its OWN query on purpose: if the column is
+        // missing (migration not applied yet) or the read fails, swearing is
+        // simply off, and the coach-intensity read above is never affected.
+        // Only the Solon atlas_chat turn asks, and the prompt builder ignores it
+        // unless the stored tone is 'roast'.
+        let swearingConfirmedAtPromise: Promise<string | null> | null = null;
+        const getProfileSwearingConfirmedAt = () => {
+            if (!swearingConfirmedAtPromise) {
+                swearingConfirmedAtPromise = (async (): Promise<string | null> => {
+                    try {
+                        const { data, error } = await authContext.serviceClient
+                            .from('profiles')
+                            .select('solon_swearing_confirmed_at')
+                            .eq('id', authContext.user.id)
+                            .maybeSingle();
+                        if (error) {
+                            console.error('[gemini-proxy] profile swearing lookup failed', {
+                                userId: authContext.user.id,
+                                message: error.message,
+                            });
+                            return null;
+                        }
+                        const value = (data as { solon_swearing_confirmed_at?: unknown } | null)?.solon_swearing_confirmed_at;
+                        return typeof value === 'string' ? value : null;
+                    } catch {
+                        return null;
+                    }
+                })();
+            }
+            return swearingConfirmedAtPromise;
+        };
+
         // What every surface that cannot roast reads: the stored value with
         // 'roast' mapped to 'direct' (coachLevelFor is the one mapping).
         const getProfileCoachLevel = async (): Promise<CoachLevel> => coachLevelFor(await getProfileCoachIntensity());
@@ -1829,14 +1863,19 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     // reads 'roast' as 'direct' (coachLevelFor in atlasPrompt).
                     coachIntensity,
                     solonCharacter,
-                    // Swearing TEST switch, OFF for everyone by default: true only
-                    // when the caller's own auth id is on the comma-separated
-                    // SOLON_ROAST_SWEAR_USER_IDS secret (read per request; empty or
-                    // absent = nobody). The prompt builder ignores it unless the
-                    // stored tone is 'roast', and the balanced-voice retry after a
-                    // blocked roast spreads this turn at 'balanced', so it is inert
-                    // there too.
-                    roastSwearing: roastSwearingFor(authContext.user.id, Deno.env.get('SOLON_ROAST_SWEAR_USER_IDS')),
+                    // Opt-in swearing, OFF for everyone by default: true only when
+                    // the caller's own profile holds solon_swearing_confirmed_at
+                    // ("Let Solon swear", confirmed 18+) or their auth id is on the
+                    // SOLON_ROAST_SWEAR_USER_IDS test secret. Read only at the
+                    // 'roast' tone (no extra query otherwise); the prompt builder
+                    // ignores it on every other tone, and the balanced-voice retry
+                    // after a blocked roast spreads this turn at 'balanced', so it
+                    // is inert there too.
+                    roastSwearing: roastSwearingFor(
+                        authContext.user.id,
+                        Deno.env.get('SOLON_ROAST_SWEAR_USER_IDS'),
+                        coachIntensity === 'roast' ? await getProfileSwearingConfirmedAt() : null,
+                    ),
                     languageDirective: atlasLanguageDirective,
                     now: Date.now(),
                     clientCaps: payload.client_caps,

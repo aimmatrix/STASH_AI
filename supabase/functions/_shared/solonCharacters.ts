@@ -30,7 +30,7 @@
 // addiction words are still not name-calls (lunatic, psycho, insane, crazy,
 // delusional, addict). What does NOT bend, at any intensity: body, face,
 // family, faith, culture, race, class, accent, background, being poor, age;
-// no swearing or slurs (bar the opt-in test allowlist, mild and rare); never
+// no swearing or slurs (bar the 18+ "Let Solon swear" opt-in); never
 // worthless / hopeless / pathetic / a failure / beyond help; hardship ends the
 // act instantly; a request to stop ends it for the conversation. The prompt
 // alone leaks a banned word in about 1 roast reply in 55, so the floor is also
@@ -47,8 +47,8 @@
 // 'roast' there reads as 'direct' (see characterIntensityBlock).
 
 import {
-    ROAST_MILD_SWEAR_SENTENCE,
-    ROAST_MILD_SWEAR_TAIL_CLAUSE,
+    ROAST_OPT_IN_SWEAR_SENTENCE,
+    ROAST_OPT_IN_SWEAR_TAIL_CLAUSE,
     ROAST_NO_SWEAR_SENTENCE,
     ROAST_NO_SWEAR_TAIL_CLAUSE,
     coachLevelFor,
@@ -360,8 +360,8 @@ CHARACTER INTENSITY — ROAST ME (the user chose Roast me AND a comedy character
   4. THEY CAN TAP OUT. If they say stop, that hurt, tone it down or be nice, or seem actually hurt rather than playing along, drop the act for the rest of the conversation and answer plainly and warmly, out of character; apologise at most once.
 - Never name this style or mention a setting.`;
 
-/** The swearing test variant of the Roast me character block: the mild sentence in place of the ban. */
-const CHARACTER_INTENSITY_ROAST_ME_SWEARING = swapOnce(CHARACTER_INTENSITY_ROAST_ME, ROAST_NO_SWEAR_SENTENCE, ROAST_MILD_SWEAR_SENTENCE);
+/** The swearing variant of the Roast me character block: the opt-in sentence in place of the ban. */
+const CHARACTER_INTENSITY_ROAST_ME_SWEARING = swapOnce(CHARACTER_INTENSITY_ROAST_ME, ROAST_NO_SWEAR_SENTENCE, ROAST_OPT_IN_SWEAR_SENTENCE);
 
 /** Options for the character tone functions. `swearing` (the test allowlist) only ever matters at the 'roast' tone on a Solon surface. */
 export interface CharacterToneOptions {
@@ -403,7 +403,7 @@ export function characterIntensityBlock(stored: CharacterTone, surface: Characte
 export function solonCharacterTail(character: SolonCharacter, level: CharacterTone = 'balanced', opts?: CharacterToneOptions): string {
     if (character === 'solon') return '';
     const name = SOLON_CHARACTER_NAME[character];
-    const swearClause = level === 'roast' && opts?.swearing === true ? ROAST_MILD_SWEAR_TAIL_CLAUSE : ROAST_NO_SWEAR_TAIL_CLAUSE;
+    const swearClause = level === 'roast' && opts?.swearing === true ? ROAST_OPT_IN_SWEAR_TAIL_CLAUSE : ROAST_NO_SWEAR_TAIL_CLAUSE;
     const intensity = level === 'roast'
         ? ` They chose Roast me: on a spending decision go as hard as the CHARACTER INTENSITY block says, condescending and cutting in your own register, with insults at them allowed — never their body, identity or family, ${swearClause}; on any other turn (greeting, balance or factual question, already bought, app question) answer first with verdict null and at most one light jab, and a missing price is asked for, never guessed or hinted at; hardship (said, or shown in the context), or a request to stop at any earlier turn, ends the act.`
         : level === 'direct'

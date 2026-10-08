@@ -43,7 +43,9 @@ import { translateUiString } from '../lib/i18n/translationStore';
 import { buildAtlasContext } from '../lib/atlasContext';
 import type { AtlasFinancialContext } from '../lib/gemini_v2';
 import { supabase } from '../lib/supabase';
+import { useCoachIntensity } from '../hooks/useCoachIntensity';
 import { currentSolonCharacter, loadSolonCharacter, useSolonCharacter } from '../hooks/useSolonCharacter';
+import { useSolonSwearing } from '../hooks/useSolonSwearing';
 import { CALL_CHARACTER_DEADLINE_MS, CALL_GREETING_IDENTITY_DEADLINE_MS, awaitWithDeadline, resolveCallIdentity } from '../lib/solonCallIdentity';
 import { markSolonCallMounted } from '../lib/solonCallRoute';
 import { SOLON_CHARACTER_CHIP_A11Y, type SolonCharacter } from '../lib/solonCharacter';
@@ -161,6 +163,11 @@ export default function SolonCall() {
     // Roast Me sheet and Profile row via the single in-memory store.
     const [userId, setUserId] = useState<string | null>(null);
     const { character, setCharacter } = useSolonCharacter(userId);
+    // Style + swearing in the call's own "Who's talking?" sheet, the same
+    // controls as the Solon chat sheet. The server reads both from the profile
+    // on every turn, so a change takes effect on the next thing Solon says.
+    const { level: coachLevel, setLevel: setCoachLevel } = useCoachIntensity(userId);
+    const { on: solonSwearing, saving: solonSwearingSaving, setOn: setSolonSwearing } = useSolonSwearing(userId);
     const [characterPickerVisible, setCharacterPickerVisible] = useState(false);
 
     const activeRef = useRef(true);                       // false once the user ends the call
@@ -1733,6 +1740,11 @@ export default function SolonCall() {
                 value={character}
                 source="call"
                 onSelect={(next) => { void setCharacter(next, 'call'); }}
+                style={coachLevel}
+                onStyleChange={(level) => { void setCoachLevel(level, 'call'); }}
+                swearing={solonSwearing}
+                swearingSaving={solonSwearingSaving}
+                onSwearingChange={(on) => { void setSolonSwearing(on); }}
                 onDismiss={() => setCharacterPickerVisible(false)}
             />
         </View>

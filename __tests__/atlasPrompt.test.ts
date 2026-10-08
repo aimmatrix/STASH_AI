@@ -692,7 +692,7 @@ describe('Roast me — the assembled Solon and Atlas prompts', () => {
     // ── the swearing TEST switch (2026-09-30): roastSwearing is an explicit boolean the proxy sets for an allowlisted id ──
     describe('the swearing test switch, through the assembled prompts', () => {
         const NO_SWEAR = 'No swearing, no slurs, nothing sexual (this app has minors).';
-        const MILD_MARK = 'Mild British swearing is allowed for comic emphasis';
+        const MILD_MARK = 'SWEARING IS ON: they switched it on themselves and confirmed they are 18 or over.';
         const f = (over: Partial<AtlasTurnInput>) => ({ ...over });
 
         it('flag absent, false or undefined gives the identical roast prompt: no-swearing line present, no mild line, no f-word text change', () => {
@@ -716,8 +716,7 @@ describe('Roast me — the assembled Solon and Atlas prompts', () => {
                     const off = buildSolonSystemPrompt(build({ ...ROAST, solonCharacter: character }));
                     expect(on).not.toBe(off);
                     expect(on).toContain(MILD_MARK);
-                    expect(on).toContain('never the f-word or the c-word');
-                    expect(on).toContain('never a slur, nothing sexual');
+                    expect(on).toContain('Never the f-word or the c-word, never a slur of any kind, nothing sexual');
                     expect(on).not.toContain(NO_SWEAR);
                     expect(on).not.toMatch(/no swearing/i);
                     // Both places the switch has to reach (the tone block and the last-rule tail).
