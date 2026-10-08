@@ -2,7 +2,7 @@
 -- Goal coach V1: accepted goal plans + an idempotent personal-goal saving RPC
 -- 2026-10-08
 --
--- STAGED, NOT APPLIED. Apply BY NAME through MCP apply_migration
+-- APPLIED 2026-10-08 as version 20261008220034. Apply BY NAME through MCP apply_migration
 -- (name: goal_plans), never `supabase db push` (local migrations without a
 -- remote row). Release order:
 --   1. this migration
