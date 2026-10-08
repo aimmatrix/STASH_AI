@@ -87,6 +87,8 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         'components/WeeklyRecapModal.tsx',
         'components/SubscriptionBilledModal.tsx',
         'components/RoastMeModal.tsx',
+        // Added 2026-10-08: the one-time Atlas memory opt-in, auto-presented in the Atlas chat.
+        'components/chat/AtlasMemoryPrompt.tsx',
         'components/FeatureTourModal.tsx',
         // Converted 2026-09-15: the remaining auto-presented transparent Modals.
         'components/achievements/NewBadgeModal.tsx',
