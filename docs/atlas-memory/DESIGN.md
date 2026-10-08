@@ -17,7 +17,7 @@ Binding contract for the backend (A) and client (B) work. If you must deviate, n
   nothing says "saved/remembered/updated" unless the write succeeded.
 - Memory text never goes to PostHog, Sentry, `ai_calls.meta` or console logs.
 
-## Data model — migration `supabase/migrations/20261008150000_atlas_memory.sql` (STAGED, NOT APPLIED)
+## Data model — migration `supabase/migrations/20261008160000_atlas_memory.sql` (STAGED, NOT APPLIED)
 All tables: `user_id uuid not null references auth.users(id) on delete cascade` (account
 deletion cascades; `delete_user_account()` is NOT redefined). RLS on. Authenticated may only
 SELECT own rows; anon nothing. All mutations via RPCs below.
@@ -90,7 +90,7 @@ taken from the verified JWT, never from the payload):
   - Returns `{saved:[{id,fact,revision}], updated:[...], resolved:[...], conflicts:[ids],
     paused:bool}`; whole function is one transaction.
 
-Migration `20261008150100_atlas_plan_action_memory.sql` (STAGED): redefine
+Migration `20261008160100_atlas_plan_action_memory.sql` (STAGED): redefine
 `atlas_apply_plan_action` copying the LATEST definition (20260929123403) verbatim, plus:
 - new kind `add_planned_bill {label 1..80, amount >0 <=1e6, due_date >= current_date}` →
   insert `planned_cashflows(direction 'expense', source 'bill', currency = profile currency,
