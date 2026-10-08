@@ -2,8 +2,8 @@
 -- 2026-10-08 (live version 20261008020237 "free_access_hardening") via MCP
 -- apply_migration by NAME, never `supabase db push`, after a staging rehearsal
 -- on Supabase branch free-access-staging (acbrafzoiirycpboviud), seeded from a
--- schema-only dump of production. Edge functions NOT yet deployed to production
--- (see docs/reviews/free-access-hardening-2026-10-08.md, "Status").
+-- schema-only dump of production. The edge functions that read it were deployed
+-- the same day (see docs/reviews/free-access-hardening-2026-10-08.md, "Status").
 --
 -- Closes the free-Pro routes found in docs/reviews/free-trial-creator-abuse-review-2026-10-08.md
 -- and in the follow-up inventory of every server write that can grant Pro:

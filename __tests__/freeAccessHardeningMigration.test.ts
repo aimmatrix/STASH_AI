@@ -18,8 +18,9 @@ const sql = readFileSync(join(__dirname, '..', 'supabase', 'migrations', '202610
 const code = sql.split('\n').filter(l => !l.trim().startsWith('--')).join('\n');
 
 describe('free-access hardening migration', () => {
-    it('is staged, applied by name, never db push, with rollback notes', () => {
-        expect(sql).toContain('STAGED, NOT APPLIED');
+    it('records how it was applied: by name, never db push, with rollback notes', () => {
+        expect(sql).toMatch(/APPLIED to inilmwnucqhxdnznlidt/);
+        expect(sql).toContain('apply_migration by NAME');
         expect(sql).toContain('never `supabase db push`');
         expect(sql).toContain('Rollback:');
     });
