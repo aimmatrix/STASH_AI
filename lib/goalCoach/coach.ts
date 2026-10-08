@@ -83,12 +83,35 @@ export interface CoachGoal {
 export interface CoachActivity {
     amount: number;
     created_at: string;
+    /** goal_contributions.id, when known: lets a just-recorded saving that the
+     *  list already holds be counted once, not twice. */
+    id?: string;
+}
+
+/**
+ * Contribution rows as the coach should see them: net of withdrawals, with
+ * fully withdrawn (undone) rows dropped, so a saving that was taken back never
+ * counts as "paid" for the due prompt, the next date or the projection.
+ */
+export function coachActivityFrom(rows: {
+    id?: string;
+    amount: number;
+    withdrawn_amount?: number | null;
+    fully_withdrawn_at?: string | null;
+    created_at: string;
+}[]): CoachActivity[] {
+    return rows
+        .filter((c) => !c.fully_withdrawn_at)
+        .map((c) => ({ id: c.id, amount: Math.max(0, (Number(c.amount) || 0) - (Number(c.withdrawn_amount) || 0)), created_at: c.created_at }))
+        .filter((c) => c.amount > 0);
 }
 
 export interface JustRecorded {
     amount: number;
     /** current_amount BEFORE the contribution (goal currency). */
     previousTotal: number;
+    /** goal_contributions.id of the saving, when the save reported it. */
+    contributionId?: string;
 }
 
 export interface CoachInput {
@@ -250,8 +273,12 @@ export function deriveCoachView(input: CoachInput): CoachView {
     const planAmountMinor = plan ? toMinor(plan.amount, cur) : 0;
     // The next date still asking for money: today's date counts only until
     // something is recorded today (including the contribution just made).
+    // The just-recorded saving counts once: skip adding it when the activity
+    // list was refreshed before markRecorded and already holds that row.
+    const justId = input.justRecorded?.contributionId;
+    const justInActivity = !!justId && !!input.activity?.some((a) => a.id === justId);
     const recordedToday = (input.activity ? contributedSince(input.activity, todayKey) : 0)
-        + (input.justRecorded?.amount ?? 0);
+        + (justInActivity ? 0 : (input.justRecorded?.amount ?? 0));
     // "Not this time" skips the dates up to snoozedUntil, so the next date (and
     // the finish projected from it) starts after the snooze, never on a date
     // the user just said no to.

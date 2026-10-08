@@ -125,22 +125,26 @@ export async function resolvePersonalSaveGoalAmount(
     userId: string,
     goalId: string,
     typedProfileAmount: number,
-): Promise<{ goalAmount: number; goalCurrency: string; profileCurrency: string } | null> {
+): Promise<{ goalAmount: number; goalCurrency: string; profileCurrency: string; profileCurrencySet: boolean } | null> {
     const [{ data: goalRow }, { data: profileRow }] = await Promise.all([
         supabase.from('goals').select('currency_code').eq('id', goalId).maybeSingle(),
         supabase.from('profiles').select('currency_code').eq('id', userId).maybeSingle(),
     ]);
 
+    // record_personal_goal_saving falls back to 'GBP' for a blank profile
+    // currency, this resolver to the goal's; callers use the idempotent RPC
+    // only when the profile currency is set, so the two can never disagree.
+    const profileCurrencySet = !!profileRow?.currency_code;
     const profileCurrency = profileRow?.currency_code || goalRow?.currency_code || 'GBP';
     const goalCurrency = goalRow?.currency_code || profileCurrency;
 
     if (goalCurrency === profileCurrency) {
-        return { goalAmount: typedProfileAmount, goalCurrency, profileCurrency };
+        return { goalAmount: typedProfileAmount, goalCurrency, profileCurrency, profileCurrencySet };
     }
 
     const converted = await convertAmount(typedProfileAmount, profileCurrency, goalCurrency);
     if (!converted) return null;
-    return { goalAmount: converted.converted, goalCurrency, profileCurrency };
+    return { goalAmount: converted.converted, goalCurrency, profileCurrency, profileCurrencySet };
 }
 
 /**
@@ -319,8 +323,9 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             // the contribution, debits the wallet and writes the audit row, keyed
             // by the request id the sheet minted when it opened. A retry after a
             // lost response returns the stored contribution and changes nothing.
-            // Falls through to the legacy calls only when the RPC is not deployed.
-            if (opts.requestId) {
+            // Falls through to the legacy calls when the RPC is not deployed, or
+            // when the profile has no currency (the RPC would refuse it).
+            if (opts.requestId && conv.profileCurrencySet) {
                 const rate = conv.goalCurrency === conv.profileCurrency ? 1 : conv.goalAmount / amount;
                 const { data: rec, error: recErr } = await supabase.rpc('record_personal_goal_saving', {
                     p_goal_id: goalIdArg,

@@ -28,6 +28,7 @@ import type { PlanImpact } from '../../lib/goalCoach/money';
 import {
     isScheduledCadence,
     localDayKey,
+    nextDueOnOrAfter,
     projectFinish,
     storedDateToKey,
     toMajor,
@@ -96,6 +97,11 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
 
     const remainingMinor = Math.max(0, toMinor(goal.target_amount - goal.current_amount, cur));
     const todayKey = localDayKey(new Date());
+    // The existing plan's next date on its own schedule (null for no plan or
+    // a when-paid plan).
+    const planNextKey = plan?.firstDueDate && isScheduledCadence(plan.cadence)
+        ? nextDueOnOrAfter(plan.firstDueDate, plan.cadence, todayKey)
+        : null;
 
     const seed = useCallback((nextMode: PlanSheetMode) => {
         const seedKey = `${nextMode}:${plan?.revision ?? 0}`;
@@ -117,7 +123,9 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
         if (nextMode === 'set') amountMinor = plan ? toMinor(plan.amount, cur) : null;
         setAmountText(amountMinor ? String(toMajor(amountMinor, cur)) : '');
         setCadence(baseCadence);
-        setStartKey(plan?.firstDueDate && (dayNumberFromKey(plan.firstDueDate) ?? 0) >= (dayNumberFromKey(todayKey) ?? 0) ? plan.firstDueDate : todayKey);
+        // Adjusting keeps the plan's own rhythm (its weekday / day of month):
+        // start from its next date, not today.
+        setStartKey(planNextKey ?? todayKey);
         setReason(plan?.reason ?? '');
         setConstraintNote(plan?.constraintNote ?? '');
         setCheckpointText(plan?.checkpointAmount != null ? String(plan.checkpointAmount) : '');
@@ -125,7 +133,7 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
         setOptionsOpen(false);
         setMessage(null);
         requestIdRef.current = null;
-    }, [plan, capacity, cur, remainingMinor, view?.facts.requiredMinor, todayKey]);
+    }, [plan, planNextKey, capacity, cur, remainingMinor, view?.facts.requiredMinor, todayKey]);
 
     useImperativeHandle(ref, () => ({
         open: (nextMode) => {
@@ -303,7 +311,10 @@ export const GoalPlanSheet = forwardRef<GoalPlanSheetRef, GoalPlanSheetProps>(fu
     if (nextPaydayKey && nextPaydayKey !== todayKey) {
         startOptions.push({ key: nextPaydayKey, label: fillTokens(t('Payday, {date}'), { '{date}': defaultFormatDay(nextPaydayKey) }) });
     }
-    if (plan?.firstDueDate && !startOptions.some((o) => o.key === startKey)) {
+    if (planNextKey && !startOptions.some((o) => o.key === planNextKey)) {
+        startOptions.push({ key: planNextKey, label: defaultFormatDay(planNextKey) });
+    }
+    if (!startOptions.some((o) => o.key === startKey)) {
         startOptions.push({ key: startKey, label: defaultFormatDay(startKey) });
     }
 

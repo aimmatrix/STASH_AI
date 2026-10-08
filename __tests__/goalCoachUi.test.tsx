@@ -142,6 +142,17 @@ describe('GoalPlanSheet', () => {
         expect(savePlan.mock.calls[2][0]).toMatchObject({ amount: 20, cadence: 'weekly', firstDueDate: todayKey, reminders: 'in_app' });
     });
 
+    it('adjusting a plan keeps its weekday: it starts from the plan\'s next date, not today', async () => {
+        // A weekly plan that started 3 days ago: its next date is 4 days from today.
+        const dayKey = (offset: number) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+        const existing = plan({ firstDueDate: dayKey(-3) });
+        const { ref, savePlan } = setup({ plan: existing });
+        act(() => ref.current!.open('tight'));
+        savePlan.mockResolvedValueOnce({ status: 'saved', plan: existing, duplicate: false });
+        await act(async () => { fireEvent.press(screen.getByText('Use this plan')); });
+        expect(savePlan.mock.calls[0][0]).toMatchObject({ amount: 10, cadence: 'weekly', firstDueDate: dayKey(4) });
+    });
+
     it('labels an unchecked plan and a capped hold honestly', () => {
         const { ref } = setup({
             capacity: { status: 'unknown', reason: 'not_enough_history' },

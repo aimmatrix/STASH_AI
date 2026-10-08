@@ -3,7 +3,7 @@
  * Copy fixtures below are synthetic, not live user data.
  */
 import { estimateCapacity, type Capacity, type CapacityInputs } from '../lib/goalCoach/capacity';
-import { deriveCoachView, planSummaryLine, snoozeUntilKey, suggestCheckpoint, type CoachInput } from '../lib/goalCoach/coach';
+import { coachActivityFrom, deriveCoachView, planSummaryLine, snoozeUntilKey, suggestCheckpoint, type CoachInput } from '../lib/goalCoach/coach';
 import type { GoalPlan } from '../lib/goalCoach/types';
 
 const fmtDay = (k: string) => k;
@@ -165,6 +165,30 @@ describe('after a contribution', () => {
         const v = run({ goal: goal({ current_amount: 40 }), plan: plan(), justRecorded: { amount: 20, previousTotal: 20 } });
         expect(v.detail).not.toContain('moves your finish');
         expect(v.detail).toBe('13 planned contributions to go.');
+    });
+
+    it('a just-recorded saving already in the refreshed activity is counted once', () => {
+        // The screen refreshes contributions before markRecorded, so the new row
+        // is in activity too. It must not read as "paid twice today" and claim
+        // the finish moved.
+        const v = run({
+            goal: goal({ current_amount: 40 }),
+            plan: plan(),
+            activity: [{ id: 'c1', amount: 20, created_at: new Date(2026, 9, 8, 12).toISOString() }],
+            justRecorded: { amount: 20, previousTotal: 20, contributionId: 'c1' },
+        });
+        expect(v.detail).not.toContain('moves your finish');
+        expect(v.detail).toBe('13 planned contributions to go.');
+    });
+
+    it('an undone saving does not count as paid: the due prompt stays', () => {
+        const activity = coachActivityFrom([
+            { id: 'c1', amount: 20, withdrawn_amount: 20, fully_withdrawn_at: '2026-10-08T12:05:00Z', created_at: '2026-10-08T12:00:00Z' },
+        ]);
+        expect(activity).toEqual([]);
+        expect(run({ plan: plan(), activity }).state).toBe('plan_due');
+        // A partial withdrawal leaves the net amount.
+        expect(coachActivityFrom([{ amount: 20, withdrawn_amount: 5, created_at: '2026-10-08T12:00:00Z' }])[0].amount).toBe(15);
     });
 });
 

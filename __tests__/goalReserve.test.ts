@@ -870,4 +870,22 @@ describe('an accepted plan replaces the deadline-derived reservation', () => {
         });
         expect(r.requestedTotal).toBe(70); // 12 and 19 Aug
     });
+
+    it('cycle: re-saving a plan mid-cycle does not let earlier contributions cancel the newer hold', () => {
+        // Accepted again on 10 Aug (e.g. only the reason changed). £70 paid on
+        // 29 Jul and 5 Aug covered dates the new hold no longer counts; only
+        // contributions from 10 Aug on count against the £70 still held.
+        const r = deriveCycleGoalHold({
+            goals: [goal({ id: 'a', target_date: null, current_amount: 70, plan: plan({ acceptedDay: '2026-08-10' }) })],
+            cycleStart: new Date(2026, 6, 25),
+            nextPayday: new Date(2026, 7, 25),
+            now: new Date(2026, 7, 10, 12),
+            contributions: [
+                { goal_id: 'a', amount: 35, created_at: new Date(2026, 6, 29) },
+                { goal_id: 'a', amount: 35, created_at: new Date(2026, 7, 5) },
+            ],
+        });
+        expect(r.requestedTotal).toBe(70);
+        expect(r.lines[0].contributedThisCycle).toBe(0);
+    });
 });
