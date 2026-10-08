@@ -606,10 +606,11 @@ export const Analytics = {
   solonFreeCallStarted: () => track('solon_free_call_started'),
 
   // Atlas memory opt-in popup (components/chat/AtlasMemoryPrompt). Counts only:
-  // never any memory text. shown → answered(enabled | not_now) is the pickup
-  // funnel for the memory feature. Added 2026-10-08.
+  // never any memory text. shown → answered(enabled | not_now | closed) is the
+  // pickup funnel for the memory feature; `closed` = Back / screen-reader escape,
+  // which records no answer. Added 2026-10-08.
   atlasMemoryPromptShown: () => track('atlas_memory_prompt_shown'),
-  atlasMemoryPromptAnswered: (answer: 'enabled' | 'not_now') =>
+  atlasMemoryPromptAnswered: (answer: 'enabled' | 'not_now' | 'closed') =>
     track('atlas_memory_prompt_answered', { answer }),
 
   // First-run "First Wins" — the persistent 3-win checklist. The funnel

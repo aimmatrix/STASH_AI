@@ -15,7 +15,9 @@
  *
  * "Turn on memory" = atlas_memory_set_enabled(true). "Not now" = the same
  * dismissed-offer flag the in-chat card writes, so nobody is asked twice.
- * Neither needs an AI call or a chat quota.
+ * Android Back / VoiceOver escape only CLOSE it (`close`): nothing is written, so
+ * a reflex Back is not a permanent "no" (the once-per-session latch still stops
+ * it nagging). Neither needs an AI call or a chat quota.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -24,6 +26,7 @@ import { Analytics } from '../lib/analytics';
 import { dismissMemoryOffer, fetchMemorySettings, setMemoryEnabled } from '../lib/atlasMemory';
 import {
     MEMORY_PROMPT_DELAY_MS,
+    MEMORY_PROMPT_TURN_ON_TIMEOUT_MS,
     markMemoryPromptHandledThisSession,
     shouldOfferMemoryPrompt,
     wasMemoryPromptHandledThisSession,
@@ -47,26 +50,33 @@ export function useAtlasMemoryPrompt({ userId, eligible, blocked, engaged }: {
 
     const engagedRef = useRef(false);
     if (engaged) engagedRef.current = true;
+    // In-flight dedupe for the settings read. NOT cleared by `eligible` flickering:
+    // the screen's `loading` flips true again whenever its messages reload (a new
+    // conversation id, a token-refresh `user`), and a read whose result was dropped
+    // on that cleanup would never be retried, so the popup would silently not show.
     const readFor = useRef<string | null>(null);
     // Synchronous latch: two taps in one frame must not run the call twice.
     const inFlight = useRef(false);
+    const mounted = useRef(true);
+    useEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; };
+    }, []);
 
     // One settings read per signed-in user per visit, and only when it could matter.
     useEffect(() => {
         if (!eligible || !userId || engagedRef.current) return;
         if (wasMemoryPromptHandledThisSession(userId) || readFor.current === userId) return;
         readFor.current = userId;
-        let live = true;
         fetchMemorySettings()
             .then((settings) => {
-                if (!live) return;
+                if (!mounted.current) return;
                 const ask = shouldOfferMemoryPrompt(settings);
                 // Already chose / dismissed: nothing to ask until the app restarts.
                 if (!ask) markMemoryPromptHandledThisSession(userId);
                 setUndecided(ask);
             })
-            .catch(() => { if (live) setUndecided(false); });
-        return () => { live = false; };
+            .catch(() => { if (mounted.current) setUndecided(false); });
     }, [eligible, userId]);
 
     // Show once, after a calm pause. Any change in the screen restarts the pause.
@@ -93,8 +103,15 @@ export function useAtlasMemoryPrompt({ userId, eligible, blocked, engaged }: {
         if (inFlight.current) return;
         inFlight.current = true;
         setStatus('working');
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-            const result = await setMemoryEnabled(true);
+            // A request that never answers is a failure, so the popup can never get stuck.
+            const result = await Promise.race([
+                setMemoryEnabled(true),
+                new Promise<{ ok: false }>((resolve) => {
+                    timer = setTimeout(() => resolve({ ok: false }), MEMORY_PROMPT_TURN_ON_TIMEOUT_MS);
+                }),
+            ]);
             if (!result.ok) { setStatus('failed'); return; }
             Analytics.atlasMemoryPromptAnswered('enabled');
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -102,10 +119,12 @@ export function useAtlasMemoryPrompt({ userId, eligible, blocked, engaged }: {
         } catch {
             setStatus('failed');
         } finally {
+            if (timer) clearTimeout(timer);
             inFlight.current = false;
         }
     }, []);
 
+    /** The explicit, permanent "no": the shared dismissed-offer flag. */
     const notNow = useCallback(() => {
         if (inFlight.current) return;
         Analytics.atlasMemoryPromptAnswered('not_now');
@@ -113,5 +132,12 @@ export function useAtlasMemoryPrompt({ userId, eligible, blocked, engaged }: {
         void dismissMemoryOffer();
     }, []);
 
-    return { visible, status, shownThisVisit, turnOn, notNow };
+    /** Android Back / VoiceOver escape: close without recording an answer. */
+    const close = useCallback(() => {
+        if (inFlight.current) return;
+        Analytics.atlasMemoryPromptAnswered('closed');
+        setVisible(false);
+    }, []);
+
+    return { visible, status, shownThisVisit, turnOn, notNow, close };
 }

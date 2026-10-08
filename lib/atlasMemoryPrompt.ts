@@ -24,6 +24,9 @@ import type { MemorySettings } from './atlasMemoryParse';
 /** Pause after the screen settles before the popup appears, so it never lands mid-transition. */
 export const MEMORY_PROMPT_DELAY_MS = 1500;
 
+/** "Turn on memory" that has not answered by now is a failure, so the popup is never stuck. */
+export const MEMORY_PROMPT_TURN_ON_TIMEOUT_MS = 10000;
+
 /**
  * Pure: should this account be asked? `null` settings = the read failed or has
  * not landed, which is "unknown", never "undecided": no popup.

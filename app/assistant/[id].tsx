@@ -5,7 +5,7 @@ import { localShoppingAtlasSnapshot } from '../../lib/shoppingAtlasContext';
 import { isFeatureAvailable } from '../../lib/featureGates';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet from '@gorhom/bottom-sheet';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
@@ -4033,15 +4033,20 @@ export default function Chat() {
     // It never competes with another surface: it waits for a calm screen, and it
     // sits out the whole visit when the user is already doing something (sending,
     // or arrived by a deep link: ?ask=, ?roast=, a check-in, "Discuss with
-    // Atlas") or has just met the first-visit intro. Captured at mount because
-    // those params are cleared as soon as they are consumed.
-    const memoryPromptEntryRef = useRef(Boolean(
-        params.ask || params.roast || params.checkin || params.findMoney || params.memory,
-    ));
+    // Atlas") or has just met the first-visit intro. Latched the moment a param
+    // shows up (at mount, or on a link delivered to an already-open Atlas),
+    // because those params are cleared as soon as they are consumed.
+    const memoryPromptEntryRef = useRef(false);
+    if (params.ask || params.roast || params.checkin || params.findMoney || params.memory) {
+        memoryPromptEntryRef.current = true;
+    }
+    // A screen covered by another route must neither show the popup nor spend its
+    // once-per-session ask.
+    const isScreenFocused = useIsFocused();
     const memoryPrompt = useAtlasMemoryPrompt({
         userId: user?.id,
         eligible: persona === 'atlas' && !loading && atlasIntroChecked,
-        blocked: drawerVisible || paywallVisible || proSheetVisible || personaMenuVisible
+        blocked: !isScreenFocused || drawerVisible || paywallVisible || proSheetVisible || personaMenuVisible
             || historyCoachActive || personaCoachActive || heatSheetVisible || roastPreparing,
         engaged: sending || atlasIntroVisible || memoryPromptEntryRef.current,
     });
@@ -5498,6 +5503,7 @@ export default function Chat() {
                     status={memoryPrompt.status}
                     onTurnOn={memoryPrompt.turnOn}
                     onNotNow={memoryPrompt.notNow}
+                    onClose={memoryPrompt.close}
                 />
             ) : null}
 
