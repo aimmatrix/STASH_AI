@@ -1210,6 +1210,20 @@ describe('re-verification fixes', () => {
         expect(JSON.parse(attachMemoryToEnvelope(pure, emptyMemoryEnvelope('on'))).text_reply).toBe('You have £120 spare.');
     });
 
+    it('B: an ordinary "and saved/moved" sentence with no card is not a claim on a memory turn', () => {
+        for (const state of ['on', 'off', 'undecided'] as const) {
+            const t = turn({ userMessage: 'How did I do this month?', memory: memory(state, []) });
+            for (const reply of [
+                'You cut back on takeaways this month and saved £40.',
+                'Rent went out on the 1st and moved your balance to £200.',
+                'Your pay came in, and updated your safe-to-spend to £310.',
+            ]) {
+                const env = finalizeAtlasResponse({ text: JSON.stringify({ type: 'chat', text_reply: reply, action_proposal: null }) }, t).envelope;
+                expect(JSON.parse(attachMemoryToEnvelope(env, emptyMemoryEnvelope(state))).text_reply).toBe(reply);
+            }
+        }
+    });
+
     it('C: a short update quote is fine when it evidences the changed amount, but not for a save or a bare affirmation', () => {
         const ok = sanitizeMemoryOps([{ op: 'update', memory_id: ID_A, fields: { amount: 2500, currency_code: 'GBP' }, source_quote: "it's now £2,500" }], ctx("it's now £2,500", { allowedIds: allowed }));
         expect(ok.ops).toEqual([{ op: 'update', memory_id: ID_A, expected_revision: 2, fields: { amount: 2500, currency_code: 'GBP' } }]);
@@ -1323,25 +1337,39 @@ describe('B2: what Stash already holds is not recorded or proposed twice', () =>
     });
 
     it('the exact scenario: "the tuition is £1,800" next turn does not get a second add_planned_bill', () => {
-        const records: ExistingRecord[] = [{ kind: 'planned_cashflow', id: ID_C, label: 'Tuition', amount: 2000, due_date: '2026-11-15' }];
         const userSignals = { today: TODAY } as unknown as AtlasTurnInput['userSignals'];
         const proposal = { kind: 'add_planned_bill', label: 'Tuition', amount: 1800, due_date: '2026-11-15' };
-        const run = (rows: MemoryRow[], recs: ExistingRecord[]) => JSON.parse(finalizeAtlasResponse(
-            { text: JSON.stringify({ type: 'chat', text_reply: 'Noted. Tap the button below.', action_proposal: proposal }) },
-            turn({ userMessage: 'Actually the tuition is £1,800', userSignals, memory: { ...memory('on', rows), records: recs } })).envelope);
-        expect(run([row()], records).action_proposal).toBeNull();
-        // Without the record the same proposal stands.
-        expect(run([row()], []).action_proposal).toMatchObject({ kind: 'add_planned_bill', amount: 1800 });
-        // A memory flagged POSSIBLY_RECORDED also suppresses its own card.
-        const flaggedProposal = { ...proposal, memory_id: ID_A };
+        const run = (rows: MemoryRow[], p: Record<string, unknown> = proposal, msg = 'Actually the tuition is £1,800') => JSON.parse(finalizeAtlasResponse(
+            { text: JSON.stringify({ type: 'chat', text_reply: 'Ok.', action_proposal: p }) },
+            turn({ userMessage: msg, userSignals, memory: memory('on', rows) })).envelope);
+        // The memory was recorded as a bill last turn (linked): no second bill.
+        const linked = row({ linked_record_kind: 'planned_cashflow', linked_record_id: ID_C, linked_record: { amount: 2000, due_date: '2026-11-15' } });
+        expect(run([linked]).action_proposal).toBeNull();
+        // An unrecorded memory: the card stands.
+        expect(run([row()]).action_proposal).toMatchObject({ kind: 'add_planned_bill', amount: 1800 });
+        // A memory flagged POSSIBLY_RECORDED suppresses a card for the same thing, with or without memory_id.
         const flagged = row({ possibly_recorded: { kind: 'planned_cashflow', label: 'Tuition', amount: 2000, due_date: '2026-11-15' } });
-        const flaggedRun = JSON.parse(finalizeAtlasResponse(
-            { text: JSON.stringify({ type: 'chat', text_reply: 'Ok.', action_proposal: flaggedProposal }) },
-            turn({ userMessage: 'Actually the tuition is £1,800', userSignals, memory: { ...memory('on', [flagged]), records: [] } })).envelope);
-        expect(flaggedRun.action_proposal).toBeNull();
-        const goal = JSON.parse(finalizeAtlasResponse({ text: JSON.stringify({ type: 'chat', text_reply: 'Ok.', action_proposal: { kind: 'create_goal', name: 'Tuition fund', target_amount: 2000, target_date: '2026-11-15' } }) },
-            turn({ userMessage: 'save for tuition', userSignals, memory: { ...memory('on', [row()]), records } })).envelope);
-        expect(goal.action_proposal).toBeNull();
+        expect(run([flagged], { ...proposal, memory_id: ID_A }).action_proposal).toBeNull();
+        expect(run([flagged]).action_proposal).toBeNull();
+        // A goal for the same obligation is a duplicate too.
+        const goal = { kind: 'create_goal', name: 'Tuition fund', target_amount: 2000, target_date: '2026-11-15' };
+        expect(run([linked], goal, 'save for tuition').action_proposal).toBeNull();
+    });
+
+    it('a record no retrieved memory points at never blocks a card the user asked for', () => {
+        const userSignals = { today: TODAY } as unknown as AtlasTurnInput['userSignals'];
+        // The user has a tuition memory linked to a bill, and asks for an unrelated holiday goal.
+        const linked = row({ linked_record_kind: 'planned_cashflow', linked_record_id: ID_C, linked_record: { amount: 2000, due_date: '2026-11-15' } });
+        const goal = { kind: 'create_goal', name: 'Holiday', target_amount: 500, target_date: '2026-12-20' };
+        const out = JSON.parse(finalizeAtlasResponse(
+            { text: JSON.stringify({ type: 'chat', text_reply: 'Here you go.', action_proposal: goal }) },
+            turn({ userMessage: 'make a goal for a holiday, £500 by 20 December', userSignals, memory: memory('on', [linked, row({ id: ID_B, subject: 'gym', fact: 'Gym membership' })]) })).envelope);
+        expect(out.action_proposal).toMatchObject({ kind: 'create_goal', name: 'Holiday', target_amount: 500 });
+        // And with no memories at all, the same card stands.
+        const none = JSON.parse(finalizeAtlasResponse(
+            { text: JSON.stringify({ type: 'chat', text_reply: 'Here you go.', action_proposal: goal }) },
+            turn({ userMessage: 'make a goal for a holiday, £500 by 20 December', userSignals, memory: memory('on', []) })).envelope);
+        expect(none.action_proposal).toMatchObject({ kind: 'create_goal', name: 'Holiday' });
     });
 
     it('the prompt tells the model about POSSIBLY_RECORDED and a changed figure', () => {

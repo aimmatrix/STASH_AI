@@ -1933,7 +1933,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     chipId: typeof payload.chip_id === 'string' ? payload.chip_id : null,
                     openBankingEnabled: OPEN_BANKING_ENABLED,
                     memory: memoryCtx
-                        ? { state: memoryCtx.state, rows: memoryCtx.rows, focusId: memoryCtx.focusId, todayIso: memoryTodayIso, records: memoryCtx.records }
+                        ? { state: memoryCtx.state, rows: memoryCtx.rows, focusId: memoryCtx.focusId, todayIso: memoryTodayIso }
                         : null,
                 };
                 atlasTurnInput = atlasTurn;

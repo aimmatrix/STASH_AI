@@ -43,7 +43,7 @@ describe('gemini-proxy memory wiring', () => {
     });
 
     it('memory is handed to the prompt only through the turn input, and only when it was loaded', () => {
-        expect(atlasCase).toMatch(/memory: memoryCtx\s*\?\s*\{ state: memoryCtx\.state, rows: memoryCtx\.rows, focusId: memoryCtx\.focusId, todayIso: memoryTodayIso, records: memoryCtx\.records \}\s*:\s*null/);
+        expect(atlasCase).toMatch(/memory: memoryCtx\s*\?\s*\{ state: memoryCtx\.state, rows: memoryCtx\.rows, focusId: memoryCtx\.focusId, todayIso: memoryTodayIso \}\s*:\s*null/);
         // Solon and the other actions never mention it.
         const outside = proxy.slice(0, caseStart) + proxy.slice(caseEnd);
         const lines = outside.split('\n').filter((l) => /memoryCtx|loadMemoryContext\(|runMemoryCapture|sanitizeMemoryOps\(|attachMemoryToEnvelope\(/.test(l));
