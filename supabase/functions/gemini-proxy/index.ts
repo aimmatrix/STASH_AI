@@ -80,6 +80,10 @@ import { CANONICAL_CATEGORIES, finalizeAtlasResponse, purchaseFallbackEnvelope, 
 import { resolveGroundedLinks } from '../_shared/grounding.ts';
 import { sanitizeCaps } from '../_shared/clientCaps.ts';
 import {
+    attachMemoryToEnvelope, emptyMemoryEnvelope, extractRawMemoryOps, isMemoryEligibleTurn, loadMemoryContext, memoryTelemetry,
+    parseMemoryPayload, runMemoryCapture, sanitizeMemoryOps, type MemoryContext, type MemoryDb, type SelectedMemory,
+} from '../_shared/atlasMemory.ts';
+import {
     classifyChatCall,
     cleanWhisperContext,
     finalizeWhisperText,
@@ -245,6 +249,11 @@ function assertPayloadBounds(action: string, payload: unknown): asserts payload 
             assertStringBound(body.contextJSON, 150_000, 'contextJSON');
             assertStringBound(body.userMessage, MAX_USER_MESSAGE_CHARS, 'userMessage');
             assertStringBound(body.exchangeRateNote, 2_000, 'exchangeRateNote');
+            // Atlas memory ids: bounded here, well-formedness and ownership are
+            // checked where they are used (a bad value just switches memory off for the turn).
+            assertStringBound(body.memory_turn_ref, 200, 'memory_turn_ref');
+            assertStringBound(body.conversation_id, 64, 'conversation_id');
+            assertStringBound(body.focus_memory_id, 64, 'focus_memory_id');
             break;
         case 'group_chat':
             assertStringBound(body.userContext, 80_000, 'userContext');
@@ -1049,6 +1058,17 @@ Deno.serve(async (req: Request) => {
         // prompt and finalises the reply (persona, proposal permission,
         // shopping list, address ban), so the two can never disagree.
         let atlasTurnInput: AtlasTurnInput | null = null;
+        // Atlas memory for this turn (set only on an eligible private Atlas text
+        // turn; null for Solon, voice, roast, group_chat and old clients).
+        let memoryTurn: {
+            ctx: MemoryContext;
+            turnRef: string;
+            todayIso: string;
+            userMessage: string;
+            userCurrency: string | null;
+            selected: SelectedMemory[];
+            capture: boolean;
+        } | null = null;
         // Which request path produced an atlas_chat reply; the tool path gets
         // the brace-slice repair.
         let atlasReplyPath: 'tools' | 'json' = 'json';
@@ -1677,6 +1697,24 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 const history = Array.isArray(payload.history) ? payload.history : [];
                 const userMessage = typeof payload.userMessage === 'string' ? payload.userMessage : '';
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
+                // Atlas memory: private Atlas text only, and only for a build that
+                // declares memory.v1 and sent a well-formed turn ref (the one place
+                // eligibility is decided is isMemoryEligibleTurn). The read starts
+                // now and settles alongside the profile reads below; it never throws.
+                const memoryPayload = isMemoryEligibleTurn({
+                    action,
+                    persona,
+                    voiceCall: isSolonVoiceCall,
+                    roastMode: rawRoastMode === true,
+                    caps: declaredCaps,
+                }) ? parseMemoryPayload(payload) : null;
+                const memoryLoad = memoryPayload?.turnRef
+                    ? loadMemoryContext(authContext.serviceClient as unknown as MemoryDb, {
+                        userId: authContext.user.id,
+                        conversationId: memoryPayload.conversationId,
+                        focusMemoryId: memoryPayload.focusMemoryId,
+                    })
+                    : null;
                 // Resolve once before shopping context uses it for anonymous
                 // regional price medians. Keeping this below the RPC creates a
                 // temporal-dead-zone ReferenceError and turns every saved-list
@@ -1840,6 +1878,8 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 const atlasLanguageDirective = await languageDirectiveForUser();
                 // Started right after auth; by now it has usually settled.
                 const userSignals = userSignalsPromise ? await userSignalsPromise : null;
+                const memoryCtx = memoryLoad ? await memoryLoad : null;
+                const memoryTodayIso = userSignals?.today ?? new Date().toISOString().slice(0, 10);
                 const atlasTurn: AtlasTurnInput = {
                     persona,
                     voiceCall: isSolonVoiceCall,
@@ -1882,9 +1922,23 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     userSignals,
                     chipId: typeof payload.chip_id === 'string' ? payload.chip_id : null,
                     openBankingEnabled: OPEN_BANKING_ENABLED,
+                    memory: memoryCtx
+                        ? { state: memoryCtx.state, rows: memoryCtx.rows, focusId: memoryCtx.focusId, todayIso: memoryTodayIso }
+                        : null,
                 };
                 atlasTurnInput = atlasTurn;
                 const atlasDerived = deriveAtlasTurn(atlasTurn);
+                if (memoryCtx && memoryPayload?.turnRef && atlasDerived.memory) {
+                    memoryTurn = {
+                        ctx: memoryCtx,
+                        turnRef: memoryPayload.turnRef,
+                        todayIso: atlasDerived.memory.todayIso,
+                        userMessage,
+                        userCurrency: atlasCurrencyCode,
+                        selected: atlasDerived.memory.selected,
+                        capture: atlasDerived.memory.capture,
+                    };
+                }
                 const { includedUkTaxHelper, budgetMealsOk, nearbyToolOk } = atlasDerived;
                 // The model is a runtime secret (ATLAS_GEMINI_MODEL), so a switch
                 // or rollback is `supabase secrets set`, not a redeploy. The whole
@@ -1935,6 +1989,12 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         purchase_verdict: atlasDerived.purchase ? (purchaseVerdict ?? 'unknown') : null,
                         purchase_reason: atlasDerived.purchaseCheck?.reason_code ?? null,
                         fx_dropped: atlasDerived.fxDropped,
+                        // Counts and a state token only; never memory text.
+                        ...(memoryTurn ? {
+                            memory_state: memoryTurn.ctx.state,
+                            memory_rows: memoryTurn.ctx.rowCount,
+                            memory_selected: memoryTurn.selected.length,
+                        } : {}),
                     },
                     summarizeSignalsForTelemetry(userSignals),
                 );
@@ -4114,6 +4174,8 @@ RULES
         // say but the empty-reply line counts as unusable for the refund.
         let atlasReplyEmpty = false;
         if (action === 'atlas_chat' && atlasTurnInput) {
+            // Read the model's memory_ops BEFORE the finaliser (which strips them).
+            const rawMemoryOps = memoryTurn && memoryTurn.capture ? extractRawMemoryOps(result) : [];
             const finalized = finalizeAtlasResponse(
                 { text: result, path: atlasReplyPath },
                 atlasTurnInput,
@@ -4121,6 +4183,48 @@ RULES
             );
             result = finalized.envelope;
             atlasReplyEmpty = finalized.telemetry.textFallback === 'empty';
+            if (memoryTurn) {
+                // Fail open for the reply, closed for claims: whatever happens here,
+                // the chat answer ships, and no "saved" claim survives a missing write.
+                let memoryEnvelope = emptyMemoryEnvelope(memoryTurn.ctx.state);
+                let validOps = 0;
+                try {
+                    const allowedIds = new Map(memoryTurn.selected.map((m) => [m.id.toLowerCase(), m.revision] as [string, number]));
+                    const allowedFacts = new Map(memoryTurn.selected.map((m) => [m.id.toLowerCase(), m.fact] as [string, string]));
+                    const sanitized = sanitizeMemoryOps(rawMemoryOps, {
+                        userMessage: memoryTurn.userMessage,
+                        todayIso: memoryTurn.todayIso,
+                        allowedIds,
+                        allowedFacts,
+                        userCurrency: memoryTurn.userCurrency,
+                        hasConversation: memoryTurn.ctx.conversationId != null,
+                        // A paused conversation blocks capture only.
+                        allowSave: memoryTurn.ctx.state !== 'paused',
+                    });
+                    validOps = sanitized.ops.length;
+                    memoryEnvelope = await runMemoryCapture(authContext.serviceClient as unknown as MemoryDb, {
+                        // The verified JWT user, never anything from the payload.
+                        userId: authContext.user.id,
+                        turnRef: memoryTurn.turnRef,
+                        generation: memoryTurn.ctx.generation,
+                        conversationId: memoryTurn.ctx.conversationId,
+                        state: memoryTurn.ctx.state,
+                        offerDismissed: memoryTurn.ctx.offerDismissed,
+                        sanitized,
+                    });
+                } catch {
+                    memoryEnvelope = { ...emptyMemoryEnvelope(memoryTurn.ctx.state), write_failed: rawMemoryOps.length > 0 };
+                }
+                result = attachMemoryToEnvelope(result, memoryEnvelope);
+                console.log('[gemini-proxy] memory', memoryTelemetry({
+                    state: memoryEnvelope.state,
+                    rows: memoryTurn.ctx.rowCount,
+                    selected: memoryTurn.selected.length,
+                    rawOps: rawMemoryOps.length,
+                    validOps,
+                    envelope: memoryEnvelope,
+                }));
+            }
         }
 
         // A counted free-tier turn that produced nothing usable is refunded. For
