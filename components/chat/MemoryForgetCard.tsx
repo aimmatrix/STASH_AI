@@ -22,7 +22,7 @@ import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import {
     clearAllMemories,
     countMemories,
-    forgetMemory,
+    forgetMemoryConfirmed,
     getMemoryCardOutcome,
     setMemoryCardOutcome,
     type MemoryForgetRequest,
@@ -63,7 +63,7 @@ export function MemoryForgetCard({ request, outcomeKey }: { request: MemoryForge
             } else {
                 for (const id of request.ids) {
                     if (doneIds.current.has(id)) continue;
-                    if (await forgetMemory(id)) doneIds.current.add(id);
+                    if (await forgetMemoryConfirmed(id)) doneIds.current.add(id);
                     else ok = false;
                 }
             }

@@ -18,6 +18,7 @@ const mockPush = jest.fn();
 const mockRpc = jest.fn();
 const mockMemoriesResult = jest.fn();
 const mockSettingsResult = jest.fn();
+const mockByIdResult = jest.fn();
 
 jest.mock('expo-router', () => ({
     Stack: { Screen: () => null },
@@ -47,7 +48,7 @@ jest.mock('../lib/supabase', () => ({
         rpc: (...a: unknown[]) => mockRpc(...a),
         from: (table: string) => {
             if (table === 'atlas_memories') {
-                return { select: () => ({ order: () => ({ limit: () => mockMemoriesResult() }) }) };
+                return { select: () => ({ order: () => ({ limit: () => mockMemoriesResult() }), eq: (_c: string, id: string) => ({ maybeSingle: () => mockByIdResult(id) }) }) };
             }
             return { select: () => ({ maybeSingle: () => mockSettingsResult() }) };
         },
@@ -114,6 +115,7 @@ beforeEach(() => {
         data: db.enabled === null ? null : { enabled: db.enabled, offer_dismissed_at: null }, error: null,
     }));
     mockRpc.mockImplementation(serverRpc);
+    mockByIdResult.mockImplementation((id: string) => Promise.resolve({ data: db.rows.find((r) => (r as { id: string }).id === id) ?? null, error: null }));
 });
 
 describe('Atlas memory screen states', () => {
@@ -220,6 +222,15 @@ describe('row detail, discuss and forget', () => {
         expect(ui.getByText("Couldn't forget that. Try again.")).toBeTruthy();
     });
 
+    it('a forget answered false for a row that is already gone counts as forgotten', async () => {
+        mockRpc.mockImplementation(() => { db.rows = db.rows.filter((r) => (r as { id: string }).id !== ID_RENT); return Promise.resolve({ data: false, error: null }); });
+        const ui = await renderScreen();
+        fireEvent.press(ui.getByTestId(`memory-row-${ID_RENT}`));
+        fireEvent.press(ui.getByTestId(`memory-forget-${ID_RENT}`));
+        await pressAlertButton('Forget');
+        await waitFor(() => expect(ui.queryByText('Tuition payment due')).toBeNull());
+    });
+
     it('a forget that errors leaves the row too', async () => {
         mockRpc.mockResolvedValue({ data: null, error: { message: 'offline' } });
         const ui = await renderScreen();
@@ -236,6 +247,25 @@ describe('row detail, discuss and forget', () => {
         await pressAlertButton('Forget');
         await waitFor(() => expect(ui.queryByText('Tuition payment due')).toBeNull());
         expect(ui.getByText('Saving for a laptop')).toBeTruthy();
+    });
+});
+
+describe('amount line and stale refresh', () => {
+    it('shows no amount line for a preference, but "Amount not known" for a commitment', async () => {
+        db.rows = [row({ id: ID_RENT, kind: 'preference', fact: 'Prefers weekly budgets', amount: null, currency_code: null, due_date: null, due_precision: 'none' }), LIST[1]];
+        const ui = await renderScreen();
+        expect(ui.getByText('Prefers weekly budgets')).toBeTruthy();
+        expect(ui.getAllByText('Amount not known')).toHaveLength(1);
+    });
+
+    it('says so when a refresh fails while rows are showing, and recovers on Try again', async () => {
+        const ui = await renderScreen();
+        mockMemoriesResult.mockResolvedValueOnce({ data: null, error: { message: 'offline' } });
+        await act(async () => { const { emitMemoriesChanged } = require('../lib/atlasMemory'); emitMemoriesChanged(); for (let i = 0; i < 6; i++) await Promise.resolve(); });
+        expect(ui.getByText('Tuition payment due')).toBeTruthy();
+        expect(ui.queryByTestId('memory-refresh-failed')).not.toBeNull();
+        await act(async () => { fireEvent.press(ui.getByTestId('memory-refresh-retry')); for (let i = 0; i < 6; i++) await Promise.resolve(); });
+        expect(ui.queryByTestId('memory-refresh-failed')).toBeNull();
     });
 });
 

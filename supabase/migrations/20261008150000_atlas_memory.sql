@@ -36,6 +36,7 @@
 --
 -- Rollback (nothing else depends on these objects until the app ships):
 --   drop function if exists public.atlas_memory_link_record(uuid, text, uuid);
+--   drop function if exists public.atlas_memory_link_state(uuid);
 --   drop function if exists public.atlas_memory_apply_turn(uuid, text, int, uuid, jsonb);
 --   drop function if exists public.atlas_memory_save_from_offer(text, jsonb);
 --   drop function if exists public.atlas_memory_set_enabled(boolean);
@@ -45,6 +46,7 @@
 --   drop function if exists public.atlas_memory_dismiss_suggestion(uuid);
 --   drop function if exists public.atlas_memory_pause_conversation(uuid);
 --   drop function if exists public._atlas_memory_apply_ops(uuid, uuid, jsonb, text);
+--   drop function if exists public._atlas_memory_is_sensitive(text);
 --   drop function if exists public._atlas_memory_hydrate(uuid, jsonb);
 --   drop function if exists public._atlas_memory_strip(jsonb);
 --   drop function if exists public._atlas_memory_dedupe_key(text, text);
@@ -187,6 +189,21 @@ returns jsonb language sql stable security definer set search_path = public as $
         from jsonb_array_elements(coalesce(p_result->'resolved', '[]'::jsonb)) e), '[]'::jsonb))
 $$;
 
+-- Card-like digit runs, sort codes, IBANs and secrets (password, PIN, CVV, OTP, verification code...).
+-- The same families as looksSensitive() in _shared/atlasMemory.ts: a memory is never allowed to hold them.
+create or replace function public._atlas_memory_is_sensitive(p_text text)
+returns boolean language sql immutable set search_path = public as $$
+  select coalesce(
+    p_text ~ '(\d[ -]?){12,}'
+    or p_text ~ '\y\d{2}-\d{2}-\d{2}\y'
+    or p_text ~ '\y[A-Z]{2}\d{2}( ?[A-Z0-9]{4}){3,7}( ?[A-Z0-9]{1,3})?\y'
+    or p_text ~* '\y(cvv2?|cvc2?|pin|password|passcode|passphrase|otp|2fa|sort ?code|iban|routing number|card number|secret key|api key)\y'
+    or p_text ~* '\y(one[- ]time (code|password|passcode)|verification code|security code)\y'
+    or p_text ~* '\ycode\y[^.\n]{0,15}\y\d{4,8}\y'
+    or p_text ~* '\y\d{4,8}\y[^.\n]{0,15}\ycode\y',
+    false)
+$$;
+
 -- Applies already-validated ops for one user. Callers hold the settings-row lock.
 create or replace function public._atlas_memory_apply_ops(
   p_user_id uuid, p_conversation_id uuid, p_ops jsonb, p_turn_ref text)
@@ -209,7 +226,10 @@ declare
 begin
   for op in select value from jsonb_array_elements(p_ops) loop
     op_kind := op->>'op';
-    if op_kind = 'save' then
+    if op_kind = 'save' and public._atlas_memory_is_sensitive(
+        coalesce(op->>'fact', '') || ' ' || coalesce(op->>'subject', '') || ' ' || coalesce(op->>'due_text', '')) then
+      null; -- defence in depth: the proxy already refuses these
+    elsif op_kind = 'save' then
       v_key := public._atlas_memory_dedupe_key(op->>'kind', op->>'subject');
       has_due := coalesce(op->>'due_precision', 'none') <> 'none';
       select * into existing from public.atlas_memories
@@ -259,12 +279,13 @@ begin
         has_due := f ? 'due_precision';
         update public.atlas_memories set
           fact = coalesce(f->>'fact', fact),
-          amount = case when f ? 'amount' then (f->>'amount')::numeric else amount end,
-          currency_code = case when f ? 'currency_code' then f->>'currency_code' else currency_code end,
+          -- A null (or an absent key) means "unchanged", exactly as in the save-correction path.
+          amount = coalesce((f->>'amount')::numeric, amount),
+          currency_code = coalesce(f->>'currency_code', currency_code),
           due_date = case when has_due then nullif(f->>'due_date', '')::date else due_date end,
           due_text = case when has_due then f->>'due_text' else due_text end,
           due_precision = case when has_due then f->>'due_precision' else due_precision end,
-          recurrence = case when f ? 'recurrence' then f->>'recurrence' else recurrence end,
+          recurrence = coalesce(f->>'recurrence', recurrence),
           certainty = coalesce(f->>'certainty', certainty),
           revision = revision + 1
         where id = existing.id returning * into new_row;
@@ -394,6 +415,24 @@ begin
   if p_candidate is null or jsonb_typeof(p_candidate) <> 'object' or char_length(p_candidate::text) > 4000 then
     raise exception 'Invalid memory';
   end if;
+  -- The candidate comes from the client: check it as hard as the proxy checks the model.
+  if coalesce(p_candidate->>'kind', '') not in ('commitment', 'saving_intention', 'circumstance', 'preference')
+     or char_length(coalesce(p_candidate->>'fact', '')) not between 3 and 200
+     or char_length(coalesce(p_candidate->>'subject', '')) not between 1 and 60
+     or coalesce(p_candidate->>'due_precision', 'none') not in ('exact', 'month', 'approximate', 'none')
+     or coalesce(p_candidate->>'recurrence', 'one_off') not in ('one_off', 'weekly', 'monthly', 'yearly')
+     or coalesce(p_candidate->>'certainty', 'stated') not in ('stated', 'tentative')
+     or char_length(coalesce(p_candidate->>'due_text', '')) > 40
+     or (p_candidate->>'currency_code' is not null and p_candidate->>'currency_code' !~ '^[A-Z]{3}$')
+     or (p_candidate->>'amount' is not null and (p_candidate->>'amount' !~ '^\d{1,9}(\.\d{1,4})?$' or (p_candidate->>'amount')::numeric not between 0.0001 and 100000000))
+     or public._atlas_memory_is_sensitive(coalesce(p_candidate->>'fact', '') || ' ' || coalesce(p_candidate->>'subject', '')
+        || ' ' || coalesce(p_candidate->>'due_text', '')) then
+    raise exception 'Invalid memory';
+  end if;
+  if coalesce(p_candidate->>'due_precision', 'none') = 'exact'
+     and (p_candidate->>'due_date' is null or p_candidate->>'due_date' !~ '^\d{4}-\d{2}-\d{2}$') then
+    raise exception 'Invalid memory';
+  end if;
   insert into public.atlas_memory_settings(user_id) values (uid) on conflict (user_id) do nothing;
   select * into s from public.atlas_memory_settings where user_id = uid for update;
   select result into receipt from public.atlas_memory_turns where user_id = uid and turn_ref = p_turn_ref;
@@ -482,12 +521,31 @@ begin
 end;
 $$;
 
+-- What a confirmed card should do about its memory: 'linkable' (the caller's own active, unlinked
+-- memory; the row is locked until the transaction ends), 'linked' (already recorded) or 'missing'
+-- (forgotten, resolved, or not the caller's). SECURITY DEFINER because the caller may not lock
+-- rows of a table it can only SELECT.
+create or replace function public.atlas_memory_link_state(p_memory_id uuid)
+returns text language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+  m public.atlas_memories%rowtype;
+begin
+  if uid is null then raise exception 'Authentication required'; end if;
+  select * into m from public.atlas_memories where id = p_memory_id and user_id = uid and status = 'active' for update;
+  if not found then return 'missing'; end if;
+  if m.linked_record_id is not null then return 'linked'; end if;
+  return 'linkable';
+end;
+$$;
+
 -- ── 6. Function grants ─────────────────────────────────────────────────────
 
 revoke all on function public._atlas_memory_dedupe_key(text, text) from public, anon, authenticated;
 revoke all on function public._atlas_memory_strip(jsonb) from public, anon, authenticated;
 revoke all on function public._atlas_memory_hydrate(uuid, jsonb) from public, anon, authenticated;
 revoke all on function public._atlas_memory_apply_ops(uuid, uuid, jsonb, text) from public, anon, authenticated;
+revoke all on function public._atlas_memory_is_sensitive(text) from public, anon, authenticated;
 revoke all on function public.atlas_memory_apply_turn(uuid, text, int, uuid, jsonb) from public, anon, authenticated;
 grant execute on function public.atlas_memory_apply_turn(uuid, text, int, uuid, jsonb) to service_role;
 
@@ -499,6 +557,7 @@ revoke all on function public.atlas_memory_clear_all() from public, anon;
 revoke all on function public.atlas_memory_dismiss_suggestion(uuid) from public, anon;
 revoke all on function public.atlas_memory_pause_conversation(uuid) from public, anon;
 revoke all on function public.atlas_memory_link_record(uuid, text, uuid) from public, anon;
+revoke all on function public.atlas_memory_link_state(uuid) from public, anon;
 grant execute on function public.atlas_memory_set_enabled(boolean) to authenticated;
 grant execute on function public.atlas_memory_dismiss_offer() to authenticated;
 grant execute on function public.atlas_memory_save_from_offer(text, jsonb) to authenticated;
@@ -507,6 +566,7 @@ grant execute on function public.atlas_memory_clear_all() to authenticated;
 grant execute on function public.atlas_memory_dismiss_suggestion(uuid) to authenticated;
 grant execute on function public.atlas_memory_pause_conversation(uuid) to authenticated;
 grant execute on function public.atlas_memory_link_record(uuid, text, uuid) to authenticated;
+grant execute on function public.atlas_memory_link_state(uuid) to authenticated;
 
 comment on table public.atlas_memories is 'Things the user told Atlas. Not records: Stash balances, goals and bills stay authoritative.';
 notify pgrst, 'reload schema';

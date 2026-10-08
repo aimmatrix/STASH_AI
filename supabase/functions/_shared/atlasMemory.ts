@@ -101,6 +101,17 @@ export interface MemoryEnvelope {
     write_failed: boolean;
 }
 
+/** The calendar day (YYYY-MM-DD) at `nowMs` in an IANA zone; UTC when the zone is missing or invalid. */
+export function localDateIso(nowMs: number, timeZone: string | null | undefined): string {
+    try {
+        if (timeZone) {
+            const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(nowMs));
+            if (/^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
+        }
+    } catch { /* unknown zone: fall through to UTC */ }
+    return new Date(nowMs).toISOString().slice(0, 10);
+}
+
 // ── Eligibility and payload ──────────────────────────────────────────────────
 
 export interface EligibilityInput {
@@ -202,7 +213,10 @@ const THIRD_PARTY_OWES_RE = new RegExp(
     `\\b(?:he|she|they|my (?:${THIRD_PARTY_RELATIVES}))\\s+(?:needs?|has to|have to|must|owes?|will pay|is paying|are paying|pays?)\\b`, 'i');
 const NAMED_REPORTED_RE = /\b[A-Z][a-z]{2,}\s+(?:said|says|told me|reckons|thinks|mentioned)\b/;
 const CERTAINTY_HEDGE_RE = /\b(?:might|maybe|perhaps|probably|possibly|not sure|may have to|could have to|think i(?:'ll| will)?|hoping|i guess|roughly|around|about)\b/i;
-const RESOLVE_CUE_RE = /\b(?:paid|pay(?:ing)?|settled|sorted|done|cleared|handled|completed|no longer|cancel(?:l)?ed|dropped|not (?:paying|needed|due)|got rid|finished|transferred|sent)\b/i;
+const RESOLVE_CUE_RE = /\b(?:paid|settled|sorted|cleared|cancel(?:l)?ed|handled|transferred|done with (?:it|that|this|the \w+)|no longer (?:need|owe|have|due)|finished paying)\b/i;
+const PARTIAL_PAYMENT_RE = /\b(?:half|some of|part of|partly|partial(?:ly)?|a bit of|deposit|instal+ment|first payment|first instal+ment|second payment|a portion|portion of)\b/i;
+/** Negation, future, obligation or condition: not a statement that it is done. */
+const RESOLVE_BLOCK_RE = /\b(?:not|never|yet|will|going to|gonna|should|need to|needs to|have to|must|if|when|once|after|before|until|shall|can i|haven't|hasn't|didn't|isn't|wasn't|won't|don't|doesn't|couldn't)\b|n't\b|'ll\b|\?/i;
 const FORGET_CUE_RE = /\b(?:forget|delete|remove|erase|clear|wipe|stop remembering|don'?t remember|get rid of)\b/i;
 const PAUSE_CUE_RE = /\b(?:don'?t|do not|stop|no need to|please don'?t)\s+(?:save|remember|store|keep)|\boff the record\b|\bpause (?:memory|saving)\b|\bforget this (?:chat|conversation)\b|\bnot for (?:your )?memory\b/i;
 
@@ -387,6 +401,8 @@ export interface SanitizeMemoryContext {
     todayIso: string;
     /** Memories retrieved for THIS turn (id to revision): the only ids update/resolve/forget may name. */
     allowedIds: ReadonlyMap<string, number>;
+    /** Amounts of those memories (null = unknown), so a smaller payment is not read as "paid". */
+    allowedAmounts?: ReadonlyMap<string, number | null>;
     /** Facts of those memories, for the forget confirmation. */
     allowedFacts?: ReadonlyMap<string, string>;
     /** The wallet currency, used only to pick among "$" currencies. */
@@ -402,6 +418,91 @@ export interface SanitizedMemoryOps {
     forget: ForgetRequest | null;
     /** Reason tokens only, never content. */
     rejected: string[];
+}
+
+
+// ── Is this quote a real statement of the user's own money? ──────────────────
+
+const INTERROGATIVE_START_RE = /^(?:can|could|should|shall|is|are|was|were|would|how|do|does|did|will|am|what|what's|whats|when|where|why|which|who|may|might)\b/;
+const CLAUSE_SPLIT_RE = /[,;]|\s[—–-]\s|\b(?:but|so|and)\b/g;
+
+function foldText(s: string): string {
+    return String(s ?? '').normalize('NFKC')
+        .replace(/[‘’ʼ`´]/g, "'").replace(/[“”]/g, '"').replace(/[‐-―−]/g, '-')
+        .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The quote sits in the question part of its sentence ("Can I afford £500 for a
+ * trip on 3 November?", "Is it worth buying a £900 laptop next friday"). A
+ * declarative clause before a trailing question ("I need to pay £2,000 tuition
+ * by 15 November, can I afford a jacket?") is still a statement.
+ */
+export function quoteIsQuestion(sentence: string, quoteNorm: string): boolean {
+    const lc = foldText(sentence);
+    let questionStart = -1;
+    if (INTERROGATIVE_START_RE.test(lc)) questionStart = 0;
+    else if (lc.includes('?')) {
+        const starts = [0];
+        for (const m of lc.matchAll(CLAUSE_SPLIT_RE)) starts.push((m.index ?? 0) + m[0].length);
+        for (const b of starts) {
+            const rest = lc.slice(b);
+            const trimmed = rest.trimStart();
+            if (INTERROGATIVE_START_RE.test(trimmed)) { questionStart = b + rest.length - trimmed.length; break; }
+        }
+        if (questionStart < 0) questionStart = 0;
+    }
+    if (questionStart < 0) return false;
+    const at = lc.indexOf(quoteNorm);
+    if (at < 0) return true;
+    return at + quoteNorm.length > questionStart;
+}
+
+const QUOTE_STOP = new Set([
+    'yes', 'yeah', 'yep', 'yup', 'okay', 'sure', 'please', 'remember', 'that', 'this', 'sounds', 'good', 'great', 'thanks', 'thank', 'you',
+    'ahead', 'save', 'note', 'noted', 'fine', 'alright', 'cool', 'perfect', 'definitely', 'absolutely', 'the', 'and', 'for', 'have', 'with',
+    'would', 'like', 'can', 'could', 'lets', 'let', 'make', 'add', 'it', 'its', 'go', 'do', 'ok', 'all', 'right', 'then', 'now', 'just',
+    'keep', 'mind', 'store', 'record', 'memory', 'sounds', 'works', 'agree', 'agreed', 'will', 'want', 'need', 'got', 'get', 'put',
+]);
+
+function wordsOf(s: string): string[] {
+    return foldText(s).match(/[a-z]{3,}/g) ?? [];
+}
+
+/** Words that carry content: not an affirmation, not "remember that". */
+export function contentWords(s: string): string[] {
+    return wordsOf(s).filter((w) => !QUOTE_STOP.has(w));
+}
+
+/** A loose stem, so "payments" matches "payment" and "paying" matches "pay". */
+function stem(w: string): string {
+    return w.replace(/(?:ing|ed|es|s|ly)$/, '').replace(/(.)\1$/, '$1');
+}
+
+const FACT_ALLOW = new Set([
+    'due', 'payment', 'payments', 'pay', 'paying', 'save', 'saving', 'savings', 'toward', 'towards', 'plan', 'planned', 'deadline', 'bill', 'bills',
+    'fee', 'fees', 'upcoming', 'owed', 'owe', 'owes', 'the', 'and', 'for', 'with', 'new', 'from', 'goal', 'target', 'monthly', 'weekly', 'yearly',
+    'regular', 'one', 'off', 'coming', 'balance', 'remaining', 'instalment', 'installment',
+]);
+
+/** Subject tokens (>= 4 chars) the message never used. */
+function missingSubjectTokens(subject: string, msgStems: Set<string>): string[] {
+    return (foldText(subject).match(/[a-z]{4,}/g) ?? [])
+        .filter((w) => !FACT_ALLOW.has(w))
+        .filter((w) => !msgStems.has(stem(w)));
+}
+
+/** The fact, or the capitalised subject when the fact brings words the message never said. */
+function evidencedFact(fact: string, subject: string, msg: string): string | null {
+    const msgStems = new Set(wordsOf(msg).map(stem));
+    const subjectStems = new Set(wordsOf(subject).map(stem));
+    const msgDigits = new Set(digitTokens(msg));
+    const foreign = wordsOf(fact).some((w) => !FACT_ALLOW.has(w) && !msgStems.has(stem(w)) && !subjectStems.has(stem(w)));
+    const badNumber = digitTokens(fact).some((d) => !msgDigits.has(d));
+    if (!foreign && !badNumber) return fact;
+    const fallback = subject.charAt(0).toUpperCase() + subject.slice(1);
+    if (fallback.length < 3 || digitTokens(fallback).some((d) => !msgDigits.has(d))) return null;
+    return fallback;
 }
 
 function sentenceFor(message: string, quoteNorm: string): string {
@@ -532,13 +633,23 @@ export function sanitizeMemoryOps(rawOps: unknown, ctx: SanitizeMemoryContext): 
         if (quoteNorm.length < 6) { reject('no_quote'); continue; }
         const sentence = sentenceFor(msg, quoteNorm);
         if (!sentence) { reject('quote_not_in_message'); continue; }
+        // "ok sounds good" / "yes please remember that" say nothing about money: the content is the assistant's.
         if (HYPOTHETICAL_RE.test(sentence) || HYPOTHETICAL_RE.test(quote)) { reject('hypothetical'); continue; }
         if (REPORTED_SPEECH_RE.test(sentence) || THIRD_PARTY_OWES_RE.test(sentence) || NAMED_REPORTED_RE.test(sentence)) { reject('third_party'); continue; }
+        const substantive = contentWords(quote).length + digitTokens(quote).length >= (op === 'resolve' ? 1 : 2);
+        // A short quote ("it's now £2,500") may still change a memory when it evidences the changed amount or date (checked below).
+        if (!substantive && op !== 'update') { reject('quote_not_substantive'); continue; }
+        if (quoteIsQuestion(sentence, quoteNorm)) { reject('question'); continue; }
 
         if (op === 'resolve') {
             const id = typeof raw.memory_id === 'string' ? raw.memory_id.toLowerCase() : '';
             if (!ctx.allowedIds.has(id)) { reject('resolve_unknown_id'); continue; }
             if (!RESOLVE_CUE_RE.test(sentence)) { reject('resolve_no_cue'); continue; }
+            if (RESOLVE_BLOCK_RE.test(sentence)) { reject('resolve_not_done'); continue; }
+            // Part of a payment is not the payment: the memory stays active.
+            if (PARTIAL_PAYMENT_RE.test(sentence)) { reject('resolve_partial'); continue; }
+            const owed = ctx.allowedAmounts?.get(id);
+            if (owed != null && amountsInMessage(sentence).some((a) => a + 0.005 < owed)) { reject('resolve_partial'); continue; }
             if (!result.ops.some((o) => o.op === 'resolve' && o.memory_id === id)) result.ops.push({ op: 'resolve', memory_id: id });
             continue;
         }
@@ -551,13 +662,12 @@ export function sanitizeMemoryOps(rawOps: unknown, ctx: SanitizeMemoryContext): 
             if (!MEMORY_KINDS.includes(kind)) { reject('bad_kind'); continue; }
             if (factText.length < 3 || subject.length < 1) { reject('bad_text'); continue; }
             if (looksSensitive(`${factText} ${subject} ${quote} ${String(raw.due_text ?? '')}`)) { reject('sensitive'); continue; }
-            // A number in the fact the message never said is a fabrication: fall back to the subject alone.
-            const msgDigits = new Set(digitTokens(msg));
-            let fact = factText;
-            if (digitTokens(fact).some((d) => !msgDigits.has(d))) {
-                fact = subject.charAt(0).toUpperCase() + subject.slice(1);
-                if (fact.length < 3 || digitTokens(fact).some((d) => !msgDigits.has(d))) { reject('fact_unevidenced_number'); continue; }
-            }
+            // A subject the message never used was invented by the model (an assistant suggestion).
+            const msgStems = new Set(wordsOf(msg).map(stem));
+            if ((foldText(subject).match(/[a-z]{4,}/g) ?? []).length === 0 || missingSubjectTokens(subject, msgStems).length > 0) { reject('subject_not_in_message'); continue; }
+            // A number or content word in the fact the message never said is a fabrication: fall back to the subject alone.
+            const fact = evidencedFact(factText, subject, msg);
+            if (fact == null) { reject('fact_unevidenced'); continue; }
             const f = buildFields(raw, ctx, sentence);
             const key = `${kind}:${normalizeText(subject)}`;
             if (seenKeys.has(key)) { reject('duplicate_in_turn'); continue; }
@@ -579,7 +689,8 @@ export function sanitizeMemoryOps(rawOps: unknown, ctx: SanitizeMemoryContext): 
         if (looksSensitive(`${String(rawFields.fact ?? '')} ${quote} ${String(rawFields.due_text ?? '')}`)) { reject('sensitive'); continue; }
         const f = buildFields(rawFields, ctx, sentence);
         const fields: Partial<MemoryCandidate> = {};
-        if (f.amount != null) { fields.amount = f.amount; fields.currency_code = f.currency_code ?? null; }
+        // Only fields the user evidenced are sent; a null never means "clear it".
+        if (f.amount != null) { fields.amount = f.amount; if (f.currency_code) fields.currency_code = f.currency_code; }
         if (f.due_precision && f.due_precision !== 'none') {
             fields.due_precision = f.due_precision; fields.due_date = f.due_date ?? null; fields.due_text = f.due_text ?? null;
         }
@@ -587,11 +698,15 @@ export function sanitizeMemoryOps(rawOps: unknown, ctx: SanitizeMemoryContext): 
         if (rawFields.certainty === 'tentative' || rawFields.certainty === 'stated') fields.certainty = f.certainty;
         const newFact = oneLine(rawFields.fact, 200);
         if (newFact.length >= 3) {
-            const msgDigits = new Set(digitTokens(msg));
-            if (digitTokens(newFact).some((d) => !msgDigits.has(d))) { reject('fact_unevidenced_number'); continue; }
-            fields.fact = newFact;
+            const ev = evidencedFact(newFact, '', msg);
+            if (ev != null && ev === newFact) fields.fact = newFact;
         }
-        if (Object.keys(fields).length === 0) { reject('update_no_evidenced_field'); continue; }
+        if (!substantive) {
+            // A short quote carries only what the message itself evidences: an amount, a date or a stated recurrence.
+            delete fields.fact;
+            delete fields.certainty;
+        }
+        if (Object.keys(fields).length === 0) { reject(substantive ? 'update_no_evidenced_field' : 'quote_not_substantive'); continue; }
         result.ops.push({ op: 'update', memory_id: id, expected_revision: revision, fields });
     }
     return result;
@@ -619,8 +734,9 @@ function tokens(s: string): Set<string> {
 }
 
 function safeLine(s: string): string {
+    // Control characters, the fence, angle brackets, and the two characters a memory could use to forge a field of its line.
     // eslint-disable-next-line no-control-regex
-    return String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/-{3,}/g, '-').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
+    return String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/-{3,}/g, '-').replace(/[<>]/g, '').replace(/"/g, "'").replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
 }
 
 function fmtAmount(n: number): string {
@@ -781,9 +897,9 @@ export function renderMemoryPromptSection(selected: readonly SelectedMemory[], s
 // ── Claim guard ──────────────────────────────────────────────────────────────
 
 const MEMORY_CLAIM_RES: readonly RegExp[] = [
-    /\bi(?:'ll| will| am going to|'m going to)\s+(?:remember|keep (?:that|this|it) in mind|bear (?:that|this|it) in mind|make a note|note (?:that|this|it|down)|save (?:that|this|it)|store (?:that|this|it)|hold on to (?:that|this|it))\b/i,
-    /\bi(?:'ve| have)\s+(?:(?:saved|stored|recorded)\s+(?:that|this|it|those|these)\b|(?:noted|remembered|made a note|jotted)\b)/i,
-    /\bi(?:'ve| have)\s+(?:added|put|saved|stored)\s+(?:that|this|it)\s+(?:to|in|into)\s+(?:your\s+)?(?:memory|notes)\b/i,
+    /\bi(?:'ll| will| am going to|'m going to)\s+(?:remember|keep (?:that|this|it) in mind|bear (?:that|this|it) in mind|make a note|note (?:that|this|it|down))\b/i,
+    /\bi(?:'ve| have)\s+(?:noted|remembered|made a note|jotted)\b/i,
+    /\bi(?:'ve| have)\s+(?:added|put|saved|stored|recorded)\s+(?:that|this|it|those|these)\s+(?:to|in|into)\s+(?:your\s+)?(?:memory|notes)\b/i,
     /\bnoted for later\b/i,
     /\b(?:i(?:'ve| have)\s+)?noted\s+(?:it|that|this|down)\b/i,
     /\b(?:your\s+)?memory\s+(?:has been\s+|is\s+|was\s+)?(?:now\s+)?updated\b/i,
@@ -791,13 +907,28 @@ const MEMORY_CLAIM_RES: readonly RegExp[] = [
     /\b(?:saved|added|stored)\s+(?:that\s+)?(?:to|in)\s+(?:your\s+)?memory\b/i,
     /\bi(?:'ve| have)\s+marked\s+(?:it|that|this|the [^.!?]{1,40})\s+as\s+(?:paid|done|resolved)\b/i,
     /\bi\s+(?:won'?t|will not)\s+forget\b/i,
-    /\bi(?:'ll| will)\s+(?:update|mark)\s+(?:that|this|it)\b/i,
     /^\s*(?:got it[,.!\s-]*)?(?:noted|updated|saved|remembered)\s*[.!]*\s*$/i,
 ];
+const ACTION_VERB_RE = /\b(?:saved|added|created|logged|set|updated|recorded|deleted|removed|put|moved|marked|paid|made|stored)\b/i;
+/** An offer or a promise that depends on the user confirming something: never a claim about memory. */
+const CONDITIONAL_RE = /\b(?:if you|once you|when you|unless|should you|provided)\b/i;
+/** Wording that is explicitly about memory or remembering. */
+const MEMORY_WORDING_RE = /\b(?:memory|remember(?:ed|ing)?|noted|make a note|made a note|keep (?:that|this|it) in mind|bear (?:that|this|it) in mind|won'?t forget)\b/i;
 
 /** A sentence that claims memory was saved, noted, remembered or updated (what guardMemoryClaims removes). */
+function isMemoryClaim(sentence: string): boolean {
+    return !CONDITIONAL_RE.test(sentence) && MEMORY_CLAIM_RES.some((re) => re.test(sentence));
+}
+
+/**
+ * Sentences the response finaliser must leave for the memory guard: a memory
+ * claim that says so in words ("remember", "memory", "noted"). "I've saved that
+ * as a goal for you" is a goal claim and goes through the false-success rewriter.
+ */
 export function isMemoryClaimSentence(sentence: string): boolean {
-    return MEMORY_CLAIM_RES.some((re) => re.test(sentence));
+    if (!(isMemoryClaim(sentence) && MEMORY_WORDING_RE.test(sentence))) return false;
+    // "I've saved that as a goal and noted it in memory": every clause must be about memory, or it is not exempt.
+    return sentence.split(/\s*(?:,|;|\band\b)\s*/i).every((clause) => !clause.trim() || MEMORY_WORDING_RE.test(clause) || !ACTION_VERB_RE.test(clause));
 }
 
 export interface MemoryOutcome {
@@ -818,7 +949,7 @@ export function guardMemoryClaims(replyText: string, outcome: MemoryOutcome): st
     let removed = false;
     const lines = text.split('\n').map((line) => {
         const kept = line.split(/(?<=[.!?])\s+/).filter((s) => {
-            const hit = MEMORY_CLAIM_RES.some((re) => re.test(s));
+            const hit = isMemoryClaim(s);
             if (hit) removed = true;
             return !hit;
         });

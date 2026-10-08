@@ -263,13 +263,14 @@ export function withoutMemory<T extends { memory?: unknown; memory_turn_ref?: un
 // ── Turn refs (idempotency across a retry) ──────────────────────────────────
 
 const MAX_TURN_REFS = 30;
-const normalizeTurnKey = (text: string): string => text.replace(/\s+/g, ' ').trim();
+const normalizeTurnKey = (text: string, scope?: string | null): string =>
+    `${scope ?? ''}\u0000${text.replace(/\s+/g, ' ').trim()}`;
 
 export interface TurnRefStore {
     /** The ref for this message: minted once, the SAME one on every retry of it. */
-    refFor(messageText: string): string;
-    /** The reply arrived: the next identical message is a new message with a new ref. */
-    settle(messageText: string): void;
+    refFor(messageText: string, scope?: string | null): string;
+    /** The turn reached a final outcome: the next identical message is a new message with a new ref. */
+    settle(messageText: string, scope?: string | null): void;
 }
 
 /**
@@ -280,8 +281,8 @@ export interface TurnRefStore {
 export function createTurnRefStore(mint: () => string): TurnRefStore {
     const refs = new Map<string, string>();
     return {
-        refFor(messageText) {
-            const key = normalizeTurnKey(messageText);
+        refFor(messageText, scope) {
+            const key = normalizeTurnKey(messageText, scope);
             const existing = refs.get(key);
             if (existing) return existing;
             const ref = mint();
@@ -293,8 +294,8 @@ export function createTurnRefStore(mint: () => string): TurnRefStore {
             }
             return ref;
         },
-        settle(messageText) {
-            refs.delete(normalizeTurnKey(messageText));
+        settle(messageText, scope) {
+            refs.delete(normalizeTurnKey(messageText, scope));
         },
     };
 }

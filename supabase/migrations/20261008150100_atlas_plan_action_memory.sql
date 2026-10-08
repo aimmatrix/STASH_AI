@@ -3,7 +3,7 @@
 --
 -- STAGED, NOT APPLIED. Apply BY NAME through MCP apply_migration
 -- (name: atlas_plan_action_memory) AFTER 20261008150000_atlas_memory.sql
--- (atlas_memory_link_record lives there), never `supabase db push`.
+-- (atlas_memory_link_record and atlas_memory_link_state live there), never `supabase db push`.
 --
 -- The body is the live definition from 20260929123403_atlas_create_goal_priority.sql
 -- (itself 20260913162000_atlas_plan_actions.sql plus the priority/kind fix), copied
@@ -14,7 +14,9 @@
 --   • optional memory_id on create_goal and add_planned_bill: it must be the caller's
 --     own active, unlinked memory; the memory is linked to the new record in the same
 --     transaction. A memory already linked raises 'Already recorded' and the whole call
---     rolls back, so a second tap creates nothing.
+--     rolls back, so a second tap creates nothing. A memory that was resolved or forgotten
+--     (or is not the caller's) in the meantime does NOT fail the card: the record is created
+--     and the result says {"id": ..., "memory_linked": false}.
 -- The existing receipt (user_id, reference) still makes a tap or retry with the same
 -- reference return the stored result before any mutation.
 --
@@ -38,6 +40,8 @@ declare
   local_today date;
   goal_priority text;
   memory_id uuid;
+  link_state text;
+  memory_linked boolean := false;
   bill_label text;
   bill_date date;
 begin
@@ -58,6 +62,12 @@ begin
     exception when others then
       raise exception 'Invalid memory';
     end;
+    -- A memory already recorded is the one hard stop. One that was resolved or forgotten in
+    -- the meantime (or is not this user's) just means the record is created without a link,
+    -- so a confirmed card never fails, and a retry of the same reference never fails forever.
+    link_state := public.atlas_memory_link_state(memory_id);
+    if link_state = 'linked' then raise exception 'Already recorded'; end if;
+    if link_state = 'missing' then memory_id := null; end if;
   end if;
 
   if kind = 'update_budget' then
@@ -101,7 +111,7 @@ begin
       insert into goals(user_id, name, emoji, target_amount, current_amount, currency_code, is_shared, is_top_goal, target_date, priority, kind)
         values(uid, label, '🎯', amount, 0, currency, false, false, goal_date, goal_priority,
           case when goal_date is not null then 'event' else 'goal' end) returning id into row_id;
-      if memory_id is not null then perform public.atlas_memory_link_record(memory_id, 'goal', row_id); end if;
+      if memory_id is not null then perform public.atlas_memory_link_record(memory_id, 'goal', row_id); memory_linked := true; end if;
     else
       amount := coalesce((p_action->>'initial_amount')::numeric, 0);
       if not (amount >= 0 and amount <= 1000000) then raise exception 'Invalid starting amount'; end if;
@@ -113,6 +123,9 @@ begin
       end if;
     end if;
     result := jsonb_build_object('id', row_id);
+    if kind = 'create_goal' and nullif(p_action->>'memory_id', '') is not null then
+      result := result || jsonb_build_object('memory_linked', memory_linked);
+    end if;
   elsif kind = 'add_planned_bill' then
     bill_label := trim(p_action->>'label');
     if bill_label is null or length(bill_label) not between 1 and 80 then raise exception 'Invalid name'; end if;
@@ -130,8 +143,11 @@ begin
     insert into planned_cashflows(user_id, label, direction, source, amount, currency_code, due_date, status, origin_key)
       values(uid, bill_label, 'expense', 'bill', round(amount, 2), upper(currency), bill_date, 'planned', 'atlas:' || p_reference)
       returning id into row_id;
-    if memory_id is not null then perform public.atlas_memory_link_record(memory_id, 'planned_cashflow', row_id); end if;
+    if memory_id is not null then perform public.atlas_memory_link_record(memory_id, 'planned_cashflow', row_id); memory_linked := true; end if;
     result := jsonb_build_object('id', row_id);
+    if nullif(p_action->>'memory_id', '') is not null then
+      result := result || jsonb_build_object('memory_linked', memory_linked);
+    end if;
   else raise exception 'Unsupported action';
   end if;
   insert into atlas_plan_action_receipts(user_id, reference, action, result) values(uid, p_reference, p_action, result);

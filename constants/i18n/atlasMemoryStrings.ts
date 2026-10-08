@@ -68,6 +68,8 @@ export const ATLAS_MEMORY_UI_STRINGS = [
     "Add to calendar",
     "One-off",
     "Adds a planned bill to your calendar. It doesn't move money.",
+    "Already in Stash",
+    "Couldn't refresh. Showing what was loaded.",
 ] as const;
 
 export const ATLAS_MEMORY_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
@@ -121,6 +123,8 @@ export const ATLAS_MEMORY_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
         "Add to calendar": "أضف إلى التقويم",
         "One-off": "مرة واحدة",
         "Adds a planned bill to your calendar. It doesn't move money.": "يضيف فاتورة مخططة إلى تقويمك. لا ينقل أي أموال.",
+        "Already in Stash": "موجود بالفعل في Stash",
+        "Couldn't refresh. Showing what was loaded.": "تعذّر التحديث. يظهر ما تم تحميله.",
     },
     de: {
         "Saved to Atlas memory": "Im Atlas-Gedächtnis gespeichert",
@@ -172,6 +176,8 @@ export const ATLAS_MEMORY_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
         "Add to calendar": "Zum Kalender hinzufügen",
         "One-off": "Einmalig",
         "Adds a planned bill to your calendar. It doesn't move money.": "Fügt deinem Kalender eine geplante Rechnung hinzu. Es wird kein Geld bewegt.",
+        "Already in Stash": "Schon in Stash",
+        "Couldn't refresh. Showing what was loaded.": "Aktualisieren hat nicht geklappt. Es wird angezeigt, was geladen war.",
     },
     fr: {
         "Saved to Atlas memory": "Enregistré dans la mémoire d'Atlas",
@@ -223,6 +229,8 @@ export const ATLAS_MEMORY_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
         "Add to calendar": "Ajouter au calendrier",
         "One-off": "Ponctuel",
         "Adds a planned bill to your calendar. It doesn't move money.": "Ajoute une facture prévue à ton calendrier. Aucun argent n'est déplacé.",
+        "Already in Stash": "Déjà dans Stash",
+        "Couldn't refresh. Showing what was loaded.": "Actualisation impossible. Affichage de ce qui était chargé.",
     },
     es: {
         "Saved to Atlas memory": "Guardado en la memoria de Atlas",
@@ -274,6 +282,8 @@ export const ATLAS_MEMORY_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
         "Add to calendar": "Añadir al calendario",
         "One-off": "Puntual",
         "Adds a planned bill to your calendar. It doesn't move money.": "Añade una factura prevista a tu calendario. No mueve dinero.",
+        "Already in Stash": "Ya está en Stash",
+        "Couldn't refresh. Showing what was loaded.": "No se pudo actualizar. Se muestra lo que ya estaba cargado.",
     },
     it: {
         "Saved to Atlas memory": "Salvato nella memoria di Atlas",
@@ -325,6 +335,8 @@ export const ATLAS_MEMORY_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
         "Add to calendar": "Aggiungi al calendario",
         "One-off": "Una tantum",
         "Adds a planned bill to your calendar. It doesn't move money.": "Aggiunge una bolletta pianificata al tuo calendario. Non sposta denaro.",
+        "Already in Stash": "Già in Stash",
+        "Couldn't refresh. Showing what was loaded.": "Impossibile aggiornare. Mostro quello che era stato caricato.",
     },
     nl: {
         "Saved to Atlas memory": "Opgeslagen in het geheugen van Atlas",
@@ -376,6 +388,8 @@ export const ATLAS_MEMORY_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
         "Add to calendar": "Toevoegen aan kalender",
         "One-off": "Eenmalig",
         "Adds a planned bill to your calendar. It doesn't move money.": "Voegt een geplande rekening toe aan je kalender. Het verplaatst geen geld.",
+        "Already in Stash": "Staat al in Stash",
+        "Couldn't refresh. Showing what was loaded.": "Vernieuwen lukte niet. Je ziet wat al was geladen.",
     },
     tr: {
         "Saved to Atlas memory": "Atlas belleğine kaydedildi",
@@ -427,5 +441,7 @@ export const ATLAS_MEMORY_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
         "Add to calendar": "Takvime ekle",
         "One-off": "Tek seferlik",
         "Adds a planned bill to your calendar. It doesn't move money.": "Takvimine planlı bir fatura ekler. Para hareketi yapmaz.",
+        "Already in Stash": "Zaten Stash'te",
+        "Couldn't refresh. Showing what was loaded.": "Yenilenemedi. Yüklenenler gösteriliyor.",
     },
 };

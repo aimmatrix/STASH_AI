@@ -108,7 +108,7 @@ interface ActionProposalCardProps {
 type Status =
     | { state: 'idle' }
     | { state: 'working' }
-    | { state: 'done' }
+    | { state: 'done'; alreadyRecorded?: true }
     | { state: 'error'; message: string };
 
 const failed = (): Status => ({ state: 'error', message: translateUiString("That didn't work. Try again.") });
@@ -381,7 +381,7 @@ function MoneyActionProposalCard({
         if (error && !alreadyRecorded) return failed();
         emitDashboardInvalidate('atlas-plan-action');
         if ((proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') && proposal.memory_id) emitMemoriesChanged();
-        if (alreadyRecorded) return { state: 'done' };
+        if (alreadyRecorded) return { state: 'done', alreadyRecorded: true };
         // Priority and kind are set inside atlas_apply_plan_action itself (migration
         // 20260929123403_atlas_create_goal_priority.sql): HIGH for a goal dated
         // within 8 weeks, and kind 'event' for any dated goal. Until that migration
@@ -722,7 +722,9 @@ function MoneyActionProposalCard({
             {status.state === 'done' ? (
                 <View style={styles.doneRow}>
                     <Check size={14} color={C.mint} />
-                    <Text style={styles.doneText}>{doneLabel}</Text>
+                    <Text style={styles.doneText}>
+                        {status.alreadyRecorded ? translateUiString('Already in Stash') : doneLabel}
+                    </Text>
                 </View>
             ) : unresolvedGoal ? (
                 <Text style={styles.errorText}>{translateUiString("I couldn't find that goal.")}</Text>

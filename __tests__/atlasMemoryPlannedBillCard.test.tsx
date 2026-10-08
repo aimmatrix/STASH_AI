@@ -112,7 +112,8 @@ describe('add_planned_bill card', () => {
         mockRpc.mockResolvedValue({ data: null, error: { message: 'Already recorded' } });
         const ui = setup();
         await act(async () => { fireEvent.press(ui.getByText('Add to calendar')); });
-        expect(ui.getByText('Added to your calendar.')).toBeTruthy();
+        expect(ui.getByText('Already in Stash')).toBeTruthy();
+        expect(ui.queryByText('Added to your calendar.')).toBeNull();
         expect(ui.queryByText("That didn't work. Try again.")).toBeNull();
     });
 

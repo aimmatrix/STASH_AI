@@ -80,7 +80,7 @@ import { CANONICAL_CATEGORIES, finalizeAtlasResponse, purchaseFallbackEnvelope, 
 import { resolveGroundedLinks } from '../_shared/grounding.ts';
 import { sanitizeCaps } from '../_shared/clientCaps.ts';
 import {
-    attachMemoryToEnvelope, emptyMemoryEnvelope, extractRawMemoryOps, isMemoryEligibleTurn, loadMemoryContext, memoryTelemetry,
+    attachMemoryToEnvelope, emptyMemoryEnvelope, extractRawMemoryOps, isMemoryEligibleTurn, loadMemoryContext, localDateIso, memoryTelemetry,
     parseMemoryPayload, runMemoryCapture, sanitizeMemoryOps, type MemoryContext, type MemoryDb, type SelectedMemory,
 } from '../_shared/atlasMemory.ts';
 import {
@@ -1879,7 +1879,17 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 // Started right after auth; by now it has usually settled.
                 const userSignals = userSignalsPromise ? await userSignalsPromise : null;
                 const memoryCtx = memoryLoad ? await memoryLoad : null;
-                const memoryTodayIso = userSignals?.today ?? new Date().toISOString().slice(0, 10);
+                // The user's LOCAL day. User signals carry it; without them read the profile zone.
+                let memoryTodayIso = userSignals?.today ?? null;
+                if (!memoryTodayIso && memoryCtx) {
+                    let profileZone: string | null = null;
+                    try {
+                        const { data: zoneRow } = await authContext.serviceClient.from('profiles').select('timezone').eq('id', authContext.user.id).maybeSingle();
+                        profileZone = typeof zoneRow?.timezone === 'string' ? zoneRow.timezone : null;
+                    } catch { /* UTC fallback below */ }
+                    memoryTodayIso = localDateIso(Date.now(), profileZone);
+                }
+                memoryTodayIso ??= new Date().toISOString().slice(0, 10);
                 const atlasTurn: AtlasTurnInput = {
                     persona,
                     voiceCall: isSolonVoiceCall,
@@ -4196,6 +4206,7 @@ RULES
                         todayIso: memoryTurn.todayIso,
                         allowedIds,
                         allowedFacts,
+                        allowedAmounts: new Map(memoryTurn.selected.map((m) => [m.id.toLowerCase(), m.amount] as [string, number | null])),
                         userCurrency: memoryTurn.userCurrency,
                         hasConversation: memoryTurn.ctx.conversationId != null,
                         // A paused conversation blocks capture only.
