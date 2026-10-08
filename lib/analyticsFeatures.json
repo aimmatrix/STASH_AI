@@ -168,6 +168,8 @@
     "roundup_swept": "auto_save",
     "payday_sweep_rule_saved": "auto_save",
     "atlas_chat_opened": "atlas_chat",
+    "atlas_memory_prompt_shown": "atlas_chat",
+    "atlas_memory_prompt_answered": "atlas_chat",
     "atlas_message_sent": "atlas_chat",
     "atlas_reply_received": "atlas_chat",
     "atlas_limit_reached": "atlas_chat",

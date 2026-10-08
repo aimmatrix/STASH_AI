@@ -19,6 +19,7 @@ const UI_FILES = [
     'app/profile/atlas-memory.tsx',
     'components/chat/MemoryNotice.tsx',
     'components/chat/MemoryOptInCard.tsx',
+    'components/chat/AtlasMemoryPrompt.tsx',
     'components/chat/MemoryForgetCard.tsx',
     'components/chat/MemoryFocusChip.tsx',
     'components/chat/ActionProposalCard.tsx',
@@ -70,7 +71,7 @@ describe('the source list matches what the UI renders', () => {
         // JSX text children of the new files: >Some words.</Text>
         const lines = new Set<string>();
         for (const file of UI_FILES.filter((f) => f !== 'components/chat/ActionProposalCard.tsx' && f !== 'lib/atlasMemory.ts')) {
-            for (const m of read(file).matchAll(/>\s*([A-Z][^<>{}]*[a-z.?!])\s*<\//g)) lines.add(m[1].replace(/\s+/g, ' ').trim());
+            for (const m of read(file).matchAll(/>\s*([A-Z][^<>{}]*[a-z.?!])\s*<\//g)) lines.add(m[1].replace(/[ \t\r\n]+/g, ' ').trim()); // ASCII only, like JSX: U+00A0 is meaningful (the footnote path)
         }
         expect(lines.size).toBeGreaterThan(10);
         for (const lang of NON_ENGLISH) {
