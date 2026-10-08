@@ -51,6 +51,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Let us fix it": "دعنا نصلحها",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
       "الأخطاء مسؤوليتنا. راسل الدعم وسيتابعها شخص حقيقي — وستحصل على 30 يومًا القادمة من Pro مجانًا كاعتذار.",
+    "Bugs are on us. Email support and a human will look at it.":
+      "الأخطاء مسؤوليتنا. راسل الدعم وسيتابعها شخص حقيقي.",
     "Delete my account": "حذف حسابي",
     "Ask Atlas anything": "اسأل Atlas عن أي شيء",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
@@ -111,6 +113,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Let us fix it": "Lass uns das reparieren",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
       "Fehler gehen auf unsere Kappe. Schreib dem Support, und ein Mensch schaut sich das an — und deine nächsten 30 Tage Pro sind als Entschuldigung kostenlos.",
+    "Bugs are on us. Email support and a human will look at it.":
+      "Fehler gehen auf unsere Kappe. Schreib dem Support, und ein Mensch schaut sich das an.",
     "Delete my account": "Mein Konto löschen",
     "Ask Atlas anything": "Frag Atlas alles",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
@@ -171,6 +175,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Let us fix it": "Laisse-nous le réparer",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
       "Les bugs, c'est notre responsabilité. Envoie un e-mail au support et une personne s'en occupera — et tes 30 prochains jours de Pro sont gratuits en guise d'excuses.",
+    "Bugs are on us. Email support and a human will look at it.":
+      "Les bugs, c'est notre responsabilité. Envoie un e-mail au support et une personne s'en occupera.",
     "Delete my account": "Supprimer mon compte",
     "Ask Atlas anything": "Demande tout à Atlas",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
@@ -231,6 +237,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Let us fix it": "Déjanos arreglarlo",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
       "Los errores son cosa nuestra. Escribe a soporte y una persona lo revisará — y tus próximos 30 días de Pro son gratis como disculpa.",
+    "Bugs are on us. Email support and a human will look at it.":
+      "Los errores son cosa nuestra. Escribe a soporte y una persona lo revisará.",
     "Delete my account": "Eliminar mi cuenta",
     "Ask Atlas anything": "Pregúntale a Atlas lo que sea",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
@@ -291,6 +299,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Let us fix it": "Lascia che lo sistemiamo",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
       "I bug sono un nostro problema. Scrivi all'assistenza e una persona reale se ne occuperà — e i tuoi prossimi 30 giorni di Pro sono gratis come scuse.",
+    "Bugs are on us. Email support and a human will look at it.":
+      "I bug sono un nostro problema. Scrivi all'assistenza e una persona reale se ne occuperà.",
     "Delete my account": "Elimina il mio account",
     "Ask Atlas anything": "Chiedi ad Atlas qualsiasi cosa",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
@@ -351,6 +361,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Let us fix it": "Laat ons het oplossen",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
       "Bugs zijn onze verantwoordelijkheid. Mail support en een mens bekijkt het — en je volgende 30 dagen Pro zijn gratis als excuus.",
+    "Bugs are on us. Email support and a human will look at it.":
+      "Bugs zijn onze verantwoordelijkheid. Mail support en een mens bekijkt het.",
     "Delete my account": "Mijn account verwijderen",
     "Ask Atlas anything": "Vraag Atlas van alles",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":
@@ -411,6 +423,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
     "Let us fix it": "Düzeltmemize izin ver",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
       "Hatalar bizim sorumluluğumuz. Destek ekibine e-posta at, gerçek biri ilgilenecek — ve özür olarak sonraki 30 gün Pro'n ücretsiz.",
+    "Bugs are on us. Email support and a human will look at it.":
+      "Hatalar bizim sorumluluğumuz. Destek ekibine e-posta at, gerçek biri ilgilenecek.",
     "Delete my account": "Hesabımı sil",
     "Ask Atlas anything": "Atlas'a her şeyi sor",
     "Atlas knows every corner of the app — ask it how to do something in plain words and it will walk you there.":

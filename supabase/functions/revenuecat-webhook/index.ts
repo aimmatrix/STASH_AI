@@ -2,7 +2,7 @@
 // eslint-disable-next-line import/no-unresolved
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendProductEmail } from '../_shared/email.ts';
-import { fetchRevenueCatState } from '../_shared/revenueCatState.ts';
+import { fetchRevenueCatState, RevenueCatUnverifiableError, sandboxAllowedFor } from '../_shared/revenueCatState.ts';
 import { creatorPromoConfirmation, creatorLifecycleEvent, storeOfferEvent } from '../_shared/creatorPromoWebhook.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -193,9 +193,40 @@ async function flagUnverifiedStudentPurchase(
     }
 }
 
-/** Re-read current ownership, so an old monthly expiry cannot revoke Lifetime. */
+/**
+ * Server-owned evidence of the current production store subscription (or its
+ * authoritative absence). Bookkeeping for retention/referral eligibility: a
+ * failure is logged, never retried through RevenueCat.
+ */
+async function recordStoreEvidence(supabase: SupabaseClient, userId: string, evidence: unknown): Promise<void> {
+    try {
+        const { error } = await supabase.rpc('record_store_subscription_evidence', { p_user: userId, p: evidence });
+        if (error) console.warn('[revenuecat-webhook] store evidence not recorded:', error.code, error.message);
+    } catch (e) {
+        console.warn('[revenuecat-webhook] store evidence threw (continuing):', e instanceof Error ? e.message : e);
+    }
+}
+
+/**
+ * Re-read current ownership, so an old monthly expiry cannot revoke Lifetime.
+ * Production-aware: a SANDBOX event (or a sandbox purchase on the account)
+ * resolves to the account's PRODUCTION truth unless the user is an allowed
+ * tester, so a test purchase can neither grant general Pro nor revoke a real
+ * one. An unknown lookup throws, the handler answers 503, RevenueCat retries.
+ * An UNVERIFIABLE one (Pro with no usable purchase record) returns null:
+ * nothing is written, and retrying could never change the answer.
+ */
 async function syncCurrentEntitlement(supabase: SupabaseClient, userId: string, event: Record<string, unknown>) {
-    const state = await fetchRevenueCatState(userId, Deno.env.get('REVENUECAT_SECRET_API_KEY'));
+    const allowSandbox = sandboxAllowedFor(userId, (k) => Deno.env.get(k));
+    let state;
+    try {
+        state = await fetchRevenueCatState(userId, Deno.env.get('REVENUECAT_SECRET_API_KEY'), { allowSandbox });
+    } catch (e) {
+        if (!(e instanceof RevenueCatUnverifiableError)) throw e;
+        console.warn('[revenuecat-webhook] entitlement environment unverifiable; nothing written', userId);
+        return null;
+    }
+    if (state.sandboxIgnored) console.warn('[revenuecat-webhook] sandbox purchase ignored for a non-tester account', userId);
     if (state.isPro) {
         await applyActiveEntitlement(supabase, userId, {
             // A transfer or delayed event may describe another product entirely.
@@ -211,6 +242,7 @@ async function syncCurrentEntitlement(supabase: SupabaseClient, userId: string, 
         }).eq('id', userId).throwOnError();
         await clearStashProRecurringRows(supabase, userId);
     }
+    await recordStoreEvidence(supabase, userId, state.evidence ?? null);
     return state;
 }
 
@@ -407,9 +439,9 @@ export async function handleRevenueCatWebhook(req: Request): Promise<Response> {
                 }
                 await fireSubscriptionAnalytics(eventType, id, eventPayload);
                 await flagUnverifiedStudentPurchase(supabase, id, eventType, eventPayload);
-                if ((eventType === 'INITIAL_PURCHASE' || eventType === 'NON_RENEWING_PURCHASE') && state.isPro && !creatorGiftConfirmed) {
+                if ((eventType === 'INITIAL_PURCHASE' || eventType === 'NON_RENEWING_PURCHASE') && state?.isPro && !creatorGiftConfirmed) {
                     await sendSubscriptionEmail(supabase, id, 'pro_thanks', state.expiresAt);
-                } else if (eventType === 'CANCELLATION' && !isLifetimeProduct(productIdOf(eventPayload)) &&
+                } else if (state && eventType === 'CANCELLATION' && !isLifetimeProduct(productIdOf(eventPayload)) &&
                     state.productId === productIdOf(eventPayload)) {
                     await sendSubscriptionEmail(supabase, id, 'subscription_cancelled', state.expiresAt);
                 }
