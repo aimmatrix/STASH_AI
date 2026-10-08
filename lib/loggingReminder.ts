@@ -33,7 +33,7 @@ import {
     syncNotificationStateToProfile,
     type NotificationPermissionState,
 } from './notificationPermission';
-import { reminderSound } from './notificationSounds';
+import { reminderSound, scheduledSoundMatches } from './notificationSounds';
 
 export interface LoggingReminder {
     enabled: boolean;
@@ -325,7 +325,7 @@ export async function restoreLoggingReminder(userId: string): Promise<void> {
         if (data?.v !== REMINDER_CONTENT_VERSION
             || (typeof content?.title === 'string' && content.title !== words.title)
             || (typeof content?.body === 'string' && content.body !== words.body)
-            || (typeof content?.sound === 'string' && content.sound !== sound)) stale = true;
+            || !scheduledSoundMatches(content?.sound, sound)) stale = true;
     }
     if (legacy || stale || days.length < REMINDER_TOP_UP_BELOW) {
         await persistReminder(userId, value, { prompt: false, track: false });

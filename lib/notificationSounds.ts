@@ -87,3 +87,15 @@ export async function reminderSound(kind: ReminderSound): Promise<{ sound: strin
         ? { sound: FILES[kind], channelId: CHANNELS[kind].id }
         : { sound: FILES[kind] };
 }
+
+/**
+ * Whether a scheduled notification's sound, as the OS reports it back, is the
+ * kind `expected` (a reminderSound() result) would schedule. expo-notifications
+ * never returns a custom file name: both platforms report 'default' or a
+ * placeholder ('custom' on Android, 'custom'/'unknown' on iOS), so only
+ * system-vs-custom can be compared. Anything not a string is not a mismatch.
+ */
+export function scheduledSoundMatches(reported: unknown, expected: string): boolean {
+    if (typeof reported !== 'string') return true;
+    return (reported === 'default') === (expected === 'default');
+}

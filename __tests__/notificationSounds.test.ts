@@ -78,3 +78,16 @@ describe('reminderSound', () => {
         await expect(reminderSound('logExpense')).resolves.toEqual({ sound: 'default' });
     });
 });
+
+describe('scheduledSoundMatches', () => {
+    it('compares system vs custom only, since the OS never reports the file name', () => {
+        const { scheduledSoundMatches } = load();
+        expect(scheduledSoundMatches('custom', 'stash_log_expense.wav')).toBe(true);
+        expect(scheduledSoundMatches('unknown', 'stash_log_expense.wav')).toBe(true);
+        expect(scheduledSoundMatches('default', 'stash_log_expense.wav')).toBe(false);
+        expect(scheduledSoundMatches('default', 'default')).toBe(true);
+        expect(scheduledSoundMatches('custom', 'default')).toBe(false);
+        expect(scheduledSoundMatches(null, 'stash_log_expense.wav')).toBe(true);
+        expect(scheduledSoundMatches(undefined, 'default')).toBe(true);
+    });
+});
