@@ -204,6 +204,10 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       const next = await releaseCreatorPromo();
       if (owner.current !== userId) return;
       if (next.status === 'confirmed') { accept(next, 'mount'); return; }
+      // Anything but 'none' means the server still holds the claim (e.g. the
+      // session lapsed): keep the card as it is and say why, rather than
+      // clearing a field the next check would refuse as already_claimed.
+      if (next.status !== 'none') { setError(resultError(next)); return; }
       setResult(null);
       setCheckoutStarted(false);
       setNotice(null);
