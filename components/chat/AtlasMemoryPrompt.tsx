@@ -12,14 +12,19 @@
  * never a native Modal, because it is auto-presented: see components/ScreenOverlay.tsx.
  *
  * The backdrop is deliberately inert. "Not now" is permanent, so a stray tap
- * outside the card must not decide it; Android Back and VoiceOver escape do
- * count as a deliberate "Not now".
+ * outside the card must not decide it, and neither does Android Back or
+ * VoiceOver escape: those only close it (`onClose`) and write nothing.
+ *
+ * The card scrolls. At large Dynamic Type or in a long translation on a small
+ * phone it can be taller than the screen, and a blocking overlay whose buttons
+ * are off-screen would trap the user (iOS has no Back).
  */
 
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import type { ReactNode } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { Brain } from 'lucide-react-native';
 import { Pressable } from '../Pressable';
-import { ScreenOverlay } from '../ScreenOverlay';
+import { ScreenOverlay, useScreenOverlaySafeInsets } from '../ScreenOverlay';
 import { Text } from '../Text';
 import { C, RADIUS } from './chatTokens';
 import { translateUiString } from '../../lib/i18n/translationStore';
@@ -30,23 +35,42 @@ interface Props {
     status: MemoryPromptStatus;
     /** "Turn on memory". */
     onTurnOn: () => void;
-    /** "Not now", Android Back, or VoiceOver escape. */
+    /** "Not now": the explicit, permanent answer. */
     onNotNow: () => void;
+    /** Android Back or VoiceOver escape: close, record nothing. */
+    onClose: () => void;
 }
 
-export function AtlasMemoryPrompt({ visible, status, onTurnOn, onNotNow }: Props) {
+/** Centres the card, and scrolls when it is taller than the screen. Must render inside the ScreenOverlay. */
+function PromptScroll({ children }: { children: ReactNode }) {
+    const insets = useScreenOverlaySafeInsets();
+    return (
+        <ScrollView
+            style={styles.scroll}
+            // flexGrow, never flex: 1, on a ScrollView content container (it kills scrolling).
+            contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }]}
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            testID="atlas-memory-prompt-scroll"
+        >
+            {children}
+        </ScrollView>
+    );
+}
+
+export function AtlasMemoryPrompt({ visible, status, onTurnOn, onNotNow, onClose }: Props) {
     const working = status === 'working';
     return (
         // In-tree overlay, not a native Modal: see components/ScreenOverlay.tsx (dashboard freeze class).
         <ScreenOverlay
             visible={visible}
             animationType="fade"
-            onRequestClose={onNotNow}
+            onRequestClose={onClose}
             accessibilityLabel={translateUiString('Want Atlas to remember?')}
             testID="atlas-memory-prompt"
         >
             <View style={styles.backdrop} />
-            <View style={styles.wrap} pointerEvents="box-none">
+            <PromptScroll>
                 <View style={styles.card}>
                     <View style={styles.badge} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
                         <Brain size={28} color={C.mint} strokeWidth={2} />
@@ -88,7 +112,7 @@ export function AtlasMemoryPrompt({ visible, status, onTurnOn, onNotNow }: Props
                         <Text style={styles.linkText}>Not now</Text>
                     </Pressable>
                 </View>
-            </View>
+            </PromptScroll>
         </ScreenOverlay>
     );
 }
@@ -98,8 +122,9 @@ const styles = StyleSheet.create({
         ...StyleSheet.absoluteFillObject,
         backgroundColor: 'rgba(0,0,0,0.72)',
     },
-    wrap: {
-        flex: 1,
+    scroll: { flex: 1 },
+    scrollContent: {
+        flexGrow: 1,
         justifyContent: 'center',
         alignItems: 'center',
         paddingHorizontal: 20,

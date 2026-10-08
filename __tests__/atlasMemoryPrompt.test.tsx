@@ -23,6 +23,7 @@ const mockShown = jest.fn();
 const mockAnswered = jest.fn();
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('expo-haptics', () => ({ notificationAsync: jest.fn(async () => undefined), NotificationFeedbackType: { Success: 'success' } }));
 jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
 jest.mock('../components/Pressable', () => ({ Pressable: jest.requireActual('react-native').Pressable }));
@@ -50,6 +51,7 @@ import { AtlasMemoryPrompt } from '../components/chat/AtlasMemoryPrompt';
 import { useAtlasMemoryPrompt } from '../hooks/useAtlasMemoryPrompt';
 import {
     MEMORY_PROMPT_DELAY_MS,
+    MEMORY_PROMPT_TURN_ON_TIMEOUT_MS,
     __resetMemoryPromptSessionForTests,
     shouldOfferMemoryPrompt,
 } from '../lib/atlasMemoryPrompt';
@@ -172,6 +174,31 @@ describe('useAtlasMemoryPrompt: when it appears', () => {
         expect(mockShown).not.toHaveBeenCalled();
     });
 
+    it('still shows when eligible flickers off and on while the settings read is in flight', async () => {
+        // The Atlas screen's `loading` flips true again whenever its messages reload
+        // (a new conversation id, a token-refresh user), right after first becoming eligible.
+        let resolveRead!: (value: unknown) => void;
+        mockMaybeSingle.mockReturnValueOnce(new Promise((resolve) => { resolveRead = resolve; }));
+        const { result, rerender } = setup();
+        rerender({ ...CALM, eligible: false });
+        rerender({ ...CALM, eligible: true });
+        await act(async () => { resolveRead({ data: null, error: null }); });
+        await settle();
+        expect(mockMaybeSingle).toHaveBeenCalledTimes(1);
+        await wait(MEMORY_PROMPT_DELAY_MS + 1);
+        expect(result.current.visible).toBe(true);
+    });
+
+    it('does not read settings twice while a read is already in flight', async () => {
+        mockMaybeSingle.mockReturnValueOnce(new Promise(() => undefined));
+        const { rerender } = setup();
+        rerender({ ...CALM, eligible: false });
+        rerender({ ...CALM, eligible: true });
+        rerender({ ...CALM, eligible: false });
+        rerender({ ...CALM, eligible: true });
+        expect(mockMaybeSingle).toHaveBeenCalledTimes(1);
+    });
+
     it('does not even read settings when the visit started engaged (deep link)', async () => {
         const { result } = setup({ engaged: true });
         await settle();
@@ -281,6 +308,41 @@ describe('useAtlasMemoryPrompt: the two answers', () => {
         expect(mockAnswered).toHaveBeenCalledWith('not_now');
     });
 
+    it('"close" (Android Back / screen-reader escape) closes without recording an answer', async () => {
+        const { result } = await shown();
+        act(() => { result.current.close(); });
+        expect(result.current.visible).toBe(false);
+        expect(mockRpc).not.toHaveBeenCalled();
+        expect(mockAnswered).toHaveBeenCalledWith('closed');
+    });
+
+    it('a closed popup is not asked again this session, and nothing was dismissed server-side', async () => {
+        const first = await shown();
+        act(() => { first.result.current.close(); });
+        first.unmount();
+        const second = setup();
+        await settle();
+        await wait(MEMORY_PROMPT_DELAY_MS * 3);
+        expect(second.result.current.visible).toBe(false);
+        expect(mockRpc).not.toHaveBeenCalledWith('atlas_memory_dismiss_offer');
+    });
+
+    it('a turn-on request that never answers fails after the timeout and both actions come back', async () => {
+        const { result } = await shown();
+        mockRpc.mockReturnValueOnce(new Promise(() => undefined));
+        await act(async () => { void result.current.turnOn(); });
+        expect(result.current.status).toBe('working');
+        await wait(MEMORY_PROMPT_TURN_ON_TIMEOUT_MS - 1);
+        expect(result.current.status).toBe('working');
+        await wait(2);
+        expect(result.current.status).toBe('failed');
+        expect(result.current.visible).toBe(true);
+        // The user can back out, and retrying works.
+        await act(async () => { await result.current.turnOn(); });
+        expect(result.current.visible).toBe(false);
+        expect(mockAnswered).toHaveBeenCalledWith('enabled');
+    });
+
     it('never touches the model or a chat quota (RPCs only)', async () => {
         const { result } = await shown();
         await act(async () => { await result.current.turnOn(); });
@@ -291,7 +353,7 @@ describe('useAtlasMemoryPrompt: the two answers', () => {
 
 describe('AtlasMemoryPrompt', () => {
     const renderPrompt = (over: Partial<React.ComponentProps<typeof AtlasMemoryPrompt>> = {}) => {
-        const props = { visible: true, status: 'idle' as const, onTurnOn: jest.fn(), onNotNow: jest.fn(), ...over };
+        const props = { visible: true, status: 'idle' as const, onTurnOn: jest.fn(), onNotNow: jest.fn(), onClose: jest.fn(), ...over };
         return { props, ...render(<AtlasMemoryPrompt {...props} />) };
     };
 
@@ -314,6 +376,24 @@ describe('AtlasMemoryPrompt', () => {
         expect(props.onTurnOn).toHaveBeenCalledTimes(1);
         fireEvent.press(getByTestId('atlas-memory-prompt-not-now'));
         expect(props.onNotNow).toHaveBeenCalledTimes(1);
+    });
+
+    it('Back / screen-reader escape closes without choosing "Not now"', () => {
+        const { props, getByTestId } = renderPrompt();
+        getByTestId('atlas-memory-prompt').props.onAccessibilityEscape();
+        expect(props.onClose).toHaveBeenCalledTimes(1);
+        expect(props.onNotNow).not.toHaveBeenCalled();
+    });
+
+    it('the card scrolls, so it can never trap the user at large text sizes', () => {
+        const { getByTestId } = renderPrompt();
+        const scroll = getByTestId('atlas-memory-prompt-scroll');
+        const content = StyleSheet.flatten(scroll.props.contentContainerStyle);
+        // flexGrow, never flex: 1 (it kills scrolling), and the actions are inside it.
+        expect(content.flexGrow).toBe(1);
+        expect(content.flex).toBeUndefined();
+        expect(scroll.props.bounces).toBe(false);
+        getByTestId('atlas-memory-prompt-turn-on');
     });
 
     it('shows one failure line and keeps both buttons after a failed attempt', () => {
