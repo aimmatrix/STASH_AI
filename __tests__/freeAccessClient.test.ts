@@ -5,12 +5,18 @@
  *  - the retention wrapper maps the new refusal statuses.
  */
 const mockRpc = jest.fn();
-const mockProfile: { row: Record<string, unknown> | null } = { row: null };
+const mockProfile: { row: Record<string, unknown> | null; missingColumn?: boolean } = { row: null };
 jest.mock('../lib/supabase', () => ({
   supabase: {
     rpc: (...args: unknown[]) => mockRpc(...args),
     from: () => {
-      const q: any = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: mockProfile.row, error: null }) };
+      let columns = '';
+      const q: any = {
+        select: (c: string) => { columns = c; return q; }, eq: () => q,
+        maybeSingle: async () => (mockProfile.missingColumn && columns.includes('creator_pro_from')
+          ? { data: null, error: { message: 'column profiles.creator_pro_from does not exist' } }
+          : { data: mockProfile.row, error: null }),
+      };
       return q;
     },
   },
@@ -24,7 +30,13 @@ const DAY = 86400000;
 const iso = (offset: number) => new Date(Date.now() + offset).toISOString();
 
 describe('readServerGrantedProWindow and creator gifts', () => {
-  beforeEach(() => invalidateServerGrantCache());
+  beforeEach(() => { invalidateServerGrantCache(); mockProfile.missingColumn = false; });
+
+  it('before the migration (no gift columns) server grants still count', async () => {
+    mockProfile.missingColumn = true;
+    mockProfile.row = { is_pro: true, subscription_current_period_end: iso(10 * DAY) };
+    expect((await readServerGrantedProWindow('u1')).isPro).toBe(true);
+  });
 
   it('a scheduled gift does not unlock Pro before it starts', async () => {
     mockProfile.row = { is_pro: false, creator_pro_from: iso(5 * DAY), creator_pro_until: iso(12 * DAY) };

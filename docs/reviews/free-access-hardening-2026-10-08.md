@@ -38,7 +38,7 @@ Forward migration `supabase/migrations/20261008150000_free_access_hardening.sql`
 - **Points (P1):** live `points_redeem` body plus a verified-identity check; created only where the points schema exists.
 
 Edge functions:
-- `_shared/revenueCatState.ts` resolves Pro from the purchase records, not the bare entitlement. Sandbox records count only for allowed testers (`REVENUECAT_SANDBOX_POLICY` = `allowlist` by default, `REVENUECAT_SANDBOX_ALLOWED_USER_IDS`, or `profiles.is_internal`). Sandbox records never become store evidence and never hide a production record. A sandbox lifetime cannot outrank a production monthly. An entitlement with no purchase record behind it is UNKNOWN (nothing written), as are timeouts and errors.
+- `_shared/revenueCatState.ts` resolves Pro from the purchase records, not the bare entitlement. Sandbox records count only for allowed testers (`REVENUECAT_SANDBOX_POLICY` = `allowlist` by default, and the allowlist is `REVENUECAT_SANDBOX_ALLOWED_USER_IDS` only; `profiles.is_internal` is deliberately not trusted, because it is set at sign-up from unconfirmed email patterns such as `testing@…`). Sandbox records never become store evidence and never hide a production record. A sandbox lifetime cannot outrank a production monthly. An entitlement with no usable purchase record behind it (or only records with unparsable dates) is UNVERIFIABLE: nothing is written and the webhook answers 200 rather than retrying for ever. Timeouts and errors are UNKNOWN and are retried.
 - `_shared/auth.ts` (every Pro gate) and `sync-entitlement` share that resolver, honour gift start dates, and record store evidence. `sync-entitlement` always asks RevenueCat; an unknown answer keeps the DB verdict.
 - `revenuecat-webhook` uses the same resolution per user (so a SANDBOX event resolves to production truth) and records evidence. Evidence failure never fails billing.
 
@@ -50,19 +50,32 @@ App (needs a future OTA, not done):
 
 Ops: `scripts/ops/reconcile-sandbox-entitlements.ts` is a dry-run by default and clears only profile Pro that is certainly sandbox-only.
 
+### Review fixes (second commit)
+
+Self-review of PR #80 found ten issues, all fixed:
+- the sandbox allowlist no longer trusts `is_internal`;
+- the server gate and the app reader fall back to the old columns if `creator_pro_from` is missing, so deploy order or a rollback cannot drop server grants;
+- undecided creator reviews lapse after 24 hours and are re-evaluated;
+- the referral sweep only visits referees who already qualify;
+- an unverifiable RevenueCat state no longer makes the webhook retry for ever;
+- mutual referral pairs are refused at link and screened at reward;
+- every screened exit is logged;
+- the webhook no longer duplicates the tester lookup;
+- the extra profile read is gone.
+
 ## 3. Policy assumptions (owner, please confirm)
 
 1. **Programmes stack, as today.** One account can hold: one creator offer, the store's own intro trial (Apple/Google enforce one per store account and subscription group), referrer days (max 28 for life), one retention month (paid subscribers only), win-back (dormant only, 30 days per 90) and points weeks. "One free trial" is not a cross-programme rule in the code or docs, so I kept the stacking and tightened each route's own abuse controls. If you want a single cap across programmes, say so.
 2. **Retention is for paying subscribers only.** A store free-trial user who cancels is not offered 30 free days. The old copy promised it to anyone on the cancel screen.
 3. **The referral qualifying event stays "first real expense"**, as the app promises. A stronger option is built in: set `free_access_policy.referral_qualifying_event = "store_subscription"` and the reward waits for the referee to start a production store trial or subscription. The copy would then need to change.
 4. **Default budgets:** 300 gifts/day across all codes, 60/hour per code, 3/day per trusted IP before review. All three are rows in `free_access_policy`.
-5. **Sandbox testers:** allowlist by default. For an App Review window with a reviewer account you cannot allowlist, set `REVENUECAT_SANDBOX_POLICY=allow` temporarily. Prefer giving Review an `is_internal` demo account.
+5. **Sandbox testers:** env allowlist (`REVENUECAT_SANDBOX_ALLOWED_USER_IDS`) only. Add the owner, QA and App Review demo account ids there. For a reviewer account you cannot allowlist, set `REVENUECAT_SANDBOX_POLICY=allow` temporarily.
 
 ## 4. Tests run (all local; mocked providers are not live-store tests)
 
 | Command | Result |
 |---|---|
-| `PGLITE_MODULE=… node scripts/audit/free-access-hardening-smoke.mjs` (real migration bodies, real `anon`/`authenticated`/`service_role` roles) | **28/28 pass**; with `HARDENING=0` it fails at the first behavioural check (anonymous retention `granted`) |
+| `PGLITE_MODULE=… node scripts/audit/free-access-hardening-smoke.mjs` (real migration bodies, real `anon`/`authenticated`/`service_role` roles) | **30/30 pass**; with `HARDENING=0` it fails at the first behavioural check (anonymous retention `granted`) |
 | `EMBEDDED_PG_MODULE=… PG_MODULE=… node scripts/audit/free-access-concurrency.mjs` (real PostgreSQL 18 server in a temp dir, 40 connections) | **6/6 pass**: last seats (30 claims → exactly 5), budget (20 → 3 + 17 throttled), shared device (10 → 1), retention over shared subscriptions, same-account retention ×10, referral 14/7/7 under concurrent expenses |
 | `REQUIRE_SQL_SMOKE=1 PGLITE_MODULE=… npx jest __tests__/freeAccessHardeningMigration.test.ts` | 5/5 |
 | `PGLITE_MODULE=… node scripts/audit/creator-promos-smoke.mjs` | **Pass** (failed at line 60 before). Now runs on an isolated test clock covering before, at and after launch; the shipped 1 October literal is still asserted |
@@ -91,7 +104,7 @@ Ops: `scripts/ops/reconcile-sandbox-entitlements.ts` is a dry-run by default and
 Pre-flight (read-only):
 1. Re-pull the live bodies of `get_winback_cohort`, `points_redeem`, `redeem_creator_promo_unchecked`, `redeem_creator_promo_screened`, `grant_retention_extension`, `redeem_referral` and `claim_referrer_reward`. Diff them against this migration's base. Never apply over a newer live body.
 2. Check that the `creator_promos` trigger order is unchanged: `trg_guard_*` before `trg_protect_*` on `profiles`.
-3. **RevenueCat** → Project settings → General → "Allow testing entitlements…". Currently unverified; the default is Anybody. Recommend "Allowed App User IDs only", listing the owner, QA and Review demo ids. Restricting it removes existing sandbox-granted entitlements in RevenueCat.
+3. **RevenueCat** → Project settings → General → "Allow testing entitlements…". Currently unverified; the default is Anybody. Recommend "Allowed App User IDs only", listing the owner, QA and Review demo ids (the same ids as `REVENUECAT_SANDBOX_ALLOWED_USER_IDS`). Restricting it removes existing sandbox-granted entitlements in RevenueCat.
 4. Confirm secrets are present (names only, never values): `REVENUECAT_SECRET_API_KEY`, `CREATOR_PROMO_RISK_SECRET`. Confirm `CREATOR_PROMO_TRUST_PROXY_IP` is `true` only if the proxy is verified to overwrite `x-real-ip`.
 5. Check Apple offer codes and Play offers per code. Offer codes and developer-determined Play offers do not follow intro-offer eligibility, and local `*_verified` flags are not evidence of store configuration.
 
@@ -126,6 +139,6 @@ Stronger device evidence for R2 needs a **new native build** (not OTA-able):
   - a service account whose credentials are stored as an edge secret;
   - a native module;
   - server `decodeIntegrityToken` with the request hash bound to the action.
-- **Shared server pieces:** single-use challenges bound to user + action + expiry, with replay rejection; key storage keyed by user and installation. Treat the result as one risk signal, not proof of one person. Web, unsupported and shared devices keep today's path: budgets plus the review queue.
+- **Shared server pieces:** single-use challenges bound to user + action + expiry, with replay rejection; key storage keyed by user and installation. Treat the result as one risk signal, not proof of one person. Web, unsupported and shared devices keep today's path: budgets plus the review queue (undecided reviews lapse after a day).
 
 Apple documents DeviceCheck and App Attest as fraud reduction, not as unique identification of a person.

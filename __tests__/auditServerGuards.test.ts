@@ -1,7 +1,7 @@
 import { webcrypto } from 'crypto';
 import { signWinbackToken, verifyWinbackToken } from '../supabase/functions/_shared/winbackLink';
 import { assertUserRateLimit } from '../supabase/functions/_shared/userRateLimit';
-import { fetchRevenueCatState, sandboxAllowedFor } from '../supabase/functions/_shared/revenueCatState';
+import { fetchRevenueCatState, RevenueCatUnverifiableError, sandboxAllowedFor } from '../supabase/functions/_shared/revenueCatState';
 
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
 const originalFetch = globalThis.fetch;
@@ -53,7 +53,17 @@ test('missing entitlement is free, but missing configuration, failed requests an
     await expect(fetchRevenueCatState('u', 'key')).rejects.toThrow();
     // An entitlement with no purchase record behind it: environment unknowable.
     response({ stash_ai_pro: { product_identifier: 'stash_ai_pro_monthly', expires_date: iso(DAY) } });
-    await expect(fetchRevenueCatState('u', 'key')).rejects.toThrow(/no purchase record/);
+    await expect(fetchRevenueCatState('u', 'key')).rejects.toBeInstanceOf(RevenueCatUnverifiableError);
+});
+
+test('a record with an unparsable date is unusable, never read as "no expiry"', async () => {
+    response({ stash_ai_pro: { product_identifier: 'stash_ai_pro_monthly', expires_date: iso(DAY) } },
+        { stash_ai_pro_monthly: sub({ expires_date: 'not-a-date' }) });
+    await expect(fetchRevenueCatState('u', 'key')).rejects.toBeInstanceOf(RevenueCatUnverifiableError);
+    // Next to a valid production record, the bad one is skipped, not fatal.
+    response({ stash_ai_pro: { product_identifier: 'stash_ai_pro_monthly', expires_date: iso(DAY) } },
+        { stash_ai_pro_monthly: sub({ expires_date: 'not-a-date' }), stash_ai_pro_yearly: sub() });
+    expect(await fetchRevenueCatState('u', 'key')).toMatchObject({ isPro: true, productId: 'stash_ai_pro_yearly' });
 });
 
 test('a sandbox-only subscriber is not production Pro unless allowed', async () => {
@@ -100,12 +110,12 @@ test('evidence key is stable across renewals of one subscription', async () => {
     expect((await fetchRevenueCatState('u', 'key')).evidence!.subscription_key).toBe(a);
 });
 
-test('sandbox policy: allowlist by default, internal accounts allowed, explicit allow/deny', () => {
+test('sandbox policy: env allowlist only (never a self-selectable profile flag), explicit allow/deny', () => {
     const env = (vars: Record<string, string>) => (k: string) => vars[k];
     expect(sandboxAllowedFor('u1', env({}))).toBe(false);
     expect(sandboxAllowedFor('u1', env({ REVENUECAT_SANDBOX_ALLOWED_USER_IDS: 'u0, u1' }))).toBe(true);
-    expect(sandboxAllowedFor('u1', env({}), true)).toBe(true);
-    expect(sandboxAllowedFor('u1', env({ REVENUECAT_SANDBOX_POLICY: 'deny' }), true)).toBe(false);
+    expect(sandboxAllowedFor('u1', env({ REVENUECAT_SANDBOX_POLICY: 'deny', REVENUECAT_SANDBOX_ALLOWED_USER_IDS: 'u1' }))).toBe(false);
+    expect(sandboxAllowedFor.length).toBe(2);
     expect(sandboxAllowedFor('u1', env({ REVENUECAT_SANDBOX_POLICY: 'allow' }))).toBe(true);
 });
 

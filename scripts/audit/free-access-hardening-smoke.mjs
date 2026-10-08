@@ -205,6 +205,38 @@ try {
   assert.equal((await one('select screen_reason r from referral_redemptions where referee_id = $1', [uid(20)])).r, 'shared_installation');
   check('self-controlled pair (same installation evidence) is recorded and never rewarded');
 
+  // Mutual pairs: refused at link, and screened if an older link already exists.
+  for (const n of [24, 25, 26, 27, 30, 31, 32]) await makeUser(n);
+  await asUser(24);
+  assert.equal((await one("select public.redeem_referral('REF25') r")).r.status, 'linked');
+  await asUser(25);
+  assert.equal((await one("select public.redeem_referral('REF24') r")).r.status, 'self');
+  await asUser(26);
+  assert.equal((await one("select public.redeem_referral('REF27') r")).r.status, 'linked');
+  await asOwner();
+  await q('update profiles set referred_by = $1, referral_reward_granted_at = now() where id = $2', [uid(26), uid(27)]);
+  await asUser(26);
+  await q("insert into transactions(user_id, type, category) values ($1, 'expense', 'Coffee')", [uid(26)]);
+  assert.equal((await profile(27)).is_pro, false);
+  await asOwner();
+  assert.equal((await one('select screen_reason r from referral_redemptions where referee_id = $1', [uid(26)])).r, 'mutual_referral');
+  check('a pair referring each other: refused at link, screened at reward');
+
+  // Sweep reaches qualified referees even behind older ones who never qualify.
+  await asUser(31);
+  assert.equal((await one("select public.redeem_referral('REF30') r")).r.status, 'linked');
+  await asUser(32);
+  assert.equal((await one("select public.redeem_referral('REF30') r")).r.status, 'linked');
+  await asOwner();
+  await db.exec('set session_replication_role = replica');
+  await q("insert into transactions(user_id, type, category) values ($1, 'expense', 'Coffee')", [uid(32)]);
+  await db.exec('set session_replication_role = origin');
+  assert.equal((await profile(30)).is_pro, false, 'expense landed before the trigger existed');
+  await asService();
+  assert.equal((await one('select public.sweep_pending_referrer_rewards(1) n')).n, 1);
+  assert.equal((await profile(30)).is_pro, true);
+  check('operator sweep rewards an already-qualified referee, not blocked by older unqualified ones');
+
   await asUser(15);
   await denied(() => q('select public.try_award_referrer_reward($1)', [uid(16)]), 'internal award is service-only');
   check('direct call of the internal award function is denied to clients');
@@ -259,7 +291,14 @@ try {
   await q('select public.decide_creator_promo_review($1, false)', [uid(105)]);
   assert.equal((await claim(104, { ip: 777 })).status, 'confirmed');
   assert.equal((await claim(105, { ip: 777 })).status, 'trial_not_eligible');
-  check('12 fresh identities on one trusted IP: 3 gifts, the rest queued for review; operator approve/deny works');
+  // An undecided review lapses after a day and the claim is re-evaluated.
+  await asOwner();
+  await q("update creator_promo_reviews set requested_at = now() - interval '25 hours' where user_id in ($1, $2)", [uid(106), uid(107)]);
+  assert.equal((await claim(106, { ip: 777 })).status, 'review_required', 'same busy IP: queued again');
+  assert.equal((await one('select requested_at > now() - interval \'1 minute\' fresh from creator_promo_reviews where user_id = $1', [uid(106)])).fresh, true);
+  assert.equal((await claim(107)).status, 'confirmed', 'off that IP the lapsed review no longer blocks');
+  assert.equal((await claim(108)).status, 'review_required', 'a fresh undecided review still holds');
+  check('12 fresh identities on one trusted IP: 3 gifts, the rest queued for review; approve/deny works; undecided reviews lapse after a day');
 
   // R2: per-code hourly budget throttles (temporarily) without an IP signal.
   await asOwner();
@@ -410,7 +449,9 @@ try {
   await asService();
   const mon = await q("select decision, decisions::int n from creator_promo_abuse_monitor where code = 'GIFTCODE' order by decision");
   assert.ok(mon.some(r => r.decision === 'review_required' && r.n >= 9));
-  check('operator monitor shows per-code decisions');
+  const early = (await q("select decision from creator_promo_abuse_monitor where code = 'OTHERGIFT'")).map(r => r.decision);
+  assert.ok(early.includes('verification_required'), early.join(','));
+  check('operator monitor shows per-code decisions, including early rejections');
 
   console.log(`\n${passed} checks passed`);
 } catch (error) {

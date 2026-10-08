@@ -18,11 +18,17 @@
 //
 // Never prints keys. Run against staging first. Production --apply needs the
 // owner's explicit go-ahead (it changes customer entitlements).
+// Deno resolves URL imports; the app's tsc and the Node ESLint resolver do not.
+// @ts-ignore -- URL import, resolved by Deno only
+// eslint-disable-next-line import/no-unresolved
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { fetchRevenueCatState, sandboxAllowedFor } from '../../supabase/functions/_shared/revenueCatState.ts';
 
+// Deno script; this declaration keeps the app's tsc (which includes scripts/) happy.
+declare const Deno: { args: string[]; env: { get(key: string): string | undefined } };
+
 const apply = Deno.args.includes('--apply');
-const limit = Number(Deno.args.find(a => a.startsWith('--limit='))?.split('=')[1] ?? 500);
+const limit = Number(Deno.args.find((a: string) => a.startsWith('--limit='))?.split('=')[1] ?? 500);
 const need = (k: string) => {
   const v = Deno.env.get(k);
   if (!v) throw new Error(`${k} is not set`);
@@ -32,7 +38,7 @@ const supabase = createClient(need('SUPABASE_URL'), need('SUPABASE_SERVICE_ROLE_
 const rcKey = need('REVENUECAT_SECRET_API_KEY');
 
 const { data: rows, error } = await supabase.from('profiles')
-  .select('id, is_internal, pro_plan, subscription_current_period_end')
+  .select('id, pro_plan, subscription_current_period_end')
   .eq('is_pro', true)
   .in('pro_plan', ['monthly', 'yearly', 'student_annual', 'lifetime'])
   .limit(limit);
@@ -44,7 +50,7 @@ for (const row of rows ?? []) {
   let state;
   try {
     state = await fetchRevenueCatState(row.id, rcKey, {
-      allowSandbox: sandboxAllowedFor(row.id, (k) => Deno.env.get(k), row.is_internal === true),
+      allowSandbox: sandboxAllowedFor(row.id, (k) => Deno.env.get(k)),
     });
   } catch {
     counts.unknown += 1;

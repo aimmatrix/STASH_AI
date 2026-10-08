@@ -143,16 +143,9 @@ export async function resolveRevenueCatForUser(
         }
         return null;
     }
-    let isInternal = false;
-    try {
-        const { data } = await serviceClient.from('profiles').select('is_internal').eq('id', userId).maybeSingle();
-        isInternal = data?.is_internal === true;
-    } catch {
-        // Not internal: the sandbox allowlist simply does not apply.
-    }
     try {
         const state = await fetchRevenueCatState(userId, apiKey, {
-            allowSandbox: sandboxAllowedFor(userId, (k) => Deno.env.get(k), isInternal),
+            allowSandbox: sandboxAllowedFor(userId, (k) => Deno.env.get(k)),
         });
         if (state.sandboxIgnored) {
             console.warn('[entitlement] sandbox purchase ignored for a non-tester account', { userId });
@@ -185,6 +178,28 @@ export async function recordStoreEvidence(
 }
 
 /**
+ * The profile's entitlement columns. Falls back to the pre-2026-10-08 columns
+ * if creator_pro_from is not there (functions deployed before the migration,
+ * or the migration rolled back): a missing column must never turn every
+ * server-granted Pro window into a 402.
+ */
+async function readProfileEntitlement(serviceClient: SupabaseClient, userId: string): Promise<ProfileEntitlement | null> {
+    const full = await serviceClient
+        .from('profiles')
+        .select('is_pro, subscription_status, subscription_current_period_end, creator_pro_from, creator_pro_until')
+        .eq('id', userId)
+        .maybeSingle();
+    if (!full.error) return full.data;
+    console.warn('[entitlement] profile read without creator window columns:', full.error.message);
+    const legacy = await serviceClient
+        .from('profiles')
+        .select('is_pro, subscription_status, subscription_current_period_end')
+        .eq('id', userId)
+        .maybeSingle();
+    return legacy.data;
+}
+
+/**
  * Resolve a user's Pro entitlement, healing the DB when RevenueCat is ahead of
  * our webhook. Returns true and (best-effort) backfills profiles.is_pro so that
  * the next call hits the fast path AND the SQL-level Pro gates (create_sub_goal,
@@ -207,11 +222,7 @@ export async function reconcileProEntitlement(
     userId: string,
     options: { alwaysAskRevenueCat?: boolean } = {},
 ): Promise<boolean> {
-    const { data: profile } = await serviceClient
-        .from('profiles')
-        .select('is_pro, subscription_status, subscription_current_period_end, creator_pro_from, creator_pro_until')
-        .eq('id', userId)
-        .maybeSingle();
+    const profile = await readProfileEntitlement(serviceClient, userId);
 
     const dbActive = profileEntitlementActive(profile);
     const giftActive = creatorWindowActive(profile);

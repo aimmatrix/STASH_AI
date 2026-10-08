@@ -4,7 +4,7 @@
  * absent RevenueCat state, and server-recorded store evidence. Mocked provider:
  * this is not a live-store test.
  */
-const mockProfile: { row: Record<string, unknown> | null } = { row: null };
+const mockProfile: { row: Record<string, unknown> | null; missingColumn?: boolean } = { row: null };
 const mockUpdates: Record<string, unknown>[] = [];
 const mockRpc = jest.fn();
 let mockEnv: Record<string, string | undefined> = {};
@@ -16,9 +16,12 @@ const { reconcileProEntitlement, creatorWindowActive } = require('../supabase/fu
 
 const client: any = {
     from: () => {
+        let columns = '';
         const q: any = {
-            select: () => q, eq: () => q,
-            maybeSingle: async () => ({ data: mockProfile.row, error: null }),
+            select: (c: string) => { columns = c; return q; }, eq: () => q,
+            maybeSingle: async () => (mockProfile.missingColumn && columns.includes('creator_pro_from')
+                ? { data: null, error: { message: 'column profiles.creator_pro_from does not exist' } }
+                : { data: mockProfile.row, error: null }),
             update: (value: Record<string, unknown>) => { mockUpdates.push(value); return { eq: async () => ({ error: null }) }; },
         };
         return q;
@@ -38,7 +41,7 @@ const paidSubscriber = (extra: object = {}) => ({ subscriber: {
 } });
 
 beforeEach(() => {
-    mockProfile.row = null; mockUpdates.length = 0; mockRpc.mockReset();
+    mockProfile.row = null; mockProfile.missingColumn = false; mockUpdates.length = 0; mockRpc.mockReset();
     mockRpc.mockResolvedValue({ data: null, error: null });
     mockEnv = { REVENUECAT_SECRET_API_KEY: 'sk_test_fixture' };
     globalThis.fetch = originalFetch;
@@ -116,6 +119,12 @@ describe('RevenueCat fallback', () => {
         rc(paidSubscriber());
         expect(await reconcileProEntitlement(client, 'u1', { alwaysAskRevenueCat: true })).toBe(true);
         expect(mockRpc).toHaveBeenCalledWith('record_store_subscription_evidence', expect.anything());
+    });
+
+    test('before the migration (no creator_pro_from column) DB grants still count', async () => {
+        mockProfile.missingColumn = true;
+        mockProfile.row = { is_pro: true, subscription_current_period_end: iso(DAY) };
+        expect(await reconcileProEntitlement(client, 'u1')).toBe(true);
     });
 
     test('a missing secret key keeps the DB verdict', async () => {

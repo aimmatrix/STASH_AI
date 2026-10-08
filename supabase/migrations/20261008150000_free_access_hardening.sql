@@ -184,6 +184,7 @@ begin
     when not public.auth_identity_verified(v_referrer) then 'referrer_unverified'
     when public.canonical_email((select email from auth.users where id = v_referrer))
        = public.canonical_email((select email from auth.users where id = p_referee)) then 'same_email'
+    when exists (select 1 from public.profiles r where r.id = v_referrer and r.referred_by = p_referee) then 'mutual_referral'
     when exists (select 1 from public.creator_promo_risk_claims a
                    join public.creator_promo_risk_claims b on b.installation_hash = a.installation_hash
                   where a.user_id = p_referee and b.user_id = v_referrer) then 'shared_installation'
@@ -430,9 +431,12 @@ begin
   if v_referrer is null then
     return jsonb_build_object('ok', false, 'status', 'invalid_code');
   end if;
+  -- Same account, same mailbox, or a referrer the caller already referred
+  -- (a pair rewarding each other).
   if v_referrer = v_caller or
      public.canonical_email((select email from auth.users where id = v_referrer))
-       = public.canonical_email((select email from auth.users where id = v_caller)) then
+       = public.canonical_email((select email from auth.users where id = v_caller)) or
+     exists (select 1 from public.profiles where id = v_referrer and referred_by = v_caller) then
     return jsonb_build_object('ok', false, 'status', 'self');
   end if;
 
@@ -502,10 +506,17 @@ create or replace function public.sweep_pending_referrer_rewards(p_limit integer
 returns integer language plpgsql security definer set search_path = '' as $$
 declare r record; v_n integer := 0; v_res jsonb;
 begin
-  for r in select id from public.profiles
-            where referred_by is not null and referral_reward_granted_at is not null
-              and referrer_rewarded_at is null
-            order by referral_reward_granted_at limit greatest(p_limit, 0)
+  -- Only referees with qualifying evidence, so referees who never qualify
+  -- cannot starve the ones who did.
+  for r in select p.id from public.profiles p
+            where p.referred_by is not null and p.referral_reward_granted_at is not null
+              and p.referrer_rewarded_at is null
+              and not exists (select 1 from public.referral_redemptions x where x.referee_id = p.id and x.screened_at is not null)
+              and case when public.free_access_policy_text('referral_qualifying_event', 'real_expense') = 'store_subscription'
+                then exists (select 1 from public.store_subscription_evidence e where e.user_id = p.id)
+                else exists (select 1 from public.transactions t
+                  where t.user_id = p.id and public.is_real_expense(t.type, t.category, t.is_sample)) end
+            order by p.referral_reward_granted_at limit greatest(p_limit, 0)
   loop
     v_res := public.try_award_referrer_reward(r.id);
     if v_res->>'status' in ('referrer_rewarded', 'referrer_capped') then v_n := v_n + 1; end if;
@@ -934,6 +945,19 @@ begin
 end $function$;
 revoke all on function public.redeem_creator_promo_unchecked(text,text,text) from public, anon, authenticated;
 
+-- Every screened outcome is logged (no identities) and returned through here,
+-- so the operator monitor also sees probing that never reaches scoring.
+create or replace function public.creator_decision(p_code text, p_delivery text, p_decision text,
+  p_score integer default null, p_extra jsonb default '{}'::jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.creator_promo_decision_log(code, delivery, decision, score)
+  values (left(upper(trim(coalesce(p_code, ''))), 32), left(p_delivery, 16), p_decision, p_score);
+  return jsonb_build_object('status', p_decision) || coalesce(p_extra, '{}'::jsonb);
+end $$;
+revoke all on function public.creator_decision(text, text, text, integer, jsonb) from public, anon, authenticated;
+grant execute on function public.creator_decision(text, text, text, integer, jsonb) to service_role;
+
 -- 20260919134520 body, with reservation-aware scoring (R7), velocity budgets
 -- and a review queue for gifts (R2), and a decision log.
 create or replace function public.redeem_creator_promo_screened(
@@ -948,19 +972,19 @@ declare
 begin
   if not exists(select 1 from auth.users where id = p_user and not coalesce(is_anonymous,false)
       and email_confirmed_at is not null) then
-    return jsonb_build_object('status','verification_required');
+    return public.creator_decision(p_code, p_delivery, 'verification_required');
   end if;
   if p_email_hash is null or p_email_hash !~ '^[0-9a-f]{64}$' or
      p_installation_hash is null or p_installation_hash !~ '^[0-9a-f]{64}$' or
      (p_ip_hash is not null and p_ip_hash !~ '^[0-9a-f]{64}$') then
-    return jsonb_build_object('status','risk_unavailable');
+    return public.creator_decision(p_code, p_delivery, 'risk_unavailable');
   end if;
   insert into public.creator_promo_risk_requests(user_id) values(p_user)
   on conflict(user_id) do update set
     attempts = case when creator_promo_risk_requests.window_start < now() - interval '15 minutes' then 1 else creator_promo_risk_requests.attempts + 1 end,
     window_start = case when creator_promo_risk_requests.window_start < now() - interval '15 minutes' then now() else creator_promo_risk_requests.window_start end
   returning attempts into v_attempts;
-  if v_attempts > 10 then return jsonb_build_object('status','rate_limited'); end if;
+  if v_attempts > 10 then return public.creator_decision(p_code, p_delivery, 'rate_limited'); end if;
 
   for v_key in select distinct unnest(array['email:' || p_email_hash, 'device:' || p_installation_hash, 'ip:' || p_ip_hash]) order by 1 loop
     if v_key is not null then perform pg_advisory_xact_lock(hashtextextended(v_key, 0)); end if;
@@ -974,7 +998,7 @@ begin
   if v_existing and (v_existing_code is distinct from upper(trim(p_code))
       or v_existing_delivery is distinct from p_delivery) then
     update public.creator_promo_risk_requests set last_decision = 'already_claimed' where user_id = p_user;
-    return jsonb_build_object('status','already_claimed');
+    return public.creator_decision(p_code, p_delivery, 'already_claimed');
   end if;
   -- An unconfirmed reservation older than a day has lapsed: recovering it is a
   -- NEW reservation for risk purposes (the original claim time still governs
@@ -983,7 +1007,7 @@ begin
   if not v_existing and not exists(select 1 from auth.users where id = p_user
       and created_at >= now() - interval '30 days') then
     update public.creator_promo_risk_requests set last_decision = 'not_eligible' where user_id = p_user;
-    return jsonb_build_object('status','not_eligible');
+    return public.creator_decision(p_code, p_delivery, 'not_eligible');
   end if;
   if not v_existing or v_reacquire then
     -- Live evidence = confirmed, or reserved within the last day; never the
@@ -1003,8 +1027,7 @@ begin
   update public.creator_promo_risk_requests set last_score = v_score,
     last_decision = case when v_score >= 80 then 'trial_not_eligible' else 'screened' end where user_id = p_user;
   if v_score >= 80 then
-    insert into public.creator_promo_decision_log(code, delivery, decision, score) values (upper(trim(p_code)), p_delivery, 'trial_not_eligible', v_score);
-    return jsonb_build_object('status','trial_not_eligible');
+    return public.creator_decision(p_code, p_delivery, 'trial_not_eligible', v_score);
   end if;
 
   -- Cross-account budgets for server gifts: the one path with no card, store
@@ -1013,11 +1036,18 @@ begin
   if p_delivery = 'gift' and not v_existing then
     select * into v_review from public.creator_promo_reviews where user_id = p_user;
     if v_review.decision = 'denied' then
-      insert into public.creator_promo_decision_log(code, delivery, decision, score) values (upper(trim(p_code)), p_delivery, 'review_denied', v_score);
+      perform public.creator_decision(p_code, p_delivery, 'review_denied', v_score);
       return jsonb_build_object('status','trial_not_eligible');
     end if;
+    -- An undecided review lapses after a day: the claim is then re-evaluated
+    -- (the per-IP window has moved on too), so no one waits on an operator
+    -- forever. A decided review stays.
     if v_review.user_id is not null and v_review.decision is null then
-      return jsonb_build_object('status','review_required');
+      if v_review.requested_at > now() - interval '24 hours' then
+        return public.creator_decision(p_code, p_delivery, 'review_required', v_score);
+      end if;
+      delete from public.creator_promo_reviews where user_id = p_user and decision is null;
+      v_review := null;
     end if;
     perform pg_advisory_xact_lock(hashtextextended('creator-gift-velocity', 0));
     select id into v_code_id from public.creator_promo_codes where code = upper(trim(p_code));
@@ -1034,14 +1064,12 @@ begin
                and user_id <> p_user)
            >= public.free_access_policy_int('creator_gift_daily_per_ip', 3) then 'review_required'
     end;
-    if v_status is not null then
-      insert into public.creator_promo_decision_log(code, delivery, decision, score) values (upper(trim(p_code)), p_delivery, v_status, v_score);
-      if v_status = 'review_required' then
-        insert into public.creator_promo_reviews(user_id, code, reason) values (p_user, upper(trim(p_code)), 'shared_ip_volume')
-        on conflict (user_id) do nothing;
-        return jsonb_build_object('status','review_required');
-      end if;
-      return jsonb_build_object('status','throttled', 'retry_after_seconds', 3600);
+    if v_status = 'review_required' then
+      insert into public.creator_promo_reviews(user_id, code, reason) values (p_user, upper(trim(p_code)), 'shared_ip_volume')
+      on conflict (user_id) do nothing;
+      return public.creator_decision(p_code, p_delivery, 'review_required', v_score);
+    elsif v_status = 'throttled' then
+      return public.creator_decision(p_code, p_delivery, 'throttled', v_score, jsonb_build_object('retry_after_seconds', 3600));
     end if;
   end if;
 
@@ -1056,8 +1084,7 @@ begin
       claimed_at = now(), expires_at = now() + interval '2 years'
     where not public.creator_promo_risk_claims.confirmed and v_reacquire;
   end if;
-  insert into public.creator_promo_decision_log(code, delivery, decision, score)
-  values (upper(trim(p_code)), p_delivery, coalesce(v_result->>'status', 'unknown'), v_score);
+  perform public.creator_decision(p_code, p_delivery, coalesce(v_result->>'status', 'unknown'), v_score);
   return v_result;
 end $$;
 revoke all on function public.redeem_creator_promo_screened(uuid,text,text,text,text,text,text) from public, anon, authenticated;

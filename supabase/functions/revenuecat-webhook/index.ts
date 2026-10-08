@@ -2,7 +2,7 @@
 // eslint-disable-next-line import/no-unresolved
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendProductEmail } from '../_shared/email.ts';
-import { fetchRevenueCatState, sandboxAllowedFor } from '../_shared/revenueCatState.ts';
+import { fetchRevenueCatState, RevenueCatUnverifiableError, sandboxAllowedFor } from '../_shared/revenueCatState.ts';
 import { creatorPromoConfirmation, creatorLifecycleEvent, storeOfferEvent } from '../_shared/creatorPromoWebhook.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -193,16 +193,6 @@ async function flagUnverifiedStudentPurchase(
     }
 }
 
-/** Internal (owner / QA / demo) accounts may test with sandbox purchases. */
-async function isInternalAccount(supabase: SupabaseClient, userId: string): Promise<boolean> {
-    try {
-        const { data } = await supabase.from('profiles').select('is_internal').eq('id', userId).maybeSingle();
-        return data?.is_internal === true;
-    } catch {
-        return false;
-    }
-}
-
 /**
  * Server-owned evidence of the current production store subscription (or its
  * authoritative absence). Bookkeeping for retention/referral eligibility: a
@@ -223,10 +213,19 @@ async function recordStoreEvidence(supabase: SupabaseClient, userId: string, evi
  * resolves to the account's PRODUCTION truth unless the user is an allowed
  * tester, so a test purchase can neither grant general Pro nor revoke a real
  * one. An unknown lookup throws, the handler answers 503, RevenueCat retries.
+ * An UNVERIFIABLE one (Pro with no usable purchase record) returns null:
+ * nothing is written, and retrying could never change the answer.
  */
 async function syncCurrentEntitlement(supabase: SupabaseClient, userId: string, event: Record<string, unknown>) {
-    const allowSandbox = sandboxAllowedFor(userId, (k) => Deno.env.get(k), await isInternalAccount(supabase, userId));
-    const state = await fetchRevenueCatState(userId, Deno.env.get('REVENUECAT_SECRET_API_KEY'), { allowSandbox });
+    const allowSandbox = sandboxAllowedFor(userId, (k) => Deno.env.get(k));
+    let state;
+    try {
+        state = await fetchRevenueCatState(userId, Deno.env.get('REVENUECAT_SECRET_API_KEY'), { allowSandbox });
+    } catch (e) {
+        if (!(e instanceof RevenueCatUnverifiableError)) throw e;
+        console.warn('[revenuecat-webhook] entitlement environment unverifiable; nothing written', userId);
+        return null;
+    }
     if (state.sandboxIgnored) console.warn('[revenuecat-webhook] sandbox purchase ignored for a non-tester account', userId);
     if (state.isPro) {
         await applyActiveEntitlement(supabase, userId, {
@@ -440,9 +439,9 @@ export async function handleRevenueCatWebhook(req: Request): Promise<Response> {
                 }
                 await fireSubscriptionAnalytics(eventType, id, eventPayload);
                 await flagUnverifiedStudentPurchase(supabase, id, eventType, eventPayload);
-                if ((eventType === 'INITIAL_PURCHASE' || eventType === 'NON_RENEWING_PURCHASE') && state.isPro && !creatorGiftConfirmed) {
+                if ((eventType === 'INITIAL_PURCHASE' || eventType === 'NON_RENEWING_PURCHASE') && state?.isPro && !creatorGiftConfirmed) {
                     await sendSubscriptionEmail(supabase, id, 'pro_thanks', state.expiresAt);
-                } else if (eventType === 'CANCELLATION' && !isLifetimeProduct(productIdOf(eventPayload)) &&
+                } else if (state && eventType === 'CANCELLATION' && !isLifetimeProduct(productIdOf(eventPayload)) &&
                     state.productId === productIdOf(eventPayload)) {
                     await sendSubscriptionEmail(supabase, id, 'subscription_cancelled', state.expiresAt);
                 }

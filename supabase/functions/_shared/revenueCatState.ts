@@ -40,14 +40,31 @@ export interface ResolveOptions {
     now?: number;
 }
 
+/**
+ * RevenueCat reports Pro but no usable purchase record backs it, so the
+ * granting environment cannot be known. Callers must write nothing, and the
+ * webhook must NOT ask for a retry: the answer would never change.
+ */
+export class RevenueCatUnverifiableError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'RevenueCatUnverifiableError';
+    }
+}
+
 type Rec = Record<string, unknown>;
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
-const time = (v: unknown): number | null => {
+const INVALID = Symbol('invalid date');
+/** null = absent; INVALID = present but unparsable (never read as "no expiry"). */
+const time = (v: unknown): number | null | typeof INVALID => {
     const s = str(v);
     if (!s) return null;
     const t = Date.parse(s);
-    if (!Number.isFinite(t)) throw new Error('Invalid RevenueCat date');
-    return t;
+    return Number.isFinite(t) ? t : INVALID;
+};
+const validTime = (v: unknown): number | null => {
+    const t = time(v);
+    return t === INVALID ? null : t;
 };
 
 interface Candidate {
@@ -84,6 +101,8 @@ export function resolveRevenueCatSubscriber(body: unknown, options: ResolveOptio
         const expires = time(record.expires_date);
         const grace = time(record.grace_period_expires_date);
         const refunded = time(record.refunded_at);
+        // A record with an unparsable date is unusable, never "no expiry".
+        if (expires === INVALID || grace === INVALID || refunded === INVALID) continue;
         const end = expires === null ? null : Math.max(expires, grace ?? expires);
         const active = (refunded === null || refunded > now) && (end === null || end > now);
         candidates.push({ productId, environment: environmentOf(record), end, active, record, kind: 'subscription' });
@@ -95,6 +114,7 @@ export function resolveRevenueCatSubscriber(body: unknown, options: ResolveOptio
             if (!purchase || typeof purchase !== 'object') continue;
             const record = purchase as Rec;
             const refunded = time(record.refunded_at);
+            if (refunded === INVALID) continue;
             candidates.push({ productId, environment: environmentOf(record), end: null,
                 active: refunded === null || refunded > now, record, kind: 'non_subscription' });
         }
@@ -110,9 +130,9 @@ export function resolveRevenueCatSubscriber(body: unknown, options: ResolveOptio
     // No entitlement at all is an authoritative absence.
     if (!ent) return none;
     if (candidates.length === 0) {
-        // RevenueCat says Pro but shows no purchase behind it, so the granting
-        // environment is unknowable. Unknown: callers write nothing.
-        throw new Error('RevenueCat entitlement has no purchase record');
+        // RevenueCat says Pro but shows no usable purchase behind it, so the
+        // granting environment is unknowable. Callers write nothing.
+        throw new RevenueCatUnverifiableError('RevenueCat entitlement has no usable purchase record');
     }
     const sandboxIgnored = live.some(c => !allowed(c));
     const winners = live.filter(allowed);
@@ -152,13 +172,13 @@ function productionEvidence(candidates: Candidate[]): StoreEvidence | null {
     const raw = str(c.record.period_type)?.toLowerCase();
     const period = raw === 'trial' || raw === 'intro' || raw === 'normal' ? raw : 'unknown';
     const store = (str(c.record.store) ?? 'unknown').toLowerCase().replace(/[^a-z_]/g, '_').slice(0, 32);
-    const startedAt = time(c.record.original_purchase_date) ?? time(c.record.purchase_date);
+    const startedAt = validTime(c.record.original_purchase_date) ?? validTime(c.record.purchase_date);
     const started = startedAt === null ? null : new Date(startedAt).toISOString();
     return {
         store,
         product_id: c.productId,
         period_type: period,
-        paid: (period === 'normal' || period === 'intro') && time(c.record.refunded_at) === null,
+        paid: (period === 'normal' || period === 'intro') && validTime(c.record.refunded_at) === null,
         active_until: c.end === null ? null : new Date(c.end).toISOString(),
         // Stable across renewals and restores of one store subscription.
         subscription_key: `${store}:${c.productId.split(':')[0]}:${started ?? 'unknown'}`,
@@ -169,15 +189,16 @@ function productionEvidence(candidates: Candidate[]): StoreEvidence | null {
 /**
  * Whether sandbox purchases may grant this user server-side Pro.
  * REVENUECAT_SANDBOX_POLICY: 'deny' | 'allowlist' (default) | 'allow'.
- * Allowlist = REVENUECAT_SANDBOX_ALLOWED_USER_IDS (comma-separated) or an
- * internal account (profiles.is_internal, server-owned). 'allow' exists for an
- * App Review window whose reviewer account cannot be allowlisted; set it back.
+ * Allowlist = REVENUECAT_SANDBOX_ALLOWED_USER_IDS (comma-separated user ids)
+ * ONLY. Deliberately not profiles.is_internal: that flag is set at sign-up from
+ * email patterns (e.g. testing@…) without a confirmed address, so anyone could
+ * self-qualify. 'allow' exists for an App Review window whose reviewer account
+ * cannot be allowlisted; set it back afterwards.
  */
-export function sandboxAllowedFor(userId: string, getEnv: (k: string) => string | undefined, isInternal = false): boolean {
+export function sandboxAllowedFor(userId: string, getEnv: (k: string) => string | undefined): boolean {
     const policy = (getEnv('REVENUECAT_SANDBOX_POLICY') ?? 'allowlist').trim().toLowerCase();
     if (policy === 'allow') return true;
     if (policy === 'deny') return false;
-    if (isInternal) return true;
     return (getEnv('REVENUECAT_SANDBOX_ALLOWED_USER_IDS') ?? '').split(',').map(s => s.trim()).filter(Boolean).includes(userId);
 }
 

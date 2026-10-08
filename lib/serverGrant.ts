@@ -38,11 +38,21 @@ export async function readServerGrantedProWindow(userId: string | null): Promise
       (!c.value.expiresAt || c.value.expiresAt.getTime() > Date.now())) return c.value;
 
   try {
-    const { data } = await supabase
+    // Fall back to the pre-2026-10-08 columns if the gift-window columns are
+    // not on the server yet (or were rolled back): a missing column must not
+    // read every server grant as free.
+    let { data, error } = await supabase
       .from('profiles')
       .select('is_pro, subscription_current_period_end, creator_pro_from, creator_pro_until')
       .eq('id', userId)
       .maybeSingle();
+    if (error) {
+      ({ data } = await supabase
+        .from('profiles')
+        .select('is_pro, subscription_current_period_end')
+        .eq('id', userId)
+        .maybeSingle() as unknown as { data: typeof data });
+    }
 
     const now = Date.now();
     const periodEnd = data?.subscription_current_period_end

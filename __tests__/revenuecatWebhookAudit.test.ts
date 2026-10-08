@@ -7,6 +7,7 @@ let mockEnv: Record<string, string> = {};
 jest.mock('../supabase/functions/_shared/revenueCatState', () => ({
     fetchRevenueCatState: (...args: unknown[]) => mockState(...args),
     sandboxAllowedFor: jest.requireActual('../supabase/functions/_shared/revenueCatState').sandboxAllowedFor,
+    RevenueCatUnverifiableError: jest.requireActual('../supabase/functions/_shared/revenueCatState').RevenueCatUnverifiableError,
 }));
 jest.mock('../supabase/functions/_shared/email', () => ({ sendProductEmail: (...args: unknown[]) => mockEmail(...args) }));
 jest.mock('https://esm.sh/@supabase/supabase-js@2', () => ({
@@ -131,6 +132,15 @@ test('sandbox purchases resolve to production truth unless the account is an all
     mockEnv = { REVENUECAT_SANDBOX_POLICY: 'deny', REVENUECAT_SANDBOX_ALLOWED_USER_IDS: from };
     await handleRevenueCatWebhook(request(sandboxEvent));
     expect(mockState).toHaveBeenLastCalledWith(from, undefined, { allowSandbox: false });
+});
+
+test('an unverifiable entitlement writes nothing and is not retried', async () => {
+    const { RevenueCatUnverifiableError } = jest.requireActual('../supabase/functions/_shared/revenueCatState');
+    mockState.mockRejectedValue(new RevenueCatUnverifiableError('no usable purchase record'));
+    expect((await handleRevenueCatWebhook(request(payerRenewal))).status).toBe(200);
+    expect(mockWrites.filter(w => w.table === 'profiles')).toEqual([]);
+    expect(mockRpc).not.toHaveBeenCalledWith('record_store_subscription_evidence', expect.anything());
+    expect(mockEmail).not.toHaveBeenCalled();
 });
 
 test('production store evidence is recorded, and its failure never fails billing', async () => {
