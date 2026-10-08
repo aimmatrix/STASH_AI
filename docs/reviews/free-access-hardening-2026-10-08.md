@@ -1,6 +1,29 @@
 # Free-access hardening: findings, fixes, tests and rollout
 
-Date: 8 October 2026. Branch `fix/free-access-hardening` (worktree `../STASH_AI-free-access-hardening`, cut from `origin/main` @620a116c because the main checkout was 392 commits behind on exactly this backend). **Nothing was deployed, applied, published, issued or sent.** Production was only read (SELECT) to verify findings.
+Date: 8 October 2026.
+
+## Status (8 Oct 2026, ~03:15 BST)
+
+| Step | State |
+|---|---|
+| PR #80 merged to `main` | Done (`7a2f38a8`) |
+| Staging rehearsal | Done: branch `free-access-staging` (`acbrafzoiirycpboviud`). Supabase's own branch build failed (production migration history cannot replay), so it was seeded from `supabase db dump --linked --schema public` (schema only, no data); the copy matched production exactly. Migration applied cleanly; synthetic rolled-back checks passed for retention, referrals and creator gifts |
+| Edge functions on staging | Deployed: `revenuecat-webhook`, `sync-entitlement`, `creator-promo-redeem`, `winback-feedback`, `gemini-proxy`; HTTP smoke tests passed |
+| **Migration on production** | **Applied** (`20261008020237 free_access_hardening`). All 26 functions match staging (code, security definer, search_path, grants); new tables closed to clients; both cron jobs and both triggers present; link-time referral points trigger gone; no early gift unlocks; no pending referees, so no sweep was needed |
+| **Edge functions on production** | **Not deployed.** Claude Code's permission check blocked production deploys. Until they go out, retention offers answer `not_eligible` for everyone (no evidence is written), and the server-side sandbox fix is not live |
+| RevenueCat sandbox access | Read in the dashboard: **"Anybody"** (the default). Not changed: Android 2.3.2 (vc20) is in Play review and restricting now could break a reviewer's test purchase |
+| App changes (OTA) | Not published: the repo rules require a test on a compatible release device |
+
+### To finish (owner)
+
+1. Deploy the 54 functions that import `_shared/auth.ts` or `_shared/revenueCatState.ts` (list: `grep -rl "_shared/auth.ts\|_shared/revenueCatState.ts" supabase/functions --include=index.ts`). At minimum `revenuecat-webhook` and `sync-entitlement`. Before each one, check the live code matches `main` before this PR (`620a116c`), and keep each function's live `verify_jwt` setting.
+2. Set `REVENUECAT_SANDBOX_ALLOWED_USER_IDS` on production (suggested: your confirmed internal accounts `c5b2d630-3cc4-48ec-80dc-acf0645d84dd`, `3ab389bc-8046-4a6f-bbdf-8e4052c99403`, `9651f3a8-7e3d-4a89-88d1-13eb77d208f9`, `9dd6c1e2-a756-40f2-9029-095690f49cf9`, `dfa47cc6-562d-4826-b3cb-672ed4835a5a`, `73d332d3-fa1c-4d4a-a58a-245857dde35a`, `6d0600bd-6716-4cfb-9ffc-f35964ce2c6d`, `647b28e0-5757-42a0-82e5-45a89f8127a6`, plus the marketing demo account). Do this **before** step 1, or your own TestFlight purchases stop opening server Pro.
+3. After Play review of vc20 finishes, set RevenueCat → Project settings → Sandbox testing access to "Allowed App User IDs only" with the same ids.
+4. Run `scripts/ops/reconcile-sandbox-entitlements.ts` as a dry run.
+5. Ship the app changes in the next OTA through `docs/deploy/ota-safety.md`.
+6. Delete the staging branch when done (it costs $0.01344 an hour).
+
+ Branch `fix/free-access-hardening` (worktree `../STASH_AI-free-access-hardening`, cut from `origin/main` @620a116c because the main checkout was 392 commits behind on exactly this backend). **Nothing was deployed, applied, published, issued or sent.** Production was only read (SELECT) to verify findings.
 
 Follows up `free-trial-creator-abuse-review-2026-10-08.md`; that review ran against the older local checkout.
 
