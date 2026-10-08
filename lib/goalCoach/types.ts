@@ -1,7 +1,7 @@
 // lib/goalCoach/types.ts
 //
 // The persisted shape of an accepted goal plan (table public.goal_plans, see
-// supabase/migrations/20261008170000_goal_plans.sql). One row per person per
+// supabase/migrations/20261008220034_goal_plans.sql). One row per person per
 // goal. It is the user's agreement, kept apart from chat text, so clearing a
 // chat never erases it and another account never sees it (RLS: owner only).
 

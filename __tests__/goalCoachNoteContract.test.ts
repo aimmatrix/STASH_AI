@@ -168,7 +168,7 @@ describe('source guards', () => {
     });
 
     it('the migration locks goal_plans to owner-only reads and RPC-only writes', () => {
-        const sql = read('supabase/migrations/20261008170000_goal_plans.sql');
+        const sql = read('supabase/migrations/20261008220034_goal_plans.sql');
         expect(sql).toContain('ALTER TABLE public.goal_plans ENABLE ROW LEVEL SECURITY');
         expect(sql).toMatch(/USING \(user_id = \(SELECT auth\.uid\(\)\) AND public\.is_goal_member\(goal_id\)\)/);
         expect(sql).toContain('REVOKE ALL ON public.goal_plans FROM anon, authenticated');

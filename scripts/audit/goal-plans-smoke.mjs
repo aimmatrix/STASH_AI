@@ -1,4 +1,4 @@
-// Rehearses supabase/migrations/20261008170000_goal_plans.sql in PGlite on a
+// Rehearses supabase/migrations/20261008220034_goal_plans.sql in PGlite on a
 // minimal stub of the live schema: plan revisions + request-id idempotency,
 // owner-only privacy on shared goals, membership revocation, and an
 // idempotent personal-goal saving that records money exactly once.
@@ -63,7 +63,7 @@ try {
     await query("insert into goals values ($1,$2,'Bike',400,0,'GBP',false,null)", [gid(4), uid(3)]);
     await query('insert into goal_contributors values ($1,$2)', [gid(2), uid(2)]);
 
-    await db.exec(await readFile(new URL('../../supabase/migrations/20261008170000_goal_plans.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../../supabase/migrations/20261008220034_goal_plans.sql', import.meta.url), 'utf8'));
 
     await check('a plan is saved at revision 1 in the GOAL currency', async () => {
         await asUser(1);
