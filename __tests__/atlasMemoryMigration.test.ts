@@ -517,6 +517,37 @@ try {
   const sneaky = await apply(1, 'turn-aaaaaad5', 2, [tuition({ subject: 'sneak', fact: 'my password is hunter2' })]);
   eq(sneaky.saved, [], 'apply_turn skips a sensitive save even if the proxy let it through');
 
+  // ── Batch B2/B3/B4: auto-link, fact check, conversation on offers ─────────
+  await asUser(1);
+  const conv1 = await q('select public.atlas_memory_save_from_offer($1,$2::jsonb,$3) r', ['turn-ofrconv01', JSON.stringify(candidate({ subject: 'conv one', fact: 'Conv one' })), conv(1)]).then(r => r[0].r);
+  await q('select public.atlas_memory_save_from_offer($1,$2::jsonb,$3) r', ['turn-ofrconv02', JSON.stringify(candidate({ subject: 'conv two', fact: 'Conv two' })), conv(2)]);
+  await q('select public.atlas_memory_save_from_offer($1,$2::jsonb) r', ['turn-ofrconv03', JSON.stringify(candidate({ subject: 'conv three', fact: 'Conv three' }))]);
+  await asOwner();
+  eq((await q("select subject s, source_conversation_id::text c from public.atlas_memories where user_id=$1 and subject like 'conv %' order by subject", [uid(1)])),
+    [{ s: 'conv one', c: conv(1) }, { s: 'conv three', c: null }, { s: 'conv two', c: null }],
+    'save_from_offer stores the conversation only when it is the caller\'s own (and the 2-argument call still works)');
+  await asUser(1);
+  for (const [label, fact] of [['an amount', 'Tuition of £2,000'], ['an ISO date', 'Rent due 2026-11-15'], ['a day and month', 'Rent due 15 November'], ['a month and day', 'Rent due Nov 15']]) {
+    await rejects(q('select public.atlas_memory_save_from_offer($1,$2::jsonb)', ['turn-ofrfact' + Math.random().toString(36).slice(2, 7), JSON.stringify(candidate({ subject: 'fact check', fact }))]), /Invalid memory/, 'save_from_offer refuses a fact that embeds ' + label);
+  }
+  const ins = await act('bill-ref-ins', { kind: 'add_planned_bill', label: 'Insurance', amount: 90, due_date: dueDate });
+  await asService();
+  const insMem = (await apply(1, 'turn-aaaaaae1', 2, [tuition({ subject: 'insurance', fact: 'Insurance', amount: 90 })])).saved[0].id;
+  await asOwner();
+  await q("insert into public.planned_cashflows(user_id, label, direction, source, amount, currency_code, due_date, origin_key) values($1,'Foreign','expense','bill',5,'GBP',current_date + 3,'x:1')", [uid(3)]);
+  const foreignBill = (await q("select id from public.planned_cashflows where user_id=$1", [uid(3)]))[0].id;
+  await asService();
+  const link = (m, k, r) => q('select public.atlas_memory_auto_link($1,$2,$3,$4) r', [uid(1), m, k, r]).then(x => x[0].r);
+  eq(await link(insMem, 'planned_cashflow', foreignBill), false, 'auto_link refuses a record that is not the user\'s');
+  eq(await link(insMem, 'planned_cashflow', ins.id), true, 'auto_link links an unlinked memory to the user\'s own record');
+  eq(await link(insMem, 'planned_cashflow', ins.id), false, 'and never links twice');
+  eq(await link(insMem, 'subscription', ins.id), false, 'or to a kind the schema does not allow');
+  await asOwner();
+  eq((await q('select linked_record_kind k, linked_record_id::text i, revision r from public.atlas_memories where id=$1', [insMem]))[0], { k: 'planned_cashflow', i: ins.id, r: 1 }, 'the link is bookkeeping: the record is untouched and the revision unchanged');
+  eq((await q('select amount::float8 a, label l from public.planned_cashflows where id=$1', [ins.id]))[0], { a: 90, l: 'Insurance' }, 'the record itself was not changed');
+  eq(await priv('authenticated', 'public.atlas_memory_auto_link(uuid,uuid,text,uuid)'), false, 'auto_link is service-role only');
+  eq(await priv('service_role', 'public.atlas_memory_auto_link(uuid,uuid,text,uuid)'), true, 'and service_role can run it');
+
   // ── Account deletion cascades ─────────────────────────────────────────────
   await asOwner();
   await q('delete from public.goals where user_id=$1', [uid(2)]);

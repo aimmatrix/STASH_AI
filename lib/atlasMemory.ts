@@ -161,8 +161,17 @@ export async function dismissMemoryOffer(): Promise<boolean> {
 }
 
 /** Save the offered memory. ok only when the server returns at least one saved row. */
-export async function saveMemoryFromOffer(turnRef: string, candidate: MemoryCandidate): Promise<RpcResult<{ saved: MemorySavedRef[] }>> {
-    const res = await callRpc('atlas_memory_save_from_offer', { p_turn_ref: turnRef, p_candidate: candidate });
+export async function saveMemoryFromOffer(
+    turnRef: string,
+    candidate: MemoryCandidate,
+    conversationId?: string | null,
+): Promise<RpcResult<{ saved: MemorySavedRef[] }>> {
+    const res = await callRpc('atlas_memory_save_from_offer', {
+        p_turn_ref: turnRef,
+        p_candidate: candidate,
+        // Lets Profile say "From an Atlas chat". Only a real uuid is sent.
+        ...(isMemoryUuid(conversationId) ? { p_conversation_id: conversationId } : {}),
+    });
     if (!res.ok) return { ok: false };
     const row = firstRow(res.data);
     const saved = isRecord(row) ? parseRefs(row.saved) : [];
@@ -217,6 +226,49 @@ export async function dismissMemorySuggestion(id: string): Promise<boolean> {
 export async function pauseMemoryInConversation(conversationId: string): Promise<boolean> {
     if (!isMemoryUuid(conversationId)) return false;
     return (await callRpc('atlas_memory_pause_conversation', { p_conversation_id: conversationId })).ok;
+}
+
+// ── Same-reply opt-in + proposal: linking the saved memory to the record ────
+//
+// When the opt-in card and an add_planned_bill / create_goal proposal sit under
+// the SAME reply, the server could not link them (the memory did not exist yet
+// when the proposal was built). The client joins them, in either order:
+//  - opt-in first: the proposal's RPC action carries the saved memory_id;
+//  - proposal first: its record id is kept, and once the memory is saved we call
+//    atlas_memory_link_record. A failed link is silent and never claimed.
+
+export type LinkedRecordKind = 'goal' | 'planned_cashflow';
+const MAX_MESSAGE_LINKS = 100;
+const savedMemoryByMessage = new Map<string, string>();
+const recordByMessage = new Map<string, { kind: LinkedRecordKind; recordId: string }>();
+
+function boundedSet<V>(map: Map<string, V>, key: string, value: V): void {
+    map.delete(key);
+    map.set(key, value);
+    while (map.size > MAX_MESSAGE_LINKS) {
+        const oldest = map.keys().next().value;
+        if (oldest === undefined) break;
+        map.delete(oldest);
+    }
+}
+
+export const noteSavedMemoryForMessage = (messageKey: string, memoryId: string): void => boundedSet(savedMemoryByMessage, messageKey, memoryId);
+export const savedMemoryIdForMessage = (messageKey: string): string | null => savedMemoryByMessage.get(messageKey) ?? null;
+export const noteRecordForMessage = (messageKey: string, kind: LinkedRecordKind, recordId: string): void => boundedSet(recordByMessage, messageKey, { kind, recordId });
+export const recordForMessage = (messageKey: string): { kind: LinkedRecordKind; recordId: string } | null => recordByMessage.get(messageKey) ?? null;
+
+/** Link a saved memory to the record created from it. true only when the server confirms. */
+export async function linkMemoryRecord(memoryId: string, kind: LinkedRecordKind, recordId: string): Promise<boolean> {
+    if (!isMemoryUuid(memoryId) || !isMemoryUuid(recordId)) return false;
+    const ok = (await callRpc('atlas_memory_link_record', { p_memory_id: memoryId, p_kind: kind, p_record_id: recordId })).ok;
+    if (ok) emitMemoriesChanged();
+    return ok;
+}
+
+/** Tests only. */
+export function __resetMessageLinksForTests(): void {
+    savedMemoryByMessage.clear();
+    recordByMessage.clear();
 }
 
 // ── Display helpers (pure) ──────────────────────────────────────────────────

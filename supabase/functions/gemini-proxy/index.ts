@@ -81,7 +81,7 @@ import { resolveGroundedLinks } from '../_shared/grounding.ts';
 import { sanitizeCaps } from '../_shared/clientCaps.ts';
 import {
     attachMemoryToEnvelope, emptyMemoryEnvelope, extractRawMemoryOps, isMemoryEligibleTurn, loadMemoryContext, localDateIso, memoryTelemetry,
-    parseMemoryPayload, runMemoryCapture, sanitizeMemoryOps, type MemoryContext, type MemoryDb, type SelectedMemory,
+    parseMemoryPayload, runMemoryCapture, sanitizeMemoryOps, type MemoryContext, type MemoryDb, type SanitizedMemoryOps, type SelectedMemory,
 } from '../_shared/atlasMemory.ts';
 import {
     classifyChatCall,
@@ -1933,7 +1933,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     chipId: typeof payload.chip_id === 'string' ? payload.chip_id : null,
                     openBankingEnabled: OPEN_BANKING_ENABLED,
                     memory: memoryCtx
-                        ? { state: memoryCtx.state, rows: memoryCtx.rows, focusId: memoryCtx.focusId, todayIso: memoryTodayIso }
+                        ? { state: memoryCtx.state, rows: memoryCtx.rows, focusId: memoryCtx.focusId, todayIso: memoryTodayIso, records: memoryCtx.records }
                         : null,
                 };
                 atlasTurnInput = atlasTurn;
@@ -4184,12 +4184,29 @@ RULES
         // say but the empty-reply line counts as unusable for the refund.
         let atlasReplyEmpty = false;
         if (action === 'atlas_chat' && atlasTurnInput) {
-            // Read the model's memory_ops BEFORE the finaliser (which strips them).
+            // Read the model's memory_ops BEFORE the finaliser (which strips them), and
+            // validate them first: a forget confirmation changes how the reply is finalised.
             const rawMemoryOps = memoryTurn && memoryTurn.capture ? extractRawMemoryOps(result) : [];
+            let sanitizedMemory: SanitizedMemoryOps | null = null;
+            if (memoryTurn) {
+                try {
+                    sanitizedMemory = sanitizeMemoryOps(rawMemoryOps, {
+                        userMessage: memoryTurn.userMessage,
+                        todayIso: memoryTurn.todayIso,
+                        allowedIds: new Map(memoryTurn.selected.map((m) => [m.id.toLowerCase(), m.revision] as [string, number])),
+                        allowedFacts: new Map(memoryTurn.selected.map((m) => [m.id.toLowerCase(), m.fact] as [string, string])),
+                        allowedAmounts: new Map(memoryTurn.selected.map((m) => [m.id.toLowerCase(), m.amount] as [string, number | null])),
+                        userCurrency: memoryTurn.userCurrency,
+                        hasConversation: memoryTurn.ctx.conversationId != null,
+                        // A paused conversation blocks capture only.
+                        allowSave: memoryTurn.ctx.state !== 'paused',
+                    });
+                } catch { sanitizedMemory = null; }
+            }
             const finalized = finalizeAtlasResponse(
                 { text: result, path: atlasReplyPath },
                 atlasTurnInput,
-                { nearbyReplyState, placesData: atlasPlacesData },
+                { nearbyReplyState, placesData: atlasPlacesData, forgetPending: sanitizedMemory?.forget?.scope ?? null },
             );
             result = finalized.envelope;
             atlasReplyEmpty = finalized.telemetry.textFallback === 'empty';
@@ -4197,22 +4214,8 @@ RULES
                 // Fail open for the reply, closed for claims: whatever happens here,
                 // the chat answer ships, and no "saved" claim survives a missing write.
                 let memoryEnvelope = emptyMemoryEnvelope(memoryTurn.ctx.state);
-                let validOps = 0;
                 try {
-                    const allowedIds = new Map(memoryTurn.selected.map((m) => [m.id.toLowerCase(), m.revision] as [string, number]));
-                    const allowedFacts = new Map(memoryTurn.selected.map((m) => [m.id.toLowerCase(), m.fact] as [string, string]));
-                    const sanitized = sanitizeMemoryOps(rawMemoryOps, {
-                        userMessage: memoryTurn.userMessage,
-                        todayIso: memoryTurn.todayIso,
-                        allowedIds,
-                        allowedFacts,
-                        allowedAmounts: new Map(memoryTurn.selected.map((m) => [m.id.toLowerCase(), m.amount] as [string, number | null])),
-                        userCurrency: memoryTurn.userCurrency,
-                        hasConversation: memoryTurn.ctx.conversationId != null,
-                        // A paused conversation blocks capture only.
-                        allowSave: memoryTurn.ctx.state !== 'paused',
-                    });
-                    validOps = sanitized.ops.length;
+                    if (!sanitizedMemory) throw new Error('memory ops not validated');
                     memoryEnvelope = await runMemoryCapture(authContext.serviceClient as unknown as MemoryDb, {
                         // The verified JWT user, never anything from the payload.
                         userId: authContext.user.id,
@@ -4221,7 +4224,7 @@ RULES
                         conversationId: memoryTurn.ctx.conversationId,
                         state: memoryTurn.ctx.state,
                         offerDismissed: memoryTurn.ctx.offerDismissed,
-                        sanitized,
+                        sanitized: sanitizedMemory,
                     });
                 } catch {
                     memoryEnvelope = { ...emptyMemoryEnvelope(memoryTurn.ctx.state), write_failed: rawMemoryOps.length > 0 };
@@ -4232,7 +4235,7 @@ RULES
                     rows: memoryTurn.ctx.rowCount,
                     selected: memoryTurn.selected.length,
                     rawOps: rawMemoryOps.length,
-                    validOps,
+                    validOps: sanitizedMemory?.ops.length ?? 0,
                     envelope: memoryEnvelope,
                 }));
             }

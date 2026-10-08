@@ -9,6 +9,11 @@ import fs from 'fs';
 import path from 'path';
 import {
     MEMORY_BLOCK_LABEL,
+    MEMORY_RULES,
+    matchExistingRecord,
+    stripAmountsAndDates,
+    forgetPendingSentence,
+    type ExistingRecord,
     amountsInMessage,
     attachMemoryToEnvelope,
     currenciesEvidencedBy,
@@ -41,7 +46,7 @@ import {
     atlasResponseSchema,
     type AtlasTurnInput,
 } from '../supabase/functions/_shared/atlasPrompt';
-import { finalizeAtlasResponse, sanitizeActionProposal } from '../supabase/functions/_shared/atlasResponse';
+import { finalizeAtlasResponse, memoryCommitmentNote, purchaseFallbackEnvelope, sanitizeActionProposal } from '../supabase/functions/_shared/atlasResponse';
 import { MEMORY_CAP, PROPOSAL_KINDS, V1_FLOOR_KINDS, inferLegacyCaps, proposalKindsFor, resolveClientCaps } from '../supabase/functions/_shared/clientCaps';
 
 const TODAY = '2026-10-08';
@@ -653,7 +658,8 @@ describe('a memory never changes a computed number', () => {
         const b = JSON.parse(finalizeAtlasResponse({ text: raw }, turn({ userMessage: msg, memory: memory('on', [row({ amount: 100000 })]) })).envelope);
         expect(a.affordability_result).toBeDefined();
         expect(b.affordability_result).toEqual(a.affordability_result);
-        expect(b.text_reply).toBe(a.text_reply);
+        // The verdict text is the same; the memory note only ADDS what the computation did not count.
+        expect((b.text_reply as string).startsWith(a.text_reply)).toBe(true);
     });
 
     it('no computed-number module imports or mentions the memory module', () => {
@@ -1079,7 +1085,7 @@ describe('review 2: an assistant suggestion is not the user\'s words', () => {
         const r = sanitizeMemoryOps([tuitionSave({ fact: 'Tuition instalment for the autumn semester abroad' })], ctx(TUITION_MSG));
         expect((r.ops[0] as Extract<MemoryOp, { op: 'save' }>).fact).toBe('Tuition');
         const keep = sanitizeMemoryOps([tuitionSave({ fact: 'Tuition payment due by 15 November' })], ctx(TUITION_MSG));
-        expect((keep.ops[0] as Extract<MemoryOp, { op: 'save' }>).fact).toBe('Tuition payment due by 15 November');
+        expect((keep.ops[0] as Extract<MemoryOp, { op: 'save' }>).fact).toBe('Tuition payment');
     });
 
     it('still accepts a genuine statement with loosely matching words', () => {
@@ -1216,5 +1222,197 @@ describe('re-verification fixes', () => {
         const save = sanitizeMemoryOps([tuitionSave({ source_quote: "it's now £2,500", fact: 'Tuition' })], ctx("it's now £2,500"));
         expect(save.ops).toEqual([]);
         expect(save.rejected).toContain('quote_not_substantive');
+    });
+});
+
+
+// ── Coordinator batch: B1 to B6 ──────────────────────────────────────────────
+
+describe('B1: an affordability verdict names what it did not count', () => {
+    const msg = 'Can I afford a £300 jacket this week?';
+    const tuition1800 = row({ amount: 1800, subject: 'tuition' });
+    const run = (rows: MemoryRow[], over: Partial<AtlasTurnInput> = {}) => JSON.parse(finalizeAtlasResponse(
+        { text: JSON.stringify({ type: 'chat', text_reply: 'Probably fine.', action_proposal: null }) },
+        turn({ userMessage: msg, memory: memory('on', rows), ...over })).envelope);
+
+    it('appends one sentence naming the unrecorded commitment, with the verdict card unchanged', () => {
+        const out = run([tuition1800]);
+        expect(out.text_reply).toBe("Probably fine. You also told me about tuition (£1,800, due 15 Nov), which isn't counted here.");
+        const base = JSON.parse(finalizeAtlasResponse({ text: JSON.stringify({ type: 'chat', text_reply: 'Probably fine.', action_proposal: null }) }, turn({ userMessage: msg })).envelope);
+        expect(out.affordability_result).toEqual(base.affordability_result);
+        expect(out.affordability_result).toBeDefined();
+    });
+
+    it('names at most two, soonest first, and marks a past-due one as unconfirmed', () => {
+        const rows = [
+            row({ id: ID_A, subject: 'tuition', amount: 1800, due_date: '2026-11-15' }),
+            row({ id: ID_B, subject: 'rent', fact: 'Rent due', amount: 650, due_date: '2026-09-30' }),
+            row({ id: ID_C, subject: 'phone', fact: 'Phone bill', amount: 40, due_date: '2026-12-01' }),
+        ];
+        const text = run(rows).text_reply as string;
+        expect(text).toContain("rent (£650, was due 30 Sep, not confirmed as paid) and tuition (£1,800, due 15 Nov), which aren't counted here.");
+        expect(text).not.toContain('phone');
+    });
+
+    it('skips a linked or possibly-recorded commitment, a far-off one, a resolved one and one the reply already names', () => {
+        expect(run([row({ linked_record_kind: 'goal', linked_record_id: ID_C })]).text_reply).toBe('Probably fine.');
+        expect(run([row({ possibly_recorded: { kind: 'planned_cashflow', label: 'Tuition', amount: 2000, due_date: '2026-11-15' } })]).text_reply).toBe('Probably fine.');
+        expect(run([row({ due_date: '2027-06-01' })]).text_reply).toBe('Probably fine.');
+        expect(run([row({ status: 'resolved' })]).text_reply).toBe('Probably fine.');
+        const named = JSON.parse(finalizeAtlasResponse({ text: JSON.stringify({ type: 'chat', text_reply: 'Mind your tuition bill.', action_proposal: null }) }, turn({ userMessage: msg, memory: memory('on', [row()]) })).envelope);
+        expect(named.text_reply).toBe('Mind your tuition bill.');
+    });
+
+    it('is English only: a language directive leaves the reply to the prompt rule', () => {
+        expect(run([tuition1800], { languageDirective: '\nReply in French.' }).text_reply).toBe('Probably fine.');
+    });
+
+    it('adds nothing off the memory path, and on the model-failure fallback it adds the same sentence', () => {
+        expect(JSON.parse(finalizeAtlasResponse({ text: JSON.stringify({ type: 'chat', text_reply: 'Probably fine.', action_proposal: null }) }, turn({ userMessage: msg })).envelope).text_reply).toBe('Probably fine.');
+        const fb = JSON.parse(purchaseFallbackEnvelope(turn({ userMessage: msg, memory: memory('on', [tuition1800]) }))!);
+        expect(fb.text_reply).toContain('You also told me about tuition (£1,800, due 15 Nov)');
+        expect(memoryCommitmentNote([], TODAY, 'GBP', '')).toBe('');
+    });
+});
+
+describe('B2: what Stash already holds is not recorded or proposed twice', () => {
+    const cash: Record<string, unknown> = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', label: 'Tuition', amount: 2000, due_date: '2026-11-15' };
+    const load = async (record: Record<string, unknown>, table = 'planned_cashflows', rpcData: unknown = true) => {
+        const db = fakeDb({
+            atlas_memory_settings: { data: { enabled: true, generation: 0, offer_dismissed_at: null } },
+            atlas_memories: { data: [{ ...row(), amount: '2000' }] },
+            [table]: { data: [record] },
+        }, () => ({ data: rpcData, error: null }));
+        return { out: await loadMemoryContext(db.db, { userId: USER, conversationId: null, focusMemoryId: null }), ...db };
+    };
+
+    it('an exact label + amount + date match links the memory (bookkeeping only)', async () => {
+        const { out, rpcCalls, calls } = await load(cash);
+        expect(rpcCalls).toEqual([{ fn: 'atlas_memory_auto_link', args: { p_user_id: USER, p_memory_id: ID_A, p_kind: 'planned_cashflow', p_record_id: cash.id } }]);
+        expect(out.rows[0]).toMatchObject({ linked_record_kind: 'planned_cashflow', linked_record_id: cash.id });
+        expect(out.autoLinked).toBe(1);
+        expect(memoryFlagsOf(out.rows[0])).toBe('LINKED:planned_cashflow');
+        for (const c of calls) expect(owns(c)).toBe(true);
+    });
+
+    it('a record with the same date but another amount is flagged POSSIBLY_RECORDED with RECORD_DIFFERS, not linked', async () => {
+        const { out, rpcCalls } = await load({ ...cash, amount: 2400 });
+        expect(rpcCalls).toEqual([]);
+        expect(out.rows[0].linked_record_id).toBeNull();
+        const flags = memoryFlagsOf(out.rows[0]);
+        expect(flags).toContain('POSSIBLY_RECORDED:planned_cashflow "Tuition" 2400 2026-11-15');
+        expect(flags).toContain('RECORD_DIFFERS:amount 2400 (you told me 2000)');
+    });
+
+    it('an obligation or subscription is flagged but never linked, and an unrelated record is ignored', async () => {
+        const ob = await load({ id: ID_C, name: 'Tuition fees', total_amount: 2000, next_due_date: '2026-11-15' }, 'obligations');
+        expect(ob.rpcCalls).toEqual([]);
+        expect(memoryFlagsOf(ob.out.rows[0])).toContain('POSSIBLY_RECORDED:obligation "Tuition fees" 2000 2026-11-15');
+        const other = await load({ ...cash, label: 'Gym membership' });
+        expect(memoryFlagsOf(other.out.rows[0])).toBe('');
+        const failed = await load(cash, 'planned_cashflows', false);
+        expect(memoryFlagsOf(failed.out.rows[0])).toContain('POSSIBLY_RECORDED');
+    });
+
+    it('matches within a week or on the amount, and needs a shared label word', () => {
+        const recs: ExistingRecord[] = [{ kind: 'planned_cashflow', id: ID_C, label: 'Tuition', amount: 2000, due_date: '2026-11-20' }];
+        expect(matchExistingRecord({ label: 'tuition', amount: 1800, due_date: '2026-11-15' }, recs)?.exact).toBe(false);
+        expect(matchExistingRecord({ label: 'tuition', amount: 2000, due_date: '2027-03-01' }, recs)).not.toBeNull();
+        expect(matchExistingRecord({ label: 'tuition', amount: 1800, due_date: '2027-03-01' }, recs)).toBeNull();
+        expect(matchExistingRecord({ label: 'rent', amount: 2000, due_date: '2026-11-20' }, recs)).toBeNull();
+    });
+
+    it('the exact scenario: "the tuition is £1,800" next turn does not get a second add_planned_bill', () => {
+        const records: ExistingRecord[] = [{ kind: 'planned_cashflow', id: ID_C, label: 'Tuition', amount: 2000, due_date: '2026-11-15' }];
+        const userSignals = { today: TODAY } as unknown as AtlasTurnInput['userSignals'];
+        const proposal = { kind: 'add_planned_bill', label: 'Tuition', amount: 1800, due_date: '2026-11-15' };
+        const run = (rows: MemoryRow[], recs: ExistingRecord[]) => JSON.parse(finalizeAtlasResponse(
+            { text: JSON.stringify({ type: 'chat', text_reply: 'Noted. Tap the button below.', action_proposal: proposal }) },
+            turn({ userMessage: 'Actually the tuition is £1,800', userSignals, memory: { ...memory('on', rows), records: recs } })).envelope);
+        expect(run([row()], records).action_proposal).toBeNull();
+        // Without the record the same proposal stands.
+        expect(run([row()], []).action_proposal).toMatchObject({ kind: 'add_planned_bill', amount: 1800 });
+        // A memory flagged POSSIBLY_RECORDED also suppresses its own card.
+        const flaggedProposal = { ...proposal, memory_id: ID_A };
+        const flagged = row({ possibly_recorded: { kind: 'planned_cashflow', label: 'Tuition', amount: 2000, due_date: '2026-11-15' } });
+        const flaggedRun = JSON.parse(finalizeAtlasResponse(
+            { text: JSON.stringify({ type: 'chat', text_reply: 'Ok.', action_proposal: flaggedProposal }) },
+            turn({ userMessage: 'Actually the tuition is £1,800', userSignals, memory: { ...memory('on', [flagged]), records: [] } })).envelope);
+        expect(flaggedRun.action_proposal).toBeNull();
+        const goal = JSON.parse(finalizeAtlasResponse({ text: JSON.stringify({ type: 'chat', text_reply: 'Ok.', action_proposal: { kind: 'create_goal', name: 'Tuition fund', target_amount: 2000, target_date: '2026-11-15' } }) },
+            turn({ userMessage: 'save for tuition', userSignals, memory: { ...memory('on', [row()]), records } })).envelope);
+        expect(goal.action_proposal).toBeNull();
+    });
+
+    it('the prompt tells the model about POSSIBLY_RECORDED and a changed figure', () => {
+        expect(MEMORY_RULES).toMatch(/POSSIBLY_RECORDED/);
+        expect(MEMORY_RULES).toMatch(/still shows its figure and ask whether to change it/);
+        const prompt = buildAtlasSystemPrompt(turn({ memory: memory('on', [row({ possibly_recorded: { kind: 'planned_cashflow', label: 'Tuition', amount: 2400, due_date: '2026-11-15' } })]) }));
+        expect(prompt).toContain('POSSIBLY_RECORDED:planned_cashflow "Tuition" 2400 2026-11-15');
+        expect(prompt).toContain('RECORD_DIFFERS:amount 2400 (you told me 2000)');
+    });
+});
+
+describe('B3: a fact never embeds an amount or a date', () => {
+    it('strips money and date phrases and the words they leave dangling', () => {
+        expect(stripAmountsAndDates('Tuition payment of £2,000 due by 15 November', 'tuition')).toBe('Tuition payment');
+        expect(stripAmountsAndDates('Rent 650 GBP due on 1st Nov', 'rent')).toBe('Rent');
+        expect(stripAmountsAndDates('Pay £2k by 2026-11-15', 'tuition')).toBe('Pay');
+        expect(stripAmountsAndDates('£2,000 on 15 November', 'tuition')).toBe('Tuition');
+        expect(stripAmountsAndDates('Tuition payment due', 'tuition')).toBe('Tuition payment due');
+        for (const f of ['Tuition payment of £2,000 due by 15 November', 'Rent 650 GBP due on 1st Nov']) {
+            expect(stripAmountsAndDates(f, 'x')).not.toMatch(/\d/);
+        }
+    });
+
+    it('applies on save', () => {
+        const r = sanitizeMemoryOps([tuitionSave({ fact: 'Tuition payment of £2,000 due by 15 November' })], ctx(TUITION_MSG));
+        expect((r.ops[0] as Extract<MemoryOp, { op: 'save' }>).fact).toBe('Tuition payment');
+    });
+
+    it('regenerates a stale fact when an update changes the amount', () => {
+        const msg = 'Actually the tuition is £1,800';
+        const r = sanitizeMemoryOps([{ op: 'update', memory_id: ID_A, fields: { amount: 1800, currency_code: 'GBP' }, source_quote: 'the tuition is £1,800' }],
+            ctx(msg, { allowedIds: new Map([[ID_A, 1]]), allowedFacts: new Map([[ID_A, 'Tuition payment of £2,000 due by 15 November']]) }));
+        expect(r.ops).toEqual([{ op: 'update', memory_id: ID_A, expected_revision: 1, fields: { amount: 1800, currency_code: 'GBP', fact: 'Tuition payment' } }]);
+        const own = sanitizeMemoryOps([{ op: 'update', memory_id: ID_A, fields: { amount: 1800, fact: 'Tuition fee £1,800' }, source_quote: 'the tuition is £1,800' }],
+            ctx(msg, { allowedIds: new Map([[ID_A, 1]]) }));
+        expect((own.ops[0] as Extract<MemoryOp, { op: 'update' }>).fields.fact).toBe('Tuition fee');
+    });
+});
+
+describe('B5: the model never names a button label', () => {
+    it('tells it to say "the button below"', () => {
+        expect(MEMORY_RULES).toMatch(/call it "the button below" and never name its label/);
+        expect(buildAtlasSystemPrompt(turn({ memory: memory('on') }))).toMatch(/Add to calendar, Create goal/);
+    });
+});
+
+describe('B6: a forget confirmation is pending, not done', () => {
+    const forget = (text: string, scope: 'one' | 'all' = 'one') => JSON.parse(finalizeAtlasResponse(
+        { text: JSON.stringify({ type: 'chat', text_reply: text, action_proposal: null }) },
+        turn({ userMessage: 'please delete my tuition reminder', memory: memory('on') }), { forgetPending: scope }).envelope).text_reply as string;
+
+    it('replaces the claim with the neutral line and appends no "can\'t change anything" rewrite', () => {
+        for (const claim of ['I will forget that tuition reminder.', "I've deleted that tuition reminder.", "I'll remove that tuition reminder for you."]) {
+            const out = forget(claim);
+            expect(out).toBe('Tap Forget below to delete it from Atlas memory.');
+            expect(out).not.toMatch(/can't change/);
+        }
+        expect(forget('Sure thing. I will forget that tuition reminder. Rent is due soon.')).toBe('Sure thing. Rent is due soon. Tap Forget below to delete it from Atlas memory.');
+        expect(forget('Do you want me to forget it? Tap Forget below to delete it from Atlas memory.')).toBe('Do you want me to forget it? Tap Forget below to delete it from Atlas memory.');
+        expect(forget('Done.', 'all')).toBe(forgetPendingSentence('all'));
+    });
+
+    it('does nothing without a forget card', () => {
+        const out = JSON.parse(finalizeAtlasResponse({ text: JSON.stringify({ type: 'chat', text_reply: 'Rent is due soon.', action_proposal: null }) }, turn({ userMessage: 'hello there', memory: memory('on') })).envelope).text_reply;
+        expect(out).toBe('Rent is due soon.');
+    });
+
+    it('the proxy sanitises ops before finalising and passes the pending scope', () => {
+        const proxy = fs.readFileSync(path.join(__dirname, '../supabase/functions/gemini-proxy/index.ts'), 'utf8');
+        const post = proxy.slice(proxy.indexOf("if (action === 'atlas_chat' && atlasTurnInput) {"));
+        expect(post.indexOf('sanitizeMemoryOps(')).toBeLessThan(post.indexOf('finalizeAtlasResponse('));
+        expect(post).toMatch(/forgetPending: sanitizedMemory\?\.forget\?\.scope \?\? null/);
     });
 });

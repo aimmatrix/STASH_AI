@@ -73,7 +73,7 @@ import { loadPlanDayCheck, planDayView, samePlanDayView, type PlanDayCheck, type
 import { requestPlanDaySheet } from '../../lib/planDaySheetEvents';
 import { pickedDateLabel } from '../../lib/planCopy';
 import { planBigDay } from '../../lib/spendPlanStore';
-import { dismissMemorySuggestion, emitMemoriesChanged } from '../../lib/atlasMemory';
+import { dismissMemorySuggestion, emitMemoriesChanged, noteRecordForMessage, savedMemoryIdForMessage } from '../../lib/atlasMemory';
 import { PLAN_WRITE_STALE } from '../../lib/spendPlans';
 
 /** Minimal goal shape the card needs to resolve a name to a row. */
@@ -372,15 +372,28 @@ function MoneyActionProposalCard({
         if (proposal.kind === 'create_goal' && !(await canCreateGoal(userId))) return { state: 'error', message: translateUiString('You have reached your goal limit.') };
         // The server commits the action and its receipt together. Reopening the
         // same chat or retrying after a lost response cannot create it twice.
+        // Opt-in and this proposal under the same reply: the server could not
+        // link them (the memory did not exist yet), so the memory the user just
+        // saved rides in the action.
+        const savedMemoryId = (proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') && !proposal.memory_id
+            ? savedMemoryIdForMessage(appliedKey)
+            : null;
+        const action = savedMemoryId ? { ...proposal, memory_id: savedMemoryId } : proposal;
         const { error, data } = await supabase.rpc('atlas_apply_plan_action', {
-            p_reference: proposalRef, p_action: proposal, p_currency: currencyCode,
+            p_reference: proposalRef, p_action: action, p_currency: currencyCode,
         });
         // The memory this came from is already linked to a record: the work is
         // done, so show it as done rather than as a failure.
         const alreadyRecorded = !!error && /already recorded/i.test(String((error as { message?: unknown }).message ?? ''));
         if (error && !alreadyRecorded) return failed();
         emitDashboardInvalidate('atlas-plan-action');
-        if ((proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') && proposal.memory_id) emitMemoriesChanged();
+        const linkedMemory = (proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') ? (proposal.memory_id ?? savedMemoryId) : null;
+        if (linkedMemory) emitMemoriesChanged();
+        // Proposal applied BEFORE the opt-in: keep the record so saving the
+        // memory can link it afterwards. Never claimed; a failed link is silent.
+        if (!linkedMemory && !alreadyRecorded && (proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') && typeof data?.id === 'string') {
+            noteRecordForMessage(appliedKey, proposal.kind === 'create_goal' ? 'goal' : 'planned_cashflow', data.id);
+        }
         if (alreadyRecorded) return { state: 'done', alreadyRecorded: true };
         // Priority and kind are set inside atlas_apply_plan_action itself (migration
         // 20260929123403_atlas_create_goal_priority.sql): HIGH for a goal dated
@@ -388,7 +401,7 @@ function MoneyActionProposalCard({
         // is applied, Atlas goals start medium, which is safe.
         if (proposal.kind === 'create_goal') emitGoalsChanged({ reason: 'created', goalId: data?.id });
         return { state: 'done' };
-    }, [proposal, proposalRef, userId, currencyCode]);
+    }, [proposal, proposalRef, userId, currencyCode, appliedKey]);
 
     const runContributeToGoal = useCallback(async (): Promise<Status> => {
         if (proposal.kind !== 'contribute_to_goal') return { state: 'idle' };

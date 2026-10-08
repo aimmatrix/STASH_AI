@@ -24,6 +24,9 @@ import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { formatMoneyAnyCurrency } from '../../constants/Currencies';
 import {
     dismissMemoryOffer,
+    linkMemoryRecord,
+    noteSavedMemoryForMessage,
+    recordForMessage,
     getMemoryCardOutcome,
     memoryDueLabel,
     saveMemoryFromOffer,
@@ -34,12 +37,17 @@ import {
 
 type Status = 'idle' | 'working' | 'saved' | 'dismissed' | 'enable_failed' | 'save_failed';
 
-export function MemoryOptInCard({ candidate, turnRef, outcomeKey, onOpenMemory }: {
+export function MemoryOptInCard({ candidate, turnRef, outcomeKey, messageKey, conversationId, secondary, onOpenMemory }: {
     candidate: MemoryCandidate;
     /** The memory_turn_ref the offer was made for. */
     turnRef: string;
     /** Stable per user + reply, so a remounted row opens in its settled state. */
     outcomeKey: string;
+    /** user:message key shared with the reply's action card, to link memory and record. */
+    messageKey?: string;
+    conversationId?: string | null;
+    /** The reply also has an action card: this one must not be a second filled primary. */
+    secondary?: boolean;
     onOpenMemory?: () => void;
 }) {
     const [status, setStatus] = useState<Status>(() => {
@@ -56,8 +64,15 @@ export function MemoryOptInCard({ candidate, turnRef, outcomeKey, onOpenMemory }
         try {
             const enabled = await setMemoryEnabled(true);
             if (!enabled.ok) { setStatus('enable_failed'); return; }
-            const saved = await saveMemoryFromOffer(turnRef, candidate);
+            const saved = await saveMemoryFromOffer(turnRef, candidate, conversationId);
             if (!saved.ok) { setStatus('save_failed'); return; }
+            if (messageKey) {
+                const memoryId = saved.saved[0].id;
+                // The action card may already have been applied: link after the fact.
+                noteSavedMemoryForMessage(messageKey, memoryId);
+                const record = recordForMessage(messageKey);
+                if (record) void linkMemoryRecord(memoryId, record.kind, record.recordId);
+            }
             setMemoryCardOutcome(outcomeKey, 'saved');
             setStatus('saved');
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -66,7 +81,7 @@ export function MemoryOptInCard({ candidate, turnRef, outcomeKey, onOpenMemory }
         } finally {
             inFlight.current = false;
         }
-    }, [turnRef, candidate, outcomeKey]);
+    }, [turnRef, candidate, outcomeKey, messageKey, conversationId]);
 
     const onNotNow = useCallback(() => {
         if (inFlight.current) return;
@@ -125,7 +140,7 @@ export function MemoryOptInCard({ candidate, turnRef, outcomeKey, onOpenMemory }
                 <Text style={styles.errorText}>{translateUiString("Memory is on, but that wasn't saved. Try again.")}</Text>
             ) : null}
             <Pressable
-                style={[styles.primary, working && styles.primaryBusy]}
+                style={[styles.primary, secondary && styles.secondaryButton, working && styles.primaryBusy]}
                 onPress={onTurnOn}
                 disabled={working}
                 accessibilityRole="button"
@@ -133,7 +148,7 @@ export function MemoryOptInCard({ candidate, turnRef, outcomeKey, onOpenMemory }
                 accessibilityState={{ busy: working, disabled: working }}
                 testID="memory-optin-turn-on"
             >
-                {working ? <ActivityIndicator size="small" color="#0B1220" /> : <Text style={styles.primaryText}>Turn on memory</Text>}
+                {working ? <ActivityIndicator size="small" color="#0B1220" /> : <Text style={[styles.primaryText, secondary && styles.secondaryText]}>Turn on memory</Text>}
             </Pressable>
             {!working ? (
                 <Pressable
@@ -180,6 +195,9 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         paddingVertical: 10,
     },
+    // Outlined, not filled: the action card above owns the one green button.
+    secondaryButton: { backgroundColor: 'transparent', borderWidth: 1, borderColor: C.mint },
+    secondaryText: { color: C.mint },
     primaryBusy: { opacity: 0.7 },
     primaryText: { color: '#0B1220', fontSize: 14, fontWeight: '700', textAlign: 'center' },
     link: { alignSelf: 'center', minHeight: 40, justifyContent: 'center', paddingHorizontal: 12 },
