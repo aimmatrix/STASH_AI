@@ -7,7 +7,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Plus } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../../lib/supabase';
-import { Alert, FlatList, InteractionManager, RefreshControl, StyleSheet, View } from 'react-native';
+import { Alert, DeviceEventEmitter, FlatList, InteractionManager, RefreshControl, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
 import { GoalListTabs } from '../../../components/GoalListTabs';
@@ -33,6 +33,9 @@ import { translateUiString } from '../../../lib/i18n/translationStore';
 import { FeatureNudgeCard } from '../../../components/FeatureNudgeCard';
 import { useFeatureNudge } from '../../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../../lib/featureNudges';
+import { fetchGoalPlans } from '../../../lib/goalPlans';
+import { GOALS_CHANGED_EVENT } from '../../../lib/goals';
+import type { GoalPlan } from '../../../lib/goalCoach/types';
 
 type GoalRowProps = {
     goal: Goal;
@@ -42,6 +45,7 @@ type GoalRowProps = {
     onAdd: (goal: Goal) => void;
     onSetTopGoal: (goal: Goal) => void;
     onNewDate: (goal: Goal) => void;
+    plan: GoalPlan | null;
 };
 
 // Memoized goal card. Extracted so the goals FlatList virtualizes off-screen
@@ -59,10 +63,12 @@ const GoalRow = memo(function GoalRow({
     onAdd,
     onSetTopGoal,
     onNewDate,
+    plan,
 }: GoalRowProps) {
     return (
         <GoalProgressCard
             goal={goal}
+            plan={plan}
             currencyCode={currencyCode}
             isOwner={isOwner}
             onPress={() => onPress(goal)}
@@ -88,6 +94,30 @@ const GOALS_FRESHNESS_MS = 60_000;
 export default function GoalsScreen() {
     const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, setTopGoal } = useGoals();
     const { user } = useAuth();
+
+    // The viewer's accepted plans, for each card's one-line summary. Keyed on
+    // the user id + goal ids so an account switch never shows another user's
+    // plans and a refetch with the same goals does not re-read.
+    const [goalPlans, setGoalPlans] = useState<Map<string, GoalPlan>>(() => new Map());
+    const goalIdsKey = goals.map((g) => g.id).join(',');
+    useEffect(() => {
+        let cancelled = false;
+        setGoalPlans(new Map());
+        if (!user?.id || !goalIdsKey) return;
+        fetchGoalPlans(user.id, goalIdsKey.split(',')).then((plans) => {
+            if (!cancelled && plans) setGoalPlans(plans);
+        });
+        return () => { cancelled = true; };
+    }, [user?.id, goalIdsKey]);
+    // Re-read after any goal change (a plan saved on the detail screen emits one).
+    useEffect(() => {
+        const sub = DeviceEventEmitter.addListener(GOALS_CHANGED_EVENT, () => {
+            if (!user?.id || !goalIdsKey) return;
+            void fetchGoalPlans(user.id, goalIdsKey.split(',')).then((plans) => { if (plans) setGoalPlans(plans); });
+        });
+        return () => sub.remove();
+    }, [user?.id, goalIdsKey]);
+    const plannedGoalIds = useMemo(() => new Set(goalPlans.keys()), [goalPlans]);
     const addSavingsRef = useRef<AddSavingsBottomSheetRef>(null);
     const joinGoalSheetRef = useRef<JoinGoalSheetRef>(null);
     /** When the goals list was last refreshed from focus — see the gate below. */
@@ -304,9 +334,10 @@ export default function GoalsScreen() {
                 onAdd={handleAdd}
                 onSetTopGoal={handleSetTopGoal}
                 onNewDate={handleNewDate}
+                plan={goalPlans.get(goal.id) ?? null}
             />
         )
-    ), [currentTab, reachedLastIndex, currencyCode, user?.id, handleGoalPress, handleAdd, handleSetTopGoal, handleNewDate]);
+    ), [currentTab, reachedLastIndex, currencyCode, user?.id, handleGoalPress, handleAdd, handleSetTopGoal, handleNewDate, goalPlans]);
 
     if (loading) {
         return <GoalsListSkeleton />;
@@ -407,7 +438,7 @@ export default function GoalsScreen() {
                                     land on time at its current pace. Renders
                                     nothing unless one qualifies AND its priority
                                     nudge cadence allows it. */}
-                                <GoalPaceRiskCard goals={goals} currencyCode={currencyCode} />
+                                <GoalPaceRiskCard goals={goals} currencyCode={currencyCode} excludeGoalIds={plannedGoalIds} />
 
                                 {/* Save-with-friends nudge — shown once per user when they have a
                                     solo goal but no shared goals yet. */}

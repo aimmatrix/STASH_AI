@@ -149,3 +149,17 @@ describe('rescheduleGoal', () => {
         expect(mockInvalidate).not.toHaveBeenCalled();
     });
 });
+
+describe('GoalProgressCard, weekly figure', () => {
+    it('shows the same weekly figure the goal screen coach does (rounded up, not to nearest)', () => {
+        // £330 left, 265 days out: 38 weekly dates from today, £8.684… a week.
+        // The coach says £8.69 (needs, so rounded up); the card must not say £8.68.
+        const d = new Date();
+        d.setDate(d.getDate() + 265);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const goal = { ...baseGoal, target_amount: 450, current_amount: 120, target_date: key } as Goal;
+        render(<GoalProgressCard goal={goal} currencyCode="GBP" onAdd={jest.fn()} />);
+        expect(screen.getByText(/£8\.69\/week/)).toBeTruthy();
+        expect(screen.queryByText(/£8\.68/)).toBeNull();
+    });
+});

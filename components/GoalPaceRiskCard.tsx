@@ -31,6 +31,8 @@ const MS_PER_WEEK = 1000 * 60 * 60 * 24 * 7;
 
 interface Props {
     goals: Goal[];
+    /** Goals with an accepted plan: the plan is the agreement, so no pace interruption. */
+    excludeGoalIds?: Set<string>;
     currencyCode: string;
 }
 
@@ -51,7 +53,7 @@ function observedWeeklyRate(goal: Goal, now: Date): number {
     return goal.current_amount / weeksElapsed;
 }
 
-export function GoalPaceRiskCard({ goals, currencyCode }: Props) {
+export function GoalPaceRiskCard({ goals, currencyCode, excludeGoalIds }: Props) {
     const { user } = useAuth();
     const router = useRouter();
     const { t, isRtl } = useTranslation();
@@ -66,7 +68,7 @@ export function GoalPaceRiskCard({ goals, currencyCode }: Props) {
 
     // Stable signal: re-evaluate when the set of goals or their saved totals
     // move, not on every parent render.
-    const goalsKey = goals.map((g) => `${g.id}:${g.current_amount}:${g.priority}:${g.target_date}:${g.target_amount}`).join('|');
+    const goalsKey = goals.map((g) => `${g.id}:${g.current_amount}:${g.priority}:${g.target_date}:${g.target_amount}:${excludeGoalIds?.has(g.id) ? 'p' : ''}`).join('|');
 
     useEffect(() => {
         let cancelled = false;
@@ -77,6 +79,7 @@ export function GoalPaceRiskCard({ goals, currencyCode }: Props) {
 
             // Worst offender first — the goal projected to land latest.
             const candidates = goals
+                .filter((goal) => !excludeGoalIds?.has(goal.id))
                 .map((goal) => ({
                     goal,
                     risk: assessGoalPace(

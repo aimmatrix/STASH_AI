@@ -92,7 +92,10 @@ export function sharedGoalPlanAsk(seed: GoalPlanSeed): string {
     const shortfall = !seed.passed && seed.shortfallPerWeek && seed.shortfallPerWeek > 0
         ? ` At our current pace we are short by ${formatMoney(seed.shortfallPerWeek, currency)} a week.`
         : '';
-    return `@atlas Let's make a plan for ${goal.name}. We have saved ${saved} of ${target}${due}. ${pace}${shortfall} Work out what each of us should put in per week to reach it on time, and offer a later date if that is more realistic.`;
+    // An equal split is an illustration, never an assumption that every member
+    // can afford it or has agreed to it — each member chooses their own amount
+    // (and can plan it privately with Atlas on their own goal screen).
+    return `@atlas Let's make a plan for ${goal.name}. We have saved ${saved} of ${target}${due}. ${pace}${shortfall} Show what each of us would put in per week if we split it equally, as an example only, and offer a later date if that is more realistic. Each of us can choose what works for them.`;
 }
 
 export function goalPlanRoute(seed: GoalPlanSeed): GoalPlanRoute {

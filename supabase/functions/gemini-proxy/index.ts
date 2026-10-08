@@ -73,6 +73,7 @@ import { languageDirective, makeProfileLanguageGetter } from '../_shared/languag
 import { withTimeout } from '../_shared/withTimeout.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { personaCore, personaIdentity } from '../_shared/personaCore.ts';
+import { COACH_NOTE_VERSION, buildCoachNotePrompt, buildCoachNoteSystemInstruction, parseCoachNoteRequest, validateCoachNote } from '../_shared/goalCoachNote.ts';
 import { normalizeSolonCharacter, type SolonCharacter } from '../_shared/solonCharacters.ts';
 import { ATLAS_CODE_HELP_MODEL, buildAtlasRequest, deriveAtlasTurn, type AtlasTurnInput } from '../_shared/atlasPrompt.ts';
 import { isCodeHelpRequest } from '../_shared/atlasIntent.ts';
@@ -269,6 +270,9 @@ function assertPayloadBounds(action: string, payload: unknown): asserts payload 
             assertStringBound(body.systemInstruction, 100_000, 'systemInstruction');
             assertStringBound(body.prompt, 50_000, 'prompt');
             break;
+        case 'goal_coach_note':
+            assertStringBound(body.reason, 400, 'reason');
+            break;
         case 'complaint_draft':
             assertStringBound(body.description, 12_000, 'description');
             assertStringBound(body.rightsSummary, 12_000, 'rightsSummary');
@@ -349,6 +353,9 @@ const FREE_METERED_ACTIONS: Record<string, number> = {
     // anon-key abuse loops, closing the C8 gap where this was the one free
     // Gemini action with no server-side meter.
     categorize_transactions: 100,
+    // Goal coach one-line note (lite model, ≤ ~100 output tokens, cached on
+    // the device per plan revision). The goal screen works fully without it.
+    goal_coach_note: 10,
 };
 // Actions restricted to active Pro subscribers.
 const PRO_ACTIONS = new Set<string>([
@@ -3953,6 +3960,34 @@ Return ONLY a JSON object — no markdown fences, no commentary before or after:
             }
 
             // ── Money Personality — warm human summary of a computed profile ──
+            // ── Goal coach note (lib/goalCoach) ─────────────────────────────────
+            // One short sentence of encouragement. The request is whitelisted to
+            // coarse facts (no names, balances or amounts); the reply is rejected
+            // if it carries any figure or money word. On any failure the client
+            // shows its deterministic copy, so this returns {fallback:true}
+            // instead of an error the user would see.
+            case 'goal_coach_note': {
+                const noteReq = parseCoachNoteRequest(payload);
+                if (!noteReq) {
+                    result = JSON.stringify({ fallback: true, reason: 'bad_request' });
+                    break;
+                }
+                const noteSystem = `${await languageDirectiveForUser()}${buildCoachNoteSystemInstruction()}`;
+                const notePrompt = buildCoachNotePrompt(noteReq);
+                const noteRes = await runModel(
+                    modelFor('lite', Deno.env),
+                    {
+                        systemInstruction: noteSystem,
+                        generationConfig: { temperature: 0.5, maxOutputTokens: 120, responseMimeType: 'application/json' },
+                    },
+                    (model) => model.generateContent(notePrompt),
+                    { promptChars: noteSystem.length + notePrompt.length, policy: otherActionPolicy() },
+                );
+                const note = validateCoachNote(noteRes.response.text(), noteReq.allowed_intents);
+                result = JSON.stringify(note ? { version: COACH_NOTE_VERSION, ...note } : { fallback: true, reason: 'rejected' });
+                break;
+            }
+
             case 'personality_summary': {
                 const ctx = payload?.personality_context ?? {};
                 const personalityRegionCode = await getProfileRegionCode();

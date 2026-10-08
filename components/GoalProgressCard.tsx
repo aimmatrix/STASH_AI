@@ -43,6 +43,9 @@ import { goalPlanRoute } from '../lib/goalPlanRoute';
 import { eventCountdownParts, isDatedGoal, goalDayForSave, parseGoalDay } from '../lib/goalEvents';
 import { shortDayMonth } from '../lib/planCopy';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { planSummaryLine } from '../lib/goalCoach/coach';
+import { localDayKey, requiredPace, storedDateToKey, toMajor, toMinor } from '../lib/goalCoach/schedule';
+import type { GoalPlan } from '../lib/goalCoach/types';
 
 export interface GoalProgressCardProps {
     goal: Goal;
@@ -56,6 +59,8 @@ export interface GoalProgressCardProps {
     /** "New date" on a goal whose date has passed. Owners only. */
     onNewDate?: () => void;
     accessibilityLabel?: string;
+    /** The viewer's accepted plan for this goal (lib/goalPlans), if any. */
+    plan?: GoalPlan | null;
 }
 
 /** "24 days" / "Tomorrow" / "Today" / "2 days ago" — the inline countdown. */
@@ -73,6 +78,7 @@ export function GoalProgressCard({
     onSetTopGoal,
     onNewDate,
     accessibilityLabel,
+    plan,
 }: GoalProgressCardProps) {
     const pct = Math.max(0, Math.min(100, Math.round(goal.percentage)));
     const completed = goal.target_amount > 0 && goal.current_amount >= goal.target_amount;
@@ -106,6 +112,29 @@ export function GoalProgressCard({
         [isDated, goal.target_amount, goal.current_amount, goal.target_date, goal.created_at, goalCurrency],
     );
 
+    // The weekly figure, worked out exactly as the goal screen's coach does
+    // (lib/goalCoach requiredPace: weekly from today, deadline inclusive,
+    // rounded UP to a minor unit), so the list and the goal never disagree by
+    // a penny. computeEventPace's own perWeek rounds to nearest and counts
+    // weeks differently; it still drives passed/showWeekly/behind.
+    const perWeek = useMemo(() => {
+        if (!eventPace || !eventPace.showWeekly) return eventPace?.perWeek ?? 0;
+        const deadlineKey = storedDateToKey(goal.target_date);
+        if (!deadlineKey) return eventPace.perWeek;
+        const remainingMinor = Math.max(
+            0,
+            toMinor(goal.target_amount, goalCurrency) - toMinor(goal.current_amount, goalCurrency),
+        );
+        const req = requiredPace({
+            remainingMinor,
+            firstDueKey: localDayKey(new Date()),
+            cadence: 'weekly',
+            deadlineKey,
+        });
+        if (!req || req.deadlinePassed) return eventPace.perWeek;
+        return toMajor(req.perContributionMinor, goalCurrency);
+    }, [eventPace, goal.target_date, goal.target_amount, goal.current_amount, goalCurrency]);
+
     /**
      * The one sentence Atlas has to offer about this goal — the pace figure the
      * old violet block carried, now in Atlas's own voice because tapping it is
@@ -125,9 +154,9 @@ export function GoalProgressCard({
         return eventPace.behind
             // Behind the line it was created on: name the new number rather than
             // telling them off — the tap is there to renegotiate it.
-            ? `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week now to make it')}`
-            : `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week keeps you on track')}`;
-    }, [completed, passed, eventPace, goalCurrency]);
+            ? `${formatMoney(perWeek, goalCurrency)}/${translateUiString('week now to make it')}`
+            : `${formatMoney(perWeek, goalCurrency)}/${translateUiString('week keeps you on track')}`;
+    }, [completed, passed, eventPace, perWeek, goalCurrency]);
 
     // A shared goal's plan is posted into the group chat for every member;
     // a personal goal opens the 1:1 chat. lib/goalPlanRoute.ts decides.
@@ -138,10 +167,22 @@ export function GoalProgressCard({
         router.navigate(goalPlanRoute({
             goal,
             currency: goalCurrency,
-            perWeek: eventPace.perWeek,
+            perWeek,
             passed: eventPace.passed,
         }) as never);
     };
+
+    // An accepted plan replaces the pace line: one read-only summary row, not
+    // another call to action (the goal's own screen carries the coaching).
+    const planLine = useMemo(() => (plan && !passed
+        ? planSummaryLine(plan, {
+            id: goal.id,
+            target_amount: goal.target_amount,
+            current_amount: goal.current_amount,
+            currency: goalCurrency,
+        }, localDayKey(new Date()))
+        : null), [plan, passed, goal.id, goal.target_amount, goal.current_amount, goalCurrency]);
+    const shared = goal.is_shared === true;
 
     const countdown = !completed && !passed && isDated && eventPace && goal.target_date
         ? formatCountdown(eventPace.daysLeft)
@@ -291,8 +332,17 @@ export function GoalProgressCard({
                 </View>
             </View>
 
-            {/* ---- Atlas: one line, only when there's a number worth saying ---- */}
-            {atlasLine && (
+            {/* ---- The accepted plan, read-only ---- */}
+            {planLine ? (
+                <View style={styles.planRow}>
+                    <Text style={styles.atlasText} numberOfLines={1} translate={false}>{planLine}</Text>
+                </View>
+            ) : null}
+
+            {/* ---- Atlas: one line, only when there's a number worth saying ----
+                 A SHARED goal's tap posts a question into the group chat, so the
+                 row says so ("Ask Atlas in group") rather than looking private. */}
+            {!planLine && atlasLine && (
                 <Pressable
                     style={({ pressed }) => [styles.atlasRow, pressed && styles.atlasRowPressed]}
                     onPress={(event) => {
@@ -301,9 +351,11 @@ export function GoalProgressCard({
                     }}
                     accessible={true}
                     accessibilityRole="button"
-                    accessibilityLabel={`${translateUiString('Ask Atlas about')} ${goal.name}`}
+                    accessibilityLabel={shared
+                        ? `${translateUiString('Ask Atlas in group about')} ${goal.name}. ${translateUiString('Posts a message every member can see.')}`
+                        : `${translateUiString('Ask Atlas about')} ${goal.name}`}
                 >
-                    <Text style={styles.atlasName}>Atlas</Text>
+                    <Text style={styles.atlasName}>{shared ? translateUiString('Ask Atlas in group') : 'Atlas'}</Text>
                     <Text style={styles.atlasText} numberOfLines={2} translate={false}>{atlasLine}</Text>
                     <ChevronRight color="#A5B4FC" size={14} strokeWidth={2} />
                 </Pressable>
@@ -545,6 +597,12 @@ const styles = StyleSheet.create({
         paddingLeft: 10,
         borderLeftWidth: 2,
         borderLeftColor: C.aiStripe,
+    },
+    planRow: {
+        marginTop: 14,
+        paddingLeft: 10,
+        borderLeftWidth: 2,
+        borderLeftColor: C.hairline,
     },
     atlasRowPressed: {
         borderLeftColor: C.aiAccent,

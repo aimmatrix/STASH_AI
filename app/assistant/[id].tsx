@@ -78,6 +78,9 @@ import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs
 import { weeklyAiFigures, type WeeklyAiFigures } from '../../lib/weeklySafeToSpend';
 import { resolveGoalPriority } from '../../lib/goalPriority';
 import { goalHoldPerDayForAtlas } from '../../lib/goalReserve';
+import { fetchGoalPlans } from '../../lib/goalPlans';
+import { goalPlanFactsForAtlas, type AtlasPlanFacts } from '../../lib/goalCoach/atlasFacts';
+import { localDayKey } from '../../lib/goalCoach/schedule';
 import { buildAtlasPlansContext, type AtlasPlansContextFields } from '../../lib/atlasPlansContext';
 import { atlasComposerState } from '../../lib/atlasComposerState';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from '../../lib/incomeMode';
@@ -388,7 +391,7 @@ interface FinancialContext {
     pots: { name: string; amount_locked: number }[];
     /** `id` lets the model context match a goal to the engine's hold for it
      *  (goalHoldPerDay below); gemini_v2 never sends it to the model. */
-    goals: { id?: string; name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null }[];
+    goals: { id?: string; name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null; currency_code?: string | null }[];
     /** false = opted out of reserving for targets (profiles.sts_reserve_basis). */
     reserveForTargets: boolean;
     /** goal id -> the per-day pace the safe-to-spend ENGINE actually holds for
@@ -396,6 +399,8 @@ interface FinancialContext {
      *  goalHoldPerDayForAtlas). Undefined when
      *  there is no engine result (runway / inputs failed) or the user opted out. */
     goalHoldPerDay?: Record<string, number>;
+    /** goal id -> the viewer's planning facts (lib/goalCoach/atlasFacts.ts). */
+    goalPlanFacts?: Record<string, AtlasPlanFacts>;
     /** The safe-to-spend plan fields (planned days, the room to plan today, the comeback,
      *  whether plans exist for this user), built by lib/atlasPlansContext.ts: the same
      *  builder voice Solon uses. {} when unknown. */
@@ -1177,10 +1182,10 @@ export default function Chat() {
                         // `priority` is optional (a client can reach a DB that
                         // predates the column) and `is_shared` decides whether
                         // it is read from the goal row or the viewer's prefs.
-                        fetchGoalsForAiContext<{ id: string; user_id: string; name: string; target_amount: number; current_amount: number; target_date: string | null; is_shared?: boolean | null; priority?: string | null }>(
+                        fetchGoalsForAiContext<{ id: string; user_id: string; name: string; target_amount: number; current_amount: number; target_date: string | null; is_shared?: boolean | null; priority?: string | null; currency_code?: string | null }>(
                             user.id,
                             'id, user_id, name, target_amount, current_amount, target_date, is_shared',
-                            ['priority'],
+                            ['priority', 'currency_code'],
                         ),
                         supabase
                             .from('obligations')
@@ -1418,6 +1423,17 @@ export default function Chat() {
                     // (lib/atlasContext.ts). Without it gemini_v2 falls back to each
                     // goal's uncapped legacy line.
                     const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe, reserveForTargets);
+                    // The viewer's accepted goal plans + checked capacity, so Atlas
+                    // explains code-computed amounts instead of inventing them.
+                    const goalPlans = await fetchGoalPlans(user.id, (goals ?? []).map((g) => g.id));
+                    const goalPlanFacts = goalPlanFactsForAtlas({
+                        goals: goals ?? [],
+                        plans: goalPlans,
+                        stsInputs: activeRunway ? null : stsInputs,
+                        homeCurrency: homeCurrencyCode || stsInputs?.homeCurrency || 'GBP',
+                        todayKey: localDayKey(now),
+                        now,
+                    });
                     // Planned days, the room to plan today, the comeback and whether plans
                     // exist for this user, from the same engine result: one builder shared
                     // with voice (lib/atlasPlansContext.ts), so text and voice agree.
@@ -1716,10 +1732,12 @@ export default function Chat() {
                             target_date: g.target_date,
                             is_shared: !!g.is_shared,
                             priority: resolveGoalPriority(g, stsInputs?.goalPriorityPrefs),
+                            currency_code: g.currency_code ?? null,
                         })),
                         reserveForTargets,
                         goalHoldPerDay,
                         plansContext,
+                        goalPlanFacts,
                         obligations: obligationsList,
                         upcomingObligations: upcomingObs,
                         subscriptions: subscriptions.map(s => ({
@@ -2574,6 +2592,7 @@ export default function Chat() {
                         goals: context!.goals,
                         reserve_for_targets: context!.reserveForTargets,
                         ...(context!.goalHoldPerDay ? { goal_hold_per_day: context!.goalHoldPerDay } : {}),
+                        ...(context!.goalPlanFacts ? { goal_plan_facts: context!.goalPlanFacts } : {}),
                         // Safe-to-spend plans: planned_days, plan_room_today, usual_daily,
                         // comeback, plans_supported. Unknown fields are absent, never 0.
                         ...(context!.plansContext ?? {}),
