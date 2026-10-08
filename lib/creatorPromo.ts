@@ -180,6 +180,8 @@ export function creatorPromoError(status: string): string {
     not_started: 'This creator code becomes available on {date}, after the current free-Pro promotion ends.',
     exhausted: 'This creator code has reached its redemption limit.',
     rate_limited: 'Too many attempts. Please try again in 15 minutes.',
+    throttled: 'This code is very popular right now. Please try again in an hour.',
+    review_required: 'We are checking this offer for your account. Try the code again tomorrow.',
     not_eligible: 'Creator offers are available during your first 30 days with Stash.',
     already_pro: 'You already have paid or unlimited Pro access. This offer does not change your billing.',
     already_claimed: 'A creator offer is already linked to this account. Only one creator code can be used per account.',

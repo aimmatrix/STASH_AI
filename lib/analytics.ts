@@ -793,7 +793,7 @@ export const Analytics = {
   retentionGrantResult: (props: {
     flow: 'cancel';
     reason: string;
-    status: 'granted' | 'already_granted' | 'already_covered' | 'error';
+    status: 'granted' | 'already_granted' | 'already_covered' | 'not_eligible' | 'error';
     days: number;
   }) => track('retention_grant_result', props),
 

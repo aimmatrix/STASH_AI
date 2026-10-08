@@ -17,7 +17,7 @@ import {
   SAVE_ACTION_SUPPORT,
   type SaveStepSpec,
 } from '../lib/retentionOffers';
-import { requestRetentionExtension } from '../lib/retentionGrant';
+import { isRetentionOfferAvailable, requestRetentionExtension } from '../lib/retentionGrant';
 import { Analytics } from '../lib/analytics';
 import { ensureStashProSync, getSubscriptionStatus, restorePurchases } from '../lib/subscription';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -65,6 +65,15 @@ export default function CustomerCenterScreen() {
   const surveyRecordedRef = useRef(false);
   // One retention_save_shown per visit (the funnel denominator).
   const saveShownRef = useRef(false);
+  // Whether the server would honour the free extension. Unknown counts as no:
+  // the save card then names only the fix, never an offer we would refuse.
+  const offerAvailableRef = useRef(false);
+  useEffect(() => {
+    if (!isCancelIntent) return;
+    let alive = true;
+    void isRetentionOfferAvailable().then((available) => { if (alive) offerAvailableRef.current = available; });
+    return () => { alive = false; };
+  }, [isCancelIntent]);
 
   // Which shape of Pro is this? Everything else on the screen waits on it.
   useEffect(() => {
@@ -179,7 +188,7 @@ export default function CustomerCenterScreen() {
 
   // Resolve the save card and count its render exactly once per visit.
   const resolveSaveStep = useCallback((result: ExitSurveyResult): SaveStepSpec | null => {
-    const spec = resolveCancelSaveStep(result);
+    const spec = resolveCancelSaveStep(result, { offerAvailable: offerAvailableRef.current });
     if (spec && !saveShownRef.current) {
       saveShownRef.current = true;
       Analytics.retentionSaveShown({
