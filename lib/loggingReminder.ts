@@ -33,6 +33,7 @@ import {
     syncNotificationStateToProfile,
     type NotificationPermissionState,
 } from './notificationPermission';
+import { reminderSound } from './notificationSounds';
 
 export interface LoggingReminder {
     enabled: boolean;
@@ -130,9 +131,10 @@ function reconcileWindow(userId: string, time: { hour: number; minute: number })
         // Never throws; a failed read just means today is not skipped.
         const checkedInToday = isToday(await fetchLastCheckInAt(userId), now);
         await cancelUsersReminders(userId);
+        const { sound, channelId } = await reminderSound('logExpense');
         const content = {
             ...reminderWords(),
-            sound: 'default',
+            sound,
             // Routed at tap time (the balance check-in), so the action stays
             // the same across content versions.
             data: { action: 'scan_expenses', v: REMINDER_CONTENT_VERSION },
@@ -141,7 +143,7 @@ function reconcileWindow(userId: string, time: { hour: number; minute: number })
             await Notifications.scheduleNotificationAsync({
                 identifier: reminderSlotId(userId, slot.dayKey),
                 content,
-                trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: slot.date },
+                trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: slot.date, ...(channelId ? { channelId } : {}) },
             });
         }
     });
@@ -287,7 +289,8 @@ export async function enableReminderFromPrompt(
  * a sign-in), when the legacy DAILY repeat is still there (the one-time
  * migration), on old content (`data.v` other than REMINDER_CONTENT_VERSION),
  * or when its words are in a language the app no longer uses (so a language
- * change reaches the reminder on the next visit to Home). A title or body the
+ * change reaches the reminder on the next visit to Home), or with a sound that
+ * is not this build's (lib/notificationSounds.ts). A title, body or sound the
  * OS does not return is not treated as a mismatch, so a platform that omits
  * them cannot reschedule on every focus. Otherwise, when today's reminder is
  * still to come and the user has checked in today (on another device, say),
@@ -307,6 +310,8 @@ export async function restoreLoggingReminder(userId: string): Promise<void> {
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
     const today = localDayKey();
     const words = reminderWords();
+    // Updating to the first build with the Stash sound reschedules once.
+    const { sound } = await reminderSound('logExpense');
     let legacy = false;
     let stale = false;
     const days: string[] = [];
@@ -315,11 +320,12 @@ export async function restoreLoggingReminder(userId: string): Promise<void> {
         const day = slotDay(entry.identifier, userId);
         if (day === null) continue;
         if (day >= today) days.push(day);
-        const content = entry.content as { title?: unknown; body?: unknown; data?: unknown } | null | undefined;
+        const content = entry.content as { title?: unknown; body?: unknown; sound?: unknown; data?: unknown } | null | undefined;
         const data = content?.data as { v?: unknown } | null | undefined;
         if (data?.v !== REMINDER_CONTENT_VERSION
             || (typeof content?.title === 'string' && content.title !== words.title)
-            || (typeof content?.body === 'string' && content.body !== words.body)) stale = true;
+            || (typeof content?.body === 'string' && content.body !== words.body)
+            || (typeof content?.sound === 'string' && content.sound !== sound)) stale = true;
     }
     if (legacy || stale || days.length < REMINDER_TOP_UP_BELOW) {
         await persistReminder(userId, value, { prompt: false, track: false });

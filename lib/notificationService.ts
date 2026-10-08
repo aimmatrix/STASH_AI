@@ -13,6 +13,7 @@ import { track } from './analytics';
 import { isHourlyPayType } from './hourlyPay';
 import { canDeliver, getNotificationPermissionState, permissionStateOf } from './notificationPermission';
 import { fetchLastCheckInAt, isToday } from './balanceCheckIn';
+import { reminderSound } from './notificationSounds';
 
 function parseLocalNotificationDate(value: string): Date {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
@@ -598,12 +599,13 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
             return;
         }
 
+        const checkInSound = await reminderSound('logExpense');
         await Notifications.scheduleNotificationAsync({
             identifier: ID.DAILY_CHECKIN,
             content: {
                 title: translateUiString('What’s in your account now?'),
                 body: translateUiString('Update it in 5 seconds.'),
-                sound: 'default',
+                sound: checkInSound.sound,
                 // Routed at tap time (app/_layout.tsx openLogEntry): the
                 // balance check-in. Never a paywall.
                 data: { action: 'scan_expenses' },
@@ -612,6 +614,7 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
             trigger: {
                 type: Notifications.SchedulableTriggerInputTypes.DATE,
                 date: trigger,
+                ...(checkInSound.channelId ? { channelId: checkInSound.channelId } : {}),
             },
         });
 
@@ -889,18 +892,20 @@ export async function scheduleTrialEndingReminder(opts?: { trialDays?: number | 
             ? translateUiString("⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.").replace('{score}', String(scoreNum))
             : translateUiString("⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.");
 
+        const trialSound = await reminderSound('subscriptionDue');
         await Notifications.scheduleNotificationAsync({
             identifier: ID.TRIAL_ENDING,
             content: {
                 title: 'Stash AI',
                 body,
-                sound: 'default',
+                sound: trialSound.sound,
                 data: { action: 'upgrade' },
                 ...(Platform.OS === 'android' ? { color: '#F59E0B' } : {}),
             },
             trigger: {
                 type: Notifications.SchedulableTriggerInputTypes.DATE,
                 date: trigger,
+                ...(trialSound.channelId ? { channelId: trialSound.channelId } : {}),
             },
         });
 
