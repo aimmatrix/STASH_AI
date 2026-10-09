@@ -40,6 +40,7 @@ import { peekWebAuditHandoffId, subscribeWebAuditHandoff } from '../lib/webAudit
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
 import { collectImportDuplicates, type DuplicateSubscriptionGroup } from '../lib/duplicateSubscriptions';
+import { storeBillerFor } from '../lib/storeBilledSubscription';
 import { foldBudgetLinesToCanonical } from '../lib/budgetCategories';
 import { BankNameSheet } from './BankNameSheet';
 import { useProUpsellSheet } from './ProUpsellSheet';
@@ -1542,6 +1543,24 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                         .eq('merchant', row.merchant)
                         .limit(1);
                     const existingId = existing?.[0]?.id;
+                    if (!existingId && storeBillerFor(row.merchant)) {
+                        // An "Apple" charge the user has already named (merchant
+                        // "iCloud+", name kept as "Apple") is this same bill:
+                        // don't add a second, unnamed copy of it.
+                        const { data: named } = await supabase
+                            .from('subscriptions')
+                            .select('amount')
+                            .eq('user_id', user.id)
+                            .eq('is_active', true)
+                            .eq('name', row.merchant)
+                            .neq('merchant', row.merchant);
+                        const amount = Math.abs(row.amount);
+                        const alreadyNamed = (named || []).some(
+                            (n: { amount: number | string | null }) =>
+                                Math.abs(Math.abs(Number(n.amount) || 0) - amount) <= amount * 0.15,
+                        );
+                        if (alreadyNamed) continue;
+                    }
                     if (existingId) {
                         const { error: updateSubError } = await supabase
                             .from('subscriptions')

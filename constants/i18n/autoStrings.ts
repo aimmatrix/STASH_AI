@@ -60,6 +60,7 @@ import { ONBOARDING_SWIPE_TRANSLATIONS } from './onboardingSwipeStrings';
 import { ONBOARDING_WELCOME_TRANSLATIONS } from './onboardingWelcomeStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { SCAN_GIFT_TRANSLATIONS } from './scanGiftStrings';
+import { STORE_BILLED_TRANSLATIONS } from './storeBilledStrings';
 import { ATLAS_MEMORY_TRANSLATIONS } from './atlasMemoryStrings';
 import { SCAN_BALANCE_MATCH_TRANSLATIONS } from './scanBalanceMatchStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
@@ -75,6 +76,7 @@ import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
 import { SCORE_V2_TRANSLATIONS } from './scoreV2Strings';
 import { WEEKLY_SAFE_TO_SPEND_TRANSLATIONS } from './weeklySafeToSpendStrings';
 import { WEEKLY_STS_INTRO_TRANSLATIONS } from './weeklyStsIntroStrings';
+import { FOCUSED_HOME_TRANSLATIONS } from './focusedHomeStrings';
 import { COMPLETED_GOALS_TRANSLATIONS } from './completedGoalsStrings';
 import { GOAL_COACH_TRANSLATIONS } from './goalCoachStrings';
 import { STATEMENT_UPLOAD_TRANSLATIONS } from './statementUploadStrings';
@@ -270,6 +272,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, SCAN_ACCESS_TRANSLATIONS[code]);
     // The one-time "1 free scan" gift popup on Home.
     Object.assign(table, SCAN_GIFT_TRANSLATIONS[code]);
+    // "Which app is this?" for subscriptions billed as Apple / Google Play / PayPal.
+    Object.assign(table, STORE_BILLED_TRANSLATIONS[code]);
     // Atlas memory V1 (2026-10-08): Profile -> Atlas memory, the chat memory
     // notice / opt-in / forget cards, and the planned-bill action card.
     Object.assign(table, ATLAS_MEMORY_TRANSLATIONS[code]);
@@ -352,6 +356,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // "Goodbye daily, hello weekly" swipe deck (2026-10-06, lib/weeklyStsIntro.ts).
     // "Ask Atlas" is already a generic source.
     Object.assign(table, WEEKLY_STS_INTRO_TRANSLATIONS[code]);
+    // Focused Home (2026-10-08, docs/design/home-focused-build-spec-2026-10-08.md):
+    // today's tip, the runway/income empty states, the hero captions and offline
+    // states, and the Your money pills and empty values. Only new sources.
+    Object.assign(table, FOCUSED_HOME_TRANSLATIONS[code]);
     return table;
 }
 

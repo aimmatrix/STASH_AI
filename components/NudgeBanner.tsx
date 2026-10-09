@@ -49,6 +49,8 @@ type Props = {
     onDismiss: () => void;
     /** Optional test ID for integration tests. */
     testID?: string;
+    /** Focused Home: outlined action button (emerald border + text). False = today's filled button. */
+    focused?: boolean;
 };
 
 export function NudgeBanner({
@@ -59,6 +61,7 @@ export function NudgeBanner({
     onPressCta,
     onDismiss,
     testID,
+    focused = false,
 }: Props) {
     return (
         <View
@@ -86,11 +89,11 @@ export function NudgeBanner({
 
             <Pressable
                 onPress={onPressCta}
-                style={({ pressed }) => [styles.cta, pressed && styles.ctaPressed]}
+                style={({ pressed }) => [focused ? styles.ctaOutlined : styles.cta, pressed && styles.ctaPressed]}
                 accessibilityRole="button"
                 accessibilityLabel={ctaLabel}
             >
-                <Text style={styles.ctaText}>{ctaLabel}</Text>
+                <Text style={focused ? styles.ctaOutlinedText : styles.ctaText}>{ctaLabel}</Text>
             </Pressable>
         </View>
     );
@@ -148,6 +151,22 @@ const styles = StyleSheet.create({
     },
     ctaText: {
         color: '#000000',
+        fontSize: 14,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    // Focused Home only: outlined, 44pt tall, same action as the filled button.
+    ctaOutlined: {
+        height: 44,
+        borderRadius: 12,
+        borderWidth: 1.5,
+        borderColor: '#10B981',
+        backgroundColor: 'transparent',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    ctaOutlinedText: {
+        color: '#10B981',
         fontSize: 14,
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',

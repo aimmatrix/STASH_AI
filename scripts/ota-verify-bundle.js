@@ -35,6 +35,9 @@ const OPTIONAL_NAMES = new Set([
   'EXPO_PUBLIC_SENTRY_DSN',
   'EXPO_PUBLIC_AMAZON_ASSOC_TAG',
   'EXPO_PUBLIC_SKIMLINKS_ID',
+  // Dev-only Focused Home override, read behind __DEV__ (lib/homeFocused.ts).
+  // Production must NOT set it, so it can never be required here.
+  'EXPO_PUBLIC_FORCE_FOCUSED_HOME',
 ]);
 
 /**

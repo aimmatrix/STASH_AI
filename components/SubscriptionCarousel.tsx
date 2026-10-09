@@ -20,6 +20,7 @@ import { iconForCategory } from '../lib/categoryIcon';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { removeSubscription, saveSubscriptionEdit } from '../lib/subscriptionEdit';
+import { nameColumnForRename, STORE_BILLER_SUGGESTIONS, storeBillerToName } from '../lib/storeBilledSubscription';
 import { CATEGORY_NAMES } from '../constants/Categories';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
 import { CoinFlipSpinner } from './animations/CoinFlipSpinner';
@@ -44,6 +45,8 @@ interface SubscriptionCarouselProps {
     currencyCode: string;
     onUpdate?: () => void;
     compact?: boolean;
+    /** Focused Home: with no subscriptions the tile reads "None yet" (no sub-line). False = today's tile. */
+    focused?: boolean;
     /** Increment to refresh subscription data without remounting the carousel. */
     refetchToken?: number;
 }
@@ -116,7 +119,11 @@ const SubRow = React.memo(function SubRow({
                 <View style={styles.subRowInfo}>
                     <Text style={styles.subRowName}>{subscriptionDisplayName(sub)}</Text>
                     <View style={styles.subMetaRow}>
-                        <Text style={styles.subMetaText}>{cycleLabel}</Text>
+                        {storeBillerToName(sub) ? (
+                            <Text style={styles.subMetaAsk}>{translateUiString('Which app is this?')}</Text>
+                        ) : (
+                            <Text style={styles.subMetaText}>{cycleLabel}</Text>
+                        )}
                         <View style={styles.metaDot} />
                         <Text style={styles.subMetaText}>{dateLabel}</Text>
                         {!!sub.source_account_name && (
@@ -185,7 +192,7 @@ const SubRow = React.memo(function SubRow({
     );
 });
 
-function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, compact = false, refetchToken }: SubscriptionCarouselProps) {
+function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, compact = false, refetchToken, focused = false }: SubscriptionCarouselProps) {
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalVisible, setModalVisible] = useState(false);
@@ -197,6 +204,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
     });
 
     const [selectedSub, setSelectedSub] = useState<Subscription | null>(null);
+    const editBiller = storeBillerToName(selectedSub);
     const [editMerchant, setEditMerchant] = useState('');
     const [editAmount, setEditAmount] = useState('');
     const [editCategory, setEditCategory] = useState('Bills');
@@ -346,7 +354,8 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
 
     const handleOpenEdit = useCallback((sub: Subscription) => {
         setSelectedSub(sub);
-        setEditMerchant(sub.merchant);
+        // A row known only as "Apple" opens asking which app it is.
+        setEditMerchant(storeBillerToName(sub) ? '' : sub.merchant);
         setEditAmount(String(sub.amount));
         setEditCategory(sub.category || 'Bills');
         setEditNextDate(sub.next_billing_date ? new Date(sub.next_billing_date) : new Date());
@@ -369,7 +378,8 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
 
     const handleSaveEdit = async () => {
         if (!selectedSub) return;
-        const merchant = editMerchant.trim();
+        // Naming a store-billed row is optional: left blank, it stays "Apple".
+        const merchant = editMerchant.trim() || (storeBillerToName(selectedSub) ? selectedSub.merchant : '');
         const newAmount = parseMoneyInput(editAmount, selectedSub.currency_code || currencyCode);
         const billingDay = editNextDate.getDate();
 
@@ -391,6 +401,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                 category: editCategory,
                 freeTrial: { isFreeTrial: editIsFreeTrial, trialEndDate: editTrialEndDate },
                 sourceBankAccountId: editSourceAccountId,
+                previous: { merchant: selectedSub.merchant, name: selectedSub.name },
             },
             { currencySymbol, accountLabel: editAccountName },
         );
@@ -406,6 +417,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                 prev.map(s => s.id === selectedSub.id ? {
                     ...s,
                     merchant,
+                    name: nameColumnForRename(selectedSub, merchant),
                     amount: newAmount,
                     category: editCategory,
                     billing_day: billingDay,
@@ -541,7 +553,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
         .map(([code, amt]) => formatMoneyAnyCurrency(amt, code))
         .join(' + ');
     const monthlyTotalLabel = subscriptions.length === 0
-        ? '—'
+        ? (focused ? 'None yet' : '—')
         : monthlyTotal > 0 && foreignNote
             ? `${formatMoney(monthlyTotal, currencyCode as CurrencyCode)} + ${foreignNote}`
             : foreignNote || formatMoney(monthlyTotal, currencyCode as CurrencyCode);
@@ -580,12 +592,14 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                         {monthlyTotalLabel}
                     </Text>
 
-                    {/* Sub label */}
-                    <Text style={styles.summarySub} numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.8} translate={false}>
-                        {subscriptions.length > 0
-                            ? translateUiString('{count} active • est. monthly').split('{count}').join(String(subscriptions.length))
-                            : translateUiString('None tracked')}
-                    </Text>
+                    {/* Sub label (focused + empty: the hero already reads "None yet") */}
+                    {!(focused && subscriptions.length === 0) && (
+                        <Text style={styles.summarySub} numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.8} translate={false}>
+                            {subscriptions.length > 0
+                                ? translateUiString('{count} active • est. monthly').split('{count}').join(String(subscriptions.length))
+                                : translateUiString('None tracked')}
+                        </Text>
+                    )}
                 </Pressable>
             </View>
 
@@ -719,14 +733,40 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                     showsVerticalScrollIndicator={false}
                                     keyboardShouldPersistTaps="handled"
                                 >
-                                    <Text style={styles.addLabel}>Name</Text>
+                                    <Text style={styles.addLabel}>
+                                        {editBiller ? translateUiString('Which app is this?') : 'Name'}
+                                    </Text>
+                                    {editBiller ? (
+                                        <Text style={styles.editHint}>
+                                            {translateUiString('{store} charges for lots of apps. Name this one so you can spot paying twice.').replace('{store}', editBiller)}
+                                        </Text>
+                                    ) : null}
                                     <TextInput
                                         style={styles.addInput}
                                         value={editMerchant}
                                         onChangeText={setEditMerchant}
-                                        placeholder="e.g. Netflix"
+                                        placeholder={editBiller ? translateUiString('e.g., iCloud+') : 'e.g. Netflix'}
                                         placeholderTextColor="#4B5563"
+                                        accessibilityLabel={editBiller ? translateUiString('Which app is this?') : undefined}
                                     />
+                                    {editBiller && STORE_BILLER_SUGGESTIONS[editBiller].length > 0 ? (
+                                        <View style={[styles.chipRow, styles.appChipRow]}>
+                                            {STORE_BILLER_SUGGESTIONS[editBiller].map(app => (
+                                                <Pressable
+                                                    key={app}
+                                                    style={[styles.chip, editMerchant.trim() === app && styles.chipActive]}
+                                                    onPress={() => setEditMerchant(app)}
+                                                    accessibilityRole="button"
+                                                    accessibilityState={{ selected: editMerchant.trim() === app }}
+                                                    accessibilityLabel={app}
+                                                >
+                                                    <Text style={[styles.chipText, editMerchant.trim() === app && styles.chipTextActive]}>
+                                                        {app}
+                                                    </Text>
+                                                </Pressable>
+                                            ))}
+                                        </View>
+                                    ) : null}
 
                                     <Text style={styles.addLabel}>Amount</Text>
                                     <View style={styles.editInputContainer}>
@@ -1455,6 +1495,11 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontFamily: 'Inter_600SemiBold',
     },
+    subMetaAsk: {
+        color: '#10B981',
+        fontSize: 11,
+        fontFamily: 'Inter_600SemiBold',
+    },
     subMetaText: {
         color: '#6B7280',
         fontSize: 11,
@@ -1747,6 +1792,16 @@ const styles = StyleSheet.create({
         flexWrap: 'wrap',
         gap: 8,
         marginBottom: 16,
+    },
+    appChipRow: {
+        marginTop: -6,
+    },
+    editHint: {
+        fontSize: 13,
+        lineHeight: 18,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 10,
     },
     chip: {
         flexDirection: 'row',
