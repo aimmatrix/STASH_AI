@@ -94,7 +94,15 @@ function mapProxyHttpError(
         throw new Error(sentinel);
     }
     // Avoid leaking infra machine strings when status/body didn't map cleanly.
-    if (status === 503 || /quota_check_unavailable|rate_limit_unavailable|unable to verify/i.test(
+    // An empty serverMsg means the body couldn't be parsed/classified at all
+    // (our own edge function always returns JSON with an `error` field on
+    // failure, so this only happens when something outside it — a gateway
+    // timeout or crashed invocation — returned a non-JSON body). That's an
+    // infra failure, not a business error, so it gets SERVICE_UNAVAILABLE
+    // instead of falling through to fallbackMsg's raw supabase-js string
+    // ("Edge Function returned a non-2xx status code"), which carried no
+    // status/reason and was unactionable noise in Sentry.
+    if (status === 503 || !serverMsg.trim() || /quota_check_unavailable|rate_limit_unavailable|unable to verify/i.test(
         `${serverMsg} ${reason} ${fallbackMsg}`,
     )) {
         if (__DEV__) {
