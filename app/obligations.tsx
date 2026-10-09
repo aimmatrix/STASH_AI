@@ -18,10 +18,10 @@ import { Stack } from 'expo-router';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { currencyFractionDigits, formatMoneyAnyCurrency } from '../constants/Currencies';
-import { AlertTriangle, ArrowLeft, Bell, Calendar, ChevronRight, CreditCard, Plus, X } from 'lucide-react-native';
+import { ArrowLeft, Bell, Calendar, ChevronRight, Clock, Plus, X } from 'lucide-react-native';
 import { useMemo, useState, useEffect, useCallback } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { Alert, FlatList, KeyboardAvoidingView, Modal, Platform, RefreshControl, StyleSheet, Switch, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { formatBnplBadge } from '../lib/bnpl';
 import { parseLocalDate } from '../utils/paydayLogic';
@@ -30,7 +30,6 @@ import { SubscriptionEditSheet } from '../components/SubscriptionEditSheet';
 import { supabase } from '../lib/supabase';
 import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
-import { DeleteButton } from '../components/ui/ActionButtons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
     DEFAULT_OBLIGATION_LEAD_DAYS,
@@ -39,7 +38,6 @@ import {
 } from '../lib/obligationNotifications';
 import { defaultDueDateForFrequency } from '../lib/obligationMath';
 import {
-    daysUntil,
     frequencyLabel,
     Obligation,
     ObligationFrequency,
@@ -48,10 +46,17 @@ import {
 import { useCurrency } from '../context/CurrencyContext';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { hydrateSubscriptionSource, Subscription, subscriptionDisplayName } from '../lib/subscriptionDetector';
-import { billedVia, storeBillerToName } from '../lib/storeBilledSubscription';
+import { storeBillerToName } from '../lib/storeBilledSubscription';
 import { monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
 import { requestQuickSubscriptionOpen } from '../lib/quickSubscriptionEvents';
 import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
+import {
+    BillsTimelineGroup,
+    BillsTimelineItem,
+    dueWithin,
+    groupBillsTimeline,
+    makeTimelineItem,
+} from '../lib/billsTimeline';
 
 const COLORS = {
     bg: '#0F172A',
@@ -61,8 +66,27 @@ const COLORS = {
     textMuted: '#9CA3AF',
     emerald: '#10B981',
     rose: '#EF4444',
-    amber: '#F59E0B',
+    amber: '#F2B35B',
+    textFaint: '#6B778C',
 };
+
+type TimelineSource =
+    | { type: 'subscription'; sub: Subscription }
+    | { type: 'bill'; obligation: Obligation };
+
+// Soft, stable tile colours so each row is recognisable at a glance.
+const TILE_TINTS = [
+    { bg: '#23324D', fg: '#8FB4F0' },
+    { bg: '#1F3A2E', fg: '#7FD9AE' },
+    { bg: '#3A2A44', fg: '#D9B3F0' },
+    { bg: '#3D3220', fg: '#F2C77F' },
+    { bg: '#3D2626', fg: '#F2A3A3' },
+];
+function tileTint(name: string) {
+    let h = 0;
+    for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+    return TILE_TINTS[h % TILE_TINTS.length];
+}
 
 const FREQUENCIES: { key: ObligationFrequency; label: string }[] = [
     { key: 'weekly',      label: 'Weekly' },
@@ -111,31 +135,6 @@ function fmtMoney(n: number, code: string): string {
     } catch {
         return `${code} ${n.toFixed(digits)}`;
     }
-}
-
-function daysCopy(days: number): string {
-    if (days < 0) return `${-days} day${days === -1 ? '' : 's'} overdue`;
-    if (days === 0) return 'Due today';
-    if (days === 1) return 'Due tomorrow';
-    if (days < 30) return `Due in ${days} days`;
-    const months = Math.round(days / 30);
-    return `Due in ~${months} mo`;
-}
-
-/**
- * Days until a subscription billing date (mirrors SubscriptionCarousel logic).
- *
- * subscriptions.next_billing_date is a DATE column, so PostgREST hands us
- * "2026-09-12". `new Date()` reads that as UTC midnight, which is the previous
- * day for every user west of UTC — a subscription billing tomorrow rendered as
- * "Due today". parseLocalDate builds it in the device's own timezone.
- */
-function getDaysUntilBilling(dateStr: string): number {
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const target = parseLocalDate(dateStr);
-    const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate());
-    return Math.ceil((targetDay.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 }
 
 export default function ObligationsScreen() {
@@ -238,23 +237,6 @@ export default function ObligationsScreen() {
     const [form, setForm] = useState<FormState>(EMPTY_FORM);
     const [submitting, setSubmitting] = useState(false);
 
-    // Map obligation.id → server-computed monthly_needed / is_urgent so each
-    // list row can show those without re-doing the date math in JS.
-    const summaryById = useMemo(() => {
-        const map = new Map<string, { monthly_needed: number; is_urgent: boolean }>();
-        if (summary?.obligations) {
-            for (const r of summary.obligations) {
-                map.set(r.id, { monthly_needed: r.monthly_needed, is_urgent: r.is_urgent });
-            }
-        }
-        return map;
-    }, [summary]);
-
-    const urgentCount = useMemo(
-        () => (summary?.obligations ?? []).filter(r => r.is_urgent).length,
-        [summary],
-    );
-
     const openCreate = () => {
         // Feature I: adding a bill is now FREE — paywall removed.
         // Server RLS was already permissive for INSERT on obligations.
@@ -349,58 +331,124 @@ export default function ObligationsScreen() {
         );
     };
 
-    const renderItem = ({ item }: { item: Obligation }) => {
-        const meta = summaryById.get(item.id);
-        const days = daysUntil(item.next_due_date);
-        const urgent = meta?.is_urgent ?? false;
-        const monthly = meta?.monthly_needed ?? 0;
+    // ── One list, ordered by when the money leaves ───────────────────────────
+    const timeline = useMemo(() => {
+        const today = new Date();
+        const items: BillsTimelineItem<TimelineSource>[] = [
+            ...subscriptions.map(sub => makeTimelineItem<TimelineSource>({
+                key: `sub-${sub.id}`,
+                kind: 'subscription',
+                name: subscriptionDisplayName(sub),
+                amount: Number(sub.amount),
+                currencyCode: sub.currency_code || displayCurrency,
+                date: parseLocalDate(sub.next_billing_date),
+                source: { type: 'subscription', sub },
+            }, today)),
+            ...obligations.filter(o => o.is_active).map(o => makeTimelineItem<TimelineSource>({
+                key: `bill-${o.id}`,
+                kind: 'bill',
+                name: o.name,
+                amount: o.total_amount,
+                currencyCode: o.currency_code,
+                date: parseLocalDate(o.next_due_date),
+                source: { type: 'bill', obligation: o },
+            }, today)),
+        ];
+        return { items, groups: groupBillsTimeline(items, today), today };
+    }, [subscriptions, obligations, displayCurrency]);
+
+    const leavingThisWeek = useMemo(
+        () => dueWithin(timeline.items, 6, combinedCurrencyCode),
+        [timeline.items, combinedCurrencyCode],
+    );
+
+    const groupTitle = (g: BillsTimelineGroup<TimelineSource>): string => {
+        if (g.id === 'week') return translateUiString('This week');
+        if (g.id === 'later-this-month') {
+            const month = g.monthDate!.toLocaleDateString(undefined, { month: 'long' });
+            return translateUiString('Later in {month}').replace('{month}', month);
+        }
+        const sameYear = g.monthDate!.getFullYear() === timeline.today.getFullYear();
+        return g.monthDate!.toLocaleDateString(undefined, sameYear ? { month: 'long' } : { month: 'long', year: 'numeric' });
+    };
+
+    const handleAddPress = () => {
+        Alert.alert(
+            translateUiString('What are you adding?'),
+            undefined,
+            [
+                { text: translateUiString('Subscription'), onPress: requestQuickSubscriptionOpen },
+                { text: translateUiString('Bill'), onPress: openCreate },
+                { text: translateUiString('Cancel'), style: 'cancel' },
+            ],
+        );
+    };
+
+    const renderTimelineRow = (item: BillsTimelineItem<TimelineSource>, isLast: boolean) => {
+        const src = item.source;
+        const sub = src.type === 'subscription' ? src.sub : null;
+        const asksApp = !!sub && !!storeBillerToName(sub);
+        const soon = item.days <= 6;
+        const dateStr = item.date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+        let secondary: string;
+        if (soon) {
+            if (item.days < 0) secondary = `${-item.days} day${item.days === -1 ? '' : 's'} overdue`;
+            else if (item.days === 0) secondary = translateUiString('Today');
+            else if (item.days === 1) secondary = translateUiString('Tomorrow');
+            else secondary = `In ${item.days} days`;
+        } else if (sub) {
+            secondary = sub.cycle.charAt(0).toUpperCase() + sub.cycle.slice(1);
+        } else if (src.type === 'bill') {
+            secondary = frequencyLabel(src.obligation.frequency);
+        } else {
+            secondary = '';
+        }
+        const tint = tileTint(item.name);
         return (
-            <Pressable
-                onPress={() => openEdit(item)}
-                style={[styles.row, !item.is_active && styles.rowInactive]}
-                accessibilityRole="button"
-                accessibilityLabel={`Edit obligation ${item.name}`}
-            >
-                <View style={styles.rowHeader}>
-                    <Text style={styles.rowName} numberOfLines={1}>{item.name}</Text>
-                    <View style={styles.rowHeaderBadges}>
-                        {item.reminders_enabled ? (
-                            <View style={styles.reminderPill} accessibilityLabel="Reminders on">
-                                <Bell size={11} color={COLORS.emerald} />
-                            </View>
-                        ) : null}
-                        {urgent ? (
-                            <View style={styles.urgentPill}>
-                                <AlertTriangle size={11} color={COLORS.amber} />
-                                <Text style={styles.urgentText}>Soon</Text>
+            <View key={item.key}>
+                <Pressable
+                    style={({ pressed }) => [styles.tlRow, pressed && { opacity: 0.72 }]}
+                    onPress={() => {
+                        if (src.type === 'subscription') setEditingSub(src.sub);
+                        else openEdit(src.obligation);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${item.name}, ${fmtMoney(item.amount, item.currencyCode)}, ${dateStr}`}
+                    accessibilityHint={translateUiString('Change the name, amount or date, or remove it')}
+                    testID={sub ? 'obligations-sub-row' : 'obligations-bill-row'}
+                >
+                    <View style={[styles.tlTile, { backgroundColor: tint.bg }]}>
+                        {sub ? (
+                            <Text style={[styles.tlTileLetter, { color: tint.fg }]}>{item.name.charAt(0).toUpperCase()}</Text>
+                        ) : (
+                            <Calendar size={20} color={tint.fg} />
+                        )}
+                    </View>
+                    <View style={styles.tlInfo}>
+                        <Text style={styles.tlName} numberOfLines={1}>{item.name}</Text>
+                        <Text style={[styles.tlMeta, soon && styles.tlMetaSoon]} numberOfLines={1}>
+                            {dateStr} · {secondary}
+                        </Text>
+                        {asksApp ? (
+                            <View style={styles.tlAsk}>
+                                <Text style={styles.tlAskText}>{translateUiString('Which app is this?')}</Text>
                             </View>
                         ) : null}
                     </View>
-                </View>
-                <View style={styles.rowMetaLine}>
-                    <Calendar size={12} color={COLORS.textMuted} />
-                    <Text style={styles.rowMetaText}>
-                        {daysCopy(days)} · {frequencyLabel(item.frequency)} · {fmtMoney(item.total_amount, item.currency_code)}
+                    <Text style={styles.tlAmount}>
+                        {sub
+                            ? formatMoneyAnyCurrency(item.amount, item.currencyCode)
+                            : fmtMoney(item.amount, item.currencyCode)}
                     </Text>
-                </View>
-                <View style={styles.rowFooter}>
-                    <Text style={styles.rowMonthly}>
-                        Set aside <Text style={styles.rowMonthlyAmount}>{fmtMoney(monthly, item.currency_code)}</Text>/mo
-                    </Text>
-                    {item.pot_name ? (
-                        <Text style={styles.rowPot} numberOfLines={1}>→ 🏦 {item.pot_name}</Text>
-                    ) : null}
-                    <DeleteButton
-                        onPress={() => handleDelete(item)}
-                        variant="bare"
-                        iconSize={14}
-                        style={styles.deleteBtn}
-                        accessibilityLabel={`Delete ${item.name}`}
-                    />
-                </View>
-            </Pressable>
+                    <ChevronRight size={16} color={COLORS.textFaint} />
+                </Pressable>
+                {isLast ? null : <View style={styles.tlDivider} />}
+            </View>
         );
     };
+
+    const hasAnything = timeline.items.length > 0;
+    const stillLoading = loading || subsLoading;
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
@@ -413,168 +461,74 @@ export default function ObligationsScreen() {
                 <View style={styles.iconBtn} />
             </View>
 
-            <FlatList
-                data={obligations}
-                keyExtractor={o => o.id}
-                renderItem={renderItem}
+            <ScrollView
                 contentContainerStyle={styles.list}
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefreshAll} tintColor={COLORS.emerald} />}
                 showsVerticalScrollIndicator={false}
-                ListHeaderComponent={
-                    <>
-                        {combinedMonthly > 0 ? (
-                            <View style={styles.summaryCard}>
-                                <Text style={styles.summaryLabel}>{translateUiString('Committed monthly')}</Text>
-                                <Text style={styles.summaryAmount}>{fmtMoney(combinedMonthly, combinedCurrencyCode)}</Text>
-                                <Text style={styles.summaryBody}>
-                                    {subscriptions.length > 0 ? `${subscriptions.length} subscription${subscriptions.length === 1 ? '' : 's'}` : ''}
-                                    {subscriptions.length > 0 && (summary?.obligations.length ?? 0) > 0 ? ' · ' : ''}
-                                    {(summary?.obligations.length ?? 0) > 0 ? `${summary!.obligations.length} bill${summary!.obligations.length === 1 ? '' : 's'}` : ''}
-                                    {urgentCount > 0 ? ` · ${urgentCount} due soon` : ''}
+            >
+                {combinedMonthly > 0 ? (
+                    <View style={styles.hero}>
+                        <Text style={styles.heroLabel}>{translateUiString('Goes out every month')}</Text>
+                        <Text style={styles.heroAmount}>{fmtMoney(combinedMonthly, combinedCurrencyCode)}</Text>
+                        {leavingThisWeek > 0 ? (
+                            <View style={styles.heroChip}>
+                                <Clock size={16} color={COLORS.amber} />
+                                <Text style={styles.heroChipText}>
+                                    <Text style={styles.heroChipStrong}>{fmtMoney(leavingThisWeek, combinedCurrencyCode)}</Text>
+                                    {' '}{translateUiString('leaves this week')}
                                 </Text>
                             </View>
                         ) : null}
+                    </View>
+                ) : null}
 
-                        {error ? <Text style={styles.error}>{error}</Text> : null}
+                {error ? <Text style={styles.error}>{error}</Text> : null}
 
-                        <View style={styles.sectionHeader}>
-                            <CreditCard size={14} color={COLORS.emerald} />
-                            <Text style={styles.sectionTitle}>{translateUiString('Subscriptions')}</Text>
-                            <Pressable
-                                onPress={requestQuickSubscriptionOpen}
-                                style={styles.sectionAddBtn}
-                                hitSlop={10}
-                                accessibilityRole="button"
-                                accessibilityLabel="Add subscription"
-                            >
-                                <Plus size={14} color={COLORS.emerald} />
-                            </Pressable>
+                {!hasAnything && !stillLoading ? (
+                    <View style={styles.empty}>
+                        <Text style={styles.emptyBody}>{translateUiString('Nothing here yet. Tap Add to start.')}</Text>
+                    </View>
+                ) : null}
+
+                {timeline.groups.map(g => (
+                    <View key={g.id} style={styles.tlSection}>
+                        <Text style={[styles.tlSectionTitle, g.id === 'week' && styles.tlSectionTitleNow]}>{groupTitle(g)}</Text>
+                        <View style={styles.tlCard}>
+                            {g.items.map((it, i) => renderTimelineRow(it, i === g.items.length - 1))}
                         </View>
+                    </View>
+                ))}
 
-                        {subsLoading ? null : subscriptions.length === 0 ? (
-                            <View style={styles.sectionEmpty}>
-                                <Text style={styles.sectionEmptyText}>No subscriptions tracked yet.</Text>
-                                <Pressable
-                                    onPress={requestQuickSubscriptionOpen}
-                                    style={styles.sectionEmptyBtn}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="Add your first subscription"
-                                >
-                                    <Plus size={13} color={COLORS.emerald} />
-                                    <Text style={styles.sectionEmptyBtnText}>Add subscription</Text>
-                                </Pressable>
-                            </View>
-                        ) : (
-                            <View>
-                                {subscriptions.map(sub => {
-                                    const daysUntilBilling = getDaysUntilBilling(sub.next_billing_date);
-                                    const isUrgent = daysUntilBilling > 0 && daysUntilBilling <= 5;
-                                    const isDue = daysUntilBilling <= 0;
-                                    const cycleLabel = sub.cycle.charAt(0).toUpperCase() + sub.cycle.slice(1);
-                                    const dateLabel = isDue
-                                        ? 'Due today'
-                                        : daysUntilBilling === 1
-                                            ? 'Tomorrow'
-                                            : parseLocalDate(sub.next_billing_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-                                    return (
-                                        <Pressable
-                                            key={sub.id}
-                                            style={({ pressed }) => [styles.subRow, pressed && { opacity: 0.72 }]}
-                                            onPress={() => setEditingSub(sub)}
-                                            accessibilityRole="button"
-                                            accessibilityLabel="Edit subscription"
-                                            accessibilityHint="Change the name, amount or date, or remove it"
-                                            testID="obligations-sub-row"
-                                        >
-                                            <View style={styles.subRowInfo}>
-                                                <Text style={styles.subRowName} numberOfLines={1}>{subscriptionDisplayName(sub)}</Text>
-                                                <View style={styles.subRowMeta}>
-                                                    {storeBillerToName(sub) ? (
-                                                        <Text style={styles.subRowAsk}>{translateUiString('Which app is this?')}</Text>
-                                                    ) : (
-                                                        <Text style={styles.subRowMetaText}>{cycleLabel}</Text>
-                                                    )}
-                                                    <View style={styles.metaDot} />
-                                                    <Text style={[styles.subRowMetaText, isUrgent && styles.subRowMetaUrgent, isDue && styles.subRowMetaDue]}>{dateLabel}</Text>
-                                                    {billedVia(sub) ? (
-                                                        <>
-                                                            <View style={styles.metaDot} />
-                                                            <Text style={styles.subRowMetaText} numberOfLines={1}>
-                                                                {translateUiString('via {store}').replace('{store}', billedVia(sub)!)}
-                                                            </Text>
-                                                        </>
-                                                    ) : null}
-                                                </View>
-                                            </View>
-                                            <Text style={styles.subRowAmount}>
-                                                {formatMoneyAnyCurrency(Number(sub.amount), sub.currency_code || displayCurrency)}
-                                            </Text>
-                                            <ChevronRight size={16} color={COLORS.textMuted} />
-                                        </Pressable>
-                                    );
-                                })}
-                                <Text style={styles.subsManageHint}>{translateUiString('Tap a subscription to change or remove it.')}</Text>
-                            </View>
-                        )}
-
-                        <View style={styles.sectionHeader}>
-                            <Calendar size={14} color={COLORS.amber} />
-                            <Text style={styles.sectionTitle}>{translateUiString('Bills')}</Text>
-                            <Pressable
-                                onPress={openCreate}
-                                style={styles.sectionAddBtn}
-                                hitSlop={10}
-                                accessibilityRole="button"
-                                accessibilityLabel="Add new bill"
-                            >
-                                <Plus size={14} color={COLORS.amber} />
-                            </Pressable>
-                        </View>
-
-                        <View style={styles.intro}>
-                            <Text style={styles.introBody}>
-                                Track recurring bills (insurance, tax, MOT) and the monthly contribution to stay ready. Quarterly+ bills get an auto-created Sinking Fund pot.
-                            </Text>
-                        </View>
-                    </>
-                }
-                ListEmptyComponent={
-                    !loading ? (
-                        <View style={styles.empty}>
-                            <Text style={styles.emptyTitle}>No bills tracked</Text>
-                            <Text style={styles.emptyBody}>Tap + to add a recurring bill — e.g. car insurance, MOT, council tax.</Text>
-                        </View>
-                    ) : null
-                }
-                ListFooterComponent={
-                    bnplRows.length > 0 ? (
-                        <View style={styles.bnplSection}>
-                            <Text style={styles.bnplSectionTitle}>{translateUiString('Buy Now, Pay Later')}</Text>
-                            {bnplRows.map(row => (
-                                <View key={row.id} style={styles.bnplRow}>
-                                    <View style={styles.bnplBadge}>
-                                        <Text style={styles.bnplBadgeText}>{formatBnplBadge(row.bnpl_provider)}</Text>
-                                    </View>
-                                    <Text style={styles.bnplName} numberOfLines={1}>{row.name}</Text>
-                                    {row.next_due_date ? (
-                                        <Text style={styles.bnplDue}>Due {new Date(row.next_due_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</Text>
-                                    ) : null}
+                {bnplRows.length > 0 ? (
+                    <View style={styles.bnplSection}>
+                        <Text style={styles.bnplSectionTitle}>{translateUiString('Buy Now, Pay Later')}</Text>
+                        {bnplRows.map(row => (
+                            <View key={row.id} style={styles.bnplRow}>
+                                <View style={styles.bnplBadge}>
+                                    <Text style={styles.bnplBadgeText}>{formatBnplBadge(row.bnpl_provider)}</Text>
                                 </View>
-                            ))}
-                        </View>
-                    ) : null
-                }
-            />
+                                <Text style={styles.bnplName} numberOfLines={1}>{row.name}</Text>
+                                {row.next_due_date ? (
+                                    <Text style={styles.bnplDue}>Due {new Date(row.next_due_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</Text>
+                                ) : null}
+                            </View>
+                        ))}
+                    </View>
+                ) : null}
+            </ScrollView>
 
-            {/* FAB — Add bill (free, no Pro badge) */}
-            <Pressable
-                onPress={openCreate}
-                style={styles.fab}
-                accessibilityRole="button"
-                accessibilityLabel="Add new bill"
-            >
-                <Plus size={24} color="#0F172A" />
-            </Pressable>
+            {/* The one primary action: a fixed footer, never a floating "+". */}
+            <View style={styles.footer}>
+                <Pressable
+                    onPress={handleAddPress}
+                    style={styles.addBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Add a bill or subscription')}
+                >
+                    <Plus size={18} color="#06231A" />
+                    <Text style={styles.addBtnText}>{translateUiString('Add a bill or subscription')}</Text>
+                </Pressable>
+            </View>
 
             <ObligationEditorModal
                 visible={editorOpen}
@@ -584,6 +538,12 @@ export default function ObligationsScreen() {
                 onChange={setForm}
                 onClose={close}
                 onSave={handleSave}
+                onDelete={() => {
+                    const o = obligations.find(x => x.id === form.id);
+                    if (!o) return;
+                    close();
+                    handleDelete(o);
+                }}
             />
 
             {/* Editing a subscription from the row the user is already looking at.
@@ -612,6 +572,7 @@ interface ObligationEditorModalProps {
     onChange: (f: FormState) => void;
     onClose: () => void;
     onSave: () => void;
+    onDelete: () => void;
 }
 
 function ObligationEditorModal({
@@ -622,6 +583,7 @@ function ObligationEditorModal({
     onChange,
     onClose,
     onSave,
+    onDelete,
 }: ObligationEditorModalProps) {
     const isEdit = !!form.id;
     const [datePickerOpen, setDatePickerOpen] = useState(false);
@@ -803,6 +765,16 @@ function ObligationEditorModal({
                 >
                     <Text style={styles.saveBtnText}>{submitting ? 'Saving…' : (isEdit ? 'Save changes' : 'Create bill')}</Text>
                 </Pressable>
+                {isEdit ? (
+                    <Pressable
+                        onPress={onDelete}
+                        style={styles.deleteLink}
+                        accessibilityRole="button"
+                        accessibilityLabel="Delete this bill"
+                    >
+                        <Text style={styles.deleteLinkText}>Delete this bill</Text>
+                    </Pressable>
+                ) : null}
                 </KeyboardAvoidingView>
             </SafeAreaView>
         </Modal>
@@ -814,101 +786,54 @@ const styles = StyleSheet.create({
     header: {
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
         paddingHorizontal: 16, paddingVertical: 12,
-        borderBottomWidth: 1, borderBottomColor: COLORS.border,
     },
     iconBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { color: COLORS.text, fontSize: 17, fontWeight: '600' },
-    list: { padding: 16, paddingBottom: 100 },
-    intro: { marginBottom: 16 },
-    introBody: { color: COLORS.textMuted, fontSize: 13, lineHeight: 18 },
-    error: { color: COLORS.rose, fontSize: 13, marginTop: 8 },
-    summaryCard: {
-        marginBottom: 16, padding: 16, borderRadius: 12,
-        backgroundColor: 'rgba(16, 185, 129, 0.10)',
-        borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.35)',
-    },
-    summaryLabel: { color: COLORS.textMuted, fontSize: 12, marginBottom: 4 },
-    summaryAmount: { color: COLORS.emerald, fontSize: 28, fontWeight: '700', marginBottom: 6 },
-    summaryBody: { color: COLORS.textMuted, fontSize: 12, lineHeight: 16 },
+    list: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32, gap: 28 },
+    error: { color: COLORS.rose, fontSize: 13 },
     empty: { alignItems: 'center', paddingVertical: 60 },
-    emptyTitle: { color: COLORS.text, fontSize: 16, fontWeight: '600', marginBottom: 6 },
-    emptyBody: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center', paddingHorizontal: 24 },
-    row: {
-        backgroundColor: COLORS.surface, borderRadius: 12, padding: 14,
-        marginBottom: 10, borderWidth: 1, borderColor: COLORS.border,
+    emptyBody: { color: COLORS.textMuted, fontSize: 14, textAlign: 'center', paddingHorizontal: 24 },
+    // ── Hero ──
+    hero: { paddingHorizontal: 4, gap: 6 },
+    heroLabel: { color: COLORS.textMuted, fontSize: 14, fontWeight: '500' },
+    heroAmount: { color: COLORS.emerald, fontSize: 44, fontWeight: '800', letterSpacing: -1.5 },
+    heroChip: {
+        flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start',
+        marginTop: 6, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14,
+        backgroundColor: '#1A2336',
     },
-    rowInactive: { opacity: 0.55 },
-    rowHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
-    rowHeaderBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    rowName: { color: COLORS.text, fontSize: 15, fontWeight: '600', flex: 1, marginRight: 8 },
-    reminderPill: {
-        width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center',
-        backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    heroChipText: { color: '#D5DCE8', fontSize: 14 },
+    heroChipStrong: { color: COLORS.text, fontWeight: '700' },
+    // ── Grouped timeline ──
+    tlSection: { gap: 10 },
+    tlSectionTitle: { color: COLORS.textMuted, fontSize: 13, fontWeight: '700', marginHorizontal: 4 },
+    tlSectionTitleNow: { color: COLORS.amber },
+    tlCard: { backgroundColor: '#141C2E', borderRadius: 20, overflow: 'hidden' },
+    tlRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, paddingHorizontal: 16, minHeight: 64 },
+    tlTile: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+    tlTileLetter: { fontSize: 16, fontWeight: '800' },
+    tlInfo: { flex: 1, minWidth: 0, gap: 3 },
+    tlName: { color: COLORS.text, fontSize: 16, fontWeight: '700' },
+    tlMeta: { color: COLORS.textMuted, fontSize: 13 },
+    tlMetaSoon: { color: COLORS.amber },
+    tlAsk: {
+        alignSelf: 'flex-start', marginTop: 4, paddingVertical: 4, paddingHorizontal: 10, borderRadius: 10,
+        backgroundColor: 'rgba(76, 195, 138, 0.14)',
     },
-    urgentPill: {
-        flexDirection: 'row', alignItems: 'center', gap: 4,
-        paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10,
-        backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    tlAskText: { color: '#4CC38A', fontSize: 13, fontWeight: '700' },
+    tlAmount: { color: COLORS.text, fontSize: 16, fontWeight: '700' },
+    tlDivider: { height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.08)', marginLeft: 72 },
+    // ── Footer: the one primary action ──
+    footer: {
+        paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24,
+        borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.08)',
+        backgroundColor: COLORS.bg,
     },
-    urgentText: { color: COLORS.amber, fontSize: 11, fontWeight: '600' },
-    rowMetaLine: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
-    rowMetaText: { color: COLORS.textMuted, fontSize: 12, flex: 1 },
-    rowFooter: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    rowMonthly: { color: COLORS.text, fontSize: 13, flex: 1 },
-    rowMonthlyAmount: { color: COLORS.emerald, fontWeight: '600' },
-    rowPot: { color: COLORS.textMuted, fontSize: 12 },
-    deleteBtn: { padding: 4 },
-    fab: {
-        position: 'absolute', right: 20, bottom: 32,
-        width: 56, height: 56, borderRadius: 28,
-        backgroundColor: COLORS.emerald,
-        alignItems: 'center', justifyContent: 'center',
-        shadowColor: '#000', shadowOpacity: 0.3, shadowOffset: { width: 0, height: 4 }, shadowRadius: 8,
-        elevation: 6,
+    addBtn: {
+        height: 54, borderRadius: 16, backgroundColor: '#4CC38A',
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
     },
-    // ── Section headers (Subscriptions / Bills / BNPL) ──
-    sectionHeader: {
-        flexDirection: 'row', alignItems: 'center', gap: 8,
-        marginTop: 20, marginBottom: 10,
-    },
-    sectionTitle: {
-        color: COLORS.text, fontSize: 13, fontWeight: '700',
-        letterSpacing: 0.5, textTransform: 'uppercase', flex: 1,
-    },
-    sectionAddBtn: {
-        width: 28, height: 28, borderRadius: 8,
-        alignItems: 'center', justifyContent: 'center',
-        backgroundColor: 'rgba(16, 185, 129, 0.10)',
-        borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.25)',
-    },
-    sectionEmpty: { alignItems: 'flex-start', paddingVertical: 8, gap: 10 },
-    sectionEmptyText: { color: COLORS.textMuted, fontSize: 13 },
-    sectionEmptyBtn: {
-        flexDirection: 'row', alignItems: 'center', gap: 6,
-        paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8,
-        backgroundColor: 'rgba(16, 185, 129, 0.10)',
-        borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.25)',
-    },
-    sectionEmptyBtnText: { color: COLORS.emerald, fontSize: 13, fontWeight: '600' },
-    // ── Subscription row (read-only list inside unified screen) ──
-    subRow: {
-        flexDirection: 'row', alignItems: 'center',
-        backgroundColor: COLORS.surface, borderRadius: 12, padding: 12,
-        marginBottom: 8, borderWidth: 1, borderColor: COLORS.border,
-    },
-    subRowInfo: { flex: 1, gap: 4 },
-    subRowName: { color: COLORS.text, fontSize: 14, fontWeight: '600' },
-    subRowMeta: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    subRowMetaText: { color: COLORS.textMuted, fontSize: 12 },
-    subRowAsk: { color: COLORS.emerald, fontSize: 12, fontWeight: '600' },
-    subRowMetaUrgent: { color: COLORS.rose, fontWeight: '600' },
-    subRowMetaDue: { color: COLORS.amber, fontWeight: '600' },
-    metaDot: { width: 3, height: 3, borderRadius: 1.5, backgroundColor: COLORS.border },
-    subRowAmount: { color: COLORS.text, fontSize: 14, fontWeight: '700' },
-    subsManageHint: {
-        color: COLORS.textMuted, fontSize: 11, fontStyle: 'italic',
-        marginTop: 4, marginBottom: 4,
-    },
+    addBtnText: { color: '#06231A', fontSize: 16, fontWeight: '800' },
     keyboardView: { flex: 1 },
     formBody: { paddingHorizontal: 16, paddingTop: 16, flex: 1 },
     label: { color: COLORS.text, fontSize: 14, fontWeight: '600', marginBottom: 6 },
@@ -940,6 +865,8 @@ const styles = StyleSheet.create({
         margin: 16, padding: 16, borderRadius: 12,
         backgroundColor: COLORS.emerald, alignItems: 'center', justifyContent: 'center',
     },
+    deleteLink: { alignSelf: 'center', paddingVertical: 14, paddingHorizontal: 20 },
+    deleteLinkText: { color: COLORS.rose, fontSize: 14, fontWeight: '600' },
     saveBtnText: { color: '#0F172A', fontSize: 16, fontWeight: '700' },
     bnplSection: {
         marginHorizontal: 16, marginTop: 12, marginBottom: 4,
