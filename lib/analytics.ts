@@ -1221,6 +1221,25 @@ export const Analytics = {
   goalCoachFeedback: (p: { helpful: boolean; state: string }) =>
     track('goal_coach_feedback', p),
 
+  // Shared goal planning (lib/sharedGoalPlan). Privacy: no goal names, member
+  // names, chat text, private reasons, balances or precise amounts — plan
+  // states, cadences and coarse buckets only.
+  /** The group plan sheet was opened (an explicit review, not a render). */
+  sharedPlanReviewed: (p: { state: string; has_own: boolean; committed_bucket: string; member_bucket: string }) =>
+    track('shared_plan_reviewed', p),
+  sharedCommitmentShared: (p: { cadence: string; fits: string; revision: 'first' | 'revised'; direction: 'smaller' | 'larger' | 'same' | 'new' }) =>
+    track('shared_commitment_shared', p),
+  sharedCommitmentEnded: () =>
+    track('shared_commitment_ended', {}),
+  sharedCommitmentSnoozed: () =>
+    track('shared_commitment_snoozed', {}),
+  /** A contribution confirmed (server success) from the shared goal screen. */
+  sharedPlanContributionConfirmed: (p: { from_plan: boolean; duplicate: boolean; amount_bucket: string }) =>
+    track('shared_plan_contribution_confirmed', p),
+  /** Deterministic copy (or nothing) was used because the plan or AI was unavailable or the reply failed the contract. */
+  sharedPlanFallback: (p: { cause: string; surface: 'detail' | 'chat' }) =>
+    track('shared_plan_fallback', p),
+
   /** Privacy-safe merchant fingerprint for scan-subscription analytics. */
   merchantHash(merchant: string): string | undefined {
     const n = merchant.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();

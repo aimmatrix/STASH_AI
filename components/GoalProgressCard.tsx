@@ -144,7 +144,14 @@ export function GoalProgressCard({
      */
     const atlasLine = useMemo(() => {
         // A passed goal's one move is "New date", on the card itself.
-        if (completed || passed || !eventPace) return null;
+        if (completed || passed) return null;
+        // Undated: no pace to invent, but a plan is still useful — pick an
+        // amount and see when it would finish (or, shared, choose your part).
+        if (!eventPace) {
+            return goal.is_shared === true
+                ? translateUiString('Choose your contribution and see the group plan')
+                : translateUiString('Pick an amount and see when you’d finish');
+        }
         if (eventPace.passed) return translateUiString("Date passed — let's set a new plan");
         if (!eventPace.showWeekly) {
             // Inside the last week a per-week figure is theatre — it's just the
@@ -156,19 +163,22 @@ export function GoalProgressCard({
             // telling them off — the tap is there to renegotiate it.
             ? `${formatMoney(perWeek, goalCurrency)}/${translateUiString('week now to make it')}`
             : `${formatMoney(perWeek, goalCurrency)}/${translateUiString('week keeps you on track')}`;
-    }, [completed, passed, eventPace, perWeek, goalCurrency]);
+    }, [completed, passed, eventPace, perWeek, goalCurrency, goal.is_shared]);
 
-    // A shared goal's plan is posted into the group chat for every member;
-    // a personal goal opens the 1:1 chat. lib/goalPlanRoute.ts decides.
-    // navigate, not push: a double tap must land on ONE chat screen, or the
-    // shared ask would be posted to the group twice.
+    // A shared goal opens its own group plan (nothing is posted anywhere); a
+    // dated personal goal opens the 1:1 chat. lib/goalPlanRoute.ts decides.
+    // navigate, not push: a double tap must land on ONE screen.
     const openAtlas = () => {
-        if (!eventPace) return;
+        // Undated personal goal: its own screen carries the coach ("Set my amount").
+        if (!eventPace && goal.is_shared !== true) {
+            router.navigate(`/(tabs)/goals/${goal.id}` as never);
+            return;
+        }
         router.navigate(goalPlanRoute({
             goal,
             currency: goalCurrency,
             perWeek,
-            passed: eventPace.passed,
+            passed: eventPace?.passed ?? false,
         }) as never);
     };
 
@@ -332,17 +342,18 @@ export function GoalProgressCard({
                 </View>
             </View>
 
-            {/* ---- The accepted plan, read-only ---- */}
-            {planLine ? (
+            {/* ---- The accepted plan, read-only (personal goals) ---- */}
+            {planLine && !shared ? (
                 <View style={styles.planRow}>
                     <Text style={styles.atlasText} numberOfLines={1} translate={false}>{planLine}</Text>
                 </View>
             ) : null}
 
-            {/* ---- Atlas: one line, only when there's a number worth saying ----
-                 A SHARED goal's tap posts a question into the group chat, so the
-                 row says so ("Ask Atlas in group") rather than looking private. */}
-            {!planLine && atlasLine && (
+            {/* ---- One planning row at most ----
+                 Personal: Atlas's one line. Shared: "Group plan" — the viewer's
+                 own commitment if they chose one, else the pace — opening the
+                 goal's group plan. Navigation only; nothing is posted. */}
+            {(shared ? (planLine ?? atlasLine) : (!planLine && atlasLine)) && (
                 <Pressable
                     style={({ pressed }) => [styles.atlasRow, pressed && styles.atlasRowPressed]}
                     onPress={(event) => {
@@ -352,11 +363,11 @@ export function GoalProgressCard({
                     accessible={true}
                     accessibilityRole="button"
                     accessibilityLabel={shared
-                        ? `${translateUiString('Ask Atlas in group about')} ${goal.name}. ${translateUiString('Posts a message every member can see.')}`
+                        ? `${translateUiString('Open the group plan for')} ${goal.name}`
                         : `${translateUiString('Ask Atlas about')} ${goal.name}`}
                 >
-                    <Text style={styles.atlasName}>{shared ? translateUiString('Ask Atlas in group') : 'Atlas'}</Text>
-                    <Text style={styles.atlasText} numberOfLines={2} translate={false}>{atlasLine}</Text>
+                    <Text style={styles.atlasName}>{shared ? translateUiString('Group plan') : 'Atlas'}</Text>
+                    <Text style={styles.atlasText} numberOfLines={2} translate={false}>{shared ? (planLine ?? atlasLine) : atlasLine}</Text>
                     <ChevronRight color="#A5B4FC" size={14} strokeWidth={2} />
                 </Pressable>
             )}

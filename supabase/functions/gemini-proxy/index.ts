@@ -79,6 +79,7 @@ import { ATLAS_CODE_HELP_MODEL, buildAtlasRequest, deriveAtlasTurn, type AtlasTu
 import { isCodeHelpRequest } from '../_shared/atlasIntent.ts';
 import { CANONICAL_CATEGORIES, finalizeAtlasResponse, purchaseFallbackEnvelope, sliceJsonEnvelope } from '../_shared/atlasResponse.ts';
 import { resolveGroundedLinks } from '../_shared/grounding.ts';
+import { parseGroupPlanFacts, SHARED_PLAN_RULES, validateGroupPlanReply } from '../_shared/groupPlanReply.ts';
 import { sanitizeCaps } from '../_shared/clientCaps.ts';
 import {
     attachMemoryToEnvelope, emptyMemoryEnvelope, extractRawMemoryOps, isMemoryEligibleTurn, loadMemoryContext, localDateIso, memoryTelemetry,
@@ -1061,6 +1062,8 @@ Deno.serve(async (req: Request) => {
         // from the model's prose (anti-hallucination contract, see nearby.ts).
         let atlasPlacesData: NearbyPlacesData | null = null;
         let nearbyReplyState: NearbyReplyState | null = null;
+        // group_chat shared-plan contract: why a reply was withheld (client then posts its own summary).
+        let groupPlanGuard: string | null = null;
         // Set by atlas_chat once its I/O is done. The same value built the
         // prompt and finalises the reply (persona, proposal permission,
         // shopping list, address ban), so the two can never disagree.
@@ -1563,7 +1566,12 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         currencySymbol: groupCs || null,
                         dataBlockName: 'GOAL CONTEXT',
                     })}`;
-                const systemInstruction = `${personaIntro}\n\nGOAL CONTEXT:\n${userContext}${groupCore}\n\n${replyRules}${currencyNote(groupCurrency.known)}${groupNearbyRules}${GROUP_CHAT_RESPONSE_STYLE}`
+                // Shared goal planning (lib/sharedGoalPlan): the client sends the
+                // figures and dates its validated plan allows. Atlas/Solon then get
+                // the plan rules, and their prose is checked against those facts.
+                const groupPlanFacts = persona === 'simulator' ? null : parseGroupPlanFacts(payload.shared_plan_facts);
+                const sharedPlanRules = groupPlanFacts ? `\n\n${SHARED_PLAN_RULES}` : '';
+                const systemInstruction = `${personaIntro}\n\nGOAL CONTEXT:\n${userContext}${groupCore}\n\n${replyRules}${sharedPlanRules}${currencyNote(groupCurrency.known)}${groupNearbyRules}${GROUP_CHAT_RESPONSE_STYLE}`
                     + await languageDirectiveForUser();
                 const prompt = typeof transcript === 'string' && transcript.trim()
                     ? `RECENT GROUP CHAT (oldest first):\n${transcript.trim()}\n\n---\n\n${userMessage}`
@@ -1695,6 +1703,16 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     },
                 );
                 result = groupRes.response.text();
+                if (groupPlanFacts) {
+                    const verdict = validateGroupPlanReply(result, groupPlanFacts, userMessage);
+                    if (!verdict.ok) {
+                        // Withheld, not rewritten: the client posts the app's own
+                        // deterministic plan summary instead (never a model guess).
+                        groupPlanGuard = verdict.reason;
+                        console.warn('[gemini-proxy] group plan reply withheld', { reason: verdict.reason });
+                        result = '';
+                    }
+                }
                 break;
             }
 
@@ -4311,6 +4329,7 @@ RULES
         if (nearbySettle.refund && freeNearby.refund) await freeNearby.refund();
         const body: Record<string, unknown> = atlasPlacesData ? { result, places_data: atlasPlacesData } : { result };
         if (nearbySettle.reportSpent) body.nearby_free_try = 'spent';
+        if (groupPlanGuard) body.plan_guard = groupPlanGuard;
         return json(body, 200, req);
 
     } catch (e: any) {

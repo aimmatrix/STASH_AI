@@ -62,6 +62,15 @@ import { coachActivityFrom, type CoachActionId, type CoachGoal } from '../../../
 import { claimCoachExposure } from '../../../lib/goalCoach/store';
 import { localDayKey, toMajor } from '../../../lib/goalCoach/schedule';
 import { getPayCycle } from '../../../utils/payCycle';
+import { useSharedGoalPlan } from '../../../hooks/useSharedGoalPlan';
+import { SharedPlanSummary } from '../../../components/sharedGoalPlan/SharedPlanSummary';
+import { SharedPlanSheet, type SharedPlanSheetRef } from '../../../components/sharedGoalPlan/SharedPlanSheet';
+import { GoalNewDateSheet } from '../../../components/GoalNewDateSheet';
+import type { Goal } from '../../../hooks/useGoals';
+import { deriveSharedPlanView, type SharedPlanActionId } from '../../../lib/sharedGoalPlan/view';
+import { recordSharedContribution } from '../../../lib/sharedGoalPlan/client';
+import { newRequestId } from '../../../lib/goalPlans';
+import { privateSharedContributionAsk, sharedGoalChatDraftRoute, sharedGoalPlanReviewAsk } from '../../../lib/goalPlanRoute';
 
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -300,10 +309,23 @@ export default function GoalDetailDispatcher() {
 
 
 function SharedGoalDetailScreen() {
-    const { id, withdraw: withdrawParam } = useLocalSearchParams<{ id: string; withdraw?: string }>();
+    const { id, withdraw: withdrawParam, plan: planParam } = useLocalSearchParams<{ id: string; withdraw?: string; plan?: string }>();
     const router = useRouter();
     const { user, username: myUsername, nickname: myNickname } = useAuth();
     const { currencyCode: viewerCurrency } = useCurrency();
+
+    // The persisted group plan (lib/sharedGoalPlan): members' explicitly
+    // shared commitments and the deterministic projection built from them.
+    const sharedPlan = useSharedGoalPlan(id ?? null, user?.id ?? null);
+    const planSheetRef = useRef<SharedPlanSheetRef>(null);
+    const [newDateOpen, setNewDateOpen] = useState(false);
+    // One request id per contribution attempt. Kept after an UNCERTAIN result
+    // (no answer) so a retry, even after closing and reopening the sheet, can
+    // never record the same contribution twice; cleared after a confirmed one.
+    const contributionRequestIdRef = useRef<string | null>(null);
+    const contributionUncertainRef = useRef(false);
+    // True when the add sheet was opened from a planned date ("Review contribution").
+    const [contributionFromPlan, setContributionFromPlan] = useState(false);
 
     const [goal, setGoal] = useState<GoalDetail | null>(null);
     const [contributors, setContributors] = useState<Contributor[]>([]);
@@ -414,6 +436,22 @@ function SharedGoalDetailScreen() {
         const t = setTimeout(() => withdrawModalRef.current?.open(), 250);
         return () => clearTimeout(t);
     }, [withdrawParam, goal?.id]);
+
+    // A list card's "Group plan" row deep-links with ?plan=1: open the plan
+    // sheet once the goal and the plan have loaded. Navigation only — nothing
+    // is posted anywhere.
+    const planOpenedRef = useRef(false);
+    useEffect(() => {
+        if (planOpenedRef.current || planParam !== '1' || !goal?.id) return;
+        if (sharedPlan.availability === 'loading') return;
+        planOpenedRef.current = true;
+        try { router.setParams({ plan: '' } as never); } catch { /* non-fatal */ }
+        // Unreadable plan: the summary card already explains it and keeps the
+        // manual path; an empty sheet on top would add nothing.
+        if (sharedPlan.availability !== 'ready') return;
+        const t = setTimeout(() => planSheetRef.current?.open('view'), 250);
+        return () => clearTimeout(t);
+    }, [planParam, goal?.id, sharedPlan.availability, router]);
 
     // ── Data fetching ──────────────────────────────────────────────────────
 
@@ -767,75 +805,117 @@ function SharedGoalDetailScreen() {
         setSubmitting(true);
 
         try {
-            // 1. Update goal total + log group contribution via RPC, with
-            //    full currency provenance so the history can show who put in what.
-            const { data, error: rpcError } = await supabase.rpc(
-                'add_shared_goal_contribution',
-                {
-                    p_goal_id: goal.id,
-                    p_amount: goalAmt,
-                    p_note: note.trim() || null,
-                    p_source_amount: sourceAmt,
-                    p_source_currency: entryCurrency,
-                    p_exchange_rate: rateAtSubmit,
-                }
-            );
+            // Preferred path: ONE atomic, idempotent RPC records the contribution,
+            // moves the goal total, debits the wallet and writes the audit row
+            // (migration 20261009233341). The request id is reused for every
+            // retry of this attempt, so a lost response or double tap can never
+            // record it twice.
+            const requestId = contributionRequestIdRef.current ?? (contributionRequestIdRef.current = newRequestId());
+            const atomic = await recordSharedContribution({
+                goalId: goal.id,
+                goalAmount: goalAmt,
+                sourceAmount: sourceAmt,
+                sourceCurrency: entryCurrency,
+                exchangeRate: rateAtSubmit,
+                walletAmount: Math.abs(walletDebitAmount),
+                note: note.trim() || null,
+                subGoalId: selectedSubGoalId,
+                requestId,
+            });
 
-            if (rpcError || !data?.success) {
-                Alert.alert('Error', data?.message || 'Could not add contribution.');
+            let data: { success?: boolean; contribution_id?: string | null; message?: string } | null = null;
+            let duplicate = false;
+            if (atomic.status === 'recorded') {
+                data = { success: true, contribution_id: atomic.contributionId };
+                duplicate = atomic.duplicate;
+                contributionUncertainRef.current = false;
+                contributionRequestIdRef.current = null;
+            } else if (atomic.status === 'uncertain') {
+                // It may have landed. Keep the request id and the sheet: tapping
+                // again replays the SAME request, which the server dedupes.
+                contributionUncertainRef.current = true;
+                Alert.alert(
+                    translateUiString('Couldn’t confirm your contribution'),
+                    translateUiString('Check your connection and tap Confirm again. It won’t be recorded twice.'),
+                );
                 return;
-            }
-
-            // 1b. Earmark follow-up (Phase 02 D-18). The RPC returns `contribution_id`;
-            //     we set sub_goal_id with a tiny UPDATE so we don't have to redefine
-            //     the RPC. The BEFORE UPDATE trigger added in
-            //     20260516000008_contribution_sub_goal_followup.sql ensures only the
-            //     contributor can do this and only within 60s of created_at.
-            const newContributionIdShared = typeof data?.contribution_id === 'string'
-                ? data.contribution_id
-                : null;
-            if (selectedSubGoalId && newContributionIdShared) {
-                const { error: followupErr } = await supabase
-                    .from('goal_contributions')
-                    .update({ sub_goal_id: selectedSubGoalId })
-                    .eq('id', newContributionIdShared);
-                if (followupErr) {
-                    // Non-fatal: contribution succeeded; the earmark just didn't stick.
-                    console.warn('Earmark follow-up failed:', followupErr.message);
+            } else if (atomic.status === 'rejected') {
+                contributionUncertainRef.current = false;
+                contributionRequestIdRef.current = null;
+                Alert.alert('Error', atomic.message || 'Could not add contribution.');
+                return;
+            } else {
+                // Backend not migrated yet: the legacy three-step path, unchanged.
+                // 1. Update goal total + log group contribution via RPC, with
+                //    full currency provenance so the history can show who put in what.
+                const legacy = await supabase.rpc(
+                    'add_shared_goal_contribution',
+                    {
+                        p_goal_id: goal.id,
+                        p_amount: goalAmt,
+                        p_note: note.trim() || null,
+                        p_source_amount: sourceAmt,
+                        p_source_currency: entryCurrency,
+                        p_exchange_rate: rateAtSubmit,
+                    }
+                );
+                data = legacy.data;
+                if (legacy.error || !data?.success) {
+                    Alert.alert('Error', data?.message || 'Could not add contribution.');
+                    return;
                 }
+
+                // 1b. Earmark follow-up (Phase 02 D-18). The RPC returns `contribution_id`;
+                //     we set sub_goal_id with a tiny UPDATE so we don't have to redefine
+                //     the RPC. The BEFORE UPDATE trigger added in
+                //     20260516000008_contribution_sub_goal_followup.sql ensures only the
+                //     contributor can do this and only within 60s of created_at.
+                const newContributionIdShared = typeof data?.contribution_id === 'string'
+                    ? data.contribution_id
+                    : null;
+                if (selectedSubGoalId && newContributionIdShared) {
+                    const { error: followupErr } = await supabase
+                        .from('goal_contributions')
+                        .update({ sub_goal_id: selectedSubGoalId })
+                        .eq('id', newContributionIdShared);
+                    if (followupErr) {
+                        // Non-fatal: contribution succeeded; the earmark just didn't stick.
+                        console.warn('Earmark follow-up failed:', followupErr.message);
+                    }
+                }
+
+                // 2a. M1: debit the REAL spendable wallet (manual_wallet_balance) by
+                //     the contributor's WALLET-currency amount, via the atomic delta
+                //     RPC. NON-FATAL: log on failure, never retry (double-count risk).
+                const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                    p_user_id: user.id,
+                    p_delta: -Math.abs(walletDebitAmount),
+                });
+                if (walletError) {
+                    console.error('[goal] wallet debit after shared contribution failed (contribution already saved):', walletError);
+                }
+
+                // 2b. Insert personal transaction in the contributor's WALLET currency
+                //     as an audit row for the wallet history.
+                await supabase.from('transactions').insert({
+                    user_id: user.id,
+                    amount: -Math.abs(walletDebitAmount),
+                    // type kept for history semantics / symmetry with other spend rows.
+                    type: 'expense',
+                    merchant: `Contributed to ${goal.name}`,
+                    category: 'Goal',
+                    created_at: new Date().toISOString(),
+                    // walletDebitAmount was converted into viewerCurrency above.
+                    ...currencyCodeField(viewerCurrency),
+                });
+                contributionRequestIdRef.current = null;
             }
 
-            // 2a. M1: debit the REAL spendable wallet (manual_wallet_balance) by
-            //     the contributor's WALLET-currency amount, via the atomic delta
-            //     RPC. The mirror transactions row below is audit-only (category
-            //     'Goal' → excluded from spend) and never moves the balance on
-            //     its own — pot transfers debit the wallet directly and shared
-            //     contributions must too, or the money is counted in both the
-            //     wallet and the goal. NON-FATAL: log on failure, never retry
-            //     (double-count risk). Order: contribution RPC → wallet adjust →
-            //     mirror insert.
-            const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
-                p_user_id: user.id,
-                p_delta: -Math.abs(walletDebitAmount),
+            Analytics.sharedPlanContributionConfirmed({
+                from_plan: contributionFromPlan,
+                duplicate,
+                amount_bucket: amountBucket(sourceAmt),
             });
-            if (walletError) {
-                console.error('[goal] wallet debit after shared contribution failed (contribution already saved):', walletError);
-            }
-
-            // 2b. Insert personal transaction in the contributor's WALLET currency
-            //     as an audit row for the wallet history.
-            await supabase.from('transactions').insert({
-                user_id: user.id,
-                amount: -Math.abs(walletDebitAmount),
-                // type kept for history semantics / symmetry with other spend rows.
-                type: 'expense',
-                merchant: `Contributed to ${goal.name}`,
-                category: 'Goal',
-                created_at: new Date().toISOString(),
-                // walletDebitAmount was converted into viewerCurrency above.
-                ...currencyCodeField(viewerCurrency),
-            });
-
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             Analytics.goalSavingsAdded({
                 is_shared: true,
@@ -843,11 +923,12 @@ function SharedGoalDetailScreen() {
                 amount_bucket: amountBucket(sourceAmt),
             });
 
-            // 3. Notify other group members (fire-and-forget)
+            // 3. Notify other group members (fire-and-forget). A replayed
+            //    request already notified them the first time.
             const contributionId = typeof data?.contribution_id === 'string'
                 ? data.contribution_id
                 : null;
-            if (contributionId) {
+            if (contributionId && !duplicate) {
                 invokeAuthedFunction('notify-goal-contribution', {
                     body: {
                         contribution_id: contributionId,
@@ -859,11 +940,12 @@ function SharedGoalDetailScreen() {
             // M2: guard target_amount > 0 (mirrors the personal branch) so a
             // zero/unset target never spuriously "completes" the goal.
             const newTotal = (goal.current_amount ?? 0) + goalAmt;
-            const goalJustReached = goal.target_amount > 0 && newTotal >= goal.target_amount && goal.current_amount < goal.target_amount;
+            const goalJustReached = !duplicate && goal.target_amount > 0 && newTotal >= goal.target_amount && goal.current_amount < goal.target_amount;
 
             setAmount('');
             setNote('');
             setSelectedSubGoalId(null);
+            setContributionFromPlan(false);
             addSheetRef.current?.close();
 
             if (goalJustReached) {
@@ -995,6 +1077,45 @@ function SharedGoalDetailScreen() {
         ? Math.min(goal?.current_amount ?? 0, sharedWithdrawAvailable(myContributions, user.id))
         : 0;
 
+    // ── Group plan ─────────────────────────────────────────────────────────
+
+    const planView = useMemo(() => deriveSharedPlanView({
+        plan: sharedPlan.plan,
+        viewerId: user?.id ?? null,
+        availability: sharedPlan.availability,
+        archived: sharedPlan.data?.goal.archived ?? false,
+        stale: sharedPlan.stale,
+        todayKey: sharedPlan.todayKey,
+    }), [sharedPlan.plan, sharedPlan.availability, sharedPlan.data?.goal.archived, sharedPlan.stale, sharedPlan.todayKey, user?.id]);
+
+    const memberNames = useMemo(() => {
+        const out: Record<string, string> = {};
+        for (const c of contributors) out[c.user_id] = (c.display_name || '').split(' ')[0] || translateUiString('Member');
+        return out;
+    }, [contributors]);
+
+    // Open the existing add-contribution sheet. A planned date prefills its
+    // amount in the GOAL currency; the member still reviews and confirms it.
+    const openAddSheet = useCallback((prefill: number | null, fromPlan: boolean) => {
+        if (!contributionUncertainRef.current) {
+            // A fresh attempt. (After an uncertain one, keep its amount AND its
+            // request id so confirming again can never record it twice.)
+            contributionRequestIdRef.current = null;
+            setAmount(prefill && prefill > 0 ? String(prefill) : '');
+            setNote('');
+            setSelectedSubGoalId(null);
+            if (prefill && prefill > 0) setEntryCurrency(goalCurrency);
+        }
+        setContributionFromPlan(fromPlan);
+        addSheetRef.current?.expand();
+    }, [goalCurrency]);
+
+    const handlePlanAction = useCallback((actionId: SharedPlanActionId) => {
+        if (actionId === 'choose_contribution') planSheetRef.current?.open('edit');
+        else if (actionId === 'review_contribution') openAddSheet(planView.prefillAmount, true);
+        else openAddSheet(null, false);
+    }, [openAddSheet, planView.prefillAmount]);
+
     // ── Loading state ──────────────────────────────────────────────────────
 
     if (loading) {
@@ -1002,6 +1123,9 @@ function SharedGoalDetailScreen() {
     }
 
     if (!goal) return null;
+
+    const isCompleted = goal.target_amount > 0 && goal.current_amount >= goal.target_amount;
+    const myCommitmentExists = !!user?.id && !!sharedPlan.data?.commitments.some((c) => c.userId === user.id);
 
     // ── Render ─────────────────────────────────────────────────────────────
 
@@ -1108,6 +1232,19 @@ function SharedGoalDetailScreen() {
                             </Text>
                         </View>
                     </View>
+
+                    {/* The group plan: what's left, who has chosen a contribution,
+                        whether the agreed amounts reach the date, and your part.
+                        The ONE primary action for its state is in the footer. */}
+                    <SharedPlanSummary
+                        view={planView}
+                        loading={sharedPlan.availability === 'loading'}
+                        isOwner={callerIsCreator}
+                        hasOwnCommitment={myCommitmentExists}
+                        onOpenPlan={() => planSheetRef.current?.open('view')}
+                        onAction={handlePlanAction}
+                        onReviewDate={callerIsCreator ? () => setNewDateOpen(true) : undefined}
+                    />
 
                     <SubGoalList parentGoalId={goal.id} currencySymbol={goalCurrency ?? '£'} onAddPress={() => subGoalSheetRef.current?.open()} />
 
@@ -1302,17 +1439,19 @@ function SharedGoalDetailScreen() {
 
                 {/* ── Fixed footer: Add / Withdraw ── */}
                 <View style={styles.footer}>
-                    <Pressable
-                        style={[styles.addContributionBtn, styles.footerHalfBtn]}
-                        onPress={() => {
-                            setAmount('');
-                            setNote('');
-                            setSelectedSubGoalId(null);
-                            addSheetRef.current?.expand();
-                        }}
-                    >
-                        <Text style={styles.addContributionBtnText}>Add Contribution</Text>
-                    </Pressable>
+                    {/* The screen's ONE primary action, from the viewer's own state:
+                        Choose my contribution / Review contribution / Add contribution.
+                        A reached goal asks for nothing more. */}
+                    {planView.primary && !isCompleted ? (
+                        <Pressable
+                            ph-label={`goal.shared_plan.footer.${planView.primary.id}`}
+                            style={[styles.addContributionBtn, styles.footerHalfBtn]}
+                            onPress={() => handlePlanAction(planView.primary!.id)}
+                            accessibilityRole="button"
+                        >
+                            <Text style={styles.addContributionBtnText}>{planView.primary.label}</Text>
+                        </Pressable>
+                    ) : null}
                     <Pressable
                         style={[
                             styles.withdrawContributionBtn,
@@ -1341,6 +1480,51 @@ function SharedGoalDetailScreen() {
                     onWithdrawFree={handleSharedWithdrawFree}
                     onUndoContribution={handleSharedUndoRow}
                 />
+
+                {user?.id ? (
+                    <SharedPlanSheet
+                        ref={planSheetRef}
+                        goal={{ id: goal.id, name: goal.name, emoji: goal.emoji, currency: goalCurrency }}
+                        viewerId={user.id}
+                        plan={sharedPlan.plan}
+                        planInput={sharedPlan.planInput}
+                        names={memberNames}
+                        todayKey={sharedPlan.todayKey}
+                        share={sharedPlan.share}
+                        end={sharedPlan.end}
+                        snooze={sharedPlan.snooze}
+                        newRequestId={sharedPlan.newRequestId}
+                        onPrivateHelp={() => {
+                            // Private 1:1 Atlas. Only shared goal facts go in; the
+                            // sheet keeps the member's draft for when they return.
+                            router.push({
+                                pathname: '/assistant/atlas',
+                                params: {
+                                    ask: privateSharedContributionAsk({
+                                        goalName: goal.name,
+                                        currency: goalCurrency,
+                                        remaining: Math.max(0, goal.target_amount - goal.current_amount),
+                                        targetDate: goal.target_date,
+                                    }),
+                                    sharedGoalId: goal.id,
+                                },
+                            } as never);
+                        }}
+                        onAskGroup={() => {
+                            planSheetRef.current?.close();
+                            router.navigate(sharedGoalChatDraftRoute(goal.id, sharedGoalPlanReviewAsk(goal.name)) as never);
+                        }}
+                    />
+                ) : null}
+
+                {/* Owner only (goals UPDATE RLS is owner-only): move the date.
+                    Members change their own contribution, never the target. */}
+                {callerIsCreator ? (
+                    <GoalNewDateSheet
+                        goal={newDateOpen ? ({ id: goal.id, name: goal.name, emoji: goal.emoji } as unknown as Goal) : null}
+                        onClose={() => { setNewDateOpen(false); void loadDetail(true); }}
+                    />
+                ) : null}
 
                 <InviteFriendsToGoalSheet
                     ref={inviteFriendsSheetRef}

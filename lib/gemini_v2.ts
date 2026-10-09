@@ -46,6 +46,7 @@ import {
     extractHypotheticalAmount,
     isHypotheticalSpendQuestion,
 } from './simulationProjection';
+import type { GroupPlanFacts } from '../supabase/functions/_shared/groupPlanReply';
 
 // ── Proxy helper ─────────────────────────────────────────────────────────────
 
@@ -369,6 +370,12 @@ export interface GroupChatReply {
      * Rendered verbatim by PlacesCard; the model's prose never carries prices.
      */
     places_data: NearbyPlacesData | null;
+    /**
+     * Set when the server withheld a reply that broke the shared-plan contract
+     * (supabase/functions/_shared/groupPlanReply.ts). The caller then posts the
+     * app's own deterministic plan summary instead.
+     */
+    plan_guard: string | null;
 }
 
 /** Atlas / Solon reply inside a shared goal group chat. Uses a single-shot prompt — no Gemini chat history. */
@@ -401,6 +408,11 @@ export const getGroupChatAdvice = async (
          * lib/halalPreference.ts. Old servers ignore it; safe to always send.
          */
         halalOnly?: boolean;
+        /**
+         * Figures and dates the persisted shared plan allows (lib/sharedGoalPlan/aiFacts).
+         * Turns on the server's SHARED PLAN RULES and reply check. Old servers ignore it.
+         */
+        planFacts?: GroupPlanFacts | null;
     },
 ): Promise<GroupChatReply> => {
     try {
@@ -418,10 +430,12 @@ export const getGroupChatAdvice = async (
             ...(opts?.currencySymbol ? { currency_symbol: opts.currencySymbol } : {}),
             ...(opts?.currencyCode ? { currency_code: opts.currencyCode } : {}),
             ...(opts?.halalOnly === true ? { halal_only: true } : {}),
+            ...(opts?.planFacts ? { shared_plan_facts: opts.planFacts } : {}),
         });
         return {
             text: sanitizeReplyText(result),
             places_data: normalizeNearbyPlacesData(data?.places_data),
+            plan_guard: typeof data?.plan_guard === 'string' ? data.plan_guard : null,
         };
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : '';
@@ -431,7 +445,7 @@ export const getGroupChatAdvice = async (
                 ? `${userContext}\n\nRECENT GROUP CHAT (oldest first):\n${transcript.trim()}`
                 : userContext;
             const fallback = await getFinancialAdvice([], ctx, userMessage);
-            return { text: sanitizeReplyText(fallback), places_data: null };
+            return { text: sanitizeReplyText(fallback), places_data: null, plan_guard: null };
         }
         throw error;
     }

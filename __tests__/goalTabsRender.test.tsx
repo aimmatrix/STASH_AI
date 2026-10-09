@@ -22,7 +22,8 @@ jest.mock('../lib/i18n/translationStore', () => ({
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 jest.mock('../components/Pressable', () => ({ Pressable: jest.requireActual('react-native').Pressable }));
 jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), navigate: jest.fn() }) }));
+const mockNavigate = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), navigate: (...a: unknown[]) => mockNavigate(...a) }) }));
 jest.mock('react-native-reanimated', () => {
     const { View } = require('react-native');
     return {
@@ -163,3 +164,40 @@ describe('GoalProgressCard, weekly figure', () => {
         expect(screen.queryByText(/£8\.68/)).toBeNull();
     });
 });
+
+describe('GoalProgressCard, the one planning row', () => {
+    beforeEach(() => mockNavigate.mockClear());
+    const press = (label: RegExp) => fireEvent.press(screen.getByLabelText(label), { stopPropagation: () => undefined });
+
+    it('a shared goal opens its group plan; tapping never routes to the chat', () => {
+        const shared = { ...baseGoal, is_shared: true, target_date: '2999-01-01' } as Goal;
+        render(<GoalProgressCard goal={shared} currencyCode="GBP" onAdd={jest.fn()} />);
+        expect(screen.getByText('Group plan')).toBeTruthy();
+        expect(screen.queryByText('Ask Atlas in group')).toBeNull();
+        press(/Open the group plan for Glastonbury/);
+        expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/(tabs)/goals/[id]', params: { id: 'g1', plan: '1' } });
+        expect(JSON.stringify(mockNavigate.mock.calls)).not.toContain('goal-chat');
+    });
+
+    it('an undated shared goal still gets a planning row, with no invented weekly figure', () => {
+        const undated = { ...baseGoal, is_shared: true, target_date: null } as unknown as Goal;
+        render(<GoalProgressCard goal={undated} currencyCode="GBP" onAdd={jest.fn()} />);
+        expect(screen.getByText('Choose your contribution and see the group plan')).toBeTruthy();
+        expect(screen.queryByText(/\/week/)).toBeNull();
+    });
+
+    it('an undated personal goal offers a plan on its own screen', () => {
+        const undated = { ...baseGoal, target_date: null } as unknown as Goal;
+        render(<GoalProgressCard goal={undated} currencyCode="GBP" onAdd={jest.fn()} />);
+        expect(screen.getByText('Pick an amount and see when you’d finish')).toBeTruthy();
+        press(/Ask Atlas about Glastonbury/);
+        expect(mockNavigate).toHaveBeenCalledWith('/(tabs)/goals/g1');
+    });
+
+    it('a reached goal has no planning row', () => {
+        const reached = { ...baseGoal, current_amount: 340, percentage: 100, is_shared: true, target_date: null } as unknown as Goal;
+        render(<GoalProgressCard goal={reached} currencyCode="GBP" />);
+        expect(screen.queryByText('Group plan')).toBeNull();
+    });
+});
+
