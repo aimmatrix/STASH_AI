@@ -48,6 +48,7 @@ import {
 import { useCurrency } from '../context/CurrencyContext';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { hydrateSubscriptionSource, Subscription, subscriptionDisplayName } from '../lib/subscriptionDetector';
+import { billedVia, storeBillerToName } from '../lib/storeBilledSubscription';
 import { monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
 import { requestQuickSubscriptionOpen } from '../lib/quickSubscriptionEvents';
 import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
@@ -488,9 +489,21 @@ export default function ObligationsScreen() {
                                             <View style={styles.subRowInfo}>
                                                 <Text style={styles.subRowName} numberOfLines={1}>{subscriptionDisplayName(sub)}</Text>
                                                 <View style={styles.subRowMeta}>
-                                                    <Text style={styles.subRowMetaText}>{cycleLabel}</Text>
+                                                    {storeBillerToName(sub) ? (
+                                                        <Text style={styles.subRowAsk}>{translateUiString('Which app is this?')}</Text>
+                                                    ) : (
+                                                        <Text style={styles.subRowMetaText}>{cycleLabel}</Text>
+                                                    )}
                                                     <View style={styles.metaDot} />
                                                     <Text style={[styles.subRowMetaText, isUrgent && styles.subRowMetaUrgent, isDue && styles.subRowMetaDue]}>{dateLabel}</Text>
+                                                    {billedVia(sub) ? (
+                                                        <>
+                                                            <View style={styles.metaDot} />
+                                                            <Text style={styles.subRowMetaText} numberOfLines={1}>
+                                                                {translateUiString('via {store}').replace('{store}', billedVia(sub)!)}
+                                                            </Text>
+                                                        </>
+                                                    ) : null}
                                                 </View>
                                             </View>
                                             <Text style={styles.subRowAmount}>
@@ -887,6 +900,7 @@ const styles = StyleSheet.create({
     subRowName: { color: COLORS.text, fontSize: 14, fontWeight: '600' },
     subRowMeta: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     subRowMetaText: { color: COLORS.textMuted, fontSize: 12 },
+    subRowAsk: { color: COLORS.emerald, fontSize: 12, fontWeight: '600' },
     subRowMetaUrgent: { color: COLORS.rose, fontWeight: '600' },
     subRowMetaDue: { color: COLORS.amber, fontWeight: '600' },
     metaDot: { width: 3, height: 3, borderRadius: 1.5, backgroundColor: COLORS.border },

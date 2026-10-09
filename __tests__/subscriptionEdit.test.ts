@@ -119,6 +119,17 @@ describe('saveSubscriptionEdit', () => {
         expect(row.name).toBe('Netflix');
     });
 
+    it('keeps the bank label in name when a store-billed row is named', async () => {
+        await saveSubscriptionEdit(
+            's1',
+            patch({ merchant: 'iCloud+', previous: { merchant: 'APPLE.COM/BILL', name: 'APPLE.COM/BILL' } }),
+            { currencySymbol: '£' },
+        );
+        const row = mockUpdateSpy.mock.calls[0][0];
+        expect(row.merchant).toBe('iCloud+');
+        expect(row.name).toBe('APPLE.COM/BILL');
+    });
+
     it('derives billing_day from the chosen date', async () => {
         await saveSubscriptionEdit('s1', patch(), { currencySymbol: '£' });
         expect(mockUpdateSpy.mock.calls[0][0].billing_day).toBe(12);

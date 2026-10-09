@@ -8,6 +8,12 @@
 // import, or the user's saved recurring_payments / subscriptions rows. Pure +
 // unit-tested. The bank-statement analyzer also does a transaction-level version
 // (catching duplicates even when they'd otherwise be merged into one row).
+//
+// Rows known only by the store that billed them ("APPLE.COM/BILL") are left
+// out: four Apple charges are usually four different apps. Once the user says
+// which app it is, that name is what gets compared (lib/storeBilledSubscription.ts).
+
+import { serviceLabel } from './storeBilledSubscription';
 
 export interface SubLike {
   name?: string | null;
@@ -67,8 +73,7 @@ function monthlyAmount(amount: number, frequency?: string | null): number {
 export function detectDuplicateSubscriptions(subs: SubLike[]): DuplicateSubscriptionGroup[] {
   const groups = new Map<string, SubLike[]>();
   for (const s of subs ?? []) {
-    const label = (s?.name || s?.merchant || '').trim();
-    const key = normalizeService(label);
+    const key = normalizeService(serviceLabel(s));
     if (!key) continue;
     const list = groups.get(key) ?? [];
     list.push(s);
@@ -84,7 +89,7 @@ export function detectDuplicateSubscriptions(subs: SubLike[]): DuplicateSubscrip
     const similar = list.filter((s) => Math.abs(Math.abs(Number(s.amount) || 0) - top) <= top * 0.15);
     if (similar.length < 2) continue;
 
-    const service = (similar[0].name || similar[0].merchant || 'this service').trim();
+    const service = serviceLabel(similar[0]) || 'this service';
     const each = Math.abs(Number(similar[0].amount) || 0);
     const monthlyWaste = Math.round(monthlyAmount(each, similar[0].frequency) * (similar.length - 1));
     out.push({

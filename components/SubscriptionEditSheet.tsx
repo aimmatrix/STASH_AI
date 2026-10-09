@@ -29,6 +29,7 @@ import {
     type SubscriptionCycle,
 } from '../lib/subscriptionEdit';
 import { subscriptionDisplayName, type Subscription } from '../lib/subscriptionDetector';
+import { billedVia, STORE_BILLER_SUGGESTIONS, storeBillerToName } from '../lib/storeBilledSubscription';
 
 const C = {
     bg: '#0F172A',
@@ -89,11 +90,17 @@ export function SubscriptionEditSheet({
     const [showPicker, setShowPicker] = useState(false);
     const [saving, setSaving] = useState(false);
 
+    // "Apple" / "Google Play" / "PayPal" only names who took the money. Ask
+    // which app it is instead of showing the biller as the name.
+    const biller = storeBillerToName(subscription);
+    const via = billedVia(subscription);
+    const suggestions = biller ? STORE_BILLER_SUGGESTIONS[biller] : [];
+
     // Re-seed every time a row is opened — the sheet is mounted once and reused,
     // so without this the second subscription you tap shows the first one's values.
     useEffect(() => {
         if (!visible || !subscription) return;
-        setMerchant(subscriptionDisplayName(subscription));
+        setMerchant(storeBillerToName(subscription) ? '' : subscriptionDisplayName(subscription));
         setAmount(String(subscription.amount ?? ''));
         setCycle(((subscription.cycle as SubscriptionCycle) || 'monthly'));
         setNextDate(parseBillingDate(subscription.next_billing_date));
@@ -107,10 +114,12 @@ export function SubscriptionEditSheet({
         const result = await saveSubscriptionEdit(
             subscription.id!,
             {
-                merchant,
+                // Naming a store-billed row is optional: left blank, it stays "Apple".
+                merchant: merchant.trim() || (biller ? subscriptionDisplayName(subscription) : merchant),
                 amount: parseMoneyInput(amount, subscription.currency_code ?? currencyCode),
                 cycle,
                 nextBillingDate: nextDate,
+                previous: { merchant: subscription.merchant, name: subscription.name },
             },
             { currencySymbol, accountLabel: subscription.source_account_name ?? null },
         );
@@ -178,17 +187,49 @@ export function SubscriptionEditSheet({
                 >
                     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
                         <View style={styles.field}>
-                            <Text style={styles.label}>{translateUiString('Name')}</Text>
+                            <Text style={styles.label}>
+                                {translateUiString(biller ? 'Which app is this?' : 'Name')}
+                            </Text>
+                            {biller ? (
+                                <Text style={styles.hint}>
+                                    {translateUiString('{store} charges for lots of apps. Name this one so you can spot paying twice.').replace('{store}', biller)}
+                                </Text>
+                            ) : null}
                             <TextInput
                                 style={styles.input}
                                 value={merchant}
                                 onChangeText={setMerchant}
-                                placeholder="e.g., Spotify"
+                                placeholder={biller ? translateUiString('e.g., iCloud+') : 'e.g., Spotify'}
                                 placeholderTextColor={C.muted}
                                 returnKeyType="next"
-                                accessibilityLabel="Subscription name"
+                                accessibilityLabel={translateUiString(biller ? 'Which app is this?' : 'Subscription name')}
                                 testID="sub-edit-name"
                             />
+                            {suggestions.length > 0 ? (
+                                <View style={styles.chipRow}>
+                                    {suggestions.map(app => {
+                                        const active = merchant.trim() === app;
+                                        return (
+                                            <Pressable
+                                                key={app}
+                                                onPress={() => setMerchant(app)}
+                                                style={[styles.chip, active && styles.chipActive]}
+                                                accessibilityRole="button"
+                                                accessibilityState={{ selected: active }}
+                                                accessibilityLabel={app}
+                                                testID={`sub-edit-app-${app}`}
+                                            >
+                                                <Text style={[styles.chipText, active && styles.chipTextActive]}>{app}</Text>
+                                            </Pressable>
+                                        );
+                                    })}
+                                </View>
+                            ) : null}
+                            {via ? (
+                                <Text style={styles.hint}>
+                                    {translateUiString('Charged through {store}').replace('{store}', via)}
+                                </Text>
+                            ) : null}
                         </View>
 
                         <View style={styles.field}>
@@ -311,6 +352,7 @@ const styles = StyleSheet.create({
     content: { padding: 20, gap: 22, paddingBottom: 40 },
     field: { gap: 8 },
     label: { color: C.text, fontSize: 14, fontWeight: '600', fontFamily: 'Inter_600SemiBold', marginLeft: 2 },
+    hint: { color: C.muted, fontSize: 13, lineHeight: 18, marginLeft: 2 },
     input: {
         backgroundColor: C.surface,
         borderRadius: 12,

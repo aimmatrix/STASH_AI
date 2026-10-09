@@ -19,6 +19,7 @@ import * as Haptics from 'expo-haptics';
 import { supabase } from './supabase';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
 import { emitDashboardInvalidate } from './offlineEvents';
+import { nameColumnForRename } from './storeBilledSubscription';
 import {
     cancelFreeTrialEndingReminder,
     cancelSubscriptionReminder,
@@ -40,6 +41,11 @@ export interface SubscriptionEditPatch {
     freeTrial?: { isFreeTrial: boolean; trialEndDate: Date | null };
     /** Omit to leave the paying account untouched. */
     sourceBankAccountId?: string | null;
+    /**
+     * The row's labels before this edit. Lets a store-billed row ("Apple")
+     * keep the bank's label in `name` when the user says which app it is.
+     */
+    previous?: { merchant?: string | null; name?: string | null };
 }
 
 export type SubscriptionEditResult =
@@ -90,9 +96,11 @@ export async function saveSubscriptionEdit(
     const trialEndIso = trialActive ? patch.freeTrial!.trialEndDate!.toISOString() : null;
 
     const row: Record<string, unknown> = {
-        // `name` and `merchant` are kept in lockstep: merchant is the identity
-        // column every matcher keys on, name is what older writers populated.
-        name: merchant,
+        // `name` follows `merchant` (the identity column every matcher keys
+        // on; name is what older writers populated), except on a store-billed
+        // row, where name keeps the bank's label ("Apple") once the user has
+        // said which app it is.
+        name: nameColumnForRename(patch.previous, merchant),
         merchant,
         amount: patch.amount,
         cycle: patch.cycle,
