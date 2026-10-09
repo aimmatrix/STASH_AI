@@ -32,7 +32,9 @@ import {
 } from '../../hooks/useFriends';
 import { useSharedFriendsOverview } from '../../hooks/useSharedFriendsOverview';
 import { Analytics } from '../../lib/analytics';
+import { translateUiString } from '../../lib/i18n/translationStore';
 import { QUIET } from './QuietCard';
+import { SlotCard } from './SlotCard';
 
 /** How long "You're now friends with Sam" stays before the card goes. */
 export const FRIEND_REQUEST_CONFIRM_MS = 2500;
@@ -55,7 +57,7 @@ export function oldestPendingRequest(rows: PendingRow[], skip: ReadonlySet<strin
     return oldest;
 }
 
-export function FriendRequestHomeCard({ visible, count, refreshCount }: {
+export function FriendRequestHomeCard({ visible, count, refreshCount, focused = false, onDismiss }: {
     /** Home is the focused tab and no blocking prompt covers it. "Shown" is
      *  recorded only then: Home also mounts under a push that opens Friends. */
     visible: boolean;
@@ -65,6 +67,10 @@ export function FriendRequestHomeCard({ visible, count, refreshCount }: {
      *  so showing it costs no extra fetch or realtime channel. */
     count: number;
     refreshCount: () => Promise<void> | void;
+    /** Focused Home: draw the next-step slot card (outlined buttons, X). */
+    focused?: boolean;
+    /** Focused Home: the X. Empties the slot for this visit; the request itself stays pending. */
+    onDismiss?: () => void;
 }) {
     const [confirmation, setConfirmation] = useState<string | null>(null);
 
@@ -91,12 +97,14 @@ export function FriendRequestHomeCard({ visible, count, refreshCount }: {
         );
     }
     if (count <= 0) return null;
-    return <PendingFriendRequest visible={visible} onSettled={handleSettled} />;
+    return <PendingFriendRequest visible={visible} onSettled={handleSettled} focused={focused} onDismiss={onDismiss} />;
 }
 
-function PendingFriendRequest({ visible, onSettled }: {
+function PendingFriendRequest({ visible, onSettled, focused = false, onDismiss }: {
     visible: boolean;
     onSettled: (message: string | null) => void;
+    focused?: boolean;
+    onDismiss?: () => void;
 }) {
     const { data, refresh } = useSharedFriendsOverview();
     const c = useFriendsCopy();
@@ -145,6 +153,39 @@ function PendingFriendRequest({ visible, onSettled }: {
     }, [c, onSettled, refresh]);
 
     if (!row) return null;
+    if (focused) {
+        const nickname = row.nickname?.trim();
+        const lead = nickname && nickname.toLowerCase() !== row.username.toLowerCase()
+            ? nickname
+            : `@${row.username}`;
+        const busy = busyId === row.request_id;
+        return (
+            <SlotCard
+                title={lead}
+                translateTitle={false}
+                detail={c.requests.wantsToBeFriends}
+                actions={[
+                    {
+                        label: c.requests.accept,
+                        onPress: () => { void handleRespond(row, true); },
+                        phLabel: 'home.slot-friend-request',
+                        busy,
+                    },
+                    {
+                        label: c.requests.ignore,
+                        onPress: () => { void handleRespond(row, false); },
+                        phLabel: 'home.slot-friend-request-ignore',
+                        busy,
+                        quiet: true,
+                    },
+                ]}
+                onDismiss={() => onDismiss?.()}
+                dismissLabel={translateUiString('Dismiss')}
+                dismissPhLabel="home.slot-friend-request-dismiss"
+                testID="home-friend-request-card"
+            />
+        );
+    }
     return (
         <RequestCard
             row={row}

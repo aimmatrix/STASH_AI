@@ -11,9 +11,11 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { formatMoneyAnyCurrency, formatMoneyWholeAnyCurrency } from '../constants/Currencies';
 import React, { useCallback, useState } from 'react';
-import { Alert } from 'react-native';
-import { TrendingUp } from 'lucide-react-native';
+import { Alert, StyleSheet, View } from 'react-native';
+import { TrendingUp, X } from 'lucide-react-native';
 import { QUIET, QuietNotice } from './dashboard/QuietCard';
+import { Pressable } from './Pressable';
+import { Text } from './Text';
 import { useProStatus } from '../context/ProStatusContext';
 import { Analytics } from '../lib/analytics';
 import { fetchPersonalityDrift, setDriftStatus, type DriftEvent } from '../lib/financialPersonality';
@@ -24,6 +26,8 @@ interface Props {
     availablePerDay?: number;
     daysRemaining?: number;
     currencyCode?: string;
+    /** Home "focused" look: 16px card, outlined "Review my budget", X. False = today's card. */
+    focused?: boolean;
 }
 
 function fill(template: string, vars: Record<string, string>): string {
@@ -33,7 +37,7 @@ function fill(template: string, vars: Record<string, string>): string {
     );
 }
 
-export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetail, availablePerDay = Infinity, daysRemaining = 30, currencyCode = 'GBP' }: Props) {
+export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetail, availablePerDay = Infinity, daysRemaining = 30, currencyCode = 'GBP', focused = false }: Props) {
     const router = useRouter();
     const { user } = useAuth();
     const { viewerIsPro } = useProStatus();
@@ -57,7 +61,8 @@ export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetai
             ) ?? null;
             setDrift(top);
             const extra = top ? Math.max(0, top.projected_monthly - top.baseline_monthly) : 0;
-            if (top?.severity === 'high' && extra > Math.max(0, availablePerDay) * Math.max(1, daysRemaining) && user) {
+            // Focused Home: the card itself already says this, so never pop an Alert.
+            if (!focused && top?.severity === 'high' && extra > Math.max(0, availablePerDay) * Math.max(1, daysRemaining) && user) {
                 const key = `habit-impact-shown:${user.id}:${top.id}`;
                 const seen = await AsyncStorage.getItem(key);
                 if (!seen && active) {
@@ -78,7 +83,7 @@ export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetai
             }
         }).catch(() => {});
         return () => { active = false; };
-    }, [viewerIsPro, availablePerDay, daysRemaining, currencyCode, user, onOpenDetail, router]));
+    }, [viewerIsPro, availablePerDay, daysRemaining, currencyCode, user, onOpenDetail, router, focused]));
 
     if (!viewerIsPro || !drift) return null;
 
@@ -104,6 +109,39 @@ export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetai
         setDrift(null);
     };
 
+    if (focused) {
+        return (
+            <View style={focusedStyles.card} testID="habit-change-card">
+                <View style={focusedStyles.headerRow}>
+                    <TrendingUp size={18} color={drift.severity === 'high' ? QUIET.warn : '#6EE7B7'} />
+                    <Text style={focusedStyles.title}>{fill('{category} is up', { '{category}': category })}</Text>
+                    <Pressable
+                        ph-label="home.habit-change-dismiss"
+                        onPress={handleDismiss}
+                        hitSlop={8}
+                        style={focusedStyles.dismissButton}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Dismiss')}
+                        testID="habit-change-dismiss"
+                    >
+                        <X size={18} color="#9CA3AF" />
+                    </Pressable>
+                </View>
+                <Text style={focusedStyles.detail}>{detail}</Text>
+                <Pressable
+                    ph-label="home.habit-change-open"
+                    onPress={handlePress}
+                    style={focusedStyles.outlined}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Review my budget')}
+                    testID="habit-change-open"
+                >
+                    <Text style={focusedStyles.outlinedLabel}>{translateUiString('Review my budget')}</Text>
+                </Pressable>
+            </View>
+        );
+    }
+
     return (
         <QuietNotice
             icon={TrendingUp}
@@ -119,4 +157,56 @@ export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetai
             dismissTestID="habit-change-dismiss"
         />
     );
+});
+
+// Focused Home look (focused prop only): the card QuietNotice would draw, in the slot style.
+const focusedStyles = StyleSheet.create({
+    card: {
+        marginBottom: 20,
+        padding: 16,
+        borderRadius: 16,
+        backgroundColor: '#1F2937',
+    },
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    title: {
+        flex: 1,
+        color: '#FFFFFF',
+        fontSize: 15,
+        lineHeight: 21,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    dismissButton: {
+        width: 44,
+        height: 44,
+        marginTop: -12,
+        marginRight: -12,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    detail: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        lineHeight: 19,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 8,
+    },
+    outlined: {
+        marginTop: 14,
+        height: 44,
+        borderRadius: 12,
+        borderWidth: 1.5,
+        borderColor: '#10B981',
+        backgroundColor: 'transparent',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    outlinedLabel: {
+        color: '#10B981',
+        fontSize: 15,
+        fontFamily: 'Inter_600SemiBold',
+    },
 });

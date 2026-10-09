@@ -44,6 +44,8 @@ interface SubscriptionCarouselProps {
     currencyCode: string;
     onUpdate?: () => void;
     compact?: boolean;
+    /** Focused Home: with no subscriptions the tile reads "None yet" (no sub-line). False = today's tile. */
+    focused?: boolean;
     /** Increment to refresh subscription data without remounting the carousel. */
     refetchToken?: number;
 }
@@ -185,7 +187,7 @@ const SubRow = React.memo(function SubRow({
     );
 });
 
-function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, compact = false, refetchToken }: SubscriptionCarouselProps) {
+function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, compact = false, refetchToken, focused = false }: SubscriptionCarouselProps) {
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalVisible, setModalVisible] = useState(false);
@@ -541,7 +543,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
         .map(([code, amt]) => formatMoneyAnyCurrency(amt, code))
         .join(' + ');
     const monthlyTotalLabel = subscriptions.length === 0
-        ? '—'
+        ? (focused ? 'None yet' : '—')
         : monthlyTotal > 0 && foreignNote
             ? `${formatMoney(monthlyTotal, currencyCode as CurrencyCode)} + ${foreignNote}`
             : foreignNote || formatMoney(monthlyTotal, currencyCode as CurrencyCode);
@@ -580,12 +582,14 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                         {monthlyTotalLabel}
                     </Text>
 
-                    {/* Sub label */}
-                    <Text style={styles.summarySub} numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.8} translate={false}>
-                        {subscriptions.length > 0
-                            ? translateUiString('{count} active • est. monthly').split('{count}').join(String(subscriptions.length))
-                            : translateUiString('None tracked')}
-                    </Text>
+                    {/* Sub label (focused + empty: the hero already reads "None yet") */}
+                    {!(focused && subscriptions.length === 0) && (
+                        <Text style={styles.summarySub} numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.8} translate={false}>
+                            {subscriptions.length > 0
+                                ? translateUiString('{count} active • est. monthly').split('{count}').join(String(subscriptions.length))
+                                : translateUiString('None tracked')}
+                        </Text>
+                    )}
                 </Pressable>
             </View>
 
