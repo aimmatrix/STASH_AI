@@ -17,6 +17,7 @@ export const MIGRATIONS = [
   '20261011100200_access_matrix_preview_functions',
   '20261011100300_access_matrix_anon_helpers_and_waitlist',
   '20261011100400_access_matrix_bank_connections_columns',
+  '20261011100500_access_matrix_followup_guards',
 ];
 export const ROLLBACK = 'docs/security/rollback-access-matrix-2026-10.sql';
 export const readMigration = name => readRepoFile(`supabase/migrations/${name}.sql`);
@@ -44,7 +45,8 @@ export const PLATFORM_SQL = `
                     nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
   create function auth.uid() returns uuid language sql stable as $$
     select nullif(auth.jwt() ->> 'sub', '')::uuid $$;
-  grant execute on function auth.jwt(), auth.uid() to authenticated, anon, service_role;
+  create function auth.role() returns text language sql stable as $$ select coalesce(auth.jwt() ->> 'role', '') $$;
+  grant execute on function auth.jwt(), auth.uid(), auth.role() to authenticated, anon, service_role;
   create table auth.users(id uuid primary key, email text, created_at timestamptz default now(),
     is_anonymous boolean default false, email_confirmed_at timestamptz default now());
   create domain citext as text;
@@ -52,7 +54,8 @@ export const PLATFORM_SQL = `
   -- Public tables, reduced to the columns the guarded code reads.
   create table profiles(id uuid primary key references auth.users on delete cascade,
     referral_code text unique, nickname text, full_name text, username text, avatar_url text,
-    is_pro boolean default false, subscription_status text, subscription_current_period_end timestamptz,
+    is_pro boolean default false, is_verified boolean default false, manual_wallet_balance numeric not null default 0,
+    wallet_balance numeric not null default 0, subscription_status text, subscription_current_period_end timestamptz,
     onboarding_scan_count integer not null default 0);
   create table user_points(user_id uuid primary key, balance integer not null default 0,
     lifetime_earned integer not null default 0, current_streak integer not null default 0,
@@ -95,6 +98,7 @@ export const PLATFORM_SQL = `
   create table split_line_items(id uuid primary key default gen_random_uuid(), split_bill_id uuid, name text,
     quantity numeric, unit_price numeric, line_total numeric, kind text);
   create table split_item_claims(id uuid primary key default gen_random_uuid(), line_item_id uuid, claimed_qty numeric);
+  create table pots(id uuid primary key default gen_random_uuid(), user_id uuid, amount_locked numeric not null default 0);
   create table badges(id uuid primary key default gen_random_uuid(), slug text);
   create table user_badges(user_id uuid, badge_id uuid, earned_at timestamptz default now(),
     unique (user_id, badge_id));
@@ -253,13 +257,14 @@ export const ANON_FUNCTIONS = [
 /**
  * Builds the pre-change database. The pre-change function bodies come from the rollback file.
  * Rollback part 1 restores 12 functions and the badge policy; part 3 restores the 7 preview functions and
- * the anon grants on 5 of them. rate_limit_hit is the repo's real definition (20260624000000).
+ * the anon grants on 5 of them; part 6 the 15 follow-up functions. rate_limit_hit is the repo's real definition (20260624000000).
  */
 export async function bootstrapPre(exec) {
   await exec(PLATFORM_SQL);
   await exec(await readMigration('20260624000000_invite_preview_rate_limit'));
   await exec(await rollbackPart(1));
   await exec(await rollbackPart(3));
+  await exec(await rollbackPart(6));
   // The rollback parts above re-run the live ACLs of the lockdown era: make that explicit for the helpers
   // part 3 does not mention, then give service_role everything.
   await exec(`
