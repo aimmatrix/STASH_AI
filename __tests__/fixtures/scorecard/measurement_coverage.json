@@ -1,0 +1,14 @@
+[
+ {
+  "signup_month": "2026-09-01",
+  "real_accounts": 40,
+  "with_platform": 10,
+  "with_app_version": 10,
+  "with_recorded_source": 0,
+  "with_derived_source": 3,
+  "with_no_source": 37,
+  "with_known_source": 3,
+  "market_unknown": 2,
+  "uncertain": 1
+ }
+]

@@ -1,0 +1,15 @@
+[
+ {
+  "week_start": "2026-10-05",
+  "country": "NG",
+  "market_device": "other",
+  "build": "2.3.2",
+  "is_internal": "",
+  "attribution_source": "google_play",
+  "attribution_medium": "organic",
+  "attribution_campaign": "",
+  "attribution_method": "play_install_referrer",
+  "attribution_confidence": "low",
+  "first_opens": 4
+ }
+]
