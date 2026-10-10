@@ -1,0 +1,62 @@
+-- Scorecard 1a: genuine FIRST OPENS per ISO week by country, device market, build and recorded
+-- attribution (PostHog project 156279). READ-ONLY. Save as acquisition_first_opens.<FROM>.json.
+--
+-- NOT YET RUN: written with no PostHog access. Run it once, fix any HogQL error, and send the error
+-- text back (REQUESTS.md) rather than editing around it.
+--
+-- Params (replace before running; one ISO week per run, since per-person aggregates over long
+-- windows time out at ~30 s; HogQL also returns 100 rows unless LIMIT is set):
+--   {{FROM}}  Monday, YYYY-MM-DD, inclusive      {{TO}}  next Monday, exclusive
+--
+-- A first open = the person's `Application Installed` event (PostHog's lifecycle event, fired on the
+-- first launch of an install; a reinstall is a new person, so installs are slightly overstated).
+-- attribution_recorded (lib/installAttribution.ts) carries source / medium / campaign / method /
+-- confidence; the latest event per person is the strongest. Installs from before that event shipped
+-- have no row: they read attribution_method = '' and the renderer shows them as 'unknown'.
+-- is_internal is the person property the app stamps from profiles.is_internal
+-- (lib/analyticsTraits.ts); persons that have not launched since it shipped have none, so '' means
+-- unlabelled, not real. Country comes from geo-IP and is a LABEL: US-geo first opens are shown
+-- separately by the renderer (App Review / test-farm installs), never silently dropped.
+WITH attr AS (
+    SELECT person_id AS pid,
+           argMax(coalesce(toString(properties.source), ''), timestamp)     AS attribution_source,
+           argMax(coalesce(toString(properties.medium), ''), timestamp)     AS attribution_medium,
+           argMax(coalesce(toString(properties.campaign), ''), timestamp)   AS attribution_campaign,
+           argMax(coalesce(toString(properties.method), ''), timestamp)     AS attribution_method,
+           argMax(coalesce(toString(properties.confidence), ''), timestamp) AS attribution_confidence
+    FROM events
+    WHERE event = 'attribution_recorded'
+      AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+      AND timestamp <  toDateTime('{{TO}} 00:00:00', 'UTC') + INTERVAL 7 DAY
+    GROUP BY person_id
+),
+opens AS (
+    SELECT person_id AS pid,
+           min(timestamp) AS first_open_at,
+           argMin(coalesce(toString(properties.$geoip_country_code), ''), timestamp) AS country,
+           argMin(coalesce(toString(properties.market_device), ''), timestamp)       AS market_device,
+           argMin(coalesce(toString(properties.$app_version), ''), timestamp)        AS build,
+           argMax(coalesce(toString(person.properties.is_internal), ''), timestamp)  AS is_internal
+    FROM events
+    WHERE event = 'Application Installed'
+      AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+      AND timestamp <  toDateTime('{{TO}} 00:00:00', 'UTC')
+    GROUP BY person_id
+)
+SELECT toString(toStartOfWeek(opens.first_open_at, 1)) AS week_start,
+       opens.country,
+       opens.market_device,
+       opens.build,
+       opens.is_internal,
+       coalesce(attr.attribution_source, '')      AS attribution_source,
+       coalesce(attr.attribution_medium, '')      AS attribution_medium,
+       coalesce(attr.attribution_campaign, '')    AS attribution_campaign,
+       coalesce(attr.attribution_method, '')      AS attribution_method,
+       coalesce(attr.attribution_confidence, '')  AS attribution_confidence,
+       count() AS first_opens
+FROM opens
+LEFT JOIN attr ON opens.pid = attr.pid
+GROUP BY week_start, country, market_device, build, is_internal,
+         attribution_source, attribution_medium, attribution_campaign, attribution_method, attribution_confidence
+ORDER BY first_opens DESC
+LIMIT 2000

@@ -1002,8 +1002,30 @@ export const Analytics = {
     track('screen_time', { ...props, screen_feature: featureForScreen(props.screen) }),
   // The app was opened from a link carrying utm_* / touch_key (email, ad, share).
   // Only those three params ship, never the raw URL or any other query param.
-  deepLinkOpened: (props: { path: string; utm_source: string | null; utm_campaign: string | null; touch_key: string | null }) =>
-    track('deep_link_opened', props),
+  deepLinkOpened: (props: {
+    path: string;
+    utm_source: string | null;
+    utm_medium: string | null;
+    utm_campaign: string | null;
+    touch_key: string | null;
+  }) => track('deep_link_opened', props),
+  // Where this install / account came from (lib/installAttribution.ts): a
+  // static-list source, method and confidence, a campaign id or null, never a
+  // URL, code, click id or email. Sent once per install and again only when a
+  // STRONGER touch replaces the stored one, so the history is in PostHog.
+  // `capture_lag_days` = days from install to this touch (null if unknown); a
+  // large lag is a late capture (an update that introduced this event, or a
+  // touch long after install), not a first open. `anonymous` = no account yet.
+  attributionRecorded: (props: {
+    source: string;
+    medium: string | null;
+    campaign: string | null;
+    method: string;
+    confidence: string;
+    replaced_method: string | null;
+    capture_lag_days: number | null;
+    anonymous: boolean;
+  }) => track('attribution_recorded', props),
   remindersOffBannerShown: () => track('reminders_off_banner_shown'),
   remindersOffBannerTapped: (props: { action: 'settings' | 'hide' }) =>
     track('reminders_off_banner_tapped', props),

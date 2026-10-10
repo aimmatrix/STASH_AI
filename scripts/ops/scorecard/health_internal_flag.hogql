@@ -1,0 +1,24 @@
+-- Scorecard 6e: how much of PostHog can be filtered by the internal flag. READ-ONLY. Save as
+-- health_internal_flag.<FROM>.json. NOT YET RUN (no PostHog access when written): run once and send
+-- any HogQL error back via REQUESTS.md.
+-- Params: {{FROM}} Monday (inclusive), {{TO}} next Monday (exclusive).
+--
+-- The app stamps the person property `is_internal` from profiles.is_internal when a real account
+-- signs in (lib/analyticsTraits.ts syncAnalyticsTraits, called from app/_layout.tsx once per launch
+-- per user; no email or other PII). A person that has not launched a build with that code since a
+-- real sign-in has no property at all (''), and anonymous devices never get one (there is no account
+-- to read it from), so '' means UNLABELLED, not real. has_market = the `market` person property
+-- set in the same call, i.e. a proxy for "signed-in account that launched since the flag shipped".
+-- Backfill for persons who have not opened the app since: scripts/posthog/mark-internal.mjs
+-- (scripts/posthog/README.md), which needs the owner's keys.
+SELECT toString(toStartOfWeek(timestamp, 1)) AS week_start,
+       coalesce(toString(person.properties.is_internal), '') AS is_internal,
+       if(coalesce(toString(person.properties.market), '') != '', 1, 0) AS has_market,
+       uniq(person_id) AS persons
+FROM events
+WHERE event = 'Application Opened'
+  AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+  AND timestamp <  toDateTime('{{TO}} 00:00:00', 'UTC')
+GROUP BY week_start, is_internal, has_market
+ORDER BY persons DESC
+LIMIT 100

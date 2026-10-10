@@ -358,6 +358,7 @@
     "Application Updated": "platform",
     "screen_time": "platform",
     "deep_link_opened": "platform",
+    "attribution_recorded": "platform",
     "atlas_persona_coachmark_shown": "atlas_chat",
     "atlas_persona_coachmark_completed": "atlas_chat",
     "atlas_persona_coachmark_skipped": "atlas_chat",

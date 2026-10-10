@@ -1,0 +1,21 @@
+-- Scorecard 6c: failures the app already reports, by week. READ-ONLY. Save as
+-- health_failures.<FROM>.json. NOT YET RUN (no PostHog access when written).
+-- Params: {{FROM}} Monday (inclusive), {{TO}} next Monday (exclusive).
+--
+-- What exists today: push_token_register_failed, statement_scan_failed, referral_redeem_failed and
+-- the PostHog exception autocapture ($exception, only if enabled for the SDK). NOT instrumented, so
+-- NOT here: failed money writes, purchase failures, job outcomes, crash-free rate (Sentry /
+-- RevenueCat / edge-function logs; the owner supplies these in health_manual.json). The renderer
+-- says so, so a flat line is never mistaken for "no failures".
+SELECT toString(toStartOfWeek(timestamp, 1)) AS week_start,
+       event,
+       coalesce(toString(person.properties.is_internal), '') AS is_internal,
+       uniq(person_id) AS persons,
+       count() AS events
+FROM events
+WHERE event IN ('push_token_register_failed', 'statement_scan_failed', 'referral_redeem_failed', '$exception')
+  AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+  AND timestamp <  toDateTime('{{TO}} 00:00:00', 'UTC')
+GROUP BY week_start, event, is_internal
+ORDER BY events DESC
+LIMIT 500
