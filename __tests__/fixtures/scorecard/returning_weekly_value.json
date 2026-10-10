@@ -1,0 +1,50 @@
+[
+ {
+  "week_start": "2026-09-21",
+  "week_end": "2026-09-27",
+  "week_complete": true,
+  "market": "uk",
+  "weekly_value_users": 4,
+  "returning_weekly_value_users": 2,
+  "new_value_users": 2,
+  "uncertain_users": 0,
+  "weekly_value_users_lenient": 6,
+  "returning_weekly_value_users_lenient": 3
+ },
+ {
+  "week_start": "2026-09-21",
+  "week_end": "2026-09-27",
+  "week_complete": true,
+  "market": "ng",
+  "weekly_value_users": 3,
+  "returning_weekly_value_users": 1,
+  "new_value_users": 2,
+  "uncertain_users": 1,
+  "weekly_value_users_lenient": 3,
+  "returning_weekly_value_users_lenient": 1
+ },
+ {
+  "week_start": "2026-09-21",
+  "week_end": "2026-09-27",
+  "week_complete": true,
+  "market": "other",
+  "weekly_value_users": 0,
+  "returning_weekly_value_users": 0,
+  "new_value_users": 0,
+  "uncertain_users": 0,
+  "weekly_value_users_lenient": 0,
+  "returning_weekly_value_users_lenient": 0
+ },
+ {
+  "week_start": "2026-10-05",
+  "week_end": "2026-10-11",
+  "week_complete": false,
+  "market": "uk",
+  "weekly_value_users": 1,
+  "returning_weekly_value_users": 1,
+  "new_value_users": 0,
+  "uncertain_users": 0,
+  "weekly_value_users_lenient": 1,
+  "returning_weekly_value_users_lenient": 1
+ }
+]

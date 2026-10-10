@@ -78,6 +78,7 @@ describe('parseDeepLinkAttribution', () => {
         expect(out).toEqual({
             path: '/join/:code',
             utm_source: 'email',
+            utm_medium: null,
             utm_campaign: 'adhoc:pro_ending',
             touch_key: 'email_d3_trial',
         });
@@ -88,6 +89,7 @@ describe('parseDeepLinkAttribution', () => {
         expect(parseDeepLinkAttribution('stashai://promo-offer?utm_campaign=winback_monthly:1')).toEqual({
             path: '/promo-offer',
             utm_source: null,
+            utm_medium: null,
             utm_campaign: 'winback_monthly:1',
             touch_key: null,
         });
@@ -97,7 +99,13 @@ describe('parseDeepLinkAttribution', () => {
     it('maps utm_source to the allowlist and drops handles from the campaign and the path', () => {
         expect(
             parseDeepLinkAttribution('https://stashai.co.uk/add-friend/alice.smith?utm_source=alice.smith&utm_campaign=friend_request:alice.smith'),
-        ).toEqual({ path: '/add-friend/:code', utm_source: 'other', utm_campaign: 'friend_request', touch_key: null });
+        ).toEqual({
+            path: '/add-friend/:code',
+            utm_source: 'other',
+            utm_medium: null,
+            utm_campaign: 'friend_request',
+            touch_key: null,
+        });
         expect(parseDeepLinkAttribution('https://stashai.co.uk/%61dd-friend/alice.smith?utm_source=push')?.path).toBe('/add-friend/:code');
         expect(parseDeepLinkAttribution('https://stashai.co.uk/%6Aoin/AB12CD?utm_source=push')?.path).toBe('/join/:code');
     });
@@ -107,9 +115,27 @@ describe('parseDeepLinkAttribution', () => {
         expect(parseDeepLinkAttribution('https://x.co/p?utm_source=alice.smith%E0%A4%A&utm_campaign=ok')).toEqual({
             path: '/p',
             utm_source: null,
+            utm_medium: null,
             utm_campaign: 'other',
             touch_key: null,
         });
+    });
+
+    it('keeps an owner-made campaign id and a known utm_medium, and sends anything else as other', () => {
+        const link = parseDeepLinkAttribution(
+            'https://stashai.co.uk/join/AB12CD?utm_source=tiktok&utm_medium=Creator&utm_campaign=ng_payday_oct26',
+        );
+        expect(link).toEqual({
+            path: '/join/:code',
+            utm_source: 'tiktok',
+            utm_medium: 'creator',
+            utm_campaign: 'ng_payday_oct26',
+            touch_key: null,
+        });
+        expect(parseDeepLinkAttribution('https://x.co/?utm_medium=alice.smith&utm_source=qr')?.utm_medium).toBe('other');
+        // The id shape is the privacy rule: a market prefix and lowercase words only.
+        expect(parseDeepLinkAttribution('https://x.co/?utm_campaign=ng_Alice.Smith')?.utm_campaign).toBe('other');
+        expect(parseDeepLinkAttribution('https://x.co/?utm_campaign=ng_' + 'a'.repeat(60))?.utm_campaign).toBe('other');
     });
 
     it('returns null when there is no attribution, so nothing is sent', () => {

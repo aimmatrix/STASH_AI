@@ -1,0 +1,12 @@
+[
+ {
+  "week_start": "2026-09-28",
+  "has_web_audit": true,
+  "sessions": 2
+ },
+ {
+  "week_start": "2026-09-28",
+  "has_web_audit": false,
+  "sessions": 9
+ }
+]

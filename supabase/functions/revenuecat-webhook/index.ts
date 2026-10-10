@@ -2,7 +2,16 @@
 // eslint-disable-next-line import/no-unresolved
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendProductEmail } from '../_shared/email.ts';
-import { fetchRevenueCatState, RevenueCatUnverifiableError, sandboxAllowedFor } from '../_shared/revenueCatState.ts';
+import {
+    entitlementProfilePatch,
+    fetchRevenueCatState,
+    isLifetimeProduct,
+    proPlanFor,
+    RevenueCatUnverifiableError,
+    sandboxAllowedFor,
+    YEARLY_PATTERNS,
+} from '../_shared/revenueCatState.ts';
+import { captureBody, ledgerPayload, subscriptionAnalyticsEvents, type AnalyticsEvent } from '../_shared/revenueCatAnalytics.ts';
 import { creatorPromoConfirmation, creatorLifecycleEvent, storeOfferEvent } from '../_shared/creatorPromoWebhook.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -11,68 +20,54 @@ function isSupabaseUserId(id: string): boolean {
     return UUID_RE.test(id) && !id.startsWith('$RC');
 }
 
+const POSTHOG_CAPTURE_TIMEOUT_MS = 3000;
+let warnedMissingPosthogKey = false;
+
+/**
+ * Server-side PostHog capture. Never throws and never holds the webhook for
+ * long: a PostHog outage must not turn a billing event into a retry. The body
+ * carries a deterministic uuid + the store event's timestamp (see
+ * _shared/revenueCatAnalytics.ts), so a retried or replayed event is the same
+ * PostHog event, not a second one.
+ */
 async function captureAnalytics(
-    event: string,
+    event: AnalyticsEvent,
     distinctId: string,
-    props: Record<string, unknown>,
+    eventPayload: Record<string, unknown>,
 ): Promise<void> {
     const apiKey = Deno.env.get('POSTHOG_PROJECT_API_KEY');
-    if (!apiKey) return;
-
+    if (!apiKey) {
+        // Once per instance: a silently missing key is how billing analytics go dark unnoticed.
+        if (!warnedMissingPosthogKey) {
+            warnedMissingPosthogKey = true;
+            console.warn('[revenuecat-webhook] POSTHOG_PROJECT_API_KEY is not set; billing analytics are off');
+        }
+        return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), POSTHOG_CAPTURE_TIMEOUT_MS);
     try {
         const res = await fetch('https://eu.posthog.com/capture/', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                api_key: apiKey,
-                event,
-                distinct_id: distinctId,
-                properties: props,
-            }),
+            body: JSON.stringify(captureBody(apiKey, event, distinctId, eventPayload)),
+            signal: controller.signal,
         });
         if (!res.ok) {
             const body = await res.text();
-            console.warn('[revenuecat-webhook] PostHog capture failed:', res.status, body);
+            console.warn('[revenuecat-webhook] PostHog capture failed:', event.name, res.status, body);
         }
     } catch (e) {
-        console.warn('[revenuecat-webhook] PostHog capture error (continuing):',
+        console.warn('[revenuecat-webhook] PostHog capture error (continuing):', event.name,
             e instanceof Error ? e.message : e);
+    } finally {
+        clearTimeout(timer);
     }
 }
 
-function analyticsProps(eventPayload: Record<string, unknown>): Record<string, unknown> {
-    const props: Record<string, unknown> = {};
-    if (typeof eventPayload.product_id === 'string') props.product_id = eventPayload.product_id;
-    if (typeof eventPayload.period_type === 'string') props.period_type = eventPayload.period_type;
-    if (typeof eventPayload.store === 'string') props.store = eventPayload.store;
-    const price = typeof eventPayload.price_in_purchased_currency === 'number'
-        ? eventPayload.price_in_purchased_currency
-        : (typeof eventPayload.price === 'number' ? eventPayload.price : null);
-    if (price != null && Number.isFinite(price)) props.price = price;
-    if (typeof eventPayload.currency === 'string') props.currency = eventPayload.currency;
-    const pid = productIdOf(eventPayload);
-    if (pid) props.plan = planFor(pid);
-    return props;
-}
-
-const YEARLY_PATTERNS = /(?:\b(?:yearly|annual)\b)|(?:[_.\-:](?:yearly|annual|y|1y|12m))(?:$|[_.\-:])|(?:[_.\-:]?12m(?:$|[_.\-:]))|(?:[_.\-]1?y$)/i;
-
-// One-time Lifetime purchase (Apple non-consumable `stash_ai_pro_lifetime`).
-// Mirrors LIFETIME_PRODUCT_MARKER / detectCycle in lib/subscription.ts.
-const LIFETIME_MARKER = 'lifetime';
-type ProPlan = 'monthly' | 'yearly' | 'student_annual' | 'lifetime';
-
-function isLifetimeProduct(productId: string): boolean {
-    return productId.toLowerCase().includes(LIFETIME_MARKER);
-}
-
-function planFor(productId: string): ProPlan {
-    const id = productId.toLowerCase();
-    if (isLifetimeProduct(id)) return 'lifetime';
-    const yearly = YEARLY_PATTERNS.test(id);
-    if (yearly && id.includes('student')) return 'student_annual';
-    return yearly ? 'yearly' : 'monthly';
-}
+// Plan detection lives in _shared/revenueCatState.ts (shared with the
+// sync-entitlement backfill); the webhook keeps its old local names.
+const planFor = proPlanFor;
 
 function productIdOf(eventPayload: Record<string, unknown>): string {
     return typeof eventPayload.product_id === 'string' ? eventPayload.product_id : '';
@@ -107,23 +102,16 @@ async function applyActiveEntitlement(
         // gate and the protect triggers treat NULL + pro_plan='lifetime' as
         // permanent), and there is no recurring bill to bookkeep — an earlier
         // monthly/annual row would otherwise keep charging safe-to-spend.
-        await supabase.from('profiles').update({
-            is_pro: true,
-            subscription_status: 'active',
-            subscription_current_period_end: null,
-            subscription_tier: 'pro',
-            pro_plan: 'lifetime',
-        }).eq('id', userId).throwOnError();
+        await supabase.from('profiles').update(
+            entitlementProfilePatch({ isPro: true, expiresAt: null, productId }),
+        ).eq('id', userId).throwOnError();
         await clearStashProRecurringRows(supabase, userId);
         return;
     }
 
-    await supabase.from('profiles').update({
-        is_pro: true,
-        subscription_status: 'active',
-        subscription_current_period_end: expiresAt,
-        pro_plan: plan,
-    }).eq('id', userId).throwOnError();
+    await supabase.from('profiles').update(
+        entitlementProfilePatch({ isPro: true, expiresAt, productId }),
+    ).eq('id', userId).throwOnError();
     const isAnnual = YEARLY_PATTERNS.test(productId);
     const frequency = isAnnual ? 'yearly' : 'monthly';
 
@@ -235,11 +223,9 @@ async function syncCurrentEntitlement(supabase: SupabaseClient, userId: string, 
             expiration_at_ms: state.expiresAt ? Date.parse(state.expiresAt) : null,
         });
     } else {
-        await supabase.from('profiles').update({
-            is_pro: false, subscription_status: 'inactive',
-            subscription_current_period_end: state.expiresAt,
-            pro_plan: null, subscription_tier: 'free',
-        }).eq('id', userId).throwOnError();
+        await supabase.from('profiles').update(
+            entitlementProfilePatch({ isPro: false, expiresAt: state.expiresAt, productId: null }),
+        ).eq('id', userId).throwOnError();
         await clearStashProRecurringRows(supabase, userId);
     }
     await recordStoreEvidence(supabase, userId, state.evidence ?? null);
@@ -251,25 +237,8 @@ async function fireSubscriptionAnalytics(
     userId: string,
     eventPayload: Record<string, unknown>,
 ): Promise<void> {
-    const props = analyticsProps(eventPayload);
-
-    if (eventType === 'INITIAL_PURCHASE' || eventType === 'NON_RENEWING_PURCHASE') {
-        // A trial signup and a straight paid purchase both arrive as
-        // INITIAL_PURCHASE — period_type is RC's only signal distinguishing
-        // them. Fire both events for a trial signup: trial_started lets the
-        // funnel measure trial→paid (paired with the RENEWAL
-        // is_trial_conversion capture below) without disturbing whatever
-        // already consumes subscription_started as "new subscriber, any kind".
-        if (eventPayload.period_type === 'TRIAL') {
-            await captureAnalytics('trial_started', userId, props);
-        }
-        await captureAnalytics('subscription_started', userId, props);
-    } else if (eventType === 'RENEWAL' && eventPayload.is_trial_conversion === true) {
-        await captureAnalytics('trial_converted', userId, props);
-    } else if (eventType === 'EXPIRATION') {
-        await captureAnalytics('subscription_expired', userId, props);
-    } else if (eventType === 'BILLING_ISSUE') {
-        await captureAnalytics('subscription_billing_issue', userId, props);
+    for (const event of subscriptionAnalyticsEvents(eventType, eventPayload)) {
+        await captureAnalytics(event, userId, eventPayload);
     }
 }
 
@@ -374,6 +343,44 @@ async function recordStoreOfferEvent(supabase: SupabaseClient, eventPayload: Rec
     }
 }
 
+type LedgerClaim = 'new' | 'retry' | 'duplicate' | 'in_flight' | 'untracked';
+
+/**
+ * Exactly-once guard for side effects (analytics, emails, creator ledgers).
+ * The entitlement write is re-read from RevenueCat and idempotent, so a replay
+ * can never double-grant; what a replay CAN do is count or email twice. The
+ * claim (migration 20261011100000) lets exactly one delivery of an event id
+ * through. Like every ledger here it must not take billing down: a missing
+ * function (migration not applied yet) or any other claim failure degrades to
+ * 'untracked', which behaves exactly as the webhook did before the ledger.
+ */
+async function claimEvent(supabase: SupabaseClient, eventPayload: Record<string, unknown>): Promise<LedgerClaim> {
+    const payload = ledgerPayload(eventPayload);
+    if (!payload) return 'untracked';
+    try {
+        const { data, error } = await supabase.rpc('claim_revenuecat_webhook_event', { p: payload });
+        if (error) {
+            console.warn('[revenuecat-webhook] event ledger unavailable; processing without the replay guard:', error.code, error.message);
+            return 'untracked';
+        }
+        return data === 'new' || data === 'retry' || data === 'duplicate' || data === 'in_flight' ? data : 'untracked';
+    } catch (e) {
+        console.warn('[revenuecat-webhook] event ledger threw; processing without the replay guard:', e instanceof Error ? e.message : e);
+        return 'untracked';
+    }
+}
+
+async function completeEvent(supabase: SupabaseClient, eventPayload: Record<string, unknown>): Promise<void> {
+    const eventId = typeof eventPayload.id === 'string' ? eventPayload.id : null;
+    if (!eventId) return;
+    try {
+        const { error } = await supabase.rpc('complete_revenuecat_webhook_event', { p_event_id: eventId });
+        if (error) console.warn('[revenuecat-webhook] event not marked processed:', error.code, error.message);
+    } catch (e) {
+        console.warn('[revenuecat-webhook] event completion threw (continuing):', e instanceof Error ? e.message : e);
+    }
+}
+
 export async function handleRevenueCatWebhook(req: Request): Promise<Response> {
     try {
         const authHeader = req.headers.get('Authorization');
@@ -409,6 +416,19 @@ export async function handleRevenueCatWebhook(req: Request): Promise<Response> {
         }
 
         if (eventType === 'TEST') return new Response(JSON.stringify({ received: true }));
+
+        // Replay guard. A duplicate delivery changes nothing and answers 200; one
+        // being processed right now answers 503 so RevenueCat retries after it.
+        const claim = await claimEvent(supabase, eventPayload);
+        if (claim === 'duplicate') {
+            console.log('[revenuecat-webhook] duplicate event ignored', eventType, eventPayload.id);
+            return new Response(JSON.stringify({ received: true, duplicate: true }), {
+                headers: { 'Content-Type': 'application/json' },
+            });
+        }
+        if (claim === 'in_flight') {
+            return new Response('Event is being processed', { status: 503 });
+        }
         const stateEvents = new Set([
             'INITIAL_PURCHASE', 'RENEWAL', 'PRODUCT_CHANGE', 'UNCANCELLATION',
             'NON_RENEWING_PURCHASE', 'CANCELLATION', 'BILLING_ISSUE', 'EXPIRATION',
@@ -420,7 +440,12 @@ export async function handleRevenueCatWebhook(req: Request): Promise<Response> {
                    ...(Array.isArray(eventPayload.transferred_to) ? eventPayload.transferred_to : [])]
                 : [userId];
             for (const id of new Set(ids)) {
-                if (typeof id !== 'string' || !isSupabaseUserId(id)) continue;
+                if (typeof id !== 'string' || !isSupabaseUserId(id)) {
+                    // Not one of our accounts (an anonymous RevenueCat id, or a transfer
+                    // endpoint). Nothing to sync, but say so: the ledger row records it.
+                    console.warn('[revenuecat-webhook] event for a non-user app_user_id skipped', eventType, eventPayload.id);
+                    continue;
+                }
                 const state = await syncCurrentEntitlement(supabase, id, eventPayload);
                 const allowSandbox = Deno.env.get('CREATOR_PROMOS_ALLOW_SANDBOX') === 'true';
                 const creatorConfirmation = creatorPromoConfirmation(eventPayload, allowSandbox);
@@ -450,6 +475,7 @@ export async function handleRevenueCatWebhook(req: Request): Promise<Response> {
 
         // Every event, once, after all processing above has succeeded. Never throws.
         await recordStoreOfferEvent(supabase, eventPayload);
+        await completeEvent(supabase, eventPayload);
 
         return new Response(JSON.stringify({ received: true }), {
             headers: { 'Content-Type': 'application/json' },

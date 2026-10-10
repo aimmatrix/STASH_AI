@@ -78,7 +78,7 @@ export function ProBadge({ isPro, size = 'sm', style, interactive = true }: ProB
   // Non-Pro viewer → tapping a Pro badge opens the paywall (social proof hook).
   return (
     <Pressable
-      onPress={() => openPaywall()}
+      onPress={() => openPaywall('pro_badge')}
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel="Stash Pro member"

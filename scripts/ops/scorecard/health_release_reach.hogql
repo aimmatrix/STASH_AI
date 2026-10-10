@@ -1,0 +1,18 @@
+-- Scorecard 6b: RELEASE REACH — which builds the app was actually opened on in a week. READ-ONLY.
+-- Save as health_release_reach.<FROM>.json. NOT YET RUN (no PostHog access when written).
+-- Params: {{FROM}} Monday (inclusive), {{TO}} next Monday (exclusive).
+-- $app_version is the native version (runtime), not the OTA bundle; the OTA group id is
+-- not on events. Many old builds = fixes that never reach users (audit 6.7).
+-- is_internal as in acquisition_first_opens.hogql ('' = unlabelled).
+SELECT toString(toStartOfWeek(timestamp, 1)) AS week_start,
+       coalesce(toString(properties.$app_version), '') AS build,
+       coalesce(toString(properties.$app_build), '')   AS native_build,
+       coalesce(toString(person.properties.is_internal), '') AS is_internal,
+       uniq(person_id) AS persons
+FROM events
+WHERE event = 'Application Opened'
+  AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+  AND timestamp <  toDateTime('{{TO}} 00:00:00', 'UTC')
+GROUP BY week_start, build, native_build, is_internal
+ORDER BY persons DESC
+LIMIT 500

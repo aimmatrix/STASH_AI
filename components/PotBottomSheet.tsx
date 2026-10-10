@@ -239,6 +239,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
             <ProPaywallModal
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}
+                trigger="pot_limit"
             />
         </>
         );

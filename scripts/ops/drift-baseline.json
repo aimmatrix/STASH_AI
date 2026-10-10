@@ -1,0 +1,828 @@
+{
+  "captured_at": "2026-10-10T14:45:00Z",
+  "note": "Accepted drift as of the 2026-10-10 reconciliation (docs/ops/migration-drift-2026-10.md). remote_only = applied in production under a timestamp the repo file does not carry (apply_migration re-stamps); local_only = repo files with no production row of that version. Every line is accepted drift: add nothing without a reason, remove lines as they resolve.",
+  "captured_counts": {
+    "migrations": 349,
+    "functions": 96
+  },
+  "migrations": {
+    "remote_only": [
+      "20260306184811 fix_rls_gaps",
+      "20260306185123 fix_rls_gaps_2",
+      "20260324044445 add_truelayer_tokens",
+      "20260328173254 add_yapily_tokens",
+      "20260409190335 shared_goals",
+      "20260409190602 shared_goals_detail_rpc",
+      "20260409190605 increment_atlas_count_rpc",
+      "20260415235306 goals_visibility_and_shared_goal_reliability",
+      "20260416105314 rls_audit",
+      "20260416105333 account_delete_hardening",
+      "20260416105339 subscriptions_rls",
+      "20260416105345 remove_retired_open_banking_tables",
+      "20260416105405 goals_visibility_and_shared_goal_reliability",
+      "20260416105418 fix_goals_rls_recursion",
+      "20260416235229 shared_goal_notification_and_privacy_fixes",
+      "20260416235245 fix_delete_user_account_goal_cleanup",
+      "20260501030138 subscriptions_pro_dedup_and_unique",
+      "20260501030157 goal_preview_by_code_rpc",
+      "20260501030215 reset_stale_atlas_windows",
+      "20260501030228 normalize_subscription_cycle",
+      "20260501030242 reset_expired_atlas_windows",
+      "20260501030311 expand_pay_frequency_check",
+      "20260501030323 subscriptions_free_trial",
+      "20260501030345 subscriptions_user_writes_rls",
+      "20260506154316 profiles_stretch_horizon",
+      "20260507133129 solon_flags",
+      "20260510153945 solon_flags",
+      "20260510154020 bank_connections",
+      "20260510154052 feature_nudges",
+      "20260510154139 goal_withdrawals_and_payouts",
+      "20260510154211 split_bills",
+      "20260510154254 pis_payments",
+      "20260510154327 large_txn_notification_prefs",
+      "20260511144020 bank_accounts_credit_cards",
+      "20260511144047 credit_card_due_prefs",
+      "20260511144115 bank_account_balance_snapshots",
+      "20260511144137 smart_card_alerts",
+      "20260511150039 truelayer_cron_schedule",
+      "20260511150103 notify_card_payments_cron",
+      "20260511150118 notify_card_alerts_cron",
+      "20260512004822 profiles_region",
+      "20260512150611 pots_debt_strategy",
+      "20260512150630 manual_credit_cards",
+      "20260512150659 shared_goal_withdraw",
+      "20260512161722 manual_bank_accounts",
+      "20260512161727 transaction_account_balance_rpc",
+      "20260512165350 bank_accounts_card_color",
+      "20260512172745 pay_debt_rpc",
+      "20260513125338 split_bills_rls_recursion_fix",
+      "20260513132203 split_bill_participants_creator_mutations",
+      "20260513135544 split_bills_direction",
+      "20260513141535 split_bills_payee_self",
+      "20260513152025 split_bill_join_preview",
+      "20260514000004 import_source_bank_account",
+      "20260514014751 username_foundation",
+      "20260514023529 lock_username_columns",
+      "20260514024832 friends",
+      "20260514030554 search_users_by_prefix",
+      "20260514035817 goal_invites",
+      "20260515205202 split_bill_participant_local_currency",
+      "20260516034503 realtime_publication_add_tables",
+      "20260516035338 sub_goals_schema",
+      "20260516035358 goal_contribution_earmarks",
+      "20260516035429 goal_chat_messages",
+      "20260516040940 chat_notification_dedup",
+      "20260516040959 chat_notification_trailing_summary",
+      "20260516041035 sub_goal_rpcs",
+      "20260516044702 contribution_sub_goal_followup",
+      "20260516121850 goal_retention",
+      "20260516125818 nickname",
+      "20260516133855 set_avatar_url",
+      "20260516133916 list_friends_overview_with_avatar",
+      "20260517233940 chat_read_state",
+      "20260518000956 chat_read_state_realtime",
+      "20260518001623 goal_chat_views_member_select",
+      "20260519003052 lockdown_system_dedup_tables_rls",
+      "20260525003119 goal_chat_reply_threads",
+      "20260530144245 search_users_by_prefix_nickname",
+      "20260530180040 list_friends_overview_with_pro",
+      "20260530180051 get_member_profiles_with_pro",
+      "20260530180107 search_users_by_prefix_with_pro",
+      "20260530180122 find_user_by_username_with_pro",
+      "20260530180142 get_shared_goal_detail_with_pro",
+      "20260602180809 exit_surveys",
+      "20260604010944 goal_chat_attachments",
+      "20260604020332 goal_journal_attachments",
+      "20260604135116 fix_shared_goal_withdraw_negative_contribution_insert",
+      "20260604154342 shared_goal_detail_prefer_nickname",
+      "20260604165421 fix_add_personal_goal_savings_currency_cols",
+      "20260604233132 add_is_verified_to_profiles",
+      "20260604233257 rpcs_return_is_verified",
+      "20260605000051 search_users_include_avatar_url",
+      "20260605010456 reserve_brand_usernames",
+      "20260605062146 goal_chat_ai_persona_add_simulator",
+      "20260610100518 secure_subscription_columns",
+      "20260610102219 enforce_pro_for_shared_goals",
+      "20260610104252 stale_pro_rpc_guards",
+      "20260610164021 add_income_to_account_rpc",
+      "20260610175651 subscription_currency_code",
+      "20260610180835 chat_notify_secret_wiring",
+      "20260611011406 sec_web_waitlist_no_anon_read",
+      "20260611011411 sec_get_member_profiles_drop_pii",
+      "20260611011419 sec_goal_contributors_join_rpc_only",
+      "20260611011429 sec_pot_rpc_owner_check",
+      "20260611011439 sec_waitlist_count_rpc",
+      "20260611011445 sec_atlas_consume_rpc",
+      "20260611014530 sec_atlas_consume_server_side",
+      "20260614221531 solon_free_call",
+      "20260615005334 referrals",
+      "20260615011546 lifecycle_push",
+      "20260617203409 add_id_to_user_activity_feed",
+      "20260619150059 dashboard_layout_column",
+      "20260621041211 merchant_nudge_push",
+      "20260621100259 self_claim_split",
+      "20260621102002 split_participant_amount_owed_zero",
+      "20260622174933 inactivity_winback_push",
+      "20260622195726 complaint_assistant",
+      "20260623002835 auto_save_and_pot_lock",
+      "20260623113229 bnpl_tracking",
+      "20260623161658 bnpl_installments",
+      "20260624104013 invite_preview_rate_limit",
+      "20260629171531 pmf_survey_responses",
+      "20260629181955 sample_data_flag",
+      "20260630214126 20260630000001_payment_handles",
+      "20260630214139 20260630000002_split_participant_settle_fields",
+      "20260630214151 20260630000003_split_bill_proofs_bucket",
+      "20260630214209 20260630000004_get_bill_payment_methods",
+      "20260630214426 20260630000005_revoke_anon_reveal_rpc",
+      "20260702011357 splitbill_finalized_at",
+      "20260702011409 voice_usage",
+      "20260702011432 lifecycle_cohort_dormancy_guard",
+      "20260702011443 merchant_nudge_opt_out_column",
+      "20260702213237 relax_cron_schedules",
+      "20260702220601 referral_notify",
+      "20260705155311 free_action_quotas",
+      "20260706075831 add_adjust_wallet_balance_rpc",
+      "20260706125807 referral_lifetime_and_avatar_policy",
+      "20260706125832 pay_debt_omr_scale",
+      "20260712213907 enablebanking_provider",
+      "20260717152159 drop_calculate_safe_to_spend",
+      "20260718233120 goal_section_hardening",
+      "20260719131437 money_form_score",
+      "20260721191531 push_tickets",
+      "20260728000743 goal_priority",
+      "20260728000744 20260728120000_income_mode",
+      "20260728000803 20260728123000_goal_priority",
+      "20260728000823 20260728140000_runways",
+      "20260728003801 goal_events",
+      "20260728005940 income_mode",
+      "20260728005952 goal_priority",
+      "20260728010001 runways",
+      "20260729000118 goal_chat_places_data",
+      "20260729100946 20260728170000_profile_timezone",
+      "20260729101115 20260728160000_challenges",
+      "20260729101250 20260729130000_challenges_lock_anon",
+      "20260731001946 promo_all_pro_aug2026",
+      "20260731002203 promo_fix_open_ended_pros",
+      "20260731014313 promo_signup_instant_grant",
+      "20260731014410 promo_signup_grant_tier_fix",
+      "20260731015152 promo_end_reconcile_tracking",
+      "20260731015402 promo_snapshot_profiles_fk",
+      "20260731022101 goal_events",
+      "20260806150507 dietary_halal_column",
+      "20260806165041 family_chores",
+      "20260807001636 promo_extend_all_pro_to_aug31",
+      "20260808184438 split_partial_payments",
+      "20260810001955 transactions_statement_import_source",
+      "20260810023738 goal_preview_social_proof",
+      "20260810152118 revoke_overexposed_securitydefiner_rpcs",
+      "20260811215151 allow_transfer_transaction_type",
+      "20260811230343 avatars_select_policy_upload_returning",
+      "20260813013514 obligation_monthly_by_frequency",
+      "20260813013524 obligation_reminders",
+      "20260815015050 summer_challenge_m1",
+      "20260815020212 summer_m2_meta_award_rpc",
+      "20260815025112 summer_m4_squad_days",
+      "20260815033030 summer_m6_referral_bonus",
+      "20260815035834 summer_m7_review_rpc",
+      "20260815155541 summer_critical_fixes",
+      "20260815232140 summer_high_fixes",
+      "20260816231659 family_monitoring",
+      "20260816231713 family_monitoring_cron",
+      "20260817005534 atlas_checkins",
+      "20260818213513 atomic_voice_usage_reservations",
+      "20260821023626 record_activity_insertion_time",
+      "20260821023648 hourly_pay_confirmation",
+      "20260821064021 revoke_anon_hourly_profile_updates",
+      "20260823002223 family_summary_member_read_foreign",
+      "20260823163223 promo_extend_all_pro_to_sep30",
+      "20260825061935 exclude_from_budget",
+      "20260827075017 wallet_display_name",
+      "20260827105052 bank_connections_readonly_client",
+      "20260827142417 log_manual_transaction_rpc",
+      "20260828172504 retention_grant",
+      "20260831135837 saltedge_provider",
+      "20260902100524 ai_telemetry_and_refund",
+      "20260902143443 giveaway_bts_2026",
+      "20260903032239 add_australia_currency",
+      "20260903042917 add_gambia_currency",
+      "20260903120334 giveaway_quests_streaks_retention",
+      "20260903184654 profiles_coach_intensity",
+      "20260904004526 giveaway_window_september_5_october_1",
+      "20260904004612 giveaway_launch_hardening",
+      "20260906161938 planned_cashflows",
+      "20260906204158 lockdown_anon_rpc_grants",
+      "20260906214826 per_function_cron_bearers",
+      "20260906223647 restore_service_only_rpc_grants",
+      "20260907033910 winback_monthly_and_friend_email",
+      "20260910033651 creator_promos",
+      "20260911222507 creator_promo_reserve_placeholder",
+      "20260912011838 transactions_source_statement_scan",
+      "20260913174512 20260913160000_username_allow_periods",
+      "20260913174532 20260913161000_student_verification",
+      "20260913174549 20260913162000_atlas_plan_actions",
+      "20260913210335 20260913170000_fix_username_matches_format_grant",
+      "20260914002130 creator_promo_risk_gate",
+      "20260914181804 review_ask_cohort",
+      "20260914183937 log_siri_expense",
+      "20260914183946 profiles_solon_character",
+      "20260914185457 student_verification_hardening",
+      "20260914191758 profiles_solon_character",
+      "20260922125755 app_config_min_supported_build",
+      "20260922221557 log_siri_expense_currency_code",
+      "20260924094414 free_scan_allowance",
+      "20260924094422 profiles_notification_state",
+      "20260924094448 profiles_is_internal",
+      "20260925194756 spending_baseline_forecasts",
+      "20260927232315 lifecycle_messages_email_class",
+      "20260928143953 account_balance_rpcs_allow_hidden",
+      "20260928154540 manual_card_sentinel_connection",
+      "20260929122236 lifecycle_activation_real_expense",
+      "20260929122312 no_expense_backlog_cohort",
+      "20260930000500 free_audit_try",
+      "20260930000517 profiles_last_credited_payday",
+      "20261005101926 spend_plans",
+      "20261005104634 web_audits",
+      "20261005131214 statement_analysis_cache",
+      "20261006160951 profiles_solon_swearing",
+      "20261007000607 adhoc_push_cohorts",
+      "20261007122021 creator_gift_days",
+      "20261007183537 first_scan_free_cohort",
+      "20261007231236 creator_trial_days",
+      "20261008020237 free_access_hardening",
+      "20261008123744 atlas_memory",
+      "20261008123815 atlas_plan_action_memory"
+    ],
+    "local_only": [
+      "20260307010000_fix_rls_gaps.sql",
+      "20260307020000_fix_rls_gaps_2.sql",
+      "20260309000000_rls_audit.sql",
+      "20260323000000_add_truelayer_tokens.sql",
+      "20260328000000_add_yapily_tokens.sql",
+      "20260409000000_shared_goals.sql",
+      "20260409000001_shared_goals_detail_rpc.sql",
+      "20260409000002_increment_atlas_count_rpc.sql",
+      "20260414000000_account_delete_hardening.sql",
+      "20260414000100_subscriptions_rls.sql",
+      "20260416000000_remove_retired_open_banking_tables.sql",
+      "20260416010000_goals_visibility_and_shared_goal_reliability.sql",
+      "20260417000000_fix_goals_rls_recursion.sql",
+      "20260417010000_shared_goal_notification_and_privacy_fixes.sql",
+      "20260417020000_fix_delete_user_account_goal_cleanup.sql",
+      "20260421000001_subscriptions_pro_dedup_and_unique.sql",
+      "20260423000001_goal_preview_by_code_rpc.sql",
+      "20260423000002_reset_stale_atlas_windows.sql",
+      "20260423000003_normalize_subscription_cycle.sql",
+      "20260423000004_reset_expired_atlas_windows.sql",
+      "20260430000000_expand_pay_frequency_check.sql",
+      "20260501000000_subscriptions_free_trial.sql",
+      "20260501000001_subscriptions_user_writes_rls.sql",
+      "20260504000000_goal_withdrawals_and_payouts.sql",
+      "20260506000000_profiles_stretch_horizon.sql",
+      "20260507100000_solon_flags.sql",
+      "20260510000000_bank_connections.sql",
+      "20260510000000_feature_nudges.sql",
+      "20260511000000_bank_accounts_credit_cards.sql",
+      "20260512000000_credit_card_due_prefs.sql",
+      "20260512000001_notify_card_payments_cron.sql",
+      "20260513000000_bank_account_balance_snapshots.sql",
+      "20260513000000_split_bills.sql",
+      "20260514000000_shared_goal_payouts.sql",
+      "20260514000000_smart_card_alerts.sql",
+      "20260514000001_notify_card_alerts_cron.sql",
+      "20260515000000_pis_payments.sql",
+      "20260516000000_realtime_publication_add_tables.sql",
+      "20260516000000_sub_goals_schema.sql",
+      "20260516000000_truelayer_cron_schedule.sql",
+      "20260516000001_goal_contribution_earmarks.sql",
+      "20260516000002_goal_chat_messages.sql",
+      "20260516000003_chat_notification_dedup.sql",
+      "20260516000006_chat_notification_trailing_summary.sql",
+      "20260516000007_sub_goal_rpcs.sql",
+      "20260516000008_contribution_sub_goal_followup.sql",
+      "20260516000009_goal_retention.sql",
+      "20260516000010_nickname.sql",
+      "20260516000011_set_avatar_url.sql",
+      "20260516000012_list_friends_overview_with_avatar.sql",
+      "20260516100000_large_txn_notification_prefs.sql",
+      "20260517000000_profiles_region.sql",
+      "20260518000000_pots_debt_strategy.sql",
+      "20260518000000_split_bills_rls_recursion_fix.sql",
+      "20260518000001_manual_credit_cards.sql",
+      "20260518000002_shared_goal_withdraw.sql",
+      "20260518000003_transaction_account_balance_rpc.sql",
+      "20260518010000_split_bill_participants_creator_mutations.sql",
+      "20260518020000_split_bills_direction.sql",
+      "20260518030000_split_bills_payee_self.sql",
+      "20260518040000_split_bill_join_preview.sql",
+      "20260518050000_chat_read_state.sql",
+      "20260518060000_chat_read_state_realtime.sql",
+      "20260518070000_goal_chat_views_member_select.sql",
+      "20260519000000_manual_bank_accounts.sql",
+      "20260520000000_bank_accounts_card_color.sql",
+      "20260521000000_pay_debt_rpc.sql",
+      "20260522000000_split_bill_participant_local_currency.sql",
+      "20260524000000_import_source_bank_account.sql",
+      "20260525000000_goal_chat_reply_threads.sql",
+      "20260525000000_username_foundation.sql",
+      "20260525010000_lock_username_columns.sql",
+      "20260525020000_friends.sql",
+      "20260525030000_search_users_by_prefix.sql",
+      "20260525040000_goal_invites.sql",
+      "20260526000000_lockdown_system_dedup_tables_rls.sql",
+      "20260527000000_obligation_monthly_by_frequency.sql",
+      "20260527010000_obligation_reminders.sql",
+      "20260530120000_search_users_by_prefix_nickname.sql",
+      "20260530140000_list_friends_overview_with_pro.sql",
+      "20260530140100_get_member_profiles_with_pro.sql",
+      "20260530140200_search_users_by_prefix_with_pro.sql",
+      "20260530140300_find_user_by_username_with_pro.sql",
+      "20260530140400_get_shared_goal_detail_with_pro.sql",
+      "20260530150000_obligations_insert_pro_only.sql",
+      "20260602000000_exit_surveys.sql",
+      "20260604000000_goal_chat_attachments.sql",
+      "20260604120000_goal_journal_attachments.sql",
+      "20260604175047_fix_add_personal_goal_savings_currency_cols.sql",
+      "20260605000000_add_is_verified_to_profiles.sql",
+      "20260605000001_rpcs_return_is_verified.sql",
+      "20260605000002_search_users_include_avatar_url.sql",
+      "20260605010000_reserve_brand_usernames.sql",
+      "20260605020000_goal_chat_ai_persona_add_simulator.sql",
+      "20260610000000_secure_subscription_columns.sql",
+      "20260610000001_enforce_pro_for_shared_goals.sql",
+      "20260610000002_stale_pro_rpc_guards.sql",
+      "20260610100000_add_income_to_account_rpc.sql",
+      "20260610110000_subscription_currency_code.sql",
+      "20260610120000_chat_notify_secret_wiring.sql",
+      "20260611120000_sec_web_waitlist_no_anon_read.sql",
+      "20260611120100_sec_get_member_profiles_drop_pii.sql",
+      "20260611120200_sec_goal_contributors_join_rpc_only.sql",
+      "20260611120300_sec_pot_rpc_owner_check.sql",
+      "20260611120400_sec_waitlist_count_rpc.sql",
+      "20260611120500_sec_atlas_consume_rpc.sql",
+      "20260611120600_sec_waitlist_restrict_select_SHIP_WITH_CLIENT.sql",
+      "20260611120700_sec_atlas_revoke_client_writes_SHIP_WITH_CLIENT.sql",
+      "20260611130000_sec_atlas_consume_server_side.sql",
+      "20260614000000_referrals.sql",
+      "20260614000000_solon_free_call.sql",
+      "20260615000000_lifecycle_push.sql",
+      "20260617000000_add_id_to_user_activity_feed.sql",
+      "20260619000000_dashboard_layout_column.sql",
+      "20260619000001_notify_streak_reminder.sql",
+      "20260621000000_split_line_items.sql",
+      "20260621000001_merchant_nudge_push.sql",
+      "20260621000002_self_claim_split.sql",
+      "20260621000003_split_participant_amount_owed_zero.sql",
+      "20260622000000_inactivity_winback_push.sql",
+      "20260622000001_financial_personality.sql",
+      "20260622000002_personality_engine_cron.sql",
+      "20260622000003_personality_drift.sql",
+      "20260623000000_complaint_assistant.sql",
+      "20260623000001_auto_save_and_pot_lock.sql",
+      "20260623000002_bnpl_tracking.sql",
+      "20260623000003_bnpl_installments.sql",
+      "20260624000000_invite_preview_rate_limit.sql",
+      "20260629000000_pmf_survey_responses.sql",
+      "20260629000001_sample_data_flag.sql",
+      "20260630000001_payment_handles.sql",
+      "20260630000002_split_participant_settle_fields.sql",
+      "20260630000003_split_bill_proofs_bucket.sql",
+      "20260630000004_get_bill_payment_methods.sql",
+      "20260630000005_revoke_anon_reveal_rpc.sql",
+      "20260701000000_splitbill_finalized_at.sql",
+      "20260701000001_voice_usage.sql",
+      "20260701000002_lifecycle_cohort_dormancy_guard.sql",
+      "20260701000003_merchant_nudge_opt_out_column.sql",
+      "20260702120000_referral_notify.sql",
+      "20260702130000_relax_cron_schedules.sql",
+      "20260705100000_free_action_quotas.sql",
+      "20260706090000_restore_activity_feed_security_invoker.sql",
+      "20260706091000_add_adjust_wallet_balance_rpc.sql",
+      "20260706120000_referral_lifetime_and_avatar_policy.sql",
+      "20260706121000_pay_debt_omr_scale.sql",
+      "20260712000000_enablebanking_provider.sql",
+      "20260717000000_drop_calculate_safe_to_spend.sql",
+      "20260718000000_goal_section_hardening.sql",
+      "20260718010000_money_form_score.sql",
+      "20260721100000_push_tickets.sql",
+      "20260728120000_income_mode.sql",
+      "20260728123000_goal_priority.sql",
+      "20260728140000_runways.sql",
+      "20260728150000_goal_events.sql",
+      "20260728160000_challenges.sql",
+      "20260728170000_profile_timezone.sql",
+      "20260729120000_goal_chat_places_data.sql",
+      "20260729130000_challenges_lock_anon.sql",
+      "20260731100000_promo_all_pro_aug2026.sql",
+      "20260731101500_promo_fix_open_ended_pros.sql",
+      "20260731120000_promo_signup_instant_grant.sql",
+      "20260731121000_promo_signup_grant_tier_fix.sql",
+      "20260731150000_promo_end_reconcile_tracking.sql",
+      "20260731151000_promo_snapshot_profiles_fk.sql",
+      "20260806120000_dietary_halal_column.sql",
+      "20260806150000_family_chores.sql",
+      "20260807120000_promo_extend_all_pro_to_aug31.sql",
+      "20260808120000_split_partial_payments.sql",
+      "20260810100000_transactions_statement_import_source.sql",
+      "20260810120000_goal_preview_social_proof.sql",
+      "20260811200000_allow_transfer_transaction_type.sql",
+      "20260812001500_avatars_select_policy_upload_returning.sql",
+      "20260815120000_summer_challenge_m1.sql",
+      "20260815143000_summer_m2_meta_award_rpc.sql",
+      "20260815200000_summer_m4_squad_days.sql",
+      "20260815230000_summer_m6_referral_bonus.sql",
+      "20260816100000_summer_m7_review_rpc.sql",
+      "20260816140000_summer_critical_fixes.sql",
+      "20260816150000_summer_high_fixes.sql",
+      "20260816160000_atlas_checkins.sql",
+      "20260816170000_family_monitoring.sql",
+      "20260816170001_family_monitoring_cron.sql",
+      "20260818120000_atomic_voice_usage_reservations.sql",
+      "20260818130000_record_activity_insertion_time.sql",
+      "20260821120000_hourly_pay_confirmation.sql",
+      "20260821140000_revoke_anon_hourly_profile_updates.sql",
+      "20260823120000_family_summary_member_read_foreign.sql",
+      "20260823120000_log_manual_transaction_rpc.sql",
+      "20260823120000_promo_extend_all_pro_to_sep30.sql",
+      "20260824210000_exclude_from_budget.sql",
+      "20260827000000_wallet_display_name.sql",
+      "20260827120000_bank_connections_readonly_client.sql",
+      "20260828120000_retention_grant.sql",
+      "20260831120000_saltedge_provider.sql",
+      "20260901120000_add_australia_currency.sql",
+      "20260902120000_ai_telemetry_and_refund.sql",
+      "20260903090000_add_gambia_currency.sql",
+      "20260903100000_giveaway_bts_2026.sql",
+      "20260903120000_profiles_coach_intensity.sql",
+      "20260904100000_giveaway_quests_streaks_retention.sql",
+      "20260904110000_giveaway_window_september_5_october_1.sql",
+      "20260904120000_giveaway_launch_hardening.sql",
+      "20260905120000_planned_cashflows.sql",
+      "20260906120000_lockdown_anon_rpc_grants.sql",
+      "20260906130000_per_function_cron_bearers.sql",
+      "20260906140000_restore_service_only_rpc_grants.sql",
+      "20260907120000_friend_requests_realtime.sql",
+      "20260907150000_winback_monthly_and_friend_email.sql",
+      "20260909190000_creator_promos.sql",
+      "20260911120000_creator_promo_reserve_placeholder.sql",
+      "20260912010000_transactions_source_statement_scan.sql",
+      "20260913160000_username_allow_periods.sql",
+      "20260913161000_student_verification.sql",
+      "20260913162000_atlas_plan_actions.sql",
+      "20260913170000_fix_username_matches_format_grant.sql",
+      "20260914010000_creator_promo_risk_gate.sql",
+      "20260914020000_log_siri_expense.sql",
+      "20260914030000_review_ask_cohort.sql",
+      "20260914120000_profiles_solon_character.sql",
+      "20260914200000_student_verification_hardening.sql",
+      "20260920000000_spending_baseline_forecasts.sql",
+      "20260921120000_app_config_min_supported_build.sql",
+      "20260922210000_log_siri_expense_currency_code.sql",
+      "20260923100000_free_scan_allowance.sql",
+      "20260923100100_profiles_notification_state.sql",
+      "20260923100200_profiles_is_internal.sql",
+      "20260923100400_lifecycle_messages_email_class.sql",
+      "20260923100450_lifecycle_activation_real_expense.sql",
+      "20260923100500_no_expense_backlog_cohort.sql",
+      "20260928150000_account_balance_rpcs_allow_hidden.sql",
+      "20260928170000_manual_card_sentinel_connection.sql",
+      "20260929120000_free_audit_try.sql",
+      "20260929180000_profiles_last_credited_payday.sql",
+      "20260930150000_web_audits.sql",
+      "20261001120000_spend_plans.sql",
+      "20261005150000_statement_analysis_cache.sql",
+      "20261006180000_profiles_solon_swearing.sql",
+      "20261007120000_creator_gift_days.sql",
+      "20261007190000_first_scan_free_cohort.sql",
+      "20261007235900_creator_trial_days.sql",
+      "20261008090000_adhoc_push_cohorts.sql",
+      "20261008150000_free_access_hardening.sql",
+      "20261008160000_atlas_memory.sql",
+      "20261008160100_atlas_plan_action_memory.sql",
+      "add_bank_analysis_tables.sql",
+      "add_conversations.sql",
+      "add_manual_wallet_balance.sql",
+      "add_missing_profile_columns.sql",
+      "add_one_off_column.sql",
+      "add_payday_day_of_month.sql",
+      "add_profile_details.sql",
+      "add_profiles_chat_history_rls.sql",
+      "add_stripe_subscription_columns.sql",
+      "add_wallet_balance_column.sql",
+      "create_achievement_system.sql",
+      "create_category_budgets.sql",
+      "create_obligations_engine.sql",
+      "create_roadmap_voting.sql",
+      "create_transaction_rules_engine.sql",
+      "create_transaction_search.sql",
+      "create_waitlist.sql",
+      "fix_balance_and_safe_to_spend.sql",
+      "fix_shared_goal_withdraw_negative_contribution_insert.sql",
+      "revoke_overexposed_securitydefiner_rpcs.sql",
+      "seed_v1_badges_and_policy.sql",
+      "shared_goal_detail_prefer_nickname.sql",
+      "upgrade_pots_advanced_goals.sql"
+    ]
+  },
+  "functions": {
+    "adhoc-email": {
+      "version": 9
+    },
+    "adhoc-push": {
+      "version": 2
+    },
+    "analyze-bank-statement": {
+      "version": 78
+    },
+    "atlas-checkin": {
+      "version": 20
+    },
+    "calculate-debt-payoff": {
+      "version": 46
+    },
+    "card-insights": {
+      "version": 39
+    },
+    "cashflow-summary": {
+      "version": 53
+    },
+    "challenge-daily-eval": {
+      "version": 32
+    },
+    "creator-promo-redeem": {
+      "version": 12
+    },
+    "delete-user": {
+      "version": 63
+    },
+    "ebay-product-search": {
+      "version": 27
+    },
+    "enablebanking-auth-url": {
+      "version": 33
+    },
+    "enablebanking-callback": {
+      "version": 33
+    },
+    "enablebanking-redirect": {
+      "version": 29
+    },
+    "enablebanking-sync": {
+      "version": 35
+    },
+    "finish-signup-email": {
+      "version": 7
+    },
+    "gemini-proxy": {
+      "version": 182
+    },
+    "giveaway": {
+      "version": 18
+    },
+    "goal-invite": {
+      "version": 38
+    },
+    "invite": {
+      "version": 39
+    },
+    "invite-preview": {
+      "version": 33
+    },
+    "lifecycle-push": {
+      "version": 48
+    },
+    "lifecycle-unsubscribe": {
+      "version": 33
+    },
+    "net-worth": {
+      "version": 39
+    },
+    "notify-app-update": {
+      "version": 5
+    },
+    "notify-card-alerts": {
+      "version": 40
+    },
+    "notify-card-payments": {
+      "version": 39
+    },
+    "notify-challenge-invite": {
+      "version": 30
+    },
+    "notify-chore": {
+      "version": 30
+    },
+    "notify-family-limits": {
+      "version": 27
+    },
+    "notify-friend-accepted": {
+      "version": 36
+    },
+    "notify-friend-request": {
+      "version": 40
+    },
+    "notify-friend-request-reminder": {
+      "version": 7
+    },
+    "notify-goal-chat-message": {
+      "version": 40
+    },
+    "notify-goal-contribution": {
+      "version": 44
+    },
+    "notify-goal-invite": {
+      "version": 35
+    },
+    "notify-goal-payout": {
+      "version": 39
+    },
+    "notify-large-transaction": {
+      "version": 42
+    },
+    "notify-merchant-nudge": {
+      "version": 36
+    },
+    "notify-referral": {
+      "version": 33
+    },
+    "notify-runway-daily": {
+      "version": 34
+    },
+    "notify-split-bill-invite": {
+      "version": 39
+    },
+    "notify-split-reminder": {
+      "version": 5
+    },
+    "payday-autosave": {
+      "version": 37
+    },
+    "personality-engine": {
+      "version": 45
+    },
+    "plaid-exchange": {
+      "version": 18
+    },
+    "plaid-link-token": {
+      "version": 17
+    },
+    "plaid-redirect": {
+      "version": 16
+    },
+    "plaid-webhook": {
+      "version": 16
+    },
+    "promo-announce": {
+      "version": 33
+    },
+    "promo-announce-email": {
+      "version": 25
+    },
+    "promo-end-reconcile": {
+      "version": 33
+    },
+    "promo-expiry": {
+      "version": 20
+    },
+    "resend-webhook": {
+      "version": 24
+    },
+    "retry-friend-request-emails-20260910": {
+      "version": 14
+    },
+    "revenuecat-webhook": {
+      "version": 59
+    },
+    "review-ask-email": {
+      "version": 11
+    },
+    "saltedge-callback": {
+      "version": 18
+    },
+    "send-account-email": {
+      "version": 26
+    },
+    "solon-bench-elevenlabs": {
+      "version": 35
+    },
+    "solon-bench-gemini": {
+      "version": 35
+    },
+    "solon-bench-groq": {
+      "version": 37
+    },
+    "solon-bench-openai": {
+      "version": 35
+    },
+    "splitbill-assign": {
+      "version": 13
+    },
+    "splitbill-create": {
+      "version": 56
+    },
+    "splitbill-finalize": {
+      "version": 36
+    },
+    "splitbill-mark-paid": {
+      "version": 49
+    },
+    "splitbill-respond": {
+      "version": 43
+    },
+    "splitbill-reveal-methods": {
+      "version": 34
+    },
+    "splitbill-save-handle": {
+      "version": 34
+    },
+    "splitbill-self-claim": {
+      "version": 36
+    },
+    "splitbill-submit-proof": {
+      "version": 37
+    },
+    "student-verification": {
+      "version": 12
+    },
+    "summer-day": {
+      "version": 31
+    },
+    "summer-leaderboard": {
+      "version": 25
+    },
+    "summer-review": {
+      "version": 24
+    },
+    "summer-squad": {
+      "version": 28
+    },
+    "summer-submit": {
+      "version": 27
+    },
+    "summer-week-close": {
+      "version": 27
+    },
+    "sync-entitlement": {
+      "version": 33
+    },
+    "tips-announce-email": {
+      "version": 16
+    },
+    "truelayer-auth": {
+      "version": 56
+    },
+    "truelayer-auth-url": {
+      "version": 49
+    },
+    "truelayer-callback": {
+      "version": 63
+    },
+    "truelayer-cron-sync": {
+      "version": 47
+    },
+    "truelayer-disconnect": {
+      "version": 43
+    },
+    "truelayer-pis-create": {
+      "version": 38
+    },
+    "truelayer-pis-status": {
+      "version": 39
+    },
+    "truelayer-pis-webhook": {
+      "version": 36
+    },
+    "truelayer-sync": {
+      "version": 65
+    },
+    "tts-stream": {
+      "version": 53
+    },
+    "validate-avatar": {
+      "version": 38
+    },
+    "whisper-stt": {
+      "version": 50
+    },
+    "winback-adhoc-7d": {
+      "version": 5
+    },
+    "winback-feedback": {
+      "version": 16
+    },
+    "winback-monthly": {
+      "version": 16
+    }
+  },
+  "accepted": {
+    "source_missing": [],
+    "undeployed": [],
+    "verify_jwt": []
+  },
+  "known_divergence": {
+    "gemini-proxy": "v182 deployed 2026-10-09T23:34Z from UNMERGED branch feat/group-goal-plan @a9f92e57 (with migration 20261009233341_shared_goal_commitments); origin/main holds an older gemini-proxy. Deploying from main would roll back group-goal plan code.",
+    "ebay-product-search": "Source = deployed v27 (== feat/wishlist-real-products f3b792bd, never merged). The deployed bundle carries an OLD copy of _shared/auth.ts; the repo uses the current one, so redeploying from main changes auth behaviour. Candidate to undeploy: owner decision.",
+    "truelayer-auth": "v56 last deployed 2026-04-15; deleted from main in 5bc04101 but still ACTIVE (verify_jwt=true). Source restored from production. Candidate to undeploy: owner decision.",
+    "retry-friend-request-emails-20260910": "Neutered one-shot: returns 410 retired. Kept only so the slug is accounted for; candidate to undeploy."
+  }
+}

@@ -60,6 +60,7 @@ import { ONBOARDING_SWIPE_TRANSLATIONS } from './onboardingSwipeStrings';
 import { ONBOARDING_WELCOME_TRANSLATIONS } from './onboardingWelcomeStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { SCAN_GIFT_TRANSLATIONS } from './scanGiftStrings';
+import { SOFT_UPDATE_TRANSLATIONS } from './softUpdateStrings';
 import { STORE_BILLED_TRANSLATIONS } from './storeBilledStrings';
 import { ATLAS_MEMORY_TRANSLATIONS } from './atlasMemoryStrings';
 import { SCAN_BALANCE_MATCH_TRANSLATIONS } from './scanBalanceMatchStrings';
@@ -272,6 +273,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, SCAN_ACCESS_TRANSLATIONS[code]);
     // The one-time "1 free scan" gift popup on Home.
     Object.assign(table, SCAN_GIFT_TRANSLATIONS[code]);
+    // The once-per-release "a new version is ready" prompt on Home.
+    Object.assign(table, SOFT_UPDATE_TRANSLATIONS[code]);
     // "Which app is this?" for subscriptions billed as Apple / Google Play / PayPal.
     Object.assign(table, STORE_BILLED_TRANSLATIONS[code]);
     // Atlas memory V1 (2026-10-08): Profile -> Atlas memory, the chat memory

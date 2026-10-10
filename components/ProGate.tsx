@@ -101,7 +101,7 @@ export function ProGate({ children, featureKey, feature, description, isPro }: P
         <ProUpsellPanel
           title={translateUiString(title)}
           body={translateUiString(desc)}
-          onUpgrade={() => openPaywall(featureKey)}
+          onUpgrade={() => openPaywall(featureKey ?? 'pro_gate')}
           testID="pro-gate"
         />
       </View>

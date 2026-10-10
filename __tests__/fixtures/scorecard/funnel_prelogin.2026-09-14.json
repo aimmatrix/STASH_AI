@@ -1,0 +1,52 @@
+{
+ "columns": [
+  "week_start",
+  "country",
+  "build",
+  "is_internal",
+  "flow_version",
+  "first_opens",
+  "started_onboarding",
+  "finished_onboarding",
+  "saw_signup_prompt",
+  "signed_up"
+ ],
+ "results": [
+  [
+   "2026-09-14",
+   "GB",
+   "2.3.1",
+   "",
+   "v6_uk_spend",
+   12,
+   9,
+   4,
+   5,
+   3
+  ],
+  [
+   "2026-09-14",
+   "US",
+   "2.3.1",
+   "",
+   "",
+   5,
+   0,
+   0,
+   0,
+   0
+  ],
+  [
+   "2026-09-14",
+   "GB",
+   "2.3.1",
+   "true",
+   "v6_uk_spend",
+   2,
+   2,
+   2,
+   2,
+   2
+  ]
+ ]
+}
