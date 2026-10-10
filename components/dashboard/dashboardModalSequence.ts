@@ -58,6 +58,12 @@ export interface DashboardModalBlockingState {
      * OPTIONAL for the same back-compat reason as the flags above.
      */
     scanGiftVisible?: boolean;
+    /**
+     * The once-per-release "a new version is ready" prompt
+     * (components/SoftUpdatePrompt). OPTIONAL for the same back-compat reason as the
+     * flags above. Last in line: it is scheduled only when nothing else is up.
+     */
+    softUpdateVisible?: boolean;
 }
 
 /** True when any blocking overlay can capture focus above the dashboard. */
@@ -78,7 +84,8 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
         state.giveawayCardVisible === true ||
         state.coachPromptVisible === true ||
         state.planDateSheetVisible === true ||
-        state.scanGiftVisible === true
+        state.scanGiftVisible === true ||
+        state.softUpdateVisible === true
     );
 }
 

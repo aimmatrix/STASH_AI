@@ -89,6 +89,8 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         'components/RoastMeModal.tsx',
         // Added 2026-10-07: the one-time free-scan gift, auto-presented from Home.
         'components/ScanGiftPopup.tsx',
+        // Added 2026-10-10: the once-per-release "new version is ready" prompt, auto-presented from Home.
+        'components/SoftUpdatePrompt.tsx',
         // Added 2026-10-08: the one-time Atlas memory opt-in, auto-presented in the Atlas chat.
         'components/chat/AtlasMemoryPrompt.tsx',
         'components/FeatureTourModal.tsx',
