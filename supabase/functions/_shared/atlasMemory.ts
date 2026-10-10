@@ -14,7 +14,7 @@
 // functions here return counts and tokens for those, never content, and the DB
 // layer never copies a Postgres error message (a CHECK failure quotes the row).
 
-import { MEMORY_CAP } from './clientCaps.ts';
+import { MEMORY_CAP, MEMORY_V2_CAP } from './clientCaps.ts';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -76,6 +76,20 @@ export interface AtlasMemoryInput {
     focusId?: string | null;
     /** The user's local calendar day, YYYY-MM-DD. */
     todayIso: string;
+    /**
+     * Atlas memory V2 (docs/atlas-memory/DESIGN-V2.md). Present when the V2 schema
+     * was read: selection, the prompt block and capture use the V2 modules, and
+     * `rows` above holds the V1 projection of the same rows for older consumers.
+     */
+    v2?: {
+        // Typed loosely here to avoid an import cycle; atlasMemoryV2.ts owns the shape.
+        rows: import('./atlasMemoryV2Types.ts').MemoryRowV2[];
+        recent: import('./atlasMemoryV2Types.ts').ContextMessage[];
+        nowIso: string;
+        timeZone: string | null;
+        v2Client: boolean;
+        recentUserText: string;
+    } | null;
 }
 
 export interface MemoryRef { id: string; fact: string; revision: number }
@@ -147,7 +161,12 @@ export function isMemoryEligibleTurn(i: EligibilityInput): boolean {
         && i.persona === 'atlas'
         && i.voiceCall !== true
         && i.roastMode !== true
-        && !!i.caps && i.caps.has(MEMORY_CAP);
+        && !!i.caps && (i.caps.has(MEMORY_CAP) || i.caps.has(MEMORY_V2_CAP));
+}
+
+/** The build can display V2-only kinds and outcomes. */
+export function isMemoryV2Client(caps: ReadonlySet<string> | null | undefined): boolean {
+    return !!caps && caps.has(MEMORY_V2_CAP);
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1246,30 +1265,38 @@ export async function loadMemoryContext(
             if (!rows.some((r) => r.id === focus.id)) rows.push(focus);
         }
 
-        // Linked records: a read failure just means no RECORD_DIFFERS flag.
-        const goalIds = rows.filter((r) => r.linked_record_kind === 'goal' && r.linked_record_id).map((r) => r.linked_record_id as string);
-        const cashIds = rows.filter((r) => r.linked_record_kind === 'planned_cashflow' && r.linked_record_id).map((r) => r.linked_record_id as string);
-        const [goalRes, cashRes] = await Promise.all([
-            goalIds.length ? db.from('goals').select('id, target_amount, target_date').eq('user_id', userId).in('id', goalIds) : Promise.resolve({ data: [], error: null }),
-            cashIds.length ? db.from('planned_cashflows').select('id, amount, due_date').eq('user_id', userId).in('id', cashIds) : Promise.resolve({ data: [], error: null }),
-        ]);
-        const snap = new Map<string, LinkedRecordSnapshot>();
-        if (!goalRes.error) for (const g of (goalRes.data ?? []) as Record<string, unknown>[]) {
-            snap.set(String(g.id), { amount: g.target_amount == null ? null : Number(g.target_amount), due_date: typeof g.target_date === 'string' ? g.target_date.slice(0, 10) : null });
-        }
-        if (!cashRes.error) for (const c of (cashRes.data ?? []) as Record<string, unknown>[]) {
-            snap.set(String(c.id), { amount: c.amount == null ? null : Number(c.amount), due_date: typeof c.due_date === 'string' ? c.due_date.slice(0, 10) : null });
-        }
-        for (const r of rows) if (r.linked_record_id && snap.has(r.linked_record_id)) r.linked_record = snap.get(r.linked_record_id)!;
-
-        // Already in Stash? An unlinked commitment that matches a bill, goal, obligation or
-        // subscription is flagged (or, on an exact match, linked), so nothing is counted or proposed twice.
-        const autoLinked = await reconcileWithRecords(db, userId, rows);
+        const autoLinked = await reconcileMemoryRows(db, userId, rows);
 
         return { state: paused ? 'paused' : 'on', generation, rows, offerDismissed, conversationId, focusId, rowCount: rows.length, autoLinked };
     } catch {
         return unavailable();
     }
+}
+
+/**
+ * Fills each row's linked-record snapshot and "already in Stash?" match, in
+ * place, and returns how many were auto-linked. Shared by the V1 and V2 loaders.
+ */
+export async function reconcileMemoryRows(db: MemoryDb, userId: string, rows: MemoryRow[]): Promise<number> {
+    // Linked records: a read failure just means no RECORD_DIFFERS flag.
+    const goalIds = rows.filter((r) => r.linked_record_kind === 'goal' && r.linked_record_id).map((r) => r.linked_record_id as string);
+    const cashIds = rows.filter((r) => r.linked_record_kind === 'planned_cashflow' && r.linked_record_id).map((r) => r.linked_record_id as string);
+    const [goalRes, cashRes] = await Promise.all([
+        goalIds.length ? db.from('goals').select('id, target_amount, target_date').eq('user_id', userId).in('id', goalIds) : Promise.resolve({ data: [], error: null }),
+        cashIds.length ? db.from('planned_cashflows').select('id, amount, due_date').eq('user_id', userId).in('id', cashIds) : Promise.resolve({ data: [], error: null }),
+    ]);
+    const snap = new Map<string, LinkedRecordSnapshot>();
+    if (!goalRes.error) for (const g of (goalRes.data ?? []) as Record<string, unknown>[]) {
+        snap.set(String(g.id), { amount: g.target_amount == null ? null : Number(g.target_amount), due_date: typeof g.target_date === 'string' ? g.target_date.slice(0, 10) : null });
+    }
+    if (!cashRes.error) for (const c of (cashRes.data ?? []) as Record<string, unknown>[]) {
+        snap.set(String(c.id), { amount: c.amount == null ? null : Number(c.amount), due_date: typeof c.due_date === 'string' ? c.due_date.slice(0, 10) : null });
+    }
+    for (const r of rows) if (r.linked_record_id && snap.has(r.linked_record_id)) r.linked_record = snap.get(r.linked_record_id)!;
+
+    // Already in Stash? An unlinked commitment that matches a bill, goal, obligation or
+    // subscription is flagged (or, on an exact match, linked), so nothing is counted or proposed twice.
+    return reconcileWithRecords(db, userId, rows);
 }
 
 /** Existing Stash records of a user that a commitment could duplicate. A read failure just means fewer records. */
