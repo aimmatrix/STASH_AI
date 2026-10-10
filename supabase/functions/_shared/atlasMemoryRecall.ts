@@ -175,6 +175,10 @@ export function memoryFlagsV2(row: MemoryRowV2, todayIso: string, nowIso: string
     if (row.linked_record_kind && row.linked_record_id) {
         flags.push(`LINKED:${safeLine(row.linked_record_kind, 20)}`);
         const rec = row.linked_record;
+        // What Stash itself holds right now, so a different figure the user states can be compared against it.
+        if (rec && (rec.amount != null || rec.due_date)) {
+            flags.push(`STASH_RECORD:${rec.amount != null ? fmtAmount(Number(rec.amount)) : 'amount unknown'}${rec.due_date ? ` due ${rec.due_date}` : ''}`);
+        }
         if (rec) {
             const diffs: string[] = [];
             if (row.amount != null && rec.amount != null && Math.abs(Number(rec.amount) - Number(row.amount)) > 0.005) {
@@ -555,7 +559,7 @@ export const MEMORY_RULES_V2 = `SAVED MEMORY (what the user told you in earlier 
 - PAST_DUE_UNCONFIRMED: the date has passed and the user never said it was paid. Ask whether it was paid; never assume it was.
 - LINKED: already in Stash as a goal or bill. Do not count it twice and do not propose creating it again.
 - POSSIBLY_RECORDED: Stash already holds a record that looks like this (its kind, label, amount and date are in the flag). Do not count it twice, do not propose creating it, and if the amounts or dates differ say what each source shows and ask which is right.
-- When the user now states an amount or date that differs from the Stash record shown (LINKED or POSSIBLY_RECORDED), say the Stash record still shows its figure and ask whether to change it; never propose creating a second record.
+- STASH_RECORD is what Stash itself holds for a LINKED memory. When the user states a different amount or date (LINKED, STASH_RECORD or POSSIBLY_RECORDED), say first that the Stash record still shows its figure and ask whether to change it; do not treat their new figure as recorded, do not work out what it leaves them, and never propose creating a second record.
 - RECORD_DIFFERS: the Stash record differs from what they told you. Explain the difference and ask which is right; never overwrite either.
 - SUGGESTION_DISMISSED: they said no to a suggestion for it. Do not offer it again.
 - Suggest at most ONE next step card for a memory, only when relevant; do not turn every memory into a question or a card. If the user changes topic or declines, drop it. A one-off payment with an amount AND an exact date: add_planned_bill. A saving target: create_goal. Either card then carries "memory_id": the id of the USER_MEMORY line it records. A recurring subscription only when recurring details were stated; tuition is never a subscription.

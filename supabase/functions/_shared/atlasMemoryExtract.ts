@@ -331,6 +331,8 @@ const FORGET_CUE_RE = /\b(?:forget|delete|remove|erase|clear|wipe|stop rememberi
 const PAUSE_CUE_RE = /\b(?:don'?t|do not|stop|no need to|please don'?t)\s+(?:you\s+)?(?:save|saving|remember|remembering|store|storing|keep|keeping)\b|\boff the record\b|\bpause (?:memory|saving)\b|\bforget this (?:chat|conversation)\b|\bnot for (?:your )?memory\b/i;
 
 const THIRD_PARTY_RELATIVES = 'mum|mom|mother|dad|father|friend|partner|boyfriend|girlfriend|wife|husband|brother|sister|boss|landlord|landlady|flatmate|housemate|roommate|uncle|aunt|cousin|colleague|teacher|tutor|neighbour|neighbor|son|daughter';
+const MOOD_WORD_RE = /\b(?:stress(?:ed|ful)?|anxious|anxiety|sad|depressed|upset|angry|awful|miserable|overwhelmed|exhausted|lonely|low|down|rough|terrible|horrible|crying|burnt? ?out)\b/i;
+const HABIT_CUE_RE = /\b(?:usually|tend(?:s)? to|always|often|every (?:time|day|night|week|weekend|month)|most (?:days|nights|weekends|times)|each (?:time|day|week)|regularly|typically|normally|habit|whenever|end(?:s)? up)\b/i;
 const REPORTED_SPEECH_RE = new RegExp(
     `\\b(?:he|she|they|my (?:${THIRD_PARTY_RELATIVES}))\\s+(?:said|says|told|tells|reckons?|thinks?|claims?|mentioned|asked)\\b|\\baccording to\\b|\\bapparently\\b`, 'i');
 const NAMED_REPORTED_RE = /\b[A-Z][a-z]{2,}\s+(?:said|says|told me|reckons|thinks|mentioned)\b/;
@@ -957,6 +959,9 @@ export function sanitizeMemoryOpsV2(
                 // user, is in the evidence. An alias must be a real word (3+ letters), not a stray fragment.
                 const anchoredByAlias = cleanAliases(raw.aliases, ev.text).some((a) => a.length >= 3 && evidencedPhrase(a, ev.text));
                 if (!evidencedPhrase(subject, ev.text) && !anchoredByAlias && !sharesContentWord(subject, ev.text)) { reject('subject_not_evidenced'); continue; }
+                // A habit is a stated habit ("usually", "tend to", "every time"). One bad day plus one meal is a mood, and a
+                // pattern built from it would be a profile of how they cope. English cues; the prompt carries the rule for other languages.
+                if (kind === 'pattern' && MOOD_WORD_RE.test(ev.text) && !HABIT_CUE_RE.test(ev.text)) { reject('transient_mood'); continue; }
                 const fields = buildFields(raw, ev.text, ctx);
                 const fact = cleanFact(factRaw, subject, ev.text);
                 if (!fact) { reject('fact_unevidenced'); continue; }

@@ -1229,3 +1229,20 @@ describe('statements that only look like questions or like someone else (from th
         expect(r.ops).toEqual([]);
     });
 });
+
+describe('a mood is not a habit', () => {
+    const pattern = (msg: string, quote: string, subject = 'food') => sanitizeMemoryOpsV2([{ op: 'save', kind: 'pattern', statement_type: 'pattern', fact: `Orders ${subject}`, subject, evidence: [ev(quote)] }], TOP, ctxOf(msg));
+    it('one stressed day plus one meal is not saved as a pattern', () => {
+        const msg = 'ugh today was awful, ordered food again, so stressed';
+        const r = pattern(msg, 'ordered food again, so stressed');
+        expect(r.ops).toEqual([]);
+        expect(r.rejected).toEqual(['transient_mood']);
+    });
+    it('a stated habit is still a pattern, even when a mood word appears', () => {
+        for (const [msg, subject] of [['I tend to order takeaway after late shifts', 'takeaway'], ['I usually order food when I am stressed', 'food'], ['every time I am tired I order food', 'food']]) {
+            const r = pattern(msg, msg, subject);
+            expect(r.rejected).toEqual([]);
+            expect(r.ops).toHaveLength(1);
+        }
+    });
+});

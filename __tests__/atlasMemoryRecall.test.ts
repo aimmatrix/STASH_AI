@@ -509,3 +509,22 @@ describe('asking what Atlas has saved', () => {
         for (const q of ['how do I change my currency?', 'do you know a good coffee place nearby?', 'what do you think of oat milk?']) expect(pick(q)).toEqual([]);
     });
 });
+
+describe('what Stash holds for a linked memory', () => {
+    const linked = row({
+        id: 'a1', kind: 'commitment', subject: 'tuition', entity_key: 'tuition', fact: 'Tuition payment', amount: 2000, currency_code: 'GBP',
+        linked_record_kind: 'planned_cashflow', linked_record_id: 'b2', linked_record: { amount: 2000, due_date: '2026-11-15' },
+    });
+    it('shows the record figure and date so a different figure can be compared against it', () => {
+        const flags = memoryFlagsV2(linked, '2026-10-10', '2026-10-10T12:00:00Z');
+        expect(flags).toContain('LINKED:planned_cashflow');
+        expect(flags).toContain('STASH_RECORD:2000 due 2026-11-15');
+        expect(flags.some((f) => f.startsWith('RECORD_DIFFERS'))).toBe(false);
+    });
+    it('shows nothing extra when the record could not be read, and the rule tells the model what to do with it', () => {
+        const flags = memoryFlagsV2({ ...linked, linked_record: null }, '2026-10-10', '2026-10-10T12:00:00Z');
+        expect(flags.some((f) => f.startsWith('STASH_RECORD'))).toBe(false);
+        expect(MEMORY_RULES_V2).toContain('STASH_RECORD');
+        expect(MEMORY_RULES_V2).toContain('do not work out what it leaves them');
+    });
+});
