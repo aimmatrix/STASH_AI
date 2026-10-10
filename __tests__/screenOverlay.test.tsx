@@ -89,6 +89,8 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         'components/RoastMeModal.tsx',
         // Added 2026-10-07: the one-time free-scan gift, auto-presented from Home.
         'components/ScanGiftPopup.tsx',
+        // Added 2026-10-10: the once-per-release "new version is ready" prompt, auto-presented from Home.
+        'components/SoftUpdatePrompt.tsx',
         'components/FeatureTourModal.tsx',
         // Converted 2026-09-15: the remaining auto-presented transparent Modals.
         'components/achievements/NewBadgeModal.tsx',

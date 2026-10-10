@@ -12,7 +12,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Linking, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
@@ -117,8 +117,10 @@ import type { LogSheetEntry } from '../../lib/analytics';
 import { RoastMeModal } from '../../components/RoastMeModal';
 import { CoachStylePrompt } from '../../components/CoachStylePrompt';
 import { ScanGiftPopup } from '../../components/ScanGiftPopup';
+import { SoftUpdatePrompt } from '../../components/SoftUpdatePrompt';
 import { useScanAccess } from '../../hooks/useScanAccess';
 import { hasScanToGift, hasSeenScanGift, markScanGiftSeen } from '../../lib/scanGiftPopup';
+import { getSoftUpdatePrompt, markSoftUpdatePrompted, type SoftUpdatePrompt as SoftUpdateTarget } from '../../lib/softUpdatePrompt';
 import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
 import { PlanHomeRow, PlanHomeDateSheet } from '../../components/plan/PlanHomeRow';
 import { usePlanWeek } from '../../hooks/usePlanWeek';
@@ -412,6 +414,10 @@ export default function DashboardScreen() {
   // mirrors the state for the same setTimeout reason as the flags above.
   const [scanGiftVisible, setScanGiftVisible] = useState(false);
   const scanGiftVisibleRef = useRef(false);
+  // Once-per-release "a new version is ready" prompt (components/SoftUpdatePrompt).
+  // The ref mirrors the state for the same setTimeout reason as the flags above.
+  const [softUpdateVisible, setSoftUpdateVisible] = useState(false);
+  const softUpdateVisibleRef = useRef(false);
   const scanAccess = useScanAccess();
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
   // Eligible-and-waiting: see `notifPromptPending` in dashboardModalSequence.ts.
@@ -864,6 +870,7 @@ export default function DashboardScreen() {
     notifPromptPending,
     planDateSheetVisible: planDateOpen,
     scanGiftVisible,
+    softUpdateVisible,
   }), [
     planDateOpen,
     paywallVisible,
@@ -881,6 +888,7 @@ export default function DashboardScreen() {
     giveawayCardVisible,
     coachPromptVisible,
     scanGiftVisible,
+    softUpdateVisible,
   ]);
 
   const getCurrentDashboardModalState = useCallback(
@@ -896,6 +904,7 @@ export default function DashboardScreen() {
       giveawayCardVisible: giveawayCardVisibleRef.current,
       coachPromptVisible: coachPromptVisibleRef.current,
       scanGiftVisible: scanGiftVisibleRef.current,
+      softUpdateVisible: softUpdateVisibleRef.current,
     }),
     [dashboardModalState],
   );
@@ -1572,6 +1581,55 @@ export default function DashboardScreen() {
     try { Analytics.scanGiftUsed(); } catch { /* best-effort */ }
     router.push('/scan-expenses' as Href);
   }, [closeScanGift, router]);
+
+  // Once-per-release "a new version is ready" prompt. Last in line: it waits behind every
+  // other prompt (deferSecondaryPrompts) and behind the quiet first days, and its stamp is
+  // the LATEST store version, written when it SHOWS, so an ignored prompt is not repeated
+  // and the next store release earns exactly one more. lib/softUpdatePrompt.ts decides who
+  // (a release build behind the store; iOS via the store lookup, Android via app_config).
+  const softUpdateAttemptedRef = useRef(false);
+  const softUpdateTargetRef = useRef<SoftUpdateTarget | null>(null);
+  useEffect(() => {
+    if (!user?.id || !data || !isFocused || softUpdateAttemptedRef.current) return;
+    if (inQuietDays) return; // deferred, not burned: the stamp is written below
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    (async () => {
+      try {
+        if (deferSecondaryPrompts()) return; // retry on a later render
+        const prompt = await getSoftUpdatePrompt();
+        if (!prompt || cancelled) return;
+        timer = setTimeout(() => {
+          if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
+          if (deferSecondaryPrompts()) return;
+          softUpdateAttemptedRef.current = true;
+          softUpdateTargetRef.current = prompt;
+          void markSoftUpdatePrompted(prompt.latestVersion);
+          softUpdateVisibleRef.current = true;
+          setSoftUpdateVisible(true);
+        }, 3000);
+      } catch {
+        // ignore: a failure just means no prompt this session
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+    // deferSecondaryPrompts is re-created whenever any blocking surface changes,
+    // which is exactly when this should re-evaluate.
+  }, [user?.id, data, isFocused, inQuietDays, deferSecondaryPrompts]);
+
+  const closeSoftUpdate = useCallback(() => {
+    softUpdateVisibleRef.current = false;
+    setSoftUpdateVisible(false);
+  }, []);
+
+  const handleSoftUpdateGo = useCallback(() => {
+    const url = softUpdateTargetRef.current?.url;
+    closeSoftUpdate();
+    if (url) Linking.openURL(url).catch(() => {});
+  }, [closeSoftUpdate]);
 
   const closeCoachPrompt = useCallback(() => {
     coachPromptVisibleRef.current = false;
@@ -3776,6 +3834,13 @@ export default function DashboardScreen() {
             visible={scanGiftVisible}
             onUse={handleScanGiftUse}
             onDismiss={handleScanGiftDismiss}
+          />
+
+          {/* Once per store release: "A new version of Stash is ready" (behind every other prompt) */}
+          <SoftUpdatePrompt
+            visible={softUpdateVisible}
+            onUpdate={handleSoftUpdateGo}
+            onDismiss={closeSoftUpdate}
           />
 
           {/* "Why this number" — in-tree overlay at the screen root (see
