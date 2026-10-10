@@ -303,7 +303,7 @@ export interface CaptureArgsV2 {
  * error; no Postgres message is copied anywhere.
  */
 export async function runMemoryCaptureV2(db: MemoryDb, a: CaptureArgsV2): Promise<MemoryEnvelopeV2> {
-    const memory: MemoryEnvelopeV2 = { ...emptyMemoryEnvelope(a.state), forget_request: a.sanitized.forget };
+    const memory: MemoryEnvelopeV2 = { ...emptyMemoryEnvelope(a.state), offer: null, forget_request: a.sanitized.forget };
     if (a.state === 'undecided') {
         const save = a.sanitized.ops.find((o) => o.op === 'save');
         if (save && !a.offerDismissed) {
