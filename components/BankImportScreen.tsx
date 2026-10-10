@@ -2448,7 +2448,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
             {proSheet.element}
             <ProPaywallModal
                 visible={paywallTrigger !== null}
-                trigger={paywallTrigger ?? undefined}
+                trigger={paywallTrigger ?? 'bank_import'}
                 onClose={() => setPaywallTrigger(null)}
                 onSubscribe={async () => {
                     const { isPro: refreshedIsPro } = await getSubscriptionStatus({ forceSync: true });

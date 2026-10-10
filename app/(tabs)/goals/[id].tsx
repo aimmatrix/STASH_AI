@@ -2550,7 +2550,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 />
 
                 {/* Shared goals are Pro — "Make shared" above opens this. */}
-                <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
+                <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} trigger="shared_goal" />
 
 
                 {/* ── Withdraw modal (free-amount + per-row undo) ── */}

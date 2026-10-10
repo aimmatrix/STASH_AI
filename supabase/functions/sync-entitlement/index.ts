@@ -11,7 +11,8 @@
 //
 // This exists because profiles.is_pro is a SERVER-OWNED column: the
 // guard_profile_entitlement_columns trigger no-ops client writes, so the client
-// can no longer bridge the webhook-latency gap on its own. Returns { isPro }.
+// can no longer bridge the webhook-latency gap on its own. Returns { isPro } plus
+// diagnostics { revenuecat, evidence, backfilled } (no ids, no money).
 //
 // Auth: the caller's JWT is required (requireAuthenticatedUser). A user can only
 // ever reconcile THEIR OWN entitlement, and only RevenueCat's verdict grants Pro
@@ -19,7 +20,7 @@
 
 import {
     authErrorResponse,
-    reconcileProEntitlement,
+    reconcileProEntitlementDetailed,
     requireAuthenticatedUser,
 } from '../_shared/auth.ts';
 
@@ -51,8 +52,16 @@ Deno.serve(async (req: Request) => {
 
     try {
         const ctx = await requireAuthenticatedUser(req);
-        const isPro = await reconcileProEntitlement(ctx.serviceClient, ctx.user.id);
-        return json({ isPro }, 200, req);
+        // Always ask RevenueCat here, so store evidence stays current; an unknown
+        // answer falls back to the DB verdict.
+        const outcome = await reconcileProEntitlementDetailed(ctx.serviceClient, ctx.user.id, { alwaysAskRevenueCat: true });
+        // The extra fields say what the reconcile actually did (RevenueCat answered or not,
+        // store evidence written or not). The app only reads isPro; the owner's sandbox
+        // test (docs/ops/billing-sandbox-test-2026-10.md) reads the rest.
+        console.log('[sync-entitlement]', JSON.stringify({
+            isPro: outcome.isPro, revenuecat: outcome.revenuecat, evidence: outcome.evidence, backfilled: outcome.backfilled,
+        }));
+        return json(outcome, 200, req);
     } catch (err) {
         return authErrorResponse(err, getCorsHeaders(req));
     }

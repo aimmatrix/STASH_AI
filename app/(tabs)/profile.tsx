@@ -206,6 +206,8 @@ export default function Profile() {
 
     const [exportModalVisible, setExportModalVisible] = useState(false);
     const [proPaywallVisible, setProPaywallVisible] = useState(false);
+    // What opened the paywall (the Export gate or the Plan row), for the paywall funnel.
+    const [proPaywallTrigger, setProPaywallTrigger] = useState('profile_plan');
     const [loggingOut, setLoggingOut] = useState(false);
     const [deletingAccount, setDeletingAccount] = useState(false);
     const [deleteSurveyVisible, setDeleteSurveyVisible] = useState(false);
@@ -395,6 +397,7 @@ export default function Profile() {
     const handleExport = async () => {
         const { isPro } = await getSubscriptionStatus();
         if (!isPro) {
+            setProPaywallTrigger('export');
             setProPaywallVisible(true);
         } else {
             setExportModalVisible(true);
@@ -725,7 +728,7 @@ export default function Profile() {
                             ph-label="profile.plan-upgrade"
                             label="Plan"
                             value={translateUiString('Free')}
-                            onPress={() => setProPaywallVisible(true)}
+                            onPress={() => { setProPaywallTrigger('profile_plan'); setProPaywallVisible(true); }}
                             accessibilityLabel="Subscribe to Stash Pro"
                             last
                         />
@@ -927,7 +930,7 @@ export default function Profile() {
                     </View>
                 )}
 
-                <ProPaywallModal visible={proPaywallVisible} onClose={() => setProPaywallVisible(false)} />
+                <ProPaywallModal visible={proPaywallVisible} onClose={() => setProPaywallVisible(false)} trigger={proPaywallTrigger} />
 
                 <ExportModal
                     visible={exportModalVisible}
