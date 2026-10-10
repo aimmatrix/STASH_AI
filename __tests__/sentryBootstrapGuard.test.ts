@@ -31,7 +31,14 @@ describe('Sentry bootstrap guards', () => {
                 return {};
             },
         })).toThrow('route import failed');
-        expect(evaluated).toEqual(['@expo/metro-runtime', './lib/sentry', 'expo-router/entry']);
+        // The uuid random-values polyfill must be installed at the entry, before any
+        // route can call uuidv4() (Sentry REACT-NATIVE-GA-J).
+        expect(evaluated).toEqual([
+            '@expo/metro-runtime',
+            './lib/sentry',
+            'react-native-get-random-values',
+            'expo-router/entry',
+        ]);
     });
 
     it('flushes the envelope when the root ErrorBoundary catches', () => {
