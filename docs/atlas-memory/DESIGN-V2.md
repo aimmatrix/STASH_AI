@@ -170,6 +170,8 @@ Opt-in copy reviewed for the broader categories (plans, preferences, habits you 
 
 ## Packages (exclusive file ownership)
 
+The full build prompts are in `docs/atlas-memory/v2-sessions/PASTE-PROMPTS.md`. P2 and P3 start from placeholder files that already hold the final export signatures.
+
 | id | owner | files |
 | --- | --- | --- |
 | P0 | integrator | this doc, `_shared/atlasMemoryV2Types.ts`, `_shared/atlasMemory.ts` (loader/capture glue), `_shared/atlasPrompt.ts`, `_shared/clientCaps.ts`, `gemini-proxy/index.ts`, `docs/atlas-memory/DESIGN.md` |
