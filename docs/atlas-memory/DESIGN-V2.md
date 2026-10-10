@@ -182,3 +182,5 @@ The full build prompts are in `docs/atlas-memory/v2-sessions/PASTE-PROMPTS.md`. 
 | P5 | session 5 | `scripts/ai-eval/memory/**`, `__tests__/atlasMemoryEvalHarness.test.ts` |
 
 ## Deviations
+- [integrator] Additions beyond the original packages, all covered by tests: model-added `related` words (search-only, up to 4, merged into `aliases` after evidenced ones; an alias the user never said is kept the same way); `asksAboutMemory` list-all recall tier; V2 branch of `atlasResponseSchema`; `STASH_RECORD:` flag for linked memories; callback ids validated against `callbackAllowed` before `note_callback`; a message containing an override instruction ("ignore your rules") writes nothing; subject anchoring accepts a quoted alias, a shared content word or a one/two-letter typo; update/resolve with an unknown `statement_type` default to correction/outcome; `pattern` rejected when the quote has a mood word and no habit cue.
+- [integrator] Capture prompt budget is 4,200 characters (was 3,500 in the spec): related words, explicit evidence on every op, dated month windows, language, two examples. Measured results: `docs/atlas-memory/v2-eval-report-2026-10-10.md`.
