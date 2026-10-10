@@ -191,6 +191,11 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/adhoc-email/index.ts"
 
+[functions.adhoc-push]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/adhoc-push/index.ts"
+
 [functions.finish-signup-email]
 enabled = true
 verify_jwt = false
@@ -572,3 +577,45 @@ verify_jwt = false
 # Handler validates JWT with auth.getUser before service-role risk RPC.
 [functions.creator-promo-redeem]
 verify_jwt = false
+
+# ── Recovered from production 2026-10-10 (docs/ops/migration-drift-2026-10.md) ──
+# These functions were deployed but had no source or declaration in the repo.
+# verify_jwt below is the LIVE value from list_edge_functions, declared so that a
+# plain `supabase functions deploy <slug>` cannot silently flip it (see the
+# net-worth note above). Nothing here changes what is deployed.
+[functions.ebay-product-search]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/ebay-product-search/index.ts"
+
+[functions.truelayer-auth]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/truelayer-auth/index.ts"
+
+[functions.goal-invite]
+enabled = true
+verify_jwt = false
+import_map = "./functions/goal-invite/deno.json"
+entrypoint = "./functions/goal-invite/index.ts"
+
+[functions.invite]
+enabled = true
+verify_jwt = false
+import_map = "./functions/invite/deno.json"
+entrypoint = "./functions/invite/index.ts"
+
+# Neutered one-shot (returns 410 "retired"); kept so the slug stays accounted for.
+[functions.retry-friend-request-emails-20260910]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/retry-friend-request-emails-20260910/index.ts"
+
+# Found by scripts/ops/drift-check.ts on its first run: live verify_jwt=false but
+# never declared, so a plain `supabase functions deploy winback-adhoc-7d` would
+# have reset it to true. Declared to match live; nothing about the deployment changes.
+[functions.winback-adhoc-7d]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/winback-adhoc-7d/index.ts"
+

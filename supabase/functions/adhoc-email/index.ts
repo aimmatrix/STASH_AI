@@ -12,7 +12,7 @@
 //   Authorization: <public.cron_bearer('adhoc-email')>
 //
 // Body:
-//   { "campaign": "crash_apology" | "update_ios" | "no_expense_backlog" | "pro_ending" | "finish_setup_pro" | "pro_offer",
+//   { "campaign": "crash_apology" | "update_ios" | "no_expense_backlog" | "pro_ending" | "finish_setup_pro" | "pro_offer" | "first_scan_free",
 //     "user_ids": ["<uuid>", ...],      // required except for fixed-list / live-cohort campaigns
 //     "dry_run": true,                  // resolve + report, send nothing
 //     "only_user_id": "<uuid>",         // preview to ONE inbox (repeatable; bypasses the cohort list)
@@ -108,6 +108,26 @@ async function onboardingCohort(supabase: ServiceClient, completed: boolean): Pr
     if (error) throw new Error(`cohort lookup failed: ${error.message}`);
     const excluded = await nonPayerIds(supabase);
     return (data ?? []).map((p) => p.id as string).filter((id) => !excluded.has(id));
+}
+
+// Accounts that have not logged a real expense and still hold their one free
+// screenshot scan. The whole definition lives in public.first_scan_free_cohort
+// (migration 20261007190000): age, internal and anonymous accounts, consent,
+// suppression, Pro and the spent-scan check, using the same "has logged"
+// predicate as get_no_expense_backlog. 3 days = after the drip's day-3 email.
+const FIRST_SCAN_MIN_AGE_DAYS = 3;
+
+async function firstScanFreeCohort(supabase: ServiceClient): Promise<string[]> {
+    const { data, error } = await supabase.rpc('first_scan_free_cohort', {
+        p_now: new Date().toISOString(),
+        p_min_age_days: FIRST_SCAN_MIN_AGE_DAYS,
+    });
+    if (error) throw new Error(`cohort lookup failed: ${error.message}`);
+    const ids = ((data ?? []) as { user_id: string }[]).map((row) => row.user_id);
+    // PostgREST caps a response at its max-rows setting (1000 by default). A
+    // list that long may be cut off, so refuse rather than send to a partial one.
+    if (ids.length >= 1000) throw new Error('cohort lookup hit the response row cap');
+    return ids;
 }
 
 // ── Promo-end offer (first month at the student price) ──────────────────
@@ -239,6 +259,27 @@ const CAMPAIGNS: Record<string, Campaign> = {
             ],
             cta: 'Update Stash',
             ctaUrl: APP_STORE_URL,
+        }),
+    },
+
+    // Accounts that have not logged a real expense and still have their one
+    // lifetime free scan (public.first_scan_free_cohort). A non-Pro account has
+    // one; this tells them so and shows the fastest way to use it. Marketing:
+    // consent, the unsubscribe link and the 7-day and 30-day caps apply.
+    first_scan_free: {
+        touchKey: 'adhoc:first_scan_free:2026-10',
+        emailClass: 'marketing',
+        resolveCohort: firstScanFreeCohort,
+        build: (r) => ({
+            subject: 'Your first screenshot scan is free',
+            heading: 'Log today in one screenshot',
+            paragraphs: [
+                `${greeting(r)} you set up Stash but have not logged anything yet. Here is the quickest way to start, and your first scan is on us.`,
+                "Take a screenshot of today's activity in your bank app and add it to Stash. It logs every transaction for you, and you check them before anything is saved.",
+                SIGNATURE,
+            ],
+            cta: 'Open Stash',
+            ctaUrl: APP_URL,
         }),
     },
 
