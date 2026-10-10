@@ -895,7 +895,7 @@ export function sanitizeMemoryOpsV2(
             let type = oneOf(STATEMENT_TYPES, raw.statement_type);
             // The target memory already exists and was shown to the model: an unknown label ("intention") on a change to it
             // defaults to what the op is. The cue, evidence and amount checks below still decide.
-            if (!type && (op === 'update' || op === 'resolve' || op === 'suppress_callbacks')) type = op === 'resolve' ? 'outcome' : 'correction';
+            if (!type && (op === 'update' || op === 'resolve')) type = op === 'resolve' ? 'outcome' : 'correction';
             if (!type) { reject('bad_statement_type'); continue; }
             if (!SAVEABLE_STATEMENT_TYPES.includes(type)) { reject(type); continue; }
 
