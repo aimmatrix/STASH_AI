@@ -1,8 +1,8 @@
 {
-  "captured_at": "2026-10-10T14:45:00Z",
+  "captured_at": "2026-10-10T16:31:03Z",
   "note": "Accepted drift as of the 2026-10-10 reconciliation (docs/ops/migration-drift-2026-10.md). remote_only = applied in production under a timestamp the repo file does not carry (apply_migration re-stamps); local_only = repo files with no production row of that version. Every line is accepted drift: add nothing without a reason, remove lines as they resolve.",
   "captured_counts": {
-    "migrations": 349,
+    "migrations": 361,
     "functions": 96
   },
   "migrations": {
@@ -646,7 +646,7 @@
       "version": 33
     },
     "notify-runway-daily": {
-      "version": 34
+      "version": 35
     },
     "notify-split-bill-invite": {
       "version": 39
@@ -691,7 +691,7 @@
       "version": 14
     },
     "revenuecat-webhook": {
-      "version": 59
+      "version": 60
     },
     "review-ask-email": {
       "version": 11
@@ -763,7 +763,7 @@
       "version": 27
     },
     "sync-entitlement": {
-      "version": 33
+      "version": 34
     },
     "tips-announce-email": {
       "version": 16
