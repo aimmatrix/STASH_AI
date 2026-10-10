@@ -1,5 +1,5 @@
 -- Scorecard 1c: anonymous auth sessions (not accounts) by creation week. READ-ONLY.
--- Needs migration 20261011090100. Save as anonymous_sessions.json.
+-- Needs migration 20261010152821. Save as anonymous_sessions.json.
 -- They are created by the web money check and the onboarding statement scan, and by test
 -- scripts. They are NOT counted as accounts anywhere, but a person who scans before signing up
 -- is a real pre-sign-up visitor, so the funnel shows them as their own denominator.

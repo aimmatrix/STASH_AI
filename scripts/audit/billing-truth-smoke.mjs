@@ -1,4 +1,4 @@
-// Real-Postgres check of supabase/migrations/20261011100000_billing_truth.sql:
+// Real-Postgres check of supabase/migrations/20261010152555_billing_truth.sql:
 //   1. the RevenueCat event ledger (claim / duplicate / in-flight / retry / privileges),
 //   2. the one-off data repair (tier + plan for paying accounts, stale "Stash AI Pro" bill rows).
 // Local PGlite, synthetic identities, no network. The migration body is loaded UNMODIFIED.
@@ -59,7 +59,7 @@ await paying(19);                         await bill(19, { dueInDays: -5 });    
 await mk(20, { pro: true, status: 'active', tier: 'pro', end: null });  await bill(20, { dueInDays: -90, name: 'Netflix', source: 'manual' }); // somebody's own bill: never touched
 
 // ── 1. the ledger ──────────────────────────────────────────────────────────────────
-await db.exec(await readFile(new URL('../../supabase/migrations/20261011100000_billing_truth.sql', import.meta.url), 'utf8'));
+await db.exec(await readFile(new URL('../../supabase/migrations/20261010152555_billing_truth.sql', import.meta.url), 'utf8'));
 check('migration applies to a fresh schema');
 
 const claim = async (p, role = 'service_role') => {
@@ -139,7 +139,7 @@ check('only "Stash AI Pro" rows with source stash_pro are ever removed');
 
 // idempotent
 const before = JSON.stringify([await q('select * from profiles order by id'), await q('select * from recurring_payments order by id'), await q('select * from subscriptions order by id')]);
-await db.exec(await readFile(new URL('../../supabase/migrations/20261011100000_billing_truth.sql', import.meta.url), 'utf8'));
+await db.exec(await readFile(new URL('../../supabase/migrations/20261010152555_billing_truth.sql', import.meta.url), 'utf8'));
 const after = JSON.stringify([await q('select * from profiles order by id'), await q('select * from recurring_payments order by id'), await q('select * from subscriptions order by id')]);
 assert.equal(after, before);                                                   check('re-running the migration changes nothing');
 

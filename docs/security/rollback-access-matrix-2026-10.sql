@@ -2,7 +2,7 @@
 -- taken from the production pull of 2026-10-10 (s2-security/value-functions). Run only the
 -- section for the migration that has to be undone. Nothing here has been run.
 
--- ===== part 1: anonymous guards (20261011100000) =====
+-- ===== part 1: anonymous guards (20261010151807) =====
 
 begin;
 
@@ -679,7 +679,7 @@ $function$;
 commit;
 
 
--- ===== part 2: anonymous-party trigger (20261011100100) =====
+-- ===== part 2: anonymous-party trigger (20261010151905) =====
 
 begin;
 drop trigger if exists trg_a_reject_anonymous_party on public.family_links;
@@ -687,7 +687,7 @@ drop trigger if exists trg_a_reject_anonymous_party on public.split_bills;
 drop trigger if exists trg_a_reject_anonymous_party on public.split_bill_participants;
 drop function if exists public.reject_anonymous_party();
 commit;
--- ===== part 3: preview functions (20261011100200) =====
+-- ===== part 3: preview functions (20261010152013) =====
 
 begin;
 
@@ -898,7 +898,7 @@ grant execute on function public.get_user_id_by_referral_code(text) to anon;
 
 commit;
 
--- ===== part 4: anon helpers, search_path pins, waitlist (20261011100300) =====
+-- ===== part 4: anon helpers, search_path pins, waitlist (20261010151916) =====
 
 begin;
 alter policy "split_item_claims_creator_delete" on public.split_item_claims to public;
@@ -929,7 +929,7 @@ alter function public.student_min_graduation_year() reset search_path;
 create policy "Allow public insert" on public.waitlist for insert to anon with check (true);
 grant select, insert on table public.waitlist to anon;   -- pre-change ACL was anon=arm (also MAINTAIN, PG17)
 commit;
--- ===== part 5: bank_connections columns + realtime (20261011100400) =====
+-- ===== part 5: bank_connections columns + realtime (20261010151924) =====
 
 begin;
 revoke select (
@@ -950,7 +950,7 @@ end
 $$;
 commit;
 
--- ===== part 6: follow-up guards (20261011100500) =====
+-- ===== part 6: follow-up guards (20261010153108) =====
 
 begin;
 

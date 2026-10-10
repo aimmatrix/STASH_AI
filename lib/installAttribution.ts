@@ -21,7 +21,7 @@
  * CAMPAIGN_ID_RE, ever leave the device. Raw referrer strings, URLs, click ids,
  * web-handoff and referral codes are never stored or sent. No amounts, no email.
  *
- * KEEP IN STEP with supabase/migrations/20261011090000_profiles_acquisition_attribution.sql
+ * KEEP IN STEP with supabase/migrations/20261010152745_profiles_acquisition_attribution.sql
  * (the allowed methods / confidences and the rank table);
  * __tests__/installAttributionMigration.test.ts fails when they drift.
  */
@@ -224,7 +224,7 @@ const METHOD_WEIGHT: Record<AttributionMethod, number> = {
  * Evidence strength: confidence first, then how direct the method is. A touch
  * replaces the stored one only when its rank is strictly higher, so the first
  * touch of equal strength is kept. supabase record_acquisition() uses the same
- * table (migration 20261011090000).
+ * table (migration 20261010152745).
  */
 export function touchRank(touch: Pick<AttributionTouch, 'method' | 'confidence'>): number {
     if (touch.method === 'unknown' || touch.confidence === 'unknown') return 0;

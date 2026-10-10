@@ -79,8 +79,8 @@ per-person source. Rejected: copying a campaign id to the clipboard on the web a
 | **iOS: AppsFlyer conversion data** forwarded into the record (`registerConversionListener` before `start()`) | `lib/appsflyer.ts`, `app/_layout.tsx` | **OTA**, to any iOS binary that already carries the SDK (build 120+). Binaries without it stay `unknown`. **Unverified:** that the 7.0.2 native module in the shipped binaries delivers the callback (needs one real install through a OneLink on a release build) |
 | Campaign utm on deep links keeps an owner-made campaign id and `utm_medium`; feeds the record (first 7 days, never email / push / lifecycle) | `lib/deepLinkAttribution.ts`, `app/_layout.tsx` | OTA |
 | Creator code, referral code, web money-check hand-off feed the record | `components/CreatorPromoCard.tsx`, `lib/referral.ts`, `app/_layout.tsx` | OTA |
-| `profiles.acquisition_*` + `record_acquisition()` (own row, anonymous refused, strictly-stronger only) | `supabase/migrations/20261011090000_…` | migration file; **not applied** |
-| Backfill for older accounts (creator, referral, claimed web check) | `analytics.account_labels.source_effective` | in the views migration; not applied |
+| `profiles.acquisition_*` + `record_acquisition()` (own row, anonymous refused, strictly-stronger only) | `supabase/migrations/20261010152745_…` | migration file; applied to production 10 Oct |
+| Backfill for older accounts (creator, referral, claimed web check) | `analytics.account_labels.source_effective` | in the views migration; applied to production 10 Oct |
 
 **Not OTA-able (not done, needs a decision):** Android intent filters for the campaign paths (`app.json`) so
 email / campaign links open the app; AppsFlyer on Android (a second dev key and a native build, plus a third-party

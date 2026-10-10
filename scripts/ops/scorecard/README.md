@@ -5,9 +5,9 @@ Why attribution was empty: `docs/metrics/attribution-findings-2026-10.md`.
 
 ## One-time setup (owner / main session, in order)
 
-1. Apply `supabase/migrations/20261011090000_profiles_acquisition_attribution.sql` **by name** through MCP
+1. Apply `supabase/migrations/20261010152745_profiles_acquisition_attribution.sql` **by name** through MCP
    `apply_migration` (name `profiles_acquisition_attribution`). Never `supabase db push`.
-2. Apply `supabase/migrations/20261011090100_analytics_canonical_views.sql` the same way
+2. Apply `supabase/migrations/20261010152821_analytics_canonical_views.sql` the same way
    (name `analytics_canonical_views`). Read-only views in a new `analytics` schema; nothing existing changes.
 3. Run `population_reconcile.sql` and compare with the reconciliation in the migration header (312 / 26 / 286 / 5 / 18 / 263 / 268).
 4. Run the first `.hogql` once each (they were written without PostHog access): send any HogQL error back via REQUESTS.md.

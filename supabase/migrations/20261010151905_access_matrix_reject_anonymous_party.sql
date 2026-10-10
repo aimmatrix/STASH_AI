@@ -1,6 +1,6 @@
 -- Access matrix 2026-10, part 2: a data-layer backstop against anonymous identities in social rows.
 --
--- Workstream S2 (docs/security/access-matrix-2026-10.md). NOT APPLIED.
+-- Workstream S2 (docs/security/access-matrix-2026-10.md). APPLIED to production 2026-10-10.
 --
 -- Why a trigger as well as the function guards in parts 1 and 6: the split-bill edge functions write
 -- split_bills / split_bill_participants with the service role, where the JWT carries no is_anonymous

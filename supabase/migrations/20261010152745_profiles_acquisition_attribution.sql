@@ -2,10 +2,10 @@
 -- Where each account came from: profiles.acquisition_* + record_acquisition()
 -- 2026-10-10 (S3 measurement, plan §6/§8)
 --
--- STAGED, NOT APPLIED. Apply BY NAME through MCP apply_migration
+-- APPLIED to production 2026-10-10. Apply BY NAME through MCP apply_migration
 -- (name: profiles_acquisition_attribution), never `supabase db push` (local
 -- migrations without a remote row). Apply this BEFORE
--- 20261011090100_analytics_canonical_views.sql (its views read these columns).
+-- 20261010152821_analytics_canonical_views.sql (its views read these columns).
 -- The app tolerates it missing: record_acquisition() errors, the client keeps
 -- the record on the device and retries on the next launch.
 --

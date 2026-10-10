@@ -1,11 +1,11 @@
 /**
  * Guards for the access-matrix migrations (workstream S2, docs/security/access-matrix-2026-10.md):
- *   20261011100000 anonymous guards on value and social RPCs
- *   20261011100100 anonymous-party trigger on family / split rows
- *   20261011100200 preview functions (trim, rate limit, no anon)
- *   20261011100300 anon-executable RLS helpers, search_path pins, waitlist
- *   20261011100400 bank_connections column grants + realtime column list
- *   20261011100500 follow-up: family / directory guards, goal-membership oracle, pot amount check
+ *   20261010151807 anonymous guards on value and social RPCs
+ *   20261010151905 anonymous-party trigger on family / split rows
+ *   20261010152013 preview functions (trim, rate limit, no anon)
+ *   20261010151916 anon-executable RLS helpers, search_path pins, waitlist
+ *   20261010151924 bank_connections column grants + realtime column list
+ *   20261010153108 follow-up: family / directory guards, goal-membership oracle, pot amount check
  * The text checks always run. The PGlite suite (scripts/audit/access-matrix-smoke.mjs) executes the real SQL
  * under real roles and is skipped unless PGLITE_MODULE is set; REQUIRE_SQL_SMOKE=1 turns that skip into a failure:
  *   npm install --prefix "$SCRATCH" --ignore-scripts @electric-sql/pglite
@@ -19,12 +19,12 @@ import { join, relative } from 'node:path';
 
 const ROOT = join(__dirname, '..');
 const MIGRATIONS = [
-    '20261011100000_access_matrix_anonymous_guards',
-    '20261011100100_access_matrix_reject_anonymous_party',
-    '20261011100200_access_matrix_preview_functions',
-    '20261011100300_access_matrix_anon_helpers_and_waitlist',
-    '20261011100400_access_matrix_bank_connections_columns',
-    '20261011100500_access_matrix_followup_guards',
+    '20261010151807_access_matrix_anonymous_guards',
+    '20261010151905_access_matrix_reject_anonymous_party',
+    '20261010152013_access_matrix_preview_functions',
+    '20261010151916_access_matrix_anon_helpers_and_waitlist',
+    '20261010151924_access_matrix_bank_connections_columns',
+    '20261010153108_access_matrix_followup_guards',
 ];
 const raw = Object.fromEntries(MIGRATIONS.map(name => [name, readFileSync(join(ROOT, 'supabase', 'migrations', `${name}.sql`), 'utf8')]));
 const code = (name: string) => raw[name].split('\n').filter(l => !l.trim().startsWith('--')).join('\n');
@@ -34,7 +34,7 @@ const ANON_GUARD = "coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false)";
 describe('access-matrix migrations: how they are applied', () => {
     it('record that they are applied by name, never db push, with a rollback pointer', () => {
         for (const name of MIGRATIONS) {
-            expect(raw[name]).toMatch(/NOT APPLIED/);
+            expect(raw[name]).toMatch(/APPLIED to production/);
             expect(raw[name]).toContain('apply_migration');
             expect(raw[name]).toContain('never');
             expect(raw[name]).toContain('supabase db push');

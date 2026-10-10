@@ -1,6 +1,6 @@
 -- Access matrix 2026-10, part 6 (follow-up): explicit guards for the functions whose bodies arrived after part 1.
 --
--- Workstream S2 (docs/security/access-matrix-2026-10.md). NOT APPLIED. Based on the LIVE definitions in
+-- Workstream S2 (docs/security/access-matrix-2026-10.md). APPLIED to production 2026-10-10. Based on the LIVE definitions in
 -- s2-security/followup/ (pulled 2026-10-10). Each function is the live body with the one change named above it.
 --
 -- What the follow-up pull showed: all 31 requested functions bind a user id to auth.uid() correctly, and NONE refuses an

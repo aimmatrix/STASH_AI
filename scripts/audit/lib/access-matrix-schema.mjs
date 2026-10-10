@@ -12,12 +12,12 @@ const root = rel => new URL(`../../../${rel}`, import.meta.url);
 export const readRepoFile = rel => readFile(root(rel), 'utf8');
 
 export const MIGRATIONS = [
-  '20261011100000_access_matrix_anonymous_guards',
-  '20261011100100_access_matrix_reject_anonymous_party',
-  '20261011100200_access_matrix_preview_functions',
-  '20261011100300_access_matrix_anon_helpers_and_waitlist',
-  '20261011100400_access_matrix_bank_connections_columns',
-  '20261011100500_access_matrix_followup_guards',
+  '20261010151807_access_matrix_anonymous_guards',
+  '20261010151905_access_matrix_reject_anonymous_party',
+  '20261010152013_access_matrix_preview_functions',
+  '20261010151916_access_matrix_anon_helpers_and_waitlist',
+  '20261010151924_access_matrix_bank_connections_columns',
+  '20261010153108_access_matrix_followup_guards',
 ];
 export const ROLLBACK = 'docs/security/rollback-access-matrix-2026-10.sql';
 export const readMigration = name => readRepoFile(`supabase/migrations/${name}.sql`);

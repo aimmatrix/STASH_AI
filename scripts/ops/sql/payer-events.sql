@@ -1,4 +1,4 @@
--- payer-events.sql  (READ-ONLY; needs migration 20261011100000_billing_truth applied)
+-- payer-events.sql  (READ-ONLY; needs migration 20261010152555_billing_truth applied)
 --
 -- Per-account summary of the RevenueCat webhook ledger, so payer-report.ts can
 -- tell sandbox from production and see the latest start / renewal / expiry.

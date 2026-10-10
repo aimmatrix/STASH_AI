@@ -1,6 +1,6 @@
 -- Access matrix 2026-10, part 3: preview-by-code functions.
 --
--- Workstream S2 (docs/security/access-matrix-2026-10.md). NOT APPLIED. Based on the LIVE
+-- Workstream S2 (docs/security/access-matrix-2026-10.md). APPLIED to production 2026-10-10. Based on the LIVE
 -- definitions pulled 2026-10-10 (s2-security/value-functions + previews.md).
 --
 -- Findings fixed:

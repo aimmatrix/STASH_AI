@@ -108,7 +108,7 @@ describe('notify-runway-daily wiring', () => {
 });
 
 describe('runway_daily_push_log migration', () => {
-    const sql = read('supabase/migrations/20261010150100_runway_daily_push_log.sql')
+    const sql = read('supabase/migrations/20261010152451_runway_daily_push_log.sql')
         .split('\n').filter((l) => !l.trim().startsWith('--')).join('\n').toLowerCase();
 
     it('has the unique (user, local day) key the function relies on', () => {
