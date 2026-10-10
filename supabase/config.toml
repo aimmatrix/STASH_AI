@@ -619,23 +619,3 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/winback-adhoc-7d/index.ts"
 
-# Finexer v5: source in the repo is best-known, NOT verified against the deployed bundle.
-[functions.finexer-connect]
-enabled = true
-verify_jwt = true
-entrypoint = "./functions/finexer-connect/index.ts"
-
-[functions.finexer-callback]
-enabled = true
-verify_jwt = true
-entrypoint = "./functions/finexer-callback/index.ts"
-
-[functions.finexer-sync]
-enabled = true
-verify_jwt = true
-entrypoint = "./functions/finexer-sync/index.ts"
-
-[functions.finexer-disconnect]
-enabled = true
-verify_jwt = true
-entrypoint = "./functions/finexer-disconnect/index.ts"

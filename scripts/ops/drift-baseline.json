@@ -3,7 +3,7 @@
   "note": "Accepted drift as of the 2026-10-10 reconciliation (docs/ops/migration-drift-2026-10.md). remote_only = applied in production under a timestamp the repo file does not carry (apply_migration re-stamps); local_only = repo files with no production row of that version. Every line is accepted drift: add nothing without a reason, remove lines as they resolve.",
   "captured_counts": {
     "migrations": 349,
-    "functions": 100
+    "functions": 96
   },
   "migrations": {
     "remote_only": [
@@ -570,18 +570,6 @@
     "enablebanking-sync": {
       "version": 35
     },
-    "finexer-callback": {
-      "version": 5
-    },
-    "finexer-connect": {
-      "version": 5
-    },
-    "finexer-disconnect": {
-      "version": 5
-    },
-    "finexer-sync": {
-      "version": 5
-    },
     "finish-signup-email": {
       "version": 7
     },
@@ -835,10 +823,6 @@
     "gemini-proxy": "v182 deployed 2026-10-09T23:34Z from UNMERGED branch feat/group-goal-plan @a9f92e57 (with migration 20261009233341_shared_goal_commitments); origin/main holds an older gemini-proxy. Deploying from main would roll back group-goal plan code.",
     "ebay-product-search": "Source = deployed v27 (== feat/wishlist-real-products f3b792bd, never merged). The deployed bundle carries an OLD copy of _shared/auth.ts; the repo uses the current one, so redeploying from main changes auth behaviour. Candidate to undeploy: owner decision.",
     "truelayer-auth": "v56 last deployed 2026-04-15; deleted from main in 5bc04101 but still ACTIVE (verify_jwt=true). Source restored from production. Candidate to undeploy: owner decision.",
-    "finexer-connect": "Source is BEST-KNOWN (feat/finexer-sandbox @4e1ba9dc), NOT verified against deployed v5: get_edge_function failed. Diff against the live function before any redeploy.",
-    "finexer-callback": "Source is BEST-KNOWN (feat/finexer-sandbox @4e1ba9dc), NOT verified against deployed v5.",
-    "finexer-sync": "Source is BEST-KNOWN (feat/finexer-sandbox @4e1ba9dc), NOT verified against deployed v5.",
-    "finexer-disconnect": "Source is BEST-KNOWN (feat/finexer-sandbox @4e1ba9dc), NOT verified against deployed v5.",
     "retry-friend-request-emails-20260910": "Neutered one-shot: returns 410 retired. Kept only so the slug is accounted for; candidate to undeploy."
   }
 }
