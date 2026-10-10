@@ -1,7 +1,8 @@
 # Access matrix, October 2026 (workstream S2)
 
 Prepared 10 October 2026 from the read-only production pull of the same day (project `inilmwnucqhxdnznlidt`, files in
-`stash-data-2026-10/s2-security/`). **Nothing here has been applied.** The five migration files are for the owner to approve and the
+`stash-data-2026-10/s2-security/`, plus the follow-up pull in `s2-security/followup/`: 31 more function bodies, the default ACLs, the server
+version and the Auth settings). **Nothing here has been applied.** The six migration files are for the owner to approve and the
 main session to apply by name. Where the repo and production disagree, the live definition won: every changed function below is the
 live body plus one guard.
 
@@ -40,9 +41,11 @@ Legend: **allow** / **allow, quota** (intentional, bounded) / **deny**. "Live to
 the last 30 days (so none was old enough to purge yet), 7 in the last 7 days, newest dated 6 October. None holds transactions, points,
 badges, goals, friends, challenges or promo redemptions; all 26 have a profile row. This PR does not delete any of them.
 
-**The honest weak point of the quotas.** The free-scan cap is per user id, and a new anonymous id costs one sign-in call. The real bound
-on the scan paths is the per-IP bucket in the edge functions, and on identity creation it is Supabase Auth's anonymous sign-in rate limit,
-which is a dashboard setting that SQL cannot read (requested in `REQUESTS.md`). **Owner action: confirm that limit.**
+**The honest weak point of the quotas.** The free-scan cap is per user id, and a new anonymous id costs one sign-in call. Read from the
+dashboard on 10 October: anonymous sign-ins are **on** with a limit of **30 per hour per IP address** (about 720 identities a day from one
+address, no project-wide cap). The per-IP bucket in the edge functions bounds scan spend, but quotas keyed on "a profile exists" reset about
+30 times an hour per IP. The guards in this PR are what protect the value paths. **Owner decision: lower that dashboard limit** (a campus
+NAT needs a handful an hour, not 30). It is not a migration.
 
 ### Value-granting capabilities
 
@@ -68,11 +71,21 @@ which is a dashboard setting that SQL cannot read (requested in `REQUESTS.md`). 
 | Join a challenge | `join_challenge_by_code(code, runway)` | no | **yes** | yes | no | deny anonymous | null check only | part 1 |
 | Challenge self-report, messages | `challenge_self_report`, RLS on `challenge_messages` | no | members only | members | no | members only | needs membership, which anonymous users can no longer obtain | covered by the two rows above |
 | Family invite and join | `create_family_invite(role)`, `join_family(code)` | no | **yes** | yes | no | deny anonymous | null check only | part 1 |
-| Other family functions | `request_family_link`, `respond_family_link`, `request_family_money`, `send_family_money`, `request_family_monitoring`, `respond_family_monitoring`, `set_family_chore_task`, `set_family_spending_limit`, `stop_family_monitoring`, `submit_family_chore_proof` | no | needs a `family_links` row | yes | no | deny anonymous | `auth.uid()` null check only (per the S2 inventory); **bodies were not in the pull** | part 2: a `BEFORE INSERT` trigger on `family_links` refuses an anonymous parent or member, whichever role writes. Explicit guards need the bodies (requested) |
+| Other family functions | `request_family_link`, `respond_family_link`, `request_family_money`, `send_family_money`, `request_family_monitoring`, `respond_family_monitoring`, `set_family_chore_task`, `set_family_spending_limit`, `stop_family_monitoring`, `submit_family_chore_proof` | no | needs a friendship and a `family_links` row; sending and monitoring also need Pro | yes | send, monitor, limits: parent must be Pro | deny anonymous | each binds the caller to the link correctly (follow-up pull) but none refuses an anonymous session | part 6: explicit guard in each, same error shape as a missing session. Part 2's trigger on `family_links` stays as a backstop |
 | Friend request, response | `send_friend_request(username)`, `respond_to_friend_request(id, accept)` | no | **yes** | yes | no | deny anonymous | null check only; no client INSERT policy on `friend_requests` | part 1 |
 | Goal invite, response | `send_goal_invite`, `respond_to_goal_invite` | no | **yes** | yes (free tier: 1 shared goal) | no | deny anonymous | null check only | part 1 |
 | Join a shared goal by code | `join_shared_goal(code)` | no | **yes** | yes (free tier: 1) | no | deny anonymous | **no `auth.uid()` check at all** | part 1 (null and anonymous both refused) |
+| Reverse a split payment | `reverse_split_payments(participant)` | no | only the bill creator, and an anonymous identity can no longer own a bill (part 2) | creator only | no | creator only | caller must equal `split_bills.creator_id`; a NULL uid is allowed on purpose for service callers, safe only because anon has no EXECUTE | none. Do not grant anon EXECUTE on it |
 | Create or finalise a split bill | edges `splitbill-*` (service role) | no | **yes** (nothing checks) | yes | no | deny anonymous | the edge functions write with the service role, so a JWT claim is invisible to the database | part 2: `BEFORE INSERT` triggers on `split_bills.creator_id` and `split_bill_participants.user_id` look the user up in `auth.users` |
+
+### Directory, own-money and free-try functions (follow-up pull)
+
+| Capability | Entry point | anon role | Anonymous user | Signed-in | Intended | Live today | Fix |
+|---|---|---|---|---|---|---|---|
+| Search or look up users | `search_users_by_prefix(prefix)`, `find_user_by_username(name)`, `get_member_profiles(ids)` | no | **yes**: id, username, full_name, is_pro, is_verified (search: up to 20 per call, so the directory can be walked by prefix) | yes (add-a-friend feature) | deny anonymous | no anonymous check; `get_member_profiles` never reads `auth.uid()` | part 6 refuses anonymous sessions. **Residual:** any signed-in account can still page the directory; `get_member_profiles` has no relationship check |
+| Goal membership probe | `is_member_of_goal(goal, user)` | no | yes, for any user id | yes, for any user id | caller only | boolean for any pair; every in-repo caller passes the caller | part 6 |
+| Wallet and pot money | `adjust_wallet_balance`, `log_manual_transaction`, `transfer_to_pot`, `withdraw_from_pot`, `pay_debt_from_source`, `set_manual_wallet_balance_with_adjustment`, `add_income_to_account`, `apply_transaction_to_account`, `ensure_manual_bank_connection*`, `log_siri_expense`, shared-goal add/withdraw | no | yes, on its own uid and its own rows | yes | own data only | **all 13 bind to `auth.uid()` correctly** (or to account ownership). None looks at anonymity: own money, no value created | none. `transfer_to_pot` also accepted a negative amount (pot money back into the wallet without `withdraw_from_pot`'s pot lock) and a NULL amount (blanked both balances): part 6 refuses both. `adjust_wallet_balance` takes any delta on the caller's own wallet: that is the balance-edit feature |
+| Free-try ledger | `consume_free_try`, `refund_free_try`, `begin_free_audit` (service role only) | no | not reachable by clients | not reachable | server only | trust `p_user_id`; protected solely by the service-role-only grant | part 1 makes `consume_free_try` refuse anonymous ids. `begin_free_audit` then answers `used`, which the edge function already maps to 402 (no pending row is left behind). Do not grant these to `authenticated` |
 
 ### Previews, lookups and RLS helpers
 
@@ -96,7 +109,7 @@ which is a dashboard setting that SQL cannot read (requested in `REQUESTS.md`). 
 
 ## 3. What changes, migration by migration
 
-All five are `begin; … commit;`, apply by name with the Supabase MCP `apply_migration` after approval, never `supabase db push`. Each part of
+All six are `begin; … commit;`, apply by name with the Supabase MCP `apply_migration` after approval, never `supabase db push`. Each part of
 `rollback-access-matrix-2026-10.sql` holds the pre-change live definitions, ACLs and policies for the migration with the same number.
 
 | # | File | What it changes |
@@ -106,6 +119,7 @@ All five are `begin; … commit;`, apply by name with the Supabase MCP `apply_mi
 | 3 | `20261011100200_access_matrix_preview_functions.sql` | The seven preview and lookup functions: signed-in non-anonymous only, 30 calls per minute per user per function through `rate_limit_hit`, anon loses EXECUTE. `get_split_bill_preview` keeps its column list but fills `creator_id`, `payee_contact_name`, `payee_bank_account_id` only for the bill's creator. `get_goal_preview_by_code` drops `goal_id`. Over the limit is an error, never an empty result (join-split clears a pending invite when the server says "no such bill"). |
 | 4 | `20261011100300_access_matrix_anon_helpers_and_waitlist.sql` | Retargets eight split policies to `authenticated`, revokes anon on the 12 helpers, pins `search_path` on the two student functions, drops the waitlist anonymous insert policy and anon's table privileges. |
 | 5 | `20261011100400_access_matrix_bank_connections_columns.sql` | Revokes table-level SELECT from clients and grants SELECT on 14 columns; republishes the table to realtime with the same 14 columns. |
+| 6 | `20261011100500_access_matrix_followup_guards.sql` | From the follow-up pull: explicit anonymous guard in the ten family functions, `search_users_by_prefix`, `find_user_by_username` and `get_member_profiles`; `is_member_of_goal` answers only for the caller; `transfer_to_pot` refuses NULL and negative amounts. 15 functions, each the live body plus the stated change. |
 
 Two PostgreSQL facts that shaped these files:
 
@@ -116,11 +130,11 @@ Two PostgreSQL facts that shaped these files:
 
 ## 4. Verification
 
-* `scripts/audit/access-matrix-smoke.mjs` (22 checks, PGlite, real roles, real migration files): phase A reproduces every exposure on the
+* `scripts/audit/access-matrix-smoke.mjs` (24 checks, PGlite, real roles, real migration files): phase A reproduces every exposure on the
   pre-change schema; phase B applies the migrations and checks each deny case, each case that must still work, the preview shapes and rate
   limits, the triggers, the column grants, the realtime column list and `verify-after-apply` statement 1; phase C runs the rollback file and
   checks the old state is back.
-* `__tests__/accessMatrixMigration.test.ts` (14 tests): text guards on the migrations, a source scan that no client code reads
+* `__tests__/accessMatrixMigration.test.ts` (15 tests): text guards on the migrations, a source scan that no client code reads
   `bank_connections` with `select('*')`, an argument-less `select()`, or by naming a withheld column, and that the two app callers match
   the new preview shapes.
 * PGlite is not a declared dependency. Install it outside the repo and point `PGLITE_MODULE` at it (command in the test header).
@@ -132,8 +146,11 @@ subscribed), and the live ACLs (the verify script).
 ## 5. After applying: probes
 
 `docs/security/verify-after-apply-2026-10.sql` is read-only; run its two statements through `execute_sql`; every row must be `ok = true`.
-Then three HTTP probes (use the project's public key; never paste a real session token into a shared place):
+Then one catalog probe for the default-ACL question and three HTTP probes (use the project's public key; never paste a real session token into a shared place):
 
+0. Default ACL of a new function (see section 6). In a transaction that is rolled back:
+   `begin; create function public._acl_probe() returns int language sql as 'select 1'; select proacl from pg_proc where proname = '_acl_probe'; rollback;`.
+   If the result has an empty grantee (`=X/postgres`) PUBLIC can execute new functions.
 1. Anon key, no session: `POST /rest/v1/rpc/get_split_bill_preview` with `{"p_code":"AAAAAA"}` → **403** `permission denied for function`.
    The same for `get_goal_preview_by_code` and `get_user_id_by_referral_code`.
 2. A session from `signInAnonymously()`: `POST /rest/v1/rpc/points_daily_checkin` → `{"ok":false,"status":"verification_required"}`;
@@ -154,32 +171,34 @@ should fall by 2.
 * **The dead owner INSERT/UPDATE/DELETE policies on `bank_connections`.** They never apply (no grants exist) and are harmless.
 * **The `net` schema.** `anon` and `authenticated` hold USAGE and SELECT on pg_net's two tables, which have no RLS. It is not exposed by PostgREST by
   default; confirm `db_schemas` in the API settings.
-* **MAINTAIN.** The pull shows `anon=rm` and `authenticated=rm` on public tables: PostgreSQL 17's MAINTAIN privilege. It is reachable only
-  through SQL, which PostgREST does not expose. Sizing query is in `REQUESTS.md`.
+* **MAINTAIN.** The server is PostgreSQL 17.6. 85 of 144 public tables grant MAINTAIN to `authenticated` and 82 to `anon` (the postgres
+  default ACL for tables includes it). It is reachable only through SQL, which PostgREST does not expose; left alone, but the default ACL
+  for new tables could drop the `m` bit.
 * **Own-data writes by anonymous users** (goals, pots, transactions, profile fields). They touch only the user's own rows and carry no value.
   They are the reason a purge policy for idle anonymous users is still worth deciding.
-* **Oracles and ID-taking functions with no body in the pull:** `are_users_friends(a, b)`, `is_member_of_goal(goal, user)`,
-  `get_member_profiles(ids)`, `find_user_by_username`, `search_users_by_prefix`, and the money functions that take `p_user_id`
-  (`adjust_wallet_balance`, `log_manual_transaction`, `transfer_to_pot`, `withdraw_from_pot`, `pay_debt_from_source`,
-  `set_manual_wallet_balance_with_adjustment`, `ensure_manual_bank_connection*`, `log_siri_expense`). The audit says they appear to bind to
-  `auth.uid()`; I could not confirm it. Bodies requested in `REQUESTS.md`. `get_bill_payment_methods` returns a creditor's payment handles to any
-  caller who supplies an accepted or paid participant id for the bill; the id is an unguessable uuid, so it is low risk, and I left it alone.
-* **Default privileges.** The 6 September migration ran `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE … FROM public, anon`. A
-  schema-level revoke cannot remove PostgreSQL's built-in PUBLIC default (the PGlite harness reproduced this: new functions stayed
-  executable). Every function in the live catalog is closed only because migrations revoked them one by one. The new trigger function revokes
-  explicitly. Whether `pg_default_acl` already has a global entry is in `REQUESTS.md`.
+* **Still open, no body or no clean fix:** `are_users_friends(a, b)` answers for any pair (it is called with the caller by the functions
+  seen, but other callers were not in the pull); `get_member_profiles` has no relationship check; signed-in accounts can page the user
+  directory by prefix. `get_bill_payment_methods` returns a creditor's payment handles to any caller who supplies an accepted or paid
+  participant id for the bill; the id is an unguessable uuid, so it is low risk, and I left it alone.
+* **Deliberately not changed from the follow-up:** `reverse_split_payments` (NULL uid allowed for service callers; safe while anon has no EXECUTE),
+  `adjust_wallet_balance` (any delta on one's own wallet is the balance-edit feature), the other money functions (own uid, own data).
+* **Default privileges.** `pg_default_acl` has, for `postgres` in `public`, `{postgres=X, service_role=X}` on functions and no global (all-schema)
+  entry. A schema-level entry is added to PostgreSQL's built-in default, which includes PUBLIC, so a function created by `postgres` may
+  still be executable by PUBLIC (the PGlite harness showed that for the same setup). The follow-up pull read this as "closed"; that reading
+  needs the rollback-only probe in section 5. If PUBLIC does get EXECUTE, the fix is `ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE EXECUTE ON
+  FUNCTIONS FROM PUBLIC` (a one-line migration, not included until the probe answers). Functions created by `supabase_admin` in `public` (the
+  dashboard) are granted to anon and authenticated by default. Every migration in this PR that creates a function revokes explicitly.
 
 ## 7. What the owner must approve
 
-1. **Apply the five migrations**, in order, by name (`apply_migration`; never `supabase db push`), then run the verify script. Parts 3 and 4
+1. **Apply the six migrations**, in order, by name (`apply_migration`; never `supabase db push`), then run the verify script. Parts 3 and 4
    are the ones that change what anon can call; part 5 changes what clients can select; part 1 changes what an anonymous session can do.
 2. **Compatibility.** No migration needs an app release first. Deployed builds keep working: the split preview keeps its columns, the goal
    screens ignore the removed `goal_id`, and in-app preview screens only run for signed-in accounts. The three app edits
    (`app/join-goal/[code].tsx`, `components/JoinGoalSheet.tsx`, `app/join-split/[code].tsx`) are types and one dead assignment; they ship with the
    next OTA and publishing remains a separate decision.
-3. **Check Auth's anonymous sign-in rate limit** in the dashboard (the real bound on minting identities).
+3. **Lower Auth's anonymous sign-in rate limit** in the dashboard (it is 30 per hour per IP today; the real bound on minting identities).
 4. **After part 5, confirm on a device** that the connected-accounts screen still updates (realtime column list).
 5. **Decide later:** dropping the stale backup objects, a policy for idle anonymous users, and whether to move badge awarding and the
    referral lookup behind RPCs that do not hand out ids.
-6. **Answer the data request** in `REQUESTS.md` so the follow-up can replace the `family_links` trigger backstop with explicit guards and
-   check the ID-taking functions.
+6. **Run the default-ACL probe** in section 5 and tell me the result; if PUBLIC can execute new functions I will add the one-line default-privileges migration.

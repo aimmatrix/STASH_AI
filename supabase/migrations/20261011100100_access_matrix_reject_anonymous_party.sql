@@ -2,15 +2,11 @@
 --
 -- Workstream S2 (docs/security/access-matrix-2026-10.md). NOT APPLIED.
 --
--- Why a trigger as well as the function guards in part 1: eleven client-callable family functions
--- (request_family_link, respond_family_link, send_family_money, request_family_money,
--- request_family_monitoring, respond_family_monitoring, set_family_chore_task,
--- set_family_spending_limit, stop_family_monitoring, submit_family_chore_proof, plus
--- reverse_split_payments) were not part of the 2026-10-10 live pull, so their bodies cannot be
--- rewritten safely from here. Every one of them needs an active family_links row, and the split-bill
--- edge functions write split_bills / split_bill_participants with the service role, where the JWT
--- carries no is_anonymous claim. A BEFORE INSERT trigger that looks the user up in auth.users closes
--- all of those paths at once, whichever role writes.
+-- Why a trigger as well as the function guards in parts 1 and 6: the split-bill edge functions write
+-- split_bills / split_bill_participants with the service role, where the JWT carries no is_anonymous
+-- claim, and the family functions (explicit guards in part 6) all hinge on a family_links row. A BEFORE
+-- INSERT trigger that looks the user up in auth.users closes those paths whichever role writes, and keeps
+-- closing them if a function is later rewritten without its guard.
 --
 -- Scope, deliberately small: only rows that tie an identity to somebody else.
 --   family_links          parent_id, member_id

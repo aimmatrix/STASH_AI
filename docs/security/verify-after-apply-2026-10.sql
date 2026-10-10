@@ -1,4 +1,4 @@
--- Verify the access-matrix migrations (20261011100000 .. 20261011100400) after they are applied.
+-- Verify the access-matrix migrations (20261011100000 .. 20261011100500) after they are applied.
 --
 -- READ-ONLY: SELECTs over the catalog only. No function is called (the preview functions write to the rate
 -- limiter), nothing is granted or changed. Run each of the two statements below as postgres through the
@@ -134,6 +134,23 @@ with checks(check_name, ok, expected, detail) as (
          (select count(*) = 2 and bool_and(has_function_privilege('authenticated', p.oid, 'execute')) from pg_proc p
            where p.pronamespace = 'public'::regnamespace and p.proname in ('get_free_scan_allowance', 'get_free_tries')),
          '2 of 2 executable by authenticated',
+         null
+  union all
+  select '16 thirteen follow-up functions refuse anonymous sessions (ten family, two user lookups, get_member_profiles)',
+         (select count(*) = 13 from pg_proc p
+           where p.pronamespace = 'public'::regnamespace
+             and p.proname in ('request_family_link', 'respond_family_link', 'request_family_money', 'send_family_money',
+                               'request_family_monitoring', 'respond_family_monitoring', 'set_family_chore_task',
+                               'set_family_spending_limit', 'stop_family_monitoring', 'submit_family_chore_proof',
+                               'search_users_by_prefix', 'find_user_by_username', 'get_member_profiles')
+             and pg_get_functiondef(p.oid) ilike '%is_anonymous%'),
+         '13 of 13 definitions mention is_anonymous',
+         null
+  union all
+  select '17 is_member_of_goal answers only for the caller; transfer_to_pot refuses negative and NULL amounts',
+         (select pg_get_functiondef('public.is_member_of_goal(uuid, uuid)'::regprocedure) ilike '%p_user_id = auth.uid()%'
+             and pg_get_functiondef('public.transfer_to_pot(uuid, uuid, numeric)'::regprocedure) ilike '%p_amount < 0%'),
+         'true',
          null
 )
 select check_name, ok, expected, detail from checks order by check_name;

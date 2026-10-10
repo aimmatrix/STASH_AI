@@ -5,6 +5,7 @@
  *   20261011100200 preview functions (trim, rate limit, no anon)
  *   20261011100300 anon-executable RLS helpers, search_path pins, waitlist
  *   20261011100400 bank_connections column grants + realtime column list
+ *   20261011100500 follow-up: family / directory guards, goal-membership oracle, pot amount check
  * The text checks always run. The PGlite suite (scripts/audit/access-matrix-smoke.mjs) executes the real SQL
  * under real roles and is skipped unless PGLITE_MODULE is set; REQUIRE_SQL_SMOKE=1 turns that skip into a failure:
  *   npm install --prefix "$SCRATCH" --ignore-scripts @electric-sql/pglite
@@ -23,6 +24,7 @@ const MIGRATIONS = [
     '20261011100200_access_matrix_preview_functions',
     '20261011100300_access_matrix_anon_helpers_and_waitlist',
     '20261011100400_access_matrix_bank_connections_columns',
+    '20261011100500_access_matrix_followup_guards',
 ];
 const raw = Object.fromEntries(MIGRATIONS.map(name => [name, readFileSync(join(ROOT, 'supabase', 'migrations', `${name}.sql`), 'utf8')]));
 const code = (name: string) => raw[name].split('\n').filter(l => !l.trim().startsWith('--')).join('\n');
@@ -52,7 +54,7 @@ describe('access-matrix migrations: how they are applied', () => {
 describe('access-matrix migrations: guards', () => {
     it('keeps every SECURITY DEFINER body on a pinned search_path', () => {
         const definers = allCode.match(/security definer[^\n]*(\n[^\n]*){0,3}/gi) ?? [];
-        expect(definers.length).toBeGreaterThanOrEqual(19);
+        expect(definers.length).toBeGreaterThanOrEqual(34);
         for (const block of definers) expect(block).toMatch(/set search_path/i);
     });
 
@@ -81,6 +83,20 @@ describe('access-matrix migrations: guards', () => {
         for (const fn of ['consume_free_try', 'consume_free_scan', 'points_award', 'rate_limit_hit', 'reject_anonymous_party']) {
             expect(allCode).not.toMatch(new RegExp(`grant execute on function public\\.${fn}\\([^)]*\\)[^;]*authenticated`, 'i'));
         }
+    });
+
+    it('part 6 guards the ten family functions, the directory lookups and the membership oracle, and refuses negative pot amounts', () => {
+        const followup = code(MIGRATIONS[5]);
+        for (const fn of ['request_family_link', 'respond_family_link', 'request_family_money', 'send_family_money', 'request_family_monitoring',
+            'respond_family_monitoring', 'set_family_chore_task', 'set_family_spending_limit', 'stop_family_monitoring',
+            'submit_family_chore_proof', 'search_users_by_prefix', 'find_user_by_username', 'get_member_profiles']) {
+            const start = followup.toLowerCase().indexOf(`create or replace function public.${fn}(`);
+            expect(start).toBeGreaterThan(-1);
+            expect(followup.slice(start, followup.indexOf('$function$;', start + 60))).toContain(ANON_GUARD);
+        }
+        expect(followup).toMatch(/\) AND \(auth\.uid\(\) IS NULL OR p_user_id = auth\.uid\(\)\);/);
+        expect(followup).toMatch(/IF p_amount IS NULL OR p_amount < 0 THEN\s+RAISE EXCEPTION 'Invalid amount';/);
+        expect(followup).not.toMatch(/function public\.(reverse_split_payments|adjust_wallet_balance|begin_free_audit|refund_free_try)\(/i);
     });
 
     it('trims the split preview to creator-only identifiers and returns the bill title/amount to everyone', () => {
