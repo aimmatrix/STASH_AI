@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stash Home · Calm</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{text-decoration:none}
+</style>
+</helmet>
+<div style="position:relative;width:393px;height:1950px;background:#111827;color:#FFFFFF;font-family:'Inter',system-ui,-apple-system,sans-serif;overflow:hidden">
+
+<div style="position:absolute;top:0;left:0;right:0;height:54px;z-index:6">
+<div style="position:absolute;left:0;top:0;width:150px;height:54px;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:600;color:#FFFFFF;padding-top:2px;box-sizing:border-box">9:41</div>
+<div style="position:absolute;left:134px;top:11px;width:125px;height:36px;border-radius:20px;background:#000000"></div>
+<div style="position:absolute;right:0;top:0;width:150px;height:54px;display:flex;align-items:center;justify-content:center;gap:6px;padding-top:2px;box-sizing:border-box">
+<svg width="18" height="12" viewBox="0 0 18 12" fill="#FFFFFF"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+<svg width="16" height="12" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></svg>
+<svg width="27" height="13" viewBox="0 0 27 13" fill="none"><rect x="0.5" y="0.5" width="22" height="12" rx="3.5" stroke="#FFFFFF" opacity="0.4"/><rect x="2" y="2" width="19" height="9" rx="2.5" fill="#FFFFFF"/><path d="M24 4.5v4c.8-.3 1.5-1.1 1.5-2s-.7-1.7-1.5-2z" fill="#FFFFFF" opacity="0.5"/></svg>
+</div>
+</div>
+
+<div style="position:absolute;top:54px;left:0;right:0;height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;box-sizing:border-box">
+<div style="font-size:17px;font-weight:700;letter-spacing:0.22em;color:#FFFFFF">STASH AI</div>
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-label="Calendar"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
+</div>
+
+<div style="position:absolute;top:104px;left:20px;right:20px">
+
+<div style="background:#1F2937;border-radius:20px;padding:10px 20px 14px;display:flex;flex-direction:column;align-items:center">
+<div style="width:100%;height:44px;display:flex;align-items:center;justify-content:space-between">
+<button type="button" aria-label="Customize dashboard" style="width:44px;height:44px;border-radius:22px;border:0;padding:0;background:#374151;color:#E5E7EB;display:flex;align-items:center;justify-content:center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg></button>
+<div style="background:rgba(251,191,36,0.14);color:#FBBF24;border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600">🔥 4 days</div>
+<button type="button" aria-label="Hide amounts" style="width:44px;height:44px;border-radius:22px;border:0;padding:0;background:#374151;color:#E5E7EB;display:flex;align-items:center;justify-content:center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg></button>
+</div>
+<sc-if value="{{ showHeroTitle }}" hint-placeholder-val="{{ false }}">
+<div style="margin-top:4px;font-size:15px;font-weight:600;line-height:22px;color:#FFFFFF;text-align:center">Weekly Safe to Spend</div>
+</sc-if>
+<div style="position:relative;width:210px;height:210px;margin-top:2px">
+<svg width="210" height="210" viewBox="0 0 210 210" style="display:block">
+<defs><linearGradient id="ringCalm" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#0B8C63"/><stop offset="1" stop-color="#34D8A4"/></linearGradient></defs>
+<circle cx="105" cy="105" r="99" fill="none" stroke="#374151" stroke-width="12"/>
+<circle cx="105" cy="105" r="99" fill="none" stroke="url(#ringCalm)" stroke-width="12" stroke-linecap="round" stroke-dasharray="436.5 622.04" transform="rotate(-90 105 105)"/>
+</svg>
+<div style="position:absolute;top:0;left:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px">
+<div style="font-size:13px;font-weight:500;color:#9CA3AF">Left this week</div>
+<div style="font-size:46px;font-weight:700;line-height:50px;color:#10B981;font-variant-numeric:tabular-nums;letter-spacing:-0.02em">£84.20</div>
+<div style="font-size:13px;font-weight:500;color:#9CA3AF">of £120.00</div>
+</div>
+</div>
+<a href="WhySheet.dc.html" style="margin-top:14px;display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 14px 0 16px;background:#111827;border-radius:22px;color:#E5E7EB;font-size:14px;font-weight:500"><span style="width:8px;height:8px;border-radius:4px;background:#10B981;flex:none"></span>About £16.84 a day until Sunday<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m9 18 6-6-6-6"/></svg></a>
+<div style="margin-top:12px;width:100%;box-sizing:border-box;height:52px;background:#111827;border-radius:14px;padding:0 16px;display:flex;align-items:center;gap:10px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><line x1="3" x2="21" y1="22" y2="22"/><line x1="6" x2="6" y1="18" y2="11"/><line x1="10" x2="10" y1="18" y2="11"/><line x1="14" x2="14" y1="18" y2="11"/><line x1="18" x2="18" y1="18" y2="11"/><polygon points="12 2 20 7 4 7"/></svg>
+<span style="flex:1;font-size:14px;color:#E5E7EB">Monzo</span>
+<span style="font-size:16px;font-weight:600;color:#FFFFFF;font-variant-numeric:tabular-nums">£642.18</span>
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>
+</div>
+</div>
+
+<div style="margin-top:12px;background:#1F2937;border-radius:16px;padding:12px 16px 14px">
+<div style="display:flex;align-items:center;gap:8px;height:40px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg>
+<span style="flex:1;font-size:14px;font-weight:600;color:#FFFFFF">Today’s tip</span>
+<button type="button" aria-label="Good tip" style="width:40px;height:40px;border:0;padding:0;background:transparent;color:#9CA3AF;display:flex;align-items:center;justify-content:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg></button>
+<button type="button" aria-label="Not helpful" style="width:40px;height:40px;border:0;padding:0;background:transparent;color:#9CA3AF;display:flex;align-items:center;justify-content:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg></button>
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m9 18 6-6-6-6"/></svg>
+</div>
+<div style="margin-top:2px;font-size:14px;line-height:20px;color:#E5E7EB">Food out is your biggest spend this week at £18. Swapping two Pret lunches for a meal deal keeps Ibiza on track.</div>
+</div>
+
+<sc-if value="{{ showNext }}" hint-placeholder-val="{{ true }}">
+<div style="position:relative;margin-top:12px;background:#1F2937;border-radius:16px;padding:16px">
+<button type="button" onClick="{{ dismissNext }}" aria-label="Dismiss" style="position:absolute;top:4px;right:4px;width:44px;height:44px;border:0;padding:0;background:transparent;color:#9CA3AF;display:flex;align-items:center;justify-content:center;cursor:pointer"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+<div style="font-size:15px;font-weight:600;line-height:20px;color:#FFFFFF;padding-right:36px">Loan just landed? Make it last until the next one</div>
+<div style="margin-top:4px;font-size:13px;line-height:18px;color:#9CA3AF">Tell us how much you have and when it needs to last. We’ll give you a daily amount.</div>
+<div style="margin-top:12px"><div style="display:inline-flex;align-items:center;height:44px;padding:0 24px;border:1.5px solid #10B981;border-radius:12px;color:#10B981;font-size:15px;font-weight:600;box-sizing:border-box">Start</div></div>
+</div>
+</sc-if>
+
+<div style="margin:16px -20px 0;padding:0 20px;display:flex;gap:8px;overflow:hidden">
+<div style="flex:none;height:44px;padding:0 16px;display:flex;align-items:center;border:1px solid rgba(16,185,129,0.22);border-radius:22px;font-size:13px;font-weight:600;color:#E5E7EB;white-space:nowrap;box-sizing:border-box">Spending review &amp; swaps</div>
+<div style="flex:none;height:44px;padding:0 16px;display:flex;align-items:center;border:1px solid rgba(16,185,129,0.22);border-radius:22px;font-size:13px;font-weight:600;color:#E5E7EB;white-space:nowrap;box-sizing:border-box">Make money last</div>
+<div style="flex:none;height:44px;padding:0 16px;display:flex;align-items:center;border:1px solid rgba(16,185,129,0.22);border-radius:22px;font-size:13px;font-weight:600;color:#E5E7EB;white-space:nowrap;box-sizing:border-box">Money dates</div>
+<div style="flex:none;height:44px;padding:0 16px;display:flex;align-items:center;border:1px solid rgba(16,185,129,0.22);border-radius:22px;font-size:13px;font-weight:600;color:#E5E7EB;white-space:nowrap;box-sizing:border-box">Split with housemates</div>
+<div style="flex:none;height:44px;padding:0 16px;display:flex;align-items:center;border:1px solid rgba(16,185,129,0.22);border-radius:22px;font-size:13px;font-weight:600;color:#E5E7EB;white-space:nowrap;box-sizing:border-box">Student support</div>
+</div>
+
+<div style="margin-top:16px;background:#1F2937;border-radius:16px;padding:16px">
+<div style="display:flex;align-items:center;gap:12px">
+<div style="width:44px;height:44px;border-radius:12px;background:#111827;display:flex;align-items:center;justify-content:center;font-size:22px;flex:none">🏝️</div>
+<div style="flex:1;font-size:15px;font-weight:600;color:#FFFFFF">Ibiza with the girls</div>
+<div style="font-size:15px;font-weight:600;color:#10B981;font-variant-numeric:tabular-nums">38%</div>
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m9 18 6-6-6-6"/></svg>
+</div>
+<div style="margin-top:12px;height:6px;border-radius:3px;background:#374151"><div style="width:38%;height:6px;border-radius:3px;background:#10B981"></div></div>
+<div style="margin-top:8px;font-size:13px;line-height:18px;color:#9CA3AF;font-variant-numeric:tabular-nums">£190.00 of £500.00</div>
+<div style="margin-top:14px;height:44px;border:1.5px solid #10B981;border-radius:12px;color:#10B981;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;box-sizing:border-box">Add to goal</div>
+</div>
+
+<div style="margin-top:12px;min-height:56px;background:#1F2937;border-radius:16px;padding:0 16px;display:flex;align-items:center;gap:12px;box-sizing:border-box">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg>
+<span style="flex:1;font-size:15px;color:#FFFFFF">Shopping lists</span>
+<span style="font-size:13px;color:#9CA3AF">1 active list</span>
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m9 18 6-6-6-6"/></svg>
+</div>
+
+<div style="margin-top:28px;font-size:16px;font-weight:600;color:#FFFFFF">Your money</div>
+<div style="margin-top:12px;display:flex;gap:6px">
+<div style="display:flex;align-items:center;gap:6px;height:44px;padding:0 12px;border-radius:22px;background:#1F2937;font-size:13px;font-weight:600;color:#E5E7EB;white-space:nowrap;box-sizing:border-box"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>Add income</div>
+<div style="display:flex;align-items:center;gap:6px;height:44px;padding:0 12px;border-radius:22px;background:#1F2937;font-size:13px;font-weight:600;color:#E5E7EB;white-space:nowrap;box-sizing:border-box"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>Scan statement</div>
+<div style="display:flex;align-items:center;gap:6px;height:44px;padding:0 12px;border-radius:22px;background:#1F2937;font-size:13px;font-weight:600;color:#E5E7EB;white-space:nowrap;box-sizing:border-box"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Debt</div>
+</div>
+
+<div style="margin-top:14px;display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:12px">
+
+<div style="background:#1F2937;border-radius:16px;padding:16px">
+<div style="display:flex;align-items:center;gap:8px;height:22px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></svg><span style="flex:1;font-size:14px;font-weight:600;color:#E5E7EB">Budget</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></div>
+<div style="margin-top:10px;font-size:28px;font-weight:700;line-height:32px;color:#FFFFFF;font-variant-numeric:tabular-nums">£480.00</div>
+<div style="font-size:12px;line-height:16px;color:#9CA3AF">Monthly</div>
+</div>
+
+<div style="background:#1F2937;border-radius:16px;padding:16px">
+<div style="display:flex;align-items:center;gap:8px;height:22px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg><span style="flex:1;font-size:14px;font-weight:600;color:#E5E7EB">Total balance</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m9 18 6-6-6-6"/></svg></div>
+<div style="margin-top:10px;font-size:28px;font-weight:700;line-height:32px;color:#FFFFFF;font-variant-numeric:tabular-nums">£792.18</div>
+<div style="font-size:12px;line-height:16px;color:#9CA3AF">Monzo £642.18 + pots £150.00</div>
+</div>
+
+<div style="background:#1F2937;border-radius:16px;padding:16px">
+<div style="display:flex;align-items:center;gap:8px;height:22px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span style="flex:1;font-size:14px;font-weight:600;color:#E5E7EB">In pots</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m9 18 6-6-6-6"/></svg></div>
+<div style="margin-top:10px;font-size:28px;font-weight:700;line-height:32px;color:#FFFFFF;font-variant-numeric:tabular-nums">£150.00</div>
+<div style="font-size:12px;line-height:16px;color:#9CA3AF">Locked away</div>
+</div>
+
+<div style="background:#1F2937;border-radius:16px;padding:16px">
+<div style="display:flex;align-items:center;gap:8px;height:22px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg><span style="flex:1;font-size:14px;font-weight:600;color:#E5E7EB">Activity</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m9 18 6-6-6-6"/></svg></div>
+<div style="margin-top:10px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-size:13px;color:#E5E7EB"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Tesco Express</span><span style="flex:none;color:#FFFFFF;font-variant-numeric:tabular-nums">−£6.40</span></div>
+<div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-size:13px;color:#E5E7EB"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Pret A Manger</span><span style="flex:none;color:#FFFFFF;font-variant-numeric:tabular-nums">−£3.50</span></div>
+</div>
+</div>
+
+<div style="background:#1F2937;border-radius:16px;padding:16px">
+<div style="display:flex;align-items:center;gap:8px;height:22px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg><span style="flex:1;font-size:14px;font-weight:600;color:#E5E7EB">Subscriptions</span></div>
+<div style="margin-top:10px;font-size:28px;font-weight:700;line-height:32px;color:#FFFFFF;font-variant-numeric:tabular-nums">£27.97</div>
+<div style="font-size:12px;line-height:16px;color:#9CA3AF">a month · 3 active</div>
+<div style="margin-top:6px;font-size:12px;font-weight:600;line-height:16px;color:#34D399">See all bills &amp; subscriptions ›</div>
+</div>
+
+<div style="background:#1F2937;border-radius:16px;padding:16px">
+<div style="display:flex;align-items:center;gap:8px;height:22px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/></svg><span style="flex:1;font-size:14px;font-weight:600;color:#E5E7EB">Split bills</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m9 18 6-6-6-6"/></svg></div>
+<div style="margin-top:10px;font-size:28px;font-weight:700;line-height:32px;color:#FFFFFF;font-variant-numeric:tabular-nums">£14.50</div>
+<div style="font-size:12px;line-height:16px;color:#9CA3AF">Jess owes you</div>
+</div>
+
+<div style="grid-column:1 / -1;background:#1F2937;border-radius:16px;padding:16px">
+<div style="display:flex;align-items:center;gap:8px;height:22px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span style="flex:1;font-size:14px;font-weight:600;color:#E5E7EB">Friends</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m9 18 6-6-6-6"/></svg></div>
+<div style="margin-top:10px;display:flex;align-items:center;gap:12px">
+<div style="display:flex;align-items:center">
+<div style="width:30px;height:30px;border-radius:15px;background:#374151;border:2px solid #1F2937;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:#E5E7EB">J</div>
+<div style="width:30px;height:30px;border-radius:15px;background:#4B5563;border:2px solid #1F2937;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:#E5E7EB;margin-left:-8px">S</div>
+<div style="width:30px;height:30px;border-radius:15px;background:#6B7280;border:2px solid #1F2937;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:#FFFFFF;margin-left:-8px">A</div>
+</div>
+<span style="font-size:14px;color:#E5E7EB">3 friends</span>
+</div>
+</div>
+
+</div>
+</div>
+
+<div style="position:absolute;left:0;top:852px;width:393px;border-top:1px dashed #6B7280;z-index:3"></div>
+<div style="position:absolute;right:12px;top:857px;padding:2px 8px;border-radius:6px;background:#111827;font-size:11px;font-weight:500;letter-spacing:0.02em;color:#9CA3AF;z-index:3">end of first screen</div>
+
+<div style="position:absolute;left:0;top:769px;width:393px;height:83px;box-sizing:border-box;background:#111827;border-top:1px solid #1F2937;display:flex;padding:8px 8px 0;z-index:4">
+<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;color:#10B981"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg><span style="font-size:10px;font-weight:600">Dashboard</span></div>
+<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;color:#666666"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span style="font-size:10px;font-weight:600">Goals</span></div>
+<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;color:#666666"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span style="font-size:10px;font-weight:600">Chat</span></div>
+<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;color:#666666"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span style="font-size:10px;font-weight:600">Profile</span></div>
+</div>
+<div style="position:absolute;left:129px;top:839px;width:135px;height:5px;border-radius:3px;background:rgba(255,255,255,0.7);z-index:5"></div>
+
+<a href="ExpenseSheet.dc.html" style="position:absolute;right:20px;top:683px;height:56px;padding:0 22px 0 18px;border-radius:28px;background:#10B981;color:#04140E;display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,0.45);box-sizing:border-box;z-index:5"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#04140E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Add expense</a>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"heroTitle":{"editor":"boolean","default":false},"$preview":{"width":393,"height":1950}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    return {
+      showHeroTitle: !!this.props.heroTitle,
+      showNext: !s.nextGone,
+      dismissNext: () => this.setState({ nextGone: true }),
+    };
+  }
+}
+</script>
+</body>
+</html>

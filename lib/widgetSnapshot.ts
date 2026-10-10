@@ -20,6 +20,7 @@ import { getLoggingStreak } from './loggingStreak';
 import { getActiveTranslationLanguage, translateUiString } from './i18n/translationStore';
 import { clearWidgetReveal, getWidgetPrivateMode } from './widgetPrivacy';
 import { localDayKey } from './localDay';
+import { accountWeekFigure, type WeeklySafeToSpend } from './weeklySafeToSpend';
 
 export const WIDGET_APP_GROUP = 'group.com.ammadd04.stashai';
 export const WIDGET_SNAPSHOT_KEY = 'widget_snapshot_v1';
@@ -91,8 +92,18 @@ export const WIDGET_DAY_UNAVAILABLE = 'unavailable';
 function applyHeroOverride(inputs: WidgetSnapshotInputs): WidgetSnapshotInputs {
     if (!heroOverride || heroOverride.userId !== inputs.userId) return inputs;
     if ('unavailable' in heroOverride.figure) return { ...inputs, heroUnavailable: true };
-    // A runway is not stretch mode: the hero shows its "of £X/day" caption.
-    return { ...inputs, ...heroOverride.figure, isStretchMode: false };
+    // A runway is not stretch mode: the hero shows its "of £X/day" caption. A runway or
+    // weekly plan also has no weekly figure: the widget mirrors the hero, which is daily then.
+    return { ...inputs, ...heroOverride.figure, isStretchMode: false, weekly: undefined };
+}
+
+/** The line under a weekly figure, budget or account: "of £X/week", or once over, where next week starts. */
+function weekSubline(week: WeeklySafeToSpend | null, money: (n: number) => string): string {
+    if (!week || week.noAllowance) return '';
+    if (week.left < 0) {
+        return week.nextWeek != null ? translateUiString('Next week starts at {amount}').replace('{amount}', money(week.nextWeek)) : '';
+    }
+    return week.total > 0 ? translateUiString('of {amount}/week').replace('{amount}', money(week.total)) : '';
 }
 
 export interface WidgetSubscription {
@@ -115,6 +126,10 @@ export interface WidgetAccountInput {
     isNegativeBalance?: boolean;
     spreadDays?: number;
     basis?: 'budget' | 'cash';
+    /** The account's own spend this week (lib/weeklySafeToSpend.ts accountWeekFigure). */
+    weekSpentBefore?: number;
+    weekSpentToday?: number;
+    weekElapsed?: number;
 }
 
 export interface WidgetSnapshotInputs {
@@ -129,6 +144,10 @@ export interface WidgetSnapshotInputs {
     subscriptions?: WidgetSubscription[];
     /** Hero pager pages (Total + linked accounts); undefined = no pager. */
     accounts?: WidgetAccountInput[];
+    /** The hero's weekly figure (lib/weeklySafeToSpend.ts). When present the widget
+     *  headlines the WEEK exactly as the hero does; absent (a runway / plan hero) it
+     *  shows the daily figure above as it always did. */
+    weekly?: WeeklySafeToSpend;
     /** Set by applyHeroOverride when the hero withholds today's figure. */
     heroUnavailable?: boolean;
     /** JS-only override; the shipped widget still reads its existing ringFraction. */
@@ -196,11 +215,15 @@ export async function buildWidgetSnapshot(
     // the hero would render it — never in stretch mode, never with no daily
     // budget ("OF £0.00/DAY" was a line the hero never shows). The spent-out
     // "From tomorrow" note keeps its own rule, same as the hero note.
-    const safeSubline = spentOut && projected != null && projected > 0
+    // Weekly hero: the same sentences the hero's ring carries, not the daily ones.
+    const wk = inputs.heroUnavailable ? null : inputs.weekly ?? null;
+    const dailySubline = spentOut && projected != null && projected > 0
         ? translateUiString('From tomorrow: {amount}/day').replace('{amount}', iso(projected))
         : !isStretchMode && dailyAllowance > 0
             ? translateUiString('of {amount}/day').replace('{amount}', iso(dailyAllowance))
             : '';
+    const weeklySubline = weekSubline(wk, iso);
+    const safeSubline = wk ? weeklySubline : dailySubline;
 
     let scoreValue = -1;
     try {
@@ -234,16 +257,20 @@ export async function buildWidgetSnapshot(
     // While the hero withholds today's figure no headline money ships at all
     // (the day sentinel below makes Swift show "Open Stash" regardless).
     const heroUnavailable = inputs.heroUnavailable === true;
+    // The headline figure: the week's (signed, so an overspent week reads "-£24.60" and says
+    // "Over this week") or, with no weekly figure, today's, floored at zero.
+    const headline = wk ? wk.left : Math.max(0, safeToSpend);
     const safeRemaining = heroUnavailable
         ? ''
         : balanceHidden
             ? '••••'
-            : formatMoney(Math.max(0, safeToSpend), currencyCode as CurrencyCode);
+            : formatMoney(headline, currencyCode as CurrencyCode);
     const safeRemainingCompact = heroUnavailable
         ? ''
         : balanceHidden
             ? '••'
-            : formatMoneyWhole(Math.floor(Math.max(0, safeToSpend)), currencyCode as CurrencyCode);
+            // trunc below zero: flooring an overspend would overstate it.
+            : formatMoneyWhole(headline < 0 ? Math.trunc(headline) : Math.floor(headline), currencyCode as CurrencyCode);
 
     // Per-account pages for the widget's "Account" picker — the hero pager's
     // exact figures and captions (account pages format in their OWN
@@ -264,8 +291,13 @@ export async function buildWidgetSnapshot(
         }
         const overdrawn = !!p.isNegativeBalance;
         const isCard = p.accountType === 'CREDIT_CARD';
-        const display = overdrawn ? (p.balanceMajor ?? 0) : p.amount;
-        const subline = overdrawn
+        // Weekly hero: a current account's page shows its week, as the hero pager does
+        // (lib/weeklySafeToSpend.ts accountWeekFigure), with the same "of £X/week" line.
+        const accountWeek = wk ? accountWeekFigure(p, wk) : null;
+        const display = accountWeek ? accountWeek.left : overdrawn ? (p.balanceMajor ?? 0) : p.amount;
+        const subline = accountWeek
+            ? weekSubline(accountWeek, n => formatIsolatedAmount('', formatMoneyAnyCurrency(n, p.currency)))
+            : overdrawn
             ? translateUiString(isCard ? 'Over limit' : 'Overdrawn')
             : isCard
                 ? translateUiString('Credit you can borrow')
@@ -303,9 +335,11 @@ export async function buildWidgetSnapshot(
         // No daily budget → full ring, matching the hero (audit R2), not the
         // grey at-the-line state. The grey state stays reserved for a real
         // spent-out day.
-        ringFraction: inputs.emptyRing ? 0 : dailyAllowance > 0
-            ? Math.min(1, Math.max(0, safeToSpend / dailyAllowance))
-            : 1,
+        ringFraction: wk
+            ? (wk.noAllowance ? 1 : wk.progress)
+            : inputs.emptyRing ? 0 : dailyAllowance > 0
+                ? Math.min(1, Math.max(0, safeToSpend / dailyAllowance))
+                : 1,
         scoreValue,
         streakDays,
         // Only the daily spending figure is private. Next bill stays readable.
@@ -318,7 +352,7 @@ export async function buildWidgetSnapshot(
         // absent (a pre-upgrade snapshot). System UI (the gallery card and the
         // Edit Widget picker) localizes separately via the extension's String
         // Catalog, following the DEVICE language as system surfaces should.
-        labelLeftToday: translateUiString('Left today'),
+        labelLeftToday: translateUiString(wk ? (wk.left < 0 ? 'Over this week' : 'Left this week') : 'Left today'),
         labelMoneyHealth: translateUiString('Money health'),
         labelOutOf100: translateUiString('out of 100'),
         labelRunAudit: translateUiString('run an audit'),
@@ -327,15 +361,16 @@ export async function buildWidgetSnapshot(
         labelNextBill: translateUiString('Next bill'),
         labelNoneTracked: translateUiString('None tracked'),
         labelOpenStash: translateUiString('Open Stash'),
-        labelOpenStashSub: translateUiString("to refresh today's number"),
+        labelOpenStashSub: translateUiString(wk ? "to refresh this week's number" : "to refresh today's number"),
         labelAllAccounts: translateUiString('All accounts'),
         // Private widgets: Swift masks the money metrics unless a reveal window
         // (lib/widgetPrivacy.ts) is open. Bill names/dates, streak and score
         // remain visible; bill amounts follow the same reveal as the allowance.
         privateMode,
         labelTapToReveal: translateUiString('Tap to reveal'),
-        // The LOCAL calendar day this figure belongs to. "Left today" is a
-        // per-day quantity: Swift compares this with the day it is rendering
+        // The LOCAL calendar day this figure belongs to. Even the weekly figure moves
+        // with the day (the days left, the daily average), so it keeps the per-day
+        // staleness rule: Swift compares this with the day it is rendering
         // and shows the neutral "Open Stash" state once they differ, instead of
         // yesterday's figure until the 48h cutoff (audit B4).
         dayKey: heroUnavailable ? WIDGET_DAY_UNAVAILABLE : localDayKey(now),

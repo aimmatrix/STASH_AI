@@ -1,3 +1,8 @@
+/**
+ * @jest-environment ./__tests__/helpers/tzJestEnvironment.js
+ * @jest-environment-options {"tz": "Europe/London"}
+ */
+
 // __tests__/scanParsing.test.ts
 //
 // Pure-logic tests for the screenshot transaction scanner. lib/scanParsing has
@@ -6,8 +11,10 @@
 import {
     duplicateFetchSinceISO,
     flagDuplicates,
+    localDateOfISO,
     looksLikeSubscription,
     normalizeMerchant,
+    parseScanBalance,
     parseScanResult,
     totalOutgoing,
     type RecentTransactionLike,
@@ -188,6 +195,31 @@ describe('flagDuplicates', () => {
         expect(flagged[1].duplicate).toBe(false);
     });
 
+    it('a similar charge on a DIFFERENT nearby day is kept (repeat purchase) with a similarTo hint', () => {
+        const recent: RecentTransactionLike[] = [
+            { merchant: 'Tesco', amount: -12.5, created_at: '2026-06-07T12:00:00Z' },
+            { merchant: 'Tesco', amount: -12.5, created_at: '2026-06-08T12:00:00Z' },
+        ];
+        const flagged = flagDuplicates(scanned, recent);
+        expect(flagged[0]).toMatchObject({ duplicate: false, duplicateReason: null, similarTo: '2026-06-08' });
+        expect(flagged[1].similarTo).toBeNull();
+    });
+
+    it('a same-day match wins over a nearby-day match', () => {
+        const recent: RecentTransactionLike[] = [
+            { merchant: 'Tesco', amount: -12.5, created_at: '2026-06-08T12:00:00Z' },
+            { merchant: 'Tesco', amount: -12.5, created_at: '2026-06-09T12:00:00Z' },
+        ];
+        expect(flagDuplicates(scanned, recent)[0]).toMatchObject({ duplicate: true, duplicateReason: 'history' });
+    });
+
+    it('a match more than the window away is neither a duplicate nor a hint', () => {
+        const recent: RecentTransactionLike[] = [
+            { merchant: 'Tesco', amount: -12.5, created_at: '2026-06-04T12:00:00Z' },
+        ];
+        expect(flagDuplicates(scanned, recent)[0]).toMatchObject({ duplicate: false, similarTo: null });
+    });
+
     it('does not flag when the amount differs or the date is far away', () => {
         const recent: RecentTransactionLike[] = [
             { merchant: 'Tesco', amount: -11.5, created_at: '2026-06-09T18:30:00Z' },
@@ -229,6 +261,91 @@ describe('flagDuplicates', () => {
         ];
         flagDuplicates(scanned, recent);
         expect(scanned[0].duplicate).toBe(false);
+    });
+});
+
+// This file runs in Europe/London (docblock above). 23:30Z on 9 June is 00:30
+// BST on 10 June, so the candidate's LOCAL day differs from its UTC day: a
+// UTC-based comparison would call the 10 June row "nearby", not a duplicate.
+describe('flagDuplicates — candidate day is the local calendar date', () => {
+    const recent: RecentTransactionLike[] = [
+        { merchant: 'Lime', amount: -6.99, created_at: '2026-06-09T23:30:00Z' },
+    ];
+    const rows = parseScanResult(JSON.stringify({
+        transactions: [
+            { merchant: 'Lime', amount: 6.99, date: '2026-06-10', direction: 'expense', category: 'Transport' },
+            { merchant: 'Lime', amount: 6.99, date: '2026-06-09', direction: 'expense', category: 'Transport' },
+        ],
+    }), TODAY);
+
+    it('the zone really is Europe/London in June (a test that silently ran in UTC proves nothing)', () => {
+        expect(localDateOfISO('2026-06-09T23:30:00Z')).toBe('2026-06-10');
+        expect(localDateOfISO('2026-06-09T23:30:00Z')).not.toBe('2026-06-09T23:30:00Z'.slice(0, 10));
+        expect(localDateOfISO('not a date')).toBeNull();
+    });
+
+    it('matches on the local day, not the UTC day', () => {
+        const flagged = flagDuplicates(rows, recent);
+        expect(flagged[0]).toMatchObject({ duplicate: true, duplicateReason: 'history', similarTo: null });
+        expect(flagged[1]).toMatchObject({ duplicate: false, duplicateReason: null, similarTo: '2026-06-10' });
+    });
+});
+
+describe('parseScanResult — extra balance key', () => {
+    it('still parses rows when the payload also carries a balance', () => {
+        const raw = JSON.stringify({
+            transactions: [{ merchant: 'Tesco', amount: 12.5, date: '2026-06-09', direction: 'expense', category: 'Food' }],
+            balance: { amount: 826.77, currency: 'GBP' },
+        });
+        const rows = parseScanResult(raw, TODAY);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ merchant: 'Tesco', similarTo: null });
+    });
+});
+
+describe('parseScanBalance', () => {
+    const wrap = (balance: unknown) => JSON.stringify({ transactions: [], balance });
+
+    it('reads a happy-path balance', () => {
+        expect(parseScanBalance(wrap({ amount: 826.77, currency: 'GBP' }))).toEqual({ amount: 826.77, currency: 'GBP' });
+    });
+
+    it('is null when the balance key is missing (old server), null or empty text', () => {
+        expect(parseScanBalance(JSON.stringify({ transactions: [] }))).toBeNull();
+        expect(parseScanBalance(wrap(null))).toBeNull();
+        expect(parseScanBalance('')).toBeNull();
+        expect(parseScanBalance(JSON.stringify([{ merchant: 'x', amount: 1 }]))).toBeNull();
+    });
+
+    it('is null for garbage and never throws', () => {
+        expect(parseScanBalance('not json at all')).toBeNull();
+        expect(parseScanBalance('{"balance": {"amount": ')).toBeNull();
+        expect(parseScanBalance(undefined as unknown as string)).toBeNull();
+        expect(parseScanBalance(wrap('826.77'))).toBeNull();
+        expect(parseScanBalance(wrap({ amount: 'lots', currency: 'GBP' }))).toBeNull();
+        expect(parseScanBalance(wrap({ amount: '£826.77', currency: 'GBP' }))).toBeNull();
+        expect(parseScanBalance(wrap({ amount: null }))).toBeNull();
+        expect(parseScanBalance(wrap({ amount: 99_999_999, currency: 'GBP' }))).toBeNull();
+        expect(parseScanBalance(wrap({ amount: Infinity }))).toBeNull();
+    });
+
+    it('tolerates fences and prose around the JSON', () => {
+        const fenced = '```json\n' + wrap({ amount: 10, currency: 'gbp' }) + '\n```';
+        expect(parseScanBalance(fenced)).toEqual({ amount: 10, currency: 'GBP' });
+        expect(parseScanBalance('Here: ' + wrap({ amount: 10, currency: 'GBP' }) + ' done')).toEqual({ amount: 10, currency: 'GBP' });
+    });
+
+    it('allows a negative (overdrawn) balance, plain numeric strings, and rounds to 2dp', () => {
+        expect(parseScanBalance(wrap({ amount: -42.5, currency: 'GBP' }))).toEqual({ amount: -42.5, currency: 'GBP' });
+        expect(parseScanBalance(wrap({ amount: '826.77', currency: 'GBP' }))?.amount).toBe(826.77);
+        expect(parseScanBalance(wrap({ amount: 10.456, currency: 'GBP' }))?.amount).toBe(10.46);
+    });
+
+    it('currency is an uppercase 3-letter code or null', () => {
+        expect(parseScanBalance(wrap({ amount: 1, currency: 'Pounds' }))?.currency).toBeNull();
+        expect(parseScanBalance(wrap({ amount: 1, currency: null }))?.currency).toBeNull();
+        expect(parseScanBalance(wrap({ amount: 1 }))?.currency).toBeNull();
+        expect(parseScanBalance(wrap({ amount: 0, currency: 'USD' }))).toEqual({ amount: 0, currency: 'USD' });
     });
 });
 

@@ -94,6 +94,7 @@ import { BankNameSheet } from '../../components/BankNameSheet';
 import { SafeToSpendWhySheet } from '../../components/SafeToSpendWhySheet';
 import { planPagerPages, resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
 import { resolveGoalHoldTotal } from '../../lib/heroGoalHold';
+import { weeklyAiFigures } from '../../lib/weeklySafeToSpend';
 import { setWidgetHeroOverride, widgetHeroOverrideFor } from '../../lib/widgetSnapshot';
 import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/whatsStashDoesSlides';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
@@ -115,6 +116,9 @@ import { DASHBOARD_INVALIDATE_EVENT } from '../../lib/offlineEvents';
 import type { LogSheetEntry } from '../../lib/analytics';
 import { RoastMeModal } from '../../components/RoastMeModal';
 import { CoachStylePrompt } from '../../components/CoachStylePrompt';
+import { ScanGiftPopup } from '../../components/ScanGiftPopup';
+import { useScanAccess } from '../../hooks/useScanAccess';
+import { hasScanToGift, hasSeenScanGift, markScanGiftSeen } from '../../lib/scanGiftPopup';
 import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
 import { PlanHomeRow, PlanHomeDateSheet } from '../../components/plan/PlanHomeRow';
 import { usePlanWeek } from '../../hooks/usePlanWeek';
@@ -184,10 +188,15 @@ import { fetchGiveawayStatus, type GiveawayStatus } from '../../lib/giveaway';
 import { shareGiveawayInvite } from '../../lib/referral';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
+import { buildWeeklyStsIntroSlides, hasSeenWeeklyStsIntro, isWeeklyStsIntroAudience, markWeeklyStsIntroSeen } from '../../lib/weeklyStsIntro';
 import { formatBalance } from '../../lib/banking/trueLayer';
 import { syncAllBankProviders } from '../../lib/banking/enableBanking';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests, consumeBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getCachedTile, setCachedTile } from '../../lib/tileCache';
+import { isFocusedHomeEnabled } from '../../lib/homeFocused';
+import { NEXT_STEP_PRIORITY, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
+import { calendarDaysBetween } from '../../utils/calendarDays';
+import { formatDayMonth } from '../../lib/plan/planMath';
 
 interface CardAlert {
   id: string;
@@ -360,6 +369,57 @@ const asyncTileSkeletonStyles = StyleSheet.create({
   },
 });
 
+/** Automatic cards that Focused Home draws through the next-step slot instead. */
+const FOCUSED_SLOT_WIDGET_IDS: DashboardWidgetId[] = ['incomeModeCatchUp', 'recalibrate', 'habitChange'];
+
+/** Focused Home next-step slot: where the runway setup card's "No thanks" is remembered. */
+const RUNWAY_SETUP_DISMISSED_PREFIX = '@stashai:home_runway_setup_dismissed:v1:';
+
+/**
+ * One next-step candidate. Every candidate stays mounted so it can run its own
+ * eligibility (several cards decide that from async data and render nothing
+ * when they have nothing to say). `onContent` reports whether it drew anything;
+ * only the slot's winner is visible, the others are collapsed to zero height
+ * and hidden from VoiceOver and touch.
+ */
+function SlotItem({ id, winner, onContent, children }: {
+  id: NextStepId;
+  winner: NextStepId | null;
+  onContent: (id: NextStepId, hasContent: boolean) => void;
+  children: React.ReactNode;
+}) {
+  const active = winner === id;
+  const hadContent = useRef(false);
+  const emptyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (emptyTimer.current) clearTimeout(emptyTimer.current); }, []);
+  // Content shows at once. "Nothing to show" waits a moment, because several
+  // cards render null until an async read lands; and a card that had content and
+  // loses it (X, answered) reports straight away.
+  const handleLayout = (height: number) => {
+    if (emptyTimer.current) { clearTimeout(emptyTimer.current); emptyTimer.current = null; }
+    if (height > 0) {
+      hadContent.current = true;
+      onContent(id, true);
+    } else if (hadContent.current) {
+      onContent(id, false);
+    } else {
+      emptyTimer.current = setTimeout(() => { emptyTimer.current = null; onContent(id, false); }, 700);
+    }
+  };
+  return (
+    <View
+      style={active ? undefined : styles.slotCollapsed}
+      pointerEvents={active ? 'auto' : 'none'}
+      accessibilityElementsHidden={!active}
+      importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+    >
+      <View collapsable={false} onLayout={(e) => handleLayout(e.nativeEvent.layout.height)}>
+        {children}
+      </View>
+    </View>
+  );
+}
+
 export default function DashboardScreen() {
   const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
@@ -403,6 +463,11 @@ export default function DashboardScreen() {
   // inside setTimeout callbacks, same as the recap/tour/roast flags.
   const [bankNameSheetVisible, setBankNameSheetVisible] = useState(false);
   const bankNamePromptVisibleRef = useRef(false);
+  // One-time "you've got 1 free scan" gift (components/ScanGiftPopup). The ref
+  // mirrors the state for the same setTimeout reason as the flags above.
+  const [scanGiftVisible, setScanGiftVisible] = useState(false);
+  const scanGiftVisibleRef = useRef(false);
+  const scanAccess = useScanAccess();
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
   // Eligible-and-waiting: see `notifPromptPending` in dashboardModalSequence.ts.
   const [notifPromptPending, setNotifPromptPending] = useState(false);
@@ -428,6 +493,10 @@ export default function DashboardScreen() {
   // two ever shows on a given mount.
   const [whatsNewSlides, setWhatsNewSlides] = useState<TourSlide[] | null>(null);
   const whatsNewVisibleRef = useRef(false);
+  // Which deck that slot is showing: the per-release one, or the one-time
+  // "Goodbye daily, hello weekly" deck (lib/weeklyStsIntro.ts). They share the
+  // slot so every other prompt waits for either in the same way.
+  const whatsNewKindRef = useRef<'release' | 'weekly_intro'>('release');
   const [paywallVisible, setPaywallVisible] = useState(false);
   // Solon flag tap → "Call or text?" chooser. Non-null = sheet open for that
   // flagged item; only set when no contact preference is stored
@@ -849,6 +918,7 @@ export default function DashboardScreen() {
     coachPromptVisible,
     notifPromptPending,
     planDateSheetVisible: planDateOpen,
+    scanGiftVisible,
   }), [
     planDateOpen,
     paywallVisible,
@@ -865,6 +935,7 @@ export default function DashboardScreen() {
     roastPromptVisible,
     giveawayCardVisible,
     coachPromptVisible,
+    scanGiftVisible,
   ]);
 
   const getCurrentDashboardModalState = useCallback(
@@ -879,6 +950,7 @@ export default function DashboardScreen() {
       bankNamePromptVisible: bankNamePromptVisibleRef.current,
       giveawayCardVisible: giveawayCardVisibleRef.current,
       coachPromptVisible: coachPromptVisibleRef.current,
+      scanGiftVisible: scanGiftVisibleRef.current,
     }),
     [dashboardModalState],
   );
@@ -1004,6 +1076,7 @@ export default function DashboardScreen() {
         openTimer = setTimeout(() => {
           if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
           if (deferSecondaryPrompts()) return;
+          whatsNewKindRef.current = 'release';
           whatsNewVisibleRef.current = true;
           setWhatsNewSlides(slides);
           Analytics.whatsNewShown({ version });
@@ -1232,6 +1305,20 @@ export default function DashboardScreen() {
   const handleWhatsNewClose = useCallback((reason: FeatureTourCloseReason, meta?: { slideId?: string; route?: string }) => {
     whatsNewVisibleRef.current = false;
     setWhatsNewSlides(null);
+    if (whatsNewKindRef.current === 'weekly_intro') {
+      whatsNewKindRef.current = 'release';
+      // Once per user. An interruption (focus moved under the launch overlay)
+      // keeps it due, so it comes back on the next dashboard focus.
+      if (reason !== 'interrupted') {
+        void markWeeklyStsIntroSeen(user?.id, reason === 'skipped' ? 'dismissed' : 'acted');
+      }
+      Analytics.weeklyStsIntroClosed({
+        reason,
+        slide_id: meta?.slideId ?? null,
+        route: meta?.route ?? null,
+      });
+      return;
+    }
     // Always stamp the current version seen — this deck shouldn't reappear
     // until the next update, whether they finished it, skipped, or tapped in.
     // A focus interruption is different: the deck may still be underneath the
@@ -1243,7 +1330,7 @@ export default function DashboardScreen() {
       slide_id: meta?.slideId ?? null,
       route: meta?.route ?? null,
     });
-  }, []);
+  }, [user?.id]);
 
   // Notification permission pre-prompt — the first prompt after the first-run
   // stamp, ahead of everything else. In the quiet first days it also waits
@@ -1477,6 +1564,69 @@ export default function DashboardScreen() {
       if (timer) clearTimeout(timer);
     };
   }, [user?.id, data, deferSecondaryPrompts, inQuietDays]);
+
+  // ── "You've got 1 free scan" gift ──────────────────────────────────────────
+  //
+  // A free account already has one lifetime scan (useScanAccess) and nobody
+  // knew, so Home says so ONCE and offers to use it. The server's count decides
+  // who is eligible (hasScanToGift: not Pro, one left, count known); the
+  // seen-key decides who has been told. Same discipline as the invites above:
+  // deferred behind the blocking-modal rules, and the key is written when the
+  // popup is SHOWN so an ignored gift is not nagged about.
+  //
+  // Deliberately NOT behind inQuietDays, unlike the invites above: it is the
+  // one popup that helps a new account do the thing we ask of it (log spending),
+  // and the first-run chain + deferSecondaryPrompts() still keep it off every
+  // other surface. A free account that has spent its scan never sees it.
+  const scanGiftAttemptedUserRef = useRef<string | null>(null);
+  const scanGiftEligible = hasScanToGift(scanAccess);
+  useEffect(() => {
+    const userId = user?.id;
+    if (!userId || !data || !isFocused || !scanGiftEligible) return;
+    if (scanGiftAttemptedUserRef.current === userId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    (async () => {
+      try {
+        if (await hasSeenScanGift(userId) || cancelled) return;
+        if (deferSecondaryPrompts()) return; // retry on a later render
+        timer = setTimeout(() => {
+          if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
+          if (deferSecondaryPrompts()) return;
+          scanGiftAttemptedUserRef.current = userId;
+          void markScanGiftSeen(userId);
+          scanGiftVisibleRef.current = true;
+          setScanGiftVisible(true);
+          try { Analytics.scanGiftShown(); } catch { /* best-effort */ }
+        }, 2000);
+      } catch {
+        // ignore: a storage failure just means no popup this session
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+    // deferSecondaryPrompts is re-created whenever any blocking surface changes,
+    // which is exactly when this should re-evaluate.
+  }, [user?.id, data, isFocused, scanGiftEligible, deferSecondaryPrompts]);
+
+  const closeScanGift = useCallback(() => {
+    scanGiftVisibleRef.current = false;
+    setScanGiftVisible(false);
+  }, []);
+
+  const handleScanGiftDismiss = useCallback(() => {
+    closeScanGift();
+    try { Analytics.scanGiftDismissed(); } catch { /* best-effort */ }
+  }, [closeScanGift]);
+
+  const handleScanGiftUse = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    closeScanGift();
+    try { Analytics.scanGiftUsed(); } catch { /* best-effort */ }
+    router.push('/scan-expenses' as Href);
+  }, [closeScanGift, router]);
 
   const closeCoachPrompt = useCallback(() => {
     coachPromptVisibleRef.current = false;
@@ -2063,6 +2213,12 @@ export default function DashboardScreen() {
     [activeRunwayState, allowanceUnavailable, data?.safeToSpendPages, heroFigure.source, heroFigure.safeToSpend]);
   const heroSafeToSpend = heroFigure.safeToSpend;
   const dailyBudget = heroFigure.dailyAllowance;
+  // The hero headlines the WEEK (lib/weeklySafeToSpend.ts) whenever the figure is the
+  // ordinary budget one. A runway or a weekly plan has its own numbers, and a snapshot
+  // cached before the weekly figure existed has none: those keep the daily hero.
+  const heroWeekly = heroFigure.source === 'budget' ? data?.weekly ?? null : null;
+  // The same week as plain numbers for the AI surfaces (memoised: the Whisper card is memo'd).
+  const heroWeeklyAi = useMemo(() => weeklyAiFigures(heroWeekly), [heroWeekly]);
 
   // The tour's opening scene shows the viewer's own number once it has loaded,
   // including a real zero or a negative, once the runway read has settled (that
@@ -2072,10 +2228,38 @@ export default function DashboardScreen() {
   const tourHero = useMemo(
     () => (runwaySettled && (activeRunwayState || data) && !runwayUnavailable && !allowanceUnavailable
       && Number.isFinite(heroSafeToSpend)
-      ? { amount: heroSafeToSpend, symbol: currencySymbol }
+      ? { amount: heroWeekly ? heroWeekly.left : heroSafeToSpend, symbol: currencySymbol, weekly: !!heroWeekly }
       : undefined),
-    [runwaySettled, activeRunwayState, data, runwayUnavailable, allowanceUnavailable, heroSafeToSpend, currencySymbol],
+    [runwaySettled, activeRunwayState, data, runwayUnavailable, allowanceUnavailable, heroSafeToSpend, heroWeekly, currencySymbol],
   );
+
+  // "Goodbye daily, hello weekly" (lib/weeklyStsIntro.ts): once, for an account
+  // that had the daily headline, as soon as its hero has loaded as the weekly
+  // figure. It opens after the tour's 900ms slot and never stacks on another
+  // prompt: if anything is up it skips and tries again on the next focus.
+  const weeklyIntroReady = !!heroWeekly && isWeeklyStsIntroAudience(user?.created_at, inFirstDays);
+  useEffect(() => {
+    if (!tourUserId || !isFocused || !weeklyIntroReady) return;
+    let cancelled = false;
+    let openTimer: ReturnType<typeof setTimeout> | null = null;
+    (async () => {
+      if ((await hasSeenWeeklyStsIntro(tourUserId)) || cancelled) return;
+      openTimer = setTimeout(() => {
+        if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
+        if (tourVisibleRef.current || whatsNewVisibleRef.current || deferSecondaryPrompts()) return;
+        whatsNewKindRef.current = 'weekly_intro';
+        whatsNewVisibleRef.current = true;
+        setWhatsNewSlides(buildWeeklyStsIntroSlides());
+        Analytics.weeklyStsIntroShown();
+      }, 1500);
+    })().catch(() => {
+      // Never block the dashboard on this.
+    });
+    return () => {
+      cancelled = true;
+      if (openTimer) clearTimeout(openTimer);
+    };
+  }, [tourUserId, isFocused, weeklyIntroReady, deferSecondaryPrompts]);
 
   // Mirror the resolved runway / weekly-plan figure onto the widget. Budget
   // figures keep the dashboard engine's existing write path.
@@ -2272,6 +2456,172 @@ export default function DashboardScreen() {
     refetch(); // Re-fetch to update Safe-to-Spend
   }, [refetch]);
 
+  // ── Focused Home (lib/homeFocused.ts; spec docs/design/home-focused-build-spec-2026-10-08.md) ──
+  // Computed once per mount. False = Home renders exactly as it always has.
+  const focusedHome = useMemo(() => isFocusedHomeEnabled(), []);
+  // The unavailable state: the number could not be worked out (offline / failed).
+  // Everything else on Home is hidden; Add expense stays.
+  // A weekly plan still loading also reads as "unavailable" in the hero figure. That is a
+  // normal load, not a failure: keep the full layout and let the hero show its loading look.
+  const planStillLoading = allowanceUnavailable && !activeRunwayState && !runwayUnavailable && plan.status === 'loading';
+  const unavailableOnly = focusedHome && allowanceUnavailable && !planStillLoading;
+
+  // Layer A: the Pro banner is the only optional status item. It decides for
+  // itself whether to draw, so we measure it; Plan Pro card and the tip's
+  // "Upgrade to Pro" line wait for it.
+  const [proBannerShown, setProBannerShown] = useState(false);
+  const [proBannerMeasured, setProBannerMeasured] = useState(false);
+  const handleProBannerLayout = useCallback((height: number) => {
+    setProBannerShown(height > 0);
+    setProBannerMeasured(true);
+  }, []);
+
+  // Layer C: the next-step slot. At most one card, picked by pickNextStep.
+  const [slotContent, setSlotContent] = useState<Partial<Record<NextStepId, boolean>>>({});
+  const reportSlotContent = useCallback((id: NextStepId, hasContent: boolean) => {
+    setSlotContent((prev) => (prev[id] === hasContent ? prev : { ...prev, [id]: hasContent }));
+  }, []);
+  // A dismissal (or an answered card) empties the slot for the rest of this mount.
+  const [slotLatched, setSlotLatched] = useState(false);
+  const slotShownRef = useRef<NextStepId | null>(null);
+  const slotFiredRef = useRef<Set<NextStepId>>(new Set());
+  const [runwaySetupDismissed, setRunwaySetupDismissed] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!focusedHome || !user?.id) return;
+    let cancelled = false;
+    setRunwaySetupDismissed(null);
+    AsyncStorage.getItem(`${RUNWAY_SETUP_DISMISSED_PREFIX}${user.id}`)
+      .then((v) => { if (!cancelled) setRunwaySetupDismissed(v === '1'); })
+      .catch(() => { if (!cancelled) setRunwaySetupDismissed(false); });
+    return () => { cancelled = true; };
+  }, [focusedHome, user?.id]);
+  // The runway read can flicker back to "loading" on a refresh; once it has
+  // settled the setup card must not count as lost.
+  const runwaySettledOnceRef = useRef(false);
+  if (runwaySettled) runwaySettledOnceRef.current = true;
+  const runwaySetupEligible = focusedHome
+    && runwaySettledOnceRef.current
+    && !activeRunwayState
+    && !runwayReadFailed
+    && runwaySetupDismissed === false
+    && (incomeMode === 'student' || effectiveIncomeMode(incomeMode) === 'none');
+  const slotEnabled = focusedHome && !editMode && !!user && !unavailableOnly;
+  // true / false once known; 'unknown' until a measured card has reported (or the
+  // runway read has settled). Nothing below an unknown candidate may win or mount.
+  const measuredState = (id: NextStepId): boolean | 'unknown' => (slotContent[id] === undefined ? 'unknown' : slotContent[id] === true);
+  const runwayPending = !runwaySettledOnceRef.current || runwaySetupDismissed === null;
+  const slotEligibility: Record<NextStepId, boolean | 'unknown'> = {
+    income_question: measuredState('income_question'),
+    plan_check: !!overDaysState,
+    runway_setup: focusedHome && runwayPending ? 'unknown' : runwaySetupEligible,
+    friend_request: measuredState('friend_request'),
+    reminders_off: measuredState('reminders_off'),
+    widget_tip: measuredState('widget_tip'),
+    student_verification: measuredState('student_verification'),
+    habit_change: measuredState('habit_change'),
+    budget_rebalance: measuredState('budget_rebalance'),
+    layout_offer: modeLayoutNudge.shouldShow,
+  };
+  // The card that was showing has gone (X, answered, or fixed): the slot stays
+  // empty this visit rather than promoting the next one.
+  const slotLostShown = slotShownRef.current !== null && slotEligibility[slotShownRef.current] === false;
+  // Progressive mounting: a candidate mounts only once every higher-priority one is
+  // known to have nothing to show (computed false, or measured as drawing nothing).
+  // Nothing below the winner mounts, so a card that cannot win never runs its own
+  // impression analytics, seen-caps, fetches or alerts.
+  const slotMount: Record<NextStepId, boolean> = {
+    income_question: false, plan_check: false, runway_setup: false, friend_request: false,
+    reminders_off: false, widget_tip: false, student_verification: false,
+    habit_change: false, budget_rebalance: false, layout_offer: false,
+  };
+  {
+    let blocked = !slotEnabled || slotLatched || slotLostShown;
+    for (const id of NEXT_STEP_PRIORITY) {
+      if (inQuietDays && !isQuietDayCandidate(id)) continue;
+      slotMount[id] = !blocked;
+      if (slotEligibility[id] !== false) blocked = true;
+    }
+  }
+  // Once a card has been shown this mount it holds the slot: a higher card that
+  // reports late (after the grace delay) does not displace it.
+  const slotHeld = slotShownRef.current !== null && slotEligibility[slotShownRef.current] === true ? slotShownRef.current : null;
+  const slotWinner: NextStepId | null = slotEnabled && !slotLatched && !slotLostShown
+    ? (slotHeld ?? pickNextStep(
+        NEXT_STEP_PRIORITY.map((id) => ({ id, eligible: slotEligibility[id] })),
+        { quietDays: inQuietDays },
+      ))
+    : null;
+  useEffect(() => {
+    if (!slotEnabled) return;
+    if (slotLostShown && !slotLatched) {
+      track('home_slot_dismissed', { candidate: slotShownRef.current });
+      slotShownRef.current = null;
+      setSlotLatched(true);
+      return;
+    }
+    if (slotWinner && !slotFiredRef.current.has(slotWinner)) {
+      slotFiredRef.current.add(slotWinner);
+      slotShownRef.current = slotWinner;
+      track('home_slot_shown', { candidate: slotWinner });
+    }
+  }, [slotEnabled, slotLostShown, slotLatched, slotWinner]);
+  /** The X on a slot card. */
+  const dismissSlot = useCallback((id: NextStepId) => {
+    track('home_slot_dismissed', { candidate: id });
+    slotShownRef.current = null;
+    setSlotLatched(true);
+  }, []);
+  const dismissRunwaySetup = useCallback(() => {
+    if (user?.id) {
+      AsyncStorage.setItem(`${RUNWAY_SETUP_DISMISSED_PREFIX}${user.id}`, '1').catch(() => {});
+    }
+    setRunwaySetupDismissed(true);
+    dismissSlot('runway_setup');
+  }, [user?.id, dismissSlot]);
+  const handleExplainRunway = useCallback(() => {
+    Haptics.selectionAsync().catch(() => {});
+    router.push('/runway' as Href);
+  }, [router]);
+
+  // What left the hero moves into the Why sheet (hero: HERO's job to show it there).
+  const focusedWhyHint = useMemo(() => {
+    if (!focusedHome || !data || planFigure || allowanceUnavailable) return null;
+    if (data.todayWindfall > 0) {
+      return translateUiString('Includes {amount} windfall').replace('{amount}', formatMoney(data.todayWindfall, currencyCode));
+    }
+    if (data.incomeCadenceLabel) return translateUiString(data.incomeCadenceLabel);
+    if (data.isStretchMode) return translateUiString('Log income via Add Cash when received');
+    return null;
+  }, [focusedHome, data, planFigure, allowanceUnavailable, currencyCode]);
+  const focusedUpcomingBill = useMemo(() => {
+    if (!focusedHome || !cashflowSummary) return null;
+    const today = new Date();
+    let best: { name: string; date: Date; iso: string; amountMinor: number } | null = null;
+    for (const due of cashflowSummary.subscriptions.dueThisCycle) {
+      const iso = due.nextBillingDate?.slice(0, 10);
+      const date = iso ? new Date(`${iso}T12:00:00`) : null;
+      if (!iso || !date || Number.isNaN(date.getTime()) || due.amountMinor <= 0) continue;
+      if (calendarDaysBetween(today, date) < 0) continue;
+      if (!best || date < best.date) best = { name: due.name, date, iso, amountMinor: due.amountMinor };
+    }
+    if (!best) return null;
+    const diff = calendarDaysBetween(today, best.date);
+    const lang = getActiveTranslationLanguage();
+    let dayLabel: string;
+    try {
+      dayLabel = diff === 0
+        ? translateUiString('Today')
+        : diff === 1
+          ? translateUiString('Tomorrow')
+          : diff < 7
+            ? best.date.toLocaleDateString(lang, { weekday: 'long' })
+            : formatDayMonth(best.iso, lang);
+    } catch {
+      dayLabel = formatDayMonth(best.iso, lang);
+    }
+    return { name: best.name, dayLabel, amount: best.amountMinor / currencyMinorUnitFactor(currencyCode) };
+  }, [focusedHome, cashflowSummary, currencyCode]);
+
   // FIX (BUG-26-2): when the dashboard can't load data AND the device is
   // offline, still render the FAB so the user can queue a transaction.
   // Previously all three no-data branches rendered a full-screen spinner /
@@ -2286,6 +2636,20 @@ export default function DashboardScreen() {
               <RefreshControl refreshing={refreshing} onRefresh={refetch} tintColor="#10B981" colors={['#10B981']} />
             }
           >
+            {focusedHome ? (
+              // Focused Home: the hero's own unavailable card (grey ring, plain
+              // words, Try again, and the "you can still add an expense" line).
+              React.createElement(BalanceHeader, {
+                focused: true,
+                allowanceUnavailable: true,
+                safeToSpend: 0,
+                walletBalance: 0,
+                currencyCode: currencyCode || 'GBP',
+                onEditWallet: () => {},
+                onRetry: () => { refetch(); },
+                offline: !isOnline,
+              })
+            ) : (
             <View style={{ paddingVertical: 80, alignItems: 'center', gap: 12 }}>
               <WifiOff size={44} color="#6B7280" strokeWidth={1.75} accessible={false} />
               <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '700', textAlign: 'center' }}>
@@ -2311,6 +2675,7 @@ export default function DashboardScreen() {
                 <Text style={{ color: '#9CA3AF', fontSize: 14, fontWeight: '600' }}>Retry</Text>
               </Pressable>
             </View>
+            )}
           </ScrollView>
           <Pressable
             ph-label="home.add-expense-offline"
@@ -2348,6 +2713,7 @@ export default function DashboardScreen() {
     if (!isOnline) {
       return renderOfflineFallback('We couldn\'t reach our servers.');
     }
+    if (focusedHome) return renderOfflineFallback('');
     return (
       <View style={styles.loadingContainer}>
         <Text style={{ color: '#EF4444', fontSize: 16, textAlign: 'center', marginBottom: 16, paddingHorizontal: 32 }}>
@@ -2371,6 +2737,7 @@ export default function DashboardScreen() {
     if (!isOnline) {
       return renderOfflineFallback('We couldn\'t reach our servers.');
     }
+    if (focusedHome) return renderOfflineFallback('');
     return (
       <View style={styles.loadingContainer}>
         <Text style={{ color: '#EF4444', fontSize: 16, textAlign: 'center', marginBottom: 16, paddingHorizontal: 32 }}>
@@ -2536,6 +2903,7 @@ export default function DashboardScreen() {
               ph-label="home.whisper"
               ref={aiWhisperRef}
               safeToSpend={heroSafeToSpend}
+              weekly={heroWeeklyAi}
               totalLocked={d.totalLocked}
               recentTransactions={d.recentTransactions}
               currencySymbol={currencySymbol}
@@ -2547,6 +2915,8 @@ export default function DashboardScreen() {
               userId={user?.id}
               onPress={handleWhisperWeeklyRecap}
               onOpenBudgets={handleOpenBudgetModal}
+              focused={focusedHome}
+              hideUpgrade={focusedHome && proBannerShown}
             />
           </View>
         );
@@ -2568,7 +2938,7 @@ export default function DashboardScreen() {
       case 'incomeModeCatchUp':
         // Self-hides once the user has an income_mode or retires the nudge —
         // always mount it and let the card decide.
-        return user ? <IncomeModeCatchUpCard userId={user.id} /> : null;
+        return user ? <IncomeModeCatchUpCard userId={user.id} focused={focusedHome} /> : null;
 
       case 'runway':
         // Renders its own empty state (the setup entry point), so it always
@@ -2618,14 +2988,16 @@ export default function DashboardScreen() {
                 sheet the goals list uses. */}
             <Pressable
               ph-label="home.top-goal-add"
-              style={styles.topGoalAddBtn}
+              style={focusedHome ? [styles.topGoalAddBtn, styles.topGoalAddBtnOutlined] : styles.topGoalAddBtn}
               onPress={(e) => { e.stopPropagation(); addSavingsRef.current?.open(topGoal); }}
               accessible={true}
               accessibilityRole="button"
-              accessibilityLabel={`${translateUiString('Add money to')} ${topGoal.name}`}
+              accessibilityLabel={focusedHome ? `${translateUiString('Add to goal')}: ${topGoal.name}` : `${translateUiString('Add money to')} ${topGoal.name}`}
             >
-              <Plus color="#04140D" size={18} strokeWidth={2.4} />
-              <Text style={styles.topGoalAddBtnText}>Add money</Text>
+              <Plus color={focusedHome ? '#34D399' : '#04140D'} size={18} strokeWidth={2.4} />
+              {focusedHome
+                ? <Text style={[styles.topGoalAddBtnText, styles.topGoalAddBtnTextOutlined]}>Add to goal</Text>
+                : <Text style={styles.topGoalAddBtnText}>Add money</Text>}
             </Pressable>
           </Pressable>
         ) : null;
@@ -2637,6 +3009,7 @@ export default function DashboardScreen() {
             availablePerDay={allowanceUnavailable ? undefined : heroSafeToSpend}
             daysRemaining={activeRunwayState?.daysLeft ?? d.payCycleDaysRemaining ?? 30}
             currencyCode={currencyCode}
+            focused={focusedHome}
           />
         );
 
@@ -2658,6 +3031,7 @@ export default function DashboardScreen() {
             currencyCode={currencyCode}
             onEditBudget={handleRecalibrateEditBudget}
             onSnooze={handleRecalibrateSnooze}
+            focused={focusedHome}
           />
         ) : null;
 
@@ -2669,7 +3043,8 @@ export default function DashboardScreen() {
             goals={goals}
             currencySymbol={currencySymbol}
             onApply={handleBudgetRebalanceApply}
-            style={styles.homeClusterMember}
+            style={focusedHome ? undefined : styles.homeClusterMember}
+            focused={focusedHome}
           />
         );
 
@@ -2787,7 +3162,7 @@ export default function DashboardScreen() {
       <View style={styles.container}>
         <ScrollView
           style={styles.scrollView}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={focusedHome ? [styles.content, styles.contentFocused] : styles.content}
             // Suspend scrolling while a widget is being dragged so the pan owns
             // the vertical axis (belt to activateAfterLongPress's suspenders).
             scrollEnabled={draggingIdJS === null}
@@ -2822,9 +3197,24 @@ export default function DashboardScreen() {
                 policy = appVersion), so this App Store check is the only path
                 forward for those users. Renders nothing when up to date. */}
             <UpdateAvailableBanner />
-            <PromoBanner />
-            {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
-            {user ? <PlanHomeSection key={user.id} planStatus={plan.status} /> : null}
+            {/* Unavailable number: errors and money risks stay; the optional Pro asks go. */}
+            {unavailableOnly ? null : (
+              <>
+            {focusedHome ? (
+              // Focused Home: the Pro banner is the one optional status item.
+              // Measured so the Plan Pro card and the tip's upgrade line yield.
+              <View collapsable={false} onLayout={(e) => handleProBannerLayout(e.nativeEvent.layout.height)}>
+                <PromoBanner />
+              </View>
+            ) : (
+              <>
+                <PromoBanner />
+                {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
+              </>
+            )}
+            {user && (!focusedHome || (proBannerMeasured && !proBannerShown)) ? <PlanHomeSection key={user.id} planStatus={plan.status} /> : null}
+              </>
+            )}
             {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
               <CardAlertsErrorBanner onRetry={retryCardAlerts} />
             ) : null}
@@ -2847,6 +3237,7 @@ export default function DashboardScreen() {
                 /* Edit mode: colour swatches right under the ring they recolour. */
                 belowRing={editMode ? <HeroColorRow /> : <PlanHomeRow key={user?.id} plan={plan} onSetDate={() => { planDateOpenRef.current = true; setPlanDateOpen(true); }} />}
                 safeToSpend={heroSafeToSpend}
+                weekly={heroWeekly}
                 walletBalance={data.walletBalance}
                 walletName={walletDisplayName}
                 dailyBudget={dailyBudget}
@@ -2876,6 +3267,13 @@ export default function DashboardScreen() {
                 beforeBills={!!planFigure && plan.status === 'ready' && plan.beforeBills}
                 onExplainAllowance={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleExplainAllowance}
                 onSetBudget={handleOpenBudgetModal}
+                focused={focusedHome}
+                focusedUntil={activeRunwayState ? activeRunwayState.runway.end_date : planFigure ? (plan.endDate || null) : null}
+                runwayActive={!!activeRunwayState}
+                onExplainRunway={activeRunwayState ? handleExplainRunway : undefined}
+                onRetry={() => { refetch(); }}
+                offline={!isOnline}
+                loading={planStillLoading}
                 leftAction={
                   !editMode ? (
                     <StashPressable
@@ -2893,7 +3291,7 @@ export default function DashboardScreen() {
                     </StashPressable>
                   ) : undefined
                 }
-                rightAction={
+                rightAction={focusedHome ? undefined : (
                   <Pressable
                     ph-label="home.reports"
                     style={styles.heroSideButton}
@@ -2907,12 +3305,12 @@ export default function DashboardScreen() {
                   >
                     <FileText color="#10B981" size={18} />
                   </Pressable>
-                }
+                )}
               />
 
               {/* The ring's "of £X/day" caption now covers the daily-budget
                   line, so only the windfall / stretch hints remain here. */}
-              {planFigure || allowanceUnavailable ? null : data.todayWindfall > 0 ? (
+              {focusedHome || planFigure || allowanceUnavailable ? null : data.todayWindfall > 0 ? (
                 <Text style={styles.heroSubtext}>
                   Includes <Text style={{ color: '#FBBF24', fontWeight: '700' }}>{formatMoney(data.todayWindfall, currencyCode)}</Text> windfall
                 </Text>
@@ -2936,6 +3334,31 @@ export default function DashboardScreen() {
                 you can spend and what you have (the ring and the accounts above),
                 before anything else. Pinned in the registry, so it has no place
                 in the reorderable stack; hiding it is still the user's call. */}
+            {/* Focused Home: ONE RunwayWidget instance, always mounted (it feeds the
+                hero's runway figure). Active: the "Make your money last" card
+                directly under the hero. No runway: collapsed, unless the setup card
+                has won the next-step slot (then it shows here, with its X). */}
+            {/* Placement note: the one instance must stay mounted in a single place (moving it would
+                remount it and refetch), so the setup card shows here, above the tip, not after it. */}
+            {focusedHome && user ? (
+              <View
+                style={activeRunwayState || (runwayReadFailed && !unavailableOnly) || (slotWinner === 'runway_setup' && slotMount.runway_setup) ? undefined : styles.slotCollapsed}
+                pointerEvents={unavailableOnly ? 'none' : 'auto'}
+              >
+                <RunwayWidget
+                  userId={user.id}
+                  onStateChange={setRunwaySnapshot}
+                  refreshToken={data}
+                  refreshing={refreshing}
+                  compact
+                  focused
+                  onDismiss={slotWinner === 'runway_setup' && slotMount.runway_setup ? dismissRunwaySetup : undefined}
+                />
+              </View>
+            ) : null}
+
+            {unavailableOnly ? null : (
+              <>
             {!dashboardLayout.isHidden('aiWhisper') ? <View>{renderDashboardWidget('aiWhisper')}</View> : null}
 
             {/* FLAGSHIP: runway — "days of money left". Fixed directly under the
@@ -2946,11 +3369,90 @@ export default function DashboardScreen() {
                 which is what keeps it out of the order/hidden sets and drops it
                 from already-saved layouts.) The widget self-gates its own body:
                 no runway yet => the empty-state card that starts one. */}
-            {user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} refreshToken={data} refreshing={refreshing} compact /> : null}
+            {!focusedHome && user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} refreshToken={data} refreshing={refreshing} compact /> : null}
 
             {/* Retention: the same number, on the Home Screen. Dismissable,
                 iOS 17+ only (the widget extension's floor), self-gating. */}
-            <HomeWidgetNudge ready={runwaySettled} onOpenHowTo={() => setWidgetHowToOpen(true)} />
+            {!focusedHome ? <HomeWidgetNudge ready={runwaySettled} onOpenHowTo={() => setWidgetHowToOpen(true)} /> : null}
+
+            {/* Focused Home, Layer C: the single next-step card, right after the tip.
+                Priority and rules live in lib/homeNextStep.ts. */}
+            {slotEnabled ? (
+              <View testID="home-next-step-slot">
+                {slotMount.income_question ? (
+                  <SlotItem id="income_question" winner={slotWinner} onContent={reportSlotContent}>
+                    {renderDashboardWidget('incomeModeCatchUp')}
+                  </SlotItem>
+                ) : null}
+                {slotWinner === 'plan_check' && slotMount.plan_check ? renderDashboardWidget('recalibrate') : null}
+                {slotMount.friend_request ? (
+                  <SlotItem id="friend_request" winner={slotWinner} onContent={reportSlotContent}>
+                    <FriendsHomeSection
+                      visible={isFocused && !checkBlockingDashboardModal(dashboardModalState) && slotWinner === 'friend_request'}
+                      focused
+                      onDismiss={() => dismissSlot('friend_request')}
+                    />
+                  </SlotItem>
+                ) : null}
+                {slotMount.reminders_off ? (
+                  <SlotItem id="reminders_off" winner={slotWinner} onContent={reportSlotContent}>
+                    <RemindersOffBanner
+                      userId={user!.id}
+                      hidden={notifPromptVisible || inFirstDays}
+                      focused
+                      active={slotWinner === 'reminders_off'}
+                      onDismiss={() => dismissSlot('reminders_off')}
+                    />
+                  </SlotItem>
+                ) : null}
+                {slotMount.widget_tip ? (
+                  <SlotItem id="widget_tip" winner={slotWinner} onContent={reportSlotContent}>
+                    <HomeWidgetNudge
+                      ready={runwaySettled && (data.recentTransactions ?? []).length > 0}
+                      onOpenHowTo={() => setWidgetHowToOpen(true)}
+                      focused
+                    />
+                  </SlotItem>
+                ) : null}
+                {slotMount.student_verification ? (
+                  <SlotItem id="student_verification" winner={slotWinner} onContent={reportSlotContent}>
+                    <StudentDiscountBanner focused />
+                  </SlotItem>
+                ) : null}
+                {slotMount.habit_change ? (
+                  <SlotItem id="habit_change" winner={slotWinner} onContent={reportSlotContent}>
+                    {renderDashboardWidget('habitChange')}
+                  </SlotItem>
+                ) : null}
+                {slotMount.budget_rebalance ? (
+                  <SlotItem id="budget_rebalance" winner={slotWinner} onContent={reportSlotContent}>
+                    {renderDashboardWidget('budgetRebalance')}
+                  </SlotItem>
+                ) : null}
+                <>
+                    {slotWinner === 'layout_offer' && slotMount.layout_offer ? (
+                      <View style={styles.dashboardEditHintWrap}>
+                        <NudgeBanner
+                          title={t('dashboard_mode_layout_title')}
+                          body={t('dashboard_mode_layout_body')}
+                          ctaLabel={t('dashboard_mode_layout_cta')}
+                          onPressCta={() => {
+                            modeLayoutNudge.markActed();
+                            try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                            dashboardLayout.applyModeLayout();
+                          }}
+                          onDismiss={() => {
+                            modeLayoutNudge.dismiss();
+                            dismissSlot('layout_offer');
+                          }}
+                          testID="dashboard-mode-layout-banner"
+                          focused
+                        />
+                      </View>
+                    ) : null}
+                </>
+              </View>
+            ) : null}
 
             {/* Compact shortcuts keep the dashboard's money overview in view. */}
             <ScrollView
@@ -2960,21 +3462,28 @@ export default function DashboardScreen() {
               style={styles.heroLinkStrip}
               contentContainerStyle={styles.heroLinkRow}
             >
-              {([
-                ['/(tabs)/audit', 'Spending review & swaps'],
-                ['/money-plan', 'Money dates'],
-                ['/split-bill', 'Split with housemates'],
-                ...(incomeMode === 'student' ? [['/student-support', 'Student support']] as const : []),
-              ] as const).map(([href, label]) => (
+              {(focusedHome ? [
+                ['/(tabs)/audit', 'Spending review & swaps', 'home.chip-spending-review'],
+                ['/runway', 'Make money last', 'home.chip-make-money-last'],
+                ['/money-plan', 'Money dates', 'home.chip-money-dates'],
+                ['/split-bill', 'Split with housemates', 'home.chip-split-housemates'],
+                ...(incomeMode === 'student' ? [['/student-support', 'Student support', 'home.chip-student-support']] as const : []),
+              ] as const : [
+                ['/(tabs)/audit', 'Spending review & swaps', undefined],
+                ['/money-plan', 'Money dates', undefined],
+                ['/split-bill', 'Split with housemates', undefined],
+                ...(incomeMode === 'student' ? [['/student-support', 'Student support', undefined]] as const : []),
+              ] as const).map(([href, label, chipPh]) => (
                 <Pressable
                   key={href}
+                  {...(chipPh ? { 'ph-label': chipPh } : {})}
                   accessibilityRole="button"
                   accessibilityLabel={translateUiString(label)}
                   onPress={() => {
                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                     router.push(href as Href);
                   }}
-                  style={({ pressed }) => [styles.heroLinkChip, pressed && styles.heroLinkChipPressed]}
+                  style={({ pressed }) => [styles.heroLinkChip, focusedHome && styles.heroLinkChipFocused, pressed && styles.heroLinkChipPressed]}
                 >
                   <Text style={styles.heroLinkChipText}>{translateUiString(label)}</Text>
                 </Pressable>
@@ -2982,19 +3491,19 @@ export default function DashboardScreen() {
             </ScrollView>
 
             {/* Budget rebalance is drawn inside the goal group below, not here. */}
-            {!editMode && AUTOMATIC_WIDGET_IDS.filter(id => id !== 'budgetRebalance').map(id => <View key={id}>{renderDashboardWidget(id)}</View>)}
+            {!editMode && AUTOMATIC_WIDGET_IDS.filter(id => id !== 'budgetRebalance').map(id => <View key={id}>{focusedHome && FOCUSED_SLOT_WIDGET_IDS.includes(id) ? null : renderDashboardWidget(id)}</View>)}
 
             {/* The friend-request card, only while one waits. The Friends tile
                 itself sits in the grid next to Split Bills; see the file. */}
-            {!editMode && (
+            {!focusedHome && (<>{!editMode && (
               <FriendsHomeSection visible={isFocused && !checkBlockingDashboardModal(dashboardModalState)} />
-            )}
+            )}</>)}
 
             {/* One-time mode-aware layout offer. Only reachable by a non-salary
                 user who already has a SAVED layout — we never reorder it for
                 them, we ask. Hidden in edit mode so it can't overlap the
                 edit chrome. */}
-            {modeLayoutNudge.shouldShow && !editMode && (
+            {!focusedHome && modeLayoutNudge.shouldShow && !editMode && (
               <View style={styles.dashboardEditHintWrap}>
                 <NudgeBanner
                   title={t('dashboard_mode_layout_title')}
@@ -3025,7 +3534,7 @@ export default function DashboardScreen() {
                     card draw nothing and leave no gap. */}
                 <View style={styles.homeCluster}>
                   {displayOrder.includes('topGoal') ? renderDashboardWidget('topGoal') : null}
-                  {renderDashboardWidget('budgetRebalance')}
+                  {focusedHome ? null : renderDashboardWidget('budgetRebalance')}
                   {displayOrder.includes('shoppingLists') ? renderDashboardWidget('shoppingLists') : null}
                 </View>
 
@@ -3122,10 +3631,12 @@ export default function DashboardScreen() {
                 style={styles.sectionHeaderActionsScroll}
                 contentContainerStyle={styles.sectionHeaderActions}
               >
-                <Pressable ph-label="home.add-money" style={styles.importPillBtn} onPress={() => setAddCashVisible(true)} accessibilityRole="button" accessibilityLabel="Add money to your account">
+                <Pressable ph-label="home.add-money" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={() => setAddCashVisible(true)} accessibilityRole="button" accessibilityLabel={focusedHome ? translateUiString('Add income') : 'Add money to your account'}>
                   <Wallet size={13} color="#10B981" />
-                  <Text style={[styles.importBtnText, { color: '#10B981' }]}>Add money</Text>
+                  <Text style={[styles.importBtnText, { color: '#10B981' }]}>{focusedHome ? 'Add income' : 'Add money'}</Text>
                 </Pressable>
+                {focusedHome ? null : (
+                <>
                 <Pressable ph-label="home.runway" style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/runway' as Href); }} accessibilityRole="button" accessibilityLabel={t('runway_spending_row_title')} testID="dashboard-runway-pill">
                   <Timer size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>{t('runway_widget_title')}</Text>
@@ -3134,11 +3645,13 @@ export default function DashboardScreen() {
                   <ScanLine size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>Daily Scan</Text>
                 </Pressable>
-                <Pressable ph-label="home.scan-statement" style={styles.importPillBtn} onPress={handleOpenImportSheet} accessibilityRole="button" accessibilityLabel="Scan bank statement screenshots for a budget and subscriptions">
+                </>
+                )}
+                <Pressable ph-label="home.scan-statement" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={handleOpenImportSheet} accessibilityRole="button" accessibilityLabel="Scan bank statement screenshots for a budget and subscriptions">
                   <Upload size={13} color="#9CA3AF" />
-                  <Text style={styles.importBtnText}>Scan Statement</Text>
+                  <Text style={styles.importBtnText}>{focusedHome ? 'Scan statement' : 'Scan Statement'}</Text>
                 </Pressable>
-                <Pressable ph-label="home.add-debt" style={styles.importPillBtn} onPress={handleOpenDebtSheet} accessibilityRole="button" accessibilityLabel="Add a debt to track">
+                <Pressable ph-label="home.add-debt" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={handleOpenDebtSheet} accessibilityRole="button" accessibilityLabel="Add a debt to track">
                   <Plus size={13} color="#9CA3AF" />
                   <Text style={styles.importBtnText}>Debt</Text>
                 </Pressable>
@@ -3182,12 +3695,16 @@ export default function DashboardScreen() {
             {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
             <View style={styles.grid}>
               {/* Monthly Budget Card — tappable to edit */}
-              <Pressable ph-label="home.budget-card" style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Monthly budget to spend:')} ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `${translateUiString(', plus ')}${formatMoney(data.savingsMonthlyBudget, currencyCode)}${translateUiString(' set aside to savings')}` : ''}${translateUiString('. Tap to edit')}`}>
+              <Pressable ph-label="home.budget-card" style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Monthly budget to spend:')} ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `${translateUiString(', plus ')}${formatMoney(data.savingsMonthlyBudget, currencyCode)}${translateUiString(' set aside to savings')}` : ''}${focusedHome ? '' : translateUiString('. Tap to edit')}`}>
                 <View style={styles.cardHeader}>
                   <Coins color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Budget</Text>
                   <Pencil size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
                 </View>
+                {focusedHome && data.monthlyBudget <= 0 && data.savingsMonthlyBudget <= 0 ? (
+                  <Text style={styles.cardEmptyStrong}>Not set</Text>
+                ) : (
+                  <>
                 <Text style={styles.cardAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{formatMoney(data.monthlyBudget, currencyCode)}</Text>
                 {data.savingsMonthlyBudget > 0 ? (
                   <Text style={[styles.cardLabel, { color: '#A7F3D0' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
@@ -3196,11 +3713,13 @@ export default function DashboardScreen() {
                 ) : (
                   <Text style={styles.cardLabel}>Monthly Limit</Text>
                 )}
-                <Text style={styles.cardTapHint}>Tap to edit</Text>
+                  </>
+                )}
+                {focusedHome ? null : <Text style={styles.cardTapHint}>Tap to edit</Text>}
               </Pressable>
 
               {/* The total opens all accounts; each balance is edited separately. */}
-              <Pressable ph-label="home.balance-card" style={[styles.card, styles.cardHalf]} onPress={() => router.push('/connected-accounts')} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Total balance:')} ${formatMoney(data.totalBalance, currencyCode)}${translateUiString('. View accounts')}`}>
+              <Pressable ph-label="home.balance-card" style={[styles.card, styles.cardHalf]} onPress={() => router.push('/connected-accounts')} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Total balance:')} ${formatMoney(data.totalBalance, currencyCode)}${focusedHome ? '' : translateUiString('. View accounts')}`}>
                 <View style={styles.cardHeader}>
                   <Wallet color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Total Balance</Text>
@@ -3209,10 +3728,16 @@ export default function DashboardScreen() {
                 <Text style={[styles.cardAmount, { color: data.totalBalance < 0 ? '#EF4444' : '#FFFFFF' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
                   {formatMoney(data.totalBalance, currencyCode)}
                 </Text>
-                <Text style={styles.cardLabel}>
-                  {data.totalDebt > 0 ? 'Accounts + savings − debt' : 'Accounts + savings'}
-                </Text>
-                <Text style={styles.cardTapHint}>View accounts</Text>
+                {focusedHome && data.totalLocked > 0 ? (
+                  <Text style={styles.cardLabel} translate={false} numberOfLines={2}>
+                    {`${walletDisplayName} ${formatMoney(data.walletBalance, currencyCode)} + ${translateUiString('pots')} ${formatMoney(data.totalLocked, currencyCode)}`}
+                  </Text>
+                ) : (
+                  <Text style={styles.cardLabel}>
+                    {data.totalDebt > 0 ? 'Accounts + savings − debt' : 'Accounts + savings'}
+                  </Text>
+                )}
+                {focusedHome ? null : <Text style={styles.cardTapHint}>View accounts</Text>}
               </Pressable>
 
               {/* Locked in Pots Card — tappable to navigate to Pots. Pots is
@@ -3220,7 +3745,7 @@ export default function DashboardScreen() {
                   pots are back in nav OR the user already has money locked in
                   one — never hide money a user can see nowhere else. */}
               {(isFeatureInNav('pots') || data.totalLocked > 0) ? (
-                <Pressable ph-label="home.pots-card" style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/spending'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Locked in pots:')} ${formatMoney(data.totalLocked, currencyCode)}${translateUiString('. Tap to view pots')}`}>
+                <Pressable ph-label="home.pots-card" style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/spending'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Locked in pots:')} ${formatMoney(data.totalLocked, currencyCode)}${focusedHome ? '' : translateUiString('. Tap to view pots')}`}>
                   <View style={styles.cardHeader}>
                     <Lock color="#10B981" size={24} strokeWidth={1.5} />
                     <Text style={styles.cardTitle}>In Pots</Text>
@@ -3228,12 +3753,14 @@ export default function DashboardScreen() {
                   </View>
                   <Text style={styles.cardAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{formatMoney(data.totalLocked, currencyCode)}</Text>
                   <Text style={styles.cardLabel}>Locked Away</Text>
-                  <Text style={styles.cardTapHint}>Tap to view</Text>
+                  {focusedHome ? null : <Text style={styles.cardTapHint}>Tap to view</Text>}
                 </Pressable>
               ) : null}
 
-              {/* Goals Card — tappable to navigate to Goals */}
-              <Pressable ph-label="home.goals-card" style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? `Goals: ${goals[0].name} at ${goals[0].percentage.toFixed(0)}%` : 'Goals: No goals yet. Tap to create one'}>
+              {/* Goals Card — tappable to navigate to Goals. Focused Home hides it
+                  while the Top goal card shows the same goal. */}
+              {focusedHome && topGoal && displayOrder.includes('topGoal') ? null : (
+              <Pressable ph-label="home.goals-card" style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? `Goals: ${goals[0].name} at ${goals[0].percentage.toFixed(0)}%` : focusedHome ? translateUiString('Goals: No goals yet') : 'Goals: No goals yet. Tap to create one'}>
                 <View style={styles.cardHeader}>
                   <Target color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Goals</Text>
@@ -3247,6 +3774,8 @@ export default function DashboardScreen() {
                       <View style={[styles.progressFill, { width: `${goals[0].percentage}%` }]} />
                     </View>
                   </>
+                ) : focusedHome ? (
+                  <Text style={styles.cardEmptyMuted}>No goals yet</Text>
                 ) : (
                   <>
                     <Text style={styles.cardAmount}>--</Text>
@@ -3255,6 +3784,7 @@ export default function DashboardScreen() {
                   </>
                 )}
               </Pressable>
+              )}
 
               {/* Activity Card — tappable to view activity */}
               <Pressable
@@ -3267,10 +3797,10 @@ export default function DashboardScreen() {
                   feedLoading
                     ? 'Loading recent activity'
                     : feedError
-                      ? 'Activity unavailable. Tap to retry'
+                      ? (focusedHome ? translateUiString('Activity unavailable') : 'Activity unavailable. Tap to retry')
                       : activities.length === 0
-                        ? 'No recent activity. Tap to view'
-                        : `Recent activity: ${activities.slice(0, 2).map((a) => a.description).join(', ')}. Tap to view`
+                        ? (focusedHome ? translateUiString('Nothing logged yet') : 'No recent activity. Tap to view')
+                        : `Recent activity: ${activities.slice(0, 2).map((a) => a.description).join(', ')}${focusedHome ? '' : '. Tap to view'}`
                 }
               >
                 <View style={styles.cardHeader}>
@@ -3283,13 +3813,17 @@ export default function DashboardScreen() {
                 ) : feedError ? (
                   <>
                     <Text style={styles.cardLabel}>Activity unavailable</Text>
-                    <Text style={styles.cardTapHint}>Tap to retry</Text>
+                    {focusedHome ? null : <Text style={styles.cardTapHint}>Tap to retry</Text>}
                   </>
                 ) : activities.length === 0 ? (
+                  focusedHome ? (
+                    <Text style={styles.cardEmptyMuted}>Nothing logged yet</Text>
+                  ) : (
                   <>
                     <Text style={styles.cardLabel}>No recent activity</Text>
                     <Text style={styles.cardTapHint}>Tap to view</Text>
                   </>
+                  )
                 ) : (
                   <View style={styles.transactions}>
                     {activities.slice(0, 2).map((activity) => (
@@ -3316,6 +3850,7 @@ export default function DashboardScreen() {
                   onUpdate={refetch}
                   refetchToken={subRefetchToken}
                   compact={true}
+                  focused={focusedHome}
                 />
                 <Pressable
                   ph-label="home.bills"
@@ -3333,10 +3868,10 @@ export default function DashboardScreen() {
                   can create new bills or open one to mark paid. Hidden while
                   splitBill is out of nav (lib/featureGates); existing bills
                   stay reachable at the route. */}
-              <SplitBillCard userId={user?.id} currencyCode={currencyCode} />
+              <SplitBillCard userId={user?.id} currencyCode={currencyCode} focused={focusedHome} />
 
               {/* Friends beside Split Bills: they're who you split with. */}
-              <FriendsHomeCard />
+              <FriendsHomeCard focused={focusedHome} />
 
               {/* Money Profile — compact entry to the full archetype / baselines
                   / drift screen (replaces the old full-width card). Hidden
@@ -3360,7 +3895,9 @@ export default function DashboardScreen() {
               />
             ) : null}
 
-            <StudentDiscountBanner />
+            {focusedHome ? null : <StudentDiscountBanner />}
+              </>
+            )}
 
           </ScrollView>
 
@@ -3640,6 +4177,13 @@ export default function DashboardScreen() {
             onDismiss={handleCoachPromptDismiss}
           />
 
+          {/* One-time "You've got 1 free scan" gift for free accounts */}
+          <ScanGiftPopup
+            visible={scanGiftVisible}
+            onUse={handleScanGiftUse}
+            onDismiss={handleScanGiftDismiss}
+          />
+
           {/* "Why this number" — in-tree overlay at the screen root (see
               components/SafeToSpendWhySheet.tsx). */}
           <SafeToSpendWhySheet
@@ -3647,8 +4191,19 @@ export default function DashboardScreen() {
             onClose={() => setWhySheetOpen(false)}
             breakdown={data?.allowanceDetail?.breakdown ?? null}
             currencyCode={currencyCode}
+            weekly={heroWeekly}
             plansSupported={!!data?.planDetail?.supported && !activeRunwayState && !runwayUnavailable
               && (data.planDetail.allowanceWithoutPlans > 0)}
+            focused={focusedHome}
+            heldForGoals={focusedHome && data && !planFigure
+              ? resolveGoalHoldTotal({
+                  breakdown: data.allowanceDetail?.breakdown,
+                  goalReserve: data.goalReserve,
+                  isStretchMode: data.isStretchMode,
+                })
+              : null}
+            upcomingBill={focusedUpcomingBill}
+            hint={focusedWhyHint}
           />
 
           {/* One-time "name your bank" sheet — the chosen name replaces "Wallet" */}
@@ -4007,6 +4562,10 @@ const styles = StyleSheet.create({
     padding: 20,
     paddingBottom: 100, // Extra padding for FAB
   },
+  // Focused Home: the FAB is 56pt tall at bottom: 30, so the last row must clear 86pt.
+  contentFocused: {
+    paddingBottom: 124,
+  },
   alertCarousel: {
     marginHorizontal: -20,
     marginBottom: 18,
@@ -4201,6 +4760,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#111827',
     borderWidth: 1,
     borderColor: 'rgba(16,185,129,0.22)',
+  },
+  heroLinkChipFocused: {
+    minHeight: 44,
+    justifyContent: 'center',
   },
   heroLinkChipPressed: {
     backgroundColor: '#1F2937',
@@ -4472,6 +5035,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
+  topGoalAddBtnOutlined: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: '#10B981',
+  },
+  topGoalAddBtnTextOutlined: {
+    color: '#34D399',
+  },
   topGoalAddBtnText: {
     fontSize: 15,
     color: '#04140D',
@@ -4513,6 +5084,31 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: 1,
     borderColor: '#374151',
+  },
+  importPillBtnFocused: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+  },
+  // Focused Home: a next-step candidate that is not the winner. Mounted so it
+  // can check its own eligibility, but takes no room and is not reachable.
+  slotCollapsed: {
+    height: 0,
+    overflow: 'hidden',
+  },
+  cardEmptyStrong: {
+    marginTop: 4,
+    fontSize: 22,
+    lineHeight: 32,
+    fontWeight: '600',
+    color: '#E5E7EB',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  cardEmptyMuted: {
+    marginTop: 4,
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#9CA3AF',
+    fontFamily: 'Inter_400Regular',
   },
   importBtnText: {
     fontSize: 12,

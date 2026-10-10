@@ -29,12 +29,15 @@ export const ART_H = 372;
 export type TourArtId = 'hero' | 'roast' | 'solon' | 'nearby' | 'afford' | 'log';
 
 export interface TourHero {
-    /** Today's safe-to-spend, in major units. */
+    /** The hero's headline figure, in major units: what is left this week. */
     amount: number;
     /** Currency symbol, already resolved for the viewer. */
     symbol: string;
     /** Short end date, e.g. "24 Oct", when a plan has one. */
     endsLabel?: string;
+    /** True when `amount` is the week's figure (the ordinary budget hero); false for a
+     *  runway or weekly-plan hero, which still read per day. The demo is a week. */
+    weekly?: boolean;
 }
 
 interface SceneProps {
@@ -98,7 +101,8 @@ function IconRing({ loop, offset, tint }: { loop: SharedValue<number>; offset: n
 function HeroScene({ active, reduceMotion, symbol, hero }: SceneProps) {
     const t = useTimeline(active, reduceMotion);
     const breathe = useLoop(active, reduceMotion, 3600);
-    const target = hero?.amount ?? 14.2;
+    const weekly = hero ? hero.weekly === true : true;
+    const target = hero?.amount ?? 99.4;
     const sym = hero?.symbol ?? symbol;
     const shown = useCountUp(active, reduceMotion, target, 300, 1300);
     const haloStyle = useAnimatedStyle(() => ({
@@ -110,7 +114,7 @@ function HeroScene({ active, reduceMotion, symbol, hero }: SceneProps) {
             <Animated.View style={[styles.halo, styles.haloOne, haloStyle]} />
             <Animated.View style={[styles.halo, styles.haloTwo, haloStyle]} />
             <Reveal t={t} at={60} style={styles.numCard}>
-                <Text style={styles.label}>{hero ? 'Safe to spend today' : 'Safe to spend today (example)'}</Text>
+                <Text style={styles.label}>{hero ? (weekly ? 'Safe to spend this week' : 'Safe to spend today') : 'Safe to spend this week (example)'}</Text>
                 <Text style={styles.bigNumber}>{`${shown < 0 ? '-' : ''}${sym}${Math.abs(shown).toFixed(2)}`}</Text>
                 {hero?.endsLabel ? <Text style={styles.sub}>{`a day, until ${hero.endsLabel}`}</Text> : <Text style={styles.sub}>Updates every time you log a spend</Text>}
                 <View style={styles.runwayTrack}>
@@ -123,7 +127,7 @@ function HeroScene({ active, reduceMotion, symbol, hero }: SceneProps) {
             </Reveal>
             <Reveal t={t} at={1800} kind="pop" style={[styles.floatChip, { left: 34, bottom: 34 }]}>
                 <View style={styles.chipDot}><Timer size={13} color={accent.light} strokeWidth={2.4} /></View>
-                <Text style={styles.chipText}>One number a day</Text>
+                <Text style={styles.chipText}>{weekly ? 'One number a week' : 'One number a day'}</Text>
             </Reveal>
         </>
     );

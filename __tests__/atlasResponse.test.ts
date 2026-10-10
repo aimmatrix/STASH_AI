@@ -888,7 +888,7 @@ describe('plan_day capability gate', () => {
             const env = JSON.parse(out.envelope);
             expect(env.action_proposal).toBeNull();
             expect(env.text_reply).not.toMatch(/I've planned|below|Confirm/i);
-            expect(env.text_reply).toMatch(/update Stash to the latest version, then tap the safe-to-spend number on the Dashboard, open Why this number/);
+            expect(env.text_reply).toMatch(/update Stash to the latest version, then tap the line under the safe-to-spend number on the Dashboard, open Why this number/);
             expect(out.telemetry).toMatchObject({ downgradedFrom: 'plan_day', proposalDropped: true });
         }
     });
@@ -961,6 +961,6 @@ describe('"I\'ve planned" is a completion claim', () => {
     it('softens it beside a card and strips it without one', () => {
         expect(softenClaimWithCard("I've planned ₦15,000 for tonight, tap Confirm below.").text).toBe("I've prepared ₦15,000 for tonight, tap Confirm below.");
         expect(rewriteClaimWithoutCard("Nice. I've planned ₦15,000 for tonight.", 'plan_day').text)
-            .toMatch(/^Nice\. I can't change that from here, but you can: tap the safe-to-spend number/);
+            .toMatch(/^Nice\. I can't change that from here, but you can: tap the line under the safe-to-spend number/);
     });
 });

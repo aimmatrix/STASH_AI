@@ -9,9 +9,10 @@ import { t, tf } from './onboarding/plan/ui/format';
 import { getActiveTranslationLanguage } from '../lib/i18n/translationStore';
 import { Analytics, setPersonProps } from '../lib/analytics';
 import {
-  clampCreatorCode, CREATOR_RENEWAL_TERMS_TEMPLATE, creatorPromoError, getCreatorPromo, redeemCreatorPromo,
-  refreshCreatorPromo, startCreatorTrial, type CreatorPromoResult,
+  clampCreatorCode, creatorPromoError, getCreatorPromo, redeemCreatorPromo,
+  refreshCreatorPromo, releaseCreatorPromo, startCreatorTrial, type CreatorPromoResult,
 } from '../lib/creatorPromo';
+import { creatorRenewalTemplate, creatorTrialDays } from '../lib/creatorTrialTerms';
 
 /** ~30s of polling. Past that the AppState listener and the Check button remain. */
 const MAX_RECOVERY_POLLS = 6;
@@ -19,6 +20,8 @@ const POLL_INTERVAL_MS = 5000;
 
 const TERMS_CHANGED_NOTICE =
   'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.';
+const TERMS_CHANGED_TRIAL_NOTICE =
+  'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free trial.';
 const ALREADY_LINKED_NOTICE =
   'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.';
 /**
@@ -169,7 +172,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
           setResult(previous => previous
             ? { ...previous, renewal_terms: outcome.terms, renewal_price: outcome.price, renewal_period: outcome.period }
             : previous);
-          setNotice(TERMS_CHANGED_NOTICE);
+          setNotice(creatorTrialDays(result) === null ? TERMS_CHANGED_NOTICE : TERMS_CHANGED_TRIAL_NOTICE);
         }
         // 'cancelled': the customer backed out of the store sheet. Not a failure.
         return;
@@ -178,7 +181,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       // from the other store cannot succeed (see redeemCreatorPromo).
       const claimed = result?.status === 'pending' ? result.delivery : undefined;
       const next = refresh ? await refreshCreatorPromo(userId)
-        : await redeemCreatorPromo(result?.code ?? code, userId, claimed);
+        : await redeemCreatorPromo(result?.status === 'pending' && result.code ? result.code : code, userId, claimed);
       if (owner.current === userId) accept(next);
     } catch (e) {
       if (owner.current === userId) setError(e instanceof Error ? e.message : 'Please try again.');
@@ -188,6 +191,38 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       callbacks.current.onBusyChange?.(false);
     }
   }, [userId, disabled, code, result, accept]);
+
+  /**
+   * Give up an unconfirmed claim so a different code can be typed. The server
+   * refuses every other code while a claim is held, so without this a typo or a
+   * second creator's code could never be entered. A confirmed offer stays.
+   */
+  const release = useCallback(async () => {
+    if (!userId || inFlight.current || disabled) return;
+    inFlight.current = true;
+    setBusy(true);
+    callbacks.current.onBusyChange?.(true);
+    setError(null);
+    try {
+      const next = await releaseCreatorPromo();
+      if (owner.current !== userId) return;
+      if (next.status === 'confirmed') { accept(next, 'mount'); return; }
+      // Anything but 'none' means the server still holds the claim (e.g. the
+      // session lapsed): keep the card as it is and say why, rather than
+      // clearing a field the next check would refuse as already_claimed.
+      if (next.status !== 'none') { setError(resultError(next)); return; }
+      setResult(null);
+      setCheckoutStarted(false);
+      setNotice(null);
+      onChangeCode('');
+    } catch (e) {
+      if (owner.current === userId) setError(e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+      callbacks.current.onBusyChange?.(false);
+    }
+  }, [userId, disabled, accept, onChangeCode]);
 
   const performRef = useRef(perform);
   performRef.current = perform;
@@ -213,6 +248,10 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
   }, [pending, userId, checkoutStarted]);
 
   const confirmed = result?.status === 'confirmed';
+  // Only a held claim pins the field to the server's code. An error result can
+  // carry a code too (e.g. not_started), and showing that one froze the field:
+  // typing a different code changed nothing on screen.
+  const shownCode = pending ? (result?.code ?? code) : code;
   const renewing = result?.offer_mode !== 'gift';
   // A renewing trial needs the store's terms on screen before checkout can start.
   const ready = pending && (renewing
@@ -232,10 +271,19 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
   // else on this card says why the end date is six weeks out, and without it the
   // code looks like it did nothing at all.
   const startsAt = confirmed && result.starts_at ? Date.parse(result.starts_at) : NaN;
-  const scheduled = Number.isFinite(startsAt) && startsAt > Date.now();
-  const startTitle = renewing ? 'Start your free month' : 'Redeem gift in App Store';
+  // A custom-length gift (e.g. 7 days) says its length in days; no gift_days = the
+  // default month. Its banked-until-launch wording is month-only, so it reads as a
+  // plain confirmed offer with its end date instead.
+  const giftDays = !renewing && Number.isInteger(result?.gift_days) && (result?.gift_days ?? 0) >= 2 ? result!.gift_days! : null;
+  const scheduled = giftDays === null && Number.isFinite(startsAt) && startsAt > Date.now();
+  // A store trial with its own length (e.g. QUIET = 7 days) says days and "trial";
+  // no trial_days = the default free month.
+  const trialDays = renewing ? creatorTrialDays(result) : null;
+  const startTitle = trialDays !== null ? 'Start your free trial' : renewing ? 'Start your free month' : 'Redeem gift in App Store';
   const endsTemplate = renewing
-    ? (expired ? 'Your free month ended {date}.' : 'Your free month ends {date}.')
+    ? (trialDays !== null
+      ? (expired ? 'Your free trial ended {date}.' : 'Your free trial ends {date}.')
+      : (expired ? 'Your free month ended {date}.' : 'Your free month ends {date}.'))
     : (expired ? 'Offer access ended {date}.' : 'Offer access ends {date}.');
   return <View style={[p.panel, p.stack14, { padding: 18 }]}>
     <Text style={p.bodyStrong}>{confirmed
@@ -246,11 +294,15 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
         subscription" and a renewal price to every gift redeemer, before they
         had typed anything. The renewal disclosure is shown on its own, from the
         store's live terms, at the only moment it matters: before checkout. */}
-    <Text style={p.label}>{!result?.offer_mode
-      ? 'One month of Stash Pro, free. Enter the code your creator gave you.'
-      : renewing
-        ? 'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.'
-        : 'One month of Stash Pro, free. This gift ends automatically with no charge.'}</Text>
+    {giftDays !== null
+      ? <Text style={p.label} translate={false}>{tf('{days} days of Stash Pro, free. This gift ends automatically with no charge.', { '{days}': String(giftDays) })}</Text>
+      : trialDays !== null
+        ? <Text style={p.label} translate={false}>{tf('{days} days of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.', { '{days}': String(trialDays) })}</Text>
+        : <Text style={p.label}>{!result?.offer_mode
+          ? 'Free Stash Pro from your creator. Enter the code they gave you.'
+          : renewing
+            ? 'Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.'
+            : 'One month of Stash Pro, free. This gift ends automatically with no charge.'}</Text>}
     {confirmed ? <View accessibilityLiveRegion="polite" style={p.stack8}>
       <Text style={p.labelAccent} translate={false}>{tf('From {creator} · {code}', {
         '{creator}': result.creator ?? '', '{code}': result.code ?? '',
@@ -270,21 +322,24 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       </>}
       {notice ? <Text style={p.labelAmber} accessibilityLiveRegion="polite">{notice}</Text> : null}
     </View> : <>
-      <AuthField label="Creator code (optional)" icon={Gift} value={result?.code ?? code}
+      <AuthField label="Creator code (optional)" icon={Gift} value={shownCode}
         placeholder="e.g. CREATOR01" autoCapitalize="characters" autoCorrect={false} maxLength={32}
         editable={!busy && !disabled && !pending}
         onChangeText={value => { onChangeCode(clampCreatorCode(value)); setError(null); }} />
       <Text style={p.meta}>Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.</Text>
       {userId ? <>
-        {result?.renewal_price && result.renewal_period ? <Text style={p.bodyStrong} accessibilityLiveRegion="polite" translate={false}>{tf(CREATOR_RENEWAL_TERMS_TEMPLATE, {
-          '{price}': result.renewal_price, '{period}': t(result.renewal_period),
+        {result?.renewal_price && result.renewal_period ? <Text style={p.bodyStrong} accessibilityLiveRegion="polite" translate={false}>{tf(creatorRenewalTemplate(trialDays), {
+          '{days}': String(trialDays ?? ''), '{price}': result.renewal_price, '{period}': t(result.renewal_period),
         })}</Text> : null}
         {checkoutStarted && pending ? <Text style={p.label}>Waiting for your store to confirm the offer. Confirmation can take a moment.</Text> : null}
         {notice ? <Text style={p.labelAmber} accessibilityLiveRegion="polite">{notice}</Text> : null}
         <PlanButton title={busy ? 'Checking your offer…' : ready ? startTitle : 'Check creator code'}
-          onPress={() => void perform(false, !!ready)} disabled={busy || disabled || !(result?.code ?? code).trim()} />
+          onPress={() => void perform(false, !!ready)} disabled={busy || disabled || !shownCode.trim()} />
         {pending ? <PlanButton title="Check redemption" variant="grey" onPress={() => void perform(true)} disabled={busy || disabled} /> : null}
         {ready ? <PlanButton title="Refresh offer terms" variant="quiet" onPress={() => void perform(false)} disabled={busy || disabled} /> : null}
+        {/* Not once the store sheet has opened: a code already redeemed there
+            can only be credited against the claim it was opened for. */}
+        {pending && !checkoutStarted ? <PlanButton title="Use a different code" variant="quiet" onPress={() => void release()} disabled={busy || disabled} /> : null}
       </> : <Text style={p.label}>We&apos;ll keep this code with your plan while you create your account.</Text>}
       {error ? <AuthError message={error} /> : null}
       {/* The escape hatch is local state, never a network call: a store sheet that

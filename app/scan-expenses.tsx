@@ -29,17 +29,19 @@ import { useNetwork } from '../context/NetworkContext';
 import { useStashCamera } from '../components/StashCamera';
 import { useScanAccess } from '../hooks/useScanAccess';
 import { markScanAllowanceSpent } from '../lib/scanAllowance';
-import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
 import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
-import { type ScannedTransaction, looksLikeSubscription, normalizeMerchant, totalOutgoing } from '../lib/scanParsing';
+import { type ScanBalance, type ScannedTransaction, looksLikeSubscription, normalizeMerchant, totalOutgoing } from '../lib/scanParsing';
 import {
     deletePickerCacheCopies,
     applyScannedTransactions, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, readCapturedScreenshots,
-    scanTransactionScreenshots, type ApplyResult, type PickedScreenshot,
+    scanTransactionScreenshotsWithBalance, type ApplyResult, type PickedScreenshot,
 } from '../lib/scanTransactions';
+import { decideBalanceMatch, shortDayLabel } from '../lib/scanBalanceMatch';
+import { PendingSpendsError, saveBalanceCheckIn } from '../lib/balanceCheckInSave';
 import { scanResultCopy } from '../lib/scanResultCopy';
 import { fetchReconcileSubscriptions } from '../lib/scanSubscriptionActions';
 import { classifyScannedSubscription } from '../lib/subscriptionReconcile';
@@ -118,6 +120,17 @@ export default function ScanExpensesScreen() {
     const [rows, setRows] = useState<ReviewRow[]>([]);
     const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
     const [result, setResult] = useState<ApplyResult | null>(null);
+    // The balance the bank app showed in the screenshots, when the scan read
+    // one. Reset with every new scan and with the screen.
+    const [bankBalance, setBankBalance] = useState<ScanBalance | null>(null);
+    // True when every row that was saved went to the main account (the wallet),
+    // the only account the scanned balance can be compared with.
+    const [savedAllToWallet, setSavedAllToWallet] = useState(true);
+    // The "Match my bank" card: hidden by "Not now", replaced once matched.
+    const [matchDismissed, setMatchDismissed] = useState(false);
+    const [matchSaving, setMatchSaving] = useState(false);
+    const [matchDone, setMatchDone] = useState(false);
+    const [matchError, setMatchError] = useState<string | null>(null);
     // Which row's picker sheet is open (id), and which kind.
     const [pickerRow, setPickerRow] = useState<{ id: string; kind: 'account' | 'category' | 'date' } | null>(null);
     // Post-scan subscription reconcile queue + the rows held back until it resolves.
@@ -198,11 +211,12 @@ export default function ScanExpensesScreen() {
             // Handed over to quick add while the picker was open: drop it.
             if (picked.length === 0 || leavingRef.current) return;
             setScreenshots(picked);
+            setBankBalance(null);
             setStep('scanning');
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 
             attempted = true;
-            const scanned = await scanTransactionScreenshots(user.id, picked, currencyCode);
+            const { rows: scanned, balance } = await scanTransactionScreenshotsWithBalance(user.id, picked, currencyCode);
             // A free scan was spent, or refunded when nothing was found.
             if (!isPro) {
                 if (scanned.length > 0) setFreeLeftCeiling(Math.max(0, (freeLeftBefore ?? 1) - 1));
@@ -217,6 +231,7 @@ export default function ScanExpensesScreen() {
                 );
                 return;
             }
+            setBankBalance(balance);
             setRows(scanned.map((row) => ({
                 ...row,
                 included: !row.duplicate,
@@ -291,6 +306,11 @@ export default function ScanExpensesScreen() {
                 },
             );
             setResult(applied);
+            setSavedAllToWallet(prepared.every((row) => row.bankAccountId === null));
+            setMatchDismissed(false);
+            setMatchSaving(false);
+            setMatchDone(false);
+            setMatchError(null);
             setHandledMerchants([]);
             setInsertedIds(new Set());
             setStep('done');
@@ -380,10 +400,36 @@ export default function ScanExpensesScreen() {
         setScreenshots([]);
         setRows([]);
         setResult(null);
+        setBankBalance(null);
+        setSavedAllToWallet(true);
+        setMatchDismissed(false);
+        setMatchSaving(false);
+        setMatchDone(false);
+        setMatchError(null);
         setHandledMerchants([]);
         setInsertedIds(new Set());
         setStep('pick');
     }, []);
+
+    // One tap sets Stash's balance to the bank's, through the same check-in as
+    // the Home balance sheet. Throws nothing: a failure leaves the card up with
+    // one line saying what to do.
+    const handleMatchBank = useCallback(async (bankAmount: number) => {
+        if (!user || matchSaving) return;
+        setMatchSaving(true);
+        setMatchError(null);
+        try {
+            await saveBalanceCheckIn(user.id, bankAmount, 'scan');
+            setMatchDone(true);
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        } catch (err) {
+            setMatchError(err instanceof PendingSpendsError
+                ? 'Some spends are still saving. Try again in a moment.'
+                : 'Couldn’t save your balance. Check your connection and try again.');
+        } finally {
+            setMatchSaving(false);
+        }
+    }, [user, matchSaving]);
 
     const cancelReconcile = useCallback(() => {
         setReconcileItems([]);
@@ -413,6 +459,21 @@ export default function ScanExpensesScreen() {
     // never swaps the review for the lock card.
     const scanOpen = canScan || step !== 'pick';
     const freeLeftLabel = access.isPro ? null : freeScansLeftLabel(freeLeft);
+
+    // Done step: does Stash's balance now agree with the bank's? (Pure: see
+    // lib/scanBalanceMatch.ts for every case that shows nothing.)
+    const balanceMatch = result
+        ? decideBalanceMatch({
+            bank: bankBalance,
+            walletCurrencyCode: currencyCode,
+            walletBalanceAfter: result.walletBalanceAfter,
+            allToWallet: savedAllToWallet,
+            queued: result.queued,
+            walletUpdateFailed: result.walletUpdateFailed,
+        })
+        : { kind: 'none' as const };
+    const matchOfferVisible = balanceMatch.kind === 'offer' && !matchDismissed && !matchDone;
+    const money = (n: number) => `${n < 0 ? '−' : ''}${currencySymbol}${Math.abs(n).toFixed(2)}`;
 
     return (
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -654,6 +715,17 @@ export default function ScanExpensesScreen() {
                                                     </Text>
                                                 </View>
                                             )}
+                                            {!row.duplicate && row.similarTo && (
+                                                <View style={styles.dupeStrip}>
+                                                    <TriangleAlert size={13} color={COLORS.amber} />
+                                                    <Text style={styles.dupeText} translate={false}>
+                                                        {fillTokens(
+                                                            translateUiString('You logged one like this on {date} — untick if it’s the same.'),
+                                                            { '{date}': shortDayLabel(row.similarTo, getActiveTranslationLanguage()) },
+                                                        )}
+                                                    </Text>
+                                                </View>
+                                            )}
                                             {!row.duplicate && row.confidence < 0.6 && (
                                                 <View style={styles.dupeStrip}>
                                                     <TriangleAlert size={13} color={COLORS.amber} />
@@ -712,7 +784,69 @@ export default function ScanExpensesScreen() {
                                 <Text style={styles.doneTitle}>Nothing added</Text>
                             </>
                         )}
-                        <Text style={styles.doneBody}>{scanResultCopy(result, currencySymbol)}</Text>
+                        {/* A failed wallet move must not read "£x deducted": say the one true thing. */}
+                        {result.walletUpdateFailed && result.queued + result.rejected + result.failed === 0 ? null : (
+                            <Text style={styles.doneBody}>
+                                {scanResultCopy(
+                                    result.walletUpdateFailed ? { ...result, inserted: 0 } : result,
+                                    currencySymbol,
+                                )}
+                            </Text>
+                        )}
+                        {result.walletUpdateFailed && (
+                            <Text style={styles.doneWarn}>Saved, but your balance didn’t update.</Text>
+                        )}
+
+                        {/* Match my bank: the scan read the bank's balance and Stash's is
+                            different. One primary button; Close steps back while it's up. */}
+                        {matchOfferVisible && balanceMatch.kind === 'offer' && (
+                            <View style={styles.matchCard}>
+                                <Text style={styles.matchTitle} translate={false}>
+                                    {fillTokens(translateUiString('Your bank shows {bank}'), { '{bank}': money(balanceMatch.bank) })}
+                                </Text>
+                                {balanceMatch.stash !== null && (
+                                    <Text style={styles.matchBody} translate={false}>
+                                        {fillTokens(translateUiString('Stash has {stash}.'), { '{stash}': money(balanceMatch.stash) })}
+                                    </Text>
+                                )}
+                                {matchError && <Text style={styles.matchError}>{matchError}</Text>}
+                                <Pressable
+                                    ph-label="scan.match-bank"
+                                    style={[styles.primaryBtn, matchSaving && styles.primaryBtnDisabled]}
+                                    onPress={() => handleMatchBank(balanceMatch.bank)}
+                                    disabled={matchSaving}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Match my bank')}
+                                >
+                                    {matchSaving ? (
+                                        <ActivityIndicator color="#000000" />
+                                    ) : (
+                                        <Text style={styles.primaryBtnText}>Match my bank</Text>
+                                    )}
+                                </Pressable>
+                                {!matchSaving && (
+                                    <Pressable
+                                        ph-label="scan.match-skip"
+                                        style={styles.secondaryBtn}
+                                        onPress={() => setMatchDismissed(true)}
+                                        accessibilityRole="button"
+                                    >
+                                        <Text style={styles.secondaryBtnText}>Not now</Text>
+                                    </Pressable>
+                                )}
+                            </View>
+                        )}
+                        {matchDone && (
+                            <View style={styles.matchLine}>
+                                <Check size={15} color={COLORS.emerald} strokeWidth={3} />
+                                <Text style={styles.matchLineText}>Balance matched to your bank.</Text>
+                            </View>
+                        )}
+                        {!matchDone && balanceMatch.kind === 'matches' && (
+                            <View style={styles.matchLine}>
+                                <Text style={styles.matchLineText}>Matches your bank ✓</Text>
+                            </View>
+                        )}
 
                         {/* Split-bill handoff — same prefilled create flow the
                             Add Transaction sheet uses, offered per saved expense. */}
@@ -742,8 +876,12 @@ export default function ScanExpensesScreen() {
                             </View>
                         )}
 
-                        <Pressable style={styles.primaryBtn} onPress={() => router.back()} accessibilityRole="button">
-                            <Text style={styles.primaryBtnText}>Close</Text>
+                        <Pressable
+                            style={matchOfferVisible ? styles.secondaryBtn : styles.primaryBtn}
+                            onPress={() => router.back()}
+                            accessibilityRole="button"
+                        >
+                            <Text style={matchOfferVisible ? styles.secondaryBtnText : styles.primaryBtnText}>Close</Text>
                         </Pressable>
                         {/* Only while another scan is possible: a spent free scan
                             would turn this into a lock card. */}
@@ -1079,6 +1217,22 @@ const styles = StyleSheet.create({
     doneContent: { padding: 24, paddingTop: 48, alignItems: 'center', gap: 14 },
     doneTitle: { fontSize: 21, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold', textAlign: 'center' },
     doneBody: { fontSize: 14, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center', lineHeight: 21 },
+    doneWarn: { fontSize: 13, color: COLORS.amber, fontFamily: 'Inter_400Regular', textAlign: 'center' },
+    matchCard: {
+        alignSelf: 'stretch',
+        backgroundColor: COLORS.surface,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: COLORS.emerald,
+        padding: 16,
+        gap: 4,
+        alignItems: 'center',
+    },
+    matchTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold', textAlign: 'center' },
+    matchBody: { fontSize: 14, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center' },
+    matchError: { fontSize: 13, color: COLORS.rose, fontFamily: 'Inter_400Regular', textAlign: 'center', marginTop: 4 },
+    matchLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    matchLineText: { fontSize: 13, color: COLORS.emerald, fontFamily: 'Inter_600SemiBold', textAlign: 'center' },
     splitCard: {
         alignSelf: 'stretch',
         backgroundColor: COLORS.surface,

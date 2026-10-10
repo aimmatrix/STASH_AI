@@ -1,4 +1,5 @@
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { weeklyAiLine, type WeeklyAiFigures } from './weeklySafeToSpend';
 
 /**
  * Pure helpers for the AI Whisper card (components/AIWhisper.tsx): the prompt
@@ -26,6 +27,9 @@ export interface StandardPromptInput {
     weeklySpending: number;
     weekProgress: number;
     safeToSpend: number;
+    /** The week the home hero headlines (null with a runway / no allowance): when set the
+     *  context carries it as the safe to spend, and the daily figure as today's slice. */
+    weekly?: WeeklyAiFigures | null;
     totalLocked: number;
     dayOfWeek: string;
     categoryBreakdown: string;
@@ -41,7 +45,7 @@ export interface StandardPromptInput {
  */
 export function buildStandardPrompt(input: StandardPromptInput): PromptResult {
     const {
-        weeklyAllowance, weeklySpending, weekProgress, safeToSpend, totalLocked,
+        weeklyAllowance, weeklySpending, weekProgress, safeToSpend, weekly, totalLocked,
         dayOfWeek, categoryBreakdown, goalsContext, recentTransactions,
         currencySymbol, currencyCode,
     } = input;
@@ -50,11 +54,20 @@ export function buildStandardPrompt(input: StandardPromptInput): PromptResult {
         ? `\n                    - Locked away in savings pots: ${formatMoney(totalLocked, currencyCode as CurrencyCode)}`
         : '';
 
+    // The home hero headlines the week. The wording avoids the exact "Safe to spend this week:"
+    // label: an older server relabels that one as TODAY's money (it used to carry the daily
+    // figure), which would mislabel a real weekly figure.
+    const money = (n: number) => formatMoney(n, currencyCode as CurrencyCode);
+    const safeLines = weekly
+        ? `- Weekly safe to spend (the figure on the home screen): ${weeklyAiLine(weekly, money)}
+                    - Left of today's allowance: ${money(safeToSpend)}`
+        : `- Safe to spend this week: ${money(safeToSpend)}`;
+
     let context = `
                     Context:
                     - Weekly Total Limit: ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}
                     - Total Spent This Week: ${formatMoney(weeklySpending, currencyCode as CurrencyCode)} (${weekProgress.toFixed(0)}% used)
-                    - Safe to spend this week: ${formatMoney(safeToSpend, currencyCode as CurrencyCode)}${lockedLine}
+                    ${safeLines}${lockedLine}
                     - Current Day: ${dayOfWeek}
 
                     Category Budgets Breakdown:

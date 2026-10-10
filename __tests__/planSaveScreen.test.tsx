@@ -30,11 +30,14 @@ const props = (): SavePlanScreenProps => ({
 
 beforeEach(async () => { jest.clearAllMocks(); await AsyncStorage.clear(); });
 
-test('signed-in user must redeem or explicitly skip their creator offer before saving', () => {
+test('the redeem-or-skip button is never dead: a tap reaches the flow, whose gate refuses the save out loud', () => {
+    // The gate itself lives in PlanOnboardingFlow.runSave (swipeLiveContracts
+    // covers it). A disabled button here looked tappable and did nothing.
     const input = props();
     const ui = render(<SavePlanScreen {...input} signedIn creatorOfferNeedsAction />);
     fireEvent.press(ui.getByText('Redeem or skip your creator offer'));
-    expect(input.onSaveDirect).not.toHaveBeenCalled();
+    expect(input.onSaveDirect).toHaveBeenCalledTimes(1);
+    (input.onSaveDirect as jest.Mock).mockClear();
     ui.rerender(<SavePlanScreen {...input} signedIn creatorOfferNeedsAction={false} />);
     fireEvent.press(ui.getByText('Save my plan'));
     expect(input.onSaveDirect).toHaveBeenCalledTimes(1);

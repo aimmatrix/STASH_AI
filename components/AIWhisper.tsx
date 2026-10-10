@@ -26,6 +26,7 @@ import {
 import { scrubAtlasReply } from '../lib/api/geminiWrapper';
 import { requestBudgetModalOpen } from '../lib/dashboardEvents';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
+import type { WeeklyAiFigures } from '../lib/weeklySafeToSpend';
 import { setQuickExpensePrefill } from '../lib/quickExpensePrefill';
 import { ReplyFeedback } from './chat/ReplyFeedback';
 import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
@@ -35,6 +36,8 @@ import { translateUiString } from '../lib/i18n/translationStore';
 
 interface BudgetInsightCardProps {
     safeToSpend: number;
+    /** The week the home hero headlines (lib/weeklySafeToSpend.ts); omitted with a runway hero. */
+    weekly?: WeeklyAiFigures | null;
     totalLocked: number;
     recentTransactions: { description: string; amount: number }[];
     currencySymbol: string;
@@ -47,7 +50,16 @@ interface BudgetInsightCardProps {
     onPress?: () => void;
     /** The insight's "open_budgets" button. Falls back to the dashboard event. */
     onOpenBudgets?: () => void;
+    /** Home "focused" look: "Today's tip", chevron in the header, no streak pill. */
+    focused?: boolean;
+    /** Hides the "Upgrade to Pro" line (the Pro banner is already showing). */
+    hideUpgrade?: boolean;
 }
+
+/** The static line a brand-new user (no transactions) is shown. Also the text the
+ *  focused look swaps for its own first-read copy. */
+const FIRST_READ_WELCOME = "Start logging a few expenses — or import a bank statement — and I'll give you a useful first read.";
+const FOCUSED_FIRST_READ = "Log a few expenses and I'll give you a useful first read.";
 
 // Button text when the server sends an action without a usable label.
 const DEFAULT_ACTION_LABEL: Record<WhisperAction['kind'], string> = {
@@ -145,6 +157,7 @@ export interface AIWhisperRef {
 
 export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardProps>(function AIWhisper({
     safeToSpend,
+    weekly = null,
     totalLocked,
     recentTransactions,
     currencySymbol,
@@ -156,6 +169,8 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     userId,
     onPress,
     onOpenBudgets,
+    focused = false,
+    hideUpgrade = false,
 }, ref) {
     const [insight, setInsight] = useState<string | null>(null);
     // The one button a v2 reply can carry. Always cleared with the text it
@@ -186,12 +201,12 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     // fetchInsight needs is therefore read through this ref, refreshed on
     // every render.
     const latestRef = useRef({
-        safeToSpend, totalLocked, recentTransactions, currencySymbol,
+        safeToSpend, weekly, totalLocked, recentTransactions, currencySymbol,
         currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
         userId, language, insight, inFirstDays,
     });
     latestRef.current = {
-        safeToSpend, totalLocked, recentTransactions, currencySymbol,
+        safeToSpend, weekly, totalLocked, recentTransactions, currencySymbol,
         currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
         userId, language, insight, inFirstDays,
     };
@@ -376,7 +391,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
         // Read the freshest props/state — this function may itself be a stale
         // closure (see latestRef above), so nothing below reads component scope.
         const {
-            safeToSpend, totalLocked, recentTransactions, currencySymbol,
+            safeToSpend, weekly, totalLocked, recentTransactions, currencySymbol,
             currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
             userId, language, insight: currentInsight, inFirstDays: quietFirstDays,
         } = latestRef.current;
@@ -521,8 +536,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             // regardless of tier. (This also covers every user the old
             // first-impression prompt was meant for, which is why it is gone.)
             if (hasOnlyStartingBalance || hasNoTransactions) {
-                const welcome =
-                    "Start logging a few expenses — or import a bank statement — and I'll give you a useful first read.";
+                const welcome = FIRST_READ_WELCOME;
                 setFetchFailed(false);
                 showText(welcome);
                 await AsyncStorage.setItem(cacheKey, welcome);
@@ -539,6 +553,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 weeklySpending,
                 weekProgress,
                 safeToSpend,
+                weekly,
                 totalLocked,
                 dayOfWeek,
                 categoryBreakdown,
@@ -614,14 +629,22 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
         // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchInsight is a plain function recreated each render; it reads current state at call time, so the cooldown is the only input that matters
     }, [refreshCooldownSec]);
 
-    // The recap hint only when nothing else sits under the insight.
-    const showFooter = !!onPress && !showUpgradePrompt && !showAskCta && !actionButton;
+    // Focused, brand-new user: the static first-read line, with no thumbs, no
+    // chevron and no tap-through (there is no recap to open yet).
+    const isFirstRead = focused && !loading && insight === FIRST_READ_WELCOME;
+    const tappable = !!onPress && !isFirstRead;
+
+    // The recap hint only when nothing else sits under the insight. Focused
+    // mode puts the same affordance in the header as a chevron instead.
+    const showFooter = !focused && tappable && !showUpgradePrompt && !showAskCta && !actionButton;
 
     const cardBody = (
         <>
             <View style={styles.header}>
-                <Text style={[styles.headerText, fetchFailed && styles.headerTextMuted]}>AI Whisper</Text>
-                {streakDays >= 2 ? (
+                <Text style={[styles.headerText, fetchFailed && styles.headerTextMuted]}>
+                    {focused ? "Today's tip" : 'AI Whisper'}
+                </Text>
+                {streakDays >= 2 && !focused ? (
                     <View
                         style={styles.streakPill}
                         accessible
@@ -651,6 +674,14 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                         )}
                     </Pressable>
                 ) : null}
+                {focused && tappable ? (
+                    <ChevronRight
+                        size={16}
+                        color="#9CA3AF"
+                        strokeWidth={2}
+                        style={!isProUser ? styles.tipChevronEnd : undefined}
+                    />
+                ) : null}
             </View>
 
             {loading && !insight ? (
@@ -666,11 +697,13 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                         backgroundLoading && { opacity: pulseAnim },
                     ]}
                 >
-                    {insight != null ? restoreCurrencySymbol(translateUiString(insight), currencySymbol) : insight}
+                    {isFirstRead
+                        ? translateUiString(FOCUSED_FIRST_READ)
+                        : insight != null ? restoreCurrencySymbol(translateUiString(insight), currencySymbol) : insight}
                 </Animated.Text>
             )}
 
-            {insight && !fetchFailed && !showUpgradePrompt && !loading ? (
+            {insight && !fetchFailed && !showUpgradePrompt && !loading && !isFirstRead ? (
                 <ReplyFeedback
                     surface="ai_whisper"
                     replyRef={`whisper:${whisperReplyRef(insight)}`}
@@ -694,8 +727,9 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 (the insight's own action, else the Ask-Atlas CTA) and, for a
                 free user who has had today's read, one quiet upgrade line. */}
             <View style={styles.card}>
-                {onPress ? (
+                {tappable ? (
                     <Pressable
+                        ph-label={focused ? 'home.tip-open' : undefined}
                         onPress={onPress}
                         accessible
                         accessibilityRole="button"
@@ -722,7 +756,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     </Pressable>
                 ) : null}
 
-                {showUpgradePrompt ? (
+                {showUpgradePrompt && !hideUpgrade ? (
                     <Pressable
                         style={styles.upgradeLine}
                         onPress={() => setPaywallVisible(true)}
@@ -903,5 +937,10 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         color: '#34D399',
         fontFamily: 'Inter_600SemiBold',
+    },
+    // Focused: the chevron sits at the header's right edge when there is no
+    // refresh button (the refresh button already pushes itself right).
+    tipChevronEnd: {
+        marginLeft: 'auto',
     },
 });

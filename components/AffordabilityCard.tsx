@@ -15,6 +15,7 @@ import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { useTranslation } from '../context/LanguageContext';
 import type { AffordabilityResult } from '../lib/affordability';
+import { WEEK_LENGTH_DAYS as DAYS_PER_WEEK } from '../lib/weeklySafeToSpend';
 import type { ProductPick } from '../lib/productSuggestions';
 
 // Verdict accent colors — mirrored from SimulationCard emerald/crimson palette
@@ -127,15 +128,15 @@ export const AffordabilityCard = ({
   if (verdict === 'green') {
     headline = fillTokens(
       tm('afford_yes_headline'),
-      { '{symbol}': sym, '{newDaily}': fmt(result.newDailySafeToSpend) },
+      { '{symbol}': sym, '{newWeekly}': fmt(result.newDailySafeToSpend * DAYS_PER_WEEK) },
     );
   } else if (verdict === 'amber') {
     headline = fill(
-      "Doable, but it tightens things. Your daily safe-to-spend drops from {symbol}{current} to {symbol}{newDaily} for the next {days} days.",
+      "Doable, but it tightens things. Your weekly safe-to-spend drops from {symbol}{current} to {symbol}{newWeekly} for the next {days} days.",
       {
         '{symbol}': sym,
-        '{current}': fmt(result.currentDailySafeToSpend),
-        '{newDaily}': fmt(result.newDailySafeToSpend),
+        '{current}': fmt(result.currentDailySafeToSpend * DAYS_PER_WEEK),
+        '{newWeekly}': fmt(result.newDailySafeToSpend * DAYS_PER_WEEK),
         '{days}': String(result.daysUntilPayday),
       },
     );

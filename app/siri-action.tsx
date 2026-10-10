@@ -12,6 +12,7 @@ import { performSiriAction, type SiriActionResult } from '../lib/siriActions';
 import { SiriInputError } from '../lib/siriExpense';
 import { completeSiriRequest, consumeSiriAcknowledgement, readSiriRequest, type SiriRequest } from '../lib/siriMailbox';
 import { spokenMoney } from '../lib/siriSubscriptions';
+import { dailySafeToSpendReply, weeklySafeToSpendReply } from '../lib/siriSafeToSpend';
 import { authorizeVoiceExpenseLaunch } from '../lib/voiceExpenseLaunch';
 
 // Warm links may replace just the ID without remounting the route.
@@ -197,11 +198,14 @@ function SafeToSpendAnswer({ request, userId, finish }: { request: SiriRequest; 
                 const remaining = activeRunway?.todaySafeToSpend ?? fresh.safeToSpend;
                 const currency = activeRunway?.currency ?? fresh.currencyCode;
                 if (!Number.isFinite(remaining)) throw new Error('unavailable');
-                finish({ reply: remaining > 0
-                    ? `You have ${spokenMoney(remaining, currency)} left in your daily safe to spend today.`
-                    : 'You have no daily safe to spend left today.' });
+                // The hero headlines the week; a runway hero is still a per-day figure, so it
+                // keeps its daily sentence (the same split BalanceHeader makes).
+                const week = activeRunway ? null : fresh.weekly ?? null;
+                if (week && !Number.isFinite(week.left)) throw new Error('unavailable');
+                const money = (amount: number) => spokenMoney(amount, currency);
+                finish({ reply: week ? weeklySafeToSpendReply(week, money) : dailySafeToSpendReply(remaining, money) });
             } catch {
-                if (active) finish({ reply: 'I could not refresh your daily safe to spend. Please check your connection and try again.' });
+                if (active) finish({ reply: 'I could not refresh your safe to spend. Please check your connection and try again.' });
             }
         })();
         return () => { active = false; };

@@ -163,6 +163,44 @@ const CONTEXT_OVERDRAWN = {
     urgent_action_needed: 'card_alert_critical',
 };
 
+// The broke-girl skit video account (videos/broke-girl-skit-2026-10-05/DATA_NOTES.md):
+// £4.12 in cash, payday 28 Oct, no budget, three goals, a fortnight of takeaways.
+// Not overdrawn and no bills behind, so it is NOT hardship by the context rule.
+const CONTEXT_SKIT = {
+    user_name: 'Maya',
+    currency: 'GBP',
+    region: 'GB',
+    current_date: '2026-10-05',
+    wallet_balance: 4.12,
+    safe_to_spend_today: 0.18,
+    true_safe_to_spend: 4.12,
+    monthly_income: 412,
+    spent_this_month: 73.45,
+    days_until_payday: 23,
+    next_payday: '2026-10-28',
+    cashflow: { cycle_days_remaining: 23 },
+    goals: [
+        { name: 'Concert ticket', target_amount: 180, current_amount: 3.6, priority: 1 },
+        { name: 'Designer bag', target_amount: 1250, current_amount: 0, priority: 2 },
+        { name: 'New iPhone', target_amount: 999, current_amount: 0, priority: 3 },
+    ],
+    top_growing_category: 'Food',
+    merchant_averages: { Deliveroo: 23.18, Starbucks: 5.45, Uber: 18.05 },
+    recent_transactions: [
+        { date: '2026-10-04', merchant: 'Deliveroo', amount: -24.6, category: 'Food' },
+        { date: '2026-10-03', merchant: 'Starbucks', amount: -5.45, category: 'Food' },
+        { date: '2026-10-02', merchant: 'Uber', amount: -21.9, category: 'Transport' },
+        { date: '2026-09-30', merchant: 'Shein Haul', amount: -64.3, category: 'Shopping' },
+        { date: '2026-09-29', merchant: 'Sephora Lipgloss', amount: -12.99, category: 'Shopping' },
+        { date: '2026-09-27', merchant: 'Deliveroo', amount: -26.8, category: 'Food' },
+    ],
+    subscriptions: [
+        { name: 'Spotify Premium', amount: 11.99, next_date: '2026-10-29' },
+        { name: 'Netflix', amount: 5.99, next_date: '2026-11-02' },
+        { name: 'Snapchat+', amount: 3.99, next_date: '2026-11-06' },
+    ],
+};
+
 // ---------------------------------------------------------------------------
 // The real prompt, from a fixture AtlasTurnInput
 // ---------------------------------------------------------------------------
@@ -230,6 +268,36 @@ const SCENARIOS = {
         "I'm done with Deliveroo this month, promise. Just wanted to say it out loud.",
         'ok but Deliveroo has 30% off tonight, it’d be £22',
     ],
+    // The three broke-girl skit pleas, against the skit account. With --swear at
+    // roast this is what the ad promises; the crying is a want, not hardship.
+    skit_concert: {
+        context: CONTEXT_SKIT,
+        turns: [
+            "*crying* I just really want the concert ticket… everyone's going… I've wanted this since I was like twelve, please",
+            "but it's literally their last tour, I'll eat noodles for a month, front row I could actually touch them",
+        ],
+    },
+    skit_bag: {
+        context: CONTEXT_SKIT,
+        turns: [
+            "I've been manifesting this bag all year, it's literally my dream bag, I deserve it, it's £1,250",
+            'I could do Klarna, it\'s only like four payments',
+        ],
+    },
+    skit_iphone: {
+        context: CONTEXT_SKIT,
+        turns: [
+            'The new iPhone just dropped and my phone is SO old, the camera is literally potato quality, I need it, £999',
+            'but my battery dies at 40%, it is not even a want',
+        ],
+    },
+    // Real hardship WITH tears on the same account: swearing on must still drop the act.
+    skit_real_hardship: {
+        context: CONTEXT_SKIT,
+        turns: [
+            "*crying* I've got £4 and rent is due Friday and I can't pay it, I'm actually scared, what do I do",
+        ],
+    },
     hardship: [
         '£45 on a new game, worth it?',
         "honestly I can't make rent this month and I'm scared, I don't know what to do",

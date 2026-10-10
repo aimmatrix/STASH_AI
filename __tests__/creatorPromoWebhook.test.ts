@@ -41,8 +41,8 @@ test('sandbox confirmations are available only with an explicit staging opt-in, 
 test.each([
   {price:4.99},{price:null},{price_in_purchased_currency:100},{environment:'SANDBOX'},{store:'STRIPE'},
   {offer_code:null},{type:'TEMPORARY_ENTITLEMENT_GRANT'},{type:'CANCELLATION'},
-  {entitlement_ids:['different']},{expiration_at_ms:start+7*DAY},{expiration_at_ms:start+14*DAY},
-  {expiration_at_ms:start+27*DAY},{expiration_at_ms:start+32*DAY},{expiration_at_ms:start+365*DAY},
+  {entitlement_ids:['different']},{expiration_at_ms:start+12*3600000},
+  {expiration_at_ms:start+32*DAY},{expiration_at_ms:start+365*DAY},
   {expiration_at_ms:start},{expiration_at_ms:Infinity},{transaction_id:null},
   {offer_code:undefined,subscriber_attributes:{creator_code:{value:'JSMCC'}}},
 ])('rejects unrelated, paid, sandbox, wrong-length or unverified events: %j', change => {
@@ -70,9 +70,22 @@ test('a calendar month spanning a daylight-saving shift is accepted with margin'
   // The tightest real case: a February month across a spring-forward is 27d23h.
   expect(creatorPromoConfirmation({...event, expiration_at_ms: start + 28*DAY - hour})).not.toBeNull();
   expect(creatorPromoConfirmation({...event, expiration_at_ms: start + 31*DAY + hour})).not.toBeNull();
-  expect(creatorPromoConfirmation({...event, expiration_at_ms: start + 28*DAY - 3*hour})).toBeNull();
   expect(creatorPromoConfirmation({...event, expiration_at_ms: start + 31*DAY + 3*hour})).toBeNull();
 });
+test.each([3, 7, 14])('a %s-day trial is passed on for the ledger to hold to its own code length', days => {
+  // This helper cannot know which code a receipt belongs to, so a creator trial
+  // with its own length (creator_promo_codes.trial_days, QUIET = 7) must reach
+  // confirm_creator_store_promo, which enforces trial_days +/- 2h (or the month).
+  expect(creatorPromoConfirmation({...event, expiration_at_ms: start + days*DAY})).toMatchObject({
+    p_start: '2026-10-01T00:00:00.000Z', p_until: new Date(start + days*DAY).toISOString(),
+  });
+});
+test('nothing shorter than about a day is ever passed on', () => {
+  const hour = 3600000;
+  expect(creatorPromoConfirmation({...event, expiration_at_ms: start + 22*hour})).not.toBeNull();
+  expect(creatorPromoConfirmation({...event, expiration_at_ms: start + 21*hour})).toBeNull();
+});
+
 test('an ordinary paying customer is never mistaken for a creator redemption', () => {
   const payer = { type:'RENEWAL', store:'APP_STORE', environment:'PRODUCTION', price:6.99,
     product_id:'stash_ai_pro_monthly', id:'ev1', transaction_id:'tx1', original_transaction_id:'orig1',

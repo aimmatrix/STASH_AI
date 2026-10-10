@@ -12,13 +12,14 @@
 
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { SlidersHorizontal } from 'lucide-react-native';
+import { SlidersHorizontal, X } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { WEEK_LENGTH_DAYS } from '../lib/weeklySafeToSpend';
 
 interface Props {
     overDayCount: number;
@@ -27,6 +28,8 @@ interface Props {
     currencyCode: string;
     onEditBudget: () => void;
     onSnooze: () => void;
+    /** Home "focused" look: 16px card, outlined primary, X to dismiss. False = today's card. */
+    focused?: boolean;
 }
 
 // Constructive, not corrective: sky rather than amber/red.
@@ -39,15 +42,18 @@ export const RecalibrateCard = React.memo(function RecalibrateCard({
     currencyCode,
     onEditBudget,
     onSnooze,
+    focused = false,
 }: Props) {
     // Isolate the formatted amounts so RTL prose can't reorder the digits
     // (Arabic currency bidi gotcha) — same idiom as AtlasCheckinCard.
-    const plan = formatIsolatedAmount('', formatMoneyAnyCurrency(dailyAllowance, currencyCode));
-    const actual = formatIsolatedAmount('', formatMoneyAnyCurrency(avgDailySpent, currencyCode));
+    // The hero headlines the week, so the plan and the reality are told per week (the chain
+    // that triggers the card is still counted in days over: "that's {count} days in a row").
+    const plan = formatIsolatedAmount('', formatMoneyAnyCurrency(dailyAllowance * WEEK_LENGTH_DAYS, currencyCode));
+    const actual = formatIsolatedAmount('', formatMoneyAnyCurrency(avgDailySpent * WEEK_LENGTH_DAYS, currencyCode));
 
     // Placeholders are substituted AFTER translateUiString so the template
     // still exact-matches the translation table (notificationService idiom).
-    const headline = translateUiString('Your plan says {plan}/day. Reality says {actual}.')
+    const headline = translateUiString('Your plan says {plan}/week. Reality says {actual}.')
         .replace('{plan}', plan)
         .replace('{actual}', actual);
 
@@ -58,6 +64,57 @@ export const RecalibrateCard = React.memo(function RecalibrateCard({
     const openLeaks = () => {
         router.push('/get-money?source=recalibrate');
     };
+
+    if (focused) {
+        return (
+            <View style={styles.focusedContainer}>
+                <View style={styles.focusedHeaderRow}>
+                    <View style={styles.focusedHeaderLeft}>
+                        <View style={[styles.iconBadge, { backgroundColor: `${ACCENT}1A` }]}>
+                            <SlidersHorizontal size={18} color={ACCENT} />
+                        </View>
+                        <Text style={styles.kicker}>Recalibrate</Text>
+                    </View>
+                    <Pressable
+                        ph-label="home.recalibrate-dismiss"
+                        onPress={onSnooze}
+                        hitSlop={8}
+                        style={styles.dismissButton}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Not now')}
+                    >
+                        <X size={18} color="#9CA3AF" />
+                    </Pressable>
+                </View>
+
+                <Text style={styles.focusedHeadline}>{headline}</Text>
+                <Text style={styles.body}>{body}</Text>
+
+                <Pressable
+                    ph-label="home.recalibrate-make-realistic"
+                    onPress={onEditBudget}
+                    style={({ pressed }) => [styles.focusedOutlined, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Make the plan realistic')}
+                >
+                    <Text style={styles.focusedOutlinedLabel}>Make the plan realistic</Text>
+                </Pressable>
+
+                <View style={styles.footerRow}>
+                    <Pressable
+                        ph-label="home.recalibrate-leaks"
+                        onPress={openLeaks}
+                        style={({ pressed }) => [styles.link, pressed && styles.pressed]}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Find where it leaks')}
+                    >
+                        <Text style={styles.linkLabel}>Find where it leaks</Text>
+                    </Pressable>
+                </View>
+            </View>
+        );
+    }
 
     return (
         <View style={styles.container}>
@@ -179,4 +236,53 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_500Medium',
     },
     pressed: { opacity: 0.85 },
+    // ─── Focused Home look (focused prop only) ──────────────────────────────
+    focusedContainer: {
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        padding: 16,
+        gap: 10,
+    },
+    focusedHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+    },
+    focusedHeaderLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    dismissButton: {
+        width: 44,
+        height: 44,
+        marginTop: -6,
+        marginRight: -12,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    focusedHeadline: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        lineHeight: 21,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    focusedOutlined: {
+        height: 44,
+        borderRadius: 12,
+        borderWidth: 1.5,
+        borderColor: '#10B981',
+        backgroundColor: 'transparent',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginTop: 2,
+    },
+    focusedOutlinedLabel: {
+        color: '#10B981',
+        fontSize: 15,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
 });

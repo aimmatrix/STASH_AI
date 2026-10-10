@@ -1,6 +1,6 @@
 // components/HomeWidgetNudge.tsx
 //
-// "Put today's number on your Home Screen" — the dashboard's pointer to the
+// "Put this week's number on your Home Screen" — the dashboard's pointer to the
 // iOS widget extension (targets/widget/index.swift, fed by lib/widgetSnapshot.ts).
 // A widget is the cheapest daily re-engagement we have: the safe-to-spend
 // figure shows up without opening the app, and tapping it deep-links back in.
@@ -159,7 +159,7 @@ function WidgetTile() {
 const STEPS = [
     'Touch and hold an empty spot on your Home Screen until the apps wiggle.',
     'Tap the + (or Edit → Add Widget), then search for Stash.',
-    "Choose what it shows: today's safe to spend, your score, your streak or the next bill.",
+    "Choose what it shows: this week's safe to spend, your score, your streak or the next bill.",
 ] as const;
 
 /**
@@ -206,7 +206,7 @@ function SheetBody({ onClose }: { onClose: () => void }) {
                 <View style={styles.sheetIntro}>
                     <WidgetTile />
                     <Text style={styles.sheetIntroText}>
-                        Add the Stash widget and see today's number without opening the app.
+                        Add the Stash widget and see this week's number without opening the app.
                     </Text>
                 </View>
 
@@ -249,9 +249,11 @@ interface Props {
      * root, outside the ScrollView this card lives in.
      */
     onOpenHowTo: () => void;
+    /** Home "focused" look: 16px card, outlined "Show me how", X. False = today's QuietNotice. */
+    focused?: boolean;
 }
 
-export default function HomeWidgetNudge({ supported = homeWidgetNudgeSupported(), ready = true, onOpenHowTo }: Props) {
+export default function HomeWidgetNudge({ supported = homeWidgetNudgeSupported(), ready = true, onOpenHowTo, focused = false }: Props) {
     // null = flag not read yet → render nothing (no flash).
     const [dismissed, setDismissed] = useState<boolean | null>(null);
 
@@ -279,12 +281,45 @@ export default function HomeWidgetNudge({ supported = homeWidgetNudgeSupported()
 
     if (!supported || !ready || dismissed !== false) return null;
 
+    if (focused) {
+        // Same one line and one tap as the QuietNotice below, in the slot look.
+        return (
+            <View style={focusedStyles.card} testID="home-widget-nudge">
+                <View style={focusedStyles.headerRow}>
+                    <LayoutGrid size={18} color={COLORS.emerald} />
+                    <Text style={focusedStyles.title}>{"Put this week's number on your Home Screen"}</Text>
+                    <Pressable
+                        ph-label="home.widget-nudge-dismiss"
+                        onPress={dismiss}
+                        hitSlop={8}
+                        style={focusedStyles.dismissButton}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Dismiss widget tip')}
+                        testID="home-widget-nudge-dismiss"
+                    >
+                        <X size={18} color={COLORS.textMuted} />
+                    </Pressable>
+                </View>
+                <Pressable
+                    ph-label="home.widget-nudge-open"
+                    onPress={open}
+                    style={focusedStyles.outlined}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Show me how')}
+                    testID="home-widget-nudge-open"
+                >
+                    <Text style={focusedStyles.outlinedLabel}>{translateUiString('Show me how')}</Text>
+                </Pressable>
+            </View>
+        );
+    }
+
     // The title already says what the widget is for, so the card carries no
     // second sentence, just the one thing a tap does.
     return (
         <QuietNotice
             icon={LayoutGrid}
-            title="Put today's number on your Home Screen"
+            title="Put this week's number on your Home Screen"
             action={translateUiString('Show me how')}
             onPress={open}
             onDismiss={dismiss}
@@ -429,5 +464,50 @@ const styles = StyleSheet.create({
         color: '#000000',
         fontSize: 15,
         fontFamily: 'Inter_700Bold',
+    },
+});
+
+// Focused Home look (focused prop only): the nudge card in the slot style.
+const focusedStyles = StyleSheet.create({
+    card: {
+        marginBottom: 20,
+        padding: 16,
+        borderRadius: 16,
+        backgroundColor: COLORS.surfaceAlt,
+    },
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    title: {
+        flex: 1,
+        color: '#FFFFFF',
+        fontSize: 15,
+        lineHeight: 21,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    dismissButton: {
+        width: 44,
+        height: 44,
+        marginTop: -12,
+        marginRight: -12,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    outlined: {
+        marginTop: 14,
+        height: 44,
+        borderRadius: 12,
+        borderWidth: 1.5,
+        borderColor: COLORS.emerald,
+        backgroundColor: 'transparent',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    outlinedLabel: {
+        color: COLORS.emerald,
+        fontSize: 15,
+        fontFamily: 'Inter_600SemiBold',
     },
 });

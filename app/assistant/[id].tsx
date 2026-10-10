@@ -5,7 +5,7 @@ import { localShoppingAtlasSnapshot } from '../../lib/shoppingAtlasContext';
 import { isFeatureAvailable } from '../../lib/featureGates';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet from '@gorhom/bottom-sheet';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
@@ -40,6 +40,20 @@ import { VoicePlaybackButton } from '../../components/VoicePlaybackButton';
 import { useAuth } from '../../context/AuthContext';
 import { chatHistoryContentFor, envelopeHasStructure, safeParseGeminiResponse, scrubAtlasReply, type ActionProposal } from '../../lib/api/geminiWrapper';
 import { ActionProposalCard, type ProposalGoalRef } from '../../components/chat/ActionProposalCard';
+import { MemoryNotice } from '../../components/chat/MemoryNotice';
+import { MemoryOptInCard } from '../../components/chat/MemoryOptInCard';
+import { MemoryForgetCard } from '../../components/chat/MemoryForgetCard';
+import { MemoryFocusChip } from '../../components/chat/MemoryFocusChip';
+import { AtlasMemoryPrompt } from '../../components/chat/AtlasMemoryPrompt';
+import {
+    createTurnRefStore,
+    fetchMemoryById,
+    isMemoryUuid,
+    memoryEnvelopeHasUi,
+    memoryNoticeKind,
+    memoryOfferToShow,
+    subscribeMemoriesChanged,
+} from '../../lib/atlasMemory';
 import { AffordabilityResultCard } from '../../components/chat/AffordabilityResultCard';
 import { parseAffordabilityResult } from '../../lib/affordabilityResult';
 import { ReplyFeedback } from '../../components/chat/ReplyFeedback';
@@ -61,8 +75,12 @@ import { emitDashboardInvalidate } from '../../lib/offlineEvents';
 import { chatMonthSpend, chatSpendForModel } from '../../lib/atlasChatSpend';
 import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
 import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs } from '../../lib/safeToSpendInputs';
+import { weeklyAiFigures, type WeeklyAiFigures } from '../../lib/weeklySafeToSpend';
 import { resolveGoalPriority } from '../../lib/goalPriority';
 import { goalHoldPerDayForAtlas } from '../../lib/goalReserve';
+import { fetchGoalPlans } from '../../lib/goalPlans';
+import { goalPlanFactsForAtlas, type AtlasPlanFacts } from '../../lib/goalCoach/atlasFacts';
+import { localDayKey } from '../../lib/goalCoach/schedule';
 import { buildAtlasPlansContext, type AtlasPlansContextFields } from '../../lib/atlasPlansContext';
 import { atlasComposerState } from '../../lib/atlasComposerState';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from '../../lib/incomeMode';
@@ -117,6 +135,8 @@ import { RoastHeatSheet } from '../../components/RoastHeatSheet';
 import { SolonCharacterPickerSheet } from '../../components/SolonCharacterPicker';
 import { ShareSolonSheet, type SolonShareTarget } from '../../components/share/ShareCardSolon';
 import { useCoachIntensity } from '../../hooks/useCoachIntensity';
+import { useAtlasMemoryPrompt } from '../../hooks/useAtlasMemoryPrompt';
+import { useSolonSwearing } from '../../hooks/useSolonSwearing';
 import { useSolonCharacter } from '../../hooks/useSolonCharacter';
 import { COACH_INTENSITY_META } from '../../lib/coachIntensity';
 import {
@@ -335,6 +355,8 @@ interface FinancialContext {
     safeToSpendKnown?: boolean;
     /** The day's whole allowance before today's spending; null when unknown. */
     dailyAllowance?: number | null;
+    /** The week the home hero headlines (lib/weeklySafeToSpend.ts); null with a runway or when unknown. */
+    safeToSpendWeek?: WeeklyAiFigures | null;
     /** What was already spent today against the allowance (deriveSafeToSpend().todaySpending /
      *  the runway's everyday spend today); unclamped, so an overspent day carries into the
      *  affordability pool. null when unknown. */
@@ -369,7 +391,7 @@ interface FinancialContext {
     pots: { name: string; amount_locked: number }[];
     /** `id` lets the model context match a goal to the engine's hold for it
      *  (goalHoldPerDay below); gemini_v2 never sends it to the model. */
-    goals: { id?: string; name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null }[];
+    goals: { id?: string; name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null; currency_code?: string | null }[];
     /** false = opted out of reserving for targets (profiles.sts_reserve_basis). */
     reserveForTargets: boolean;
     /** goal id -> the per-day pace the safe-to-spend ENGINE actually holds for
@@ -377,6 +399,8 @@ interface FinancialContext {
      *  goalHoldPerDayForAtlas). Undefined when
      *  there is no engine result (runway / inputs failed) or the user opted out. */
     goalHoldPerDay?: Record<string, number>;
+    /** goal id -> the viewer's planning facts (lib/goalCoach/atlasFacts.ts). */
+    goalPlanFacts?: Record<string, AtlasPlanFacts>;
     /** The safe-to-spend plan fields (planned days, the room to plan today, the comeback,
      *  whether plans exist for this user), built by lib/atlasPlansContext.ts: the same
      *  builder voice Solon uses. {} when unknown. */
@@ -567,11 +591,50 @@ export default function Chat() {
          * back can't re-open the same check-in.
          */
         checkin?: string;
+        /**
+         * Atlas memory id from Profile -> Atlas memory -> "Discuss with Atlas".
+         * Shows an "About: <fact>" chip above the composer and rides along as
+         * focus_memory_id while the chip is shown. Never auto-sends.
+         */
+        memory?: string;
     }>();
     const shoppingListRef = useRef(params.shoppingList);
     shoppingListRef.current = params.shoppingList;
     const persona: Persona = useMemo(() => resolvePersona(params.id), [params.id]);
     const personaMeta = PERSONA_META[persona];
+    // ── Atlas memory (private Atlas text chat only) ─────────────────────────
+    // One turn ref per user message, reused on a retry so the server can never
+    // process (or re-save a forgotten memory from) the same message twice.
+    const memoryTurnRefs = useRef(createTurnRefStore(() => Crypto.randomUUID()));
+    const memoryParam = typeof params.memory === 'string' && isMemoryUuid(params.memory) ? params.memory : null;
+    const [focusMemory, setFocusMemory] = useState<{ id: string; fact: string } | null>(null);
+    // A REF too: executeSend is captured by the sendMessage useCallback, so state
+    // read there can be a render stale (same reason as roastModeRef).
+    const focusMemoryIdRef = useRef<string | null>(null);
+    focusMemoryIdRef.current = persona === 'atlas' ? focusMemory?.id ?? null : null;
+    useEffect(() => {
+        if (persona !== 'atlas' || !memoryParam) return;
+        let live = true;
+        fetchMemoryById(memoryParam)
+            .then((row) => { if (live && row) setFocusMemory({ id: row.id, fact: row.fact }); })
+            .catch(() => { /* no chip: the chat itself is unaffected */ });
+        return () => { live = false; };
+    }, [persona, memoryParam]);
+    // The focused memory was forgotten (here or on Profile): the chip goes too.
+    useEffect(() => {
+        const id = focusMemory?.id;
+        if (!id) return;
+        return subscribeMemoriesChanged(() => {
+            fetchMemoryById(id)
+                .then((row) => { if (!row) setFocusMemory((cur) => (cur?.id === id ? null : cur)); })
+                .catch(() => { /* keep the chip when we cannot tell */ });
+        });
+    }, [focusMemory?.id]);
+    const clearFocusMemory = useCallback(() => {
+        setFocusMemory(null);
+        try { router.setParams({ memory: '' } as never); } catch { /* non-fatal */ }
+    }, []);
+    const openAtlasMemory = useCallback(() => { router.push('/profile/atlas-memory' as never); }, []);
     const insets = useSafeAreaInsets();
     // Global connectivity (NetworkProvider is the outermost app provider) —
     // used only as a send pre-flight; nothing else on this screen renders from it.
@@ -651,6 +714,8 @@ export default function Chat() {
     const [paywallTrigger, setPaywallTrigger] = useState<string | undefined>(undefined);
     // Atlas free-tier UI state
     const [atlasIntroVisible, setAtlasIntroVisible] = useState(false);
+    // True once the entitlement read has decided whether the intro shows (or failed).
+    const [atlasIntroChecked, setAtlasIntroChecked] = useState(false);
     const [atlasRemaining, setAtlasRemaining] = useState(FREE_ATLAS_LIMIT);
     const [atlasResetAt, setAtlasResetAt] = useState<Date | null>(null);
     // null = not yet resolved; false = free user; true = Pro.
@@ -734,6 +799,7 @@ export default function Chat() {
     // below; only 'roast' (Roast me) gets a 🔥 on the header chip — a legacy
     // stored 'direct' is blunt but never insulting, so it gets none.
     const { level: coachLevel, setLevel: setCoachLevel } = useCoachIntensity(user?.id);
+    const { on: solonSwearing, saving: solonSwearingSaving, setOn: setSolonSwearing } = useSolonSwearing(user?.id);
     // The roast sheet is presentational, so it edits this pending copy and the
     // commit happens on confirm — a dismissed sheet must change nothing.
     const [pendingCharacter, setPendingCharacter] = useState<SolonCharacter>(solonCharacter);
@@ -1058,6 +1124,9 @@ export default function Chat() {
                                 setAtlasIntroVisible(true);
                             }
                         }
+                        // The intro question is answered either way: other first-run
+                        // prompts (the Atlas memory popup) wait for this.
+                        setAtlasIntroChecked(true);
 
                         // Growth plan #7 — is a free Solon call available? Only the
                         // Solon persona surfaces the call button + banner.
@@ -1073,6 +1142,8 @@ export default function Chat() {
                             setSolonFreeCallAvailable(false);
                         }
                     } catch { /* non-fatal */ }
+                    // A failed entitlement read must not hold the popup back forever.
+                    setAtlasIntroChecked(true);
                 })();
 
                 try {
@@ -1111,10 +1182,10 @@ export default function Chat() {
                         // `priority` is optional (a client can reach a DB that
                         // predates the column) and `is_shared` decides whether
                         // it is read from the goal row or the viewer's prefs.
-                        fetchGoalsForAiContext<{ id: string; user_id: string; name: string; target_amount: number; current_amount: number; target_date: string | null; is_shared?: boolean | null; priority?: string | null }>(
+                        fetchGoalsForAiContext<{ id: string; user_id: string; name: string; target_amount: number; current_amount: number; target_date: string | null; is_shared?: boolean | null; priority?: string | null; currency_code?: string | null }>(
                             user.id,
                             'id, user_id, name, target_amount, current_amount, target_date, is_shared',
-                            ['priority'],
+                            ['priority', 'currency_code'],
                         ),
                         supabase
                             .from('obligations')
@@ -1341,6 +1412,8 @@ export default function Chat() {
                     // What is left today is not a per-day rate: send the whole
                     // day's allowance too, so "before payday" counts full days.
                     const dailyAllowance = activeRunway?.dailyAllowance ?? derivedSafe?.dailyAllowance ?? null;
+                    // The week the home hero headlines (a runway hero is per day: no week).
+                    const safeToSpendWeek = weeklyAiFigures(derivedSafe?.weekly);
                     // Same opt-out the engine just honoured (it arrives through the
                     // shared loader); unknown (loader failed) reads as "reserve".
                     const reserveForTargets = stsInputs?.reserveForTargets !== false;
@@ -1350,6 +1423,17 @@ export default function Chat() {
                     // (lib/atlasContext.ts). Without it gemini_v2 falls back to each
                     // goal's uncapped legacy line.
                     const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe, reserveForTargets);
+                    // The viewer's accepted goal plans + checked capacity, so Atlas
+                    // explains code-computed amounts instead of inventing them.
+                    const goalPlans = await fetchGoalPlans(user.id, (goals ?? []).map((g) => g.id));
+                    const goalPlanFacts = goalPlanFactsForAtlas({
+                        goals: goals ?? [],
+                        plans: goalPlans,
+                        stsInputs: activeRunway ? null : stsInputs,
+                        homeCurrency: homeCurrencyCode || stsInputs?.homeCurrency || 'GBP',
+                        todayKey: localDayKey(now),
+                        now,
+                    });
                     // Planned days, the room to plan today, the comeback and whether plans
                     // exist for this user, from the same engine result: one builder shared
                     // with voice (lib/atlasPlansContext.ts), so text and voice agree.
@@ -1617,6 +1701,7 @@ export default function Chat() {
                         safeToSpend,
                         safeToSpendKnown,
                         dailyAllowance,
+                        safeToSpendWeek,
                         todaySpending: activeRunway ? activeRunway.everydaySpentToday : (derivedSafe?.todaySpending ?? null),
                         runwayDaysLeft: activeRunway && activeRunway.daysLeft >= 1 ? activeRunway.daysLeft : null,
                         cycleBudget: derivedSafe?.cycleBudget ?? null,
@@ -1647,10 +1732,12 @@ export default function Chat() {
                             target_date: g.target_date,
                             is_shared: !!g.is_shared,
                             priority: resolveGoalPriority(g, stsInputs?.goalPriorityPrefs),
+                            currency_code: g.currency_code ?? null,
                         })),
                         reserveForTargets,
                         goalHoldPerDay,
                         plansContext,
+                        goalPlanFacts,
                         obligations: obligationsList,
                         upcomingObligations: upcomingObs,
                         subscriptions: subscriptions.map(s => ({
@@ -2084,6 +2171,7 @@ export default function Chat() {
 
         const sym = context.currencySymbol;
         const safe = context.safeToSpend;
+        const week = context.safeToSpendWeek ?? null;
         const name = context.firstName;
         // Build a plain-text opener from context — no AI call to avoid simulation
         // format errors. Each static clause is run through translateUiString (with
@@ -2097,6 +2185,11 @@ export default function Chat() {
         // the user had said anything; it made every fresh chat feel like a report.
         const opener = persona === 'solon'
             ? `🦉 ${personalPrefix}${translateUiString("Tell me what you're eyeing and I'll tell you straight.")}`
+            : week
+                // The home hero headlines the week, so that is the number Atlas opens with.
+                ? (week.left > 0
+                    ? `👋 ${personalPrefix}${fill("Your safe-to-spend this week is {amount}.", { '{amount}': `${sym}${week.left.toFixed(2)}` })}`
+                    : `👋 ${personalPrefix}${translateUiString('Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"')}`)
             : safe > 0
                 ? `👋 ${personalPrefix}${fill("Your safe-to-spend today is {amount}.", { '{amount}': `${sym}${safe.toFixed(2)}` })}`
                 : `👋 ${personalPrefix}${translateUiString('Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"')}`;
@@ -2176,6 +2269,7 @@ export default function Chat() {
         if (newConv) {
             explicitConversationRef.current = true;
             setCurrentConversationId(newConv.id);
+            clearFocusMemory();
             setMessages([]);
             hasFetchedOpener.current = false;
             // A deliberate fresh thread abandons any check-in interview — its
@@ -2184,7 +2278,7 @@ export default function Chat() {
             return true;
         }
         return false;
-    }, [createNewConversation, endCheckinInterview]);
+    }, [createNewConversation, endCheckinInterview, clearFocusMemory]);
 
     const startNewChat = useCallback(async () => {
         shoppingListRef.current = undefined;
@@ -2200,7 +2294,8 @@ export default function Chat() {
         // even if the picked conversation is old.
         explicitConversationRef.current = true;
         setCurrentConversationId(conversationId);
-    }, []);
+        clearFocusMemory();
+    }, [clearFocusMemory]);
 
     const saveMessage = async (role: 'user' | 'assistant', content: string, conversationId: string, id?: string) => {
         if (!user) return null;
@@ -2485,6 +2580,7 @@ export default function Chat() {
                         // Unknown (loader failed, no runway) is OMITTED from the model
                         // payload, never sent as a fake "£0 left today" (audit B8 #8).
                         safe_to_spend_today: context!.safeToSpendKnown === false ? null : context!.safeToSpend,
+                        safe_to_spend_week: context!.safeToSpendWeek ?? null,
                         daily_allowance: context!.dailyAllowance ?? null,
                         spent_today_discretionary: context!.todaySpending ?? null,
                         true_safe_to_spend: context!.trueSafeToSpend,
@@ -2496,6 +2592,7 @@ export default function Chat() {
                         goals: context!.goals,
                         reserve_for_targets: context!.reserveForTargets,
                         ...(context!.goalHoldPerDay ? { goal_hold_per_day: context!.goalHoldPerDay } : {}),
+                        ...(context!.goalPlanFacts ? { goal_plan_facts: context!.goalPlanFacts } : {}),
                         // Safe-to-spend plans: planned_days, plan_room_today, usual_daily,
                         // comeback, plans_supported. Unknown fields are absent, never 0.
                         ...(context!.plansContext ?? {}),
@@ -2549,6 +2646,15 @@ export default function Chat() {
                         halalOnly: halalOnlyRef.current,
                         roastMode: roastTurn,
                         roastLevel: roastLevelForTurn,
+                        // Atlas text turns only (getAtlasResponse ignores it for
+                        // Solon, voice and roast). Never memory text: ids only.
+                        memory: persona === 'atlas' && !roastTurn
+                            ? {
+                                turnRef: memoryTurnRefs.current.refFor(userMessage, convId),
+                                conversationId: convId,
+                                focusMemoryId: focusMemoryIdRef.current,
+                            }
+                            : undefined,
                     },
                 );
             }, requestController);
@@ -2568,6 +2674,9 @@ export default function Chat() {
                     || atlasResponse.code === 'SERVICE_UNAVAILABLE'
                     || atlasResponse.code === 'NETWORK'
                     || atlasResponse.code === 'UNKNOWN';
+                // A final failure (Pro gate, dead session) is a settled turn; only a
+                // retryable one keeps its ref for the tap-to-retry resend.
+                if (!retryable) memoryTurnRefs.current.settle(userMessage, convId);
                 const localErrMsg: Message = {
                     id: `err-${Date.now()}`,
                     role: 'assistant',
@@ -2583,6 +2692,10 @@ export default function Chat() {
                 if (newlyCreatedConvId && stillCurrent()) { adoptedConversationIdRef.current = newlyCreatedConvId; skipReloadConversationIdRef.current = newlyCreatedConvId; setCurrentConversationId(newlyCreatedConvId); setHasMoreOlder(false); }
                 return;
             }
+
+            // The reply arrived: this message is settled, so the next identical
+            // message is a new one and gets a new ref.
+            memoryTurnRefs.current.settle(userMessage, convId);
 
             if (atlasResponse.places_data?.halal_filter === true) {
                 track('halal_search_shown', { surface: 'atlas' });
@@ -2657,7 +2770,9 @@ export default function Chat() {
             // and a typed envelope whose *_data hasn't landed yet would
             // otherwise lose its type the moment the reload fires.
             const keepStructured =
-                envelopeHasStructure(atlasResponse) || atlasResponse.type !== 'chat';
+                envelopeHasStructure(atlasResponse) || atlasResponse.type !== 'chat'
+                // A memory receipt, offer or forget request is client-only too.
+                || memoryEnvelopeHasUi(atlasResponse.memory);
             if (roastTurn || actionProposal || keepStructured) {
                 clientMetaRef.current.set(savedAssistantMsg.id, {
                     ...(roastTurn ? { roast: true } : null),
@@ -3928,6 +4043,31 @@ export default function Chat() {
         router.push('/scan-expenses' as never);
     }, []);
 
+    // ── Atlas memory opt-in popup ──────────────────────────────────────────────
+    //
+    // Asks once, in the private Atlas chat only, whether Atlas may remember what
+    // the user tells it (hooks/useAtlasMemoryPrompt.ts, lib/atlasMemoryPrompt.ts).
+    // It never competes with another surface: it waits for a calm screen, and it
+    // sits out the whole visit when the user is already doing something (sending,
+    // or arrived by a deep link: ?ask=, ?roast=, a check-in, "Discuss with
+    // Atlas") or has just met the first-visit intro. Latched the moment a param
+    // shows up (at mount, or on a link delivered to an already-open Atlas),
+    // because those params are cleared as soon as they are consumed.
+    const memoryPromptEntryRef = useRef(false);
+    if (params.ask || params.roast || params.checkin || params.findMoney || params.memory) {
+        memoryPromptEntryRef.current = true;
+    }
+    // A screen covered by another route must neither show the popup nor spend its
+    // once-per-session ask.
+    const isScreenFocused = useIsFocused();
+    const memoryPrompt = useAtlasMemoryPrompt({
+        userId: user?.id,
+        eligible: persona === 'atlas' && !loading && atlasIntroChecked,
+        blocked: !isScreenFocused || drawerVisible || paywallVisible || proSheetVisible || personaMenuVisible
+            || historyCoachActive || personaCoachActive || heatSheetVisible || roastPreparing,
+        engaged: sending || atlasIntroVisible || memoryPromptEntryRef.current,
+    });
+
     // ── Chat-history coach-mark ────────────────────────────────────────────────
     //
     // The single most common "where did my chat go?" confusion: users tap + for
@@ -3955,7 +4095,7 @@ export default function Chat() {
         // Never stack on top of a focus-capturing surface — including the other
         // coach-mark and the roast heat sheet.
         if (drawerVisible || paywallVisible || atlasIntroVisible || sending || proSheetVisible) return;
-        if (personaCoachActive || heatSheetVisible) return;
+        if (personaCoachActive || heatSheetVisible || memoryPrompt.shownThisVisit) return;
         const timer = setTimeout(() => {
             historyCoachAttemptedRef.current = true;
             setHistoryCoachActive(true);
@@ -3965,6 +4105,7 @@ export default function Chat() {
         user?.id, loading, conversations, currentConversationId,
         drawerVisible, paywallVisible, atlasIntroVisible, proSheetVisible,
         sending, historyCoachActive, personaCoachActive, heatSheetVisible,
+        memoryPrompt.shownThisVisit,
     ]);
 
     // ── Persona-switcher coach-mark ────────────────────────────────────────────
@@ -4000,6 +4141,8 @@ export default function Chat() {
         // One teaching moment per mount: if the history mark fired (or is up),
         // the persona mark waits for a future visit rather than queuing behind it.
         if (personaMenuVisible || historyCoachActive || historyCoachAttemptedRef.current) return;
+        // The memory popup, once shown, is this visit's teaching moment.
+        if (memoryPrompt.shownThisVisit) return;
         const timer = setTimeout(() => {
             personaCoachAttemptedRef.current = true;
             setPersonaCoachActive(true);
@@ -4009,6 +4152,7 @@ export default function Chat() {
         user?.id, loading, heatSheetVisible, roastPreparing,
         drawerVisible, paywallVisible, atlasIntroVisible, proSheetVisible,
         sending, personaMenuVisible, historyCoachActive, personaCoachActive,
+        memoryPrompt.shownThisVisit,
     ]);
 
     // The user found the pill on their own → the lesson is learnt. Burn the
@@ -4145,7 +4289,46 @@ export default function Chat() {
         );
     };
 
-    const renderMessage = ({ item, index }: { item: Message; index: number }) => {
+    // Atlas memory: what happened to memory on this reply, under the bubble.
+    // Receipts and cards come ONLY from the validated server block; the notice
+    // lines exist only for confirmed writes.
+    const renderMemoryExtras = (item: Message) => {
+        if (persona !== 'atlas' || item.role !== 'assistant' || item.localOnly || !user) return null;
+        const memory = item.structured?.memory;
+        if (!memory) return null;
+        const notice = memoryNoticeKind(memory);
+        const offer = memoryOfferToShow(memory);
+        const forget = memory.forget_request;
+        const showOffer = !!offer;
+        if (!notice && !showOffer && !forget) return null;
+        const outcomeKey = `${user.id}:${item.id}`;
+        return (
+            <View style={[styles.bubbleWrapper, styles.atlasWrapper]} testID={`memory-extras-${item.id}`}>
+                {notice ? <MemoryNotice kind={notice} onPress={notice === 'failed' ? undefined : openAtlasMemory} /> : null}
+                {showOffer ? (
+                    <MemoryOptInCard
+                        candidate={offer.candidate}
+                        turnRef={offer.turn_ref}
+                        outcomeKey={`offer:${outcomeKey}`}
+                        messageKey={outcomeKey}
+                        conversationId={item.conversation_id ?? currentConversationId}
+                        secondary={!!item.actionProposal}
+                        onOpenMemory={openAtlasMemory}
+                    />
+                ) : null}
+                {forget ? <MemoryForgetCard request={forget} outcomeKey={`forget:${outcomeKey}`} /> : null}
+            </View>
+        );
+    };
+
+    const renderMessage = (info: { item: Message; index: number }) => {
+        const body = renderMessageBody(info);
+        const extras = renderMemoryExtras(info.item);
+        if (!extras) return body;
+        return <View>{body}{extras}</View>;
+    };
+
+    const renderMessageBody = ({ item, index }: { item: Message; index: number }) => {
         const isUser = item.role === 'user';
 
         // Run grouping. Consecutive messages from one side, close in time, are
@@ -5033,6 +5216,9 @@ export default function Chat() {
                     {translateUiString('1 free chat left today')}
                 </Text>
             )}
+            {persona === 'atlas' && focusMemory ? (
+                <MemoryFocusChip fact={focusMemory.fact} onClear={clearFocusMemory} />
+            ) : null}
             <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 8 }]}>
             {stopWaitingControls}
             <View style={[styles.composerField, persona !== 'atlas' && styles.composerFieldNoPin]}>
@@ -5192,6 +5378,9 @@ export default function Chat() {
                 onSelect={(next) => { void setSolonCharacter(next, 'chat'); }}
                 style={coachLevel}
                 onStyleChange={(level) => { void setCoachLevel(level, 'chat'); }}
+                swearing={solonSwearing}
+                swearingSaving={solonSwearingSaving}
+                onSwearingChange={(on) => { void setSolonSwearing(on); }}
                 onDismiss={() => setCharacterSheetVisible(false)}
             />
 
@@ -5323,6 +5512,17 @@ export default function Chat() {
                     </View>
                 </View>
             </ScreenOverlay>
+
+            {/* One-time "Want Atlas to remember?" — private Atlas chat only (hooks/useAtlasMemoryPrompt). */}
+            {persona === 'atlas' ? (
+                <AtlasMemoryPrompt
+                    visible={memoryPrompt.visible}
+                    status={memoryPrompt.status}
+                    onTurnOn={memoryPrompt.turnOn}
+                    onNotNow={memoryPrompt.notNow}
+                    onClose={memoryPrompt.close}
+                />
+            ) : null}
 
             {cameraElement}
 

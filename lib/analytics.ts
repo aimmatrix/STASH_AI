@@ -8,6 +8,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import type { NotificationPermissionState } from './notificationPermission';
+import type { CheckInSource } from './balanceCheckIn';
 import { featureForScreen, featureProps, screenFeatureProps } from './analyticsFeatures';
 import { logAppsFlyerEvent, setAppsFlyerCustomerUserId } from './appsflyer';
 import { appsFlyerEventFor } from './appsflyerEvents';
@@ -444,6 +445,10 @@ export const Analytics = {
     track('runway_widget_viewed', props),
   subscriptionDetected: () => track('subscription_detected'),
 
+  /** "Ask Atlas about this" on the Why-this-number sheet; pairs with atlas_message_sent.
+   *  `weekly`: the sheet led with the week block. No amounts. */
+  stsWhyAtlasOpened: (props: { weekly: boolean }) => track('sts_why_atlas_opened', props),
+
   // Safe-to-spend plans (lib/spendPlanStore.ts, 2026-10-01): a bigger day the
   // user plans ("going out tonight") and the comeback after an overspend. Sources
   // and counts only — no amount, banded or otherwise, and never the user's label.
@@ -526,6 +531,13 @@ export const Analytics = {
   }) => track('atlas_reply_received', props),
   atlasLimitReached: () => track('atlas_limit_reached'),
 
+  // ── Free scan gift popup (2026-10-07) ──────────────────────────────────────
+  // The one-time Home popup telling a free account it has 1 free scan. Funnel:
+  // shown → used (opened the scanner) | dismissed.
+  scanGiftShown: () => track('scan_gift_shown'),
+  scanGiftUsed: () => track('scan_gift_used'),
+  scanGiftDismissed: () => track('scan_gift_dismissed'),
+
   // ── "Roast Me" (2026-08-08) ────────────────────────────────────────────────
   // The shareable Atlas moment: a brutally funny read of the user's real
   // spending, offered once from the dashboard and re-runnable from chat. The
@@ -600,6 +612,14 @@ export const Analytics = {
   solonFreeCallBadgeShown: () => track('solon_free_call_badge_shown'),
   solonFreeCallStarted: () => track('solon_free_call_started'),
 
+  // Atlas memory opt-in popup (components/chat/AtlasMemoryPrompt). Counts only:
+  // never any memory text. shown → answered(enabled | not_now | closed) is the
+  // pickup funnel for the memory feature; `closed` = Back / screen-reader escape,
+  // which records no answer. Added 2026-10-08.
+  atlasMemoryPromptShown: () => track('atlas_memory_prompt_shown'),
+  atlasMemoryPromptAnswered: (answer: 'enabled' | 'not_now' | 'closed') =>
+    track('atlas_memory_prompt_answered', { answer }),
+
   // First-run "First Wins" — the persistent 3-win checklist. The funnel
   // first_home_visit → card_shown → row_completed(read) → first_wins_completed
   // measures whether the first run actually drives session-1 activation.
@@ -635,6 +655,13 @@ export const Analytics = {
     slide_id?: string | null;
     route?: string | null;
   }) => track('whats_new_closed', props),
+  // "Goodbye daily, hello weekly" deck (lib/weeklyStsIntro.ts), shown once.
+  weeklyStsIntroShown: () => track('weekly_sts_intro_shown'),
+  weeklyStsIntroClosed: (props: {
+    reason: string;
+    slide_id?: string | null;
+    route?: string | null;
+  }) => track('weekly_sts_intro_closed', props),
 
   // "Ask your coach" example prompts on the coach's empty thread — the aha
   // driver and the long-run habit. `chip` is the stable ENGLISH text (not the
@@ -781,7 +808,7 @@ export const Analytics = {
   retentionGrantResult: (props: {
     flow: 'cancel';
     reason: string;
-    status: 'granted' | 'already_granted' | 'already_covered' | 'error';
+    status: 'granted' | 'already_granted' | 'already_covered' | 'not_eligible' | 'error';
     days: number;
   }) => track('retention_grant_result', props),
 
@@ -936,9 +963,9 @@ export const Analytics = {
     track('logging_reminder_set', props),
   // Balance check-in (2026-09-27): the daily habit is typing the balance the
   // bank app shows. `direction` is how it moved against what we tracked.
-  balanceCheckInOpened: (props: { source: 'plan_card' | 'reminder' | 'link' | 'home_balance' | 'accounts' }) =>
+  balanceCheckInOpened: (props: { source: CheckInSource }) =>
     track('balance_checkin_opened', props),
-  balanceCheckInSaved: (props: { direction: 'down' | 'up' | 'same'; source: 'plan_card' | 'reminder' | 'link' | 'home_balance' | 'accounts' }) =>
+  balanceCheckInSaved: (props: { direction: 'down' | 'up' | 'same'; source: CheckInSource }) =>
     track('balance_checkin_saved', props),
   balanceCheckInLabelled: (props: { category: string }) =>
     track('balance_checkin_labelled', props),
@@ -1171,6 +1198,28 @@ export const Analytics = {
     track('goal_savings_added', p),
   goalWithdrawn: (p: { is_shared: boolean }) =>
     track('goal_withdrawn', p),
+
+  // Goal coach (lib/goalCoach). Privacy: no goal names, reasons, chat text,
+  // balances or precise amounts — states, cadences and coarse buckets only.
+  /** The coach section rendered on a goal (eligible exposure), once per goal per session. */
+  goalCoachShown: (p: { state: string; has_plan: boolean; capacity: string; is_shared: boolean }) =>
+    track('goal_coach_shown', p),
+  goalPlanAccepted: (p: { cadence: string; fits: string; has_reason: boolean; has_checkpoint: boolean; is_shared: boolean }) =>
+    track('goal_plan_accepted', p),
+  goalPlanRevised: (p: { cadence: string; fits: string; direction: 'smaller' | 'larger' | 'same'; trigger: string }) =>
+    track('goal_plan_revised', p),
+  goalPlanCleared: () =>
+    track('goal_plan_cleared', {}),
+  goalPlanSnoozed: (p: { state: string }) =>
+    track('goal_plan_snoozed', p),
+  /** A contribution confirmed from a coach state. `occasion` separates the first from a later one. */
+  goalCoachContributionConfirmed: (p: { state: string; matched_plan: boolean; occasion: 'first' | 'repeat'; amount_bucket: string }) =>
+    track('goal_coach_contribution_confirmed', p),
+  /** Deterministic copy was used because the AI note failed, timed out, was rejected or is out of quota. */
+  goalCoachFallback: (p: { cause: string }) =>
+    track('goal_coach_fallback', p),
+  goalCoachFeedback: (p: { helpful: boolean; state: string }) =>
+    track('goal_coach_feedback', p),
 
   /** Privacy-safe merchant fingerprint for scan-subscription analytics. */
   merchantHash(merchant: string): string | undefined {

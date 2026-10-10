@@ -9,10 +9,12 @@
 // users or when no rebalance is warranted.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { StyleProp, ViewStyle } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { Scale } from 'lucide-react-native';
+import { ChevronRight, Scale } from 'lucide-react-native';
 import { QuietRow } from './dashboard/QuietCard';
+import { Pressable } from './Pressable';
+import { Text } from './Text';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
@@ -45,6 +47,8 @@ interface Props {
     onApply: (proposedLimits: Record<string, number>, rationale: string) => void;
     /** Lets a group of cards own the spacing between them. */
     style?: StyleProp<ViewStyle>;
+    /** Home "focused" look: 16px card, chevron (the whole card opens the review). False = today's row. */
+    focused?: boolean;
 }
 
 /** Changes the editor will show: it fills whole amounts, so a pennies-only
@@ -53,7 +57,7 @@ function visibleChangeCount(p: RestructureProposal): number {
     return p.proposals.filter((c) => Math.round(c.proposed) !== Math.round(c.current)).length;
 }
 
-export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ currentBudgets, monthlyIncome, goals, currencySymbol, onApply, style }: Props) {
+export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ currentBudgets, monthlyIncome, goals, currencySymbol, onApply, style, focused = false }: Props) {
     const { user } = useAuth();
     const { currencyCode } = useCurrency();
     const { viewerIsPro } = useProStatus();
@@ -221,6 +225,29 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
         onApply(proposal.proposedLimits, rationale);
     };
 
+    if (focused) {
+        return (
+            <Pressable
+                ph-label="home.budget-rebalance-open"
+                onPress={handleApply}
+                style={[focusedStyles.card, style]}
+                accessibilityRole="button"
+                accessibilityLabel={title}
+                testID="budget-rebalance-row"
+            >
+                <View style={focusedStyles.titleRow}>
+                    <Scale size={18} color="#9CA3AF" />
+                    <Text style={focusedStyles.title}>{title}</Text>
+                    <ChevronRight size={18} color="#9CA3AF" strokeWidth={2} />
+                </View>
+                {value ? <Text style={focusedStyles.detail}>{value}</Text> : null}
+                {proposal.overIncome ? (
+                    <Text style={focusedStyles.detail}>{translateUiString('Your costs are more than your income.')}</Text>
+                ) : null}
+            </Pressable>
+        );
+    }
+
     return (
         <QuietRow
             icon={Scale}
@@ -234,4 +261,32 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
             testID="budget-rebalance-row"
         />
     );
+});
+
+// Focused Home look (focused prop only).
+const focusedStyles = StyleSheet.create({
+    card: {
+        padding: 16,
+        borderRadius: 16,
+        backgroundColor: '#1F2937',
+    },
+    titleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    title: {
+        flex: 1,
+        color: '#FFFFFF',
+        fontSize: 15,
+        lineHeight: 21,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    detail: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        lineHeight: 19,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 6,
+    },
 });

@@ -7,8 +7,10 @@
 // Flow: gemini-proxy `scan_transactions` returns raw model text → parseScanResult
 // validates it into ScannedTransaction rows → flagDuplicates marks rows that look
 // like (a) repeats within the batch (overlapping screenshots) or (b) transactions
-// the user already logged recently. Flagged rows default to excluded in the UI
-// but stay one tap away from being included.
+// the user already logged on the SAME day. Flagged rows default to excluded in the
+// UI but stay one tap away from being included. A similar charge on a nearby but
+// different day is a genuine repeat purchase (daily parking, two Lime rides): it
+// stays included and only carries a `similarTo` hint.
 
 export const SCAN_CATEGORIES = [
     'Food', 'Transport', 'Housing', 'Bills', 'Shopping', 'Entertainment',
@@ -56,6 +58,12 @@ export interface ScannedTransaction {
     /** Why it was flagged — shown in the review UI. */
     duplicateReason: 'batch' | 'history' | null;
     /**
+     * YYYY-MM-DD of a similar already-logged transaction (same amount, look-alike
+     * merchant) on a DIFFERENT nearby day (within DUPLICATE_WINDOW_DAYS). Such a
+     * row is NOT a duplicate — it stays included — the UI just shows a hint.
+     */
+    similarTo: string | null;
+    /**
      * True when the row looks like a recurring subscription / membership / bill.
      * Set from the model's `isSubscription` flag, the Subscriptions category, or
      * a known-merchant keyword match. Drives the post-scan "track this?" prompt.
@@ -77,7 +85,7 @@ export interface RecentTransactionLike {
 const MAX_SCAN_AMOUNT = 1_000_000;
 const MAX_ROWS = 60;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
-/** A scanned row matching a recent txn within this many days is flagged. */
+/** A scanned row matching a recent txn within this many days gets flagged / hinted. */
 export const DUPLICATE_WINDOW_DAYS = 3;
 
 /** Lowercased alphanumeric core of a merchant string, for fuzzy matching. */
@@ -188,6 +196,7 @@ export function parseScanResult(raw: string, todayISO: string): ScannedTransacti
             confidence,
             duplicate: isBatchDupe,
             duplicateReason: isBatchDupe ? 'batch' : null,
+            similarTo: null,
             isSubscription,
             suggestedCycle,
         });
@@ -204,42 +213,71 @@ function merchantsLookAlike(a: string, b: string): boolean {
 }
 
 /**
- * Flag scanned rows that match a recently logged transaction (same amount,
- * similar merchant, within ±DUPLICATE_WINDOW_DAYS). Returns new row objects —
- * the input array is not mutated. In-batch flags are preserved.
+ * Local calendar date (YYYY-MM-DD) of an ISO timestamp, or null when it doesn't
+ * parse. Scanned rows are stored at local noon and manual rows at the real time,
+ * so the device-local date is the day the user sees the transaction under.
+ */
+export function localDateOfISO(iso: string): string | null {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return null;
+    const y = String(d.getFullYear()).padStart(4, '0');
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+/** Whole calendar days between two YYYY-MM-DD strings (DST-proof: UTC midnights). */
+function calendarDayDiff(a: string, b: string): number {
+    return Math.round(
+        (new Date(`${a}T00:00:00Z`).getTime() - new Date(`${b}T00:00:00Z`).getTime()) / MS_PER_DAY,
+    );
+}
+
+/**
+ * Compare scanned rows with recently logged transactions (same amount, similar
+ * merchant, within ±DUPLICATE_WINDOW_DAYS):
+ *   - same calendar day  → duplicate (excluded by default), reason 'history'
+ *   - different nearby day → NOT a duplicate; `similarTo` = the closest such day
+ * Returns new row objects — the input array is not mutated. In-batch flags are
+ * preserved.
  */
 export function flagDuplicates(
     scanned: ScannedTransaction[],
     recent: RecentTransactionLike[],
 ): ScannedTransaction[] {
+    type Candidate = { merchant: string; amount: number; dateISO: string; direction: ScanDirection | null };
     const candidates = recent
-        .map((t) => {
+        .map((t): Candidate | null => {
             const amount = typeof t.amount === 'number' ? Math.round(Math.abs(t.amount) * 100) / 100 : null;
-            const time = t.created_at ? new Date(t.created_at).getTime() : NaN;
-            if (amount === null || amount <= 0 || Number.isNaN(time)) return null;
+            const dateISO = t.created_at ? localDateOfISO(t.created_at) : null;
+            if (amount === null || amount <= 0 || dateISO === null) return null;
             // Direction-aware when the row carries a usable type; rows with
             // other/missing types match either direction (legacy behavior).
             const direction: ScanDirection | null =
                 t.type === 'expense' || t.type === 'income' ? t.type : null;
-            return { merchant: normalizeMerchant(t.merchant ?? ''), amount, time, direction };
+            return { merchant: normalizeMerchant(t.merchant ?? ''), amount, dateISO, direction };
         })
-        .filter((c): c is { merchant: string; amount: number; time: number; direction: ScanDirection | null } => c !== null);
+        .filter((c): c is Candidate => c !== null);
 
     if (candidates.length === 0) return scanned.map((row) => ({ ...row }));
 
     return scanned.map((row) => {
         if (row.duplicate) return { ...row };
-        const rowTime = new Date(`${row.dateISO}T12:00:00Z`).getTime();
         const rowMerchant = normalizeMerchant(row.merchant);
-        const hit = candidates.some((c) =>
-            c.amount === row.amount &&
-            (c.direction === null || c.direction === row.direction) &&
-            Math.abs(c.time - rowTime) <= DUPLICATE_WINDOW_DAYS * MS_PER_DAY &&
-            merchantsLookAlike(c.merchant, rowMerchant),
-        );
-        return hit
-            ? { ...row, duplicate: true, duplicateReason: 'history' as const }
-            : { ...row };
+        let sameDay = false;
+        let nearest: { dateISO: string; gap: number } | null = null;
+        for (const c of candidates) {
+            if (c.amount !== row.amount) continue;
+            if (c.direction !== null && c.direction !== row.direction) continue;
+            if (!merchantsLookAlike(c.merchant, rowMerchant)) continue;
+            const gap = Math.abs(calendarDayDiff(c.dateISO, row.dateISO));
+            if (gap > DUPLICATE_WINDOW_DAYS) continue;
+            if (gap === 0) { sameDay = true; break; }
+            if (!nearest || gap < nearest.gap) nearest = { dateISO: c.dateISO, gap };
+        }
+        if (sameDay) return { ...row, duplicate: true, duplicateReason: 'history' as const };
+        if (nearest) return { ...row, similarTo: nearest.dateISO };
+        return { ...row };
     });
 }
 
@@ -262,4 +300,55 @@ export function totalOutgoing(rows: Pick<ScannedTransaction, 'amount' | 'directi
         0,
     );
     return Math.round(net * 100) / 100;
+}
+
+/** Balance the screenshot itself showed (the bank app's own figure). */
+export interface ScanBalance {
+    /** Signed, 2dp — negative = overdrawn. */
+    amount: number;
+    /** Uppercase ISO 4217 code, or null when the model couldn't tell. */
+    currency: string | null;
+}
+
+/**
+ * Pull the optional top-level `"balance": {"amount", "currency"}` out of the
+ * raw `scan_transactions` response. Missing (older server), malformed or
+ * out-of-range → null. Never throws.
+ */
+export function parseScanBalance(raw: string): ScanBalance | null {
+    try {
+        const text = (typeof raw === 'string' ? raw : '').replace(/```json?\s*/g, '').replace(/```/g, '').trim();
+        if (!text) return null;
+
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(text);
+        } catch {
+            const first = text.indexOf('{');
+            const last = text.lastIndexOf('}');
+            if (first === -1 || last <= first) return null;
+            parsed = JSON.parse(text.slice(first, last + 1));
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+
+        const bal = (parsed as { balance?: unknown }).balance;
+        if (!bal || typeof bal !== 'object' || Array.isArray(bal)) return null;
+        const b = bal as { amount?: unknown; currency?: unknown };
+
+        // Plain numbers or plain numeric strings only — "£826.77" is not trusted.
+        const n = typeof b.amount === 'number'
+            ? b.amount
+            : typeof b.amount === 'string' && /^-?\d+(\.\d+)?$/.test(b.amount.trim())
+                ? parseFloat(b.amount)
+                : NaN;
+        if (!Number.isFinite(n) || Math.abs(n) > MAX_SCAN_AMOUNT) return null;
+
+        const currency = typeof b.currency === 'string' && /^[A-Za-z]{3}$/.test(b.currency.trim())
+            ? b.currency.trim().toUpperCase()
+            : null;
+        // `+ 0` folds -0 into 0.
+        return { amount: Math.round(n * 100) / 100 + 0, currency };
+    } catch {
+        return null;
+    }
 }

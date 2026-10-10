@@ -2,7 +2,7 @@
   "expo": {
     "name": "Stash AI",
     "slug": "stash-ai",
-    "version": "2.3.1",
+    "version": "2.3.3",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -35,7 +35,7 @@
         "NSCameraUsageDescription": "Stash AI uses your camera to take a profile picture, snap documents, and capture Summer Challenge photo proofs. Challenge proofs must be shot live — gallery uploads are not part of challenges."
       },
       "bundleIdentifier": "com.ammadd04.stashai",
-      "buildNumber": "143",
+      "buildNumber": "145",
       "associatedDomains": [
         "applinks:stash.astraai.co.uk",
         "applinks:stashai.co.uk"
@@ -168,7 +168,7 @@
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "pan",
       "package": "com.ammadd04.stashai",
-      "versionCode": 18,
+      "versionCode": 21,
       "permissions": [
         "android.permission.READ_CALENDAR"
       ],
@@ -270,7 +270,11 @@
         "expo-notifications",
         {
           "icon": "./assets/images/icon.png",
-          "color": "#10B981"
+          "color": "#10B981",
+          "sounds": [
+            "./assets/sounds/stash_log_expense.wav",
+            "./assets/sounds/stash_subscription_due.wav"
+          ]
         }
       ],
       "expo-localization",

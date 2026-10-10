@@ -59,6 +59,10 @@ import { SWIPE_V3_TRANSLATIONS } from './onboardingSwipeV3Strings';
 import { ONBOARDING_SWIPE_TRANSLATIONS } from './onboardingSwipeStrings';
 import { ONBOARDING_WELCOME_TRANSLATIONS } from './onboardingWelcomeStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
+import { SCAN_GIFT_TRANSLATIONS } from './scanGiftStrings';
+import { STORE_BILLED_TRANSLATIONS } from './storeBilledStrings';
+import { ATLAS_MEMORY_TRANSLATIONS } from './atlasMemoryStrings';
+import { SCAN_BALANCE_MATCH_TRANSLATIONS } from './scanBalanceMatchStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
 import { ONBOARDING_OFFER_TRANSLATIONS } from './onboardingOfferStrings';
 import { BALANCE_CHECKIN_TRANSLATIONS } from './balanceCheckInStrings';
@@ -70,7 +74,11 @@ import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
 import { TOUR_TRANSLATIONS } from './tourStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
 import { SCORE_V2_TRANSLATIONS } from './scoreV2Strings';
+import { WEEKLY_SAFE_TO_SPEND_TRANSLATIONS } from './weeklySafeToSpendStrings';
+import { WEEKLY_STS_INTRO_TRANSLATIONS } from './weeklyStsIntroStrings';
+import { FOCUSED_HOME_TRANSLATIONS } from './focusedHomeStrings';
 import { COMPLETED_GOALS_TRANSLATIONS } from './completedGoalsStrings';
+import { GOAL_COACH_TRANSLATIONS } from './goalCoachStrings';
 import { STATEMENT_UPLOAD_TRANSLATIONS } from './statementUploadStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
@@ -262,6 +270,15 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, ONBOARDING_WELCOME_TRANSLATIONS[code]);
     // Free screenshot scan line and the Pro screenshot link (W3).
     Object.assign(table, SCAN_ACCESS_TRANSLATIONS[code]);
+    // The one-time "1 free scan" gift popup on Home.
+    Object.assign(table, SCAN_GIFT_TRANSLATIONS[code]);
+    // "Which app is this?" for subscriptions billed as Apple / Google Play / PayPal.
+    Object.assign(table, STORE_BILLED_TRANSLATIONS[code]);
+    // Atlas memory V1 (2026-10-08): Profile -> Atlas memory, the chat memory
+    // notice / opt-in / forget cards, and the planned-bill action card.
+    Object.assign(table, ATLAS_MEMORY_TRANSLATIONS[code]);
+    // Scanner balance match card and the nearby-day "similar" hint.
+    Object.assign(table, SCAN_BALANCE_MATCH_TRANSLATIONS[code]);
     // Sign-up reminder step, reminder notification and settings screen (W4).
     Object.assign(table, REMINDER_TRANSLATIONS[code]);
     // Onboarding Pro offer, its student check and the reminder step's
@@ -288,6 +305,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, OPEN_BANKING_HIDE_TRANSLATIONS[code]);
     // Goals tab: hidden-completed row and the all-reached empty state.
     Object.assign(table, COMPLETED_GOALS_TRANSLATIONS[code]);
+    // Goal coach: the Atlas plan card, the plan sheet and its "Why this amount?" lines.
+    Object.assign(table, GOAL_COACH_TRANSLATIONS[code]);
     // Unified Add statement flow on Money Scan: one door for PDF, CSV and photos.
     Object.assign(table, STATEMENT_UPLOAD_TRANSLATIONS[code]);
     // Payment-screenshot proof flow (2026-09-24): the full-screen viewer, the
@@ -330,6 +349,17 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // behind the number, the "Why it can't go higher" caps title and the three
     // no-score states. "Spending balance" is already a generic source.
     Object.assign(table, SCORE_V2_TRANSLATIONS[code]);
+    // Weekly safe to spend (2026-10-06): the home hero's weekly headline, its
+    // daily-average line, and the tour scene that shows it. "Why this number",
+    // "Sunday" and "Monday" are already generic sources.
+    Object.assign(table, WEEKLY_SAFE_TO_SPEND_TRANSLATIONS[code]);
+    // "Goodbye daily, hello weekly" swipe deck (2026-10-06, lib/weeklyStsIntro.ts).
+    // "Ask Atlas" is already a generic source.
+    Object.assign(table, WEEKLY_STS_INTRO_TRANSLATIONS[code]);
+    // Focused Home (2026-10-08, docs/design/home-focused-build-spec-2026-10-08.md):
+    // today's tip, the runway/income empty states, the hero captions and offline
+    // states, and the Your money pills and empty values. Only new sources.
+    Object.assign(table, FOCUSED_HOME_TRANSLATIONS[code]);
     return table;
 }
 

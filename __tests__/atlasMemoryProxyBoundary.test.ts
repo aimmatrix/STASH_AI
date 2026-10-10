@@ -1,0 +1,143 @@
+/**
+ * gemini-proxy cannot be imported by jest (Deno), so the memory wiring in
+ * `case 'atlas_chat'` is pinned as source text: who is eligible, whose id every
+ * read and write carries, what order the pieces run in, and that no memory
+ * content reaches a log or ai_calls.meta. The behaviour behind each seam is
+ * tested in atlasMemoryServer.test.ts and atlasMemoryMigration.test.ts.
+ */
+import fs from 'fs';
+import path from 'path';
+
+const root = path.join(__dirname, '../supabase/functions');
+const proxy = fs.readFileSync(path.join(root, 'gemini-proxy/index.ts'), 'utf8');
+const memoryModule = fs.readFileSync(path.join(root, '_shared/atlasMemory.ts'), 'utf8');
+const caseStart = proxy.indexOf("case 'atlas_chat': {");
+const caseEnd = proxy.indexOf("case 'monthly_audit'");
+const atlasCase = proxy.slice(caseStart, caseEnd);
+const post = proxy.slice(proxy.indexOf("if (action === 'atlas_chat' && atlasTurnInput) {"));
+
+describe('gemini-proxy memory wiring', () => {
+    it('finds the code it is checking', () => {
+        expect(caseStart).toBeGreaterThan(0);
+        expect(caseEnd).toBeGreaterThan(caseStart);
+        expect(post.length).toBeGreaterThan(500);
+    });
+
+    it('decides eligibility once, from the action, persona, voice flag, roast flag and the DECLARED caps', () => {
+        const calls = atlasCase.match(/isMemoryEligibleTurn\(/g) ?? [];
+        expect(calls).toHaveLength(1);
+        const call = atlasCase.slice(atlasCase.indexOf('isMemoryEligibleTurn('), atlasCase.indexOf('isMemoryEligibleTurn(') + 400);
+        expect(call).toMatch(/action,/);
+        expect(call).toMatch(/persona,/);
+        expect(call).toMatch(/voiceCall: isSolonVoiceCall/);
+        expect(call).toMatch(/roastMode: rawRoastMode === true/);
+        expect(call).toMatch(/caps: declaredCaps/);
+    });
+
+    it('reads memory only for an eligible turn that sent a well-formed turn ref', () => {
+        expect(proxy.match(/loadMemoryContext\(/g)).toHaveLength(1);
+        const at = atlasCase.indexOf('loadMemoryContext(');
+        const before = atlasCase.slice(Math.max(0, at - 160), at);
+        expect(before).toMatch(/memoryPayload\?\.turnRef/);
+        expect(atlasCase).toMatch(/memoryPayload = isMemoryEligibleTurn\([\s\S]*?\) \? parseMemoryPayload\(payload\) : null/);
+    });
+
+    it('memory is handed to the prompt only through the turn input, and only when it was loaded', () => {
+        expect(atlasCase).toMatch(/memory: memoryCtx\s*\?\s*\{ state: memoryCtx\.state, rows: memoryCtx\.rows, focusId: memoryCtx\.focusId, todayIso: memoryTodayIso \}\s*:\s*null/);
+        // Solon and the other actions never mention it.
+        const outside = proxy.slice(0, caseStart) + proxy.slice(caseEnd);
+        const lines = outside.split('\n').filter((l) => /memoryCtx|loadMemoryContext\(|runMemoryCapture|sanitizeMemoryOps\(|attachMemoryToEnvelope\(/.test(l));
+        // Outside atlas_chat the only mentions are the imports and the post-processing block.
+        for (const l of lines) expect(l).toMatch(/import|runMemoryCapture|sanitizeMemoryOps|attachMemoryToEnvelope|memoryCtx|loadMemoryContext/);
+    });
+
+    it('every read and write carries the verified JWT user, never an id from the payload', () => {
+        expect(atlasCase).toMatch(/loadMemoryContext\(authContext\.serviceClient as unknown as MemoryDb, \{\s*userId: authContext\.user\.id,/);
+        expect(post).toMatch(/runMemoryCapture\(authContext\.serviceClient as unknown as MemoryDb, \{[\s\S]*?userId: authContext\.user\.id,/);
+        const memoryLines = [...atlasCase.split('\n'), ...post.split('\n')].filter((l) => /memory/i.test(l));
+        for (const l of memoryLines) {
+            expect(l).not.toMatch(/payload\.(?:user_id|userId|uid)/);
+            expect(l).not.toMatch(/p_user_id/);
+        }
+        // The RPC argument is the id handed in, not something read from a request.
+        expect(memoryModule).toMatch(/p_user_id: a\.userId,/);
+        // Ownership: the conversation and the focus memory are checked against the user in SQL filters.
+        expect(memoryModule).toMatch(/db\.from\('conversations'\)\.select\('id'\)\.eq\('id', args\.conversationId\)\.eq\('user_id', userId\)/);
+        expect(memoryModule).toMatch(/\.eq\('id', args\.focusMemoryId\)\.eq\('user_id', userId\)/);
+        for (const table of ['atlas_memory_settings', 'atlas_memories', 'atlas_memory_conversation_optouts']) {
+            const idx = memoryModule.indexOf(`db.from('${table}')`);
+            expect(idx).toBeGreaterThan(0);
+        }
+        const fromCalls = [...memoryModule.matchAll(/db\.from\('(\w+)'\)([^;]*?)(?=,\n|\n\s*\w+ \?|;|\)\s*:)/g)];
+        expect(fromCalls.length).toBeGreaterThanOrEqual(6);
+        for (const m of fromCalls) expect(m[0]).toMatch(/user_id/);
+    });
+
+    it('reads the model\'s memory_ops before the finaliser strips them, then guards and attaches after it', () => {
+        const extract = post.indexOf('extractRawMemoryOps(result)');
+        const finalize = post.indexOf('finalizeAtlasResponse(');
+        const sanitize = post.indexOf('sanitizeMemoryOps(');
+        const capture = post.indexOf('runMemoryCapture(');
+        const attach = post.indexOf('attachMemoryToEnvelope(result');
+        expect(extract).toBeGreaterThan(0);
+        // Ops are validated BEFORE the finaliser (a forget card changes how the reply is finalised), written after it.
+        expect(extract).toBeLessThan(sanitize);
+        expect(sanitize).toBeLessThan(finalize);
+        expect(finalize).toBeLessThan(capture);
+        expect(capture).toBeLessThan(attach);
+        expect(post).toMatch(/if \(memoryTurn\) \{/);
+    });
+
+    it('memory failure never breaks the reply: capture is in try/catch and falls back to write_failed', () => {
+        const block = post.slice(post.indexOf('if (memoryTurn) {'), post.indexOf('attachMemoryToEnvelope(result'));
+        expect(block).toMatch(/try \{/);
+        expect(block).toMatch(/\} catch \{/);
+        expect(block).toMatch(/write_failed: rawMemoryOps\.length > 0/);
+    });
+
+    it('allows the model to propose ids only from this turn\'s retrieved memories', () => {
+        expect(post).toMatch(/memoryTurn\.selected\.map\(\(m\) => \[m\.id\.toLowerCase\(\), m\.revision\]/);
+        expect(post).toMatch(/hasConversation: memoryTurn\.ctx\.conversationId != null/);
+    });
+
+    it('bounds the three payload fields on atlas_chat', () => {
+        expect(proxy).toMatch(/assertStringBound\(body\.memory_turn_ref, 200, 'memory_turn_ref'\)/);
+        expect(proxy).toMatch(/assertStringBound\(body\.conversation_id, 64, 'conversation_id'\)/);
+        expect(proxy).toMatch(/assertStringBound\(body\.focus_memory_id, 64, 'focus_memory_id'\)/);
+    });
+
+    it('puts counts and tokens in ai_calls.meta, never memory text', () => {
+        const metaLines = atlasCase.split('\n').filter((l) => /memory_(?:state|rows|selected)/.test(l));
+        expect(metaLines.length).toBe(3);
+        for (const l of metaLines) expect(l).toMatch(/memoryTurn\.(?:ctx\.state|ctx\.rowCount|selected\.length)/);
+        expect(atlasCase).not.toMatch(/memory_(?:fact|text|content|ops):/);
+    });
+
+    it('logs only the telemetry counts about memory', () => {
+        const logs = proxy.split('\n').filter((l) => /console\./.test(l) && /memory/i.test(l));
+        expect(logs).toHaveLength(1);
+        expect(logs[0]).toMatch(/'\[gemini-proxy\] memory', memoryTelemetry\(\{/);
+        const idx = post.indexOf("console.log('[gemini-proxy] memory'");
+        const args = post.slice(idx, idx + 400);
+        expect(args).not.toMatch(/fact|userMessage|rawMemoryOps\b(?!\.length)/);
+        // And the shared module never logs at all (a Postgres error quotes the row).
+        expect(memoryModule).not.toMatch(/console\./);
+        expect(memoryModule).not.toMatch(/error\.message|\.message\b/);
+    });
+});
+
+describe('atlasMemory.ts stays pure', () => {
+    it('imports nothing but the client-caps constant, and touches no Deno or Node globals', () => {
+        const imports = memoryModule.split('\n').filter((l) => /^import\b/.test(l));
+        expect(imports).toEqual(["import { MEMORY_CAP } from './clientCaps.ts';"]);
+        expect(memoryModule).not.toMatch(/\bDeno\./);
+        expect(memoryModule).not.toMatch(/https?:\/\//);
+        expect(memoryModule).not.toMatch(/\bnpm:/);
+        expect(memoryModule).not.toMatch(/Date\.now\(\)|new Date\(\)/);
+    });
+
+    it('never executes a forget: there is no delete in the server module', () => {
+        expect(memoryModule).not.toMatch(/atlas_memory_forget|atlas_memory_clear_all|\.delete\(/);
+        expect(memoryModule).toMatch(/atlas_memory_apply_turn/);
+    });
+});

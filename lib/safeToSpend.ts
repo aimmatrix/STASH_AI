@@ -1,6 +1,8 @@
 // lib/safeToSpend.ts
 //
-// THE single source of truth for "daily safe to spend".
+// THE single source of truth for "daily safe to spend" — and, since 2026-10-06, for the
+// WEEKLY figure the home hero headlines (`result.weekly`, lib/weeklySafeToSpend.ts):
+// the same pool re-read over the Monday–Sunday week, never a second rule.
 //
 // Before this existed, the figure was derived independently in three places
 // (the dashboard `hooks/useDashboardData.ts`, and the two Atlas context
@@ -226,6 +228,7 @@ import { billingDateMatches, merchantsMatchReconcile } from './subscriptionRecon
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { calendarDaysBetween, dayNumberFromKey, localDayNumber } from '../utils/calendarDays';
 import { AUTO_BILLED_MARKER, unloggedDayNumbers } from './unloggedDays';
+import { buildWeeklyFigure, weekDaysElapsed, weekWindow, type WeeklySafeToSpend } from './weeklySafeToSpend';
 import { manualWalletFromProfile } from './walletMath';
 import {
     deriveGoalReserve,
@@ -539,6 +542,10 @@ export interface SafeToSpendResult {
      *  when no plan applies; null on the last day of the cycle). The comeback uses it:
      *  its deal is the plan-less pace, so a later big day inside it subtracts cleanly. */
     projectedTomorrowWithoutPlans: number | null;
+    /** The same allowance over the rest of the calendar week (2026-10-06): what the
+     *  home hero headlines. Derived from the daily figures above, never a second
+     *  rule — see lib/weeklySafeToSpend.ts. */
+    weekly: WeeklySafeToSpend;
 }
 
 function startOfLocalDay(value: Date): Date {
@@ -1439,6 +1446,53 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         }
     }
 
+    // ── Weekly safe to spend (2026-10-06): the pool above, re-read over the calendar week ──
+    // The week is Monday to Sunday, cut at payday (stretch mode has no payday). Its
+    // allowance is fixed once it starts: lib/weeklySafeToSpend.ts rewinds today's pool
+    // to the week's first day, so what the user spent since then (and what the engine
+    // assumed for days they did not log) is added back before the week is sized.
+    const weekWin = weekWindow(now, isStretchMode ? null : payCycle);
+    const weekStartNum = localDayNumber(weekWin.weekStart);
+    const todayDayNum = localDayNumber(todayStart);
+    // Spent earlier this week = what the user actually LOGGED (tracked subscription and
+    // auto-billed charges are pre-committed, not discretionary), the same rule the
+    // unlogged-day pacing uses.
+    const weekSpentBeforeToday = weekStartNum >= todayDayNum
+        ? 0
+        : [...userLoggedByDay(realSpend, inputs.subscriptions, inputs.homeCurrency,
+            weekWin.weekStart, todayDayNum - 1).values()].reduce((sum, v) => sum + v, 0);
+    const unloggedPace = unloggedOut.length > 0 ? assumedUnloggedOut / unloggedOut.length : 0;
+    const weekAssumedBeforeToday = isStretchMode ? 0
+        : unloggedPace * unloggedOut.filter(n => n >= weekStartNum && n < todayDayNum).length;
+    // A planned big day moves money between days of the cycle; inside the rest of this
+    // week it adds Σ planned − Σ ordinary days to what the week may spend.
+    let weekPlanDelta = 0;
+    if (!isStretchMode && inputs.plannedDays && inputs.plannedDays.length > 0) {
+        const cycleDays = Math.max(1, payCycle.daysRemaining);
+        const planned = plannedDaysInWindow(inputs.plannedDays, todayDayNum, cycleDays);
+        if (planned.length > 0) {
+            const spread = spreadPlannedPool(allowanceWithoutPlans * cycleDays, cycleDays, planned, todayDayNum);
+            let planSum = 0;
+            for (let k = 0; k < weekWin.daysLeft; k += 1) {
+                const plan = planned.find(p => p.dayNum === todayDayNum + k);
+                planSum += k === 0 ? dailyAllowance : plan ? plan.amount : spread.shared;
+            }
+            weekPlanDelta = planSum - allowanceWithoutPlans * weekWin.daysLeft;
+        }
+    }
+    const weekSpreadDays = isStretchMode ? Math.max(1, stretchHorizonDays) : Math.max(1, payCycle.daysRemaining);
+    const weekly = buildWeeklyFigure({
+        poolNow: allowanceWithoutPlans * weekSpreadDays,
+        spreadDays: weekSpreadDays,
+        rolling: isStretchMode,
+        elapsed: weekDaysElapsed(weekWin.weekStart, now),
+        todaySpending,
+        spentBeforeToday: weekSpentBeforeToday,
+        assumedBeforeToday: weekAssumedBeforeToday,
+        window: weekWin,
+        planDelta: weekPlanDelta,
+    });
+
     return {
         safeToSpend,
         dailyAllowance,
@@ -1472,6 +1526,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         planAdjustment: dailyAllowance - allowanceWithoutPlans,
         planShortfall: planShortfallOut,
         projectedTomorrowWithoutPlans: projectedWithoutPlans,
+        weekly,
     };
 }
 

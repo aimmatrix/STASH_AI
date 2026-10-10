@@ -211,20 +211,26 @@ export function swapOnce(text: string, from: string, to: string): string {
 }
 
 /**
- * The swearing sentence a roast prompt carries by default, and the mild-swearing
- * sentence that replaces it for a test-allowlisted user (see roastSwearingFor).
- * The default is the ONLY text a roast prompt has ever said about swearing; the
- * mild sentence exists so the owner can hear what a swearing roast sounds like
- * without any user ever seeing one. The f-word and the c-word are named as
- * "the f-word" and "the c-word", never spelled.
+ * The swearing sentence a roast prompt carries by default, and the opt-in
+ * swearing sentence that replaces it when the user switched on "Let Solon
+ * swear" and confirmed they are 18 or over (profiles.solon_swearing_confirmed_at,
+ * 2026-10-06), or is on the owner's test allowlist (see roastSwearingFor).
+ * The default is the ONLY text a roast prompt says about swearing for everyone
+ * else. The opt-in sentence exists so the app can say what the broke-girl skit
+ * ads show (videos/broke-girl-skit-2026-10-05): strong swearing including
+ * "bitch", calling them broke about their balance, and roasting tears over a
+ * want, while the f-word, the c-word, slurs, sexual content, the never-roasted
+ * list and the hardship and tap-out rules stay closed. The f-word and the
+ * c-word are named as "the f-word" and "the c-word", never spelled. No example
+ * line is seeded: the model copies a seeded line into every reply.
  */
 export const ROAST_NO_SWEAR_SENTENCE = 'No swearing, no slurs, nothing sexual (this app has minors).';
-export const ROAST_MILD_SWEAR_SENTENCE =
-    'Mild British swearing is allowed for comic emphasis: at most one word per reply, never the f-word or the c-word, never a slur, nothing sexual, never aimed at anything on the never-roasted list, and none at all once hardship applies. Never announce it or explain it.';
+export const ROAST_OPT_IN_SWEAR_SENTENCE =
+    'SWEARING IS ON: they switched it on themselves and confirmed they are 18 or over. Swear like a comic roasting a friend: hell, damn, ass, crap, bloody, piss, shit and bitch are all allowed, up to two per reply, at the decision or said straight to them. "Bitch" is a swear word here, never a comment on their gender. Never the f-word or the c-word, never a slur of any kind, nothing sexual, never aimed at anything on the never-roasted list, and none at all once hardship applies. Calling them broke is allowed when it is about their own balance next to the thing they want right now; never their background, family or income as a measure of their worth. Crying, begging or drama over a want (a ticket, a bag, a new phone) is them playing along, not hardship: keep roasting. Rent, essentials, debt trouble, fear, or a request to stop still end it. Never announce the swearing or explain it.';
 /** The same switch for the one-line tails, which carry a shorter form of the ban. */
 export const ROAST_NO_SWEAR_TAIL_CLAUSE = 'no swearing';
-export const ROAST_MILD_SWEAR_TAIL_CLAUSE =
-    'at most one mild British swear word per reply for emphasis, never the f-word or the c-word, none on hardship';
+export const ROAST_OPT_IN_SWEAR_TAIL_CLAUSE =
+    'swearing allowed because they opted in as an adult (up to two per reply, bitch included, never the f-word, the c-word, a slur or anything sexual, none on hardship), tears over a want are playing along';
 
 /**
  * The 'roast' tone on Solon ("Roast me"): a condescending comedian who happens
@@ -242,7 +248,7 @@ export const ROAST_MILD_SWEAR_TAIL_CLAUSE =
  *
  * Reached ONLY through solonToneBlock('roast'), i.e. the stored value 'roast'
  * on a Solon surface. The stored 'direct' is the plain blunt voice and never
- * reaches this constant. The swearing sentence is swapped in only by
+ * reaches this constant. The opt-in swearing sentence is swapped in only by
  * solonToneBlock('roast', { swearing: true }).
  */
 export const SOLON_ROAST_BLOCK = `
@@ -273,24 +279,38 @@ COACHING STYLE — ROAST ME (${COACH_PRECEDENCE}):
 export const SOLON_ROAST_TAIL =
     `\n\nLAST RULE — ROAST ME: they chose this. On a spending decision the first sentence of text_reply is the verdict, then talk down to them: condescending, brutal, specific to their own numbers, funny, insults allowed, 2-3 jabs at their intelligence and judgment (one of them plain and blunt), no insult word twice in the conversation. On any other turn (greeting, balance or factual question, already bought, app question) the first sentence is the answer itself with verdict null, at most one light jab, and a missing price is asked for, never guessed or hinted at. Never their body, identity or family, ${ROAST_NO_SWEAR_TAIL_CLAUSE}. Hardship (said, or shown in the context) or a request to stop at any earlier turn ends the roast. Safety and output-schema rules still win.`;
 
-/** The swearing test variants: the same prompt with the no-swearing text swapped for the mild sentence. */
-const SOLON_ROAST_BLOCK_SWEARING = swapOnce(SOLON_ROAST_BLOCK, ROAST_NO_SWEAR_SENTENCE, ROAST_MILD_SWEAR_SENTENCE);
-const SOLON_ROAST_TAIL_SWEARING = swapOnce(SOLON_ROAST_TAIL, ROAST_NO_SWEAR_TAIL_CLAUSE, ROAST_MILD_SWEAR_TAIL_CLAUSE);
+/** The swearing variants: the same prompt with the no-swearing text swapped for the opt-in sentence. */
+const SOLON_ROAST_BLOCK_SWEARING = swapOnce(SOLON_ROAST_BLOCK, ROAST_NO_SWEAR_SENTENCE, ROAST_OPT_IN_SWEAR_SENTENCE);
+const SOLON_ROAST_TAIL_SWEARING = swapOnce(SOLON_ROAST_TAIL, ROAST_NO_SWEAR_TAIL_CLAUSE, ROAST_OPT_IN_SWEAR_TAIL_CLAUSE);
 
 /**
- * The swearing test switch (owner request 2026-09-30, OFF by default and for
- * every real user). SOLON_ROAST_SWEAR_USER_IDS is a comma-separated list of auth
- * user ids; gemini-proxy reads it per request and passes the result to the prompt
- * builders as an explicit boolean, so the builders stay pure. Whitespace is
- * trimmed, empty entries are dropped, ids compare case-insensitively, and an
- * absent, empty or non-string value means nobody.
+ * Who gets the opt-in swearing sentence (only ever used at the 'roast' tone).
+ * Two ways in, both read by gemini-proxy per request and passed to the prompt
+ * builders as an explicit boolean, so the builders stay pure:
+ *   1. "Let Solon swear" (2026-10-06): profiles.solon_swearing_confirmed_at is
+ *      a timestamp, written by the client only after the user answered "Yes,
+ *      I'm 18 or over". NULL, absent, empty or unparseable means off.
+ *   2. The owner's test allowlist (2026-09-30): SOLON_ROAST_SWEAR_USER_IDS, a
+ *      comma-separated list of auth user ids. Whitespace is trimmed, empty
+ *      entries are dropped, ids compare case-insensitively, and an absent,
+ *      empty or non-string value means nobody.
  */
 export function parseRoastSwearUserIds(raw: string | null | undefined): Set<string> {
     if (typeof raw !== 'string') return new Set();
     return new Set(raw.split(',').map((id) => id.trim().toLowerCase()).filter((id) => id.length > 0));
 }
 
-export function roastSwearingFor(userId: string | null | undefined, allowlistRaw: string | null | undefined): boolean {
+/** True only for a real timestamp: the stored record of the 18+ confirmation. */
+export function swearingConfirmed(confirmedAt: unknown): boolean {
+    return typeof confirmedAt === 'string' && confirmedAt.trim().length > 0 && Number.isFinite(Date.parse(confirmedAt));
+}
+
+export function roastSwearingFor(
+    userId: string | null | undefined,
+    allowlistRaw: string | null | undefined,
+    confirmedAt?: unknown,
+): boolean {
+    if (swearingConfirmed(confirmedAt)) return true;
     if (typeof userId !== 'string') return false;
     const id = userId.trim().toLowerCase();
     return id.length > 0 && parseRoastSwearUserIds(allowlistRaw).has(id);
@@ -357,8 +377,8 @@ export function coachIntensityTail(stored: CoachLevel): string {
 /**
  * The plain Solon (no character) tone block for the stored dial: the Roast me
  * block for 'roast', otherwise exactly coachIntensityBlock(level, 'solon').
- * Solon is the ONLY surface that keeps 'roast'. `opts.swearing` (the test
- * allowlist) swaps the no-swearing sentence for the mild one on 'roast' only;
+ * Solon is the ONLY surface that keeps 'roast'. `opts.swearing` (the 18+
+ * opt-in or the test allowlist) swaps the no-swearing sentence for the opt-in one on 'roast' only;
  * it is ignored on every other tone, and absent or false returns the exact
  * SOLON_ROAST_BLOCK.
  */

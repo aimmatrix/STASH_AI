@@ -6,6 +6,7 @@ import { isCountableSpend } from './transactionFilters';
 import type { OfflineTransaction } from './offlineQueue';
 import { txnExternalIdForLocalId } from './txnIdempotency';
 import { MAIN_ACCOUNT_PAGE_ID } from './accountPagerPages';
+import { addWeeklySpend, type WeeklySafeToSpend } from './weeklySafeToSpend';
 
 /** Minimal transaction shape used for fingerprint dedup. */
 export interface OfflineOverlayServerTxn {
@@ -40,8 +41,12 @@ export interface OfflineOverlayableDashboard {
         balanceMajor?: number;
         isNegativeBalance?: boolean;
         spreadDays?: number;
+        /** The main account's spend this week (lib/weeklySafeToSpend.ts accountWeekFigure). */
+        weekSpentToday?: number;
     }[];
     dailyAllowance?: number;
+    /** The hero's weekly figure: an offline expense drains it like it drains the day. */
+    weekly?: WeeklySafeToSpend;
     walletBalance: number;
     totalBalance: number;
     recentTransactions: {
@@ -159,6 +164,8 @@ export function applyOfflineQueueOverlay<T extends OfflineOverlayableDashboard>(
     let todayDelta = 0;
     let monthDelta = 0;
     let walletDelta = 0;
+    // Wallet-funded spend made today: it drains the main account's week, as todayDelta drains the budget's.
+    let walletTodaySpend = 0;
     const categorySpending = data.categorySpending
         ? { ...data.categorySpending }
         : undefined;
@@ -181,6 +188,7 @@ export function applyOfflineQueueOverlay<T extends OfflineOverlayableDashboard>(
         // Mirror flushQueue: wallet-funded rows move manual wallet; bank / audit-only skip.
         if (!t.bank_account_id && !t.skipWalletAdjust) {
             walletDelta += Number(t.amount);
+            if (spendable && isToday(t.created_at, now)) walletTodaySpend += abs;
         }
     }
 
@@ -207,6 +215,9 @@ export function applyOfflineQueueOverlay<T extends OfflineOverlayableDashboard>(
                 balanceMajor,
                 isNegativeBalance: balanceMajor < 0,
                 amount: Math.max(0, balanceMajor / Math.max(1, page.spreadDays ?? 1)),
+                ...(page.weekSpentToday != null && walletTodaySpend > 0
+                    ? { weekSpentToday: page.weekSpentToday + walletTodaySpend }
+                    : {}),
             };
         }
         return page;
@@ -225,6 +236,7 @@ export function applyOfflineQueueOverlay<T extends OfflineOverlayableDashboard>(
             ? { safeToSpendDisplayTotal: safeToSpend }
             : {}),
         ...(safeToSpendPages ? { safeToSpendPages } : {}),
+        ...(data.weekly ? { weekly: addWeeklySpend(data.weekly, todayDelta) } : {}),
         // dailyAllowance is the full day pot; leave unchanged when we only
         // increase todaySpending (ring math: allowance − today = safe).
         walletBalance: (data.walletBalance || 0) + walletDelta,

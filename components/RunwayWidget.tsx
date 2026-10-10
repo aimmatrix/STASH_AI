@@ -17,7 +17,7 @@
 
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { X } from 'lucide-react-native';
+import { ChevronRight, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -55,6 +55,10 @@ interface Props {
     /** `loading` is true until the first read settles (useRunway) — the host
      *  holds back anything stacked under this card until then. */
     onStateChange?: (value: { userId: string; state: RunwayState | null; error: string | null; loading: boolean }) => void;
+    /** Home "focused" look: outlined button, 16px card, plain-language active state. */
+    focused?: boolean;
+    /** Empty state only: shows an X in focused mode that calls this. */
+    onDismiss?: () => void;
 }
 
 /** Bar colour tracks pace, not progress — green while the plan is holding. */
@@ -64,7 +68,15 @@ function barColor(state: RunwayState): string {
     return COLORS.emerald;
 }
 
-export default function RunwayWidget({ userId, onStateChange, compact = false, refreshToken, refreshing = false }: Props) {
+export default function RunwayWidget({
+    userId,
+    onStateChange,
+    compact = false,
+    refreshToken,
+    refreshing = false,
+    focused = false,
+    onDismiss,
+}: Props) {
     const { t } = useTranslation();
     const router = useRouter();
     const { currencyCode, conversionVersion } = useCurrency();
@@ -166,18 +178,20 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
     // here can be trusted — same card shell as the empty state, one retry.
     if (runway.error) {
         return (
-            <View style={styles.card} testID="runway-widget-error">
-                <Text style={styles.title}>{compact ? translateUiString('Your daily allowance uses this plan') : t('runway_hero_title')}</Text>
+            <View style={focused ? styles.focusedCard : styles.card} testID="runway-widget-error">
+                <Text style={focused ? styles.focusedTitle : styles.title}>{compact ? translateUiString('Your daily allowance uses this plan') : t('runway_hero_title')}</Text>
                 <Text style={styles.body}>{t('runway_error_body')}</Text>
                 <Pressable
-                    style={[styles.cta, compact && styles.secondaryCta, retrying && styles.ctaBusy]}
+                    style={focused
+                        ? [styles.focusedCta, retrying && styles.ctaBusy]
+                        : [styles.cta, compact && styles.secondaryCta, retrying && styles.ctaBusy]}
                     onPress={retry}
                     disabled={retrying}
                     accessibilityRole="button"
                     accessibilityState={{ busy: retrying, disabled: retrying }}
                     testID="runway-error-retry"
                 >
-                    <Text style={[styles.ctaText, compact && styles.secondaryCtaText]}>{t('runway_error_retry')}</Text>
+                    <Text style={focused ? styles.focusedCtaText : [styles.ctaText, compact && styles.secondaryCtaText]}>{t('runway_error_retry')}</Text>
                 </Pressable>
             </View>
         );
@@ -185,6 +199,52 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
 
     // ─── Empty state ─────────────────────────────────────────────────────────
     if (!state) {
+        // Focused Home: the slot card. One plain line of what it is, one body
+        // line, an outlined "Start", and an X when the host can dismiss it.
+        if (focused) {
+            return (
+                <>
+                    <View style={styles.focusedCard} testID="runway-widget-empty">
+                        <View style={styles.focusedHeaderRow}>
+                            <Text style={[styles.focusedTitle, styles.focusedTitleGrow]}>
+                                {"Loan just landed? Make it last until the next one"}
+                            </Text>
+                            {onDismiss ? (
+                                <Pressable
+                                    ph-label="home.runway-setup-dismiss"
+                                    onPress={onDismiss}
+                                    hitSlop={8}
+                                    style={styles.dismissButton}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Dismiss')}
+                                    testID="runway-empty-dismiss"
+                                >
+                                    <X size={18} color={COLORS.textMuted} />
+                                </Pressable>
+                            ) : null}
+                        </View>
+                        <Text style={styles.body}>
+                            {"Tell us how much you have and when it needs to last. We'll give you a daily amount."}
+                        </Text>
+                        <Pressable
+                            ph-label="home.runway-setup-start"
+                            style={styles.focusedCta}
+                            onPress={openSetup}
+                            accessibilityRole="button"
+                            testID="runway-empty-cta"
+                        >
+                            <Text style={styles.focusedCtaText}>{"Start"}</Text>
+                        </Pressable>
+                    </View>
+                    <RunwaySetupSheet
+                        visible={setupOpen}
+                        onClose={() => setSetupOpen(false)}
+                        onSubmit={handleCreate}
+                    />
+                    <RunwayFinaleModal finale={finale} onDismiss={runway.dismissFinale} onStartAnother={openSetup} />
+                </>
+            );
+        }
         return (
             <>
                 <View style={styles.card} testID="runway-widget-empty">
@@ -241,15 +301,16 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
         <>
             <Pressable
                 ph-label="runway.open"
-                style={styles.card}
+                style={focused ? styles.focusedCard : styles.card}
                 onPress={openDetail}
                 accessibilityRole="button"
                 accessibilityLabel={`${t('runway_hero_title')}. ${money(state.todaySafeToSpend)} ${t('runway_today_label')}. ${state.daysLeft} ${daysLabel}.`}
                 testID="runway-widget-active"
             >
+                {focused ? <Text style={styles.focusedTitle}>{"Make your money last"}</Text> : null}
                 {/* The dashboard's balance hero already shows today's number
                     directly above this card, so `compact` never repeats it. */}
-                {!compact && (
+                {!focused && !compact && (
                     <View style={styles.heroRow}>
                         <Text style={styles.bigNumber}>{money(state.todaySafeToSpend)}</Text>
                         <Text style={styles.todayLabel}>{t('runway_today_label')}</Text>
@@ -260,28 +321,58 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
                     <View style={[styles.fill, { width: `${progressPct}%`, backgroundColor: barColor(state) }]} />
                 </View>
 
-                <View style={[styles.row, styles.rowStatus, styles.rowDivider]}>
-                    <Text
-                        style={[
-                            styles.rowLabel,
-                            statusTone === 'warn' && styles.rowLabelWarn,
-                            statusTone === 'danger' && styles.rowLabelDanger,
-                        ]}
-                        testID="runway-status-line"
-                    >
-                        {statusLine}
-                    </Text>
-                    <Text style={styles.rowValue}>{`${state.daysLeft} ${daysLabel}`}</Text>
-                </View>
+                {focused ? (
+                    <>
+                        <View style={[styles.row, styles.focusedStatusRow]}>
+                            {/* Day N of M stays quiet. A warning (behind pace, over
+                                budget) still says what happened, so it is never hidden. */}
+                            <Text
+                                style={[
+                                    styles.rowLabel,
+                                    statusTone === 'warn' && styles.rowLabelWarn,
+                                    statusTone === 'danger' && styles.rowLabelDanger,
+                                ]}
+                                testID="runway-status-line"
+                            >
+                                {statusTone === 'muted'
+                                    ? fillTemplate(t('runway_day_of'), { day: state.dayIndex, total: state.totalDays })
+                                    : statusLine}
+                            </Text>
+                            <Text style={styles.rowValue}>{state.daysLeft} {daysLabel}</Text>
+                        </View>
+                        <View style={[styles.row, styles.focusedSpendRow]}>
+                            <Text style={styles.focusedSpendText} translate={false}>
+                                {translateUiString('{amount} left to spend').replace('{amount}', money(state.spendableRemaining))}
+                            </Text>
+                            <ChevronRight size={18} color={COLORS.textMuted} strokeWidth={2} />
+                        </View>
+                    </>
+                ) : (
+                    <>
+                        <View style={[styles.row, styles.rowStatus, styles.rowDivider]}>
+                            <Text
+                                style={[
+                                    styles.rowLabel,
+                                    statusTone === 'warn' && styles.rowLabelWarn,
+                                    statusTone === 'danger' && styles.rowLabelDanger,
+                                ]}
+                                testID="runway-status-line"
+                            >
+                                {statusLine}
+                            </Text>
+                            <Text style={styles.rowValue}>{`${state.daysLeft} ${daysLabel}`}</Text>
+                        </View>
 
-                <View style={[styles.row, pendingTopup ? styles.rowDivider : null]}>
-                    <Text style={styles.rowLabel}>Left to spend</Text>
-                    {/* The everyday money AFTER bills are set aside — the same pool
-                        the headline is spread from (spendableRemaining ÷ days), so
-                        the row and the hero add up. state.remaining is the gross
-                        figure before the bill reserve (audit B9). */}
-                    <Text style={styles.rowFigure} translate={false}>{money(state.spendableRemaining)}</Text>
-                </View>
+                        <View style={[styles.row, pendingTopup ? styles.rowDivider : null]}>
+                            <Text style={styles.rowLabel}>Left to spend</Text>
+                            {/* The everyday money AFTER bills are set aside — the same pool
+                                the headline is spread from (spendableRemaining ÷ days), so
+                                the row and the hero add up. state.remaining is the gross
+                                figure before the bill reserve (audit B9). */}
+                            <Text style={styles.rowFigure} translate={false}>{money(state.spendableRemaining)}</Text>
+                        </View>
+                    </>
+                )}
 
                 {pendingTopup ? (
                     <View style={styles.row} testID="runway-topup-prompt">
@@ -452,6 +543,68 @@ const styles = StyleSheet.create({
     topupAcceptText: {
         color: COLORS.emerald,
         fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    // ─── Focused Home look (focused prop only) ──────────────────────────────
+    focusedCard: {
+        marginBottom: 20,
+        padding: 16,
+        borderRadius: 16,
+        backgroundColor: COLORS.surface,
+    },
+    focusedTitle: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        lineHeight: 21,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    focusedTitleGrow: {
+        flexShrink: 1,
+    },
+    focusedHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
+        gap: 8,
+    },
+    dismissButton: {
+        width: 44,
+        height: 44,
+        marginTop: -12,
+        marginRight: -12,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    focusedCta: {
+        marginTop: 14,
+        height: 44,
+        borderRadius: 12,
+        borderWidth: 1.5,
+        borderColor: COLORS.emerald,
+        backgroundColor: 'transparent',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    focusedCtaText: {
+        color: COLORS.emerald,
+        fontSize: 15,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    focusedStatusRow: {
+        minHeight: 36,
+        paddingVertical: 4,
+        marginTop: 2,
+    },
+    focusedSpendRow: {
+        minHeight: 44,
+        justifyContent: 'flex-start',
+        gap: 4,
+        marginTop: 2,
+        paddingBottom: 12,
+    },
+    focusedSpendText: {
+        color: COLORS.text,
+        fontSize: 15,
         fontFamily: 'Inter_600SemiBold',
     },
 });

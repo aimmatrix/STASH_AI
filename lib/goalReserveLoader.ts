@@ -16,6 +16,8 @@ import { supabase } from './supabase';
 import { fetchGoalPriorityPrefs } from './goals';
 import type { GoalPriority } from './goalPriority';
 import type { GoalContribution, ReservableGoal } from './goalReserve';
+import { fetchGoalPlans } from './goalPlans';
+import { toReservablePlan } from './goalCoach/types';
 
 export interface GoalReserveInputsBundle {
     goals: ReservableGoal[];
@@ -86,12 +88,18 @@ export async function loadGoalReserveInputs(
             return { ...EMPTY, reserveForTargets: await basisPromise };
         }
 
-        const goals = res.data as unknown as ReservableGoal[];
-        const [prefs, contributions, reserveForTargets] = await Promise.all([
+        const rawGoals = res.data as unknown as ReservableGoal[];
+        const [prefs, contributions, reserveForTargets, plans] = await Promise.all([
             fetchGoalPriorityPrefs(viewerUserId),
-            loadGoalContributions(viewerUserId, goals.map(g => g.id)),
+            loadGoalContributions(viewerUserId, rawGoals.map(g => g.id)),
             basisPromise,
+            // The viewer's accepted plans (lib/goalReserve.ts ReservableGoal.plan).
+            // Unreadable → null → every goal keeps its deadline-derived hold.
+            fetchGoalPlans(viewerUserId, rawGoals.map(g => g.id)),
         ]);
+        const goals = plans
+            ? rawGoals.map(g => ({ ...g, plan: toReservablePlan(plans.get(g.id)) }))
+            : rawGoals;
         return { goals, prefs, contributions, reserveForTargets };
     } catch {
         return { ...EMPTY, reserveForTargets: await basisPromise };

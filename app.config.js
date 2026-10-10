@@ -27,7 +27,26 @@ module.exports = {
     // the bridge no-ops with zero warnings at 15.1. Widgets need iOS 17
     // anyway; sub-16.4 devices keep the shipped build, they just can't take
     // future updates.
-    ['expo-build-properties', { ios: { deploymentTarget: '16.4' } }],
+    //
+    // Android: R8 minify/obfuscate + resource shrinking in release builds.
+    // Play Console flagged "DEX code optimisation" at 2% obfuscation (<25%
+    // threshold, affects visibility/publishing). Native change = needs a new
+    // AAB build; an OTA cannot ship it. AppsFlyer rules are the vendor's
+    // documented keeps (RevenueCat/Expo/RN ship their own consumer rules).
+    [
+      'expo-build-properties',
+      {
+        ios: { deploymentTarget: '16.4' },
+        android: {
+          enableMinifyInReleaseBuilds: true,
+          enableShrinkResourcesInReleaseBuilds: true,
+          extraProguardRules: [
+            '-keep class com.appsflyer.** { *; }',
+            '-keep public class com.android.installreferrer.** { *; }',
+          ].join('\n'),
+        },
+      },
+    ],
     // AppsFlyer install attribution (iOS). The plugin adds the SDK pod and the
     // AppsFlyer keys to Info.plist; the dev key itself is passed at runtime
     // from `extra` below, not baked in here. Needs a rebuild — an OTA update

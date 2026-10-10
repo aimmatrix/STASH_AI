@@ -57,6 +57,12 @@ export interface Subscription {
     id: string;
     user_id: string;
     merchant: string;
+    /**
+     * Older writers' name column. Normally equal to `merchant`; on a
+     * store-billed row the user has named it keeps the bank's label ("Apple")
+     * — see lib/storeBilledSubscription.ts.
+     */
+    name?: string | null;
     amount: number;
     category: string;
     billing_day: number;
@@ -136,16 +142,21 @@ export async function detectRecurringPayments(currencyCode = 'GBP'): Promise<Det
         return [];
     }
 
-    // 2. Fetch existing subscriptions to exclude
+    // 2. Fetch existing subscriptions to exclude. `name` too: once the user
+    // has said an "Apple" charge is iCloud+, merchant reads iCloud+ but the
+    // bank keeps sending "Apple", which must not come back as a new find.
     const { data: existingSubs } = await supabase
         .from('subscriptions')
-        .select('merchant')
+        .select('merchant, name')
         .eq('user_id', user.id)
         .eq('is_active', true);
 
-    const existingMerchants = new Set(
-        (existingSubs || []).filter(s => s.merchant).map(s => s.merchant.toLowerCase().trim())
-    );
+    const existingMerchants = new Set<string>();
+    for (const s of existingSubs || []) {
+        for (const label of [s.merchant, s.name]) {
+            if (typeof label === 'string' && label.trim()) existingMerchants.add(label.toLowerCase().trim());
+        }
+    }
 
     // 3. Group transactions by merchant name (case-insensitive)
     const merchantGroups: Record<string, {

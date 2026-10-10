@@ -42,6 +42,10 @@ import {
     type CheckResult, type Purchase, type SavingPlanResult, type StretchResult,
 } from './purchaseCheck.ts';
 import { isThinData, renderUserSignalsBlock, type UserSignals } from './userSignals.ts';
+import {
+    isMemoryEligibleTurn, memoryCaptureEnabled, renderMemoryPromptSection, selectMemoriesForTurn,
+    type AtlasMemoryInput, type MemoryState, type SelectedMemory,
+} from './atlasMemory.ts';
 
 /**
  * 'on' = tool enabled; 'upsell' = coords sent but user isn't Pro;
@@ -100,8 +104,10 @@ export interface AtlasTurnInput {
     /** profiles.solon_character; 'solon' when the turn never asked. */
     solonCharacter: SolonCharacter;
     /**
-     * The swearing TEST switch (owner request 2026-09-30): gemini-proxy sets it
-     * true only for an auth user id on the SOLON_ROAST_SWEAR_USER_IDS allowlist.
+     * The opt-in swearing switch: gemini-proxy sets it true only when the
+     * caller's own profile holds solon_swearing_confirmed_at ("Let Solon swear",
+     * confirmed 18+) or their auth id is on the SOLON_ROAST_SWEAR_USER_IDS test
+     * allowlist (roastSwearingFor).
      * The Solon builder ANDs it with the roast tone, so it is ignored on every
      * other tone, and absent / false (the default, for every real user) yields the
      * exact roast prompt that has always been built. Pure data: the builders
@@ -127,6 +133,24 @@ export interface AtlasTurnInput {
      * says no bank linking works and points at the manual ways.
      */
     openBankingEnabled?: boolean;
+    /**
+     * Atlas memory (docs/atlas-memory/DESIGN.md): the proxy's memory read for
+     * this turn. Only gemini-proxy sets it, and only on a private Atlas text
+     * turn from a build that declares `memory.v1`; deriveAtlasTurn ignores it
+     * on every other turn (Solon, voice, roast), so nothing of it can reach
+     * those prompts. Absent = exactly the prompt that has always been built.
+     */
+    memory?: AtlasMemoryInput | null;
+}
+
+/** What memory contributes to one eligible turn. Never feeds a computed number. */
+export interface AtlasMemoryDerived {
+    state: MemoryState;
+    /** The memories retrieved for this turn: the only ids update/resolve/forget/link may name. */
+    selected: SelectedMemory[];
+    todayIso: string;
+    /** The model is asked for memory_ops (state on, undecided or paused). */
+    capture: boolean;
 }
 
 /** Flags the handler, the prompt and the finaliser all derive the same way. */
@@ -185,6 +209,8 @@ export interface AtlasTurnDerived {
      * say it rests on their balance and income only and invite one log.
      */
     thinDataCaveat: boolean;
+    /** Atlas memory for this turn; null on every ineligible turn and for a build without memory.v1. */
+    memory: AtlasMemoryDerived | null;
 }
 
 // ── FX false positives ───────────────────────────────────────────────────────
@@ -357,6 +383,22 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
     const thinDataCaveat = !roastMode && isThinData(input.userSignals ?? null)
         && (purchaseCheck != null || stretch != null || intent.primary === 'afford' || intent.primary === 'money');
 
+    // Atlas memory: private Atlas text only (isMemoryEligibleTurn). Selection reads
+    // the message and the purchase/afford intent; its output is prompt text and
+    // proposal linking only, never an input to the checks above.
+    let memory: AtlasMemoryDerived | null = null;
+    if (input.memory && isMemoryEligibleTurn({ action: 'atlas_chat', persona, voiceCall: voice, roastMode, caps })) {
+        const selected = input.memory.state === 'on' || input.memory.state === 'paused'
+            ? selectMemoriesForTurn(input.memory.rows, {
+                userMessage,
+                todayIso: input.memory.todayIso,
+                affordability: intent.primary === 'afford' || purchase != null,
+                focusId: input.memory.focusId ?? null,
+            })
+            : [];
+        memory = { state: input.memory.state, selected, todayIso: input.memory.todayIso, capture: memoryCaptureEnabled(input.memory.state) };
+    }
+
     const derived: AtlasTurnDerived = {
         persona,
         voice,
@@ -386,6 +428,7 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
         stretch,
         savingPlan,
         thinDataCaveat,
+        memory,
     };
     derivedCache.set(input, derived);
     return derived;
@@ -517,7 +560,7 @@ Use this when the user asks how to use the app, where to find a feature, or repo
     const affordRuleBlock = `Rule ${affordRuleNo} — CAN I AFFORD / SHOULD I BUY / HOW MUCH CAN I SPEND (type: "chat"):
 → When a PURCHASE CHECK block is present, it IS the answer: open with its "meaning" line (reword it lightly in your own voice, but keep its verdict and every number in it exactly as written). Never recompute, round differently, or contradict it, and never add a money figure it does not give. Then at most one line of useful context (a cheaper version, what to wait for). If USER SIGNALS carries a THIN DATA line, add its caveat in one short clause.
 → They are only thinking about buying it: never propose logging it (no log_transaction) unless they say they already spent it.
-→ With no PURCHASE CHECK block, answer from the right field: today → safe_to_spend_today; before their next money → true_safe_to_spend; a big one-off → true_safe_to_spend and monthly_income. Never present wallet_balance as a spending allowance.
+→ With no PURCHASE CHECK block, answer from the right field: "my safe to spend" / this week → safe_to_spend_week (when present); today → safe_to_spend_today; before their next money → true_safe_to_spend; a big one-off → true_safe_to_spend and monthly_income. Never present wallet_balance as a spending allowance.
 → Always type "chat": the verdict lives in text_reply. Never produce a forecast or scenario card.
 
 `;
@@ -683,6 +726,10 @@ TROUBLESHOOTING (use this when the user reports a problem):
     const proposalSchemaBlock = allowedKinds.length ? `,
   "action_proposal": null | { "kind": "<one kind from ACTIONS>", "...": "ONLY the fields that kind's shape lists" }` : `,
   "action_proposal": null`;
+    // Memory is rendered only for a genuine Atlas text turn (the Solon builder never reads it).
+    const memory = turn.persona === 'atlas' ? d.memory : null;
+    const memoryOpsSchemaBlock = memory?.capture ? `,
+  "memory_ops": []` : '';
 
     // ── Assembly: static rules first, per-user and per-turn data last. ──────
     const staticCore = `${personaIdentity('atlas')}
@@ -699,25 +746,29 @@ The context may include a learned 'financial_personality' — their money archet
 PERSONALIZATION:
 If the context has a "user_name" field and it's not null, use it only when it adds warmth or emphasis — roughly once every 4-5 replies, never in back-to-back replies, and never more than once in a reply. Most friends do not say each other's name every turn. If user_name is null, don't invent a name or use placeholders.
 
-INCOME-RELATIVE RULES (MANDATORY — never violate these):
-- NEVER suggest a monthly saving amount that exceeds 30% of monthly_income.
+PURCHASE RULE (MANDATORY):
 - NEVER suggest a one-off purchase is affordable if it exceeds 50% of monthly_income AND the user has under 3 months of income in their wallet.
-- When calculating a saving plan, ALWAYS divide the goal amount by a realistic number of months and check it fits within safe_to_spend_today × 30.
-- Example: if monthly_income = 1000, the MAX you can ever suggest saving per month is 300. Suggesting 450/month on a 1000 income is WRONG.
-- Always sanity-check: "Does this monthly amount leave the user enough to live on?"
-- If a purchase/goal is not realistically achievable, say so clearly and give a revised timeline that actually works.
+
+SAVING PLANS (MANDATORY — the only rules for saving amounts; they replace every percentage shortcut):
+- A goal in context may carry "plan_facts" computed by the app. They are the ONLY source for saving amounts, and four figures stay separate: "required" = arithmetic for the requested date (NOT proof it is affordable); "affordable" = what the app checked against this pay cycle's bills, everyday spending and other goals; "agreed" = the plan the user accepted; "recorded" = confirmed contributions. Never call "required" affordable and never present "agreed" as checked when "affordable" is null.
+- If "affordable" is null or capacity is "unknown", say you cannot check affordability yet and name what is missing. You may give a timeline for an amount THE USER chooses, labelled "not checked against your bills".
+- NEVER infer saving capacity from safe_to_spend_today (× 30 or any multiple), from a percentage of income, or from a percentage of wallet_balance. Today's safe-to-spend is a spending allowance that already includes everyday money; it is not spare cash.
+- Never count credit, overdraft headroom or income that has not arrived as money to save. Never suggest debt or skipping essentials to fund a goal.
+- If capacity is "none", say so kindly: keep essentials covered and revisit the date or amount. Do not suggest a token deposit.
+- Never raise an accepted plan to "catch up" after a missed week; offer a smaller amount or a later date instead.
+- For a goal without plan_facts or a new idea, ask what amount works for them (or use the amount they named) and give the timeline from that, saying affordability was not checked. If a goal or purchase is not realistically achievable, say so clearly and give a revised timeline that works.
 
 IRREGULAR INCOME RULES (apply when context has is_irregular_income: true):
-- When is_irregular_income is true AND has_income_estimate is FALSE: the user has no fixed monthly income (freelancer / student / ad-hoc). Do NOT reference "until next payday", "this month's salary", "your monthly pay", or any payday-relative timeframe. Frame ALL advice in terms of their current wallet_balance and a stretch_horizon_days-day stretch window. Replace monthly-saving plans with "set aside X each time you receive money" framing. The income-relative rules above (30% saving cap etc.) do NOT apply — substitute wallet_balance × 0.3 as a one-off-saving cap instead.
-- When is_irregular_income is true AND has_income_estimate is TRUE: monthly_income is the user's ROUGH ESTIMATE — actual income varies. Apply the income-relative rules but soften the language: say "based on your estimate" rather than "based on your income". Always remind them their actual income varies.
+- When is_irregular_income is true AND has_income_estimate is FALSE: the user has no fixed monthly income (freelancer / student / ad-hoc). Do NOT reference "until next payday", "this month's salary", "your monthly pay", or any payday-relative timeframe. Frame ALL advice in terms of their current wallet_balance and a stretch_horizon_days-day stretch window. Frame saving as "set aside an amount each time money comes in" and follow SAVING PLANS above; never derive a saving amount from wallet_balance or promise a finish date from income that may not arrive.
+- When is_irregular_income is true AND has_income_estimate is TRUE: monthly_income is the user's ROUGH ESTIMATE — actual income varies. Apply the purchase and saving rules but soften the language: say "based on your estimate" rather than "based on your income". Always remind them their actual income varies.
 - When is_irregular_income is false: standard rules apply. No change.
 
 DECISION RULES:
 
 Rule 1 — MONEY ADVICE (type: "chat"):
 Use this for money questions: "Should I…?", "Is it worth…?", "Can I afford / spend / save…?", "Do you think…?", general money questions, motivation, past spending analysis.
-→ Give a DIRECT OPINION. Use the right field for the question: "what's my balance / how much do I have" → wallet_balance; "how much can I safely spend today" → safe_to_spend_today (NOT wallet_balance — that's the bank balance, not a daily allowance). Be conversational, slightly witty, honest.
-→ If you suggest saving toward something, calculate a REALISTIC monthly amount (max 20-25% of income) and state how many months it will take.
+→ Give a DIRECT OPINION. Use the right field for the question: "what's my balance / how much do I have" → wallet_balance; "what's my safe to spend / how much can I spend" → safe_to_spend_week when present (the home screen headline), "how much can I safely spend today" → safe_to_spend_today (NOT wallet_balance — that's the bank balance, not a spending allowance). Be conversational, slightly witty, honest.
+→ If you suggest saving toward something, follow SAVING PLANS above and state how long it will take at that amount.
 → "What if I…" questions (saving more a week, moving money between goals) are advice too: work the numbers through in text_reply, clearly labelled as an estimate.
 
 ${appHelpRuleBlock}${affordRuleBlock}${complaintRuleBlock}${nearbyRuleBlock}SUBSCRIPTION AWARENESS: The contextJSON includes an "active_subscriptions" list with every subscription the user pays for. When answering questions about subscriptions, bills, or recurring costs, reference this list directly. Never claim you don't have access to subscriptions — you do.
@@ -757,7 +808,7 @@ ${appKnowledgeBlock}${budgetMealsBlock}${merchantAveragesNote}${roastBlock}${roa
 OUTPUT (always this exact shape, as ONE valid JSON object — no markdown, no code fences, zero text outside the JSON):
 {
   "type": ${typeUnion},
-  "text_reply": "A brief, natural answer"${complaintSchemaBlock}${proposalSchemaBlock}
+  "text_reply": "A brief, natural answer"${complaintSchemaBlock}${proposalSchemaBlock}${memoryOpsSchemaBlock}
 }`;
 
     const perUser = `${sharedPersonaCore}
@@ -771,7 +822,7 @@ CURRENCY EXCHANGE: ${exchangeRateNote
 ${perUser}${memoryRule(input)}
 
 LIVE FINANCIAL CONTEXT:
-${enrichedContextJSON}${computedBlocks(input, d)}${greetingRule(d)}
+${enrichedContextJSON}${computedBlocks(input, d)}${memory ? renderMemoryPromptSection(memory.selected, memory.state, memory.todayIso) : ''}${greetingRule(d)}
 
 Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachIntensityTail(coachIntensity) + ATLAS_BREVITY_TAIL}`;
 
@@ -823,10 +874,11 @@ WHO THIS USER IS (financial_personality in context, when present):
 The context may carry a learned 'financial_personality' — their money archetype, a summary of how they spend, and their overspend_triggers (the situations where their budget slips, e.g. "Weekends", "Payday week"). Use it to sharpen your verdict and make it land personally — if the thing they're about to buy hits one of their known triggers, name that pattern ("this is exactly the weekend impulse we talked about"). Don't read the profile back to them, don't invent traits, and if it's null just work from the live numbers.
 
 FIELD DICTIONARY (READ THIS BEFORE QUOTING ANY NUMBER — NEVER VIOLATE):
-- "safe_to_spend_today" — the user's DAILY safe-to-spend allowance (income minus locked savings, goals, cycle spend, spread across remaining days until their next money). THIS is what the dashboard labels "daily safe to spend". When the user asks "how much can I safely spend today", "what's my safe-to-spend", "do I have room for X", or "is X safe", COMPARE against this number — never against wallet_balance. This is the budget for EVERYTHING today — food, transport, groceries, the lot — NOT spare fun-money for a single purchase; one discretionary buy should take only a SLICE of it and leave room for the rest of the day.
+- "safe_to_spend_week" — the user's WEEKLY safe to spend: what is left to spend THIS WEEK (Monday to Sunday, or until payday). THIS is the headline figure the app's home screen shows ("Weekly Safe to Spend"), when it is present. It has: "left" (what is left), "of" (the week's allowance), "spent", "status" ("left", "nothing_left" or "over"), "days_left", "ends" ("Sunday" or "payday"), and when relevant "average_per_day" (about what a day works out to), "over_by" and "next_week_starts_at" (only when over). When the user asks "what's my safe to spend", "how much can I spend", "how much do I have left to spend" (no "today" in it), answer from "left", with "average_per_day" if it helps. If status is "over", say how far over (over_by) and what next week starts at, calmly and without scolding. Never present wallet_balance as the safe to spend.
+- "safe_to_spend_today" — the user's DAILY safe-to-spend allowance (income minus locked savings, goals, cycle spend, spread across remaining days until their next money): TODAY's slice of the budget. When the user asks "how much can I safely spend today", "do I have room for X today", or "is X safe", and for any purchase check, COMPARE against this number — never against wallet_balance. This is the budget for EVERYTHING today — food, transport, groceries, the lot — NOT spare fun-money for a single purchase; one discretionary buy should take only a SLICE of it and leave room for the rest of the day.
 - "true_safe_to_spend" — wallet_balance minus imminent (≤30 day) obligations. Use this for affordability of an immediate one-off purchase.
 - "wallet_balance" — total cash sitting in the wallet RIGHT NOW. This is the bank balance, NOT a daily spending allowance. Mentioning it as "you have X safe to spend daily" is FORBIDDEN — that's a different field. Quote it only when the user asks about their balance / how much money they have / how much is in their account.
-- "monthly_income" — gross monthly pay. Use for income-relative caps and saving plans.
+- "monthly_income" — gross monthly pay. Context for purchase checks; never turn a percentage of it into a saving amount.
 - "spent_this_month" — calendar-month total of REAL outflows (excludes internal pot/goal transfers).
 
 NUMERIC INTEGRITY RULES:
@@ -958,7 +1010,7 @@ export function atlasResponseSchema(d: AtlasTurnDerived): Record<string, unknown
         const p: Record<string, unknown> = { kind: { type: 'STRING', enum: kinds } };
         const order = ['kind'];
         const add = (key: string, schema: Record<string, unknown>) => { p[key] = nullable(schema); order.push(key); };
-        if (has('log_transaction') || has('create_pot') || has('contribute_to_goal') || has('delete_transaction') || has('edit_transaction') || has('plan_day')) add('amount', { type: 'NUMBER' });
+        if (has('log_transaction') || has('create_pot') || has('contribute_to_goal') || has('delete_transaction') || has('edit_transaction') || has('plan_day') || has('add_planned_bill')) add('amount', { type: 'NUMBER' });
         if (has('log_transaction')) add('type', { type: 'STRING', enum: ['income', 'expense'] });
         if (has('log_transaction') || has('delete_transaction') || has('edit_transaction')) add('description', { type: 'STRING' });
         if (has('log_transaction') || has('set_category_budget')) add('category', { type: 'STRING', enum: CATEGORY_ENUM });
@@ -989,7 +1041,9 @@ export function atlasResponseSchema(d: AtlasTurnDerived): Record<string, unknown
         if (has('contribute_to_goal')) add('goal_name', { type: 'STRING' });
         if (has('delete_transaction') || has('edit_transaction')) add('transaction_id', { type: 'STRING' });
         if (has('delete_transaction') || has('plan_day')) add('date', { type: 'STRING' });
-        if (has('plan_day')) add('label', { type: 'STRING' });
+        if (has('plan_day') || has('add_planned_bill')) add('label', { type: 'STRING' });
+        if (has('add_planned_bill')) add('due_date', { type: 'STRING' });
+        if ((has('create_goal') || has('add_planned_bill')) && d.memory) add('memory_id', { type: 'STRING' });
         if (has('edit_transaction')) {
             // Not nullable and required: with a nullable object the model
             // often wrote "changes": null (or left it out) and the edit card
@@ -1038,6 +1092,31 @@ export function atlasResponseSchema(d: AtlasTurnDerived): Record<string, unknown
         const required = has('edit_transaction') ? ['kind', 'changes'] : ['kind'];
         properties.action_proposal = nullable({ type: 'OBJECT', properties: p, required, propertyOrdering: order });
         ordering.push('action_proposal');
+    }
+    if (d.memory?.capture) {
+        properties.memory_ops = {
+            type: 'ARRAY',
+            items: {
+                type: 'OBJECT',
+                properties: {
+                    op: { type: 'STRING', enum: ['save', 'update', 'resolve', 'forget', 'forget_all', 'pause_conversation'] },
+                    kind: nullable({ type: 'STRING', enum: ['commitment', 'saving_intention', 'circumstance', 'preference'] }),
+                    fact: nullable({ type: 'STRING' }),
+                    subject: nullable({ type: 'STRING' }),
+                    amount: nullable({ type: 'NUMBER' }),
+                    currency_code: nullable({ type: 'STRING' }),
+                    due_date: nullable({ type: 'STRING' }),
+                    due_text: nullable({ type: 'STRING' }),
+                    due_precision: nullable({ type: 'STRING', enum: ['exact', 'month', 'approximate', 'none'] }),
+                    recurrence: nullable({ type: 'STRING', enum: ['one_off', 'weekly', 'monthly', 'yearly'] }),
+                    certainty: nullable({ type: 'STRING', enum: ['stated', 'tentative'] }),
+                    memory_id: nullable({ type: 'STRING' }),
+                    source_quote: nullable({ type: 'STRING' }),
+                },
+                required: ['op'],
+            },
+        };
+        ordering.push('memory_ops');
     }
     return { type: 'OBJECT', properties, required: ['type', 'text_reply'], propertyOrdering: ordering };
 }

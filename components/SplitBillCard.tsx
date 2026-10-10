@@ -36,9 +36,11 @@ import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 interface Props {
     userId: string | undefined;
     currencyCode: string;
+    /** Focused Home: empty tile reads "No one owes anything", no hint, no IOU chip. False = today's card. */
+    focused?: boolean;
 }
 
-function SplitBillCardBase({ userId, currencyCode }: Props) {
+function SplitBillCardBase({ userId, currencyCode, focused = false }: Props) {
     const router = useRouter();
     const { bills, participantsByBill, namesByUserId, loading } = useSplitBills();
     const [rates, setRates] = useState<Record<string, number>>({});
@@ -212,7 +214,9 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
                               ),
                               { '{n}': String(activeCount) },
                           )
-                        : translateUiString('Split bills: nothing being split yet. Tap to start one'),
+                        : focused && !loading
+                          ? translateUiString('Split bills: no one owes anything')
+                          : translateUiString('Split bills: nothing being split yet. Tap to start one'),
             ].filter(Boolean).join('. ')}
         >
             <View style={styles.header}>
@@ -304,21 +308,28 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
                     {/* Empty state, never a dead tile: the card always renders,
                         and with nothing tracked it offers the 15-second path
                         (log an IOU) rather than a "--" placeholder. */}
-                    <Text style={styles.emptyTitle}>
-                        {loading ? 'Loading…' : 'No debts tracked yet'}
-                    </Text>
-                    <Text style={styles.emptyBody} numberOfLines={2}>
-                        Track who owes who between you and your friends.
-                    </Text>
-                    <Pressable
-                        style={styles.emptyCta}
-                        onPress={() => router.push('/split-bill/iou' as any)}
-                        accessibilityRole="button"
-                        accessibilityLabel="Log an IOU"
-                    >
-                        <HandCoins size={13} color="#10B981" />
-                        <Text style={styles.emptyCtaText}>Log an IOU</Text>
-                    </Pressable>
+                    {focused && !loading ? (
+                        // Focused Home: the whole tile is the tap target, so no hint and no IOU chip.
+                        <Text style={styles.emptyTitle}>No one owes anything</Text>
+                    ) : (
+                        <>
+                            <Text style={styles.emptyTitle}>
+                                {loading ? 'Loading…' : 'No debts tracked yet'}
+                            </Text>
+                            <Text style={styles.emptyBody} numberOfLines={2}>
+                                Track who owes who between you and your friends.
+                            </Text>
+                            <Pressable
+                                style={styles.emptyCta}
+                                onPress={() => router.push('/split-bill/iou' as any)}
+                                accessibilityRole="button"
+                                accessibilityLabel="Log an IOU"
+                            >
+                                <HandCoins size={13} color="#10B981" />
+                                <Text style={styles.emptyCtaText}>Log an IOU</Text>
+                            </Pressable>
+                        </>
+                    )}
                 </>
             )}
         </Pressable>

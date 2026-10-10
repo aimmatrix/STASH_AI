@@ -26,12 +26,16 @@ import { fetchGoalsForAiContext } from './aiGoalsFetch';
 import { fetchGoalPriorityPrefs } from './goals';
 import { resolveGoalPriority } from './goalPriority';
 import { goalHoldPerDayForAtlas } from './goalReserve';
+import { fetchGoalPlans } from './goalPlans';
+import { goalPlanFactsForAtlas } from './goalCoach/atlasFacts';
+import { localDayKey } from './goalCoach/schedule';
 import { buildAtlasPlansContext } from './atlasPlansContext';
 import { coerceGoalKind } from './goalEvents';
 import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { buildCategorySpendingHistory } from './categorySpendingHistory';
 import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
 import { computeSafeToSpend, loadSafeToSpendInputs, type LoadedSafeToSpendInputs } from './safeToSpendInputs';
+import { weeklyAiFigures } from './weeklySafeToSpend';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from './incomeMode';
 import { runwayAiContextLine } from './runway';
 import { loadActiveRunwayState } from './runwayStore';
@@ -215,13 +219,13 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             // `priority` and `is_shared` come along so Atlas can lead with the
             // goals the user marked HIGH — and stay quiet about LOW ones. Shared
             // goals resolve against the viewer's goal_member_prefs below.
-            fetchGoalsForAiContext<{ id: string; name: string; target_amount: number; current_amount: number; target_date: string | null; is_shared: boolean | null; priority?: string | null; kind?: string | null }>(
+            fetchGoalsForAiContext<{ id: string; name: string; target_amount: number; current_amount: number; target_date: string | null; is_shared: boolean | null; priority?: string | null; kind?: string | null; currency_code?: string | null }>(
                 userId,
                 'id, name, target_amount, current_amount, target_date, is_shared',
-                // `priority` and `kind` are requested separately so a
+                // `priority`, `kind` and `currency_code` are requested separately so a
                 // pre-migration DB drops them instead of failing the whole goals
                 // fetch and leaving Atlas blind to the user's goals.
-                ['priority', 'kind'],
+                ['priority', 'kind', 'currency_code'],
             ),
             supabase
                 .from('obligations')
@@ -325,6 +329,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             // Lets buildFinancialContext swap months-remaining for the
             // countdown + per-week figure an event is actually judged on.
             kind: coerceGoalKind(g.kind),
+            currency_code: g.currency_code ?? null,
         }));
         const obligations = obligationsRes.data;
         const subscriptions = subsRes.data ?? [];
@@ -499,6 +504,16 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // there is no held pace to quote. See goalHoldPerDayForAtlas.
         const reserveForTargets = stsInputs?.reserveForTargets !== false;
         const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe, reserveForTargets);
+        // The viewer's accepted goal plans + checked capacity (same builder as
+        // text Atlas), so voice explains code-computed amounts, never invents them.
+        const goalPlanFacts = goalPlanFactsForAtlas({
+            goals,
+            plans: await fetchGoalPlans(userId, goals.map((g) => g.id)),
+            stsInputs: runwayUnavailable || activeRunway ? null : stsInputs,
+            homeCurrency: homeCurrency || stsInputs?.homeCurrency || 'GBP',
+            todayKey: localDayKey(now),
+            now,
+        });
         // Planned days, the room to plan today, the comeback and whether plans exist for
         // this user, from the SAME engine result: the builder text Atlas uses too
         // (app/assistant/[id].tsx), so the two never describe different plans. {} when
@@ -793,6 +808,9 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             currency_code: currencyCode,
             region,
             safe_to_spend_today: safeToSpend,
+            // The week the home hero headlines. Absent with a runway (a per-day hero),
+            // or when the figure could not be derived: left out, never sent as £0.
+            safe_to_spend_week: weeklyAiFigures(derivedSafe?.weekly),
             daily_allowance: dailyAllowance,
             spent_today_discretionary: spentTodayDiscretionary,
             true_safe_to_spend: trueSafeToSpend,
@@ -803,6 +821,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             goals: goals ?? [],
             reserve_for_targets: reserveForTargets,
             ...(goalHoldPerDay ? { goal_hold_per_day: goalHoldPerDay } : {}),
+            ...(goalPlanFacts ? { goal_plan_facts: goalPlanFacts } : {}),
             ...plansContext,
             upcoming_obligations: upcomingObs,
             all_obligations: obligationsList,

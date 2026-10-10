@@ -9,6 +9,7 @@ import { Platform } from 'react-native';
 import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
 import { formatBalance } from './banking/trueLayer';
+import type { AtlasPlanFacts } from './goalCoach/atlasFacts';
 import { invokeAuthedFunction } from './functionAuth';
 import { throwIfRequestCancelled } from './requestCancellation';
 import { monthlyAmountOf } from './subscriptionMath';
@@ -23,6 +24,7 @@ import type { CategorySpendingHistory } from './categorySpendingHistory';
 import { normalizeNearbyPlacesData, type NearbyPlacesData } from './nearbyTypes';
 import type { MerchantAverage } from './merchantAverages';
 import type { RoastLevel } from './roastMode';
+import { memoryPayloadFields, parseMemoryEnvelope, type MemoryEnvelope, type MemoryTurnOptions } from './atlasMemoryParse';
 import type { ShoppingListSnapshot } from './shoppingAtlasContext';
 import { parseSolonVerdict, type SolonVerdictSignal } from './solon/verdictSignal';
 import {
@@ -37,6 +39,7 @@ import {
     USER_FACING_MESSAGES,
 } from './userFacingError';
 import type { AuditFactsV1, AuditWireTransaction } from './auditFacts';
+import { weeklyPayload, type WeeklyAiFigures } from './weeklySafeToSpend';
 import {
     buildVerifiedPurchaseVerdict,
     calculateHypotheticalProjection,
@@ -289,6 +292,7 @@ export const getFinancialAdvice = async (
 // change what a name means: a changed shape gets a new name.
 
 /** Sent on every atlas_chat TEXT turn (Atlas and Solon). Voice turns send none. */
+const ATLAS_MEMORY_CAP = 'memory.v1';
 export const ATLAS_CLIENT_CAPS: readonly string[] = [
     'envelope.v1',
     'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint',
@@ -300,8 +304,23 @@ export const ATLAS_CLIENT_CAPS: readonly string[] = [
     'proposal.set_category_budget',
     // Safe-to-spend plans (2026-10-01): the card writes through lib/spendPlanStore.
     'proposal.plan_day',
+    // Atlas memory V1 (2026-10-08): a one-off planned bill, and the memory block
+    // on the envelope. memory.v1 is only ever SENT on an Atlas text turn (see
+    // clientCapsFor): never Solon, a voice call or a roast.
+    'proposal.add_planned_bill',
+    ATLAS_MEMORY_CAP,
     'affordability_result.v1',
 ];
+
+/**
+ * The caps one turn declares. Everything but the memory cap rides on every text
+ * turn; memory.v1 is dropped for Solon and for a roast (voice declares no caps
+ * at all), so a turn that must never read or write memory never says it can.
+ */
+export function clientCapsFor(turn: { persona: AssistantPersona; roastMode?: boolean }): string[] {
+    const memoryEligible = turn.persona === 'atlas' && turn.roastMode !== true;
+    return ATLAS_CLIENT_CAPS.filter((cap) => cap !== ATLAS_MEMORY_CAP || memoryEligible);
+}
 
 /** Sent by the AI Whisper on `chat`: it reads a {text, action} JSON reply. */
 export const WHISPER_CLIENT_CAPS: readonly string[] = ['whisper.v2'];
@@ -1105,6 +1124,14 @@ export interface AtlasResponse {
      */
     action_proposal?: ActionProposal | null;
     /**
+     * Atlas memory block for this turn (lib/atlasMemoryParse.ts), validated.
+     * Client-only metadata like action_proposal: NEVER persisted (see
+     * chatHistoryContentFor). Present only on a turn that sent memory fields.
+     */
+    memory?: MemoryEnvelope | null;
+    /** The memory_turn_ref this turn sent, so the opt-in card can save against it. */
+    memory_turn_ref?: string;
+    /**
      * Solon only. The machine-readable decision on a spend ("go" | "wait" |
      * "skip"), rendered as a coloured tag on the reply. null on Atlas turns and
      * on every Solon turn that isn't a verdict (missing info, general question,
@@ -1146,6 +1173,10 @@ export interface AtlasFinancialContext {
     /** What is LEFT today. null = unknown (loader/runway read failed): the key is
      *  then OMITTED from the model payload — never sent as a fake £0 (audit B8 #8). */
     safe_to_spend_today: number | null;
+    /** The week's figure — what the home hero headlines (lib/weeklySafeToSpend.ts). Omitted
+     *  (null / absent) with an active runway (a per-day hero) or when the inputs failed to
+     *  load: the key is then left out of the model payload, never sent as a fake £0. */
+    safe_to_spend_week?: WeeklyAiFigures | null;
     true_safe_to_spend: number;
     /** Calendar-month spend. null = unknown (the spend inputs failed to load): the key is
      *  then OMITTED from the model payload and named in data_incomplete_fields — never
@@ -1163,7 +1194,14 @@ export interface AtlasFinancialContext {
     // `priority` is the user's own high/medium/low ranking, already resolved for
     // this viewer (shared goals read their goal_member_prefs row). Atlas leads
     // with HIGH goals and must not nag about LOW ones.
-    goals: { id?: string; name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null; kind?: string | null }[];
+    goals: { id?: string; name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null; kind?: string | null; currency_code?: string | null }[];
+    /**
+     * goal id -> the viewer's planning facts for that goal (lib/goalCoach/atlasFacts.ts):
+     * required (date arithmetic), affordable (checked against this cycle, null =
+     * unknown), agreed (accepted plan), recorded (saved). Rendered as `plan_facts`;
+     * the SAVING PLANS prompt rules make these the only source of saving amounts.
+     */
+    goal_plan_facts?: Record<string, AtlasPlanFacts>;
     /**
      * goal id -> the per-day pace the safe-to-spend ENGINE actually holds for
      * that goal (lib/goalReserve.ts goalHoldPerDayForAtlas: holdTotal / cycleDays
@@ -1453,6 +1491,14 @@ export const getAtlasResponse = async (
          * skips this field behave identically.
          */
         roastLevel?: RoastLevel;
+        /**
+         * Atlas memory V1 (docs/atlas-memory/DESIGN.md). The turn ref (minted
+         * once per user message, reused on a retry), the conversation, and the
+         * memory the user chose to discuss. Honoured ONLY for an Atlas text turn
+         * that is not a roast: for Solon, a voice call or a roast it is a no-op,
+         * so call sites need no persona guard of their own.
+         */
+        memory?: MemoryTurnOptions;
     },
 ): Promise<AtlasReply> => {
     throwIfRequestCancelled(opts?.signal);
@@ -1569,6 +1615,7 @@ export const getAtlasResponse = async (
         ...(typeof context.safe_to_spend_today === 'number' && Number.isFinite(context.safe_to_spend_today)
             ? { safe_to_spend_today: `${cs}${context.safe_to_spend_today.toFixed(moneyDp)}` }
             : {}),
+        ...weeklyPayload(context.safe_to_spend_week, cs, moneyDp),
         true_safe_to_spend: `${cs}${context.true_safe_to_spend.toFixed(moneyDp)}`,
         ...(spentThisMonthKnown
             ? { spent_this_month: `${cs}${(context.spent_this_month as number).toFixed(moneyDp)}` }
@@ -1598,13 +1645,33 @@ export const getAtlasResponse = async (
         // leave LOW goals alone. Priority is already resolved for this viewer.
         goals: [...context.goals]
             .sort((a, b) => compareGoalsForDisplay(a, b))
-            .map(g => ({
+            .map(g => {
+                // A goal in another currency keeps ITS code: never relabel its
+                // amounts with the home currency symbol.
+                const foreign = !!g.currency_code && !!context.currency_code
+                    && g.currency_code.toUpperCase() !== context.currency_code.toUpperCase();
+                const gm = (n: number) => (foreign ? `${n.toFixed(moneyDp)} ${g.currency_code!.toUpperCase()}` : `${cs}${n.toFixed(moneyDp)}`);
+                const facts = g.id ? context.goal_plan_facts?.[g.id] : undefined;
+                return {
                 name: g.name,
                 priority: coerceGoalPriority(g.priority),
                 ...(g.is_shared ? { type: 'shared' } : {}),
-                target: `${cs}${g.target_amount.toFixed(moneyDp)}`,
-                saved: `${cs}${g.current_amount.toFixed(moneyDp)}`,
-                remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(moneyDp)}`,
+                target: gm(g.target_amount),
+                saved: gm(g.current_amount),
+                remaining: gm(Math.max(0, g.target_amount - g.current_amount)),
+                ...(facts ? {
+                    plan_facts: {
+                        required: facts.required != null ? `${gm(facts.required)} ${facts.cadence}` : null,
+                        affordable: facts.affordable != null ? `${gm(facts.affordable)} ${facts.cadence}` : null,
+                        capacity: facts.capacity,
+                        agreed: facts.agreed != null ? `${gm(facts.agreed)} ${facts.agreed_cadence}` : null,
+                        next_contribution: facts.next_contribution,
+                        projected_finish: facts.projected_finish,
+                        checkpoint: facts.checkpoint != null ? gm(facts.checkpoint) : null,
+                        recorded: gm(facts.recorded),
+                        ...(facts.looking_forward_to ? { looking_forward_to: facts.looking_forward_to } : {}),
+                    },
+                } : {}),
                 ...(g.target_date ? {
                     deadline: new Date(g.target_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
                     months_remaining: Math.max(1, Math.ceil((new Date(g.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30))),
@@ -1661,7 +1728,8 @@ export const getAtlasResponse = async (
                         days_to_goal_at_current_pace: daysToGoalAtCurrentPace,
                     };
                 })() : {}),
-            })),
+                };
+            }),
         active_subscriptions: (context.subscriptions ?? []).map(s => ({
             merchant: s.merchant,
             amount: `${cs}${s.amount.toFixed(moneyDp)}/${s.cycle}`,
@@ -2000,6 +2068,7 @@ export const getAtlasResponse = async (
     // the caller actually has them for this turn (toggle on + permission +
     // fresh fix). Both are false/omitted for solon or a voice call.
     const isAtlasTextTurn = persona === 'atlas' && opts?.voiceCall !== true;
+    const memoryTurn = isAtlasTextTurn && opts?.roastMode !== true && opts?.memory?.turnRef ? opts.memory : null;
 
     try {
         const { result: raw, data: atlasChatData } = await invokeGeminiProxyRaw('atlas_chat', {
@@ -2037,7 +2106,12 @@ export const getAtlasResponse = async (
             // What this build renders, on every TEXT turn (Atlas and Solon).
             // A voice call only speaks text_reply, so it declares nothing and
             // the server keeps it on plain text.
-            ...(opts?.voiceCall !== true ? { client_caps: [...ATLAS_CLIENT_CAPS] } : {}),
+            ...(opts?.voiceCall !== true
+                ? { client_caps: clientCapsFor({ persona, roastMode: opts?.roastMode === true }) }
+                : {}),
+            // Atlas memory: the turn ref, conversation and focus memory. Absent
+            // on Solon, voice and roast turns (memoryTurn is null there).
+            ...(memoryTurn ? memoryPayloadFields(memoryTurn) : {}),
             // Telemetry only; the server never gates on it.
             client_build: currentClientBuild(),
         }, opts?.signal);
@@ -2156,6 +2230,15 @@ export const getAtlasResponse = async (
             // malformed venue never reaches PlacesCard.
             places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
             nearby_free_try: atlasChatData?.nearby_free_try === 'spent' ? 'spent' : null,
+            // Atlas memory: validated, client-only (never stored in chat_history).
+            // Read from the envelope, or the response body's sibling field; only
+            // for a turn that asked for memory, so no other path can surface it.
+            ...(memoryTurn
+                ? (() => {
+                    const memory = parseMemoryEnvelope(parsed.memory ?? atlasChatData?.memory);
+                    return memory ? { memory, memory_turn_ref: memoryTurn.turnRef } : {};
+                })()
+                : {}),
             // Re-validated from the raw envelope — a malformed proposal becomes
             // null (no card) rather than a half-formed write. The wallet
             // currency sets the amount cap (NGN allows up to 100,000,000).

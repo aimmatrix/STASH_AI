@@ -118,7 +118,7 @@ private struct Tone {
 
 // MARK: - Snapshot (written by lib/widgetSnapshot.ts)
 
-/// One linked account's daily figure — the hero pager's account page.
+/// One linked account's figure — the hero pager's account page.
 struct WidgetAccount {
     var id: String
     var label: String
@@ -133,7 +133,7 @@ struct WidgetSnapshot {
     var safeRemaining: String        // "£38.20"
     var safeRemainingCompact: String // "£38" — floored, Lock Screen only
     var safeSubline: String          // "of £43/day" | "From tomorrow: £39/day"
-    var ringFraction: Double         // 0…1 of today's allowance left
+    var ringFraction: Double         // 0…1 of this week's allowance left
     var scoreValue: Int              // 0…100, -1 = unknown
     var streakDays: Int
     // Merchant and amount are SEPARATE fields (audit R1) — never a composed
@@ -144,7 +144,7 @@ struct WidgetSnapshot {
     var nextBillWhen: String         // "Tue" / "Tomorrow"
     // Chrome labels, pre-translated by JS in the app-selected language
     // (audit R4). English defaults cover a pre-upgrade snapshot.
-    var labelLeftToday = "Left today"
+    var labelLeftToday = "Left this week"
     var labelMoneyHealth = "Money health"
     var labelOutOf100 = "out of 100"
     var labelRunAudit = "run an audit"
@@ -153,7 +153,7 @@ struct WidgetSnapshot {
     var labelNextBill = "Next bill"
     var labelNoneTracked = "None tracked"
     var labelOpenStash = "Open Stash"
-    var labelOpenStashSub = "to refresh today's number"
+    var labelOpenStashSub = "to refresh this week's number"
     var labelAllAccounts = "All accounts"
     var labelTapToReveal = "Tap to reveal"
     /// "Private widgets" preference (lib/widgetPrivacy.ts): mask the money
@@ -210,7 +210,7 @@ struct WidgetSnapshot {
             nextBillMerchant: s("nextBillMerchant"),
             nextBillAmount: s("nextBillAmount"),
             nextBillWhen: s("nextBillWhen"),
-            labelLeftToday: t("labelLeftToday", "Left today"),
+            labelLeftToday: t("labelLeftToday", "Left this week"),
             labelMoneyHealth: t("labelMoneyHealth", "Money health"),
             labelOutOf100: t("labelOutOf100", "out of 100"),
             labelRunAudit: t("labelRunAudit", "run an audit"),
@@ -219,7 +219,7 @@ struct WidgetSnapshot {
             labelNextBill: t("labelNextBill", "Next bill"),
             labelNoneTracked: t("labelNoneTracked", "None tracked"),
             labelOpenStash: t("labelOpenStash", "Open Stash"),
-            labelOpenStashSub: t("labelOpenStashSub", "to refresh today's number"),
+            labelOpenStashSub: t("labelOpenStashSub", "to refresh this week's number"),
             labelAllAccounts: t("labelAllAccounts", "All accounts"),
             labelTapToReveal: t("labelTapToReveal", "Tap to reveal"),
             // JSON true/false decodes as NSNumber; a pre-upgrade snapshot has
@@ -255,7 +255,7 @@ struct WidgetSnapshot {
         Date().timeIntervalSince1970 - updatedAt > SNAPSHOT_STALE_HOURS * 3600
     }
 
-    /// "Left today" belongs to one local day. When the day being rendered is not
+    /// The figures belong to one local day (even the weekly one moves with it). When the day being rendered is not
     /// the day the figures were written for, show the neutral "Open Stash" state
     /// rather than yesterday's number (audit B4). `date` is the ENTRY's date, so
     /// the midnight entry below renders deterministically on WidgetKit's clock.
@@ -293,7 +293,7 @@ enum StashMetric: String, AppEnum {
 
     static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Shows")
     static var caseDisplayRepresentations: [StashMetric: DisplayRepresentation] = [
-        .safeToSpend: "Safe to spend today",
+        .safeToSpend: "Safe to spend this week",
         .healthScore: "Money health score",
         .streak: "Logging streak",
         .nextBill: "Next bill",
@@ -303,7 +303,7 @@ enum StashMetric: String, AppEnum {
     static let statOrder: [StashMetric] = [.nextBill, .streak, .healthScore, .safeToSpend]
 }
 
-/// A linked account the "Safe to spend today" metric can be scoped to.
+/// A linked account the "Safe to spend this week" metric can be scoped to.
 /// Options come from the snapshot the app wrote, so the Edit Widget picker
 /// lists exactly the accounts the hero pager shows. "total" = the budget.
 struct StashAccountEntity: AppEntity {
@@ -421,7 +421,7 @@ struct StashProvider: AppIntentTimelineProvider {
         } else {
             entries = [entry(now, revealed: false)]
         }
-        // "Left today" rolls at LOCAL midnight: add an entry there so the widget
+        // The day-keyed figures roll at LOCAL midnight: add an entry there so the widget
         // flips to the neutral "Open Stash" state on WidgetKit's clock even with
         // the app asleep (StashWidgetView compares the snapshot's dayKey with
         // this entry's date). Audit B4.
@@ -625,7 +625,7 @@ struct StashWidgetView: View {
                     .foregroundStyle(TEXT_MUTED)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                Text(snap?.labelOpenStashSub ?? "to refresh today's number")
+                Text(snap?.labelOpenStashSub ?? "to refresh this week's number")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(TEXT_DIM)
                     .multilineTextAlignment(.center)
@@ -649,7 +649,7 @@ struct StashWidgetView: View {
                 Text(snap?.labelOpenStash ?? "Open Stash")
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(1)
-                Text(snap?.labelOpenStashSub ?? "to refresh today's number")
+                Text(snap?.labelOpenStashSub ?? "to refresh this week's number")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)

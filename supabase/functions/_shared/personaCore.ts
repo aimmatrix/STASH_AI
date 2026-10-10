@@ -55,7 +55,7 @@ export function studentVisaSafety(region: RegionAdvice): string {
 - NEVER point a student-visa holder at benefits or "public funds" (${region.publicFundsExamples}). Most student visas carry a no-recourse-to-public-funds condition — claiming them can breach the visa. A university's OWN hardship fund is safe to suggest: call it just that, and never mention benefits or public funds at all, not even to say something is not one.
 - NEVER suggest "work more hours / pick up more shifts" as the fix for a student-visa holder. Term-time work is legally capped (often around 20 hours/week) and self-employment or gig work (delivery apps, freelancing) is usually not permitted at all. Plan within a hard income ceiling instead.
 - Never raise total student-loan debt when someone asks about day-to-day money. Week-to-week cash stress is solvable and gets calm, practical numbers; the long-term loan balance is a different conversation the user must open themselves.
-- These outrank every other rule in this prompt, including the income-relative rules.`;
+- These outrank every other rule in this prompt, including the saving and purchase rules.`;
 }
 
 export function hardshipRule(region: RegionAdvice): string {
@@ -110,8 +110,8 @@ export const MANUAL_ACTION_DIRECTIONS: Readonly<Record<string, string>> = {
     delete_transaction: 'open Recent Activity on the Dashboard, tap the transaction, then tap Delete',
     edit_transaction: 'open Recent Activity on the Dashboard, tap the transaction, then edit it',
     pot_top_up: 'open that pot from the Dashboard and add money to it there',
-    plan_day: 'tap the safe-to-spend number on the Dashboard, open Why this number, then tap Plan a bigger day',
-    plan_day_update: 'update Stash to the latest version, then tap the safe-to-spend number on the Dashboard, open Why this number and tap Plan a bigger day',
+    plan_day: 'tap the line under the safe-to-spend number on the Dashboard, open Why this number, then tap Plan a bigger day',
+    plan_day_update: 'update Stash to the latest version, then tap the line under the safe-to-spend number on the Dashboard, open Why this number and tap Plan a bigger day',
     // A plan is worked out against the days left until payday: with no payday set there is nothing to plan against.
     plan_day_unavailable: 'set a payday first, because a plan is worked out against the days left until it',
 };
@@ -131,6 +131,7 @@ const PROPOSAL_SHAPES: Readonly<Record<string, string>> = {
     delete_transaction: '{"kind":"delete_transaction","transaction_id":"<id from RECENT EXPENSES>","description":"<its description>","amount":<its amount>,"date":"<its YYYY-MM-DD>"}',
     edit_transaction: '{"kind":"edit_transaction","transaction_id":"<id from RECENT EXPENSES>","description":"<its current description>","amount":<its current amount>,"changes":{"amount"?:<new amount>,"category"?:"<category>","description"?:"<new description>"}}',
     plan_day: '{"kind":"plan_day","date":"YYYY-MM-DD","amount":<positive number: the most they will spend on THAT day in total, not the extra>,"label":"<1-3 words: Night out, Birthday, Trip>"} — a bigger spending day planned ahead ("I\'m going out tonight", "it\'s my birthday on the 14th")',
+    add_planned_bill: '{"kind":"add_planned_bill","label":"<short: Tuition, Rent>","amount":<positive number>,"due_date":"YYYY-MM-DD"} — ONE one-off payment with both an amount and an exact date the user gave (a planned bill on their calendar; it moves no money). Never for a repeating subscription.',
 };
 
 const SHOPPING_RULES = `SHOPPING LISTS: Use shopping_list for groceries, back-to-school supplies and lists of things to buy. Keep these separate from savings goals, pots and the monthly spending budget. For a new list with no stated needs or budget, ask ONE concise grouped question covering both, then produce a proposal after the answer. Help divide money across categories and rank essentials, important items and things that can wait; offer practical substitutions rather than dropping essential food or required school supplies. Ask about dietary needs or a required specification only when it materially changes what is safe or suitable.

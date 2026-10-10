@@ -83,6 +83,10 @@ const OPTIONAL_NAMES = new Set([
   'EXPO_PUBLIC_AMAZON_ASSOC_TAG',
   'EXPO_PUBLIC_SKIMLINKS_ID',
 
+  // Dev-only override for Focused Home (lib/homeFocused.ts). It is read behind
+  // `__DEV__`, so a release bundle ignores it; production must NOT set it —
+  // the 2.3.3 version gate alone decides who sees Focused Home.
+  'EXPO_PUBLIC_FORCE_FOCUSED_HOME',
 ]);
 
 const colour = process.stdout.isTTY;

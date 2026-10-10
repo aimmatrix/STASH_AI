@@ -28,6 +28,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as Notifications from 'expo-notifications';
 import { AppState, Linking } from 'react-native';
 import { QUIET, QuietNotice } from './QuietCard';
+import { SlotCard } from './SlotCard';
 import { Analytics } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { loadLoggingReminder } from '../../lib/loggingReminder';
@@ -115,9 +116,16 @@ export interface RemindersOffBannerProps {
     userId: string;
     /** True wins: the banner stays hidden whatever the checks say. */
     hidden?: boolean;
+    /** Focused Home: draw the slot card (outlined button, X) instead of the banner. */
+    focused?: boolean;
+    /** Focused Home: the slot gives the card its place. False keeps the card
+     *  mounted (the slot measures it) but records no "shown" event. */
+    active?: boolean;
+    /** Focused Home: called after the X, so the slot stays empty this visit. */
+    onDismiss?: () => void;
 }
 
-export function RemindersOffBanner({ userId, hidden = false }: RemindersOffBannerProps) {
+export function RemindersOffBanner({ userId, hidden = false, focused = false, active = true, onDismiss }: RemindersOffBannerProps) {
     const [due, setDue] = useState(false);
     // A slower check must never overwrite a newer one (account switch, focus
     // then foreground in quick succession).
@@ -148,9 +156,10 @@ export function RemindersOffBanner({ userId, hidden = false }: RemindersOffBanne
     const visible = due && !hidden;
 
     // Once per time it becomes visible, not once per render or re-check.
+    const counted = visible && active;
     useEffect(() => {
-        if (visible) Analytics.remindersOffBannerShown();
-    }, [visible]);
+        if (counted) Analytics.remindersOffBannerShown();
+    }, [counted]);
 
     const handleOpenSettings = useCallback(() => {
         Analytics.remindersOffBannerTapped({ action: 'settings' });
@@ -165,9 +174,30 @@ export function RemindersOffBanner({ userId, hidden = false }: RemindersOffBanne
             remindersOffHiddenUntilKey(userId),
             String(Date.now() + REMINDERS_OFF_SNOOZE_MS),
         ).catch(() => {});
-    }, [userId]);
+        onDismiss?.();
+    }, [userId, onDismiss]);
 
     if (!visible) return null;
+
+    if (focused) {
+        return (
+            <SlotCard
+                title="Reminders are off"
+                detail="Turn them on in Settings so Stash can remind you to log."
+                actions={[{
+                    label: 'Open Settings',
+                    onPress: handleOpenSettings,
+                    phLabel: 'home.slot-reminders-off',
+                    testID: 'reminders-off-banner-settings',
+                }]}
+                onDismiss={handleHide}
+                dismissLabel={translateUiString('Hide for now')}
+                dismissPhLabel="home.slot-reminders-off-dismiss"
+                testID="reminders-off-banner"
+                dismissTestID="reminders-off-banner-hide"
+            />
+        );
+    }
 
     return (
         <QuietNotice
