@@ -703,15 +703,23 @@ export const Analytics = {
   // `has_student_package` / `default_package` (2026-09-05): the student annual
   // is an optional RevenueCat product, and the paywall now defaults annual-first
   // — these say which plan the user was actually shown preselected.
-  paywallViewed: (props?: {
-    trigger?: string;
-    /** The route under the paywall. Most screen-level paywalls pass no trigger, so this is the one reliable "where". */
+  //
+  // `trigger` is REQUIRED (2026-10-10): 12 of 26 views in the 30 days to 10 Oct carried none.
+  // `offering` (same value as `arm`) is the RevenueCat offering id actually served: the
+  // property people queried was never sent (it read null on every event), only `arm` was.
+  // `offering_status` says why it is null when it is ('unavailable' = RevenueCat gave no offering,
+  // 'expo_go' = no store in this build).
+  paywallViewed: (props: {
+    trigger: string;
+    /** The route under the paywall, a second "where" beside the trigger. */
     route?: string;
     arm?: string;
+    offering?: string | null;
+    offering_status?: 'loaded' | 'unavailable' | 'expo_go';
     has_student_package?: boolean;
     default_package?: 'student' | 'annual' | 'monthly' | 'lifetime' | 'other';
   }) =>
-    track('paywall_viewed', props),
+    track('paywall_viewed', { ...props, offering: props.offering ?? props.arm ?? null }),
   // `gated_feature` (not `feature`) — every event's `feature` prop is reserved
   // for the registry stamp (lib/analyticsFeatures.json) and would clobber it.
   proGateViewed: (props: { gated_feature: string }) =>
@@ -736,6 +744,7 @@ export const Analytics = {
     track('subscription_started', {
       product_id: props.product_id,
       arm: props.arm ?? null,
+      offering: props.arm ?? null,
       trigger: props.trigger ?? null,
       trial_length: props.trial_length ?? null,
       plan: props.plan ?? null,
@@ -758,7 +767,7 @@ export const Analytics = {
   },
   subscriptionCancelled: () => track('subscription_cancelled'),
   freeTrialStarted: (props?: { arm?: string; trigger?: string; trial_length?: number }) =>
-    track('free_trial_started', props),
+    track('free_trial_started', { ...props, offering: props?.arm ?? null }),
   // Full-screen Pro welcome celebration. `trigger` is 'purchase' (fired from the
   // paywall success branches) or 'backfill' (the one-time catch-up for users who
   // were already Pro before it shipped) — keeping them separable stops the

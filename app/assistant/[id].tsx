@@ -5434,7 +5434,7 @@ export default function Chat() {
                 warm "Want this every day?" copy variant. */}
             <ProPaywallModal
                 visible={paywallVisible}
-                trigger={paywallTrigger}
+                trigger={paywallTrigger ?? 'atlas_chat'}
                 variant={paywallTrigger === 'value_moment' ? 'warm' : 'default'}
                 onClose={() => {
                     setPaywallVisible(false);

@@ -6,7 +6,7 @@
 //
 // - viewerIsPro: is the signed-in viewer a Stash Pro subscriber? (computed once
 //   here, not per row — see ProBadge.)
-// - openPaywall(featureKey?): show the rich Stash Pro paywall. Every gate in the
+// - openPaywall(trigger): show the rich Stash Pro paywall. Every gate in the
 //   app (ProGate, the Pro badge, locked "+ Add" doors, etc.) calls this, so the
 //   upsell is consistent everywhere. A single <ProPaywallModal> is mounted here.
 // - refreshProStatus(): re-read entitlement (e.g. after a purchase).
@@ -14,6 +14,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useSubscription } from '../hooks/useSubscription';
 import { ProPaywallModal } from '../components/ProPaywallModal';
+import { paywallTriggerOrUnspecified, UNSPECIFIED_PAYWALL_TRIGGER, type PaywallTrigger } from '../lib/paywallTrigger';
 
 interface ProStatusValue {
   viewerIsPro: boolean;
@@ -25,8 +26,8 @@ interface ProStatusValue {
    * Gates that merely hide a Pro affordance can ignore it.
    */
   proStatusLoading: boolean;
-  /** Show the shared Stash Pro paywall. Optional featureKey is for analytics/context. */
-  openPaywall: (featureKey?: string) => void;
+  /** Show the shared Stash Pro paywall. `trigger` (the feature or door that surfaced it) is required: it is the paywall funnel's only "where". */
+  openPaywall: (trigger: PaywallTrigger) => void;
   /** Re-read entitlement from RevenueCat/Supabase. */
   refreshProStatus: () => void;
 }
@@ -38,27 +39,27 @@ const ProStatusContext = createContext<ProStatusValue>({
   refreshProStatus: () => {},
 });
 
-let globalOpenPaywall: ((featureKey?: string) => void) | null = null;
+let globalOpenPaywall: ((trigger: PaywallTrigger) => void) | null = null;
 
-export function openGlobalPaywall(featureKey?: string): boolean {
+export function openGlobalPaywall(trigger: PaywallTrigger): boolean {
   if (!globalOpenPaywall) return false;
-  globalOpenPaywall(featureKey);
+  globalOpenPaywall(trigger);
   return true;
 }
 
 export function ProStatusProvider({ children }: { children: React.ReactNode }) {
   const { isPro, loading: proStatusLoading, refresh } = useSubscription();
   const [paywallVisible, setPaywallVisible] = useState(false);
-  const [paywallTrigger, setPaywallTrigger] = useState<string | undefined>(undefined);
+  const [paywallTrigger, setPaywallTrigger] = useState<PaywallTrigger>(UNSPECIFIED_PAYWALL_TRIGGER);
 
-  const openPaywall = useCallback((featureKey?: string) => {
-    setPaywallTrigger(featureKey);
+  const openPaywall = useCallback((trigger: PaywallTrigger) => {
+    setPaywallTrigger(paywallTriggerOrUnspecified(trigger));
     setPaywallVisible(true);
   }, []);
 
   const closePaywall = useCallback(() => {
     setPaywallVisible(false);
-    setPaywallTrigger(undefined);
+    setPaywallTrigger(UNSPECIFIED_PAYWALL_TRIGGER);
     // Re-check entitlement on close so a fresh purchase updates badges/gates
     // immediately instead of waiting for the next app-foreground refresh.
     void refresh();

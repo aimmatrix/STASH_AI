@@ -10,6 +10,7 @@ import { PACKAGE_TYPE, PurchasesPackage, type SubscriptionOption } from 'react-n
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCurrentOffering, isExpoGo, isLifetimePackage, playStudentOption, purchasePackage, restorePurchases } from '../lib/subscription';
 import { Analytics, type ProPlan } from '../lib/analytics';
+import { paywallTriggerOrUnspecified, type PaywallTrigger } from '../lib/paywallTrigger';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
@@ -121,8 +122,11 @@ interface ProPaywallModalProps {
     /**
      * What surfaced the paywall (e.g. 'atlas_limit', 'value_moment', 'upgrade').
      * Logged on paywall_viewed + conversion events for funnel attribution.
+     * REQUIRED: 12 of 26 paywall views in the 30 days to 10 Oct 2026 carried no
+     * trigger, so nobody could say which prompt converted. A caller with no better
+     * name passes the screen or door it sits behind (see lib/paywallTrigger.ts).
      */
-    trigger?: string;
+    trigger: PaywallTrigger;
     /**
      * Copy variant. 'warm' = the post-value-moment "Want this every day?"
      * framing fired right after a great Atlas answer or the free Solon call
@@ -179,6 +183,10 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         pathnameRef.current = pathname;
     }, [pathname]);
 
+    // Always a string on the wire: a caller that got past the type (a cast, JS)
+    // shows up as 'unspecified' in PostHog instead of a silent null.
+    const eventTrigger = paywallTriggerOrUnspecified(trigger);
+
     const fireViewedOnce = (
         arm: string | null,
         hasStudentPackage = false,
@@ -187,9 +195,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         if (viewedRef.current) return;
         viewedRef.current = true;
         Analytics.paywallViewed({
-            trigger,
+            trigger: eventTrigger,
             route: routePatternFrom(pathnameRef.current),
             arm: arm ?? undefined,
+            offering: arm,
+            offering_status: isExpoGo ? 'expo_go' : arm ? 'loaded' : 'unavailable',
             has_student_package: hasStudentPackage,
             default_package: defaultPackage,
         });
@@ -415,7 +425,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                     price: firstChargePrice(activePkg, paidIntro),
                     currency: activePkg.product.currencyCode,
                     arm,
-                    trigger,
+                    trigger: eventTrigger,
                     trial_length: purchasedTrialDays,
                     plan,
                     paid_intro: paidIntro,
@@ -425,7 +435,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 // a future store misconfiguration cannot schedule a
                 // "your trial ends" push for a purchase that never expires.
                 if (plan !== 'lifetime' && purchasedTrialDays) {
-                    Analytics.freeTrialStarted({ arm, trigger, trial_length: purchasedTrialDays });
+                    Analytics.freeTrialStarted({ arm, trigger: eventTrigger, trial_length: purchasedTrialDays });
                     // Day-2 loss-framed nurture push (growth plan #9). Compute the
                     // trial length so "2 days left" stays accurate for any trial.
                     void scheduleTrialEndingReminder({ trialDays: purchasedTrialDays });

@@ -1028,7 +1028,7 @@ export default function SpendingScreen() {
                     onCancel={dismissWithdrawConfirm}
                 />
             </View>
-            <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
+            <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} trigger="pot_limit" />
         </BottomSheetModalProvider>
     );
 }
