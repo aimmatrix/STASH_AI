@@ -1,4 +1,4 @@
-// Behaviour suite for the access-matrix migrations (20261011100000..20261011100400).
+// Behaviour suite for the access-matrix migrations (20261011100000..20261011100500).
 // Real SQL roles (anon / authenticated / service_role), the real migration files, synthetic users, no network.
 //   PGLITE_MODULE=/abs/path/@electric-sql/pglite/dist/index.js node scripts/audit/access-matrix-smoke.mjs
 //
@@ -47,10 +47,13 @@ const seed = async () => {
   await q(`insert into bank_connections(user_id, provider, institution_name, access_token_ciphertext, refresh_token_ciphertext, last_sync_cursor)
     values ($1, 'truelayer', 'Tide', 'cipher-access-2', 'cipher-refresh-2', 'cursor-2'), ($2, 'truelayer', 'Monzo', 'cipher-access-3', 'cipher-refresh-3', 'cursor-3')`, [uid(REAL), uid(OWNER)]);
   await q(`insert into badges(slug) values ('first_scan')`);
-  return { goal, bill, item };
+  await q(`update profiles set manual_wallet_balance = 100, wallet_balance = 100 where id = $1`, [uid(REAL)]);
+  const pot = await one(`insert into pots(user_id, amount_locked) values ($1, 50) returning id`, [uid(REAL)]);
+  return { goal, bill, item, pot };
 };
 const clearSideEffects = async () => {
   await asOwner();
+  await db.exec("update profiles set manual_wallet_balance = 100, wallet_balance = 100 where id = '" + uid(REAL) + "'; update pots set amount_locked = 50");
   await db.exec(`truncate user_points, point_events, challenges, challenge_members, goal_contributors, user_badges,
     waitlist, free_action_usage, family_invites, family_chores, family_links, friend_requests, goal_invites,
     edge_rate_limits`);
@@ -73,7 +76,7 @@ const freshWindow = async () => {
 
 try {
   await bootstrapPre(sql => db.exec(sql));
-  const { goal, bill } = await seed();
+  const { goal, bill, pot } = await seed();
 
   // ═══ Phase A: the pre-change exposures are real ═════════════════════════
   const pre = await privs();
@@ -108,12 +111,23 @@ try {
   assert.equal((await one('select allowed from consume_free_try($1, $2)', [uid(ANON), 'audit_free_lifetime'])).allowed, true);
   check('A: an anonymous identity can spend a free Pro try');
 
+  await asAnonymousUser(ANON);
+  assert.ok((await one("select search_users_by_prefix('user_') r")).r.results.length > 0);
+  assert.equal((await one('select find_user_by_username($1) r', ['user_2'])).r.found, true);
+  assert.equal((await q('select * from get_member_profiles($1::uuid[])', [[uid(REAL)]])).length, 1);
+  assert.equal((await one("select request_family_link($1::uuid, 'parent', 'other', false, false) r", [uid(REAL)])).r.error, 'not_friends');
+  await asUser(REAL);
+  assert.equal((await one('select is_member_of_goal($1, $2) r', [goal.id, uid(OWNER)])).r, true);
+  await q('select * from transfer_to_pot($1, $2, -10)', [uid(REAL), pot.id]);
+  assert.equal(Number((await one('select wallet_balance w from profiles where id = $1', [uid(REAL)])).w), 110);
+  check('A: an anonymous session reads the user directory and passes the family guard; any user probes goal membership; a negative pot transfer pays the wallet');
+
   await clearSideEffects();
 
   // ═══ Phase B: apply the migrations ══════════════════════════════════════
   await asOwner();
   await applyMigrations(sql => db.exec(sql));
-  check('B: all five migration files apply cleanly');
+  check('B: all six migration files apply cleanly');
 
   const post = await privs();
   for (const sig of ANON_FUNCTIONS.map(norm)) assert.equal(post[sig].anon_exec, false, `anon cannot execute ${sig}`);
@@ -137,7 +151,10 @@ try {
       'join_family', 'send_friend_request', 'respond_to_friend_request', 'send_goal_invite', 'respond_to_goal_invite',
       'join_shared_goal', 'consume_free_try', 'is_challenge_member', 'reject_anonymous_party', 'get_split_bill_preview',
       'get_split_bill_open_slots', 'get_split_bill_items', 'get_goal_preview_by_code', 'get_user_id_by_referral_code',
-      'get_challenge_preview', 'get_family_invite_preview']]);
+      'get_challenge_preview', 'get_family_invite_preview', 'request_family_link', 'respond_family_link', 'request_family_money',
+      'send_family_money', 'request_family_monitoring', 'respond_family_monitoring', 'set_family_chore_task',
+      'set_family_spending_limit', 'stop_family_monitoring', 'submit_family_chore_proof', 'search_users_by_prefix',
+      'find_user_by_username', 'get_member_profiles', 'is_member_of_goal', 'transfer_to_pot']]);
   assert.deepEqual(unpinned, []);
   const student = await q(`select proname, 'search_path=""' = any(proconfig) pinned from pg_proc
     where proname in ('student_email_key', 'student_min_graduation_year')`);
@@ -329,14 +346,53 @@ try {
   assert.equal((await q(`select 1 from pg_policies where tablename = 'waitlist' and policyname = 'Allow public insert'`)).length, 0);
   check('B: no anonymous waitlist insert; a signed-in user still joins and reads the count');
 
+  // ── follow-up (part 6): family functions, user directory, goal-membership oracle, pot amount ──
+  const U = '00000000-0000-4000-8000-0000000000aa';
+  const familyCalls = [
+    `request_family_link('${U}', 'parent', 'other', false, false)`, `respond_family_link('${U}', true)`,
+    `request_family_money('${U}', 5, 'GBP', 'wallet', null, null)`, `send_family_money('${U}', 5, 'GBP', 'wallet', null, null, null, null, null)`,
+    `request_family_monitoring('${U}')`, `respond_family_monitoring('${U}', true)`, `set_family_chore_task('${U}', 't', null, 1)`,
+    `set_family_spending_limit('${U}', 'food', 'week', 5)`, `stop_family_monitoring('${U}')`, `submit_family_chore_proof('${U}', 'p')`,
+  ];
+  await asAnonymousUser(ANON);
+  for (const call of familyCalls) {
+    assert.equal((await one(`select ${call} r`)).r.error, 'not_authenticated', call);
+  }
+  assert.deepEqual((await one("select search_users_by_prefix('user_') r")).r.results, []);
+  const found = (await one('select find_user_by_username($1) r', ['user_2'])).r;
+  assert.deepEqual([found.found, found.reason], [false, 'unauthenticated']);
+  assert.equal((await q('select * from get_member_profiles($1::uuid[])', [[uid(REAL)]])).length, 0);
+  await asUser(OTHER);
+  for (const call of familyCalls) {
+    const r = (await one(`select ${call} r`)).r;
+    assert.notEqual(r.error, 'not_authenticated', `a real account is not refused by ${call}`);
+  }
+  assert.ok((await one("select search_users_by_prefix('user_') r")).r.results.length >= 3);
+  assert.equal((await one('select find_user_by_username($1) r', ['user_2'])).r.found, true);
+  assert.equal((await q('select * from get_member_profiles($1::uuid[])', [[uid(REAL), uid(OWNER)]])).length, 2);
+  await asUser(REAL);
+  assert.equal((await one('select is_member_of_goal($1, $2) r', [goal.id, uid(OWNER)])).r, false, 'not an oracle for other users');
+  await asUser(OWNER);
+  assert.equal((await one('select is_member_of_goal($1, $2) r', [goal.id, uid(OWNER)])).r, true);
+  await asService();
+  assert.equal((await one('select is_member_of_goal($1, $2) r', [goal.id, uid(OWNER)])).r, true, 'no JWT subject keeps the old answer');
+  await asUser(REAL);
+  await denied(() => q('select * from transfer_to_pot($1, $2, -10)', [uid(REAL), pot.id]), /Invalid amount/, 'negative');
+  await denied(() => q('select * from transfer_to_pot($1, $2, null)', [uid(REAL), pot.id]), /Invalid amount/, 'null');
+  const moved = await one('select * from transfer_to_pot($1, $2, 10)', [uid(REAL), pot.id]);
+  assert.deepEqual([Number(moved.new_wallet_balance), Number(moved.new_pot_amount)], [90, 60]);
+  await q('select * from transfer_to_pot($1, $2, 0)', [uid(REAL), pot.id]);
+  await denied(() => q('select * from transfer_to_pot($1, $2, 5)', [uid(OWNER), pot.id]), /Not authorized/, 'someone else\'s wallet');
+  check('B: family functions, directory lookups and profile reads refuse anonymous sessions; real accounts are unaffected; goal membership is not an oracle; a pot transfer cannot run backwards');
+
   // ── the read-only verification script the owner runs after applying (statement 1 is portable) ──
   await asOwner();
   const verifySql = (await readRepoFile('docs/security/verify-after-apply-2026-10.sql'))
     .split('-- @live-only')[0].split('-- ===== Statement 1')[1];
   const verdicts = await q(verifySql.slice(verifySql.indexOf('with checks')).replace(/;\s*$/, ''));
-  assert.equal(verdicts.length, 15);
+  assert.equal(verdicts.length, 17);
   assert.deepEqual(verdicts.filter(v => v.ok !== true).map(v => `${v.check_name}: ${v.detail}`), []);
-  check('B: docs/security/verify-after-apply-2026-10.sql statement 1 reports 15 of 15 green on the migrated schema');
+  check('B: docs/security/verify-after-apply-2026-10.sql statement 1 reports 17 of 17 green on the migrated schema');
 
   // ═══ Phase C: the rollback file restores the pre-change state ═══════════
   await asOwner();
@@ -350,13 +406,14 @@ try {
   assert.ok((await one("select * from get_split_bill_preview('BILL01')")).creator_id, 'rollback restores the old preview');
   await asAnonymousUser(ANON);
   assert.equal((await one('select points_daily_checkin() r')).r.status, 'awarded', 'rollback restores the old points function');
+  assert.ok((await one("select search_users_by_prefix('user_') r")).r.results.length > 0, 'rollback restores the old directory lookup');
   await asUser(REAL);
   assert.equal((await one('select access_token_ciphertext c from bank_connections')).c, 'cipher-access-2', 'rollback restores table SELECT');
   await asOwner();
   const rolledPub = (await one(`select array_length(attnames, 1) n from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'bank_connections'`)).n;
   assert.equal(rolledPub, 19, 'rollback restores the full realtime column set');
   assert.equal((await q(`select 1 from pg_trigger where tgname = 'trg_a_reject_anonymous_party'`)).length, 0);
-  check('C: the rollback file runs and restores functions, grants, policies, table access and the realtime column set');
+  check('C: the rollback file runs and restores functions (all six parts), grants, policies, table access and the realtime column set');
 
   console.log(`${passed} checks passed`);
 } catch (err) {
