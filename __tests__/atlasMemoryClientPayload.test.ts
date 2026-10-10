@@ -40,16 +40,19 @@ beforeEach(() => {
 });
 
 describe('caps', () => {
-    it('declares memory.v1 and the planned-bill proposal', () => {
+    it('declares memory.v1, memory.v2 and the planned-bill proposal', () => {
         expect(ATLAS_CLIENT_CAPS).toContain('memory.v1');
+        expect(ATLAS_CLIENT_CAPS).toContain('memory.v2');
         expect(ATLAS_CLIENT_CAPS).toContain('proposal.add_planned_bill');
     });
 
-    it('memory.v1 goes to Atlas text turns only', () => {
-        expect(clientCapsFor({ persona: 'atlas' })).toContain('memory.v1');
-        expect(clientCapsFor({ persona: 'atlas', roastMode: true })).not.toContain('memory.v1');
-        expect(clientCapsFor({ persona: 'solon' })).not.toContain('memory.v1');
-        expect(clientCapsFor({ persona: 'simulator' })).not.toContain('memory.v1');
+    it('memory.v1 and memory.v2 go to Atlas text turns only', () => {
+        for (const cap of ['memory.v1', 'memory.v2']) {
+            expect(clientCapsFor({ persona: 'atlas' })).toContain(cap);
+            expect(clientCapsFor({ persona: 'atlas', roastMode: true })).not.toContain(cap);
+            expect(clientCapsFor({ persona: 'solon' })).not.toContain(cap);
+            expect(clientCapsFor({ persona: 'simulator' })).not.toContain(cap);
+        }
         expect(clientCapsFor({ persona: 'solon' })).toContain('proposal.add_planned_bill');
     });
 });
@@ -62,6 +65,7 @@ describe('request payload', () => {
         expect(p.conversation_id).toBe(CONV);
         expect(p.focus_memory_id).toBe(FOCUS);
         expect(p.client_caps).toContain('memory.v1');
+        expect(p.client_caps).toContain('memory.v2');
     });
 
     it('omits the conversation and focus when there are none, and drops a non-uuid id', async () => {
@@ -81,6 +85,7 @@ describe('request payload', () => {
         await getAtlasResponse([], CONTEXT, 'Should I buy it?', 'solon', { memory: MEMORY });
         for (const key of MEMORY_KEYS) expect(payload()).not.toHaveProperty(key);
         expect(payload().client_caps).not.toContain('memory.v1');
+        expect(payload().client_caps).not.toContain('memory.v2');
         expect(JSON.stringify(payload())).not.toContain(CONV);
     });
 
@@ -97,6 +102,7 @@ describe('request payload', () => {
         for (const key of MEMORY_KEYS) expect(payload()).not.toHaveProperty(key);
         expect(payload().roast_mode).toBe(true);
         expect(payload().client_caps).not.toContain('memory.v1');
+        expect(payload().client_caps).not.toContain('memory.v2');
     });
 });
 

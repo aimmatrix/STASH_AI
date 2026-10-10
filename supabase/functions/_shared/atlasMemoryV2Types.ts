@@ -10,7 +10,7 @@
 // (schema_version 1, unknown provenance), V1 RPCs keep working, and a client
 // that declares only `memory.v1` never receives a V2-only kind or outcome.
 
-import type { MemoryState } from './atlasMemory.ts';
+import type { MemoryCandidate, MemoryState } from './atlasMemory.ts';
 
 // ── Enums ────────────────────────────────────────────────────────────────────
 
@@ -309,7 +309,8 @@ export interface MemoryEnvelopeV2 {
     resolved: MemoryRefV2[];
     conflicts: string[];
     paused: boolean;
-    offer: { turn_ref: string; candidate: Record<string, unknown> } | null;
+    /** A V1-shaped candidate (no `v`) or a V2 one (`v: 2`); the client picks the RPC by `v`. */
+    offer: { turn_ref: string; candidate: MemoryCandidate | Record<string, unknown> } | null;
     forget_request: ForgetRequestV2 | null;
     write_failed: boolean;
     /** NEW: the 200-active cap stopped a save (client explains and links to Profile). */
