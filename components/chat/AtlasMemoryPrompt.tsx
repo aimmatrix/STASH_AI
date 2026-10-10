@@ -76,7 +76,7 @@ export function AtlasMemoryPrompt({ visible, status, onTurnOn, onNotNow, onClose
                         <Brain size={28} color={C.mint} strokeWidth={2} />
                     </View>
                     <Text style={styles.title} accessibilityRole="header">Want Atlas to remember?</Text>
-                    <Text style={styles.body}>Atlas can remember what you tell it, like a bill coming up or something you're saving for, so you never have to repeat yourself.</Text>
+                    <Text style={styles.body}>Atlas automatically keeps useful things you tell it: plans you're considering, bills coming up, and preferences or habits you mention. You never have to repeat yourself.</Text>
                     {/* The path joins on non-breaking spaces (U+00A0), in every translation too, so it wraps as one unit, never "Profile →" / "Atlas memory". Keep them. */}
                     <Text style={styles.footnote}>You can see and delete everything in Profile → Atlas memory.</Text>
                     {status === 'failed' ? (

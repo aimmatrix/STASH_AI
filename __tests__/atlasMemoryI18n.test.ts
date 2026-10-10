@@ -90,11 +90,17 @@ describe('the source list matches what the UI renders', () => {
 
     it('the date and hint strings built in code are translated', () => {
         const wanted = [
-            'Saved {date}', 'Updated {date}', 'About: {fact}',
+            'About: {fact}',
             'This deletes 1 memory Atlas saved. Bills and goals in Stash stay.',
             'This deletes {count} memories Atlas saved. Bills and goals in Stash stay.',
-            'Atlas saves useful things you mention, like upcoming payments, and uses them in future chats. Chat history is separate.',
-            "Atlas won't save or use memories. Anything already saved stays here until you delete it.",
+            'Atlas keeps useful things you mention, like plans, bills coming up and preferences, and uses them in future chats. Chat history is separate.',
+            "Atlas won't save or use memories. What's already saved stays here until you delete it. Chat history is separate.",
+            // V2: the plain statements and the quiet notices are assembled in code.
+            'Saved {count} things to Atlas memory',
+            'Saved on {date}', 'From an Atlas chat on {date}', 'Why: {reason}',
+            'due {date}', 'around {month}', 'about {amount}', 'after {date}', 'from {date}', 'until {date}', '{start} to {end}',
+            'Considering', 'Planning', 'If…', 'Needs a check', 'Bought', 'Cancelled', 'Paid',
+            'Something you told Atlas',
         ];
         for (const lang of NON_ENGLISH) {
             const table = getAutoTranslations(lang);

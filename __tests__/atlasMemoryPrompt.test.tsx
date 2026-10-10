@@ -365,7 +365,8 @@ describe('AtlasMemoryPrompt', () => {
     it('says what memory is, where to review it, and offers one primary action', () => {
         const { getByText, getByTestId } = renderPrompt();
         getByText('Want Atlas to remember?');
-        getByText(/Atlas can remember what you tell it/);
+        // The one opt-in covers what Atlas actually keeps now: plans, bills, preferences and habits.
+        getByText(/Atlas automatically keeps useful things you tell it: plans you're considering, bills coming up, and preferences or habits you mention/);
         getByText(FOOTNOTE);
         getByTestId('atlas-memory-prompt-turn-on');
     });
