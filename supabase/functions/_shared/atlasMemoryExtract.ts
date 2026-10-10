@@ -12,7 +12,7 @@
 // returned (rejection tokens included) holds message or memory text.
 //
 // Copies of non-exported V1 helpers (atlasMemory.ts is not edited): isRealIso,
-// ymd, addDays, addMonths, MONTHS, REPORTED_SPEECH_RE, NAMED_REPORTED_RE,
+// addDays, addMonths, MONTHS, REPORTED_SPEECH_RE, NAMED_REPORTED_RE,
 // PARTIAL_PAYMENT_RE, RESOLVE_BLOCK_RE, FORGET_CUE_RE, PAUSE_CUE_RE, the
 // recurrence evidence table, the dollar-family currency rule and digitTokens.
 
@@ -39,7 +39,7 @@ function isObj(v: unknown): v is Record<string, unknown> {
 
 function oneLine(s: unknown, max: number): string {
     if (typeof s !== 'string') return '';
-    // eslint-disable-next-line no-control-regex
+     
     const t = s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (t.length <= max) return t;
     const cut = t.slice(0, max);
@@ -108,13 +108,6 @@ function isRealIso(v: unknown): v is string {
     return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === v;
 }
 
-function ymd(y: number, m: number, d: number): string | null {
-    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
-    const dt = new Date(Date.UTC(y, m - 1, d));
-    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
-    return dt.toISOString().slice(0, 10);
-}
-
 function addDays(iso: string, n: number): string {
     const d = new Date(`${iso}T00:00:00Z`);
     d.setUTCDate(d.getUTCDate() + n);
@@ -160,6 +153,11 @@ const DATE_PHRASE_RE = new RegExp(
 
 const MONTH_CONTEXT_RE = new RegExp(`\\b(?:in|by|before|until|till|during|for|around|from|since|early|mid-?|late|end of|of|this|next)\\s+(${MONTH_ALT})\\b\\.?(?:\\s+(\\d{4})\\b)?`);
 const MONTH_ONLY_RE = new RegExp(`^(${MONTH_ALT})\\.?(?:\\s+(\\d{4}))?$`);
+/** "may" is the month only in a month position ("in May", "May 2027", "15 May"); elsewhere it is the verb ("I may buy"). */
+const MAY_MONTH_RE = /\b(?:in|by|before|until|till|during|for|around|from|since|early|mid-?|late|end of|of|next)\s+may\b|\bmay\s+(?:\d{1,2}(?:st|nd|rd|th)?|\d{4})\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?may\b/;
+function mayIsMonth(evidence: string): boolean {
+    return MAY_MONTH_RE.test(foldText(evidence));
+}
 
 /** English relative phrases and dates, worked out from the user's own words. null when none is recognised. */
 function parseEnglishTime(text: string, anchor: string, modelDate: unknown, fullEvidence: string): ParsedTime | null {
@@ -200,7 +198,7 @@ function parseEnglishTime(text: string, anchor: string, modelDate: unknown, full
     }
     let mo = t.match(MONTH_CONTEXT_RE) ?? t.match(MONTH_ONLY_RE);
     // A bare "may" is the modal unless the words around it put it in a month position.
-    if (mo && MONTHS[mo[1]] === 5 && !MONTH_CONTEXT_RE.test(foldText(fullEvidence))) mo = null;
+    if (mo && MONTHS[mo[1]] === 5 && !mayIsMonth(fullEvidence)) mo = null;
     if (mo) {
         const m = MONTHS[mo[1]];
         const y = mo[2] ? Number(mo[2]) : (m >= am ? ay : ay + 1);
@@ -232,6 +230,8 @@ export function resolveTimeMeaning(raw: unknown, evidenceText: string, anchorDat
     const evidence = String(evidenceText ?? '');
     const textEvidenced = rawText.length >= 2 && normalizeText(evidence).includes(normalizeText(rawText));
     if (!modelPrecision && !textEvidenced) return none;
+    // A bare "may" the model read as a month, in words where it is the verb, is no time at all.
+    if (/^may\.?$/.test(foldText(rawText)) && !mayIsMonth(evidence)) return none;
 
     const parsed = parseEnglishTime(textEvidenced ? rawText : evidence, anchorDate, raw.date, evidence);
     if (parsed) {
@@ -377,7 +377,7 @@ export function extractRawMemoryV2(rawModelText: string): { ops: unknown[]; noSa
 
 function safeLine(s: string): string {
     // Control characters, the fence, angle brackets, and the brackets a message could use to forge a label.
-    // eslint-disable-next-line no-control-regex
+     
     return String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/-{3,}/g, '-').replace(/[<>]/g, '').replace(/\[/g, '(').replace(/\]/g, ')').replace(/\s+/g, ' ').trim();
 }
 
@@ -423,9 +423,9 @@ function foldWithMap(s: string): Folded {
 type Scope = 'sentence' | 'frame' | 'clause';
 
 /** sentence: . ! ? and line breaks. frame: also ; and spaced dashes. clause: also ", ". */
-function segmentBounds(f: Folded, scope: Scope): Array<[number, number]> {
+function segmentBounds(f: Folded, scope: Scope): [number, number][] {
     const t = f.text;
-    const out: Array<[number, number]> = [];
+    const out: [number, number][] = [];
     let start = 0;
     for (let i = 0; i < t.length; i++) {
         const c = t[i];
@@ -473,10 +473,17 @@ interface Quote {
     clause: string;
 }
 
-interface Gathered { quotes: Quote[]; rawQuotes: string[] }
+interface Gathered { quotes: Quote[]; rawQuotes: string[]; badRef: boolean }
+
+/** The SQL's evidence checks: ref 1..80 chars; at an ISO timestamp WITH a zone (Z or an offset). */
+const ISO_ZONED_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
+function validEvidenceMeta(id: string | null, at: string | null): boolean {
+    return typeof id === 'string' && id.length >= 1 && id.length <= 80
+        && typeof at === 'string' && ISO_ZONED_RE.test(at) && Number.isFinite(Date.parse(at));
+}
 
 function gatherEvidence(rawEvidence: unknown, ctx: ExtractContextV2, cache: Map<string, Folded>): Gathered {
-    const out: Gathered = { quotes: [], rawQuotes: [] };
+    const out: Gathered = { quotes: [], rawQuotes: [], badRef: false };
     if (!Array.isArray(rawEvidence)) return out;
     const seen = new Set<string>();
     for (const e of rawEvidence.slice(0, V2_BOUNDS.evidenceMax)) {
@@ -502,6 +509,7 @@ function gatherEvidence(rawEvidence: unknown, ctx: ExtractContextV2, cache: Map<
         if (text == null) continue; // a1.., unknown labels, unverified or unlabelled rows
         const q = normalizeText(quoteRaw);
         if (q.length < 6 || !normalizeText(text).includes(q)) continue;
+        if (!validEvidenceMeta(id, at)) { out.badRef = true; continue; } // a real quote that cannot be recorded is no evidence
         const key = `${ref}:${q}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -593,6 +601,13 @@ function cleanAliases(raw: unknown, evidence: string): string[] {
 function cleanOccurrence(raw: unknown): string | null {
     const s = oneLine(raw, V2_BOUNDS.occurrenceKey[1]).toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_:.-]/gu, '');
     return s.length >= V2_BOUNDS.occurrenceKey[0] ? s.slice(0, V2_BOUNDS.occurrenceKey[1]) : null;
+}
+
+/** entity_key names the topic only: the occurrence ("2026-11", "gift") lives in occurrence_key, never in both. */
+function topicOnly(entity: string, occurrence: string | null): string {
+    if (!occurrence) return entity;
+    const occ = new Set(entityKeyFor(occurrence).split(' ').filter(Boolean));
+    return entity.split(' ').filter((t) => t && !occ.has(t)).join(' ');
 }
 
 function cleanAmount(raw: unknown, evidence: string): number | null {
@@ -711,10 +726,23 @@ function isAmbiguous(target: MemoryRowV2, allowed: ReadonlyMap<string, MemoryRow
     return !(named.length === 1 && named[0].id.toLowerCase() === target.id.toLowerCase());
 }
 
+/**
+ * May the reply's unprompted callback be recorded? Active, not suppressed, not dismissed, and the last
+ * callback older than the cooldown. An unreadable time counts as "just called back" (fewer callbacks is safe).
+ * Inlined on purpose: this module does not import the recall module.
+ */
+function callbackAllowed(row: MemoryRowV2, nowIso: string | undefined): boolean {
+    if (row.status !== 'active' || row.callback_suppressed_at || row.suggestion_dismissed_at) return false;
+    if (!row.last_callback_at) return true;
+    const last = Date.parse(row.last_callback_at);
+    const now = Date.parse(String(nowIso ?? ''));
+    if (!Number.isFinite(last) || !Number.isFinite(now)) return false;
+    return now - last > FRESHNESS_POLICY.callbackCooldownHours * 3_600_000;
+}
+
 // ── sanitizeMemoryOpsV2 ──────────────────────────────────────────────────────
 
 const NONE_TIME = (ctx: ExtractContextV2): TimeMeaning => timeNone(ctx.todayIso, ctx.timeZone);
-const SET_KEYS = ['fact', 'kind', 'aliases', 'occurrence_key', 'strength', 'condition', 'reason', 'amount', 'currency_code', 'amount_basis', 'time', 'recurrence'] as const;
 
 /**
  * The model's raw memory ops, kept only where the user's own words (a verified
@@ -748,7 +776,7 @@ export function sanitizeMemoryOpsV2(
         const scan = [...g.rawQuotes, ...g.quotes.map((v) => v.clause), ...fields.map((f) => String(f ?? ''))];
         if (scan.some((s) => looksSensitive(s))) return 'sensitive';
         if (scan.some((s) => INJECTION_RE.test(s))) return 'injection';
-        if (!g.quotes.some((v) => v.isCur)) return 'no_current_evidence';
+        if (!g.quotes.some((v) => v.isCur)) return g.badRef ? 'bad_evidence_ref' : 'no_current_evidence';
         const problems: string[] = [];
         const good: Quote[] = [];
         for (const v of g.quotes) {
@@ -809,8 +837,9 @@ export function sanitizeMemoryOpsV2(
             }
 
             // ── eligibility for the content ops ──
-            if (noSave) { reject('no_save_requested'); continue; }
+            // A paused chat refuses saves whatever the message says; "no_save_requested" is only for a message that asks for it.
             if (op === 'save' && !ctx.allowSave) { reject('paused_no_save'); continue; }
+            if (noSave) { reject('no_save_requested'); continue; }
             const type = oneOf(STATEMENT_TYPES, raw.statement_type);
             if (!type) { reject('bad_statement_type'); continue; }
             if (!SAVEABLE_STATEMENT_TYPES.includes(type)) { reject(type); continue; }
@@ -862,7 +891,9 @@ export function sanitizeMemoryOpsV2(
                 if (!fact) { reject('fact_unevidenced'); continue; }
                 if (type === 'conditional' && !fields.condition_text) { reject('missing_condition'); continue; }
                 const entityRaw = entityKeyFor(typeof raw.entity_key === 'string' ? raw.entity_key : '');
-                const entity = entityRaw.length >= V2_BOUNDS.entityKey[0] && evidencedPhrase(entityRaw, ev.text) ? entityRaw : entityKeyFor(subject);
+                const subjectKey = entityKeyFor(subject);
+                const entityPick = entityRaw.length >= V2_BOUNDS.entityKey[0] && evidencedPhrase(entityRaw, ev.text) ? entityRaw : subjectKey;
+                const entity = topicOnly(entityPick, fields.occurrence_key) || topicOnly(subjectKey, fields.occurrence_key) || subjectKey;
                 if (entity.length < V2_BOUNDS.entityKey[0]) { reject('bad_text'); continue; }
                 const key = `${kind}:${entity}:${fields.occurrence_key ?? ''}`;
                 if (targeted.has(key)) { reject('duplicate_in_turn'); continue; }
@@ -963,11 +994,18 @@ export function sanitizeMemoryOpsV2(
 
     const cb = typeof top?.callbackId === 'string' ? top.callbackId.trim().toLowerCase() : '';
     const cbRow = allowed.get(cb);
-    if (cbRow && cbRow.status === 'active' && result.ops.length < V2_BOUNDS.opsPerTurn) result.ops.push({ op: 'note_callback', memory_id: cb });
+    if (cbRow && callbackAllowed(cbRow, ctx.current?.at) && !result.ops.some((o) => o.op === 'suppress_callbacks' && o.memory_id === cb)
+        && result.ops.length < V2_BOUNDS.opsPerTurn) {
+        result.ops.push({ op: 'note_callback', memory_id: cb });
+    }
     return result;
 }
 
 // ── The capture prompt ───────────────────────────────────────────────────────
+
+const STATEMENT_LIST_V2 = STATEMENT_TYPES.join('|');
+/** A memory.v1-only client has no "pattern" kind, so the model is not offered the pattern statement type either. */
+const STATEMENT_LIST_V1 = STATEMENT_TYPES.filter((t) => t !== 'pattern').join('|');
 
 /**
  * Appended to every eligible Atlas reply (target <= 3,500 characters, measured
@@ -977,35 +1015,41 @@ export function sanitizeMemoryOpsV2(
 export function memoryCaptureRulesV2(o: { todayIso: string; timeZone: string | null; allowSave: boolean; v2Client: boolean; hasContext: boolean }): string {
     const zone = o.timeZone || 'UTC';
     const evidence = o.hasContext
-        ? 'Every op needs 1+ exact quotes from "cur" (this message); earlier user messages (u1..) may also be cited; assistant messages (a1..) never count, and "okay" after a suggestion does not make it the user\'s.'
-        : 'Evidence is only "cur" (this message): every op needs 1+ exact quotes from it, and "okay" after a suggestion does not make it the user\'s.';
-    const head = `MEMORY CAPTURE (TODAY ${o.todayIso}, ${zone}). Add to your JSON: "memory_ops" ([] unless something qualifies; max 5), "memory_no_save" (true if the user asked not to save this message), "memory_callback_id" (id of the ONE USER_MEMORY line your reply raised unprompted, else null). Omit null fields. No reasoning or confidence numbers.`;
-    const ops = `{"op":"update","memory_id":"<listed id>","statement_type":"..","set":{save fields},"clear":["amount|time|condition|reason|recurrence"],"reaffirm":false,"evidence":[..]}
-{"op":"resolve","memory_id":"..","outcome":"${o.v2Client ? 'paid|fulfilled|cancelled|retracted' : 'paid'}","statement_type":"outcome|correction","evidence":[..]}`;
-    const others = '{"op":"suppress_callbacks"|"forget","memory_id":".."} ("don\'t bring that up" / "forget that"; nothing is deleted, the app asks), {"op":"forget_all"}';
+        ? 'Every op needs 1+ exact quotes from "cur" (this message); earlier user messages (u1..) may also be cited; assistant ones (a1..) never count, and "okay" to a suggestion does not make it theirs.'
+        : 'Evidence is only "cur" (this message): every op needs 1+ exact quotes from it, and "okay" to a suggestion does not make it theirs.';
+    const head = `MEMORY CAPTURE (TODAY ${o.todayIso}, ${zone}). Add to your JSON: "memory_ops" ([] unless something qualifies; max 5), "memory_no_save" (true if told not to save this message), "memory_callback_id" (id of the ONE USER_MEMORY line your reply raised unprompted, else null). No reasoning or confidence.`;
+    const ops = `{"op":"update","memory_id":"<listed id>","statement_type":"..","set":{save fields},"clear":["amount|time|condition|reason|recurrence"],"reaffirm":false}
+{"op":"resolve","memory_id":"..","outcome":"${o.v2Client ? 'paid|fulfilled|cancelled|retracted' : 'paid'}","statement_type":"outcome|correction"}`;
+    const others = '{"op":"suppress_callbacks"|"forget","memory_id":".."} ("don\'t bring that up"/"forget that"), {"op":"forget_all"}';
+    const types = o.v2Client ? STATEMENT_LIST_V2 : STATEMENT_LIST_V1;
     if (!o.allowSave) {
         return `${head}
 SAVING IS PAUSED in this chat: never save or pause. Only update, resolve, suppress or forget memories already listed in USER_MEMORY, from what the user says in THIS message.
 ${ops}
 Also ${others}.
-${evidence} A deposit or part payment never resolves; only a full payment is paid. "It"/"that" fitting two listed memories -> no op.`;
+${evidence} Part payment or a deposit never resolves; only a full one is paid. "It"/"that" fitting two listed memories -> no op.`;
     }
     const kinds = o.v2Client ? 'commitment|saving_intention|intention|circumstance|preference|pattern' : 'commitment|saving_intention|circumstance|preference';
     const cats = o.v2Client
-        ? 'intentions ("thinking of a console"), obligations ("tuition is £2,000 in November"), circumstances ("I start a job next month"), preferences ("I prefer used"), reasons ("haven\'t seen my family": that op\'s "reason"), habits ("takeaway after late shifts": pattern), outcomes ("bought it")'
-        : 'obligations ("tuition is £2,000 in November"), saving targets, circumstances ("I start a job next month"), preferences ("I prefer used"), outcomes ("paid it")';
-    return `${head}
-Per candidate ask: about the user, in their words? useful later? statement_type (fact|preference|pattern|considering|planning|conditional|commitment|outcome|correction|question|hypothetical|third_party|assistant_suggestion|transient_mood|chatter; the last six never save)? how long true? new/refines/contradicts/closes a listed memory? allowed (no card/PIN/password/account details, health labels, profiles of others)?
-Save ${cats}. A first mention is enough; no amount or date needed. Chatter, mood and questions ("how much is a PS5?") -> []. "If I won the lottery" never saves; "if my bonus comes" saves with "condition". Strength is how firm the USER is; repetition or your own certainty never upgrades it. Each amount, currency and date comes from the clause about THAT thing; two things = two ops. "I pay my mum's rent" is the user's; "my brother wants a PS5" is not.
-{"op":"save","kind":"${kinds}","statement_type":"..","fact":"Considering a console","subject":"console","strength":"considering|planning|committed","condition":"..","reason":"..","amount":400,"amount_basis":"stated|approximate|budget","time":{"precision":"exact|month|interval|approximate|none","text":"next month","date":"YYYY-MM-DD","start":"..","end":".."},"recurrence":"weekly","aliases":[".."],"occurrence_key":"..","evidence":[{"ref":"cur","quote":"exact words"}]}
-${ops}
-Also ${others}, {"op":"pause_conversation"} ("don't remember this chat").
-Changes: update the listed id (clear what they dropped); "bought it" -> resolve fulfilled; "not doing it anymore" -> cancelled; "that's my brother's plan" -> retracted. A deposit or part payment never resolves; only a full payment is paid. Distinct events get distinct occurrence_key ("2026-11", "gift"). aliases: only other words the user used for it.${o.v2Client ? '' : ' This app version shows only the four kinds above and outcome paid.'}
-${evidence} "It"/"that" fitting two listed memories -> no op. Time: from TODAY; "next month" = the whole month (precision month, start/end); exact only when the words fix the day; keep their phrase in "text".
-Examples:
-"Thinking next month I should buy a console" -> save intention, considering, time = the whole of next month (text "next month"), no amount
-"Tuition is £2,000; maybe £400 for a console" -> 2 saves, each quoting its own clause (tuition 2000; console considering 400 budget)
-a1 "Which one?", "Probably a PS5, next month" -> update the console id: aliases ["ps5"], time = next month
+        ? 'intentions ("thinking of a console"), obligations ("I owe tuition"), circumstances ("I\'m a student"), preferences ("I prefer used"), reasons (put in "reason"), habits ("takeaway after late shifts": pattern), outcomes'
+        : 'obligations ("I owe tuition"), saving targets, circumstances ("I\'m a student"), preferences ("I prefer used"), outcomes';
+    const examples = o.v2Client
+        ? `"Thinking next month I should buy a console" -> intention, considering, next month, no amount
+"Tuition is £2,000; maybe £400 for a console" -> 2 saves, each quoting its own clause
+a1 "Which one?", cur "Probably a PS5, next month" -> update console id: aliases ["ps5"], time next month
+"No budget in mind anymore" -> update with "clear":["amount"]
+"How much is a PS5?" -> []`
+        : `"Tuition is £2,000 in November" -> save commitment, amount 2000, time November
 "No budget in mind anymore" -> update with "clear":["amount"]
 "How much is a PS5?" -> []`;
+    return `${head}
+Ask per candidate: about the user, in their words? useful later? statement_type (${types}; the last six never save)? how long true? adds to/refines/contradicts/closes a listed memory? allowed (no card/PIN/password/account details, health labels, profiles of others)?
+Save ${cats}. A first mention is enough, no amount or date. Chatter, moods, questions -> []. Thought experiments ("if I won the lottery") never save; "if my bonus comes" saves with "condition". Strength is how firm the USER is; repetition or your own certainty never upgrades it. Each amount, currency and date comes from the clause about THAT thing; two things = two ops. "I pay my mum's rent" is the user's; "my brother wants a PS5" is not.
+{"op":"save","kind":"${kinds}","statement_type":"..","fact":"Considering a console","subject":"console","strength":"considering|planning|committed","condition":"..","reason":"..","amount":400,"amount_basis":"stated|approximate|budget","time":{"precision":"exact|month|interval|approximate|none","text":"next month","date":"..","start":"..","end":".."},"recurrence":"weekly","aliases":[".."],"occurrence_key":"..","evidence":[{"ref":"cur","quote":"exact words"}]}
+${ops}
+Also ${others}, {"op":"pause_conversation"} ("don't remember this chat").
+Changes: update the listed id with set/clear; "bought it" -> resolve fulfilled; "not doing it anymore" -> cancelled; "that's my brother's plan" -> retracted. Part payment or a deposit never resolves; only a full one is paid. Distinct events get distinct occurrence_key ("2026-11", "gift"); similar names never merge. subject, aliases: the user's own words.${o.v2Client ? '' : ' This app version offers only the four kinds above and outcome paid.'}
+${evidence} "It"/"that" fitting two listed memories -> no op (ask one question). Time: from TODAY; "next month" is the whole month; exact only when the words fix the day; their phrase in "text".
+Examples:
+${examples}`;
 }

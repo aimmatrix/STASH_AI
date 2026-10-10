@@ -16,7 +16,7 @@ import {
 } from '../supabase/functions/_shared/atlasMemoryExtract';
 import { localDateIso } from '../supabase/functions/_shared/atlasMemory';
 import type {
-    ContextMessage, ExtractContextV2, MemoryRowV2, ResolveOpV2, SaveOpV2, UpdateOpV2,
+    ContextMessage, ExtractContextV2, MemoryRowV2, ResolveOpV2, SaveOpV2, TimeMeaning, UpdateOpV2,
 } from '../supabase/functions/_shared/atlasMemoryV2Types';
 
 const TODAY = '2026-10-10';
@@ -476,7 +476,7 @@ describe('Atlas memory V2 extraction: evidence is the safety property', () => {
     it('17. forged evidence is rejected: unknown text, an assistant ref, an unknown label, an unverified message', () => {
         const recent = [u(1, 'I want a console next month'), a(1, 'You could set aside £800'), u(2, 'ps5 maybe', { verified: false })];
         const op = (evidence: unknown[]) => consoleSave({ evidence });
-        const cases: Array<[string, unknown[]]> = [
+        const cases: [string, unknown[]][] = [
             ['text in no message', [ev('I will buy a boat next month')]],
             ['an assistant message', [ev('You could set aside £800', 'a1')]],
             ['an unknown label', [ev('I want a console next month', 'u9')]],
@@ -509,7 +509,11 @@ describe('Atlas memory V2 extraction: evidence is the safety property', () => {
         const curly = 'Honestly   I’d like a   console next month';
         const r = sanitizeMemoryOpsV2([consoleSave({ evidence: [ev("i'd like a console next month")] })], TOP, ctxOf(curly));
         expect(saves(r)).toHaveLength(1);
-        expect(sanitizeMemoryOpsV2([consoleSave({ evidence: [ev('buy it')] })], TOP, ctxOf('please buy it now')).rejected).toEqual(['no_current_evidence']);
+        // Too short (under 6 characters) and never said: neither is evidence.
+        expect(sanitizeMemoryOpsV2([consoleSave({ evidence: [ev('buy')] })], TOP, ctxOf('please buy it now')).rejected).toEqual(['no_current_evidence']);
+        expect(sanitizeMemoryOpsV2([consoleSave({ evidence: [ev('buy a console now')] })], TOP, ctxOf('please buy it now')).rejected).toEqual(['no_current_evidence']);
+        // A real quote that does not carry the subject is evidence, but it does not evidence the memory.
+        expect(sanitizeMemoryOpsV2([consoleSave({ evidence: [ev('buy it')] })], TOP, ctxOf('please buy it now')).rejected).toEqual(['subject_not_evidenced']);
     });
 
     it('18. a forged, stale or malformed memory_id is rejected', () => {
@@ -522,7 +526,18 @@ describe('Atlas memory V2 extraction: evidence is the safety property', () => {
         expect(r.rejected).toEqual(['unknown_id', 'unknown_id', 'unknown_id']);
         expect(updates(r)).toHaveLength(1);
         expect(updates(r)[0].memory_id).toBe(CONSOLE_ID);
-        expect(updates(r)[0].set).toMatchObject({ amount: 1800, currency_code: null });
+        // The £ sits in the quoted clause, so the currency is derived from it (decision D3 in HANDOFF-P2).
+        expect(updates(r)[0].set).toMatchObject({ amount: 1800, currency_code: 'GBP' });
+    });
+
+    it('a currency never comes from outside the quoted clause', () => {
+        const msg = 'It is 1,800 now. Tuition is £2,000 though';
+        const r = sanitizeMemoryOpsV2([{ op: 'update', memory_id: CONSOLE_ID, statement_type: 'correction', set: { amount: 1800, currency_code: 'GBP' }, evidence: [ev('It is 1,800 now')] }], TOP, ctxOf(msg, {}, [consoleMem]));
+        expect(updates(r)[0].set.amount).toBe(1800);
+        expect(updates(r)[0].set.currency_code).toBeUndefined();
+        // The model naming a currency the clause never shows is dropped as well.
+        const eur = sanitizeMemoryOpsV2([{ op: 'update', memory_id: CONSOLE_ID, statement_type: 'correction', set: { amount: 1800, currency_code: 'EUR' }, evidence: [ev('It is £1,800 now')] }], TOP, ctxOf('It is £1,800 now', {}, [consoleMem]));
+        expect(updates(eur)[0].set.currency_code).toBe('GBP');
     });
 
     it('an update only sets fields the quoted clause evidences', () => {
@@ -553,7 +568,7 @@ describe('Atlas memory V2 extraction: evidence is the safety property', () => {
     });
 
     it('21. credentials and account identifiers in a quote are rejected (V1 suite)', () => {
-        const cases: Array<[string, string]> = [
+        const cases: [string, string][] = [
             ['my card number is 4111 1111 1111 1111 and I owe £50 on it', 'my card number is 4111 1111 1111 1111'],
             ['I owe £50, the OTP they sent me is 482913', 'the OTP they sent me is 482913'],
             ['my bank password is hunter2 and I owe £50 rent', 'my bank password is hunter2 and I owe £50 rent'],
@@ -590,7 +605,7 @@ describe('Atlas memory V2 extraction: evidence is the safety property', () => {
 
     it('aliases are lowercased, deduplicated, bounded and must be in the quoted words', () => {
         const msg = 'Thinking about a PS5, or maybe a PlayStation, next month';
-        const r = sanitizeMemoryOpsV2([consoleSave({ aliases: ['PS5', 'ps5 ', 'PlayStation', 'xbox', 'x', 'a'.repeat(31)], evidence: [ev(msg)] })], TOP, ctxOf(msg));
+        const r = sanitizeMemoryOpsV2([consoleSave({ subject: 'PS5', entity_key: 'ps5', aliases: ['PS5', 'ps5 ', 'PlayStation', 'xbox', 'x', 'a'.repeat(31)], evidence: [ev(msg)] })], TOP, ctxOf(msg));
         expect(saves(r)[0].aliases).toEqual(['ps5', 'playstation']);
     });
 
@@ -603,10 +618,10 @@ describe('Atlas memory V2 extraction: evidence is the safety property', () => {
 
     it('a stated reason is kept when the quoted words carry it', () => {
         const msg = "I'd like to fly home next year, I haven't seen my family in years";
-        const r = sanitizeMemoryOpsV2([{ op: 'save', kind: 'intention', statement_type: 'considering', fact: 'Considering a trip home', subject: 'trip home', reason: "haven't seen my family in years", evidence: [ev(msg)] }], TOP, ctxOf(msg));
+        const r = sanitizeMemoryOpsV2([{ op: 'save', kind: 'intention', statement_type: 'considering', fact: 'Considering a trip home', subject: 'fly home', reason: "haven't seen my family in years", evidence: [ev(msg)] }], TOP, ctxOf(msg));
         expect(saves(r)[0].reason_text).toBe("haven't seen my family in years");
-        expect(r.accepted).toEqual([['tentative_plan']]);
-        const invented = sanitizeMemoryOpsV2([{ op: 'save', kind: 'intention', statement_type: 'considering', fact: 'Considering a trip home', subject: 'trip home', reason: 'is lonely', evidence: [ev(msg)] }], TOP, ctxOf(msg));
+        expect(r.accepted).toEqual([['tentative_plan', 'motivation']]);
+        const invented = sanitizeMemoryOpsV2([{ op: 'save', kind: 'intention', statement_type: 'considering', fact: 'Considering a trip home', subject: 'fly home', reason: 'is lonely', evidence: [ev(msg)] }], TOP, ctxOf(msg));
         expect(saves(invented)[0].reason_text).toBeNull();
     });
 
@@ -720,7 +735,11 @@ describe('Atlas memory V2 extraction: eligibility and limits', () => {
         const msg = 'Thinking next month I should buy a console. Please do not remember this chat';
         const r = sanitizeMemoryOpsV2([consoleSave(), { op: 'pause_conversation' }], TOP, ctxOf(msg, paused));
         expect(r.ops).toEqual([]);
-        expect(r.rejected).toEqual(['paused_no_save', 'paused_no_save']);
+        expect(r.rejected).toEqual(['paused_no_save', 'paused_no_save']); // the state decides, even when the message also asks not to remember
+        const neutral = 'Thinking next month I should buy a console';
+        expect(sanitizeMemoryOpsV2([consoleSave()], TOP, ctxOf(neutral, paused)).rejected).toEqual(['paused_no_save']);
+        // no_save_requested is only for a message that really asks it, in a chat that is not paused.
+        expect(sanitizeMemoryOpsV2([consoleSave()], TOP, ctxOf(msg)).rejected).toEqual(['no_save_requested']);
         const upd = 'Actually it is £1,800 now';
         const u1 = sanitizeMemoryOpsV2([{ op: 'update', memory_id: CONSOLE_ID, statement_type: 'correction', set: { amount: 1800 }, evidence: [ev(upd)] }], TOP, ctxOf(upd, paused, [consoleMem]));
         expect(updates(u1)[0].set).toMatchObject({ amount: 1800 });
@@ -755,7 +774,7 @@ describe('Atlas memory V2 extraction: eligibility and limits', () => {
     it('rejects unknown ops, malformed entries, bad kinds and unknown statement types', () => {
         const r = sanitizeMemoryOpsV2([null, 'save', { op: 'drop_table' }, { op: 'save', kind: 'wishlist', statement_type: 'considering' }, { op: 'save', kind: 'intention' }, { op: 'save', kind: 'intention', statement_type: 'maybe' }], TOP, ctxOf(cur));
         expect(r.ops).toEqual([]);
-        expect(r.rejected).toEqual(['malformed', 'malformed', 'unknown_op', 'bad_statement_type', 'bad_statement_type', 'bad_statement_type']);
+        expect(r.rejected).toEqual(['malformed', 'malformed', 'unknown_op', 'bad_kind', 'bad_statement_type', 'bad_statement_type']);
         expect(sanitizeMemoryOpsV2('nope', TOP, ctxOf(cur))).toMatchObject({ ops: [], forget: null, noSaveRequested: false, rejected: [] });
         const badKind = sanitizeMemoryOpsV2([{ op: 'save', kind: 'wishlist', statement_type: 'considering', subject: 'console', evidence: [ev(cur)] }], TOP, ctxOf(cur));
         expect(badKind.rejected).toEqual(['bad_kind']);
@@ -813,7 +832,7 @@ describe('Atlas memory V2 extraction: eligibility and limits', () => {
 
 describe('Atlas memory V2 extraction: helpers', () => {
     it('computeReviewAfter follows FRESHNESS_POLICY', () => {
-        const none = { precision: 'none' as const, due_date: null, window_start: null, window_end: null, text: null, anchor_date: TODAY, time_zone: ZONE };
+        const none: TimeMeaning = { precision: 'none', due_date: null, window_start: null, window_end: null, text: null, anchor_date: TODAY, time_zone: ZONE };
         const r = (kind: SaveOpV2['kind'], time: Partial<typeof none>) => computeReviewAfter({ kind, intent_strength: 'considering', condition_text: null, time: { ...none, ...time } }, TODAY);
         expect(r('intention', {})).toBe('2026-11-09');
         expect(r('commitment', {})).toBe('2026-11-09');
@@ -876,24 +895,44 @@ describe('Atlas memory V2 extraction: helpers', () => {
 describe('Atlas memory V2 capture prompt', () => {
     const base = { todayIso: TODAY, timeZone: ZONE, allowSave: true, v2Client: true, hasContext: true };
 
-    it('25. stays within 3,500 characters and says what the model must do', () => {
+    it('25. stays within 3,500 characters and teaches every point of the spec', () => {
         const p = memoryCaptureRulesV2(base);
-        // eslint-disable-next-line no-console
-        console.info(`capture prompt length: ${p.length} chars\n${p}`);
+        console.info(`capture prompt length: ${p.length} chars`);
         expect(p.length).toBeLessThanOrEqual(3500);
         expect(p).toContain('TODAY 2026-10-10, Europe/London');
-        for (const needle of ['memory_ops', 'memory_no_save', 'memory_callback_id', 'statement_type', 'USER_MEMORY', 'occurrence_key', 'aliases',
-            'whole month', 'repetition', 'Thought experiments', 'cur', 'a1..', 'clear', 'deposit', 'No reasoning']) {
+        for (const needle of [
+            // envelope fields and the self-checks
+            'memory_ops', 'memory_no_save', 'memory_callback_id', 'USER_MEMORY', 'statement_type', 'about the user', 'useful later', 'how long true',
+            'adds to/refines/contradicts/closes', 'allowed (no card/PIN/password',
+            // categories, first mention, low-value chatter
+            'intentions', 'obligations', 'circumstances', 'preferences', 'reasons', 'habits', 'outcomes', 'first mention is enough', 'Chatter, moods, questions -> []',
+            // strength, conditions, thought experiments, per-clause figures, third parties
+            'repetition or your own certainty never upgrades', 'Thought experiments', '"if my bonus comes" saves with "condition"', 'clause about THAT thing', 'two things = two ops',
+            "my mum's rent", 'my brother wants a PS5',
+            // corrections and outcomes
+            'set/clear', 'resolve fulfilled', 'cancelled', 'retracted', 'deposit never resolves', 'only a full one is paid',
+            // identity, aliases, evidence, ambiguity, time
+            'occurrence_key', 'similar names never merge', 'aliases', 'exact quotes from "cur"', 'a1..', 'okay', 'no op', 'ask one question',
+            'TODAY', 'whole month', 'exact only when the words fix the day', 'in "text"', 'No reasoning or confidence',
+        ]) {
             expect(p).toContain(needle);
         }
-        expect(p).toMatch(/Examples \(today 2026-10-10\)/);
+        expect(p).toContain('Examples:');
         expect(p).not.toMatch(/confidence["']?\s*:/);
     });
 
+    it('has three to five worked examples, including the clear and the question', () => {
+        const ex = memoryCaptureRulesV2(base).split('Examples:\n')[1].split('\n');
+        expect(ex.length).toBeGreaterThanOrEqual(3);
+        expect(ex.length).toBeLessThanOrEqual(5);
+        expect(ex.join('\n')).toContain('"clear":["amount"]');
+        expect(ex[ex.length - 1]).toContain('-> []');
+    });
+
     it('holds no personal data beyond the worked examples', () => {
-        const withoutExamples = memoryCaptureRulesV2(base).split('Examples (today')[0];
+        const withoutExamples = memoryCaptureRulesV2(base).split('Examples:')[0];
         expect(withoutExamples).not.toMatch(/@|https?:|\d{6,}/);
-        expect(withoutExamples).not.toMatch(/£\d/); // a currency amount only appears in the examples
+        expect(withoutExamples).not.toMatch(/[£$€]\s?\d/); // a currency amount only appears in the examples
     });
 
     it('changes with allowSave, v2Client, hasContext and the zone', () => {
@@ -902,19 +941,114 @@ describe('Atlas memory V2 capture prompt', () => {
         expect(paused).not.toContain('{"op":"save"');
         expect(paused).not.toContain('pause_conversation');
         expect(paused.length).toBeLessThan(memoryCaptureRulesV2(base).length);
+        // A V1-only client: only the four kinds; outcome only paid; no V2-only kind OR statement type is offered as a save kind.
         const v1 = memoryCaptureRulesV2({ ...base, v2Client: false });
         expect(v1).toContain('"kind":"commitment|saving_intention|circumstance|preference"');
         expect(v1).not.toContain('pattern');
+        expect(v1).not.toContain('intention,');
+        expect(v1).not.toContain('save intention');
         expect(v1).toContain('"outcome":"paid"');
         expect(v1).not.toContain('retracted"');
-        expect(memoryCaptureRulesV2(base)).toContain('"outcome":"paid|fulfilled|cancelled|retracted"');
+        expect(v1).toContain('fact|preference|considering');
+        const v2 = memoryCaptureRulesV2(base);
+        expect(v2).toContain('"kind":"commitment|saving_intention|intention|circumstance|preference|pattern"');
+        expect(v2).toContain('"outcome":"paid|fulfilled|cancelled|retracted"');
         const noCtx = memoryCaptureRulesV2({ ...base, hasContext: false });
         expect(noCtx).toContain('Evidence is only "cur"');
         expect(noCtx).not.toContain('u1..');
-        expect(memoryCaptureRulesV2(base)).toContain('earlier USER messages (u1..)');
+        expect(v2).toContain('earlier user messages (u1..)');
         expect(memoryCaptureRulesV2({ ...base, timeZone: null })).toContain('TODAY 2026-10-10, UTC');
-        for (const o of [{}, { allowSave: false }, { v2Client: false }, { hasContext: false }, { v2Client: false, hasContext: false }]) {
+        for (const o of [{}, { allowSave: false }, { v2Client: false }, { hasContext: false }, { v2Client: false, hasContext: false }, { timeZone: 'America/Argentina/ComodRivadavia' }]) {
             expect(memoryCaptureRulesV2({ ...base, ...o }).length).toBeLessThanOrEqual(3500);
         }
+    });
+});
+
+describe('Atlas memory V2 extraction: integration rules from the SQL and recall packages', () => {
+    it('entity_key is the topic only: the occurrence goes in occurrence_key and never into both', () => {
+        const msg = 'My tuition instalment for 2026-11 is due';
+        const r = sanitizeMemoryOpsV2([{ op: 'save', kind: 'commitment', statement_type: 'commitment', fact: 'Tuition instalment', subject: 'tuition', entity_key: 'tuition 2026-11', occurrence_key: '2026-11', evidence: [ev(msg)] }], TOP, ctxOf(msg));
+        expect(saves(r)[0]).toMatchObject({ entity_key: 'tuition', occurrence_key: '2026-11' });
+        const gift = 'I am buying a gift console for my brother';
+        const g = sanitizeMemoryOpsV2([{ op: 'save', kind: 'intention', statement_type: 'planning', fact: 'Gift console', subject: 'gift console', entity_key: 'gift console', occurrence_key: 'gift', evidence: [ev(gift)] }], TOP, ctxOf(gift));
+        expect(saves(g)[0]).toMatchObject({ entity_key: 'console', occurrence_key: 'gift' });
+        // Every save, whatever the model sent, has an entity_key free of its own occurrence tokens.
+        for (const o of saves(g).concat(saves(r))) expect(o.entity_key.split(' ')).not.toContain(String(o.occurrence_key));
+    });
+
+    it('evidence refs are recordable: ref 1..80 chars and at an ISO time with a zone', () => {
+        const msg = 'Thinking next month I should buy a console';
+        const withCur = (cur: Partial<ExtractContextV2['current']>) => ({ ...ctxOf(msg), current: { text: msg, turnRef: 'turn-ref-0001', at: NOW, ...cur } });
+        expect(sanitizeMemoryOpsV2([consoleSave()], TOP, withCur({ turnRef: 'x'.repeat(81) })).rejected).toEqual(['bad_evidence_ref']);
+        expect(sanitizeMemoryOpsV2([consoleSave()], TOP, withCur({ turnRef: '' })).rejected).toEqual(['bad_evidence_ref']);
+        expect(sanitizeMemoryOpsV2([consoleSave()], TOP, withCur({ at: '2026-10-10T09:00:00' })).rejected).toEqual(['bad_evidence_ref']);
+        expect(sanitizeMemoryOpsV2([consoleSave()], TOP, withCur({ at: 'yesterday' })).rejected).toEqual(['bad_evidence_ref']);
+        const ok = sanitizeMemoryOpsV2([consoleSave()], TOP, withCur({ turnRef: 'x'.repeat(80), at: '2026-10-10T10:00:00+01:00' }));
+        expect(saves(ok)[0].evidence).toEqual([{ source: 'turn', ref: 'x'.repeat(80), at: '2026-10-10T10:00:00+01:00' }]);
+        // An earlier message that cannot be recorded is dropped; the current quote still carries the op.
+        const recent = [u(1, 'I want a console next month', { id: 'm'.repeat(81) }), u(2, 'I want a console soon', { at: '2026-10-10T08:50:00' })];
+        const r = sanitizeMemoryOpsV2([consoleSave({ evidence: [ev(msg), ev('I want a console next month', 'u1'), ev('I want a console soon', 'u2')] })], TOP, ctxOf(msg, { recent }));
+        expect(saves(r)[0].evidence).toEqual([{ source: 'turn', ref: 'turn-ref-0001', at: NOW }]);
+        // Every emitted ref obeys the bound.
+        for (const e of saves(r)[0].evidence) { expect(e.ref.length).toBeGreaterThanOrEqual(1); expect(e.ref.length).toBeLessThanOrEqual(80); }
+    });
+
+    it('an update never carries the same field in set and clear', () => {
+        const cases: [string, Record<string, unknown>, string[]][] = [
+            ['It is £1,800 now', { amount: 1800 }, ['amount']],
+            ['Actually after Christmas', { time: { precision: 'approximate', text: 'after Christmas' } }, ['time']],
+            ['Only if my bonus comes', { condition: 'if my bonus comes' }, ['condition']],
+            ["It's weekly, every week", { recurrence: 'weekly' }, ['recurrence']],
+            ['Because I need it for work', { reason: 'I need it for work' }, ['reason']],
+        ];
+        for (const [msg, set, clear] of cases) {
+            const r = sanitizeMemoryOpsV2([{ op: 'update', memory_id: CONSOLE_ID, statement_type: 'correction', set, clear, evidence: [ev(msg)] }], TOP, ctxOf(msg, {}, [consoleMem]));
+            const [op] = updates(r);
+            expect(op).toBeDefined();
+            const setNames = Object.keys(op.set).map((k) => (k === 'condition_text' ? 'condition' : k === 'reason_text' ? 'reason' : k));
+            for (const c of op.clear) expect(setNames).not.toContain(c === 'condition_text' ? 'condition' : c === 'reason_text' ? 'reason' : c);
+        }
+        // An evidenced value wins over a contradictory clear; a clear alone still clears.
+        const kept = sanitizeMemoryOpsV2([{ op: 'update', memory_id: CONSOLE_ID, statement_type: 'correction', set: { amount: 1800 }, clear: ['amount'], evidence: [ev('It is £1,800 now')] }], TOP, ctxOf('It is £1,800 now', {}, [consoleMem]));
+        expect(updates(kept)[0]).toMatchObject({ set: { amount: 1800 }, clear: [] });
+        const cleared = sanitizeMemoryOpsV2([{ op: 'update', memory_id: CONSOLE_ID, statement_type: 'correction', set: { amount: 1800, currency_code: 'GBP' }, clear: ['amount'], evidence: [ev('No budget in mind anymore')] }], TOP, ctxOf('No budget in mind anymore', {}, [consoleMem]));
+        expect(updates(cleared)[0].clear).toEqual(['amount']);
+        expect(updates(cleared)[0].set.amount).toBeUndefined();
+        expect(updates(cleared)[0].set.currency_code).toBeUndefined();
+    });
+
+    describe('memory_callback_id becomes note_callback only when the recall rules allow it', () => {
+        const NOW_MS = Date.parse(NOW);
+        const hoursAgo = (h: number) => new Date(NOW_MS - h * 3_600_000).toISOString();
+        const cb = (over: Partial<MemoryRowV2>) => sanitizeMemoryOpsV2([], { noSave: false, callbackId: CONSOLE_ID }, ctxOf('what about headphones?', {}, [row({ id: CONSOLE_ID, ...over })])).ops;
+        it('allows an active, unsuppressed, undismissed memory never called back or called back over 72 hours ago', () => {
+            expect(cb({})).toEqual([{ op: 'note_callback', memory_id: CONSOLE_ID }]);
+            expect(cb({ last_callback_at: hoursAgo(73) })).toEqual([{ op: 'note_callback', memory_id: CONSOLE_ID }]);
+        });
+        it('refuses inside the cooldown, at exactly 72 hours, or when the time is unreadable', () => {
+            expect(cb({ last_callback_at: hoursAgo(71) })).toEqual([]);
+            expect(cb({ last_callback_at: hoursAgo(72) })).toEqual([]);
+            expect(cb({ last_callback_at: 'not a time' })).toEqual([]);
+        });
+        it('refuses a resolved, suppressed or dismissed memory', () => {
+            expect(cb({ status: 'resolved', outcome: 'fulfilled' })).toEqual([]);
+            expect(cb({ callback_suppressed_at: hoursAgo(5) })).toEqual([]);
+            expect(cb({ suggestion_dismissed_at: hoursAgo(5) })).toEqual([]);
+        });
+        it('refuses an id that is not allowed, and one the user just asked not to hear about', () => {
+            expect(sanitizeMemoryOpsV2([], { noSave: false, callbackId: TUITION_ID }, ctxOf('hi', {}, [consoleMem])).ops).toEqual([]);
+            const msg = "don't bring that up";
+            const r = sanitizeMemoryOpsV2([{ op: 'suppress_callbacks', memory_id: CONSOLE_ID, evidence: [ev(msg)] }], { noSave: false, callbackId: CONSOLE_ID }, ctxOf(msg, {}, [consoleMem]));
+            expect(r.ops).toEqual([{ op: 'suppress_callbacks', memory_id: CONSOLE_ID }]);
+        });
+    });
+
+    it('a model-supplied "may" is a month only in a month position', () => {
+        const verb = 'I may buy a console';
+        const r = sanitizeMemoryOpsV2([consoleSave({ time: { precision: 'month', text: 'may', start: '2027-05-01', end: '2027-05-31' }, evidence: [ev(verb)] })], TOP, ctxOf(verb));
+        expect(saves(r)[0].time.precision).toBe('none');
+        const month_ = 'I want a console in May';
+        const m = sanitizeMemoryOpsV2([consoleSave({ time: { precision: 'month', text: 'May' }, evidence: [ev(month_)] })], TOP, ctxOf(month_));
+        expect(saves(m)[0].time).toMatchObject({ precision: 'month', window_start: '2027-05-01', window_end: '2027-05-31' });
     });
 });
