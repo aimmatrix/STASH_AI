@@ -1,4 +1,4 @@
-// Behaviour suite for the access-matrix migrations (20261011100000..20261011100500).
+// Behaviour suite for the access-matrix migrations (the six access-matrix migrations, 20261010151807..20261010153108).
 // Real SQL roles (anon / authenticated / service_role), the real migration files, synthetic users, no network.
 //   PGLITE_MODULE=/abs/path/@electric-sql/pglite/dist/index.js node scripts/audit/access-matrix-smoke.mjs
 //

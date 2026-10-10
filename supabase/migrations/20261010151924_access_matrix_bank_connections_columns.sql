@@ -1,6 +1,6 @@
 -- Access matrix 2026-10, part 5: keep bank-token ciphertext out of client reach.
 --
--- Workstream S2 (docs/security/access-matrix-2026-10.md). NOT APPLIED. Based on the LIVE state pulled
+-- Workstream S2 (docs/security/access-matrix-2026-10.md). APPLIED to production 2026-10-10. Based on the LIVE state pulled
 -- 2026-10-10 (bank_connections.md): anon and authenticated hold TABLE-level SELECT, so every column,
 -- including access_token_ciphertext and refresh_token_ciphertext, is selectable by the owner's client
 -- (RLS limits rows to the owner; anon matches no policy), and the table is in supabase_realtime with

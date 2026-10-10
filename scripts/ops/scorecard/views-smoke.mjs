@@ -54,7 +54,7 @@ await db.exec(`
   create table public.referral_redemptions (referee_id uuid primary key);
 `);
 
-for (const file of ['20261011090000_profiles_acquisition_attribution.sql', '20261011090100_analytics_canonical_views.sql']) {
+for (const file of ['20261010152745_profiles_acquisition_attribution.sql', '20261010152821_analytics_canonical_views.sql']) {
     await db.exec(readFileSync(join(repo, 'supabase', 'migrations', file), 'utf8'));
     console.log(`applied ${file}`);
 }

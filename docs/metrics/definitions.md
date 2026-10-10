@@ -1,8 +1,8 @@
 # Scorecard definitions
 
 Status: written 2026-10-10 (workstream S3, plan §2/§6/§8). The queries behind every number are in
-`scripts/ops/scorecard/`, the views in `supabase/migrations/20261011090100_analytics_canonical_views.sql`
-(staged, not applied), the renderer is `scripts/ops/scorecard/render.ts`. If a definition here and a query
+`scripts/ops/scorecard/`, the views in `supabase/migrations/20261010152821_analytics_canonical_views.sql`
+(applied to production 10 Oct), the renderer is `scripts/ops/scorecard/render.ts`. If a definition here and a query
 disagree, the query is wrong: fix it and say so in the PR.
 
 Three rules run through everything:

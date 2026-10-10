@@ -15,8 +15,8 @@ import {
 } from '../lib/installAttribution';
 
 const MIGRATIONS = path.join(__dirname, '..', 'supabase', 'migrations');
-const acquisition = fs.readFileSync(path.join(MIGRATIONS, '20261011090000_profiles_acquisition_attribution.sql'), 'utf8');
-const views = fs.readFileSync(path.join(MIGRATIONS, '20261011090100_analytics_canonical_views.sql'), 'utf8');
+const acquisition = fs.readFileSync(path.join(MIGRATIONS, '20261010152745_profiles_acquisition_attribution.sql'), 'utf8');
+const views = fs.readFileSync(path.join(MIGRATIONS, '20261010152821_analytics_canonical_views.sql'), 'utf8');
 
 /** The SQL with comment lines removed, so a rule is checked against code, not prose. */
 const code = (sql: string) => sql.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
@@ -84,10 +84,10 @@ describe('profiles_acquisition_attribution', () => {
         }
     });
 
-    it('is staged, not applied, and says how to apply it', () => {
-        expect(acquisition).toContain('STAGED, NOT APPLIED');
+    it('is recorded as applied, and says how to re-apply it by name', () => {
+        expect(acquisition).toContain('APPLIED to production');
         expect(acquisition).toContain('never `supabase db push`');
-        expect(views).toContain('STAGED, NOT APPLIED');
+        expect(views).toContain('APPLIED to production');
     });
 });
 
@@ -109,7 +109,7 @@ describe('analytics_canonical_views', () => {
     });
 
     it('applies after the acquisition migration', () => {
-        expect('20261011090100_analytics_canonical_views.sql' > '20261011090000_profiles_acquisition_attribution.sql').toBe(true);
+        expect('20261010152821_analytics_canonical_views.sql' > '20261010152745_profiles_acquisition_attribution.sql').toBe(true);
         expect(views).toContain('public.acquisition_rank(');
     });
 });

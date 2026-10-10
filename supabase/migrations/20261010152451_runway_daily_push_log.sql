@@ -1,6 +1,6 @@
 -- Dedupe log for notify-runway-daily: one push per user per local calendar day.
 --
--- STAGED 2026-10-10 (feat/ops-visibility). NOT APPLIED. Apply by NAME through the
+-- APPLIED to production 2026-10-10 (feat/ops-visibility). Apply by NAME through the
 -- Supabase MCP apply_migration (name: runway_daily_push_log), never `supabase db push`.
 --
 -- Companion to supabase/functions/notify-runway-daily/index.ts. The function is

@@ -12,7 +12,7 @@ For an `http_post` cron job, `cron.job_run_details` says "succeeded" the moment 
 answer lives in `net._http_response`, which pg_net empties after 6 hours and which has no key back to the job. A repeat
 of the 6 Sep incident (every scheduled function answering 401 for days) would show nothing.
 
-### What the migration does (`20261010150000_cron_http_outcomes.sql`)
+### What the migration does (`20261010152358_cron_http_outcomes.sql`)
 
 1. `public.cron_http_post(job, fn, timeout_ms, body)` makes the same call the jobs made (same URL, per-function bearer,
    body) and also stores the request id in `public.cron_http_calls`. That id is the missing key, so a response is tied to
@@ -103,7 +103,7 @@ Implemented:
 - **Hour gate** (`_shared/runwayDailyPush.ts`): a user is only pushed in runs that land in their local 08:00-10:59
   (`profiles.timezone`; none stored means UTC, as everywhere else server-side). The first run in the window sends; the
   other two are retries.
-- **Dedupe** (`20261010150100_runway_daily_push_log.sql`): one push per user per local calendar day, claimed in
+- **Dedupe** (`20261010152451_runway_daily_push_log.sql`): one push per user per local calendar day, claimed in
   `runway_daily_push_log` (unique `user_id, local_date`) *before* sending. A claim is deleted only when Expo rejected
   every message, so a total failure retries next hour inside the window. **If the table is missing the function sends
   nothing** (fails closed), so deploying it before the migration is safe but useless.
@@ -194,8 +194,8 @@ owner" be *verified*: trigger the hidden check on a real device and confirm the 
 ## What the main session must apply or deploy, in order
 
 1. **Review and merge the PR** (nothing below happens by merging).
-2. **Apply `20261010150100_runway_daily_push_log`** by name (small, inert until the function is deployed).
-3. **Apply `20261010150000_cron_http_outcomes`** by name. Run the "before" check, then the "after" checks, including
+2. **Apply `20261010152451_runway_daily_push_log`** by name (small, inert until the function is deployed).
+3. **Apply `20261010152358_cron_http_outcomes`** by name. Run the "before" check, then the "after" checks, including
    `send_ops_test_alert()` and the owner confirming the push arrived. If `sent_to = 0`, fix the owner token first.
 4. **Deploy `notify-runway-daily`** (after step 2). The flag stays off.
 5. **Sentry, the soft update prompt and the Android config row ride the next OTA or build**, through

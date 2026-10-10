@@ -1,6 +1,6 @@
 -- Cron HTTP outcomes: keep what pg_net forgets after six hours, and tell the owner.
 --
--- STAGED 2026-10-10 (feat/ops-visibility). NOT APPLIED. Apply by NAME through the
+-- APPLIED to production 2026-10-10 (feat/ops-visibility). Apply by NAME through the
 -- Supabase MCP apply_migration (name: cron_http_outcomes), never `supabase db push`.
 --
 -- ── Why ──────────────────────────────────────────────────────────────────────

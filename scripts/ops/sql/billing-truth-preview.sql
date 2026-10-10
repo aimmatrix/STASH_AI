@@ -1,6 +1,6 @@
 -- billing-truth-preview.sql  (READ-ONLY)
 --
--- Shows exactly what migration 20261011100000_billing_truth.sql section 2 would
+-- Shows exactly what migration 20261010152555_billing_truth.sql section 2 would
 -- change, BEFORE you apply it. Ids are pseudonymous: left(md5(id), 10).
 -- Expected on 10 Oct 2026 data: 4 tier/plan rows (the four live payers) and
 -- 4 stale bill rows (eeb78ec4a3, 9763a5c60f, 41f25fd723, 92f5d882af).

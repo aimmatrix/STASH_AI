@@ -1,5 +1,5 @@
 /**
- * Static guards for the staged cron-outcomes migration (20261010150000). The SQL is
+ * Static guards for the staged cron-outcomes migration (20261010152358). The SQL is
  * applied by name through MCP and was exercised against PGlite when written; this pins
  * the contract the owner relies on: every active HTTP job is recorded, the two slow
  * jobs get 30 s, nothing secret is written down, and clients cannot read any of it.
@@ -7,7 +7,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
-const raw = readFileSync(join(__dirname, '../supabase/migrations/20261010150000_cron_http_outcomes.sql'), 'utf8');
+const raw = readFileSync(join(__dirname, '../supabase/migrations/20261010152358_cron_http_outcomes.sql'), 'utf8');
 const sql = raw.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
 const lower = sql.toLowerCase();
 

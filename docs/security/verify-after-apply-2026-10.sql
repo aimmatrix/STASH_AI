@@ -1,4 +1,4 @@
--- Verify the access-matrix migrations (20261011100000 .. 20261011100500) after they are applied.
+-- Verify the access-matrix migrations (the six access-matrix migrations, 20261010151807 .. 20261010153108) after they are applied.
 --
 -- READ-ONLY: SELECTs over the catalog only. No function is called (the preview functions write to the rate
 -- limiter), nothing is granted or changed. Run each of the two statements below as postgres through the

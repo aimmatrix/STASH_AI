@@ -1,4 +1,4 @@
--- Scorecard 4a: RETURNING WEEKLY VALUE USERS. READ-ONLY. Needs migration 20261011090100.
+-- Scorecard 4a: RETURNING WEEKLY VALUE USERS. READ-ONLY. Needs migration 20261010152821.
 -- Save as returning_weekly_value.json.
 --
 -- A returning weekly value user = a real (non-internal, non-anonymous) account with a deliberate,

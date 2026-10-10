@@ -349,7 +349,7 @@ type LedgerClaim = 'new' | 'retry' | 'duplicate' | 'in_flight' | 'untracked';
  * Exactly-once guard for side effects (analytics, emails, creator ledgers).
  * The entitlement write is re-read from RevenueCat and idempotent, so a replay
  * can never double-grant; what a replay CAN do is count or email twice. The
- * claim (migration 20261011100000) lets exactly one delivery of an event id
+ * claim (migration 20261010152555) lets exactly one delivery of an event id
  * through. Like every ledger here it must not take billing down: a missing
  * function (migration not applied yet) or any other claim failure degrades to
  * 'untracked', which behaves exactly as the webhook did before the ledger.

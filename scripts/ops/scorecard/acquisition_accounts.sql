@@ -1,5 +1,5 @@
 -- Scorecard 1b: new REGISTERED accounts by sign-up week, market and source. READ-ONLY.
--- Needs migrations 20261011090000 + 20261011090100. Save as acquisition_accounts.json.
+-- Needs migrations 20261010152745 + 20261010152821. Save as acquisition_accounts.json.
 --
 -- Source is what the account recorded (profiles.acquisition_*, written by the app through
 -- record_acquisition()) or, for older accounts, what can be derived (creator redemption,

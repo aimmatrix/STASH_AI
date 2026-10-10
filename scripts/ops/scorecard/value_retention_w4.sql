@@ -1,6 +1,6 @@
 -- Scorecard 4b: week-4 VALUE retention — share of a sign-up cohort with a deliberate action on
--- days 22-28 after sign-up (local calendar days). READ-ONLY. Needs migrations 20261011090000 +
--- 20261011090100. Save as value_retention_w4.json.
+-- days 22-28 after sign-up (local calendar days). READ-ONLY. Needs migrations 20261010152745 +
+-- 20261010152821. Save as value_retention_w4.json.
 --
 -- An account counts in the denominator (eligible_w4) only once day 28 is over in its own time zone;
 -- immature_w4 are accounts still inside their window. A cohort with immature_w4 > 0 is "immature".

@@ -2,9 +2,9 @@
 -- Canonical populations and money actions, as read-only views
 -- 2026-10-10 (S3 measurement, plan §2/§8, audit §3.1 and Appendix A)
 --
--- STAGED, NOT APPLIED. Apply BY NAME through MCP apply_migration
+-- APPLIED to production 2026-10-10. Apply BY NAME through MCP apply_migration
 -- (name: analytics_canonical_views), never `supabase db push`. Apply AFTER
--- 20261011090000_profiles_acquisition_attribution.sql: account_labels reads
+-- 20261010152745_profiles_acquisition_attribution.sql: account_labels reads
 -- profiles.acquisition_* and public.acquisition_rank().
 --
 -- Read-only: creates a schema and views, writes nothing, changes no existing
@@ -170,7 +170,7 @@ cross join lateral (
 ) d;
 
 comment on view analytics.account_labels is
-    'One row per auth.users row with population / account_confidence labels, market (a label, never a filter) and effective attribution. See 20261011090100 header for the 312 → 263 → 268 reconciliation.';
+    'One row per auth.users row with population / account_confidence labels, market (a label, never a filter) and effective attribution. See 20261010152821 header for the 312 → 263 → 268 reconciliation.';
 
 -- ── 2. Registered accounts that count as people. ────────────────────────────
 -- Anonymous sessions and is_internal are out. Uncertain accounts STAY, labelled.

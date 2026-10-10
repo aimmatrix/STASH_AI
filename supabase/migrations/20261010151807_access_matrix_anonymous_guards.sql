@@ -1,6 +1,6 @@
 -- Access matrix 2026-10, part 1: is_anonymous guards on value and social capabilities.
 --
--- Workstream S2 (docs/security/access-matrix-2026-10.md). NOT APPLIED. Written offline from the
+-- Workstream S2 (docs/security/access-matrix-2026-10.md). APPLIED to production 2026-10-10. Written offline from the
 -- LIVE definitions pulled 2026-10-10 (s2-security/value-functions/*.sql), not from older repo
 -- migrations: every function below is the live body with ONE added guard, nothing else.
 --

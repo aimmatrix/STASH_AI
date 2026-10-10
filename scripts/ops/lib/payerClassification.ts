@@ -437,7 +437,7 @@ export function buildReport(rows: SignalRow[], options: ReportOptions = {}): Rep
     `FX to GBP (assumptions, override with --fx): ${Object.entries(fx).map(([k, v]) => `${k}=${v}`).join(', ')}.`,
   ];
   if (!options.revenuecat?.length) notes.push('No RevenueCat export supplied: every "paid" without store/webhook evidence is DB-markers-only. Reconcile it against the RevenueCat dashboard before quoting it.');
-  if (!options.webhook?.length) notes.push('No webhook ledger supplied (apply migration 20261011100000 and run scripts/ops/sql/payer-events.sql) so sandbox cannot be told apart from production by events.');
+  if (!options.webhook?.length) notes.push('No webhook ledger supplied (apply migration 20261010152555 and run scripts/ops/sql/payer-events.sql) so sandbox cannot be told apart from production by events.');
 
   return {
     generated_at: new Date(now).toISOString(),

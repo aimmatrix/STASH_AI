@@ -1,5 +1,5 @@
 -- Scorecard 0: who is in the denominator. READ-ONLY. Needs migrations
--- 20261011090000 and 20261011090100 applied (analytics.account_labels).
+-- 20261010152745 and 20261010152821 applied (analytics.account_labels).
 -- Run with Supabase MCP execute_sql; save the rows as population_reconcile.json.
 --
 -- Reconciles the data pack's 263 "real candidates" with the audit's 268:

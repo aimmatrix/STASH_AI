@@ -1,6 +1,6 @@
 -- Access matrix 2026-10, part 4: anon-executable RLS helpers, two mutable search_paths, waitlist.
 --
--- Workstream S2 (docs/security/access-matrix-2026-10.md). NOT APPLIED. Based on the LIVE state pulled
+-- Workstream S2 (docs/security/access-matrix-2026-10.md). APPLIED to production 2026-10-10. Based on the LIVE state pulled
 -- 2026-10-10 (security-definer-functions.tsv, policies.tsv, misc.md).
 --
 -- 1. Seventeen functions in public were executable with only the anon key. Five are the preview

@@ -1,6 +1,6 @@
 -- Scorecard 2: REGISTERED funnel — sign-up cohort -> first value within 7 days -> first-week
 -- repetition (>= 2 local-calendar days with a deliberate action in days 0-6). READ-ONLY.
--- Needs migrations 20261011090000 + 20261011090100. Save as funnel_registered.json.
+-- Needs migrations 20261010152745 + 20261010152821. Save as funnel_registered.json.
 --
 -- Definitions: docs/metrics/definitions.md. Day index = local date of the action minus the local
 -- date of sign-up, in the account's profile time zone (UTC when unknown), so day 0 is the day
