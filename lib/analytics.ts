@@ -10,8 +10,6 @@ import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import type { NotificationPermissionState } from './notificationPermission';
 import type { CheckInSource } from './balanceCheckIn';
 import { featureForScreen, featureProps, screenFeatureProps } from './analyticsFeatures';
-import { logAppsFlyerEvent, setAppsFlyerCustomerUserId } from './appsflyer';
-import { appsFlyerEventFor } from './appsflyerEvents';
 import { posthog } from './posthog';
 import { normalizeScreenPath } from './screenTimer';
 import type { FriendRequestSendSource, FriendsOpenSource, FriendsUseArea, FriendsUseScreen } from './friendsTracking';
@@ -72,8 +70,6 @@ export function identifyUser(
     $set: properties ?? {},
     $set_once: { first_seen_at: new Date().toISOString() },
   });
-  // Same id on the AppsFlyer side, so attribution reports join to our users.
-  setAppsFlyerCustomerUserId(userId);
 }
 
 /**
@@ -87,8 +83,8 @@ export function setIncomeModeProperty(
   incomeMode: string,
 ): void {
   // Never identify the throwaway anonymous session the onboarding spend scan
-  // signs in: it would bind this device's PostHog person (and the AppsFlyer
-  // customer id) to that id, and the real account's identify could not merge.
+  // signs in: it would bind this device's PostHog person to that id, and the real
+  // account's identify could not merge.
   if (user.is_anonymous === true) return;
   try {
     identifyUser(user.id, { income_mode: incomeMode });
@@ -129,22 +125,6 @@ export function track(
     posthog.capture(event, { ...properties, ...featureProps(event) });
   } catch {
     // Analytics must never crash the app
-  }
-  mirrorToAppsFlyer(event, properties);
-}
-
-/**
- * Forward the handful of acquisition-channel events to AppsFlyer (see
- * lib/appsflyerEvents.ts). Kept as one funnel rather than calls at each
- * conversion site, and separately callable for the few events that reach
- * PostHog without going through track().
- */
-export function mirrorToAppsFlyer(event: string, properties?: JsonProps): void {
-  try {
-    const mapped = appsFlyerEventFor(event, properties);
-    if (mapped) logAppsFlyerEvent(mapped.eventName, mapped.eventValues);
-  } catch {
-    // Attribution must never crash the app
   }
 }
 
@@ -721,9 +701,10 @@ export const Analytics = {
   purchasesRestored: (props: { surface: RestoreSurface; result: 'restored' | 'nothing_to_restore' | 'error' }) =>
     track('purchases_restored', props),
   // `price` is the FIRST CHARGE (lib/introOffer.firstChargePrice): the £3.99 intro price when
-  // the store started the purchase on the paid first month, else the regular price. It goes to
-  // AppsFlyer only. `paid_intro` (2026-10-05) is the PostHog-safe marker for that case, so
-  // intro and regular conversions can be told apart without a price in PostHog.
+  // the store started the purchase on the paid first month, else the regular price. It is NOT
+  // sent to PostHog (RevenueCat is the revenue source of truth); it stays in the signature so
+  // callers need no change. `paid_intro` (2026-10-05) is the PostHog-safe marker for that case,
+  // so intro and regular conversions can be told apart without a price in PostHog.
   subscriptionStarted: (props: { product_id: string; price: number; currency?: string; arm?: string; trigger?: string; trial_length?: number; plan?: ProPlan; paid_intro?: boolean }) => {
     track('subscription_started', {
       product_id: props.product_id,
@@ -732,20 +713,6 @@ export const Analytics = {
       trial_length: props.trial_length ?? null,
       plan: props.plan ?? null,
       paid_intro: props.paid_intro ?? null,
-    });
-    // AppsFlyer is the one destination that DOES get the price: ROAS is the
-    // whole point of attribution, and af_revenue has nowhere else to come
-    // from. It stays out of PostHog (see the comment above) — RevenueCat
-    // remains the revenue source of truth for reporting either way.
-    //
-    // Lifetime is a one-time purchase: af_subscribe would have every channel
-    // model a renewal that can never happen, so it maps to af_purchase, the
-    // standard one-off revenue event Meta/TikTok/Google already understand.
-    logAppsFlyerEvent(props.plan === 'lifetime' ? 'af_purchase' : 'af_subscribe', {
-      af_revenue: props.price,
-      af_currency: props.currency ?? null,
-      af_content_id: props.product_id,
-      af_quantity: 1,
     });
   },
   subscriptionCancelled: () => track('subscription_cancelled'),
@@ -1283,9 +1250,6 @@ export async function markSignUpOnce(method: string): Promise<void> {
         $set_once: { signed_up_at: new Date().toISOString(), signup_method: method },
         ...featureProps('sign_up'),
       });
-      // This path captures directly rather than via track(), so the AppsFlyer
-      // mirror has to be explicit — sign_up is the primary install conversion.
-      mirrorToAppsFlyer('sign_up', { method });
     } catch {
       // analytics must never crash the app
     }

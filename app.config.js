@@ -28,29 +28,14 @@ module.exports = {
     // anyway; sub-16.4 devices keep the shipped build, they just can't take
     // future updates.
     ['expo-build-properties', { ios: { deploymentTarget: '16.4' } }],
-    // AppsFlyer install attribution (iOS). The plugin adds the SDK pod and the
-    // AppsFlyer keys to Info.plist; the dev key itself is passed at runtime
-    // from `extra` below, not baked in here. Needs a rebuild — an OTA update
-    // alone cannot add the native module.
-    'react-native-appsflyer',
-    // Android counterpart to the line above: react-native-appsflyer's
-    // build.gradle defaults kotlin-stdlib to 2.4.10, which Expo SDK 54's Kotlin
-    // 2.1.20 cannot read, so the Android build dies on
-    // :react-native-appsflyer:compileReleaseKotlin. Pins it to kotlinVersion.
-    './plugins/withAndroidKotlinStdlibPin',
     // No ATT prompt from 2.2.7 (BUILD_SPEC D16): the binary no longer declares
-    // tracking, so the expo-tracking-transparency plugin is gone. lib/appsflyer.ts
-    // only asks on binaries <= LAST_TRACKING_DECLARED_NATIVE_VERSION (2.2.6).
+    // tracking, so the expo-tracking-transparency plugin is gone. AppsFlyer itself was
+    // removed in Oct 2026 (it never reported a single install into PostHog or Supabase).
   ],
   extra: {
     ...appJson.expo.extra,
     posthogProjectToken: process.env.POSTHOG_PROJECT_TOKEN,
     posthogHost: process.env.POSTHOG_HOST,
-    // AppsFlyer (iOS). Both must be set on the EAS `production` environment or
-    // attribution silently no-ops in store builds — scripts/check-env.js scans
-    // this file and will fail the build if either is missing.
-    appsflyerDevKey: process.env.APPSFLYER_DEV_KEY,
-    appsflyerAppId: process.env.APPSFLYER_APP_ID,
     // Feature flags, read via lib/featureFlags.ts.
     //
     // These CAN now be flipped with `eas update` instead of an App Store
@@ -68,7 +53,7 @@ module.exports = {
     //     on the App Store — if the repo has already been bumped ahead for the
     //     next release, the update goes to a runtime nobody is running.
     //  3. Never OTA JS that needs a native module the shipped binary lacks
-    //     (AppsFlyer, widgets…). Adding native code always needs a
+    //     (widgets, new SDKs…). Adding native code always needs a
     //     rebuild; an update cannot link it in.
     featureFlags: {
       openBanking: false, // hidden per PLAN Decision 3 (22 Sep 2026); restore = true AND the provider flag

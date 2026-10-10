@@ -39,7 +39,6 @@ import {
     REFERRER_READ_KEY,
     __resetInstallAttributionForTests,
     initInstallAttribution,
-    recordAppsFlyerConversion,
     recordAttributionTouch,
     recordCodeTouch,
     recordDeepLinkTouch,
@@ -190,17 +189,15 @@ describe('later touches', () => {
         mockAttributionRecorded.mockClear();
         mockSetPersonProps.mockClear();
         recordDeepLinkTouch({ utm_source: 'tiktok', utm_medium: null, utm_campaign: null });
-        recordAppsFlyerConversion({ is_first_launch: true, af_status: 'Non-organic', media_source: 'meta' });
         await settle();
         expect((await stored()).method).toBe('referral_code');
         expect(mockAttributionRecorded).not.toHaveBeenCalled();
         expect(mockSetPersonProps).not.toHaveBeenCalled();
     });
 
-    it('a deep link or AppsFlyer callback on an install older than 7 days is re-engagement, not acquisition', async () => {
+    it('a deep link on an install older than 7 days is re-engagement, not acquisition', async () => {
         mockInstalledAt.mockResolvedValue(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000));
         recordDeepLinkTouch({ utm_source: 'tiktok', utm_medium: null, utm_campaign: null });
-        recordAppsFlyerConversion({ is_first_launch: true, af_status: 'Non-organic', media_source: 'meta' });
         await settle();
         expect(await stored()).toBeNull();
         expect(mockAttributionRecorded).not.toHaveBeenCalled();
@@ -214,12 +211,6 @@ describe('later touches', () => {
         recordDeepLinkTouch({ utm_source: 'email', utm_medium: 'email', utm_campaign: 'email_d3_no_log' });
         await settle();
         expect(await stored()).toBeNull();
-    });
-
-    it('AppsFlyer conversion data becomes a touch', async () => {
-        recordAppsFlyerConversion({ is_first_launch: true, af_status: 'Non-organic', media_source: 'tiktok', campaign: 'uk_student_oct26' });
-        await settle();
-        expect(await stored()).toMatchObject({ source: 'tiktok', campaign: 'uk_student_oct26', method: 'appsflyer', confidence: 'medium' });
     });
 
     it('two touches arriving together keep the stronger one, whichever lands first', async () => {

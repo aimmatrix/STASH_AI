@@ -13,7 +13,6 @@ import {
     cleanCampaignId,
     mergeTouch,
     parseStoredAttribution,
-    touchFromAppsFlyer,
     touchFromCode,
     touchFromDeepLink,
     touchFromInstallReferrer,
@@ -92,39 +91,6 @@ describe('Play Install Referrer', () => {
     });
 });
 
-describe('AppsFlyer conversion data', () => {
-    it('stores a tagged first-launch install as a medium-confidence touch with a mapped source', () => {
-        expect(touchFromAppsFlyer({ is_first_launch: true, af_status: 'Non-organic', media_source: 'tiktok_for_business', campaign: 'ng_payday_oct26' })).toEqual({
-            source: 'tiktok', medium: null, campaign: 'ng_payday_oct26', method: 'appsflyer', confidence: 'medium',
-        });
-        expect(touchFromAppsFlyer({ is_first_launch: 'true', af_status: 'Non-organic', media_source: 'Apple Search Ads' })?.source).toBe('apple_search_ads');
-        expect(touchFromAppsFlyer({ is_first_launch: true, af_status: 'Non-organic', media_source: 'some_network', campaign: 'Typed By A Person' })).toMatchObject({
-            source: 'other', campaign: 'other',
-        });
-    });
-
-    it('stores AppsFlyer "Organic" as unknown/low, never as organic', () => {
-        expect(touchFromAppsFlyer({ is_first_launch: true, af_status: 'Organic' })).toEqual({
-            source: 'unknown', medium: null, campaign: null, method: 'appsflyer', confidence: 'low',
-        });
-        expect(touchFromAppsFlyer({ is_first_launch: true, af_status: 'Non-organic', media_source: 'restricted' })?.source).toBe('unknown');
-    });
-
-    it('ignores later callbacks, unreadable payloads and the nested legacy shape is unwrapped', () => {
-        expect(touchFromAppsFlyer({ is_first_launch: false, af_status: 'Non-organic', media_source: 'tiktok' })).toBeNull();
-        expect(touchFromAppsFlyer({ af_status: 'Organic' })).toBeNull();
-        expect(touchFromAppsFlyer({ is_first_launch: true })).toBeNull();
-        expect(touchFromAppsFlyer(null)).toBeNull();
-        expect(touchFromAppsFlyer('x')).toBeNull();
-        expect(touchFromAppsFlyer({ status: 'success', data: { is_first_launch: true, af_status: 'Non-organic', media_source: 'instagram' } })?.source).toBe('instagram');
-    });
-
-    it('never carries ids, click times or other payload fields', () => {
-        const t = touchFromAppsFlyer({ is_first_launch: true, af_status: 'Non-organic', media_source: 'tiktok', af_ad_id: 'AD-123', idfa: 'IDFA-XYZ', install_time: '2026-10-01', click_time: 'x' });
-        expect(JSON.stringify(t)).not.toMatch(/AD-123|IDFA|install_time|click_time/);
-    });
-});
-
 describe('deep links', () => {
     it('a campaign utm is a medium-confidence acquisition touch', () => {
         expect(touchFromDeepLink({ utm_source: 'tiktok', utm_medium: 'creator', utm_campaign: 'ng_payday_oct26' })).toEqual({
@@ -161,9 +127,11 @@ describe('merging', () => {
     const organic = touchFromInstallReferrer('utm_source=google-play&utm_medium=organic') as AttributionTouch;
     const play = touchFromInstallReferrer('utm_source=instagram&utm_medium=social') as AttributionTouch;
     const creator = touchFromCode('creator', 'JSMCC');
-    const af = touchFromAppsFlyer({ is_first_launch: true, af_status: 'Non-organic', media_source: 'meta' }) as AttributionTouch;
+    // 'appsflyer' is a reserved method (AppsFlyer was removed, Oct 2026): nothing produces it, but the
+    // ranking must keep matching the database's acquisition_rank().
+    const af: AttributionTouch = { source: 'meta', medium: null, campaign: null, method: 'appsflyer', confidence: 'medium' };
 
-    it('ranks codes over a Play referrer over AppsFlyer over a deep link over store-organic over unknown', () => {
+    it('ranks codes over a Play referrer over the reserved appsflyer method over a deep link over store-organic over unknown', () => {
         const order = [creator, play, af, deep, organic, UNKNOWN_TOUCH].map(touchRank);
         expect(order).toEqual([...order].sort((a, b) => b - a));
         expect(new Set(order).size).toBe(order.length);
