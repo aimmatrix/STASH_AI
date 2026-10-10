@@ -1,0 +1,9 @@
+{
+ "source": "S1 payer report (RevenueCat)",
+ "as_of": "2026-10-12",
+ "paying_subscriptions": 4,
+ "mrr_gbp": 25,
+ "trials_active": 0,
+ "unreconciled": true,
+ "notes": "Synthetic fixture."
+}

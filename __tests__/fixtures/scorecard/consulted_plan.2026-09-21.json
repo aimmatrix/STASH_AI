@@ -1,0 +1,26 @@
+[
+ {
+  "week_start": "2026-09-21",
+  "screen": "/money-plan",
+  "is_internal": "",
+  "has_market": 1,
+  "persons": 3,
+  "views": 9
+ },
+ {
+  "week_start": "2026-09-21",
+  "screen": "/money-plan",
+  "is_internal": "true",
+  "has_market": 1,
+  "persons": 1,
+  "views": 30
+ },
+ {
+  "week_start": "2026-09-21",
+  "screen": "/",
+  "is_internal": "",
+  "has_market": 0,
+  "persons": 20,
+  "views": 61
+ }
+]

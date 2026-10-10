@@ -1,0 +1,55 @@
+-- Scorecard 2a: PRE-SIGN-UP funnel, one ISO week of first opens per run: first open -> started
+-- onboarding -> finished onboarding -> saw the sign-up prompt -> signed up. READ-ONLY.
+-- Save as funnel_prelogin.<FROM>.json. NOT YET RUN (written with no PostHog access): run once and
+-- send any HogQL error back via REQUESTS.md.
+--
+-- Params: {{FROM}} Monday (inclusive), {{TO}} next Monday (exclusive). Each first-open person is
+-- followed for 7 days from {{TO}} so a person who opened on Sunday still gets a full week; run it
+-- only for weeks whose follow-up has finished, or the renderer marks the row immature.
+--
+-- This is the ANONYMOUS funnel: everyone who opened the app, signed up or not. Anonymous people are
+-- the denominator on purpose; dropping them hides pre-sign-up abandonment (audit 5.1). The
+-- registered funnel (sign-up -> first value) is funnel_registered.sql, from Supabase.
+-- flow_version is stamped by lib/analytics.ts on every onboarding_* / signup_* event (build/flow
+-- exposure); first opens that never reached onboarding read ''. is_internal as in
+-- acquisition_first_opens.hogql ('' = unlabelled). Country is a label, not a filter.
+WITH cohort AS (
+    SELECT person_id AS pid,
+           min(timestamp) AS first_open_at,
+           argMin(coalesce(toString(properties.$geoip_country_code), ''), timestamp) AS country,
+           argMin(coalesce(toString(properties.$app_version), ''), timestamp)        AS build,
+           argMax(coalesce(toString(person.properties.is_internal), ''), timestamp)  AS is_internal
+    FROM events
+    WHERE event = 'Application Installed'
+      AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+      AND timestamp <  toDateTime('{{TO}} 00:00:00', 'UTC')
+    GROUP BY person_id
+),
+steps AS (
+    SELECT person_id AS pid,
+           countIf(event = 'onboarding_started')    AS n_started,
+           countIf(event = 'onboarding_completed')  AS n_completed,
+           countIf(event = 'signup_prompt_viewed')  AS n_prompt,
+           countIf(event = 'sign_up')               AS n_signed_up,
+           argMaxIf(coalesce(toString(properties.flow_version), ''), timestamp, event = 'onboarding_started') AS flow_version
+    FROM events
+    WHERE event IN ('onboarding_started', 'onboarding_completed', 'signup_prompt_viewed', 'sign_up')
+      AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+      AND timestamp <  toDateTime('{{TO}} 00:00:00', 'UTC') + INTERVAL 7 DAY
+    GROUP BY person_id
+)
+SELECT toString(toStartOfWeek(cohort.first_open_at, 1)) AS week_start,
+       cohort.country,
+       cohort.build,
+       cohort.is_internal,
+       coalesce(steps.flow_version, '') AS flow_version,
+       count() AS first_opens,
+       countIf(coalesce(steps.n_started, 0) > 0)    AS started_onboarding,
+       countIf(coalesce(steps.n_completed, 0) > 0)  AS finished_onboarding,
+       countIf(coalesce(steps.n_prompt, 0) > 0)     AS saw_signup_prompt,
+       countIf(coalesce(steps.n_signed_up, 0) > 0)  AS signed_up
+FROM cohort
+LEFT JOIN steps ON cohort.pid = steps.pid
+GROUP BY week_start, country, build, is_internal, flow_version
+ORDER BY first_opens DESC
+LIMIT 2000

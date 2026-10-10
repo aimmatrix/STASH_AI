@@ -1,0 +1,23 @@
+[
+ {
+  "week_start": "2026-10-05",
+  "build": "2.3.2",
+  "native_build": "144",
+  "is_internal": "",
+  "persons": 30
+ },
+ {
+  "week_start": "2026-10-05",
+  "build": "2.2.8",
+  "native_build": "130",
+  "is_internal": "",
+  "persons": 10
+ },
+ {
+  "week_start": "2026-10-05",
+  "build": "2.3.2",
+  "native_build": "144",
+  "is_internal": "true",
+  "persons": 3
+ }
+]

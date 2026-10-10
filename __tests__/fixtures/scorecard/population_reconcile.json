@@ -1,0 +1,62 @@
+[
+ {
+  "population": "anonymous",
+  "account_confidence": "n/a",
+  "n": 26,
+  "uk": 0,
+  "ng": 0,
+  "other_market": 0,
+  "unknown_market": 26,
+  "uncertain_reasons": null
+ },
+ {
+  "population": "internal",
+  "account_confidence": "n/a",
+  "n": 18,
+  "uk": 10,
+  "ng": 0,
+  "other_market": 2,
+  "unknown_market": 6,
+  "uncertain_reasons": null
+ },
+ {
+  "population": "registered",
+  "account_confidence": "confirmed",
+  "n": 260,
+  "uk": 99,
+  "ng": 108,
+  "other_market": 50,
+  "unknown_market": 3,
+  "uncertain_reasons": null
+ },
+ {
+  "population": "registered",
+  "account_confidence": "uncertain",
+  "n": 3,
+  "uk": 1,
+  "ng": 1,
+  "other_market": 0,
+  "unknown_market": 1,
+  "uncertain_reasons": "demo_persona_name"
+ },
+ {
+  "population": "registered_no_profile",
+  "account_confidence": "uncertain",
+  "n": 5,
+  "uk": 0,
+  "ng": 0,
+  "other_market": 0,
+  "unknown_market": 5,
+  "uncertain_reasons": "no_profile_row"
+ },
+ {
+  "population": null,
+  "account_confidence": null,
+  "n": 312,
+  "uk": 110,
+  "ng": 109,
+  "other_market": 52,
+  "unknown_market": 41,
+  "uncertain_reasons": "demo_persona_name, no_profile_row"
+ }
+]
