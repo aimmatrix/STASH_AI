@@ -3,8 +3,10 @@
  *
  * Atlas noticed something worth remembering, but the user has never chosen
  * whether Atlas may remember. Nothing was saved. This card says, in one
- * sentence, what memory is, why, and where to review it, shows the exact thing
- * Atlas would keep, and offers one primary action.
+ * sentence, that Atlas keeps useful things on its own (plans, bills, preferences,
+ * habits) and where to review or delete them, shows the exact thing Atlas would
+ * keep, and offers one primary action. Turning memory on is the ONE consent:
+ * after it nothing asks again, per fact or otherwise.
  *
  * "Turn on memory" = atlas_memory_set_enabled(true) THEN atlas_memory_save_from_offer.
  * "Saved" appears only after both calls succeed. If either fails the card stays,
@@ -18,17 +20,16 @@ import * as Haptics from 'expo-haptics';
 import { Check, BookmarkPlus } from 'lucide-react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
-import { C, MONO, RADIUS } from './chatTokens';
-import { translateUiString } from '../../lib/i18n/translationStore';
-import { formatIsolatedAmount } from '../../lib/currencyBidi';
-import { formatMoneyAnyCurrency } from '../../constants/Currencies';
+import { C, RADIUS } from './chatTokens';
+import { getActiveTranslationLanguage, translateUiString } from '../../lib/i18n/translationStore';
 import {
+    describeMemory,
     dismissMemoryOffer,
     linkMemoryRecord,
     noteSavedMemoryForMessage,
     recordForMessage,
     getMemoryCardOutcome,
-    memoryDueLabel,
+    memoryFromCandidate,
     saveMemoryFromOffer,
     setMemoryCardOutcome,
     setMemoryEnabled,
@@ -109,14 +110,8 @@ export function MemoryOptInCard({ candidate, turnRef, outcomeKey, messageKey, co
         );
     }
 
-    const amount = candidate.amount != null
-        ? (candidate.currency_code
-            ? formatIsolatedAmount('', formatMoneyAnyCurrency(candidate.amount, candidate.currency_code))
-            : String(candidate.amount))
-        : null;
-    const due = memoryDueLabel({
-        due_date: candidate.due_date, due_text: candidate.due_text, due_precision: candidate.due_precision,
-    });
+    // The same plain statement Profile will show for it: "Considering a console", "about £400 · November 2026".
+    const { title, detail } = describeMemory(memoryFromCandidate(candidate), { locale: getActiveTranslationLanguage(), now: new Date() });
     const working = status === 'working';
 
     return (
@@ -126,12 +121,11 @@ export function MemoryOptInCard({ candidate, turnRef, outcomeKey, messageKey, co
                 <Text style={styles.eyebrow}>Atlas memory</Text>
             </View>
             <Text style={styles.body}>
-                Atlas can remember things you tell it, like upcoming payments, so it can plan with you next time. You can review or delete them in Profile → Atlas memory.
+                Atlas automatically keeps useful things you tell it: plans you're considering, bills coming up, and preferences or habits you mention. You can review or delete them in Profile → Atlas memory.
             </Text>
             <View style={styles.factBox}>
-                <Text style={styles.fact} translate={false}>{candidate.fact}</Text>
-                {amount ? <Text style={styles.amount} translate={false}>{amount}</Text> : null}
-                {due ? <Text style={styles.detail} translate={false}>{due}</Text> : null}
+                <Text style={styles.fact} translate={false}>{title}</Text>
+                {detail ? <Text style={styles.detail} translate={false}>{detail}</Text> : null}
             </View>
             {status === 'enable_failed' ? (
                 <Text style={styles.errorText}>{translateUiString("Couldn't turn on memory. Try again.")}</Text>
@@ -182,7 +176,6 @@ const styles = StyleSheet.create({
     body: { color: C.onSurface, fontSize: 13, lineHeight: 19 },
     factBox: { gap: 2, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: C.surfaceLow },
     fact: { color: C.onSurface, fontSize: 14, fontWeight: '600' },
-    amount: { color: C.mint, fontSize: 15, fontFamily: MONO },
     detail: { color: C.muted, fontSize: 12 },
     errorText: { color: C.danger, fontSize: 12 },
     // minHeight + padding, not a fixed height: a long translation grows the button.

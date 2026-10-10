@@ -7,6 +7,12 @@
 // reads and writes are RPCs (lib/atlasMemory.ts). A failed delete never removes
 // a row from the screen, and "unknown" (a failed read) is never shown as "off".
 //
+// Atlas memory V2: each row is a plain statement (describeMemory): a title, one
+// detail line and one quiet status chip. A row opens to say where it came from,
+// why Atlas kept it, and offers "Don't bring this up", Discuss and Forget. Rows
+// the user said were not theirs ("retracted") are hidden but still deleted by
+// Clear all. Nothing here shows confidence, reason codes or schema.
+//
 // Shell modeled on app/profile/app-security.tsx: own Stack.Screen with
 // headerShown:false, SafeAreaView and its own back button.
 
@@ -19,18 +25,18 @@ import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, View } from '
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
-import { formatIsolatedAmount } from '../../lib/currencyBidi';
-import { formatMoneyAnyCurrency } from '../../constants/Currencies';
-import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
+import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../../lib/i18n/translationStore';
 import { HOME_ROUTE, safeGoBack } from '../../lib/navigation';
 import {
     clearAllMemories,
+    describeMemory,
     fetchMemories,
     fetchMemorySettings,
     forgetMemoryConfirmed,
-    memoryBadge,
-    memoryDueLabel,
-    memoryStampLabel,
+    isMemoryHidden,
+    isMemoryStoreFull,
+    memorySourceLabel,
+    setMemoryCallbacksSuppressed,
     setMemoryEnabled,
     subscribeMemoriesChanged,
     type MemoryRow,
@@ -47,16 +53,6 @@ const COLORS = {
     danger: '#F87171',
 };
 
-// A preference or circumstance has no amount to be "not known": no line at all.
-const memoryAmountLabel = (row: MemoryRow): string | null => {
-    if (row.amount == null) {
-        return row.kind === 'commitment' || row.kind === 'saving_intention' ? translateUiString('Amount not known') : null;
-    }
-    return row.currency_code
-        ? formatIsolatedAmount('', formatMoneyAnyCurrency(row.amount, row.currency_code))
-        : row.amount.toLocaleString();
-};
-
 export default function AtlasMemoryScreen() {
     const [enabled, setEnabled] = useState<boolean | null>(null);
     const [rows, setRows] = useState<MemoryRow[]>([]);
@@ -71,10 +67,14 @@ export default function AtlasMemoryScreen() {
     const [forgettingId, setForgettingId] = useState<string | null>(null);
     const [clearing, setClearing] = useState(false);
     const [clearFailed, setClearFailed] = useState(false);
+    // "Don't bring this up": shown at once, reverted if the server refuses.
+    const [suppressOverride, setSuppressOverride] = useState<Record<string, boolean>>({});
+    const [suppressErrors, setSuppressErrors] = useState<Record<string, true>>({});
     const loadGen = useRef(0);
     const loadedRef = useRef(false);
     const switchBusy = useRef(false);
     const forgetBusy = useRef(false);
+    const suppressBusy = useRef(false);
 
     const load = useCallback(async () => {
         const gen = ++loadGen.current;
@@ -84,6 +84,7 @@ export default function AtlasMemoryScreen() {
             // A save in flight owns the switch: do not let a read race its value back.
             if (!switchBusy.current) setEnabled(settings.enabled === true);
             setRows(memories);
+            setSuppressOverride({});
             setLoadFailed(false);
             setRefreshFailed(false);
             loadedRef.current = true;
@@ -150,6 +151,27 @@ export default function AtlasMemoryScreen() {
         }
     }, []);
 
+    const onSuppress = useCallback(async (row: MemoryRow, next: boolean) => {
+        if (suppressBusy.current) return;
+        suppressBusy.current = true;
+        setSuppressErrors((prev) => { const { [row.id]: _gone, ...rest } = prev; return rest; });
+        setSuppressOverride((prev) => ({ ...prev, [row.id]: next }));
+        try {
+            const ok = await setMemoryCallbacksSuppressed(row.id, next);
+            if (ok) {
+                void Haptics.selectionAsync().catch(() => {});
+            } else {
+                setSuppressOverride((prev) => { const { [row.id]: _gone, ...rest } = prev; return rest; });
+                setSuppressErrors((prev) => ({ ...prev, [row.id]: true }));
+            }
+        } catch {
+            setSuppressOverride((prev) => { const { [row.id]: _gone, ...rest } = prev; return rest; });
+            setSuppressErrors((prev) => ({ ...prev, [row.id]: true }));
+        } finally {
+            suppressBusy.current = false;
+        }
+    }, []);
+
     const confirmForget = useCallback((row: MemoryRow) => {
         Alert.alert(
             translateUiString('Forget this?'),
@@ -200,8 +222,12 @@ export default function AtlasMemoryScreen() {
     }, []);
 
     const hint = enabled === true
-        ? 'Atlas saves useful things you mention, like upcoming payments, and uses them in future chats. Chat history is separate.'
-        : "Atlas won't save or use memories. Anything already saved stays here until you delete it.";
+        ? 'Atlas keeps useful things you mention, like plans, bills coming up and preferences, and uses them in future chats. Chat history is separate.'
+        : "Atlas won't save or use memories. What's already saved stays here until you delete it. Chat history is separate.";
+
+    // Rows the user said were not theirs stay out of sight, but Clear all still deletes them.
+    const visibleRows = rows.filter((r) => !isMemoryHidden(r));
+    const storeFull = isMemoryStoreFull(rows);
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
@@ -286,24 +312,33 @@ export default function AtlasMemoryScreen() {
                             </View>
                         </View>
 
+                        {storeFull ? (
+                            <Text style={styles.fullBanner} testID="memory-full-banner">
+                                Atlas memory is full. Forget a few things so new ones can be saved.
+                            </Text>
+                        ) : null}
+
                         <Text style={styles.caption}>Saved memories</Text>
-                        {rows.length === 0 ? (
+                        {visibleRows.length === 0 ? (
                             <Text style={styles.empty} testID="memory-empty">
-                                Nothing saved yet. Tell Atlas about an upcoming payment and it can remember it.
+                                Nothing saved yet. Tell Atlas about a plan, a bill coming up or a preference and it can remember it.
                             </Text>
                         ) : (
                             <View style={styles.card}>
-                                {rows.map((row, i) => (
+                                {visibleRows.map((row, i) => (
                                     <MemoryListRow
                                         key={row.id}
                                         row={row}
-                                        last={i === rows.length - 1}
+                                        last={i === visibleRows.length - 1}
                                         expanded={expandedId === row.id}
                                         forgetting={forgettingId === row.id}
                                         failed={rowErrors[row.id] === true}
+                                        suppressed={suppressOverride[row.id] ?? row.callback_suppressed_at != null}
+                                        suppressFailed={suppressErrors[row.id] === true}
                                         onToggle={() => setExpandedId((cur) => (cur === row.id ? null : row.id))}
                                         onDiscuss={() => discuss(row)}
                                         onForget={() => confirmForget(row)}
+                                        onSuppress={(next) => { void onSuppress(row, next); }}
                                     />
                                 ))}
                             </View>
@@ -337,20 +372,24 @@ export default function AtlasMemoryScreen() {
     );
 }
 
-function MemoryListRow({ row, last, expanded, forgetting, failed, onToggle, onDiscuss, onForget }: {
+function MemoryListRow({ row, last, expanded, forgetting, failed, suppressed, suppressFailed, onToggle, onDiscuss, onForget, onSuppress }: {
     row: MemoryRow;
     last: boolean;
     expanded: boolean;
     forgetting: boolean;
     failed: boolean;
+    suppressed: boolean;
+    suppressFailed: boolean;
     onToggle: () => void;
     onDiscuss: () => void;
     onForget: () => void;
+    onSuppress: (next: boolean) => void;
 }) {
-    const amount = memoryAmountLabel(row);
-    const due = memoryDueLabel(row);
-    const stamp = memoryStampLabel(row);
-    const badge = memoryBadge(row);
+    const now = new Date();
+    const locale = getActiveTranslationLanguage();
+    const { title, detail, status } = describeMemory(row, { locale, now });
+    const source = memorySourceLabel(row, { locale, now });
+    const why = row.reason_text ? fillTokens(translateUiString('Why: {reason}'), { '{reason}': row.reason_text }) : null;
     const Chevron = expanded ? ChevronUp : ChevronDown;
     const resolved = row.status === 'resolved';
     return (
@@ -360,19 +399,17 @@ function MemoryListRow({ row, last, expanded, forgetting, failed, onToggle, onDi
                 onPress={onToggle}
                 accessible={true}
                 accessibilityRole="button"
-                accessibilityLabel={[row.fact, amount, due, badge].filter(Boolean).join(', ')}
+                accessibilityLabel={[title, detail, status].filter(Boolean).join(', ')}
                 accessibilityState={{ expanded }}
                 testID={`memory-row-${row.id}`}
             >
                 <View style={styles.rowMain}>
-                    <Text style={[styles.fact, resolved && styles.factResolved]} translate={false}>{row.fact}</Text>
-                    {amount ? <Text style={styles.detail} translate={false}>{amount}</Text> : null}
-                    {due ? <Text style={styles.detail} translate={false}>{due}</Text> : null}
-                    <Text style={styles.meta} translate={false}>{stamp}</Text>
-                    {row.source_conversation_id ? <Text style={styles.meta}>From an Atlas chat</Text> : null}
-                    {badge ? (
-                        <View style={styles.badge}>
-                            <Text style={styles.badgeText} translate={false}>{badge}</Text>
+                    {/* No numberOfLines: at large text sizes the statement wraps, it is never cut to one line. */}
+                    <Text style={[styles.fact, resolved && styles.factResolved]} translate={false}>{title}</Text>
+                    {detail ? <Text style={styles.detail} translate={false}>{detail}</Text> : null}
+                    {status ? (
+                        <View style={styles.badge} testID={`memory-status-${row.id}`}>
+                            <Text style={styles.badgeText} translate={false}>{status}</Text>
                         </View>
                     ) : null}
                 </View>
@@ -380,6 +417,25 @@ function MemoryListRow({ row, last, expanded, forgetting, failed, onToggle, onDi
             </Pressable>
             {expanded ? (
                 <View style={styles.detailPane}>
+                    {source ? <Text style={styles.meta} translate={false} testID={`memory-source-${row.id}`}>{source}</Text> : null}
+                    {why ? <Text style={styles.meta} translate={false} testID={`memory-why-${row.id}`}>{why}</Text> : null}
+                    <View style={styles.suppressRow}>
+                        <View style={styles.rowMain}>
+                            <Text style={styles.suppressLabel}>Don't bring this up</Text>
+                            <Text style={styles.rowHint}>Atlas won't bring it up on its own. It can still use it when you ask.</Text>
+                        </View>
+                        <Switch
+                            value={suppressed}
+                            onValueChange={onSuppress}
+                            trackColor={{ false: '#333333', true: '#10B981' }}
+                            thumbColor={suppressed ? '#FFFFFF' : '#666666'}
+                            accessible={true}
+                            accessibilityRole="switch"
+                            accessibilityLabel={translateUiString("Don't bring this up")}
+                            testID={`memory-suppress-${row.id}`}
+                        />
+                    </View>
+                    {suppressFailed ? <Text style={styles.errorLine} testID={`memory-suppress-error-${row.id}`}>Couldn't change that. Try again.</Text> : null}
                     <Pressable
                         style={styles.primaryButton}
                         onPress={onDiscuss}
@@ -438,6 +494,7 @@ const styles = StyleSheet.create({
     refreshText: { flexShrink: 1, fontSize: 12, color: COLORS.hint },
     refreshLink: { minHeight: 44, justifyContent: 'center' },
     refreshLinkText: { fontSize: 12, fontWeight: '600', color: COLORS.textMuted },
+    fullBanner: { fontSize: 13, lineHeight: 19, color: COLORS.textMuted, marginTop: 16 },
     explainer: { fontSize: 14, lineHeight: 20, color: COLORS.textMuted, marginBottom: 16 },
     caption: { fontSize: 13, fontWeight: '600', color: COLORS.textMuted, marginTop: 28, marginBottom: 8, marginLeft: 4 },
     card: { backgroundColor: COLORS.surface, borderRadius: 16, paddingHorizontal: 16 },
@@ -463,7 +520,9 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(16,185,129,0.15)',
     },
     badgeText: { fontSize: 11, color: COLORS.emerald, fontWeight: '600' },
-    detailPane: { paddingBottom: 14, gap: 4 },
+    detailPane: { paddingBottom: 14, gap: 8 },
+    suppressRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 52, paddingVertical: 4 },
+    suppressLabel: { fontSize: 14, color: COLORS.text, fontWeight: '600' },
     primaryButton: {
         minHeight: 44,
         borderRadius: 999,

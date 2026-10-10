@@ -50,6 +50,7 @@ import {
     fetchMemoryById,
     isMemoryUuid,
     memoryEnvelopeHasUi,
+    memoryNoticeCount,
     memoryNoticeKind,
     memoryOfferToShow,
     subscribeMemoriesChanged,
@@ -4304,7 +4305,7 @@ export default function Chat() {
         const outcomeKey = `${user.id}:${item.id}`;
         return (
             <View style={[styles.bubbleWrapper, styles.atlasWrapper]} testID={`memory-extras-${item.id}`}>
-                {notice ? <MemoryNotice kind={notice} onPress={notice === 'failed' ? undefined : openAtlasMemory} /> : null}
+                {notice ? <MemoryNotice kind={notice} count={memoryNoticeCount(memory)} onPress={notice === 'failed' ? undefined : openAtlasMemory} /> : null}
                 {showOffer ? (
                     <MemoryOptInCard
                         candidate={offer.candidate}
