@@ -1359,7 +1359,8 @@ export interface MemoryTelemetry {
 }
 
 export function memoryTelemetry(parts: {
-    state: MemoryState | null; rows?: number; selected?: number; rawOps?: number; validOps?: number; envelope?: MemoryEnvelope | null;
+    state: MemoryState | null; rows?: number; selected?: number; rawOps?: number; validOps?: number;
+    envelope?: Pick<MemoryEnvelope, 'saved' | 'updated' | 'resolved' | 'write_failed'> | null;
 }): MemoryTelemetry {
     return {
         memory_state: parts.state,
