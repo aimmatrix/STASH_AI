@@ -1,0 +1,14 @@
+-- APPLIED to production 2026-10-10 16:20 UTC as version 20261010162020 (name default_function_privileges_no_public).
+--
+-- New functions created by postgres are no longer executable by PUBLIC (and therefore anon/authenticated) by default.
+-- PostgreSQL's built-in default grants EXECUTE to PUBLIC, and the existing schema-level default entry only ADDS
+-- service_role, so it never removed that: a probe function created in a rolled-back transaction came back with
+-- proacl={=X/postgres,postgres=X/postgres,service_role=X/postgres} (PUBLIC executable; anon and authenticated true).
+-- After this change the same probe gives {postgres=X/postgres,service_role=X/postgres} (anon and authenticated false).
+--
+-- A function meant for clients must now be granted explicitly (grant execute ... to authenticated), which the
+-- access-matrix migrations already do. Existing functions are unchanged.
+-- Found by the S2 follow-up (s2-security/followup/README.md); verified with a transaction that always rolls back.
+--
+-- Rollback: alter default privileges for role postgres grant execute on functions to public;
+alter default privileges for role postgres revoke execute on functions from public;
