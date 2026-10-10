@@ -1189,3 +1189,43 @@ describe('fixes from the second live run', () => {
         expect(saves(r)[0].aliases).toEqual(['console', 'playstation', 'gaming']);
     });
 });
+
+describe('statements that only look like questions or like someone else (from the held-out diagnosis)', () => {
+    const save = (msg: string, extra: Record<string, unknown> = {}, quote = msg) => sanitizeMemoryOpsV2([{
+        op: 'save', kind: 'intention', statement_type: 'considering', fact: 'Considering a console', subject: 'console', strength: 'considering',
+        evidence: [ev(quote)], ...extra,
+    }], TOP, ctxOf(msg));
+
+    it('a modal that goes straight to a verb is a hedged statement, not a question', () => {
+        for (const msg of ['Might grab a console at some point', 'might pick up a console next month tbh', 'Could buy a console in the new year', 'may get a console soon']) {
+            const r = save(msg);
+            expect(r.rejected).toEqual([]);
+            expect(r.ops).toHaveLength(1);
+        }
+    });
+
+    it('a modal with a subject after it, or any question mark, is still a question', () => {
+        for (const msg of ['Might I get a console next month', 'Can you tell me if I could get a console', 'Could the bank lend me money for a console', 'might grab a console?', 'Can I get a console next month']) {
+            const r = save(msg);
+            expect(r.ops).toEqual([]);
+            expect(r.rejected).toEqual(['question']);
+        }
+    });
+
+    it('the user\'s own clause after someone else\'s words is still the user\'s ("honestly I just want a bike")', () => {
+        const msg = "Dad reckons 'put aside 5000 pounds for a house' but honestly I just want a 500 pound bike";
+        const r = sanitizeMemoryOpsV2([{ op: 'save', kind: 'intention', statement_type: 'considering', fact: 'Wants a bike', subject: 'bike', amount: 500, evidence: [ev('honestly I just want a 500 pound bike')] }], TOP, ctxOf(msg));
+        expect(r.rejected).toEqual([]);
+        expect(saves(r)[0].amount).toBe(500);
+        // ... and the same message cannot be used to save the dad's figure.
+        const dad = sanitizeMemoryOpsV2([{ op: 'save', kind: 'saving_intention', statement_type: 'planning', fact: 'House fund', subject: 'house', amount: 5000, evidence: [ev("Dad reckons 'put aside 5000 pounds for a house'")] }], TOP, ctxOf(msg));
+        expect(dad.ops).toEqual([]);
+        expect(dad.rejected).toEqual(['third_party']);
+    });
+
+    it('someone else\'s plan stays rejected even when it opens with an adverb', () => {
+        const msg = 'honestly my brother wants a PS5';
+        const r = save(msg, { subject: 'PS5', fact: 'Wants a PS5' }, msg);
+        expect(r.ops).toEqual([]);
+    });
+});

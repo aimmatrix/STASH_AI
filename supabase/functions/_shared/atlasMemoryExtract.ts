@@ -340,7 +340,7 @@ const THIRD_PARTY_ACTS_RE = new RegExp(
 const THOUGHT_EXPERIMENT_RE = /\b(?:(?:won|win|wins|winning)\s+(?:the\s+|a\s+)?(?:lottery|jackpot|euromillions)|hypothetical(?:ly)?|imagine|pretend|in theory|what if|what would happen if|(?<!\bi\s)suppose|supposing|let'?s say)\b/i;
 const CLAUSE_SPLIT_RE = /[,;]|\s[—–-]\s|\b(?:but|so|and|because|since)\b/gi;
 const USER_SUBJECT_RE = new RegExp(
-    `^(?:(?:so|and|but|then|because|since|as|now|also|just|actually|well|ok|okay|yeah|yes|if [^,]*,|when [^,]*,)\\s+)*(?:i|i'm|im|i've|ive|i'll|i'd|me|myself|my\\s+(?!(?:${THIRD_PARTY_RELATIVES})\\b)(?:[a-z']+\\s+){0,2}(?:is|are|costs?|comes?|due))\\b`);
+    `^(?:(?:so|and|but|then|because|since|as|now|also|just|actually|well|ok|okay|yeah|yes|honestly|basically|personally|frankly|realistically|anyway|though|still|really|tbh|ngl|lol|if [^,]*,|when [^,]*,)\\s+)*(?:i|i'm|im|i've|ive|i'll|i'd|me|myself|my\\s+(?!(?:${THIRD_PARTY_RELATIVES})\\b)(?:[a-z']+\\s+){0,2}(?:is|are|costs?|comes?|due))\\b`);
 const PARTIAL_PAYMENT_RE = /\b(?:half|some of|part of|partly|partial(?:ly)?|a bit of|deposit|instal+ment|first payment|first instal+ment|second payment|a portion|portion of)\b/i;
 /** Negation, future, obligation or condition: not a statement that it is done. */
 const RESOLVE_BLOCK_RE = /\b(?:not|never|yet|will|going to|gonna|should|need to|needs to|have to|must|if|when|once|after|before|until|shall|can i|haven't|hasn't|didn't|isn't|wasn't|won't|don't|doesn't|couldn't)\b|n't\b|'ll\b|\?/i;
@@ -547,11 +547,23 @@ function gatherEvidence(rawEvidence: unknown, ctx: ExtractContextV2, cache: Map<
     return out;
 }
 
+/**
+ * A sentence that opens with a modal and goes straight to a verb ("Might grab a console", "Could buy one next month",
+ * "can't decide...") is a statement with the subject dropped, not a question: a question has a question mark or puts
+ * a subject after the modal ("Might I...", "Can you...", "Could the bank..."). V1's detector treated every modal opener
+ * as a question, which threw out ordinary hedged intentions.
+ */
+const MODAL_VERB_STATEMENT_RE = /^(?:might|may|could|can|would|will|should|shall)\s+(?!(?:i|we|you|he|she|they|it|my|our|your|the|this|that|there|these|those|someone|anyone|everyone|u|ya|not)\b)[\p{L}]+/u;
+function isQuestionText(sentence: string, q: string): boolean {
+    if (!sentence.includes('?') && MODAL_VERB_STATEMENT_RE.test(foldText(sentence))) return false;
+    return quoteIsQuestion(sentence, q);
+}
+
 /** The first problem with a quote as a statement by the user (a rejection token), or null. */
 function quoteProblem(v: Quote): string | null {
     if (!isSubstantive(v.q)) return 'quote_not_substantive';
     if (THOUGHT_EXPERIMENT_RE.test(v.frame) || THOUGHT_EXPERIMENT_RE.test(v.raw)) return 'hypothetical';
-    if (quoteIsQuestion(v.sentence, v.q)) return 'question';
+    if (isQuestionText(v.sentence, v.q)) return 'question';
     return reportedProblem(v) ? 'third_party' : null;
 }
 
