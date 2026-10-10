@@ -8,8 +8,6 @@
  *
  * Sources, all best effort, none may throw into a caller:
  *   - Android Play Install Referrer (initInstallAttribution, once per install)
- *   - AppsFlyer conversion data (iOS binaries that carry the SDK; handler wired
- *     from app/_layout.tsx through lib/appsflyer.ts)
  *   - a deep link's utm (app/_layout.tsx)
  *   - a redeemed creator / referral code, an opened web money-check hand-off
  *
@@ -19,7 +17,7 @@
  * binary lacks it the read fails quietly and the record stays 'unknown'.
  *
  * Writes are serialised: two touches arriving together (a cold-start deep link
- * and the AppsFlyer callback) must not overwrite each other.
+ * and a code redemption) must not overwrite each other.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -29,7 +27,6 @@ import {
     captureLagDays,
     mergeTouch,
     parseStoredAttribution,
-    touchFromAppsFlyer,
     touchFromCode,
     touchFromDeepLink,
     touchFromInstallReferrer,
@@ -147,8 +144,7 @@ async function commit(
 
 /**
  * Record one touch. A touch replaces the stored one only when it is stronger
- * (installAttribution.mergeTouch). `acquisitionOnly` touches (a deep link or
- * AppsFlyer callback) are ignored once the install is older than the
+ * (installAttribution.mergeTouch). `acquisitionOnly` touches (a deep link) are ignored once the install is older than the
  * acquisition window: they are then re-engagement, not how the install began.
  */
 export function recordAttributionTouch(
@@ -174,12 +170,6 @@ export function recordDeepLinkTouch(link: {
     utm_campaign: string | null;
 }): void {
     const touch = touchFromDeepLink(link);
-    if (touch) void recordAttributionTouch(touch, { acquisitionOnly: true });
-}
-
-/** The AppsFlyer conversion callback (lib/appsflyer.ts setAppsFlyerConversionHandler). */
-export function recordAppsFlyerConversion(payload: unknown): void {
-    const touch = touchFromAppsFlyer(payload);
     if (touch) void recordAttributionTouch(touch, { acquisitionOnly: true });
 }
 

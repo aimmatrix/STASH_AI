@@ -1,3 +1,7 @@
+// NOTE (Oct 2026): AppsFlyer was removed from the app, so nothing currently competes for these
+// attributes. This plugin stays on purpose as a guard: if any SDK that ships its own backup
+// rules is ever added back, SecureStore (Supabase session + refresh tokens) must still win.
+//
 // Makes expo-secure-store's backup/data-extraction rules win the Android
 // manifest merge against the AppsFlyer SDK's.
 //
