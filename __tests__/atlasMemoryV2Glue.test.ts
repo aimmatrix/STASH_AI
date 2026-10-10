@@ -7,11 +7,11 @@
 jest.mock('../supabase/functions/_shared/atlasMemoryExtract.ts', () => ({
     memoryCaptureRulesV2: () => 'CAPTURE_RULES_V2',
     renderContextWindow: (recent: unknown[]) => (recent.length ? 'RECENT_WINDOW' : ''),
-}), { virtual: true });
+}));
 jest.mock('../supabase/functions/_shared/atlasMemoryRecall.ts', () => ({
     MEMORY_RULES_V2: 'RULES_V2',
     renderMemoryBlockV2: () => 'BLOCK_V2',
-}), { virtual: true });
+}));
 
 import {
     attachMemoryToEnvelopeV2, contextWindowFrom, loadMemoryContextV2, projectV1, renderMemoryPromptSectionV2,
@@ -254,5 +254,28 @@ describe('renderMemoryPromptSectionV2', () => {
         expect(renderMemoryPromptSectionV2(v2, 'on', '2026-10-10')).toBe('\n\nRULES_V2\n\nBLOCK_V2\n\nCAPTURE_RULES_V2');
         const withWindow = { ...v2, recent: [{ label: 'u1', role: 'user' as const, id: 'm1', text: 'x', at: null, verified: true }] };
         expect(renderMemoryPromptSectionV2(withWindow, 'on', '2026-10-10')).toContain('RECENT_WINDOW\n\nCAPTURE_RULES_V2');
+    });
+});
+
+describe('atlasMemoryV2.ts boundaries (source)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs') as typeof import('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path') as typeof import('path');
+    const src = fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/atlasMemoryV2.ts'), 'utf8');
+
+    it('touches no Deno globals, remote imports or logs, and copies no Postgres message', () => {
+        expect(src).not.toMatch(/\bDeno\./);
+        expect(src).not.toMatch(/from 'https?:|npm:/);
+        expect(src).not.toMatch(/console\./);
+        expect(src).not.toMatch(/error\.message|\.message\b/);
+    });
+
+    it('filters every table read by the verified user id', () => {
+        // Each read up to the end of its chain (a chain may wrap onto the next line).
+        const reads = src.split('db.from(').slice(1).map((chunk) => chunk.slice(0, chunk.search(/maybeSingle\(\)|\.limit\(/) + 1));
+        expect(reads.length).toBeGreaterThanOrEqual(6);
+        for (const r of reads) expect(r).toMatch(/eq\('user_id', a\.userId\)/);
+        expect(src).toMatch(/p_user_id: a\.userId,/);
     });
 });
