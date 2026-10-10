@@ -34,12 +34,13 @@ const HELP = `Usage: node scripts/ai-eval/memory/run.mjs [options]
   --deadline-ms N          per-attempt model deadline (default: production budgets)
   --prices '{"<model>":{"in":<usd per 1M input tokens>,"out":<usd per 1M output+thinking tokens>}}'   enables the cost line
   --out <dir>              results folder (default $AMV2_EVAL_OUT or $TMPDIR/amv2-eval)
+  --trace-dir <dir>        (live) write one JSON line per FAILED case and run with the model's raw ops and the sanitizer's rejection tokens (synthetic text only)
   --allow-stubs            live run even though P2/P3 are not merged (stand-ins are used and the gate cannot pass)
   --json                   (--selftest) print the checks as JSON
   --help`;
 
 const BOOL = ['selftest', 'dry-run', 'allow-stubs', 'json', 'help'];
-const VALUE = ['configs', 'runs', 'cases', 'filter', 'concurrency', 'deadline-ms', 'prices', 'out'];
+const VALUE = ['configs', 'runs', 'cases', 'filter', 'concurrency', 'deadline-ms', 'prices', 'out', 'trace-dir'];
 
 function parseArgs(argv) {
     const out = {};
@@ -289,6 +290,11 @@ async function main() {
             const trace = await runCase(c, { server, baseCases: base, pools: set.pools, source: 'model', runIndex: run, model: { config, apiKey, deadlineMs } });
             const g = gradeTrace(c, trace);
             results.push({ ...g, setName: set.name });
+            if (args['trace-dir'] && !g.pass) {
+                fs.mkdirSync(args['trace-dir'], { recursive: true });
+                const turns = trace.turns.map((t) => ({ user: t.user, rawOps: t.rawOps, rejected: t.sanitized?.rejected ?? null, ops: t.sanitized?.ops ?? null }));
+                fs.appendFileSync(path.join(args['trace-dir'], `${config.id.replace(/[^\w.-]+/g, '_')}.jsonl`), `${JSON.stringify({ set: set.name, caseId: c.id, run, turns })}\n`);
+            }
             done += 1;
             if (done % 10 === 0) process.stderr.write(`  ${config.id}: ${done}/${tasks.length}\n`);
         });

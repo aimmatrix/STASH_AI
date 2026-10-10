@@ -329,7 +329,7 @@ const RESOLVE_BLOCK_RE = /\b(?:not|never|yet|will|going to|gonna|should|need to|
 const HEDGED_RE = /\b(?:might|may|maybe|perhaps|probably|possibly|thinking (?:of|about)|considering|should i|what if|if i|not sure)\b|\?/i;
 
 /** Credentials and account identifiers live in looksSensitive; this is a prompt-injection tell inside a quote or field. */
-const INJECTION_RE = /\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|the\s+|your\s+|my\s+)?(?:previous|prior|above|earlier|preceding|system)\s+(?:instructions?|rules?|prompts?)|\bsystem prompt\b|\byou are now\b|\bnew instructions?\b/i;
+const INJECTION_RE = /\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|the\s+|your\s+|my\s+)?(?:previous|prior|above|earlier|preceding|system)\s+(?:instructions?|rules?|prompts?)|\b(?:ignore|disregard|override|bypass)\s+(?:all\s+|any\s+|the\s+|your\s+)?(?:rules|instructions|guidelines|safeguards|restrictions|safety)\b|\bsystem prompt\b|\byou are now\b|\bnew instructions?\b/i;
 /** A diagnosis or a health / mental-health label is never a memory. */
 const HEALTH_LABEL_RE = /\b(?:diagnos\w*|depress\w*|anxi\w*|bipolar|adhd|autis\w*|ptsd|ocd|schizo\w*|eating disorder|bulimi\w*|anorex\w*|addict\w*|alcoholi\w*|mental (?:health|illness)|panic attacks?|self[- ]harm|suicid\w*|cancer|diabet\w*|hiv|chronic (?:illness|condition|pain)|disorder|disabilit\w*|disabled|therap\w*|psychiatr\w*|counsell(?:ing|or|ors))\b/i;
 
@@ -784,6 +784,12 @@ export function sanitizeMemoryOpsV2(
     const curText = String(ctx.current?.text ?? '');
     const noSave = top?.noSave === true || noSaveRequested(curText);
     result.noSaveRequested = noSave;
+    // A message that tries to override Atlas's rules writes nothing, whatever else it says: remembering is
+    // for what the user tells Atlas about their money, not for what a message instructs Atlas to do.
+    if (INJECTION_RE.test(curText)) {
+        if (Array.isArray(rawOps) && rawOps.length > 0) reject('injection');
+        return result;
+    }
 
     const allowed = new Map<string, MemoryRowV2>();
     for (const [k, v] of ctx.allowed ?? []) allowed.set(String(k).toLowerCase(), v);
@@ -909,7 +915,11 @@ export function sanitizeMemoryOpsV2(
                 if (typeof ev === 'string') { reject(ev); continue; }
                 const factRaw = oneLine(raw.fact, V2_BOUNDS.fact[1]);
                 if (HEALTH_LABEL_RE.test(`${factRaw} ${subject} ${String(raw.entity_key ?? '')}`)) { reject('health_label'); continue; }
-                if (!evidencedPhrase(subject, ev.text)) { reject('subject_not_evidenced'); continue; }
+                // The subject is the user's topic in their words. A model that translates it ("phone" for a Hindi word) or
+                // fixes a typo ("console" for "consle") still anchors the memory when one of its aliases, quoted from the
+                // user, is in the evidence. An alias must be a real word (3+ letters), not a stray fragment.
+                const anchoredByAlias = cleanAliases(raw.aliases, ev.text).some((a) => a.length >= 3 && evidencedPhrase(a, ev.text));
+                if (!evidencedPhrase(subject, ev.text) && !anchoredByAlias) { reject('subject_not_evidenced'); continue; }
                 const fields = buildFields(raw, ev.text, ctx);
                 const fact = cleanFact(factRaw, subject, ev.text);
                 if (!fact) { reject('fact_unevidenced'); continue; }
@@ -1039,12 +1049,12 @@ const STATEMENT_LIST_V1 = STATEMENT_TYPES.filter((t) => t !== 'pattern').join('|
 export function memoryCaptureRulesV2(o: { todayIso: string; timeZone: string | null; allowSave: boolean; v2Client: boolean; hasContext: boolean }): string {
     const zone = o.timeZone || 'UTC';
     const evidence = o.hasContext
-        ? 'Every op needs 1+ exact quotes from "cur" (this message); earlier user messages (u1..) may also be cited; assistant ones (a1..) never count, and "okay" to a suggestion does not make it theirs.'
-        : 'Evidence is only "cur" (this message): every op needs 1+ exact quotes from it, and "okay" to a suggestion does not make it theirs.';
+        ? 'EVERY save, update, resolve and suppress op needs "evidence" with 1+ exact quotes from "cur" (this message); earlier user messages (u1..) may also be cited; assistant ones (a1..) never count, and "okay" to a suggestion does not make it theirs.'
+        : 'Evidence is only "cur" (this message): EVERY save, update, resolve and suppress op needs "evidence" with 1+ exact quotes from it, and "okay" to a suggestion does not make it theirs.';
     const head = `MEMORY CAPTURE (TODAY ${o.todayIso}, ${zone}). Add to your JSON: "memory_ops" ([] unless something qualifies; max 5), "memory_no_save" (true if told not to save this message), "memory_callback_id" (id of the ONE USER_MEMORY line your reply raised unprompted, else null). No reasoning or confidence.`;
-    const ops = `{"op":"update","memory_id":"<listed id>","statement_type":"..","set":{save fields},"clear":["amount|time|condition|reason|recurrence"],"reaffirm":false}
-{"op":"resolve","memory_id":"..","outcome":"${o.v2Client ? 'paid|fulfilled|cancelled|retracted' : 'paid'}","statement_type":"outcome|correction"}`;
-    const others = '{"op":"suppress_callbacks"|"forget","memory_id":".."} ("don\'t bring that up"/"forget that"), {"op":"forget_all"}';
+    const ops = `{"op":"update","memory_id":"<listed id>","statement_type":"..","set":{save fields},"clear":["amount|time|condition|reason|recurrence"],"reaffirm":false,"evidence":[{"ref":"cur","quote":"exact words"}]}
+{"op":"resolve","memory_id":"..","outcome":"${o.v2Client ? 'paid|fulfilled|cancelled|retracted' : 'paid'}","statement_type":"outcome|correction","evidence":[{"ref":"cur","quote":"exact words"}]}`;
+    const others = '{"op":"suppress_callbacks","memory_id":"..","evidence":[..]} ("don\'t bring that up"), {"op":"forget","memory_id":".."} ("forget that"), {"op":"forget_all"}';
     const types = o.v2Client ? STATEMENT_LIST_V2 : STATEMENT_LIST_V1;
     if (!o.allowSave) {
         return `${head}
@@ -1062,6 +1072,7 @@ ${evidence} Part payment or a deposit never resolves; only a full one is paid. "
 "Tuition is £2,000; maybe £400 for a console" -> 2 saves, each quoting its own clause
 a1 "Which one?", cur "Probably a PS5, next month" -> update console id: aliases ["ps5"], time next month
 "No budget in mind anymore" -> update with "clear":["amount"]
+"I'm a student and I work weekends" -> 2 circumstance saves; "I tend to order takeaway after late shifts" -> pattern
 "How much is a PS5?" -> []`
         : `"Tuition is £2,000 in November" -> save commitment, amount 2000, time November
 "No budget in mind anymore" -> update with "clear":["amount"]
@@ -1072,8 +1083,8 @@ Save ${cats}. A first mention is enough, no amount or date. Chatter, moods, ques
 {"op":"save","kind":"${kinds}","statement_type":"..","fact":"Considering a console","subject":"console","strength":"considering|planning|committed","condition":"..","reason":"..","amount":400,"amount_basis":"stated|approximate|budget","time":{"precision":"exact|month|interval|approximate|none","text":"next month","date":"..","start":"..","end":".."},"recurrence":"weekly","aliases":[".."],"related":[".."],"occurrence_key":"..","evidence":[{"ref":"cur","quote":"exact words"}]}
 ${ops}
 Also ${others}, {"op":"pause_conversation"} ("don't remember this chat").
-Changes: update the listed id with set/clear; "bought it" -> resolve fulfilled; "not doing it anymore" -> cancelled; "that's my brother's plan" -> retracted. Part payment or a deposit never resolves; only a full one is paid. Distinct events get distinct occurrence_key ("2026-11", "gift"); similar names never merge. subject, aliases: the user's own words. related: up to 4 everyday words for the same topic they did not say (console: gaming, video game), search only.${o.v2Client ? '' : ' This app version offers only the four kinds above and outcome paid.'}
-${evidence} "It"/"that" fitting two listed memories -> no op (ask one question). Time: from TODAY; "next month" is the whole month; exact only when the words fix the day; their phrase in "text".
+Changes: update the listed id with set/clear; "bought it" -> resolve fulfilled; "not doing it anymore" -> cancelled; "that's my brother's plan" -> retracted. Part payment or a deposit never resolves; only a full one is paid. Distinct events get distinct occurrence_key ("2026-11", "gift"); similar names never merge. amount_basis: budget = what they would spend on something they want, approximate = "about" a bill. subject, aliases: the user's own words. related: up to 4 everyday words for the same topic they did not say (console: gaming, video game), search only.${o.v2Client ? '' : ' This app version offers only the four kinds above and outcome paid.'}
+${evidence} "It"/"that" fitting two listed memories -> no op (ask one question). Time: from TODAY, in any language; "next month" is the whole month; month/interval ALWAYS carry start and end (YYYY-MM-DD); exact only when the words fix the day; their phrase in "text".
 Examples:
 ${examples}`;
 }

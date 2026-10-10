@@ -419,6 +419,9 @@ export function amountsInMessage(message: string): number[] {
         else if (mult === 'million' || (mult === 'm' && symbol)) value *= 1_000_000;
         else if (mult === 'm') continue;
         if (Number.isFinite(value) && value > 0) out.push(Math.round(value * 1000) / 1000);
+        // "2.000 libras": a dot followed by exactly three digits is a thousands separator in much of Europe and Latin
+        // America. Both readings are evidence; the model's figure must match one of them (an amount is still never invented).
+        if (!mult && /^\d{1,3}\.\d{3}$/.test(m[2])) out.push(Number(m[2].replace('.', '')));
     }
     return out;
 }

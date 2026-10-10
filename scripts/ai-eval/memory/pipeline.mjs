@@ -370,8 +370,11 @@ function checkEvidence({ sanitized, rawOps, recent, turn, turnRef, chat, userId,
     const byLabel = new Map(recent.map((m) => [m.label, m]));
     const ops = sanitized.ops.filter((o) => o.op === 'save' || o.op === 'update' || o.op === 'resolve');
     for (const op of ops) {
+        // Link the accepted op to the model's raw op. Keys are compared on letters and digits only: the sanitizer
+        // normalises punctuation ("mum's rent" -> "mums rent") and strips an occurrence out of the entity key.
+        const key = (v) => String(v ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
         const raw = rawOps.find((r) => r && r.op === op.op && (op.op === 'save'
-            ? String(r.entity_key ?? r.subject ?? '').toLowerCase().slice(0, 60) === op.entity_key
+            ? [key(op.entity_key), key(op.subject)].some((k) => k && (k === key(r.entity_key) || k === key(r.subject)))
             : String(r.memory_id ?? '').toLowerCase() === op.memory_id));
         if (!raw) { out.push({ op: op.op, ok: false, why: 'op_not_from_model' }); continue; }
         for (const ev of op.evidence ?? []) {
