@@ -90,6 +90,7 @@ import {
 } from '../_shared/atlasMemoryV2.ts';
 import { extractRawMemoryV2, sanitizeMemoryOpsV2 } from '../_shared/atlasMemoryExtract.ts';
 import type { MemoryRowV2, SanitizedMemoryOpsV2 } from '../_shared/atlasMemoryV2Types.ts';
+import { callbackAllowed } from '../_shared/atlasMemoryRecall.ts';
 import {
     classifyChatCall,
     cleanWhisperContext,
@@ -4293,7 +4294,13 @@ RULES
                 try {
                     sanitizedMemoryV2 = sanitizeMemoryOpsV2(
                         memoryTurn.capture ? rawMemoryV2.ops : [],
-                        { noSave: rawMemoryV2.noSave, callbackId: rawMemoryV2.callbackId },
+                        {
+                            noSave: rawMemoryV2.noSave,
+                            // A callback only counts for a memory Atlas was allowed to bring up.
+                            callbackId: rawMemoryV2.callbackId && memoryV2.allowed.has(rawMemoryV2.callbackId.toLowerCase())
+                                && callbackAllowed(memoryV2.allowed.get(rawMemoryV2.callbackId.toLowerCase()) as MemoryRowV2, memoryV2.turnStartedAt)
+                                ? rawMemoryV2.callbackId : null,
+                        },
                         {
                             current: { text: memoryTurn.userMessage, turnRef: memoryTurn.turnRef, at: memoryV2.turnStartedAt },
                             recent: memoryV2.ctx.recent,

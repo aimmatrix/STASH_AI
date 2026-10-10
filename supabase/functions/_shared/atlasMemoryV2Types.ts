@@ -293,6 +293,10 @@ export interface ApplyTurnResultV2 {
     updated: MemoryRefV2[];
     resolved: MemoryRefV2[];
     conflicts: string[];
+    /** Ids whose unsolicited callbacks were switched off this turn ("don't bring that up"). */
+    suppressed?: string[];
+    /** Ops the SQL skipped (invalid, sensitive or without usable evidence); a count, never content. */
+    skipped?: number;
     paused: boolean;
     full: boolean;
     replayed?: boolean;
