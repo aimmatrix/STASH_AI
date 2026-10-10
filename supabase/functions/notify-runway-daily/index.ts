@@ -2,11 +2,17 @@
 //
 // Morning reminder to open the live money plan. No cached spending figure.
 //
-// SHIPPED DORMANT — ON PURPOSE. Two independent switches keep it off:
-//   1. RUNWAY_DAILY_PUSH_ENABLED must be exactly 'true'. Anything else (unset
-//      included) makes every invocation a no-op that returns 200 with
-//      { skipped: 'flag_off' }, so scheduling it by accident sends nothing.
-//   2. NO cron schedule ships with this function. The user schedules it.
+// SHIPPED DORMANT — ON PURPOSE. RUNWAY_DAILY_PUSH_ENABLED must be exactly 'true'.
+// Anything else (unset included) makes every invocation a no-op that returns 200
+// with { skipped: 'flag_off' }. The cron entry exists and runs hourly (10 * * * *),
+// which is why the two send guards below exist BEFORE the flag is ever flipped:
+//   - HOUR GATE: a user is only pushed in runs that land in their LOCAL 08:00-10:59
+//     window (profiles.timezone; none stored = UTC). _shared/runwayDailyPush.ts.
+//   - DEDUPE: one push per user per local day, claimed in runway_daily_push_log
+//     (unique user_id + local_date) before sending. If the log table is missing the
+//     function sends NOTHING (fail closed). A claim is released only when Expo
+//     rejected every message, so the next hourly run inside the window can retry.
+// One runway per user: a user with several active runways gets the newest one.
 //
 // The flag lives in an env var rather than a profiles column because there is
 // nothing per-user to decide yet: this is a channel that hasn't been validated,
@@ -28,6 +34,7 @@ import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supa
 import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { sendPushAndReconcile, type ExpoPushMessage } from '../_shared/expoPush.ts';
 import { localDateString, type RunwayRow } from '../_shared/runwayMath.ts';
+import { isRunwayPushHour, pickOneRunwayPerUser } from '../_shared/runwayDailyPush.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
@@ -95,6 +102,13 @@ function createServiceClient(): SupabaseClient {
 
 function getErrorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
+}
+
+function isMissingSchema(err: { code?: string; message?: string } | null): boolean {
+    if (!err) return false;
+    if (err.code === '42P01' || err.code === '42703') return true;
+    const msg = (err.message ?? '').toLowerCase();
+    return msg.includes('does not exist') || msg.includes('schema cache');
 }
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
@@ -168,47 +182,86 @@ Deno.serve(async (req: Request) => {
             profileMap.set(p.id, { language: p.language, currency_symbol: p.currency_symbol, timezone: p.timezone });
         }
 
-        // 5. Build one message per token.
-        const messages: ExpoPushMessage[] = [];
+        // 4. Runways that are live TODAY in the user's own calendar. The candidate
+        //    query above is widened by a day on each side, so re-check the window in
+        //    the user's OWN calendar before saying anything — "today's number" for a
+        //    runway that has not started yet is noise.
+        interface LiveRunway {
+            user_id: string;
+            start_date: string;
+            runway: RunwayRow;
+            tz: string | null;
+            localToday: string;
+            lang: string;
+        }
+        const live: LiveRunway[] = [];
         for (const runway of runways) {
-            const tokens = tokensByUser.get(runway.user_id);
-            if (!tokens?.length) continue;
-
+            if (!tokensByUser.get(runway.user_id)?.length) continue;
             const profile = profileMap.get(runway.user_id);
             const tz = profile?.timezone ?? null;
-
-            // The candidate query is widened by a day on each side, so re-check
-            // the window in the user's OWN calendar before saying anything —
-            // "today's number" for a runway that has not started yet is noise.
             const localToday = localDateString(now, tz);
             if (localToday < runway.start_date.slice(0, 10) || localToday > runway.end_date.slice(0, 10)) continue;
+            const lang = profile?.language && RUNWAY_PUSH_COPY[profile.language] ? profile.language : 'en';
+            live.push({ user_id: runway.user_id, start_date: runway.start_date, runway, tz, localToday, lang });
+        }
+
+        // 5. HOUR GATE + one runway per user. The cron is hourly; a user is only
+        //    pushed by runs inside their local 08:00-10:59 window.
+        const due = pickOneRunwayPerUser(live).filter((l) => isRunwayPushHour(now, l.tz));
+        if (due.length === 0) return json({ ok: true, sent: 0, eligible: targetIds.length, due: 0 }, 200, req);
+
+        // 6. DEDUPE: claim (user, local day) before sending. Fail closed: no log, no push.
+        const messages: ExpoPushMessage[] = [];
+        const claimed: string[] = [];
+        for (const l of due) {
+            const { data: claim, error: claimErr } = await serviceClient
+                .from('runway_daily_push_log')
+                .insert({ user_id: l.user_id, local_date: l.localToday })
+                .select('id')
+                .maybeSingle();
+            if (claimErr) {
+                if (claimErr.code === '23505') continue; // already pushed today
+                if (isMissingSchema(claimErr)) {
+                    return json({ ok: true, skipped: 'schema', sent: 0 }, 200, req);
+                }
+                console.error('[notify-runway-daily] claim failed:', claimErr.message);
+                continue;
+            }
+            if (claim?.id) claimed.push(claim.id as string);
 
             // The live app reserves rent and bills. A push must not quote an
             // unreserved or stale allowance while the account is changing.
-            const start = new Date(`${runway.start_date.slice(0, 10)}T00:00:00Z`).getTime();
-            const end = new Date(`${runway.end_date.slice(0, 10)}T00:00:00Z`).getTime();
-            const today = new Date(`${localToday}T00:00:00Z`).getTime();
-            const lang = profile?.language && RUNWAY_PUSH_COPY[profile.language] ? profile.language : 'en';
-            const template = RUNWAY_PUSH_COPY[lang];
+            const start = new Date(`${l.runway.start_date.slice(0, 10)}T00:00:00Z`).getTime();
+            const end = new Date(`${l.runway.end_date.slice(0, 10)}T00:00:00Z`).getTime();
+            const today = new Date(`${l.localToday}T00:00:00Z`).getTime();
+            const template = RUNWAY_PUSH_COPY[l.lang];
             const vars = { day: String(Math.round((today - start) / MS_PER_DAY) + 1), total: String(Math.round((end - start) / MS_PER_DAY) + 1) };
 
-            for (const token of tokens) {
+            for (const token of tokensByUser.get(l.user_id) ?? []) {
                 messages.push({
                     to: token,
                     sound: 'default',
                     title: interpolate(template.title, vars),
                     body: interpolate(template.body, vars),
-                    data: { type: 'runway_daily', runway_id: runway.id, target: '/runway' },
+                    data: { type: 'runway_daily', runway_id: l.runway.id, target: '/runway' },
                 });
             }
         }
 
-        if (messages.length === 0) return json({ ok: true, sent: 0, eligible: targetIds.length }, 200, req);
+        if (messages.length === 0) return json({ ok: true, sent: 0, eligible: targetIds.length, due: due.length }, 200, req);
 
         const result = await sendPushAndReconcile(serviceClient, messages, 'notify-runway-daily');
+        // Expo rejected everything: give the claims back so the next hourly run
+        // (still inside the user's local window) can retry.
+        if (result.okCount === 0 && result.errorCount > 0) {
+            for (const id of claimed) {
+                await serviceClient.from('runway_daily_push_log').delete().eq('id', id);
+            }
+        }
         return json({
             ok: true,
             eligible: targetIds.length,
+            due: due.length,
             sent: result.okCount,
             errors: result.errorCount,
         }, 200, req);
