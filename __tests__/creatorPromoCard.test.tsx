@@ -25,10 +25,13 @@ jest.mock('../components/auth/AuthUI', () => {
 });
 // lib/analytics pulls lib/posthog → expo-constants, which cannot load under jest.
 const mockCreatorCodeRedeemed = jest.fn();
-const mockSetPersonProps = jest.fn();
+const mockRecordCodeTouch = jest.fn();
 jest.mock('../lib/analytics', () => ({
   Analytics: { creatorCodeRedeemed: (...args: unknown[]) => mockCreatorCodeRedeemed(...args) },
-  setPersonProps: (...args: unknown[]) => mockSetPersonProps(...args),
+}));
+// The touch rules live in lib/installAttribution.ts; the card only records one.
+jest.mock('../lib/installAttributionCapture', () => ({
+  recordCodeTouch: (...args: unknown[]) => mockRecordCodeTouch(...args),
 }));
 const PENDING_GIFT = { status:'pending', code:'JSMCC', delivery:'app_store', offer_mode:'gift', apple_code:'JSMCC' };
 beforeEach(() => {
@@ -153,7 +156,7 @@ describe('creator attribution (W8)', () => {
     const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
     await waitFor(() => expect(ui.getByText('Your creator offer is confirmed')).toBeTruthy());
     expect(mockCreatorCodeRedeemed).not.toHaveBeenCalled();
-    expect(mockSetPersonProps).not.toHaveBeenCalled();
+    expect(mockRecordCodeTouch).not.toHaveBeenCalled();
   });
 
   test('a pending claim recovered on mount is not reported, even when checked again; its confirmation is', async () => {
@@ -161,7 +164,7 @@ describe('creator attribution (W8)', () => {
     const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
     await waitFor(() => expect(ui.getByDisplayValue('JSMCC')).toBeTruthy());
     expect(mockCreatorCodeRedeemed).not.toHaveBeenCalled();
-    expect(mockSetPersonProps).not.toHaveBeenCalled();
+    expect(mockRecordCodeTouch).not.toHaveBeenCalled();
 
     // The same pending claim, checked again after a restart, is the redemption
     // an earlier session already reported.
@@ -170,7 +173,7 @@ describe('creator attribution (W8)', () => {
     await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(ui.getByText('Redeem gift in App Store')).toBeTruthy());
     expect(mockCreatorCodeRedeemed).not.toHaveBeenCalled();
-    expect(mockSetPersonProps).not.toHaveBeenCalled();
+    expect(mockRecordCodeTouch).not.toHaveBeenCalled();
 
     // Its confirmation happens on this card, so it is reported, once.
     mockRefresh.mockResolvedValueOnce({ status:'confirmed', code:'JSMCC', creator:'JSMCC', offer_mode:'gift',
@@ -208,7 +211,7 @@ describe('creator attribution (W8)', () => {
     fireEvent.press(ui.getByText('Check creator code'));
     await waitFor(() => expect(mockCreatorCodeRedeemed).toHaveBeenCalledTimes(1));
     expect(mockCreatorCodeRedeemed).toHaveBeenLastCalledWith({ code:'JSMCC', status:'pending' });
-    expect(mockSetPersonProps).toHaveBeenCalledWith({ acquisition_source:'creator', acquisition_ref:'JSMCC' });
+    expect(mockRecordCodeTouch).toHaveBeenCalledWith('creator', 'JSMCC');
   });
 
   test('redeeming on the card reports pending, then confirmed, once each, with the creator source', async () => {
@@ -220,7 +223,7 @@ describe('creator attribution (W8)', () => {
     fireEvent.press(ui.getByText('Check creator code'));
     await waitFor(() => expect(mockCreatorCodeRedeemed).toHaveBeenCalledTimes(1));
     expect(mockCreatorCodeRedeemed).toHaveBeenLastCalledWith({ code:'JSMCC', status:'pending' });
-    expect(mockSetPersonProps).toHaveBeenCalledWith({ acquisition_source:'creator', acquisition_ref:'JSMCC' });
+    expect(mockRecordCodeTouch).toHaveBeenCalledWith('creator', 'JSMCC');
 
     // Checking the same pending claim again is not a second redemption.
     await waitFor(() => expect(ui.getByText('Check redemption')).toBeTruthy());
@@ -247,7 +250,7 @@ describe('creator attribution (W8)', () => {
     await waitFor(() => expect(mockRedeem).toHaveBeenCalled());
     await waitFor(() => expect(ui.getByText(/becomes available on/)).toBeTruthy());
     expect(mockCreatorCodeRedeemed).not.toHaveBeenCalled();
-    expect(mockSetPersonProps).not.toHaveBeenCalled();
+    expect(mockRecordCodeTouch).not.toHaveBeenCalled();
   });
 });
 

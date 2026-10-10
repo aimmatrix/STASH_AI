@@ -34,8 +34,12 @@ jest.mock('../lib/analytics', () => ({
     referrerRewardClaimed: jest.fn(),
     referralCodeEntered: jest.fn(),
   },
-  setPersonProps: jest.fn(),
 }));
+
+// Source split: the touch rules (a code beats anything an install carried) live in
+// lib/installAttribution.ts; this file only checks a redemption records one.
+jest.mock('../lib/installAttributionCapture', () => ({ recordCodeTouch: jest.fn() }));
+import { recordCodeTouch } from '../lib/installAttributionCapture';
 
 jest.mock('../lib/serverGrant', () => ({ invalidateServerGrantCache: jest.fn() }));
 jest.mock('../lib/subscriptionEvents', () => ({ notifySubscriptionsChanged: jest.fn() }));
@@ -157,9 +161,7 @@ describe('redeemPendingReferral', () => {
     expect(supabase.rpc).toHaveBeenCalledWith('redeem_referral', { p_code: 'ABCD2345' });
     expect(invalidateServerGrantCache).toHaveBeenCalledWith('u1');
     expect(Analytics.referralRedeemed).toHaveBeenCalledWith({ reward_days: 14, referrer_rewarded: false, source: 'typed' });
-    // Source split: set once, so a creator code (set outright) wins.
-    expect((require('../lib/analytics') as { setPersonProps: jest.Mock }).setPersonProps)
-      .toHaveBeenCalledWith({}, { acquisition_source: 'referral' });
+    expect(recordCodeTouch).toHaveBeenCalledWith('referral');
     // The modal shows the expiry the SERVER wrote, not one the client invented.
     expect(grants).toEqual([{ kind: 'pro', proUntil: '2026-07-16T12:00:00.000Z', rewardDays: 14, userId: 'u1' }]);
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
@@ -183,8 +185,7 @@ describe('redeemPendingReferral', () => {
     // No Pro landed, so there is no server grant to re-read.
     expect(invalidateServerGrantCache).not.toHaveBeenCalled();
     expect(Analytics.referralRedeemed).toHaveBeenCalledWith({ reward_days: 0, referrer_rewarded: false, source: 'deeplink' });
-    expect((require('../lib/analytics') as { setPersonProps: jest.Mock }).setPersonProps)
-      .toHaveBeenCalledWith({}, { acquisition_source: 'referral' });
+    expect(recordCodeTouch).toHaveBeenCalledWith('referral');
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
   });
 

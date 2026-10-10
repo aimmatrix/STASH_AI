@@ -30,7 +30,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert, Share } from 'react-native';
 import { supabase } from './supabase';
 import { withDeadline } from './withDeadline';
-import { Analytics, setPersonProps } from './analytics';
+import { Analytics } from './analytics';
+import { recordCodeTouch } from './installAttributionCapture';
 import { invalidateServerGrantCache } from './serverGrant';
 import { buildAddFriendLinks } from './shareProfile';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
@@ -365,7 +366,7 @@ export async function redeemPendingReferral(): Promise<void> {
     if (status === 'linked') {
       const trialDays = Number(row?.trial_days ?? REFERRAL_TRIAL_DAYS) || REFERRAL_TRIAL_DAYS;
       Analytics.referralRedeemed({ reward_days: 0, referrer_rewarded: false, source });
-      setPersonProps({}, { acquisition_source: 'referral' });
+      recordCodeTouch('referral');
       await emitReferralGranted({ kind: 'trial', trialDays, userId });
       return;
     }
@@ -381,7 +382,7 @@ export async function redeemPendingReferral(): Promise<void> {
       // PLAN 0.6 source split. Set once: a creator code (CreatorPromoCard
       // sets 'creator' outright) wins, as in scripts/metrics/uk_activation_week1.sql.
       // No acquisition_source at all reads as organic.
-      setPersonProps({}, { acquisition_source: 'referral' });
+      recordCodeTouch('referral');
       await emitReferralGranted({ kind: 'pro', proUntil, rewardDays, userId });
     }
   } finally {
