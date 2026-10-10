@@ -61,7 +61,6 @@ import { ONBOARDING_WELCOME_TRANSLATIONS } from './onboardingWelcomeStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { SCAN_GIFT_TRANSLATIONS } from './scanGiftStrings';
 import { SOFT_UPDATE_TRANSLATIONS } from './softUpdateStrings';
-import { ATLAS_MEMORY_TRANSLATIONS } from './atlasMemoryStrings';
 import { SCAN_BALANCE_MATCH_TRANSLATIONS } from './scanBalanceMatchStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
 import { ONBOARDING_OFFER_TRANSLATIONS } from './onboardingOfferStrings';
@@ -272,9 +271,6 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, SCAN_GIFT_TRANSLATIONS[code]);
     // The once-per-release "a new version is ready" prompt on Home.
     Object.assign(table, SOFT_UPDATE_TRANSLATIONS[code]);
-    // Atlas memory V1 (2026-10-08): Profile -> Atlas memory, the chat memory
-    // notice / opt-in / forget cards, and the planned-bill action card.
-    Object.assign(table, ATLAS_MEMORY_TRANSLATIONS[code]);
     // Scanner balance match card and the nearby-day "similar" hint.
     Object.assign(table, SCAN_BALANCE_MATCH_TRANSLATIONS[code]);
     // Sign-up reminder step, reminder notification and settings screen (W4).
