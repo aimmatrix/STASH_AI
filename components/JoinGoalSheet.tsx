@@ -75,7 +75,6 @@ interface JoinGoalSheetProps {
  * than rendering "undefined".
  */
 interface GoalPreview {
-    goal_id: string;
     name: string;
     emoji: string;
     target_amount: number;
