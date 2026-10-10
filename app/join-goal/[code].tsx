@@ -28,7 +28,6 @@ type JoinState =
     | 'error';
 
 interface GoalPreview {
-    goal_id: string;
     name: string;
     emoji: string;
     target_amount: number;
@@ -84,7 +83,6 @@ export default function JoinGoalScreen() {
             setPreview(data as GoalPreview);
             setGoalEmoji(data.emoji || '🎯');
             setGoalName(data.name || '');
-            setGoalId(data.goal_id || '');
             setState('preview');
         } catch {
             setState('error');
