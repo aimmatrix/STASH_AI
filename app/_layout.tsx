@@ -54,7 +54,14 @@ import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
 import { RoundupToast } from '../components/RoundupToast';
 import { scheduleAppRatingNotification, scheduleWeeklySummaryNotification } from '../lib/notificationService';
 import { runEnvCheck } from '../lib/envCheck';
-import { initAppsFlyer } from '../lib/appsflyer';
+import { initAppsFlyer, setAppsFlyerConversionHandler } from '../lib/appsflyer';
+import {
+  initInstallAttribution,
+  recordAppsFlyerConversion,
+  recordCodeTouch,
+  recordDeepLinkTouch,
+  syncAttributionToProfile,
+} from '../lib/installAttributionCapture';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { UpdateAvailableBanner } from '../components/UpdateAvailableBanner';
@@ -698,8 +705,18 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // needed: the install is what's being attributed, and sign-in later attaches
   // the customer user id via identifyUser(). No-ops entirely on Android, in
   // Expo Go, and in any build without the AppsFlyer keys.
+  //
+  // Install attribution (lib/installAttribution.ts): the same moment, so the
+  // Play Install Referrer is read (Android), the baseline source record is
+  // written, and AppsFlyer's conversion data (iOS binaries that carry the SDK)
+  // flows into that record instead of dying in the AppsFlyer dashboard. The
+  // handler is set BEFORE initAppsFlyer(): the callback fires from the first
+  // session. Nothing here may throw; the record stays 'unknown' if a source is
+  // missing.
   useEffect(() => {
     const timer = setTimeout(() => {
+      setAppsFlyerConversionHandler(recordAppsFlyerConversion);
+      void initInstallAttribution();
       void initAppsFlyer();
     }, SPLASH_TOTAL_MS);
     return () => clearTimeout(timer);
@@ -756,6 +773,9 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     realUserSyncedForRef.current = userId;
     refreshScanAllowance(userId).catch(() => {});
     syncAnalyticsTraits(userId).catch(() => {});
+    // The install's source record (lib/installAttributionCapture.ts) goes onto
+    // this real account's profile once per account.
+    syncAttributionToProfile().catch(() => {});
   }, [userId, userIsAnonymous]);
 
   // streak_7d App Store review trigger — fires once per launch IF the user
@@ -1214,7 +1234,12 @@ export default function RootLayout() {
       if (shouldAttribute(url)) {
         try {
           const attribution = parseDeepLinkAttribution(url);
-          if (attribution) Analytics.deepLinkOpened(attribution);
+          if (attribution) {
+            Analytics.deepLinkOpened(attribution);
+            // A campaign utm may claim acquisition (never email / push /
+            // lifecycle, which are re-engagement): installAttribution.ts.
+            recordDeepLinkTouch(attribution);
+          }
         } catch {
           // Analytics must never crash the app.
         }
@@ -1264,6 +1289,10 @@ export default function RootLayout() {
             const alreadyPending = await getPendingWebAuditCode() === webAuditCode;
             if (!(await setPendingWebAuditCode(webAuditCode)) || alreadyPending) return;
             Analytics.webAudit({ stage: 'captured', via: 'link' });
+            // Opening a web money-check hand-off is the visitor's own action:
+            // the strongest evidence of where this account came from. The code
+            // itself is never recorded.
+            recordCodeTouch('web_handoff');
           } catch {
             // A lost link is a missed handoff, never a crash.
           }
