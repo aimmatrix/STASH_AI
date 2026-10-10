@@ -3669,7 +3669,7 @@ export default function DashboardScreen() {
                       onDragEnd={handleDragEnd}
                       onSettleDone={handleSettleDone}
                       onToggleHidden={(wid, hidden) => dashboardLayout.setHidden(wid as DashboardWidgetId, hidden)}
-                      onLockedPress={() => openPaywall(meta.proFeature)}
+                      onLockedPress={() => openPaywall(meta.proFeature ?? 'dashboard_widget')}
                     />
                   );
                 })}

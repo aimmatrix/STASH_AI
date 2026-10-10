@@ -789,6 +789,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             <ProPaywallModal
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}
+                trigger="ai_whisper"
                 onSubscribe={async () => {
                     await ensureStashProSync();
                     setPaywallVisible(false);

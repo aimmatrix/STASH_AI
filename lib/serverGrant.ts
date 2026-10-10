@@ -16,6 +16,7 @@
 // edge functions in agreement.
 
 import { supabase } from './supabase';
+import { profileProActive } from './profileEntitlement';
 
 export type ServerGrant = { isPro: boolean; expiresAt: Date | null };
 
@@ -43,13 +44,13 @@ export async function readServerGrantedProWindow(userId: string | null): Promise
     // read every server grant as free.
     let { data, error } = await supabase
       .from('profiles')
-      .select('is_pro, subscription_current_period_end, creator_pro_from, creator_pro_until')
+      .select('is_pro, subscription_status, subscription_current_period_end, creator_pro_from, creator_pro_until')
       .eq('id', userId)
       .maybeSingle();
     if (error) {
       ({ data } = await supabase
         .from('profiles')
-        .select('is_pro, subscription_current_period_end')
+        .select('is_pro, subscription_status, subscription_current_period_end')
         .eq('id', userId)
         .maybeSingle() as unknown as { data: typeof data });
     }
@@ -58,8 +59,9 @@ export async function readServerGrantedProWindow(userId: string | null): Promise
     const periodEnd = data?.subscription_current_period_end
       ? new Date(data.subscription_current_period_end as string)
       : null;
-    // Honour the period end so a stale is_pro never unlocks Pro on its own.
-    const profilePro = !!data?.is_pro && (!periodEnd || periodEnd.getTime() > now);
+    // Honour the period end AND the status (same rule as the edge Pro gate,
+    // lib/profileEntitlement.ts) so a stale or inconsistent is_pro never unlocks Pro on its own.
+    const profilePro = profileProActive(data as { is_pro?: boolean; subscription_status?: string | null; subscription_current_period_end?: string | null } | null, now);
     // A creator gift counts only inside [creator_pro_from, creator_pro_until):
     // a scheduled gift unlocks on its start, not before, and without waiting
     // for the server job that writes it into is_pro.

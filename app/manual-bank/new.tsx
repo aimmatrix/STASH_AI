@@ -60,6 +60,7 @@ export default function NewManualBankAccountScreen() {
                 <ProPaywallModal
                     visible={paywallVisible}
                     onClose={() => { setPaywallVisible(false); router.back(); }}
+                    trigger="manual_bank"
                 />
             </View>
         );

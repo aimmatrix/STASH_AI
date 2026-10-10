@@ -8,6 +8,10 @@ jest.mock('../supabase/functions/_shared/revenueCatState', () => ({
     fetchRevenueCatState: (...args: unknown[]) => mockState(...args),
     sandboxAllowedFor: jest.requireActual('../supabase/functions/_shared/revenueCatState').sandboxAllowedFor,
     RevenueCatUnverifiableError: jest.requireActual('../supabase/functions/_shared/revenueCatState').RevenueCatUnverifiableError,
+    entitlementProfilePatch: jest.requireActual('../supabase/functions/_shared/revenueCatState').entitlementProfilePatch,
+    proPlanFor: jest.requireActual('../supabase/functions/_shared/revenueCatState').proPlanFor,
+    isLifetimeProduct: jest.requireActual('../supabase/functions/_shared/revenueCatState').isLifetimeProduct,
+    YEARLY_PATTERNS: jest.requireActual('../supabase/functions/_shared/revenueCatState').YEARLY_PATTERNS,
 }));
 jest.mock('../supabase/functions/_shared/email', () => ({ sendProductEmail: (...args: unknown[]) => mockEmail(...args) }));
 jest.mock('https://esm.sh/@supabase/supabase-js@2', () => ({
@@ -200,7 +204,8 @@ describe('store offer code ledger (record_store_offer_event)', () => {
         expect((await handleRevenueCatWebhook(request(sara))).status).toBe(200);
         expect(storeCalls()).toEqual([['record_store_offer_event', { p: expect.objectContaining({
             event_id: 'ev-sara', offer_code: 'SARA', original_transaction_id: 'orig-sara', environment: 'PRODUCTION' }) }]]);
-        expect(mockRpc.mock.calls.at(-1)?.[0]).toBe('record_store_offer_event');
+        // Only the replay-guard completion marker may come after it.
+        expect(mockRpc.mock.calls.filter(c => c[0] !== 'complete_revenuecat_webhook_event').at(-1)?.[0]).toBe('record_store_offer_event');
         // A payer with no code is offered too: the database keeps it only for a tracked subscription.
         mockRpc.mockClear();
         await handleRevenueCatWebhook(request(payerRenewal));

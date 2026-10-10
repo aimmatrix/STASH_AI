@@ -12,6 +12,60 @@ const PRO_PRODUCT = /stash_ai_pro/i;
 
 export type GrantEnvironment = 'production' | 'sandbox' | 'promotional';
 
+// ─── Plan detection (shared by the webhook and the sync-entitlement backfill) ──
+// Mirrors detectCycle / LIFETIME_PRODUCT_MARKER in lib/subscription.ts.
+export const YEARLY_PATTERNS = /(?:\b(?:yearly|annual)\b)|(?:[_.\-:](?:yearly|annual|y|1y|12m))(?:$|[_.\-:])|(?:[_.\-:]?12m(?:$|[_.\-:]))|(?:[_.\-]1?y$)/i;
+export type ProPlan = 'monthly' | 'yearly' | 'student_annual' | 'lifetime';
+
+export function isLifetimeProduct(productId: string): boolean {
+    return productId.toLowerCase().includes('lifetime');
+}
+
+export function proPlanFor(productId: string): ProPlan {
+    const id = productId.toLowerCase();
+    if (isLifetimeProduct(id)) return 'lifetime';
+    const yearly = YEARLY_PATTERNS.test(id);
+    if (yearly && id.includes('student')) return 'student_annual';
+    return yearly ? 'yearly' : 'monthly';
+}
+
+/**
+ * The profile columns a resolved RevenueCat state implies. ONE definition for
+ * the webhook and the sync-entitlement / Pro-gate backfill, so the two writers
+ * can no longer leave different columns behind (before this, the backfill never
+ * wrote pro_plan and neither writer ever set subscription_tier to 'pro' for a
+ * monthly/yearly payer, so every real payer read tier='free', plan=null).
+ *
+ * Pro: a lifetime owner has no period end (the auth gate and the protect
+ * triggers read NULL + pro_plan='lifetime' as permanent). Not Pro: the period
+ * end is kept as the history of when access ended.
+ */
+export interface EntitlementPatchInput {
+    isPro: boolean;
+    expiresAt: string | null;
+    productId: string | null;
+}
+
+export function entitlementProfilePatch(state: EntitlementPatchInput): Record<string, unknown> {
+    if (!state.isPro) {
+        return {
+            is_pro: false,
+            subscription_status: 'inactive',
+            subscription_current_period_end: state.expiresAt,
+            pro_plan: null,
+            subscription_tier: 'free',
+        };
+    }
+    const plan = proPlanFor(state.productId ?? '');
+    return {
+        is_pro: true,
+        subscription_status: 'active',
+        subscription_current_period_end: plan === 'lifetime' ? null : state.expiresAt,
+        pro_plan: plan,
+        subscription_tier: 'pro',
+    };
+}
+
 /** A current production store subscription: what retention and referral evidence need. */
 export interface StoreEvidence {
     store: string;

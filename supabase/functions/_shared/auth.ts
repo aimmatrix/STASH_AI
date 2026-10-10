@@ -12,7 +12,12 @@
 //                              active AND tier='pro', otherwise throws.
 
 import { createClient, SupabaseClient, User } from 'https://esm.sh/@supabase/supabase-js@2';
-import { fetchRevenueCatState, sandboxAllowedFor, type RevenueCatState } from './revenueCatState.ts';
+import {
+    entitlementProfilePatch,
+    fetchRevenueCatState,
+    sandboxAllowedFor,
+    type RevenueCatState,
+} from './revenueCatState.ts';
 
 export interface AuthContext {
     user: User;
@@ -99,7 +104,7 @@ type ProfileEntitlement = {
  * server grants. `subscription_current_period_end` guards against a stale
  * is_pro=true whose EXPIRATION webhook was missed (sandbox subs do this a lot).
  */
-function profileEntitlementActive(profile: ProfileEntitlement | null | undefined, now = Date.now()): boolean {
+export function profileEntitlementActive(profile: ProfileEntitlement | null | undefined, now = Date.now()): boolean {
     if (!profile) return false;
     const periodEnd = profile.subscription_current_period_end
         ? Date.parse(profile.subscription_current_period_end)
@@ -161,19 +166,28 @@ export async function resolveRevenueCatForUser(
  * Record the CURRENT production store subscription (or its authoritative
  * absence) as server-owned evidence: retention offers and the optional
  * store-start referral policy read it. Best-effort; never fails a request.
+ * Returns what happened so sync-entitlement can say so (the table was empty in
+ * production and nothing could tell a failed write from "no caller reached it").
  */
+export type EvidenceOutcome = 'recorded' | 'absent' | 'failed';
+
 export async function recordStoreEvidence(
     serviceClient: SupabaseClient,
     userId: string,
     state: RevenueCatState,
-): Promise<void> {
+): Promise<EvidenceOutcome> {
     try {
         const { error } = await serviceClient.rpc('record_store_subscription_evidence', {
             p_user: userId, p: state.evidence,
         });
-        if (error) console.warn('[entitlement] store evidence not recorded:', error.message);
+        if (error) {
+            console.warn('[entitlement] store evidence not recorded:', error.code, error.message);
+            return 'failed';
+        }
+        return state.evidence ? 'recorded' : 'absent';
     } catch (e) {
         console.warn('[entitlement] store evidence threw:', e instanceof Error ? e.message : e);
+        return 'failed';
     }
 }
 
@@ -222,6 +236,24 @@ export async function reconcileProEntitlement(
     userId: string,
     options: { alwaysAskRevenueCat?: boolean } = {},
 ): Promise<boolean> {
+    return (await reconcileProEntitlementDetailed(serviceClient, userId, options)).isPro;
+}
+
+/** What a reconcile did, for sync-entitlement's response and its tests. Never contains money or ids. */
+export interface ReconcileOutcome {
+    isPro: boolean;
+    /** 'ok' = RevenueCat answered; 'unknown' = no key / timeout / bad body (the DB verdict was kept); 'skipped' = DB fast path. */
+    revenuecat: 'ok' | 'unknown' | 'skipped';
+    evidence: EvidenceOutcome | 'not_attempted';
+    /** The profile columns were rewritten from RevenueCat's verdict. */
+    backfilled: boolean;
+}
+
+export async function reconcileProEntitlementDetailed(
+    serviceClient: SupabaseClient,
+    userId: string,
+    options: { alwaysAskRevenueCat?: boolean } = {},
+): Promise<ReconcileOutcome> {
     const profile = await readProfileEntitlement(serviceClient, userId);
 
     const dbActive = profileEntitlementActive(profile);
@@ -234,39 +266,40 @@ export async function reconcileProEntitlement(
             .update({ creator_pro_until: profile!.creator_pro_until }).eq('id', userId);
         if (error) console.warn('[entitlement] creator gift activation failed (request still allowed):', error.message);
     }
-    if ((dbActive || giftActive) && !options.alwaysAskRevenueCat) return true;
+    if ((dbActive || giftActive) && !options.alwaysAskRevenueCat) {
+        return { isPro: true, revenuecat: 'skipped', evidence: 'not_attempted', backfilled: false };
+    }
 
     // Slow path: ask RevenueCat directly.
     const rc = await resolveRevenueCatForUser(serviceClient, userId);
-    if (!rc) return dbActive || giftActive; // unknown → keep the DB verdict
-    await recordStoreEvidence(serviceClient, userId, rc);
-    if (!rc.isPro) return dbActive || giftActive;
-    if (dbActive && !options.alwaysAskRevenueCat) return true;
+    // unknown → keep the DB verdict
+    if (!rc) return { isPro: dbActive || giftActive, revenuecat: 'unknown', evidence: 'not_attempted', backfilled: false };
+    const evidence = await recordStoreEvidence(serviceClient, userId, rc);
+    if (!rc.isPro) return { isPro: dbActive || giftActive, revenuecat: 'ok', evidence, backfilled: false };
+    if (dbActive && !options.alwaysAskRevenueCat) return { isPro: true, revenuecat: 'ok', evidence, backfilled: false };
 
     // RevenueCat confirms Pro but our DB may be behind. Backfill so the rest of
     // the app (edge gates, SQL gates, the profile UI) agrees. Best-effort: the
     // webhook still reconciles eventually and the caller is already allowed
     // through. supabase-js returns { error } rather than throwing.
+    //
+    // The columns come from the SAME patch the webhook writes (plan and tier
+    // included), so a backfilled payer no longer reads plan=null / tier='free'.
+    let backfilled = false;
     try {
-        // A Lifetime purchase is persisted with its plan marker so the protect
-        // triggers and the promo tooling never turn its NULL period_end back
-        // into a dated one.
         const { error } = await serviceClient
             .from('profiles')
-            .update({
-                is_pro: true,
-                subscription_status: 'active',
-                subscription_current_period_end: rc.expiresAt,
-                ...(rc.lifetime ? { pro_plan: 'lifetime', subscription_tier: 'pro' } : {}),
-            })
+            .update(entitlementProfilePatch(rc))
             .eq('id', userId);
         if (error) {
             console.warn('[entitlement-backfill] update failed (request still allowed):', error.message);
+        } else {
+            backfilled = true;
         }
     } catch (e) {
         console.warn('[entitlement-backfill] threw (request still allowed):', e instanceof Error ? e.message : e);
     }
-    return true;
+    return { isPro: true, revenuecat: 'ok', evidence, backfilled };
 }
 
 /**

@@ -17,6 +17,7 @@ import { emitDashboardInvalidate } from './offlineEvents';
 import { readServerGrantedProWindow, invalidateServerGrantCache } from './serverGrant';
 import { invokeAuthedFunction } from './functionAuth';
 import { evaluateSolonFreeCallEligibility } from './solonFreeCall';
+import { profileProActive } from './profileEntitlement';
 
 // RevenueCat requires a real native build — skip in Expo Go
 // appOwnership === 'expo'  → older Expo SDK
@@ -312,7 +313,7 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
     try {
       const { data } = await supabase
         .from('profiles')
-        .select('is_pro, subscription_current_period_end')
+        .select('is_pro, subscription_status, subscription_current_period_end')
         .eq('id', userId)
         .maybeSingle();
 
@@ -320,11 +321,12 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
         // Mirror the server-side guard (_shared/auth.ts): a stale is_pro flag —
         // period ended but the EXPIRATION webhook never landed (common with
         // sandbox subs) — must NOT unlock Pro on the client. Honor the period
-        // end the webhook persists so the client and edge functions agree.
+        // end the webhook persists, and the status, so the client and edge
+        // functions agree (lib/profileEntitlement.ts).
         const periodEnd = data.subscription_current_period_end
           ? new Date(data.subscription_current_period_end)
           : null;
-        const isPro = !!data.is_pro && (!periodEnd || periodEnd.getTime() > Date.now());
+        const isPro = profileProActive(data);
         // A server-granted window (promo, creator gift) is finite and never renews.
         await setCachedProStatus(userId, isPro, data.subscription_current_period_end, true).catch(() => {});
         return {
