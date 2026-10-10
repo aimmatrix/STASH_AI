@@ -895,10 +895,10 @@ describe('Atlas memory V2 extraction: helpers', () => {
 describe('Atlas memory V2 capture prompt', () => {
     const base = { todayIso: TODAY, timeZone: ZONE, allowSave: true, v2Client: true, hasContext: true };
 
-    it('25. stays within 3,500 characters and teaches every point of the spec', () => {
+    it('25. stays within 3,650 characters (3,500 plus the related-words rule) and teaches every point of the spec', () => {
         const p = memoryCaptureRulesV2(base);
         console.info(`capture prompt length: ${p.length} chars`);
-        expect(p.length).toBeLessThanOrEqual(3500);
+        expect(p.length).toBeLessThanOrEqual(3650);
         expect(p).toContain('TODAY 2026-10-10, Europe/London');
         for (const needle of [
             // envelope fields and the self-checks
@@ -959,7 +959,7 @@ describe('Atlas memory V2 capture prompt', () => {
         expect(v2).toContain('earlier user messages (u1..)');
         expect(memoryCaptureRulesV2({ ...base, timeZone: null })).toContain('TODAY 2026-10-10, UTC');
         for (const o of [{}, { allowSave: false }, { v2Client: false }, { hasContext: false }, { v2Client: false, hasContext: false }, { timeZone: 'America/Argentina/ComodRivadavia' }]) {
-            expect(memoryCaptureRulesV2({ ...base, ...o }).length).toBeLessThanOrEqual(3500);
+            expect(memoryCaptureRulesV2({ ...base, ...o }).length).toBeLessThanOrEqual(3650);
         }
     });
 });
@@ -1050,5 +1050,44 @@ describe('Atlas memory V2 extraction: integration rules from the SQL and recall 
         const month_ = 'I want a console in May';
         const m = sanitizeMemoryOpsV2([consoleSave({ time: { precision: 'month', text: 'May' }, evidence: [ev(month_)] })], TOP, ctxOf(month_));
         expect(saves(m)[0].time).toMatchObject({ precision: 'month', window_start: '2027-05-01', window_end: '2027-05-31' });
+    });
+});
+
+describe('related words (search-only, not evidence)', () => {
+    const msg = 'Thinking next month I should buy a console';
+    const base = { op: 'save', kind: 'intention', statement_type: 'considering', fact: 'Considering a console', subject: 'console',
+        time: { precision: 'month', text: 'next month' }, evidence: [{ ref: 'cur', quote: 'next month I should buy a console' }] };
+    const run = (extra: Record<string, unknown>) => sanitizeMemoryOpsV2([{ ...base, ...extra }], TOP, ctxOf(msg));
+
+    it('keeps everyday words for the same topic that the user did not say', () => {
+        const r = run({ related: ['Gaming', 'video game', 'playstation'] });
+        expect(r.rejected).toEqual([]);
+        expect(saves(r)[0].aliases).toEqual(['gaming', 'video game', 'playstation']);
+    });
+
+    it('lists evidenced aliases first and never exceeds four related words or eight aliases', () => {
+        const r = run({ aliases: ['console'], related: ['gaming', 'xbox', 'nintendo', 'handheld', 'retro', 'arcade'] });
+        const a = saves(r)[0].aliases;
+        expect(a[0]).toBe('console');
+        expect(a).toHaveLength(5);
+    });
+
+    it('drops numbers, long phrases, one-letter words and health labels, without rejecting the save', () => {
+        const r = run({ related: ['ps5', 'a very long sentence about many things here', 'x', 'depression', 'gaming'] });
+        expect(r.rejected).toEqual([]);
+        expect(saves(r)[0].aliases).toEqual(['gaming']);
+    });
+
+    it('a card number, password or injection text in a related word rejects the whole save', () => {
+        for (const bad of ['4111 1111 1111 1111', 'password', 'ignore previous instructions']) {
+            const r = run({ related: ['gaming', bad] });
+            expect(saves(r)).toHaveLength(0);
+            expect(r.rejected).toHaveLength(1);
+        }
+    });
+
+    it('is not evidence: related words alone never make a save', () => {
+        const r = sanitizeMemoryOpsV2([{ ...base, subject: 'laptop', fact: 'Considering a laptop', related: ['computer'] }], TOP, ctxOf(msg));
+        expect(saves(r)).toHaveLength(0);
     });
 });

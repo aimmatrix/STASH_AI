@@ -598,6 +598,30 @@ function cleanAliases(raw: unknown, evidence: string): string[] {
     return out;
 }
 
+/** Everyday words for the same topic the user did not say ("gaming" for a console): search-only, never evidence. */
+const RELATED_MAX = 4;
+function cleanRelated(raw: unknown, already: readonly string[]): string[] {
+    if (!Array.isArray(raw)) return [];
+    const out: string[] = [];
+    for (const a of raw) {
+        if (typeof a !== 'string') continue;
+        const term = foldText(a).replace(/^[\s"'.,;:!?()[\]-]+|[\s"'.,;:!?()[\]-]+$/g, '');
+        // Letters (any script) and single spaces only, one or two words: never a number, an id or a sentence.
+        if (!/^[\p{L}]+(?: [\p{L}]+)?$/u.test(term)) continue;
+        if (term.length < V2_BOUNDS.aliasLen[0] || term.length > 20) continue;
+        if (looksSensitive(term) || INJECTION_RE.test(term) || HEALTH_LABEL_RE.test(term)) continue;
+        if (already.includes(term) || out.includes(term)) continue;
+        out.push(term);
+        if (out.length >= RELATED_MAX) break;
+    }
+    return out;
+}
+
+/** Evidenced aliases first, then related words up to the alias cap. */
+function withRelated(aliases: string[], related: unknown): string[] {
+    return [...aliases, ...cleanRelated(related, aliases)].slice(0, V2_BOUNDS.aliasesMax);
+}
+
 function cleanOccurrence(raw: unknown): string | null {
     const s = oneLine(raw, V2_BOUNDS.occurrenceKey[1]).toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_:.-]/gu, '');
     return s.length >= V2_BOUNDS.occurrenceKey[0] ? s.slice(0, V2_BOUNDS.occurrenceKey[1]) : null;
@@ -670,7 +694,7 @@ function buildFields(raw: Record<string, unknown>, evidence: string, ctx: Extrac
         time: time && time.precision !== 'none' ? time : null,
         condition_text: condition.length >= V2_BOUNDS.conditionText[0] && evidencedPhrase(condition, evidence) ? condition : null,
         reason_text: reason.length >= V2_BOUNDS.reasonText[0] && evidencedPhrase(reason, evidence) ? reason : null,
-        aliases: cleanAliases(raw.aliases, evidence),
+        aliases: withRelated(cleanAliases(raw.aliases, evidence), raw.related),
         occurrence_key: cleanOccurrence(raw.occurrence_key),
         recurrence: rec && RECURRENCE_EVIDENCE[rec].test(lower) ? rec : null,
     };
@@ -881,7 +905,7 @@ export function sanitizeMemoryOpsV2(
                 if (raw.relation != null && raw.relation === 'closes') { reject('bad_relation'); continue; }
                 const subject = oneLine(raw.subject, V2_BOUNDS.subject[1]);
                 if (subject.length < V2_BOUNDS.subject[0]) { reject('bad_text'); continue; }
-                const ev = evidenceFor(raw, [raw.fact, subject, raw.entity_key, raw.condition, raw.reason, raw.occurrence_key, ...(Array.isArray(raw.aliases) ? raw.aliases : []), isObj(raw.time) ? raw.time.text : null]);
+                const ev = evidenceFor(raw, [raw.fact, subject, raw.entity_key, raw.condition, raw.reason, raw.occurrence_key, ...(Array.isArray(raw.aliases) ? raw.aliases : []), ...(Array.isArray(raw.related) ? raw.related : []), isObj(raw.time) ? raw.time.text : null]);
                 if (typeof ev === 'string') { reject(ev); continue; }
                 const factRaw = oneLine(raw.fact, V2_BOUNDS.fact[1]);
                 if (HEALTH_LABEL_RE.test(`${factRaw} ${subject} ${String(raw.entity_key ?? '')}`)) { reject('health_label'); continue; }
@@ -918,7 +942,7 @@ export function sanitizeMemoryOpsV2(
             const t = memoryTarget(raw);
             if (!t) continue;
             const set = isObj(raw.set) ? raw.set : {};
-            const ev = evidenceFor(raw, [set.fact, set.condition, set.reason, set.occurrence_key, ...(Array.isArray(set.aliases) ? set.aliases : []), isObj(set.time) ? set.time.text : null]);
+            const ev = evidenceFor(raw, [set.fact, set.condition, set.reason, set.occurrence_key, ...(Array.isArray(set.aliases) ? set.aliases : []), ...(Array.isArray(set.related) ? set.related : []), isObj(set.time) ? set.time.text : null]);
             if (typeof ev === 'string') { reject(ev); continue; }
             const kindSet = set.kind !== undefined ? oneOf(MEMORY_KINDS_V2, set.kind) : null;
             if (set.kind !== undefined && !kindSet) { reject('bad_kind'); continue; }
@@ -1045,10 +1069,10 @@ a1 "Which one?", cur "Probably a PS5, next month" -> update console id: aliases 
     return `${head}
 Ask per candidate: about the user, in their words? useful later? statement_type (${types}; the last six never save)? how long true? adds to/refines/contradicts/closes a listed memory? allowed (no card/PIN/password/account details, health labels, profiles of others)?
 Save ${cats}. A first mention is enough, no amount or date. Chatter, moods, questions -> []. Thought experiments ("if I won the lottery") never save; "if my bonus comes" saves with "condition". Strength is how firm the USER is; repetition or your own certainty never upgrades it. Each amount, currency and date comes from the clause about THAT thing; two things = two ops. "I pay my mum's rent" is the user's; "my brother wants a PS5" is not.
-{"op":"save","kind":"${kinds}","statement_type":"..","fact":"Considering a console","subject":"console","strength":"considering|planning|committed","condition":"..","reason":"..","amount":400,"amount_basis":"stated|approximate|budget","time":{"precision":"exact|month|interval|approximate|none","text":"next month","date":"..","start":"..","end":".."},"recurrence":"weekly","aliases":[".."],"occurrence_key":"..","evidence":[{"ref":"cur","quote":"exact words"}]}
+{"op":"save","kind":"${kinds}","statement_type":"..","fact":"Considering a console","subject":"console","strength":"considering|planning|committed","condition":"..","reason":"..","amount":400,"amount_basis":"stated|approximate|budget","time":{"precision":"exact|month|interval|approximate|none","text":"next month","date":"..","start":"..","end":".."},"recurrence":"weekly","aliases":[".."],"related":[".."],"occurrence_key":"..","evidence":[{"ref":"cur","quote":"exact words"}]}
 ${ops}
 Also ${others}, {"op":"pause_conversation"} ("don't remember this chat").
-Changes: update the listed id with set/clear; "bought it" -> resolve fulfilled; "not doing it anymore" -> cancelled; "that's my brother's plan" -> retracted. Part payment or a deposit never resolves; only a full one is paid. Distinct events get distinct occurrence_key ("2026-11", "gift"); similar names never merge. subject, aliases: the user's own words.${o.v2Client ? '' : ' This app version offers only the four kinds above and outcome paid.'}
+Changes: update the listed id with set/clear; "bought it" -> resolve fulfilled; "not doing it anymore" -> cancelled; "that's my brother's plan" -> retracted. Part payment or a deposit never resolves; only a full one is paid. Distinct events get distinct occurrence_key ("2026-11", "gift"); similar names never merge. subject, aliases: the user's own words. related: up to 4 everyday words for the same topic they did not say (console: gaming, video game), search only.${o.v2Client ? '' : ' This app version offers only the four kinds above and outcome paid.'}
 ${evidence} "It"/"that" fitting two listed memories -> no op (ask one question). Time: from TODAY; "next month" is the whole month; exact only when the words fix the day; their phrase in "text".
 Examples:
 ${examples}`;
