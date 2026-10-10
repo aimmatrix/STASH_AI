@@ -1,0 +1,28 @@
+-- Scorecard 4c: CONSULTED an existing plan — people who opened a plan screen without (necessarily)
+-- changing anything. Tracked separately from returning weekly VALUE users, so useful read-only use is
+-- not invisible (plan 8). READ-ONLY. Save as consulted_plan.<FROM>.json. NOT YET RUN (no PostHog
+-- access when written): run once and send any HogQL error back via REQUESTS.md.
+--
+-- Params: {{FROM}} Monday (inclusive), {{TO}} next Monday (exclusive): one ISO week per run.
+-- Screens (normalised, ids replaced; see lib/screenTimer.ts normalizeScreenPath):
+--   '/money-plan'  the plan screen            '/runway'  the runway / safe-to-spend screen
+--   '/'            Home, where the "This week" number lives. Any open shows Home, so it is a
+--                  reach number (people who looked), not proof a plan exists.
+-- has_market = the person property `market`, which the app sets once a real account signs in
+-- (lib/analyticsTraits.ts) — a proxy for "signed-in account that launched since 23 Sep", used
+-- because PostHog persons cannot be joined to Supabase accounts in an aggregate.
+-- is_internal as in acquisition_first_opens.hogql ('' = unlabelled).
+SELECT toString(toStartOfWeek(timestamp, 1)) AS week_start,
+       coalesce(toString(properties.$screen_name), '') AS screen,
+       coalesce(toString(person.properties.is_internal), '') AS is_internal,
+       if(coalesce(toString(person.properties.market), '') != '', 1, 0) AS has_market,
+       uniq(person_id) AS persons,
+       count() AS views
+FROM events
+WHERE event = '$screen'
+  AND timestamp >= toDateTime('{{FROM}} 00:00:00', 'UTC')
+  AND timestamp <  toDateTime('{{TO}} 00:00:00', 'UTC')
+  AND coalesce(toString(properties.$screen_name), '') IN ('/money-plan', '/runway', '/')
+GROUP BY week_start, screen, is_internal, has_market
+ORDER BY persons DESC
+LIMIT 500

@@ -1,0 +1,26 @@
+[
+ {
+  "week_start": "2026-10-05",
+  "is_internal": "",
+  "has_market": 0,
+  "persons": 55
+ },
+ {
+  "week_start": "2026-10-05",
+  "is_internal": "",
+  "has_market": 1,
+  "persons": 2
+ },
+ {
+  "week_start": "2026-10-05",
+  "is_internal": "false",
+  "has_market": 1,
+  "persons": 20
+ },
+ {
+  "week_start": "2026-10-05",
+  "is_internal": "true",
+  "has_market": 1,
+  "persons": 3
+ }
+]

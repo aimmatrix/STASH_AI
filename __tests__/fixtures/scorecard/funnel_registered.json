@@ -1,0 +1,47 @@
+[
+ {
+  "cohort_week": "2026-09-14",
+  "cohort_end": "2026-09-20",
+  "market": "uk",
+  "platform": "ios",
+  "build": "2.3.1",
+  "signups": 10,
+  "uncertain_signups": 1,
+  "eligible_7d": 10,
+  "immature_7d": 0,
+  "first_value_7d": 3,
+  "first_value_7d_lenient": 5,
+  "repeat_2days_7d": 1,
+  "repeat_2days_7d_lenient": 2
+ },
+ {
+  "cohort_week": "2026-09-14",
+  "cohort_end": "2026-09-20",
+  "market": "ng",
+  "platform": "android",
+  "build": "2.3.0",
+  "signups": 4,
+  "uncertain_signups": 0,
+  "eligible_7d": 4,
+  "immature_7d": 0,
+  "first_value_7d": 1,
+  "first_value_7d_lenient": 1,
+  "repeat_2days_7d": 0,
+  "repeat_2days_7d_lenient": 0
+ },
+ {
+  "cohort_week": "2026-10-05",
+  "cohort_end": "2026-10-11",
+  "market": "uk",
+  "platform": "ios",
+  "build": "2.3.2",
+  "signups": 3,
+  "uncertain_signups": 0,
+  "eligible_7d": 0,
+  "immature_7d": 3,
+  "first_value_7d": 0,
+  "first_value_7d_lenient": 0,
+  "repeat_2days_7d": 0,
+  "repeat_2days_7d_lenient": 0
+ }
+]

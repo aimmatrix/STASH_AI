@@ -1,0 +1,35 @@
+[
+ {
+  "cohort_week": "2026-09-14",
+  "market": "uk",
+  "platform": "ios",
+  "source": "creator",
+  "method": "creator_code",
+  "attribution_origin": "recorded",
+  "campaign": "JSMCC",
+  "accounts": 2,
+  "uncertain_accounts": 0
+ },
+ {
+  "cohort_week": "2026-09-14",
+  "market": "uk",
+  "platform": "ios",
+  "source": "unknown",
+  "method": "unknown",
+  "attribution_origin": "none",
+  "campaign": "",
+  "accounts": 8,
+  "uncertain_accounts": 1
+ },
+ {
+  "cohort_week": "2026-09-14",
+  "market": "ng",
+  "platform": "android",
+  "source": "unknown",
+  "method": "unknown",
+  "attribution_origin": "none",
+  "campaign": "",
+  "accounts": 4,
+  "uncertain_accounts": 0
+ }
+]

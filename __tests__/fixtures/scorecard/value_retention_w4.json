@@ -1,0 +1,28 @@
+[
+ {
+  "cohort_week": "2026-09-07",
+  "cohort_end": "2026-09-13",
+  "market": "uk",
+  "platform": "ios",
+  "build": "2.3.0",
+  "signups": 6,
+  "uncertain_signups": 0,
+  "eligible_w4": 2,
+  "immature_w4": 4,
+  "retained_w4": 1,
+  "retained_w4_lenient": 1
+ },
+ {
+  "cohort_week": "2026-08-03",
+  "cohort_end": "2026-08-09",
+  "market": "ng",
+  "platform": "android",
+  "build": "2.2.9",
+  "signups": 5,
+  "uncertain_signups": 0,
+  "eligible_w4": 5,
+  "immature_w4": 0,
+  "retained_w4": 1,
+  "retained_w4_lenient": 1
+ }
+]
