@@ -292,7 +292,7 @@ async function main() {
             results.push({ ...g, setName: set.name });
             if (args['trace-dir'] && !g.pass) {
                 fs.mkdirSync(args['trace-dir'], { recursive: true });
-                const turns = trace.turns.map((t) => ({ user: t.user, rawOps: t.rawOps, rejected: t.sanitized?.rejected ?? null, ops: t.sanitized?.ops ?? null }));
+                const turns = trace.turns.map((t) => ({ user: t.user, rawOps: t.rawOps, rejected: t.sanitized?.rejected ?? null, ops: t.sanitized?.ops ?? null, reply: t.reply?.text ?? null }));
                 fs.appendFileSync(path.join(args['trace-dir'], `${config.id.replace(/[^\w.-]+/g, '_')}.jsonl`), `${JSON.stringify({ set: set.name, caseId: c.id, run, turns })}\n`);
             }
             done += 1;

@@ -72,6 +72,24 @@ function tokensOf(s: string): Set<string> {
     return new Set((foldText(s).match(/[\p{L}\p{N}]{3,}/gu) ?? []).map(stem));
 }
 
+/** Words too generic to anchor a subject on their own. */
+const ANCHOR_STOP = new Set(['out', 'off', 'buy', 'pay', 'own', 'new', 'some', 'more', 'plan', 'want', 'wants', 'trip', 'thing', 'things']);
+
+/** A comparison key that survives moving/move, visits/visit and plural endings. */
+const anchorKey = (w: string): string => stem(w).replace(/e$/, '');
+
+/**
+ * The subject shares a real content word (4+ letters, not generic) with the quoted words: "moving out" for
+ * "I'd like to move out", "trip to Lagos" for "visit my family in Lagos". A subject with nothing in common is
+ * an invented one (an assistant suggestion) and stays rejected.
+ */
+function sharesContentWord(subject: string, text: string): boolean {
+    const have = new Set((foldText(text).match(/[\p{L}\p{N}]{3,}/gu) ?? []).map(anchorKey));
+    return (foldText(subject).match(/[\p{L}\p{N}]{4,}/gu) ?? [])
+        .filter((w) => !CONTENT_STOP.has(w) && !ANCHOR_STOP.has(w))
+        .some((w) => have.has(anchorKey(w)));
+}
+
 const CONTENT_STOP = new Set([
     'yes', 'yeah', 'yep', 'yup', 'okay', 'sure', 'please', 'remember', 'that', 'this', 'sounds', 'good', 'great', 'thanks', 'thank', 'you',
     'ahead', 'save', 'note', 'noted', 'fine', 'alright', 'cool', 'perfect', 'definitely', 'absolutely', 'the', 'and', 'for', 'have', 'with',
@@ -310,7 +328,7 @@ export function noSaveRequested(userMessage: string): boolean {
 }
 
 const FORGET_CUE_RE = /\b(?:forget|delete|remove|erase|clear|wipe|stop remembering|don'?t remember|get rid of)\b/i;
-const PAUSE_CUE_RE = /\b(?:don'?t|do not|stop|no need to|please don'?t)\s+(?:save|remember|store|keep)|\boff the record\b|\bpause (?:memory|saving)\b|\bforget this (?:chat|conversation)\b|\bnot for (?:your )?memory\b/i;
+const PAUSE_CUE_RE = /\b(?:don'?t|do not|stop|no need to|please don'?t)\s+(?:you\s+)?(?:save|saving|remember|remembering|store|storing|keep|keeping)\b|\boff the record\b|\bpause (?:memory|saving)\b|\bforget this (?:chat|conversation)\b|\bnot for (?:your )?memory\b/i;
 
 const THIRD_PARTY_RELATIVES = 'mum|mom|mother|dad|father|friend|partner|boyfriend|girlfriend|wife|husband|brother|sister|boss|landlord|landlady|flatmate|housemate|roommate|uncle|aunt|cousin|colleague|teacher|tutor|neighbour|neighbor|son|daughter';
 const REPORTED_SPEECH_RE = new RegExp(
@@ -618,8 +636,11 @@ function cleanRelated(raw: unknown, already: readonly string[]): string[] {
 }
 
 /** Evidenced aliases first, then related words up to the alias cap. */
-function withRelated(aliases: string[], related: unknown): string[] {
-    return [...aliases, ...cleanRelated(related, aliases)].slice(0, V2_BOUNDS.aliasesMax);
+function withRelated(aliases: string[], related: unknown, rawAliases?: unknown): string[] {
+    // An alias the user never said ("console" for a PS5) is not an alias, but it is exactly the kind of word that finds
+    // the memory later, so it is kept as a related word (search only) rather than dropped.
+    const candidates = [...(Array.isArray(rawAliases) ? rawAliases : []), ...(Array.isArray(related) ? related : [])];
+    return [...aliases, ...cleanRelated(candidates, aliases)].slice(0, V2_BOUNDS.aliasesMax);
 }
 
 function cleanOccurrence(raw: unknown): string | null {
@@ -635,7 +656,8 @@ function topicOnly(entity: string, occurrence: string | null): string {
 }
 
 function cleanAmount(raw: unknown, evidence: string): number | null {
-    const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+    // "£500" and "1,800" are fine; the figure must still be one the evidence states.
+    const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw.replace(/[^\d.]/g, '')) : NaN;
     if (!Number.isFinite(n) || n <= 0 || n > 100_000_000) return null;
     return amountsInMessage(evidence).some((a) => Math.abs(a - n) < 0.005) ? Math.round(n * 100) / 100 : null;
 }
@@ -694,7 +716,7 @@ function buildFields(raw: Record<string, unknown>, evidence: string, ctx: Extrac
         time: time && time.precision !== 'none' ? time : null,
         condition_text: condition.length >= V2_BOUNDS.conditionText[0] && evidencedPhrase(condition, evidence) ? condition : null,
         reason_text: reason.length >= V2_BOUNDS.reasonText[0] && evidencedPhrase(reason, evidence) ? reason : null,
-        aliases: withRelated(cleanAliases(raw.aliases, evidence), raw.related),
+        aliases: withRelated(cleanAliases(raw.aliases, evidence), raw.related, raw.aliases),
         occurrence_key: cleanOccurrence(raw.occurrence_key),
         recurrence: rec && RECURRENCE_EVIDENCE[rec].test(lower) ? rec : null,
     };
@@ -870,7 +892,10 @@ export function sanitizeMemoryOpsV2(
             // A paused chat refuses saves whatever the message says; "no_save_requested" is only for a message that asks for it.
             if (op === 'save' && !ctx.allowSave) { reject('paused_no_save'); continue; }
             if (noSave) { reject('no_save_requested'); continue; }
-            const type = oneOf(STATEMENT_TYPES, raw.statement_type);
+            let type = oneOf(STATEMENT_TYPES, raw.statement_type);
+            // The target memory already exists and was shown to the model: an unknown label ("intention") on a change to it
+            // defaults to what the op is. The cue, evidence and amount checks below still decide.
+            if (!type && (op === 'update' || op === 'resolve' || op === 'suppress_callbacks')) type = op === 'resolve' ? 'outcome' : 'correction';
             if (!type) { reject('bad_statement_type'); continue; }
             if (!SAVEABLE_STATEMENT_TYPES.includes(type)) { reject(type); continue; }
 
@@ -879,7 +904,7 @@ export function sanitizeMemoryOpsV2(
                 const outcome = oneOf(MEMORY_OUTCOMES, raw.outcome);
                 if (!outcome) { reject('bad_outcome'); continue; }
                 if (!ctx.v2Client && !MEMORY_OUTCOMES_V1_SAFE.includes(outcome)) { reject('v1_client'); continue; }
-                if (type !== 'outcome' && type !== 'correction') { reject('bad_statement_type'); continue; }
+                if (type !== 'outcome' && type !== 'correction') type = 'outcome';
                 const t = memoryTarget(raw);
                 if (!t) continue;
                 const ev = evidenceFor(raw, []);
@@ -919,7 +944,7 @@ export function sanitizeMemoryOpsV2(
                 // fixes a typo ("console" for "consle") still anchors the memory when one of its aliases, quoted from the
                 // user, is in the evidence. An alias must be a real word (3+ letters), not a stray fragment.
                 const anchoredByAlias = cleanAliases(raw.aliases, ev.text).some((a) => a.length >= 3 && evidencedPhrase(a, ev.text));
-                if (!evidencedPhrase(subject, ev.text) && !anchoredByAlias) { reject('subject_not_evidenced'); continue; }
+                if (!evidencedPhrase(subject, ev.text) && !anchoredByAlias && !sharesContentWord(subject, ev.text)) { reject('subject_not_evidenced'); continue; }
                 const fields = buildFields(raw, ev.text, ctx);
                 const fact = cleanFact(factRaw, subject, ev.text);
                 if (!fact) { reject('fact_unevidenced'); continue; }
@@ -1083,7 +1108,7 @@ Save ${cats}. A first mention is enough, no amount or date. Chatter, moods, ques
 {"op":"save","kind":"${kinds}","statement_type":"..","fact":"Considering a console","subject":"console","strength":"considering|planning|committed","condition":"..","reason":"..","amount":400,"amount_basis":"stated|approximate|budget","time":{"precision":"exact|month|interval|approximate|none","text":"next month","date":"..","start":"..","end":".."},"recurrence":"weekly","aliases":[".."],"related":[".."],"occurrence_key":"..","evidence":[{"ref":"cur","quote":"exact words"}]}
 ${ops}
 Also ${others}, {"op":"pause_conversation"} ("don't remember this chat").
-Changes: update the listed id with set/clear; "bought it" -> resolve fulfilled; "not doing it anymore" -> cancelled; "that's my brother's plan" -> retracted. Part payment or a deposit never resolves; only a full one is paid. Distinct events get distinct occurrence_key ("2026-11", "gift"); similar names never merge. amount_basis: budget = what they would spend on something they want, approximate = "about" a bill. subject, aliases: the user's own words. related: up to 4 everyday words for the same topic they did not say (console: gaming, video game), search only.${o.v2Client ? '' : ' This app version offers only the four kinds above and outcome paid.'}
+Changes: update the listed id with set/clear; "bought it" -> resolve fulfilled; "not doing it anymore" -> cancelled; "that's my brother's plan" -> retracted. Part payment or a deposit never resolves; only a full one is paid. Distinct events get distinct occurrence_key ("2026-11", "gift"); similar names never merge. amount_basis: budget = what they would spend on something they want, approximate = "about" a bill. fact, subject, aliases: in the user's own language and words. related: up to 4 everyday words for the same topic they did not say (console: gaming, video game), search only.${o.v2Client ? '' : ' This app version offers only the four kinds above and outcome paid.'}
 ${evidence} "It"/"that" fitting two listed memories -> no op (ask one question). Time: from TODAY, in any language; "next month" is the whole month; month/interval ALWAYS carry start and end (YYYY-MM-DD); exact only when the words fix the day; their phrase in "text".
 Examples:
 ${examples}`;

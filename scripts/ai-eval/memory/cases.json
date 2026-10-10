@@ -3779,7 +3779,6 @@
           "kind": "commitment",
           "amount": 700,
           "currency": "GBP",
-          "recurrence": "monthly",
           "sampleFact": "Rent"
          },
          {

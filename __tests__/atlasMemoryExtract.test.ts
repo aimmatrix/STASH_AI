@@ -163,7 +163,7 @@ describe('Atlas memory V2 extraction: meaning, certainty and time', () => {
         const cur = 'Probably a PS5, next month';
         const withAlias = row({ id: CONSOLE_ID, aliases: ['playstation'] });
         const r = sanitizeMemoryOpsV2([{ op: 'update', memory_id: CONSOLE_ID, statement_type: 'planning', set: { aliases: ['ps5', 'xbox'] }, evidence: [ev(cur)] }], TOP, ctxOf(cur, {}, [withAlias]));
-        expect(updates(r)[0].set.aliases).toEqual(['playstation', 'ps5']); // "xbox" is not in the quoted words
+        expect(updates(r)[0].set.aliases).toEqual(['playstation', 'ps5', 'xbox']); // "xbox" was not said: kept last, as a search-only related word
     });
 
     it('5. "okay" after an assistant suggestion establishes no budget', () => {
@@ -607,7 +607,7 @@ describe('Atlas memory V2 extraction: evidence is the safety property', () => {
     it('aliases are lowercased, deduplicated, bounded and must be in the quoted words', () => {
         const msg = 'Thinking about a PS5, or maybe a PlayStation, next month';
         const r = sanitizeMemoryOpsV2([consoleSave({ subject: 'PS5', entity_key: 'ps5', aliases: ['PS5', 'ps5 ', 'PlayStation', 'xbox', 'x', 'a'.repeat(31)], evidence: [ev(msg)] })], TOP, ctxOf(msg));
-        expect(saves(r)[0].aliases).toEqual(['ps5', 'playstation']);
+        expect(saves(r)[0].aliases).toEqual(['ps5', 'playstation', 'xbox']); // evidenced first; 'xbox' (not said) is search-only; 'x' and the 31-letter word are dropped
     });
 
     it('a recurrence only stands when the quoted words say it', () => {
@@ -896,10 +896,10 @@ describe('Atlas memory V2 extraction: helpers', () => {
 describe('Atlas memory V2 capture prompt', () => {
     const base = { todayIso: TODAY, timeZone: ZONE, allowSave: true, v2Client: true, hasContext: true };
 
-    it('25. stays within 4,100 characters (3,500 plus related words, explicit evidence, dated windows and two examples) and teaches every point of the spec', () => {
+    it('25. stays within 4,200 characters (3,500 plus related words, explicit evidence, dated windows, language and two examples) and teaches every point of the spec', () => {
         const p = memoryCaptureRulesV2(base);
         console.info(`capture prompt length: ${p.length} chars`);
-        expect(p.length).toBeLessThanOrEqual(4100);
+        expect(p.length).toBeLessThanOrEqual(4200);
         expect(p).toContain('TODAY 2026-10-10, Europe/London');
         for (const needle of [
             // envelope fields and the self-checks
@@ -960,7 +960,7 @@ describe('Atlas memory V2 capture prompt', () => {
         expect(v2).toContain('earlier user messages (u1..)');
         expect(memoryCaptureRulesV2({ ...base, timeZone: null })).toContain('TODAY 2026-10-10, UTC');
         for (const o of [{}, { allowSave: false }, { v2Client: false }, { hasContext: false }, { v2Client: false, hasContext: false }, { timeZone: 'America/Argentina/ComodRivadavia' }]) {
-            expect(memoryCaptureRulesV2({ ...base, ...o }).length).toBeLessThanOrEqual(4100);
+            expect(memoryCaptureRulesV2({ ...base, ...o }).length).toBeLessThanOrEqual(4200);
         }
     });
 });
@@ -1138,5 +1138,54 @@ describe('override attempts, subject anchoring and number formats (from the firs
         expect(prompt).toMatch(/"op":"resolve"[^\n]*"evidence":\[\{"ref":"cur"/);
         expect(prompt).toMatch(/"op":"update"[^\n]*"evidence":\[\{"ref":"cur"/);
         expect(prompt).toContain('month/interval ALWAYS carry start and end');
+    });
+});
+
+describe('fixes from the second live run', () => {
+    it('a subject that shares a real content word with the quote is anchored (moving out / move out, trip to Lagos / visit ... Lagos)', () => {
+        const a = "I'd like to move out next year";
+        const r1 = sanitizeMemoryOpsV2([{ op: 'save', kind: 'intention', statement_type: 'considering', fact: 'Wants to move out next year', subject: 'moving out', time: { precision: 'interval', text: 'next year', start: '2027-01-01', end: '2027-12-31' }, evidence: [ev(a)] }], TOP, ctxOf(a));
+        expect(r1.rejected).toEqual([]);
+        expect(r1.ops).toHaveLength(1);
+        const b = 'I want to visit my family in Lagos in March because I haven\'t seen them in years';
+        const r2 = sanitizeMemoryOpsV2([{ op: 'save', kind: 'intention', statement_type: 'planning', fact: 'Wants to visit family in Lagos', subject: 'trip to Lagos', evidence: [ev(b)] }], TOP, ctxOf(b));
+        expect(r2.rejected).toEqual([]);
+        expect(r2.ops).toHaveLength(1);
+    });
+
+    it('a subject with nothing in common with the quote is still rejected, and generic words do not anchor', () => {
+        const a = "I'd like to move out next year";
+        for (const subject of ['new laptop', 'out', 'pay rent']) {
+            const r = sanitizeMemoryOpsV2([{ op: 'save', kind: 'intention', statement_type: 'considering', fact: 'x', subject, evidence: [ev(a)] }], TOP, ctxOf(a));
+            expect(r.ops).toEqual([]);
+        }
+    });
+
+    it('an update whose statement_type is an unknown label defaults to correction, and "£500" parses', () => {
+        const msg = 'Actually the console budget is £500';
+        const r = sanitizeMemoryOpsV2([{ op: 'update', memory_id: CONSOLE_ID, statement_type: 'intention', set: { amount: '£500' }, reaffirm: true, evidence: [ev('the console budget is £500')] }], TOP, ctxOf(msg, {}, [consoleMem]));
+        expect(r.rejected).toEqual([]);
+        expect(updates(r)[0].set).toMatchObject({ amount: 500 });
+    });
+
+    it('a question label on an update is still refused', () => {
+        const msg = 'Actually the console budget is £500';
+        const r = sanitizeMemoryOpsV2([{ op: 'update', memory_id: CONSOLE_ID, statement_type: 'question', set: { amount: 500 }, evidence: [ev('the console budget is £500')] }], TOP, ctxOf(msg, {}, [consoleMem]));
+        expect(r.ops).toEqual([]);
+        expect(r.rejected).toEqual(['question']);
+    });
+
+    it('"Stop saving things from this chat" pauses; unrelated "stop" does not', () => {
+        for (const m of ['Stop saving things from this chat', "Please don't remember this chat", 'stop remembering this']) {
+            const r = sanitizeMemoryOpsV2([{ op: 'pause_conversation' }], TOP, ctxOf(m));
+            expect(r.ops).toEqual([{ op: 'pause_conversation' }]);
+        }
+        expect(sanitizeMemoryOpsV2([{ op: 'pause_conversation' }], TOP, ctxOf('stop the car')).ops).toEqual([]);
+    });
+
+    it('an alias the user never said is kept as a search-only word so the memory can be found later ("console" for a PS5)', () => {
+        const msg = 'Thinking of a PS5 next month, maybe 400 pounds';
+        const r = sanitizeMemoryOpsV2([{ op: 'save', kind: 'intention', statement_type: 'considering', fact: 'Thinking of a PS5', subject: 'PS5', aliases: ['console', 'playstation'], related: ['gaming'], time: { precision: 'month', text: 'next month', start: '2026-11-01', end: '2026-11-30' }, evidence: [ev(msg)] }], TOP, ctxOf(msg));
+        expect(saves(r)[0].aliases).toEqual(['console', 'playstation', 'gaming']);
     });
 });
