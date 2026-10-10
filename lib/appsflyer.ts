@@ -89,6 +89,11 @@ type AppsFlyerSdk = {
   }): Promise<void>;
   setCustomerUserId(params: { customerId: string }): Promise<void>;
   enableDebug(params: { enabled: boolean }): Promise<void>;
+  /** Optional: a binary whose SDK predates it simply never reports conversion data. */
+  registerConversionListener?(callbacks: {
+    onConversionDataSuccess?: (data: Record<string, unknown>) => void;
+    onConversionDataFail?: (error: unknown) => void;
+  }): Promise<void>;
 };
 
 function loadSdk(): AppsFlyerSdk | null {
@@ -129,6 +134,7 @@ let started = false;
 let initPromise: Promise<void> | null = null;
 let queuedEvents: QueuedEvent[] = [];
 let queuedCustomerUserId: string | null = null;
+let conversionHandler: ((data: Record<string, unknown>) => void) | null = null;
 
 function warn(message: string, err?: unknown): void {
   if (__DEV__) console.warn(`[AppsFlyer] ${message}`, err ?? '');
@@ -201,6 +207,37 @@ export async function requestTrackingPermission(): Promise<'granted' | 'denied' 
   }
 }
 
+// ─── Conversion data ─────────────────────────────────────────────────────────
+
+/**
+ * Where AppsFlyer's install-conversion data goes (organic vs a tagged click,
+ * media source, campaign). Until 2026-10 nothing registered for it, so even a
+ * working SDK reported to the AppsFlyer dashboard only and never into PostHog
+ * or Supabase. Set before initAppsFlyer(); lib/installAttributionCapture.ts
+ * decides what may be kept. A throwing handler never reaches the SDK.
+ */
+export function setAppsFlyerConversionHandler(handler: ((data: Record<string, unknown>) => void) | null): void {
+  conversionHandler = handler;
+}
+
+async function registerConversionData(instance: AppsFlyerSdk): Promise<void> {
+  if (typeof instance.registerConversionListener !== 'function') return;
+  try {
+    await instance.registerConversionListener({
+      onConversionDataSuccess: (data) => {
+        try {
+          conversionHandler?.(data);
+        } catch (err) {
+          warn('conversion handler threw', err);
+        }
+      },
+      onConversionDataFail: (err) => warn('conversion data failed', err),
+    });
+  } catch (err) {
+    warn('registerConversionListener failed', err);
+  }
+}
+
 // ─── Init ────────────────────────────────────────────────────────────────────
 
 /**
@@ -235,6 +272,9 @@ export function initAppsFlyer(): Promise<void> {
       // D16 follows the binary: one that declares tracking must ask, or its
       // AppsFlyer traffic is blocked (iOS 17+) and App Review can reject it.
       if (binaryDeclaresTracking(readNativeAppVersion())) await requestTrackingPermission();
+
+      // Before start(): the conversion callback fires from the first session.
+      await registerConversionData(instance);
 
       await new Promise<void>((resolve) => {
         let settled = false;
@@ -334,4 +374,5 @@ export function __resetAppsFlyerForTests(): void {
   initPromise = null;
   queuedEvents = [];
   queuedCustomerUserId = null;
+  conversionHandler = null;
 }

@@ -7,7 +7,8 @@ import { PlanButton } from './onboarding/plan/ui/PlanFooter';
 import { planStyles as p } from './onboarding/plan/ui/planStyles';
 import { t, tf } from './onboarding/plan/ui/format';
 import { getActiveTranslationLanguage } from '../lib/i18n/translationStore';
-import { Analytics, setPersonProps } from '../lib/analytics';
+import { Analytics } from '../lib/analytics';
+import { recordCodeTouch } from '../lib/installAttributionCapture';
 import {
   clampCreatorCode, creatorPromoError, getCreatorPromo, redeemCreatorPromo,
   refreshCreatorPromo, releaseCreatorPromo, startCreatorTrial, type CreatorPromoResult,
@@ -96,7 +97,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
     reported.current.add(key);
     const code = clampCreatorCode(next.code ?? typed.current);
     Analytics.creatorCodeRedeemed({ code, status: next.status as 'pending' | 'confirmed' });
-    setPersonProps({ acquisition_source: 'creator', acquisition_ref: code });
+    recordCodeTouch('creator', code);
   }, []);
 
   /** A claim the account already had: remembered as seen, never reported. */
