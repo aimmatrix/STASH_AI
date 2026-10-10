@@ -1246,3 +1246,16 @@ describe('a mood is not a habit', () => {
         }
     });
 });
+
+describe('typo tolerance for the subject', () => {
+    const run = (msg: string, subject: string) => sanitizeMemoryOpsV2([{ op: 'save', kind: 'intention', statement_type: 'considering', fact: `Considering ${subject}`, subject, evidence: [ev(msg)] }], TOP, ctxOf(msg));
+    it('a one- or two-letter slip still anchors the subject the model corrected', () => {
+        expect(run('thinkin of buyin a consle nxt month', 'console').ops).toHaveLength(1);
+        expect(run('thinking of a new laptpo next month', 'laptop').ops).toHaveLength(0); // transposition is 2 edits on a 6-letter word: too far
+    });
+    it('different words are not typos of each other', () => {
+        for (const [msg, subject] of [['thinking of a console next month', 'camera'], ['thinking of a holiday next month', 'hospital'], ['thinking of a laptop next month', 'lipstick']]) {
+            expect(run(msg, subject).ops).toEqual([]);
+        }
+    });
+});

@@ -84,10 +84,24 @@ const anchorKey = (w: string): string => stem(w).replace(/e$/, '');
  * an invented one (an assistant suggestion) and stays rejected.
  */
 function sharesContentWord(subject: string, text: string): boolean {
-    const have = new Set((foldText(text).match(/[\p{L}\p{N}]{3,}/gu) ?? []).map(anchorKey));
+    const words = foldText(text).match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+    const have = new Set(words.map(anchorKey));
     return (foldText(subject).match(/[\p{L}\p{N}]{4,}/gu) ?? [])
         .filter((w) => !CONTENT_STOP.has(w) && !ANCHOR_STOP.has(w))
-        .some((w) => have.has(anchorKey(w)));
+        .some((w) => have.has(anchorKey(w)) || (w.length >= 5 && words.some((x) => closeSpelling(w, x))));
+}
+
+/** Edit distance <= 1 for 5-7 letter words, <= 2 from 8 letters: "consle" for "console", "tution" for "tuition". */
+function closeSpelling(a: string, b: string): boolean {
+    const max = a.length >= 8 ? 2 : 1;
+    if (Math.abs(a.length - b.length) > max || b.length < 4) return false;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+        const cur = [i];
+        for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        prev = cur;
+    }
+    return prev[b.length] <= max;
 }
 
 const CONTENT_STOP = new Set([
