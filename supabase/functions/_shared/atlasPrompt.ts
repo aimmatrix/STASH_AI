@@ -1123,7 +1123,52 @@ export function atlasResponseSchema(d: AtlasTurnDerived): Record<string, unknown
         properties.action_proposal = nullable({ type: 'OBJECT', properties: p, required, propertyOrdering: order });
         ordering.push('action_proposal');
     }
-    if (d.memory?.capture) {
+    if (d.memory?.capture && d.memory.v2) {
+        // V2 raw ops (atlasMemoryExtract.ts documents the format); V1 turns keep the shape below.
+        const str = nullable({ type: 'STRING' });
+        const strList = nullable({ type: 'ARRAY', items: { type: 'STRING' } });
+        const time = nullable({
+            type: 'OBJECT',
+            properties: {
+                precision: nullable({ type: 'STRING', enum: ['exact', 'month', 'interval', 'approximate', 'none'] }),
+                text: str, date: str, start: str, end: str,
+            },
+        });
+        const fields = {
+            kind: nullable({ type: 'STRING', enum: ['commitment', 'saving_intention', 'intention', 'circumstance', 'preference', 'pattern'] }),
+            fact: str, subject: str, strength: nullable({ type: 'STRING', enum: ['considering', 'planning', 'committed'] }),
+            condition: str, reason: str, amount: nullable({ type: 'NUMBER' }), currency_code: str,
+            amount_basis: nullable({ type: 'STRING', enum: ['stated', 'approximate', 'budget'] }),
+            time, recurrence: nullable({ type: 'STRING', enum: ['one_off', 'weekly', 'monthly', 'yearly'] }),
+            aliases: strList, related: strList, occurrence_key: str,
+        };
+        properties.memory_ops = {
+            type: 'ARRAY',
+            items: {
+                type: 'OBJECT',
+                properties: {
+                    op: { type: 'STRING', enum: ['save', 'update', 'resolve', 'suppress_callbacks', 'forget', 'forget_all', 'pause_conversation'] },
+                    memory_id: str,
+                    statement_type: str,
+                    relation: nullable({ type: 'STRING', enum: ['new', 'refines', 'contradicts', 'closes'] }),
+                    ...fields,
+                    set: nullable({ type: 'OBJECT', properties: fields }),
+                    clear: strList,
+                    reaffirm: nullable({ type: 'BOOLEAN' }),
+                    outcome: nullable({ type: 'STRING', enum: ['paid', 'fulfilled', 'cancelled', 'retracted'] }),
+                    reason_codes: strList,
+                    evidence: nullable({
+                        type: 'ARRAY',
+                        items: { type: 'OBJECT', properties: { ref: { type: 'STRING' }, quote: { type: 'STRING' } }, required: ['ref', 'quote'] },
+                    }),
+                },
+                required: ['op'],
+            },
+        };
+        properties.memory_no_save = nullable({ type: 'BOOLEAN' });
+        properties.memory_callback_id = str;
+        ordering.push('memory_ops', 'memory_no_save', 'memory_callback_id');
+    } else if (d.memory?.capture) {
         properties.memory_ops = {
             type: 'ARRAY',
             items: {

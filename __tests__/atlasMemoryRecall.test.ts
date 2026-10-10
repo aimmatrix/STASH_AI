@@ -494,3 +494,18 @@ describe('MEMORY_RULES_V2', () => {
         expect(MEMORY_RULES_V2).not.toMatch(/(?<!Never )say you (?:saved|remembered)/i);
     });
 });
+
+describe('asking what Atlas has saved', () => {
+    const make = (id: string, subject: string) => row({ id, subject, entity_key: subject, fact: `About ${subject}`, aliases: [] });
+    const rows = [make('a1', 'console'), make('a2', 'tuition'), make('a3', 'rent')];
+    const pick = (msg: string) => selectMemoriesV2(rows, { userMessage: msg, recentUserText: '', todayIso: '2026-10-10', nowIso: '2026-10-10T12:00:00Z', affordability: false }).selected.map((s) => s.id).sort();
+
+    it('lists every active memory when the user asks what Atlas knows', () => {
+        for (const q of ['What do you know about my plans?', 'what have I told you?', "What's in your memory?", 'what are my plans', 'Show me my commitments']) {
+            expect(pick(q)).toEqual(['a1', 'a2', 'a3']);
+        }
+    });
+    it('does not list anything for an unrelated question or a question that merely says "know"', () => {
+        for (const q of ['how do I change my currency?', 'do you know a good coffee place nearby?', 'what do you think of oat milk?']) expect(pick(q)).toEqual([]);
+    });
+});

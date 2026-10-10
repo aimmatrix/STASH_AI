@@ -441,6 +441,17 @@ function byCriticalDate(a: Candidate, b: Candidate): number {
  * focus row, then critical rows (affordability turns), then relevant rows.
  * `omittedCritical` counts unresolved commitments that qualified but did not fit.
  */
+/**
+ * The user is asking what Atlas has saved ("what do you know about my plans?",
+ * "what have I told you?"), which names no topic. English cues only; other
+ * languages fall back to ordinary relevance. Never a reason to bring anything
+ * up unprompted: it only applies to a message that asks for the list.
+ */
+const ASKS_ABOUT_MEMORY_RE = /\bwhat (?:do|did|can) you (?:know|remember|recall|have (?:saved|noted|stored)|saved|noted)\b|\bwhat (?:have|had) i (?:told|said to) you\b|\bwhat(?:'s| is| was) (?:saved |stored )?(?:in|on) (?:your|my|the|atlas'?s?) (?:memory|notes)\b|\bwhat are my (?:plans|goals|commitments)\b|\b(?:list|show|tell) (?:me )?(?:my|the|all my) (?:plans|commitments|memories|saved things)\b|\bremind me (?:what|of what) i (?:told|said)\b/i;
+export function asksAboutMemory(message: string): boolean {
+    return ASKS_ABOUT_MEMORY_RE.test(String(message ?? '').normalize('NFKC').replace(/[\u2018\u2019]/g, "'"));
+}
+
 export function selectMemoriesV2(rows: readonly MemoryRowV2[], opts: SelectOptionsV2): SelectionResultV2 {
     const max = Math.max(0, Math.floor(opts.max ?? MEMORY_SELECT_MAX));
     const maxChars = Math.max(0, Math.floor(opts.maxChars ?? MEMORY_SELECT_MAX_CHARS));
@@ -474,7 +485,9 @@ export function selectMemoriesV2(rows: readonly MemoryRowV2[], opts: SelectOptio
         }).sort(byCriticalDate)
         : [];
     const criticalIds = new Set(critical.map((c) => c.row.id));
-    const relevant = pool.filter((c) => isRelevant(c) && !criticalIds.has(c.row.id)).sort(byRelevance);
+    // Asking for the list: every active memory is on topic; ordinary ranking (score, freshness, recency) orders them.
+    const wantsList = asksAboutMemory(opts.userMessage);
+    const relevant = pool.filter((c) => (wantsList || isRelevant(c)) && !criticalIds.has(c.row.id)).sort(byRelevance);
 
     const chosen = new Map<string, SelectedMemoryV2>();
     let chars = 0;

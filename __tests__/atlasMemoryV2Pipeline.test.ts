@@ -7,7 +7,7 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { buildAtlasSystemPrompt, deriveAtlasTurn, type AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
+import { atlasResponseSchema, buildAtlasSystemPrompt, deriveAtlasTurn, type AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
 import { finalizeAtlasResponse } from '../supabase/functions/_shared/atlasResponse';
 import { MEMORY_CAP, MEMORY_V2_CAP, PROPOSAL_KINDS, V1_FLOOR_KINDS } from '../supabase/functions/_shared/clientCaps';
 import { extractRawMemoryV2, sanitizeMemoryOpsV2 } from '../supabase/functions/_shared/atlasMemoryExtract';
@@ -194,5 +194,23 @@ describe('capture through extraction, finaliser and envelope', () => {
         const env = JSON.parse(finalizeAtlasResponse({ text: reply({ memory_ops: [saveOp({})] }) }, turn('Thinking next month I should buy a console', [])).envelope);
         expect(env.action_proposal ?? null).toBeNull();
         expect(PROPOSAL_KINDS.length).toBeGreaterThan(0);
+    });
+});
+
+describe('structured-output schema (optional, off by default)', () => {
+    const itemProps = (t: AtlasTurnInput) => ((atlasResponseSchema(deriveAtlasTurn(t)).properties as any).memory_ops.items.properties) as Record<string, unknown>;
+    it('a V2 turn describes V2 ops (strength, time windows, evidence) and the two extra top-level fields', () => {
+        const t = turn('Thinking next month I should buy a console', []);
+        const props = itemProps(t);
+        for (const k of ['strength', 'time', 'evidence', 'set', 'clear', 'outcome', 'related', 'aliases', 'statement_type']) expect(props).toHaveProperty(k);
+        const top = atlasResponseSchema(deriveAtlasTurn(t)).properties as Record<string, unknown>;
+        expect(top).toHaveProperty('memory_no_save');
+        expect(top).toHaveProperty('memory_callback_id');
+    });
+    it('a turn without V2 memory keeps the V1 op shape', () => {
+        const t = turn('hi', [], [], { memory: { state: 'on', rows: [], focusId: null, todayIso: TODAY } });
+        const props = itemProps(t);
+        expect(props).toHaveProperty('source_quote');
+        expect(props).not.toHaveProperty('strength');
     });
 });
