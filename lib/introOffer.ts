@@ -108,7 +108,7 @@ export function confirmedPaidIntroPriceString(
 
 /**
  * What the FIRST charge of a purchase actually was, for revenue reporting
- * (AppsFlyer af_revenue). `startedOnPaidIntro` must come from the store's own
+ * (the revenue figure in analytics). `startedOnPaidIntro` must come from the store's own
  * answer about what was bought (the entitlement's period type, see
  * lib/subscription.purchasePackage `isPaidIntro`), never from what the paywall
  * advertised: only then is the first charge the intro price ("£3.99") instead of

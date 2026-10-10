@@ -117,11 +117,9 @@ describe('analytics_canonical_views', () => {
 describe('the app wires the attribution block', () => {
     const layout = fs.readFileSync(path.join(__dirname, '..', 'app', '_layout.tsx'), 'utf8');
 
-    it('sets the AppsFlyer conversion handler before init, and reads the install source at the same moment', () => {
-        const setAt = layout.indexOf('setAppsFlyerConversionHandler(recordAppsFlyerConversion)');
-        expect(setAt).toBeGreaterThan(0);
-        expect(layout.indexOf('void initInstallAttribution()')).toBeGreaterThan(setAt);
-        expect(layout.indexOf('void initAppsFlyer()')).toBeGreaterThan(setAt);
+    it('reads the install source once the app is interactive, and no longer starts AppsFlyer', () => {
+        expect(layout).toContain('void initInstallAttribution()');
+        expect(layout.toLowerCase()).not.toContain('appsflyer');
     });
 
     it('records a campaign deep link, a web hand-off, and syncs the record for a real account once per launch', () => {

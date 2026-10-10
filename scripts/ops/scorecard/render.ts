@@ -273,7 +273,7 @@ function acquisition(input: ScorecardInput): string {
             .map((r) => [...r.slice(0, 5), rate(num(r[5]), total)]);
         const cappedSrc = cap(srcRows, 'source');
         out.push(table(['Market', 'Source', 'Campaign', 'Method (how we know)', 'Confidence', 'First opens ÷ all non-internal'], cappedSrc.rows), cappedSrc.note, '',
-            '_`unknown` is an honest answer. iOS App Store campaign links are invisible to the app: Apple reports them per campaign in App Store Connect, never per install. AppsFlyer "organic" is stored as unknown/low, because it also covers every creator link that was not a OneLink._', '');
+            '_`unknown` is an honest answer. iOS App Store campaign links are invisible to the app: Apple reports them per campaign in App Store Connect, never per install. Nothing the app can see distinguishes an organic install from an untagged creator link, so it is stored as unknown._', '');
     }
 
     out.push('### 1b. New registered accounts by source', '');
