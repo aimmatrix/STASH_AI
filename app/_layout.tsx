@@ -54,10 +54,8 @@ import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
 import { RoundupToast } from '../components/RoundupToast';
 import { scheduleAppRatingNotification, scheduleWeeklySummaryNotification } from '../lib/notificationService';
 import { runEnvCheck } from '../lib/envCheck';
-import { initAppsFlyer, setAppsFlyerConversionHandler } from '../lib/appsflyer';
 import {
   initInstallAttribution,
-  recordAppsFlyerConversion,
   recordCodeTouch,
   recordDeepLinkTouch,
   syncAttributionToProfile,
@@ -699,25 +697,13 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     setBalanceCheckInSource(null);
   }, [realUserId]);
 
-  // AppsFlyer: start the SDK once the app is actually interactive, not at
-  // module load, so nothing it does lands on the splash screen (whether it
-  // asks for tracking permission first is lib/appsflyer.ts's call). No user
-  // needed: the install is what's being attributed, and sign-in later attaches
-  // the customer user id via identifyUser(). No-ops entirely on Android, in
-  // Expo Go, and in any build without the AppsFlyer keys.
-  //
-  // Install attribution (lib/installAttribution.ts): the same moment, so the
-  // Play Install Referrer is read (Android), the baseline source record is
-  // written, and AppsFlyer's conversion data (iOS binaries that carry the SDK)
-  // flows into that record instead of dying in the AppsFlyer dashboard. The
-  // handler is set BEFORE initAppsFlyer(): the callback fires from the first
-  // session. Nothing here may throw; the record stays 'unknown' if a source is
-  // missing.
+  // Install attribution (lib/installAttribution.ts): once the app is actually interactive, not
+  // at module load, so nothing it does lands on the splash screen. The Play Install Referrer is
+  // read (Android) and the baseline source record is written. Nothing here may throw; the record
+  // stays 'unknown' if a source is missing.
   useEffect(() => {
     const timer = setTimeout(() => {
-      setAppsFlyerConversionHandler(recordAppsFlyerConversion);
       void initInstallAttribution();
-      void initAppsFlyer();
     }, SPLASH_TOTAL_MS);
     return () => clearTimeout(timer);
   }, []);

@@ -12,8 +12,7 @@ describe('OTA release gate', () => {
   const debugId = '4458290b-c15a-49a4-8341-9607b2f079fe';
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-release-test-'));
-    env = Object.fromEntries([...deriveRequiredPublicNames(), 'POSTHOG_PROJECT_TOKEN', 'POSTHOG_HOST',
-      'APPSFLYER_DEV_KEY', 'APPSFLYER_APP_ID'].map(n => [n, `value-for-${n}`]));
+    env = Object.fromEntries([...deriveRequiredPublicNames(), 'POSTHOG_PROJECT_TOKEN', 'POSTHOG_HOST'].map(n => [n, `value-for-${n}`]));
     fs.mkdirSync(path.dirname(path.join(dir, bundle)), { recursive: true });
     fs.writeFileSync(path.join(dir, bundle), Buffer.from([...Object.values(env), debugId].join('\0')));
     fs.writeFileSync(path.join(dir, `${bundle}.map`), JSON.stringify({ debugId }));

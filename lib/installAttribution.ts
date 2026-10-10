@@ -9,13 +9,11 @@
  *     `&referrer=` (utm_source=…&utm_campaign=…). Deterministic, first launch.
  *   - iOS: an App Store campaign link (`?pt=…&ct=…`) is invisible to the app.
  *     Apple reports it per campaign in App Store Connect only, never per
- *     install. The app can learn only (a) what AppsFlyer's conversion callback
- *     says (organic vs a tagged OneLink/ad click), (b) a code the person
- *     redeemed, (c) a web money-check handoff, (d) a utm on a link that opens
- *     the app. Everything else stays 'unknown' on purpose.
- *   - AppsFlyer "Organic" does NOT mean the install was organic. It means no
- *     AppsFlyer-trackable click was matched, which includes every creator link
- *     that was not a OneLink. It is stored as unknown/low, never as 'organic'.
+ *     install. The app can learn only (a) a code the person redeemed, (b) a web
+ *     money-check handoff, (c) a utm on a link that opens the app. Everything
+ *     else stays 'unknown' on purpose. (AppsFlyer was removed in Oct 2026; its
+ *     'appsflyer' method stays a reserved value so the TypeScript ranking keeps
+ *     matching the database's acquisition_rank().)
  *   - A utm on a link that opens an EXISTING install (lifecycle email, push) is
  *     re-engagement, not acquisition. Those sources never claim acquisition.
  *
@@ -163,56 +161,6 @@ export function touchFromInstallReferrer(raw: unknown): AttributionTouch | null 
         campaign: cleanCampaign(q.utm_campaign),
         method: 'play_install_referrer',
         confidence: organicStore ? 'low' : 'high',
-    };
-}
-
-const APPSFLYER_MEDIA_SOURCES: Record<string, string> = {
-    apple_search_ads: 'apple_search_ads',
-    applesearchads: 'apple_search_ads',
-    googleadwords_int: 'google_ads',
-    google_ads: 'google_ads',
-    facebook_ads: 'meta',
-    facebook: 'meta',
-    instagram: 'instagram',
-    tiktok_for_business: 'tiktok',
-    tiktok: 'tiktok',
-    snapchat_int: 'snapchat',
-    snapchat: 'snapchat',
-};
-
-function truthy(value: unknown): boolean {
-    return value === true || value === 'true' || value === 1 || value === '1';
-}
-
-/**
- * AppsFlyer conversion data → touch. Only the install's own conversion counts
- * (`is_first_launch`); later callbacks repeat it. 'Organic' is stored as
- * unknown/low (see the header). `media_source` goes through a static map, and
- * an unmapped network becomes 'other'. The callback payload shape differs by
- * SDK version, so a nested `data` object is unwrapped.
- */
-export function touchFromAppsFlyer(payload: unknown): AttributionTouch | null {
-    if (!payload || typeof payload !== 'object') return null;
-    let data = payload as Record<string, unknown>;
-    if (data.data && typeof data.data === 'object') data = data.data as Record<string, unknown>;
-    if (!truthy(data.is_first_launch)) return null;
-
-    const status = lower(data.af_status);
-    if (status === 'organic') {
-        return { source: 'unknown', medium: null, campaign: null, method: 'appsflyer', confidence: 'low' };
-    }
-    if (status !== 'non-organic') return null;
-
-    const media = foldKey(data.media_source);
-    if (media.length === 0 || media === 'restricted') {
-        return { source: 'unknown', medium: null, campaign: null, method: 'appsflyer', confidence: 'low' };
-    }
-    return {
-        source: APPSFLYER_MEDIA_SOURCES[media] ?? cleanSource(media) ?? 'other',
-        medium: null,
-        campaign: cleanCampaign(data.campaign),
-        method: 'appsflyer',
-        confidence: 'medium',
     };
 }
 
