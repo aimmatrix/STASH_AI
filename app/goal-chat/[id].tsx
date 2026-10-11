@@ -11,6 +11,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import type { ChatAttachment, ChatMessage, SendReplyContext } from '../../hooks/useGoalChat';
+import { useKeyboardInset } from '../../hooks/useKeyboardInset';
 import { useGoalChat } from '../../hooks/useGoalChat';
 import { useGoalChatReceipts, formatReceipt } from '../../hooks/useGoalChatReceipts';
 import { useGroupTyping } from '../../hooks/useGroupTyping';
@@ -184,17 +185,21 @@ export default function GoalChatScreen() {
     // indicator. But only when the keyboard is closed — once it's open, the
     // keyboard itself provides that clearance, and adding insets.bottom on
     // top of it would leave a dead gap between the keyboard and composer.
-    const [keyboardVisible, setKeyboardVisible] = useState(false);
+    // iOS: measure the keyboard ourselves (see hooks/useKeyboardInset) —
+    // KeyboardAvoidingView left the composer under the keyboard on some phones.
+    const keyboardContainerRef = useRef<View>(null);
+    const iosKeyboard = useKeyboardInset(keyboardContainerRef);
+    const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
     useEffect(() => {
-        const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-        const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-        const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
-        const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+        if (Platform.OS === 'ios') return;
+        const showSub = Keyboard.addListener('keyboardDidShow', () => setAndroidKeyboardVisible(true));
+        const hideSub = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardVisible(false));
         return () => {
             showSub.remove();
             hideSub.remove();
         };
     }, []);
+    const keyboardVisible = Platform.OS === 'ios' ? iosKeyboard.keyboardVisible : androidKeyboardVisible;
 
     const [input, setInput] = useState('');
     const [selection, setSelection] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
@@ -1630,10 +1635,14 @@ export default function GoalChatScreen() {
             />
 
             <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+                behavior="height"
+                enabled={Platform.OS !== 'ios'}
                 style={{ flex: 1 }}
             >
+                <View
+                    ref={keyboardContainerRef}
+                    style={{ flex: 1, paddingBottom: Platform.OS === 'ios' ? iosKeyboard.inset : 0 }}
+                >
                 {loading && messages.length === 0 ? (
                     <View style={styles.loading}>
                         <ActivityIndicator color={C.muted} />
@@ -1913,6 +1922,7 @@ export default function GoalChatScreen() {
                     >
                         <ArrowUp size={18} color={canSend ? C.onUser : C.mutedDim} strokeWidth={2.4} />
                     </Pressable>
+                </View>
                 </View>
             </KeyboardAvoidingView>
 
