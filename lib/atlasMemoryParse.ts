@@ -12,17 +12,59 @@
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
+/** The kinds a `memory.v1` server writes. A V1 offer candidate (no `v: 2`) carries only these. */
 export const MEMORY_KINDS = ['commitment', 'saving_intention', 'circumstance', 'preference'] as const;
 export type MemoryKind = typeof MEMORY_KINDS[number];
+/**
+ * Atlas memory V2 enums. MIRRORED BY HAND from supabase/functions/_shared/atlasMemoryV2Types.ts
+ * (a different runtime: the app cannot import it). __tests__/atlasMemoryV2Client.test.tsx
+ * asserts these arrays equal the server's, so a drift fails a test, not a user.
+ */
+export const MEMORY_KINDS_V2 = ['commitment', 'saving_intention', 'intention', 'circumstance', 'preference', 'pattern'] as const;
+export type MemoryKindV2 = typeof MEMORY_KINDS_V2[number];
+/** A row whose kind this build does not know: still listed, generically, never dropped. */
+export type MemoryRowKind = MemoryKindV2 | 'unknown';
+export const INTENT_STRENGTHS = ['considering', 'planning', 'committed'] as const;
+export type IntentStrength = typeof INTENT_STRENGTHS[number];
+export const MEMORY_OUTCOMES = ['paid', 'fulfilled', 'cancelled', 'retracted'] as const;
+export type MemoryOutcome = typeof MEMORY_OUTCOMES[number];
+export const TIME_PRECISIONS = ['exact', 'month', 'interval', 'approximate', 'none'] as const;
+export type TimePrecision = typeof TIME_PRECISIONS[number];
+export const AMOUNT_BASES = ['stated', 'approximate', 'budget'] as const;
+export type AmountBasis = typeof AMOUNT_BASES[number];
+
 export const MEMORY_DUE_PRECISIONS = ['exact', 'month', 'approximate', 'none'] as const;
 export type MemoryDuePrecision = typeof MEMORY_DUE_PRECISIONS[number];
 export const MEMORY_RECURRENCES = ['one_off', 'weekly', 'monthly', 'yearly'] as const;
 export type MemoryRecurrence = typeof MEMORY_RECURRENCES[number];
 export type MemoryCertainty = 'stated' | 'tentative';
 
-/** A memory the user can offer to save (opt-in card). */
+/** When it happens, anchored to the day the user said it (never re-derived from today). */
+export interface MemoryTime {
+    precision: TimePrecision;
+    due_date: string | null;
+    window_start: string | null;
+    window_end: string | null;
+    /** The user's own phrase, kept so the meaning can be re-read. */
+    text: string | null;
+    anchor_date: string | null;
+    time_zone: string | null;
+}
+
+/** Content-free provenance of a memory: which message evidenced it, and when. Never a quote. */
+export interface MemoryEvidence {
+    source: 'turn' | 'message';
+    ref: string;
+    at: string;
+}
+
+/**
+ * A memory the user can offer to save (opt-in card). The V1 fields are always
+ * present (display + the V1 RPC). `v: 2` marks a V2 candidate, which also
+ * carries the V2 fields and is saved through atlas_memory_save_from_offer_v2.
+ */
 export interface MemoryCandidate {
-    kind: MemoryKind;
+    kind: MemoryKindV2;
     fact: string;
     subject: string;
     amount: number | null;
@@ -32,12 +74,22 @@ export interface MemoryCandidate {
     due_precision: MemoryDuePrecision;
     recurrence: MemoryRecurrence | null;
     certainty: MemoryCertainty;
+    v?: 2;
+    entity_key?: string;
+    aliases?: string[];
+    occurrence_key?: string | null;
+    intent_strength?: IntentStrength | null;
+    condition_text?: string | null;
+    reason_text?: string | null;
+    amount_basis?: AmountBasis | null;
+    time?: MemoryTime;
+    review_after?: string | null;
 }
 
 /** One saved row of public.atlas_memories, as the screen needs it. */
 export interface MemoryRow {
     id: string;
-    kind: MemoryKind;
+    kind: MemoryRowKind;
     fact: string;
     subject: string;
     amount: number | null;
@@ -56,6 +108,26 @@ export interface MemoryRow {
     suggestion_dismissed_at: string | null;
     created_at: string;
     updated_at: string;
+    // ── V2 (all defaulted for a V1 row or an old server) ──
+    /** 1 = legacy row: provenance and strength unknown, shown exactly as V1 showed it. */
+    schema_version: 1 | 2;
+    entity_key: string;
+    aliases: string[];
+    occurrence_key: string | null;
+    /** null = not applicable or unknown (an unrecognised value is dropped, never guessed). */
+    intent_strength: IntentStrength | null;
+    condition_text: string | null;
+    reason_text: string | null;
+    amount_basis: AmountBasis | null;
+    /** `time_precision ?? due_precision`, with the window/anchor columns. */
+    time: MemoryTime;
+    outcome: MemoryOutcome | null;
+    asserted_at: string | null;
+    confirmed_at: string | null;
+    review_after: string | null;
+    evidence: MemoryEvidence[];
+    callback_suppressed_at: string | null;
+    last_callback_at: string | null;
 }
 
 export interface MemorySettings {
@@ -70,6 +142,10 @@ export interface MemorySavedRef {
     id: string;
     fact: string;
     revision: number;
+    /** V2 servers only. An unrecognised kind is omitted. */
+    kind?: MemoryKindV2;
+    /** V2 servers only, on a resolved ref. undefined = the server sent none (V1: paid); null = sent but not recognised. */
+    outcome?: MemoryOutcome | null;
 }
 
 export interface MemoryForgetRequest {
@@ -95,6 +171,8 @@ export interface MemoryEnvelope {
     offer: MemoryOffer | null;
     forget_request: MemoryForgetRequest | null;
     write_failed: boolean;
+    /** V2 servers: the 200-active cap stopped a save. */
+    full: boolean;
 }
 
 // ── Validation helpers ──────────────────────────────────────────────────────
@@ -122,16 +200,108 @@ export const asIsoDay = (v: unknown): string | null => {
 export const oneOf = <T extends string>(list: readonly T[], v: unknown): T | null =>
     typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : null;
 
-const cleanText = (v: unknown, min: number, max: number): string | null => {
+export const cleanText = (v: unknown, min: number, max: number): string | null => {
     if (typeof v !== 'string') return null;
     const s = v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
     return s.length >= min && s.length <= max ? s : null;
 };
 
-/** A candidate the server offered, validated field by field. Anything off -> null (no card). */
+const MAX_TIME_ZONE = 64;
+const MAX_ALIASES = 8;
+
+export const cleanAliases = (v: unknown): string[] => {
+    if (!Array.isArray(v)) return [];
+    const out: string[] = [];
+    for (const item of v) {
+        const a = cleanText(item, 2, 30);
+        if (a && !out.includes(a)) out.push(a);
+        if (out.length >= MAX_ALIASES) break;
+    }
+    return out;
+};
+
+/**
+ * The time columns/object read defensively. `fallbackPrecision` is the V1
+ * `due_precision` (a V1 row, or a V2 row whose `time_precision` is unreadable).
+ * exact needs a real date; any other precision never carries one; an end before
+ * its start is dropped rather than shown backwards.
+ */
+export function parseMemoryTime(raw: {
+    precision?: unknown; due_date?: unknown; window_start?: unknown; window_end?: unknown;
+    text?: unknown; anchor_date?: unknown; time_zone?: unknown;
+}, fallbackPrecision: unknown): MemoryTime {
+    let precision: TimePrecision = oneOf(TIME_PRECISIONS, raw.precision) ?? oneOf(TIME_PRECISIONS, fallbackPrecision) ?? 'none';
+    let dueDate = asIsoDay(raw.due_date);
+    if (precision === 'exact' && !dueDate) precision = 'none';
+    if (precision !== 'exact') dueDate = null;
+    const start = asIsoDay(raw.window_start);
+    let end = asIsoDay(raw.window_end);
+    if (start && end && end < start) end = null;
+    const zone = typeof raw.time_zone === 'string' && raw.time_zone.length > 0 && raw.time_zone.length <= MAX_TIME_ZONE ? raw.time_zone : null;
+    return {
+        precision,
+        due_date: dueDate,
+        window_start: precision === 'exact' || precision === 'none' ? null : start,
+        window_end: precision === 'exact' || precision === 'none' ? null : end,
+        text: raw.text == null ? null : cleanText(raw.text, 1, MAX_DUE_TEXT),
+        anchor_date: asIsoDay(raw.anchor_date),
+        time_zone: zone,
+    };
+}
+
+/** The V1 `due_precision` a V2 time meaning mirrors to ('interval' reads as 'approximate' there). */
+export const duePrecisionOf = (p: TimePrecision): MemoryDuePrecision => (p === 'interval' ? 'approximate' : p);
+
+export function parseEvidence(raw: unknown): MemoryEvidence[] {
+    if (!Array.isArray(raw)) return [];
+    const out: MemoryEvidence[] = [];
+    for (const item of raw.slice(0, 8)) {
+        if (!isRecord(item)) continue;
+        const source = oneOf(['turn', 'message'] as const, item.source);
+        if (!source || typeof item.ref !== 'string' || typeof item.at !== 'string' || !Number.isFinite(Date.parse(item.at))) continue;
+        out.push({ source, ref: item.ref, at: item.at });
+    }
+    return out;
+}
+
+/** The V2 half of an offer candidate, or null when it is not a usable V2 candidate. */
+function parseCandidateV2(raw: Record<string, unknown>, base: MemoryCandidate): MemoryCandidate | null {
+    const kind = oneOf(MEMORY_KINDS_V2, raw.kind);
+    if (!kind) return null;
+    const rawTime = isRecord(raw.time) ? raw.time : {};
+    const time = parseMemoryTime({
+        precision: rawTime.precision, due_date: rawTime.due_date, window_start: rawTime.window_start,
+        window_end: rawTime.window_end, text: rawTime.text, anchor_date: rawTime.anchor_date, time_zone: rawTime.time_zone,
+    }, 'none');
+    const amountBasis = base.amount == null ? null : oneOf(AMOUNT_BASES, raw.amount_basis);
+    return {
+        ...base,
+        kind,
+        due_date: time.due_date,
+        due_text: time.text,
+        due_precision: duePrecisionOf(time.precision),
+        v: 2,
+        entity_key: cleanText(raw.entity_key, 1, 60) ?? base.subject.toLowerCase(),
+        aliases: cleanAliases(raw.aliases),
+        occurrence_key: raw.occurrence_key == null ? null : cleanText(raw.occurrence_key, 1, 40),
+        intent_strength: oneOf(INTENT_STRENGTHS, raw.intent_strength),
+        condition_text: raw.condition_text == null ? null : cleanText(raw.condition_text, 3, 120),
+        reason_text: raw.reason_text == null ? null : cleanText(raw.reason_text, 3, 160),
+        amount_basis: amountBasis,
+        time,
+        review_after: asIsoDay(raw.review_after),
+    };
+}
+
+/**
+ * A candidate the server offered, validated field by field. Anything off -> null
+ * (no card). A candidate with `v: 2` may carry any V2 kind; without it only the
+ * V1 kinds are accepted, exactly as before.
+ */
 export function parseMemoryCandidate(raw: unknown): MemoryCandidate | null {
     if (!isRecord(raw)) return null;
-    const kind = oneOf(MEMORY_KINDS, raw.kind);
+    const isV2 = raw.v === 2;
+    const kind = isV2 ? oneOf(MEMORY_KINDS_V2, raw.kind) : oneOf(MEMORY_KINDS, raw.kind);
     const fact = cleanText(raw.fact, 3, MAX_FACT);
     const subject = cleanText(raw.subject, 1, MAX_SUBJECT);
     if (!kind || !fact || !subject) return null;
@@ -161,10 +331,32 @@ export function parseMemoryCandidate(raw: unknown): MemoryCandidate | null {
     const recurrence = raw.recurrence == null ? null : oneOf(MEMORY_RECURRENCES, raw.recurrence);
     const certainty: MemoryCertainty = raw.certainty === 'tentative' ? 'tentative' : 'stated';
 
-    return {
+    const base: MemoryCandidate = {
         kind, fact, subject, amount, currency_code: currency,
         due_date: dueDate, due_text: dueText, due_precision: precision,
         recurrence, certainty,
+    };
+    return isV2 ? parseCandidateV2(raw, base) : base;
+}
+
+/** The exact object an offer is saved with: the V1 shape for V1, the server's V2 shape (`v: 2` + `time`) for V2. */
+export function memoryCandidatePayload(c: MemoryCandidate): Record<string, unknown> {
+    if (c.v !== 2 || !c.time) return c as unknown as Record<string, unknown>;
+    return {
+        v: 2,
+        kind: c.kind, fact: c.fact, subject: c.subject,
+        entity_key: c.entity_key ?? c.subject.toLowerCase(),
+        aliases: c.aliases ?? [],
+        occurrence_key: c.occurrence_key ?? null,
+        intent_strength: c.intent_strength ?? null,
+        condition_text: c.condition_text ?? null,
+        reason_text: c.reason_text ?? null,
+        amount: c.amount, currency_code: c.currency_code,
+        amount_basis: c.amount_basis ?? null,
+        time: c.time,
+        recurrence: c.recurrence,
+        certainty: c.certainty,
+        review_after: c.review_after ?? null,
     };
 }
 
@@ -177,7 +369,11 @@ export function parseRefs(raw: unknown): MemorySavedRef[] {
         if (!fact) continue;
         const revision = typeof item.revision === 'number' && Number.isInteger(item.revision) && item.revision >= 1
             ? item.revision : 1;
-        out.push({ id: item.id.toLowerCase(), fact, revision });
+        const ref: MemorySavedRef = { id: item.id.toLowerCase(), fact, revision };
+        const kind = oneOf(MEMORY_KINDS_V2, item.kind);
+        if (kind) ref.kind = kind;
+        if (item.outcome != null) ref.outcome = oneOf(MEMORY_OUTCOMES, item.outcome);
+        out.push(ref);
     }
     return out;
 }
@@ -204,7 +400,8 @@ function parseForgetRequest(raw: unknown): MemoryForgetRequest | null {
 /**
  * Validate the envelope's `memory` block. Defensive by design: a malformed
  * block is ignored (null), never half-trusted. Unknown `state` degrades to
- * 'unavailable', which renders nothing.
+ * 'unavailable', which renders nothing. V2 additions (`full`, per-ref
+ * `kind`/`outcome`) are optional: absent from an old server, ignored here.
  */
 export function parseMemoryEnvelope(raw: unknown): MemoryEnvelope | null {
     if (!isRecord(raw)) return null;
@@ -219,27 +416,47 @@ export function parseMemoryEnvelope(raw: unknown): MemoryEnvelope | null {
         offer: parseOffer(raw.offer),
         forget_request: parseForgetRequest(raw.forget_request),
         write_failed: raw.write_failed === true,
+        full: raw.full === true,
     };
 }
 
-export type MemoryNoticeKind = 'saved' | 'updated' | 'paid' | 'failed' | 'paused';
+export type MemoryNoticeKind = 'saved' | 'updated' | 'paid' | 'changed' | 'full' | 'failed' | 'paused';
 
 /**
  * The one quiet line under a reply. Only a CONFIRMED write earns "saved",
- * "updated" or "paid": the arrays are the server's receipt, so an empty array
- * is never reported as saved, and a flag with no receipt says nothing.
- * `write_failed` always wins: a partly failed turn must not claim success.
+ * "updated", "paid" or "changed": the arrays are the server's receipt, so an
+ * empty array is never reported as saved, and a flag with no receipt says
+ * nothing. One line per reply, in this order: full, failed, saved, updated,
+ * resolved.
+ *
+ *  - `full` (the 200-active cap stopped a save) beats `write_failed`: the V2
+ *    server sets both, and "Atlas memory is full" is the true, actionable
+ *    line. It also beats a save in the same reply (a dropped save must not
+ *    hide behind a "Saved" line).
+ *  - `write_failed` beats everything else: a partly failed turn must not
+ *    claim success.
+ *  - Resolved: "paid" only when every resolved ref is paid (a V1 server sends
+ *    no outcome = paid); fulfilled/cancelled/retracted/unrecognised read as
+ *    "Updated in Atlas memory", never "paid".
  */
 export function memoryNoticeKind(memory: MemoryEnvelope | null | undefined): MemoryNoticeKind | null {
     if (!memory) return null;
+    if (memory.state === 'on' && memory.full) return 'full';
     if (memory.write_failed) return 'failed';
     if (memory.state === 'on') {
         if (memory.saved.length > 0) return 'saved';
         if (memory.updated.length > 0) return 'updated';
-        if (memory.resolved.length > 0) return 'paid';
+        if (memory.resolved.length > 0) {
+            return memory.resolved.every((r) => r.outcome === undefined || r.outcome === 'paid') ? 'paid' : 'changed';
+        }
     }
     if (memory.paused) return 'paused';
     return null;
+}
+
+/** How many things the "saved" line counts (1 = "Saved to Atlas memory"). */
+export function memoryNoticeCount(memory: MemoryEnvelope | null | undefined): number {
+    return memory && memoryNoticeKind(memory) === 'saved' ? memory.saved.length : 0;
 }
 
 /** The opt-in card shows only while the user has never decided. */

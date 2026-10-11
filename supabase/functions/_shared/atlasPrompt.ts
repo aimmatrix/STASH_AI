@@ -46,6 +46,8 @@ import {
     isMemoryEligibleTurn, memoryCaptureEnabled, renderMemoryPromptSection, selectMemoriesForTurn,
     type AtlasMemoryInput, type MemoryState, type SelectedMemory,
 } from './atlasMemory.ts';
+import { renderMemoryPromptSectionV2, selectedAsV1, type AtlasMemoryDerivedV2 } from './atlasMemoryV2.ts';
+import { selectMemoriesV2 } from './atlasMemoryRecall.ts';
 
 /**
  * 'on' = tool enabled; 'upsell' = coords sent but user isn't Pro;
@@ -151,6 +153,8 @@ export interface AtlasMemoryDerived {
     todayIso: string;
     /** The model is asked for memory_ops (state on, undecided or paused). */
     capture: boolean;
+    /** V2 turn: the V2 selection and capture context (`selected` above is its V1 projection). */
+    v2?: AtlasMemoryDerivedV2 | null;
 }
 
 /** Flags the handler, the prompt and the finaliser all derive the same way. */
@@ -388,15 +392,38 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
     // proposal linking only, never an input to the checks above.
     let memory: AtlasMemoryDerived | null = null;
     if (input.memory && isMemoryEligibleTurn({ action: 'atlas_chat', persona, voiceCall: voice, roastMode, caps })) {
-        const selected = input.memory.state === 'on' || input.memory.state === 'paused'
-            ? selectMemoriesForTurn(input.memory.rows, {
-                userMessage,
+        const reads = input.memory.state === 'on' || input.memory.state === 'paused';
+        const affordability = intent.primary === 'afford' || purchase != null;
+        const v2in = input.memory.v2;
+        if (v2in) {
+            const selection = reads
+                ? selectMemoriesV2(v2in.rows, {
+                    userMessage,
+                    recentUserText: v2in.recentUserText,
+                    todayIso: input.memory.todayIso,
+                    affordability,
+                    focusId: input.memory.focusId ?? null,
+                    nowIso: v2in.nowIso,
+                })
+                : { selected: [], omittedCritical: 0 };
+            memory = {
+                state: input.memory.state,
+                selected: selectedAsV1(selection),
                 todayIso: input.memory.todayIso,
-                affordability: intent.primary === 'afford' || purchase != null,
-                focusId: input.memory.focusId ?? null,
-            })
-            : [];
-        memory = { state: input.memory.state, selected, todayIso: input.memory.todayIso, capture: memoryCaptureEnabled(input.memory.state) };
+                capture: memoryCaptureEnabled(input.memory.state),
+                v2: { selection, recent: v2in.recent, timeZone: v2in.timeZone, nowIso: v2in.nowIso, v2Client: v2in.v2Client },
+            };
+        } else {
+            const selected = reads
+                ? selectMemoriesForTurn(input.memory.rows, {
+                    userMessage,
+                    todayIso: input.memory.todayIso,
+                    affordability,
+                    focusId: input.memory.focusId ?? null,
+                })
+                : [];
+            memory = { state: input.memory.state, selected, todayIso: input.memory.todayIso, capture: memoryCaptureEnabled(input.memory.state) };
+        }
     }
 
     const derived: AtlasTurnDerived = {
@@ -728,8 +755,11 @@ TROUBLESHOOTING (use this when the user reports a problem):
   "action_proposal": null`;
     // Memory is rendered only for a genuine Atlas text turn (the Solon builder never reads it).
     const memory = turn.persona === 'atlas' ? d.memory : null;
-    const memoryOpsSchemaBlock = memory?.capture ? `,
-  "memory_ops": []` : '';
+    const memoryOpsSchemaBlock = memory?.capture ? (memory.v2 ? `,
+  "memory_ops": [],
+  "memory_no_save": false,
+  "memory_callback_id": null` : `,
+  "memory_ops": []`) : '';
 
     // ── Assembly: static rules first, per-user and per-turn data last. ──────
     const staticCore = `${personaIdentity('atlas')}
@@ -822,7 +852,7 @@ CURRENCY EXCHANGE: ${exchangeRateNote
 ${perUser}${memoryRule(input)}
 
 LIVE FINANCIAL CONTEXT:
-${enrichedContextJSON}${computedBlocks(input, d)}${memory ? renderMemoryPromptSection(memory.selected, memory.state, memory.todayIso) : ''}${greetingRule(d)}
+${enrichedContextJSON}${computedBlocks(input, d)}${memory ? (memory.v2 ? renderMemoryPromptSectionV2(memory.v2, memory.state, memory.todayIso) : renderMemoryPromptSection(memory.selected, memory.state, memory.todayIso)) : ''}${greetingRule(d)}
 
 Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachIntensityTail(coachIntensity) + ATLAS_BREVITY_TAIL}`;
 
@@ -1093,7 +1123,52 @@ export function atlasResponseSchema(d: AtlasTurnDerived): Record<string, unknown
         properties.action_proposal = nullable({ type: 'OBJECT', properties: p, required, propertyOrdering: order });
         ordering.push('action_proposal');
     }
-    if (d.memory?.capture) {
+    if (d.memory?.capture && d.memory.v2) {
+        // V2 raw ops (atlasMemoryExtract.ts documents the format); V1 turns keep the shape below.
+        const str = nullable({ type: 'STRING' });
+        const strList = nullable({ type: 'ARRAY', items: { type: 'STRING' } });
+        const time = nullable({
+            type: 'OBJECT',
+            properties: {
+                precision: nullable({ type: 'STRING', enum: ['exact', 'month', 'interval', 'approximate', 'none'] }),
+                text: str, date: str, start: str, end: str,
+            },
+        });
+        const fields = {
+            kind: nullable({ type: 'STRING', enum: ['commitment', 'saving_intention', 'intention', 'circumstance', 'preference', 'pattern'] }),
+            fact: str, subject: str, strength: nullable({ type: 'STRING', enum: ['considering', 'planning', 'committed'] }),
+            condition: str, reason: str, amount: nullable({ type: 'NUMBER' }), currency_code: str,
+            amount_basis: nullable({ type: 'STRING', enum: ['stated', 'approximate', 'budget'] }),
+            time, recurrence: nullable({ type: 'STRING', enum: ['one_off', 'weekly', 'monthly', 'yearly'] }),
+            aliases: strList, related: strList, occurrence_key: str,
+        };
+        properties.memory_ops = {
+            type: 'ARRAY',
+            items: {
+                type: 'OBJECT',
+                properties: {
+                    op: { type: 'STRING', enum: ['save', 'update', 'resolve', 'suppress_callbacks', 'forget', 'forget_all', 'pause_conversation'] },
+                    memory_id: str,
+                    statement_type: str,
+                    relation: nullable({ type: 'STRING', enum: ['new', 'refines', 'contradicts', 'closes'] }),
+                    ...fields,
+                    set: nullable({ type: 'OBJECT', properties: fields }),
+                    clear: strList,
+                    reaffirm: nullable({ type: 'BOOLEAN' }),
+                    outcome: nullable({ type: 'STRING', enum: ['paid', 'fulfilled', 'cancelled', 'retracted'] }),
+                    reason_codes: strList,
+                    evidence: nullable({
+                        type: 'ARRAY',
+                        items: { type: 'OBJECT', properties: { ref: { type: 'STRING' }, quote: { type: 'STRING' } }, required: ['ref', 'quote'] },
+                    }),
+                },
+                required: ['op'],
+            },
+        };
+        properties.memory_no_save = nullable({ type: 'BOOLEAN' });
+        properties.memory_callback_id = str;
+        ordering.push('memory_ops', 'memory_no_save', 'memory_callback_id');
+    } else if (d.memory?.capture) {
         properties.memory_ops = {
             type: 'ARRAY',
             items: {

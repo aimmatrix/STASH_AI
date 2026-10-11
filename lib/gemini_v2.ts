@@ -293,6 +293,8 @@ export const getFinancialAdvice = async (
 
 /** Sent on every atlas_chat TEXT turn (Atlas and Solon). Voice turns send none. */
 const ATLAS_MEMORY_CAP = 'memory.v1';
+/** Atlas memory V2 (2026-10-10): this build renders intentions, patterns and non-paid outcomes. Filtered exactly like memory.v1. */
+const ATLAS_MEMORY_V2_CAP = 'memory.v2';
 export const ATLAS_CLIENT_CAPS: readonly string[] = [
     'envelope.v1',
     'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint',
@@ -309,17 +311,19 @@ export const ATLAS_CLIENT_CAPS: readonly string[] = [
     // clientCapsFor): never Solon, a voice call or a roast.
     'proposal.add_planned_bill',
     ATLAS_MEMORY_CAP,
+    ATLAS_MEMORY_V2_CAP,
     'affordability_result.v1',
 ];
 
 /**
- * The caps one turn declares. Everything but the memory cap rides on every text
- * turn; memory.v1 is dropped for Solon and for a roast (voice declares no caps
- * at all), so a turn that must never read or write memory never says it can.
+ * The caps one turn declares. Everything but the memory caps rides on every text
+ * turn; memory.v1 and memory.v2 are dropped for Solon and for a roast (voice
+ * declares no caps at all), so a turn that must never read or write memory never
+ * says it can.
  */
 export function clientCapsFor(turn: { persona: AssistantPersona; roastMode?: boolean }): string[] {
     const memoryEligible = turn.persona === 'atlas' && turn.roastMode !== true;
-    return ATLAS_CLIENT_CAPS.filter((cap) => cap !== ATLAS_MEMORY_CAP || memoryEligible);
+    return ATLAS_CLIENT_CAPS.filter((cap) => (cap !== ATLAS_MEMORY_CAP && cap !== ATLAS_MEMORY_V2_CAP) || memoryEligible);
 }
 
 /** Sent by the AI Whisper on `chat`: it reads a {text, action} JSON reply. */

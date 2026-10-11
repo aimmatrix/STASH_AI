@@ -6,7 +6,9 @@
  * memoryNoticeKind): a saved/updated/paid line is a receipt, never a promise.
  * The confirmed lines are tappable and open Profile -> Atlas memory, where the
  * user can review or delete; "Couldn't save" has nothing to open, so it is plain
- * text. Nothing here carries the memory text itself.
+ * text. "Atlas memory is full" is tappable too: Profile is where the user makes
+ * room. One line per reply, however many things were saved. Nothing here
+ * carries the memory text itself.
  */
 
 import { StyleSheet, View } from 'react-native';
@@ -14,22 +16,34 @@ import { AlertCircle, Check, ChevronRight, PauseCircle } from 'lucide-react-nati
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { C } from './chatTokens';
-import { translateUiString } from '../../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import type { MemoryNoticeKind } from '../../lib/atlasMemoryParse';
 
 const COPY: Record<MemoryNoticeKind, string> = {
     saved: 'Saved to Atlas memory',
     updated: 'Atlas memory updated',
     paid: 'Marked as paid in Atlas memory',
+    changed: 'Updated in Atlas memory',
+    full: 'Atlas memory is full',
     failed: "Couldn't save to Atlas memory",
     paused: 'Atlas memory is paused in this chat',
 };
 
-export function MemoryNotice({ kind, onPress }: { kind: MemoryNoticeKind; onPress?: () => void }) {
+// Several things saved in one reply: still ONE line.
+const SAVED_MANY = 'Saved {count} things to Atlas memory';
+
+export function MemoryNotice({ kind, count, onPress }: {
+    kind: MemoryNoticeKind;
+    /** How many things were saved (only read for kind 'saved'; 1 or missing = the single-save line). */
+    count?: number;
+    onPress?: () => void;
+}) {
     const failed = kind === 'failed';
-    const label = COPY[kind];
+    const label = kind === 'saved' && count != null && count > 1
+        ? fillTokens(translateUiString(SAVED_MANY), { '{count}': String(count) })
+        : translateUiString(COPY[kind]);
     const tint = failed ? C.danger : C.muted;
-    const Icon = failed ? AlertCircle : kind === 'paused' ? PauseCircle : Check;
+    const Icon = failed || kind === 'full' ? AlertCircle : kind === 'paused' ? PauseCircle : Check;
     const body = (
         <>
             <Icon size={13} color={tint} />

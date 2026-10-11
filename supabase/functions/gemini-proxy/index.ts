@@ -84,6 +84,13 @@ import {
     attachMemoryToEnvelope, emptyMemoryEnvelope, extractRawMemoryOps, isMemoryEligibleTurn, loadMemoryContext, localDateIso, memoryTelemetry,
     parseMemoryPayload, runMemoryCapture, sanitizeMemoryOps, type MemoryContext, type MemoryDb, type SanitizedMemoryOps, type SelectedMemory,
 } from '../_shared/atlasMemory.ts';
+import { isMemoryV2Client } from '../_shared/atlasMemory.ts';
+import {
+    attachMemoryToEnvelopeV2, loadMemoryContextV2, projectV1, runMemoryCaptureV2, type MemoryContextV2,
+} from '../_shared/atlasMemoryV2.ts';
+import { extractRawMemoryV2, sanitizeMemoryOpsV2 } from '../_shared/atlasMemoryExtract.ts';
+import type { MemoryRowV2, SanitizedMemoryOpsV2 } from '../_shared/atlasMemoryV2Types.ts';
+import { callbackAllowed } from '../_shared/atlasMemoryRecall.ts';
 import {
     classifyChatCall,
     cleanWhisperContext,
@@ -1075,6 +1082,14 @@ Deno.serve(async (req: Request) => {
             userCurrency: string | null;
             selected: SelectedMemory[];
             capture: boolean;
+            /** Set on a V2 turn (the V2 schema was read): extraction and capture use the V2 modules. */
+            v2: {
+                ctx: MemoryContextV2;
+                allowed: Map<string, MemoryRowV2>;
+                timeZone: string | null;
+                v2Client: boolean;
+                turnStartedAt: string;
+            } | null;
         } | null = null;
         // Which request path produced an atlas_chat reply; the tool path gets
         // the brace-slice repair.
@@ -1715,12 +1730,29 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     roastMode: rawRoastMode === true,
                     caps: declaredCaps,
                 }) ? parseMemoryPayload(payload) : null;
-                const memoryLoad = memoryPayload?.turnRef
-                    ? loadMemoryContext(authContext.serviceClient as unknown as MemoryDb, {
-                        userId: authContext.user.id,
-                        conversationId: memoryPayload.conversationId,
-                        focusMemoryId: memoryPayload.focusMemoryId,
-                    })
+                // V2 first (docs/atlas-memory/DESIGN-V2.md); null = the V2 schema is not in
+                // the database yet, and the V1 read runs exactly as before.
+                const memoryTurnStartedAt = new Date().toISOString();
+                const memoryLoad: Promise<{ v1: MemoryContext | null; v2: MemoryContextV2 | null }> | null = memoryPayload?.turnRef
+                    ? (async () => {
+                        const db = authContext.serviceClient as unknown as MemoryDb;
+                        const v2 = await loadMemoryContextV2(db, {
+                            userId: authContext.user.id,
+                            conversationId: memoryPayload.conversationId,
+                            focusMemoryId: memoryPayload.focusMemoryId,
+                            currentMessage: userMessage,
+                            nowIso: memoryTurnStartedAt,
+                        });
+                        if (v2) return { v1: null, v2 };
+                        return {
+                            v1: await loadMemoryContext(db, {
+                                userId: authContext.user.id,
+                                conversationId: memoryPayload.conversationId,
+                                focusMemoryId: memoryPayload.focusMemoryId,
+                            }),
+                            v2: null,
+                        };
+                    })()
                     : null;
                 // Resolve once before shopping context uses it for anonymous
                 // regional price medians. Keeping this below the RPC creates a
@@ -1885,18 +1917,26 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 const atlasLanguageDirective = await languageDirectiveForUser();
                 // Started right after auth; by now it has usually settled.
                 const userSignals = userSignalsPromise ? await userSignalsPromise : null;
-                const memoryCtx = memoryLoad ? await memoryLoad : null;
-                // The user's LOCAL day. User signals carry it; without them read the profile zone.
+                const memoryLoaded = memoryLoad ? await memoryLoad : null;
+                const memoryV2Ctx = memoryLoaded?.v2 ?? null;
+                // The V1 view of whichever read ran: V2 rows are projected for the older consumers.
+                const memoryCtx: MemoryContext | null = memoryV2Ctx
+                    ? { ...memoryV2Ctx, rows: memoryV2Ctx.rows.map(projectV1) }
+                    : memoryLoaded?.v1 ?? null;
+                // The user's LOCAL day and zone. User signals carry them; without them read the profile zone.
                 let memoryTodayIso = userSignals?.today ?? null;
-                if (!memoryTodayIso && memoryCtx) {
+                let memoryZone: string | null = userSignals?.timezone ?? null;
+                if ((!memoryTodayIso || (memoryV2Ctx && !memoryZone)) && memoryCtx) {
                     let profileZone: string | null = null;
                     try {
                         const { data: zoneRow } = await authContext.serviceClient.from('profiles').select('timezone').eq('id', authContext.user.id).maybeSingle();
                         profileZone = typeof zoneRow?.timezone === 'string' ? zoneRow.timezone : null;
                     } catch { /* UTC fallback below */ }
-                    memoryTodayIso = localDateIso(Date.now(), profileZone);
+                    memoryZone ??= profileZone;
+                    memoryTodayIso ??= localDateIso(Date.now(), profileZone);
                 }
                 memoryTodayIso ??= new Date().toISOString().slice(0, 10);
+                const memoryV2Client = isMemoryV2Client(declaredCaps);
                 const atlasTurn: AtlasTurnInput = {
                     persona,
                     voiceCall: isSolonVoiceCall,
@@ -1940,7 +1980,19 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     chipId: typeof payload.chip_id === 'string' ? payload.chip_id : null,
                     openBankingEnabled: OPEN_BANKING_ENABLED,
                     memory: memoryCtx
-                        ? { state: memoryCtx.state, rows: memoryCtx.rows, focusId: memoryCtx.focusId, todayIso: memoryTodayIso }
+                        ? {
+                            state: memoryCtx.state, rows: memoryCtx.rows, focusId: memoryCtx.focusId, todayIso: memoryTodayIso,
+                            v2: memoryV2Ctx
+                                ? {
+                                    rows: memoryV2Ctx.rows,
+                                    recent: memoryV2Ctx.recent,
+                                    nowIso: memoryTurnStartedAt,
+                                    timeZone: memoryZone,
+                                    v2Client: memoryV2Client,
+                                    recentUserText: memoryV2Ctx.recent.filter((m) => m.role === 'user').map((m) => m.text).join('\n'),
+                                }
+                                : null,
+                        }
                         : null,
                 };
                 atlasTurnInput = atlasTurn;
@@ -1954,6 +2006,16 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         userCurrency: atlasCurrencyCode,
                         selected: atlasDerived.memory.selected,
                         capture: atlasDerived.memory.capture,
+                        v2: memoryV2Ctx && atlasDerived.memory.v2
+                            ? {
+                                ctx: memoryV2Ctx,
+                                // update/resolve/forget/callback may name only what was shown this turn.
+                                allowed: new Map(atlasDerived.memory.v2.selection.selected.map((m) => [m.id.toLowerCase(), m as MemoryRowV2] as [string, MemoryRowV2])),
+                                timeZone: memoryZone,
+                                v2Client: memoryV2Client,
+                                turnStartedAt: memoryTurnStartedAt,
+                            }
+                            : null,
                     };
                 }
                 const { includedUkTaxHelper, budgetMealsOk, nearbyToolOk } = atlasDerived;
@@ -4221,9 +4283,38 @@ RULES
         if (action === 'atlas_chat' && atlasTurnInput) {
             // Read the model's memory_ops BEFORE the finaliser (which strips them), and
             // validate them first: a forget confirmation changes how the reply is finalised.
-            const rawMemoryOps = memoryTurn && memoryTurn.capture ? extractRawMemoryOps(result) : [];
+            const memoryV2 = memoryTurn?.v2 ?? null;
+            const rawMemoryV2 = memoryTurn && memoryV2 ? extractRawMemoryV2(result) : null;
+            const rawMemoryOps = memoryTurn && memoryTurn.capture
+                ? (rawMemoryV2 ? rawMemoryV2.ops : extractRawMemoryOps(result))
+                : [];
             let sanitizedMemory: SanitizedMemoryOps | null = null;
-            if (memoryTurn) {
+            let sanitizedMemoryV2: SanitizedMemoryOpsV2 | null = null;
+            if (memoryTurn && memoryV2 && rawMemoryV2) {
+                try {
+                    sanitizedMemoryV2 = sanitizeMemoryOpsV2(
+                        memoryTurn.capture ? rawMemoryV2.ops : [],
+                        {
+                            noSave: rawMemoryV2.noSave,
+                            // A callback only counts for a memory Atlas was allowed to bring up.
+                            callbackId: rawMemoryV2.callbackId && memoryV2.allowed.has(rawMemoryV2.callbackId.toLowerCase())
+                                && callbackAllowed(memoryV2.allowed.get(rawMemoryV2.callbackId.toLowerCase()) as MemoryRowV2, memoryV2.turnStartedAt)
+                                ? rawMemoryV2.callbackId : null,
+                        },
+                        {
+                            current: { text: memoryTurn.userMessage, turnRef: memoryTurn.turnRef, at: memoryV2.turnStartedAt },
+                            recent: memoryV2.ctx.recent,
+                            todayIso: memoryTurn.todayIso,
+                            timeZone: memoryV2.timeZone,
+                            allowed: memoryV2.allowed,
+                            userCurrency: memoryTurn.userCurrency,
+                            hasConversation: memoryTurn.ctx.conversationId != null,
+                            allowSave: memoryTurn.ctx.state !== 'paused',
+                            v2Client: memoryV2.v2Client,
+                        },
+                    );
+                } catch { sanitizedMemoryV2 = null; }
+            } else if (memoryTurn) {
                 try {
                     sanitizedMemory = sanitizeMemoryOps(rawMemoryOps, {
                         userMessage: memoryTurn.userMessage,
@@ -4241,11 +4332,47 @@ RULES
             const finalized = finalizeAtlasResponse(
                 { text: result, path: atlasReplyPath },
                 atlasTurnInput,
-                { nearbyReplyState, placesData: atlasPlacesData, forgetPending: sanitizedMemory?.forget?.scope ?? null },
+                { nearbyReplyState, placesData: atlasPlacesData, forgetPending: (sanitizedMemoryV2?.forget ?? sanitizedMemory?.forget)?.scope ?? null },
             );
             result = finalized.envelope;
             atlasReplyEmpty = finalized.telemetry.textFallback === 'empty';
-            if (memoryTurn) {
+            if (memoryTurn && memoryV2) {
+                // V2: same fail-open/closed rules as V1 below.
+                let memoryEnvelopeV2: Awaited<ReturnType<typeof runMemoryCaptureV2>> = { ...emptyMemoryEnvelope(memoryTurn.ctx.state) };
+                try {
+                    if (!sanitizedMemoryV2) throw new Error('memory ops not validated');
+                    memoryEnvelopeV2 = await runMemoryCaptureV2(authContext.serviceClient as unknown as MemoryDb, {
+                        // The verified JWT user, never anything from the payload.
+                        userId: authContext.user.id,
+                        turnRef: memoryTurn.turnRef,
+                        generation: memoryTurn.ctx.generation,
+                        conversationId: memoryTurn.ctx.conversationId,
+                        state: memoryTurn.ctx.state,
+                        offerDismissed: memoryTurn.ctx.offerDismissed,
+                        sanitized: sanitizedMemoryV2,
+                        turnStartedAt: memoryV2.turnStartedAt,
+                    });
+                } catch {
+                    memoryEnvelopeV2 = { ...emptyMemoryEnvelope(memoryTurn.ctx.state), write_failed: rawMemoryOps.length > 0 };
+                }
+                result = attachMemoryToEnvelopeV2(result, memoryEnvelopeV2, memoryV2.v2Client);
+                console.log('[gemini-proxy] memory', {
+                    ...memoryTelemetry({
+                        state: memoryEnvelopeV2.state,
+                        rows: memoryTurn.ctx.rowCount,
+                        selected: memoryTurn.selected.length,
+                        rawOps: rawMemoryOps.length,
+                        validOps: sanitizedMemoryV2?.ops.length ?? 0,
+                        envelope: memoryEnvelopeV2,
+                    }),
+                    // Counts and content-free tokens only.
+                    memory_v: 2,
+                    memory_context_msgs: memoryV2.ctx.recent.length,
+                    memory_rejected: sanitizedMemoryV2?.rejected.slice(0, 12) ?? [],
+                    memory_no_save: sanitizedMemoryV2?.noSaveRequested ?? false,
+                    memory_full: memoryEnvelopeV2.full === true,
+                });
+            } else if (memoryTurn) {
                 // Fail open for the reply, closed for claims: whatever happens here,
                 // the chat answer ships, and no "saved" claim survives a missing write.
                 let memoryEnvelope = emptyMemoryEnvelope(memoryTurn.ctx.state);

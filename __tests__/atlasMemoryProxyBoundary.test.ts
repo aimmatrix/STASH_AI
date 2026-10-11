@@ -36,24 +36,31 @@ describe('gemini-proxy memory wiring', () => {
 
     it('reads memory only for an eligible turn that sent a well-formed turn ref', () => {
         expect(proxy.match(/loadMemoryContext\(/g)).toHaveLength(1);
-        const at = atlasCase.indexOf('loadMemoryContext(');
-        const before = atlasCase.slice(Math.max(0, at - 160), at);
-        expect(before).toMatch(/memoryPayload\?\.turnRef/);
+        expect(proxy.match(/loadMemoryContextV2\(/g)).toHaveLength(1);
+        // Both reads (V2 first, V1 when the V2 schema is absent) sit inside the one gated load.
+        const gate = atlasCase.indexOf('= memoryPayload?.turnRef');
+        expect(gate).toBeGreaterThan(0);
+        expect(atlasCase.slice(Math.max(0, gate - 160), gate)).toMatch(/const memoryLoad\b/);
+        expect(atlasCase.indexOf('loadMemoryContextV2(')).toBeGreaterThan(gate);
+        expect(atlasCase.indexOf('loadMemoryContext(')).toBeGreaterThan(gate);
         expect(atlasCase).toMatch(/memoryPayload = isMemoryEligibleTurn\([\s\S]*?\) \? parseMemoryPayload\(payload\) : null/);
     });
 
     it('memory is handed to the prompt only through the turn input, and only when it was loaded', () => {
-        expect(atlasCase).toMatch(/memory: memoryCtx\s*\?\s*\{ state: memoryCtx\.state, rows: memoryCtx\.rows, focusId: memoryCtx\.focusId, todayIso: memoryTodayIso \}\s*:\s*null/);
+        expect(atlasCase).toMatch(/memory: memoryCtx\s*\?\s*\{\s*state: memoryCtx\.state, rows: memoryCtx\.rows, focusId: memoryCtx\.focusId, todayIso: memoryTodayIso,\s*v2: memoryV2Ctx\s*\?/);
         // Solon and the other actions never mention it.
         const outside = proxy.slice(0, caseStart) + proxy.slice(caseEnd);
-        const lines = outside.split('\n').filter((l) => /memoryCtx|loadMemoryContext\(|runMemoryCapture|sanitizeMemoryOps\(|attachMemoryToEnvelope\(/.test(l));
+        const lines = outside.split('\n').filter((l) => /memoryCtx|memoryV2Ctx|loadMemoryContext(?:V2)?\(|runMemoryCapture|sanitizeMemoryOps(?:V2)?\(|attachMemoryToEnvelope(?:V2)?\(/.test(l));
         // Outside atlas_chat the only mentions are the imports and the post-processing block.
-        for (const l of lines) expect(l).toMatch(/import|runMemoryCapture|sanitizeMemoryOps|attachMemoryToEnvelope|memoryCtx|loadMemoryContext/);
+        for (const l of lines) expect(l).toMatch(/import|runMemoryCapture|sanitizeMemoryOps|attachMemoryToEnvelope|memoryCtx|memoryV2Ctx|loadMemoryContext/);
     });
 
     it('every read and write carries the verified JWT user, never an id from the payload', () => {
-        expect(atlasCase).toMatch(/loadMemoryContext\(authContext\.serviceClient as unknown as MemoryDb, \{\s*userId: authContext\.user\.id,/);
+        expect(atlasCase).toMatch(/const db = authContext\.serviceClient as unknown as MemoryDb;/);
+        expect(atlasCase).toMatch(/loadMemoryContextV2\(db, \{\s*userId: authContext\.user\.id,/);
+        expect(atlasCase).toMatch(/loadMemoryContext\(db, \{\s*userId: authContext\.user\.id,/);
         expect(post).toMatch(/runMemoryCapture\(authContext\.serviceClient as unknown as MemoryDb, \{[\s\S]*?userId: authContext\.user\.id,/);
+        expect(post).toMatch(/runMemoryCaptureV2\(authContext\.serviceClient as unknown as MemoryDb, \{[\s\S]*?userId: authContext\.user\.id,/);
         const memoryLines = [...atlasCase.split('\n'), ...post.split('\n')].filter((l) => /memory/i.test(l));
         for (const l of memoryLines) {
             expect(l).not.toMatch(/payload\.(?:user_id|userId|uid)/);
@@ -115,11 +122,20 @@ describe('gemini-proxy memory wiring', () => {
 
     it('logs only the telemetry counts about memory', () => {
         const logs = proxy.split('\n').filter((l) => /console\./.test(l) && /memory/i.test(l));
-        expect(logs).toHaveLength(1);
-        expect(logs[0]).toMatch(/'\[gemini-proxy\] memory', memoryTelemetry\(\{/);
-        const idx = post.indexOf("console.log('[gemini-proxy] memory'");
-        const args = post.slice(idx, idx + 400);
-        expect(args).not.toMatch(/fact|userMessage|rawMemoryOps\b(?!\.length)/);
+        // One line for the V2 path, one for V1; both are the counts helper plus content-free tokens.
+        expect(logs).toHaveLength(2);
+        let idx = post.indexOf("console.log('[gemini-proxy] memory'");
+        let seen = 0;
+        while (idx >= 0) {
+            const args = post.slice(idx, idx + 1200);
+            const end = args.indexOf('}));') >= 0 ? args.indexOf('}));') : args.indexOf('});');
+            const call = args.slice(0, end);
+            expect(call.slice(0, 120)).toMatch(/memoryTelemetry\(\{/);
+            expect(call).not.toMatch(/fact|userMessage|\.text\b|quote|rawMemoryOps\b(?!\.length)/);
+            seen++;
+            idx = post.indexOf("console.log('[gemini-proxy] memory'", idx + 1);
+        }
+        expect(seen).toBe(2);
         // And the shared module never logs at all (a Postgres error quotes the row).
         expect(memoryModule).not.toMatch(/console\./);
         expect(memoryModule).not.toMatch(/error\.message|\.message\b/);
@@ -129,7 +145,7 @@ describe('gemini-proxy memory wiring', () => {
 describe('atlasMemory.ts stays pure', () => {
     it('imports nothing but the client-caps constant, and touches no Deno or Node globals', () => {
         const imports = memoryModule.split('\n').filter((l) => /^import\b/.test(l));
-        expect(imports).toEqual(["import { MEMORY_CAP } from './clientCaps.ts';"]);
+        expect(imports).toEqual(["import { MEMORY_CAP, MEMORY_V2_CAP } from './clientCaps.ts';"]);
         expect(memoryModule).not.toMatch(/\bDeno\./);
         expect(memoryModule).not.toMatch(/https?:\/\//);
         expect(memoryModule).not.toMatch(/\bnpm:/);
