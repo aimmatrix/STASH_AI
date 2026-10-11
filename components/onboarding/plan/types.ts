@@ -174,7 +174,7 @@ export interface PlanResult {
     beforeBills: boolean;
     /** balance - protectedAmount - dueCounted; null when balance is missing. */
     left: number | null;
-    /** floor(left / weeks); null for shortfall/missing. */
+    /** Whole units for min(7, days) remaining days; null for shortfall/missing. */
     weekly: number | null;
     /** Amount by which bills exceed the available plan money, else 0. */
     shortBy: number;

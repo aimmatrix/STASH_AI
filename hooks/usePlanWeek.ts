@@ -21,6 +21,7 @@ import { fetchPlannedCashflows } from '../lib/plannedCashflowStore';
 import { pendingCashflows, planDate } from '../lib/plannedCashflows';
 import { readPlanHome } from '../lib/plan/planHome';
 import { recoverPlanHome, savePlanHomeToServer } from '../lib/plan/planRecovery';
+import { planRecurringPayments, type PlanRecurringPayment } from '../lib/plan/planRecurringPayments';
 import {
     addDaysIso,
     computePlan,
@@ -105,12 +106,6 @@ interface ProfileRow {
     income_mode: string | null;
 }
 
-interface RecurringRow {
-    name: string | null;
-    amount: number | null;
-    next_due_date: string | null;
-}
-
 /** ISO date out of a column that may be a bare date or a timestamptz. */
 function isoDay(value: string): string {
     return value.length >= 10 ? value.slice(0, 10) : value;
@@ -163,7 +158,7 @@ export function usePlanWeek(
                     .maybeSingle(),
                 supabase
                     .from('recurring_payments')
-                    .select('name, amount, next_due_date')
+                    .select('id, name, amount, next_due_date, frequency, currency_code, is_bnpl')
                     .eq('user_id', userId),
                 fetchPlannedCashflows(userId),
                 // Never throws: a failed read just means no "Updated today".
@@ -216,19 +211,8 @@ export function usePlanWeek(
                 return;
             }
 
-            const payments: PlanPayment[] = (recurring as RecurringRow[] | null ?? [])
-                .filter((r): r is RecurringRow & { next_due_date: string } =>
-                    typeof r.next_due_date === 'string' && r.next_due_date !== '')
-                .map((r, i) => ({
-                    id: `rp-${String(i)}`,
-                    name: r.name ?? '',
-                    amount: Math.abs(Number(r.amount ?? 0)),
-                    due: isoDay(r.next_due_date),
-                    // The server row keeps no plan `kind`; 'other' is the
-                    // neutral one — nothing downstream branches on it here.
-                    kind: 'other',
-                    source: 'manual',
-                }));
+            const payments: PlanPayment[] = planRecurringPayments(
+                (recurring ?? []) as PlanRecurringPayment[], endDate, row.currency_code ?? 'GBP');
 
             payments.push(...pendingCashflows(planned, row.currency_code ?? 'GBP')
                 .filter(p => p.direction === 'expense')
@@ -245,6 +229,7 @@ export function usePlanWeek(
                 payments,
                 paymentsMode,
             });
+            if (result.kind === 'missing') throw new Error('Invalid plan inputs');
 
             const symbol = row.currency_symbol ?? '£';
             // Fixed templates, never a template literal: source-keyed i18n

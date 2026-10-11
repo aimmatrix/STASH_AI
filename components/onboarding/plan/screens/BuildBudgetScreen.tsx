@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '../../../Text';
 import { TextInput } from '../../../TextInput';
 import { moneyKeptAside } from '../../../../lib/plan/planBudget';
+import { planSpendingAmount } from '../../../../lib/plan/planMath';
 import { parseMoneyInput } from '../../../../lib/parseMoneyInput';
 import { categoryBudgetTotal, STARTER_CATEGORIES, suggestCategoryBudget, type BudgetStyle, type StarterAmounts } from '../../../../lib/plan/planBudgetBuilder';
 import { Chip } from '../ui/Chip';
@@ -42,7 +43,7 @@ export function BuildBudgetScreen({ currencySymbol, currencyCode, balance, budge
     const validAmounts = Object.values(amounts).every(amount => Number.isFinite(amount) && amount >= 0);
     const total = validAmounts ? categoryBudgetTotal(amounts) : 0;
     const spareMinor = Math.round((balance - bills) * 100) - Math.round(total * 100);
-    const canAccept = validAmounts && reserveValid && spareMinor >= Math.round(reserve * 100);
+    const canAccept = validAmounts && reserveValid && Number.isFinite(days) && days > 0 && spareMinor >= Math.round(reserve * 100);
 
     const regenerate = (nextStyle: BudgetStyle, raw: string) => {
         const kept = raw.trim() === '' ? 0 : parseMoneyInput(raw, currencyCode);
@@ -77,7 +78,7 @@ export function BuildBudgetScreen({ currencySymbol, currencyCode, balance, budge
                         <View style={p.field}>
                             <Text translate={false} style={p.label}>{currencySymbol}</Text>
                             <TextInput style={p.fieldInput} value={reserveText} keyboardType="decimal-pad" doneAccessory={false}
-                                accessibilityLabel="Money to keep aside" onChangeText={raw => { setReserveText(raw); regenerate(style ?? 'balanced', raw); }} />
+                                accessibilityLabel="Money to keep aside" onChangeText={raw => { setReserveText(raw); if (style) regenerate(style, raw); }} />
                         </View>
                         {!reserveValid ? <Text style={p.labelDanger}>Keep aside an amount you have left after bills.</Text> : null}
                     </View>
@@ -111,7 +112,10 @@ export function BuildBudgetScreen({ currencySymbol, currencyCode, balance, budge
                     ) : null}
                     {validAmounts ? <View style={p.stack8}>
                         <Text style={p.bodyStrong} translate={false}>{tf('{amount} for everyday spending', { '{amount}': formatMoney(total, currencySymbol) })}</Text>
-                        <Text style={p.label} translate={false}>{tf(beforeBills ? '{amount} each week before rent and bills' : '{amount} each week after the bills above', { '{amount}': formatMoney(Math.floor(total * 7 / days), currencySymbol) })}</Text>
+                        <Text style={p.label} translate={false}>{tf(days < 7
+                            ? (beforeBills ? '{amount} for the remaining days before rent and bills' : '{amount} for the remaining days after the bills above')
+                            : (beforeBills ? '{amount} each week before rent and bills' : '{amount} each week after the bills above'),
+                            { '{amount}': formatMoney(planSpendingAmount(total, days), currencySymbol) })}</Text>
                         {canAccept ? <Text style={p.labelAccent} translate={false}>{tf('{amount} stays outside your plan.', { '{amount}': formatMoney(spareMinor / 100, currencySymbol) })}</Text> : null}
                     </View> : null}
                 </ScrollView>

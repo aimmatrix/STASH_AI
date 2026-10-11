@@ -105,7 +105,7 @@ describe('the weekly report sheet', () => {
             { amount: -96, category: 'Groceries', created_at: at(15) },
             { amount: -61, category: 'Transport', created_at: at(16) },
         ];
-        // £1,000/month of budgets → £250 a week, against £295 of budgeted spend.
+        // £1,000/month of budgets → £230.77 a week, against £295 of budgeted spend.
         mockBudgetRows = [
             { category_name: 'Food', monthly_limit: 600 },
             { category_name: 'Transport', monthly_limit: 400 },
@@ -114,7 +114,7 @@ describe('the weekly report sheet', () => {
         renderSheet();
 
         await waitFor(() => expect(figure('£295.00')).toBeTruthy());
-        expect(screen.getByText('£45.00 over your plan')).toBeTruthy();
+        expect(screen.getByText('£64.23 over your plan')).toBeTruthy();
         // The categories that made up the number, largest first.
         expect(screen.getByText('Eating out')).toBeTruthy();
         expect(screen.getByText('Transport')).toBeTruthy();
@@ -142,14 +142,14 @@ describe('the weekly report sheet', () => {
 
     it('offers to bank the difference when the week came in under', async () => {
         mockTransactionRows = [{ amount: -156, category: 'Groceries', created_at: at(14) }];
-        mockBudgetRows = [{ category_name: 'Food', monthly_limit: 1000 }]; // £250 a week
+        mockBudgetRows = [{ category_name: 'Food', monthly_limit: 1000 }]; // £230.77 a week
         const onStash = jest.fn();
 
         renderSheet({ onStash });
 
-        await waitFor(() => expect(screen.getByText('£94.00 under your plan')).toBeTruthy());
-        fireEvent.press(screen.getByText('Put £94 in a pot'));
-        expect(onStash).toHaveBeenCalledWith(94);
+        await waitFor(() => expect(screen.getByText('£74.77 under your plan')).toBeTruthy());
+        fireEvent.press(screen.getByText('Put £74 in a pot'));
+        expect(onStash).toHaveBeenCalledWith(74);
     });
 
     it('falls back to last week for the many users who set no budget', async () => {

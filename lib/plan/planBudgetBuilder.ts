@@ -1,6 +1,5 @@
 import type { PlanPayment } from '../../components/onboarding/plan/types';
 import { CATEGORIES } from '../../constants/Categories';
-import { WEEKS_PER_MONTH } from '../budgetPeriod';
 import { canonicalizeBudgetCategory } from '../budgetCategories';
 
 export const STARTER_CATEGORIES = [
@@ -45,13 +44,16 @@ export function isStarterAmounts(value: unknown): value is StarterAmounts {
 }
 
 /**
- * Existing category tracking stores monthly rates and displays monthly / 4.
- * Convert the accepted period amounts to that same rate; dated bills remain
- * separate commitments, never invented recurring transactions.
+ * Existing category tracking stores monthly rates and displays monthly × 12 / 52.
+ * Everyday spending is a pace, so it converts to that same annualised rate.
+ * Dated payments are separate commitments, never invented recurring
+ * transactions; they keep the established four-week month so a monthly rent or
+ * bill is not inflated into a larger limit.
  */
 export function categoryTrackingLimits(amounts: StarterAmounts, payments: PlanPayment[], days: number): Record<string, number> {
     if (!isStarterAmounts(amounts) || !Number.isFinite(days) || days <= 0) throw new Error('Invalid category budget');
-    const periodAmounts: Record<string, number> = { ...amounts };
+    const spendingAmounts: Record<string, number> = { ...amounts };
+    const paymentAmounts: Record<string, number> = {};
     for (const payment of payments) {
         // Generated estimate labels are localized. Stable card IDs, never
         // translated display text, determine their persisted budget category.
@@ -60,9 +62,13 @@ export function categoryTrackingLimits(amounts: StarterAmounts, payments: PlanPa
         const canonical = swipeCard ? swipeCategories[swipeCard]
             : payment.kind === 'rent' ? 'Housing' : canonicalizeBudgetCategory(payment.name);
         const category = canonical === 'Savings' ? 'Other' : canonical;
-        periodAmounts[category] = (periodAmounts[category] ?? 0) + payment.amount;
+        paymentAmounts[category] = (paymentAmounts[category] ?? 0) + payment.amount;
     }
-    return Object.fromEntries(CATEGORIES.filter(c => c.name !== 'Savings').map(({ name }) => [
-        name, Math.floor(Math.round((periodAmounts[name] ?? 0) * 100) * 7 * WEEKS_PER_MONTH / days) / 100,
-    ]));
+    return Object.fromEntries(CATEGORIES.filter(c => c.name !== 'Savings').map(({ name }) => {
+        // Keep 52/12 as integer numerator/denominator until the final division;
+        // multiplying by its repeating decimal first can turn £650 into £649.99.
+        const spending = Math.floor(Math.round((spendingAmounts[name] ?? 0) * 100) * 7 * 52 / (days * 12));
+        const dated = Math.floor(Math.round((paymentAmounts[name] ?? 0) * 100) * 7 * 4 / days);
+        return [name, (spending + dated) / 100];
+    }));
 }

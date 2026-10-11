@@ -308,8 +308,8 @@ describe('weeklyPlanFromRows', () => {
         { category_name: 'Savings', monthly_limit: 800 },
     ];
 
-    it('divides monthly limits by four and leaves Savings out of the ceiling', () => {
-        expect(weeklyPlanFromRows([], budgets).limit).toBe(150);
+    it('annualises monthly limits over 52 weeks and leaves Savings out of the ceiling', () => {
+        expect(weeklyPlanFromRows([], budgets).limit).toBeCloseTo(600 * 12 / 52, 8);
     });
 
     it('counts spend only in categories that have a budget', () => {

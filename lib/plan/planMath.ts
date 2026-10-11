@@ -17,6 +17,7 @@ import {
     type PlanPayment,
     type PlanResult,
 } from '../../components/onboarding/plan/types';
+import { planDate } from '../plannedCashflows';
 
 import { calendarDaysBetweenKeys } from '../../utils/calendarDays';
 
@@ -86,16 +87,28 @@ function isInPeriod(due: string, endDate: string): boolean {
     return due <= endDate; // Unpaid overdue commitments remain reserved.
 }
 
+/** Spendable amount for the next seven days, or the shorter remaining period.
+ * Use integer pennies and round DOWN; a weekly equivalent must never offer
+ * money beyond the plan's end or beyond the cash left after commitments. */
+export function planSpendingAmount(available: number, days: number): number {
+    if (!Number.isFinite(available) || !Number.isFinite(days) || days <= 0) return 0;
+    return Math.floor(Math.max(0, Math.round(available * 100)) * Math.min(7, days) / (days * 100));
+}
+
 export function computePlan(input: PlanMathInput): PlanResult {
     const { today, balance, endDate, payments, paymentsMode } = input;
 
     // A same-day or past end date would divide by zero (or go negative); one
     // day is the smallest honest period and keeps `weekly` finite.
     const rawDays = daysBetweenIso(today, endDate);
-    const days = Math.max(1, rawDays);
+    const days = Number.isFinite(rawDays) ? Math.max(1, rawDays) : 1;
     const weeks = days / 7;
 
-    const paymentsInPeriod: PlanPayment[] = payments
+    const validPayment = (p: PlanPayment) => !!planDate(p.due) && Number.isFinite(p.amount) && p.amount >= 0;
+    const invalidInputs = !planDate(today) || !planDate(endDate) ||
+        !Number.isFinite(input.protectedAmount ?? 0) || (input.protectedAmount ?? 0) < 0 ||
+        (paymentsMode === 'added' && payments.some(p => !validPayment(p)));
+    const paymentsInPeriod: PlanPayment[] = payments.filter(validPayment)
         .filter((p) => isInPeriod(p.due, endDate))
         .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
 
@@ -107,7 +120,7 @@ export function computePlan(input: PlanMathInput): PlanResult {
     const beforeBills = paymentsMode === 'later';
     const nextPayment = dueCounted > 0 ? paymentsInPeriod[0] : null;
 
-    if (balance === null || !Number.isFinite(balance)) {
+    if (balance === null || !Number.isFinite(balance) || invalidInputs) {
         return {
             kind: 'missing',
             days,
@@ -156,7 +169,7 @@ export function computePlan(input: PlanMathInput): PlanResult {
         left,
         // floor, never round: a rounded-up weekly number runs the student out
         // of money before the date they told us about.
-        weekly: Math.floor((leftMinor * 7) / (days * 100)),
+        weekly: planSpendingAmount(left, days),
         // Same rule to the penny, over the same days as the Home plan card.
         daily: Math.floor(leftMinor / days) / 100,
         shortBy: 0,
