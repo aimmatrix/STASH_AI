@@ -334,10 +334,12 @@ describe('useGoalChat', () => {
         };
 
         function mockAiInsertOnce(impl: (row: Record<string, unknown>) => Promise<{ error: { message: string; code?: string } | null }>) {
-            // sendAiReply does a bare .insert() (no .select()) — a different
-            // chain shape from send()'s.
+            // sendAiReply chains .insert().select().single() like send(), so
+            // the asker sees the reply without waiting on the realtime echo.
             fromMock.mockImplementationOnce(() => ({
-                insert: jest.fn((row: Record<string, unknown>) => impl(row)),
+                insert: jest.fn((row: Record<string, unknown>) => ({
+                    select: jest.fn(() => ({ single: jest.fn(() => impl(row)) })),
+                })),
             }));
         }
 
