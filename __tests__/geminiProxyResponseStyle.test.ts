@@ -138,10 +138,11 @@ describe('conversational AI response style', () => {
     });
 
     it('keeps Solon short, with the length numbers, without weakening honesty or safety exceptions', () => {
-        expect(SOLON_RESPONSE_STYLE).toContain('one or two numbers');
+        expect(SOLON_RESPONSE_STYLE).toContain('one or two relevant figures');
         expect(SOLON_RESPONSE_STYLE).toContain('2-4 short spoken sentences');
         expect(SOLON_RESPONSE_STYLE).toContain('80 words or fewer');
-        expect(SOLON_RESPONSE_STYLE).toContain('Do not force a next move, a closing question or a wrap-up');
+        expect(SOLON_RESPONSE_STYLE).toContain('Do not force a next move, closing question or wrap-up');
+        expect(SOLON_RESPONSE_STYLE).toContain('Any figure you do quote stays exact');
         expect(SOLON_RESPONSE_STYLE).toContain('complex or sensitive money question');
     });
 
@@ -201,10 +202,7 @@ describe('conversational AI response style', () => {
     });
 
     it('gives Solon a decision playbook and a machine-readable verdict', () => {
-        const solonBlock = atlasPromptSource.slice(
-            atlasPromptSource.indexOf("const staticCore = `${personaIdentity('solon')}"),
-            atlasPromptSource.indexOf('const modeLine = isSolonVoiceCall'),
-        );
+        const solonBlock = buildSolonSystemPrompt(atlasTurn({ persona: 'solon' }));
 
         expect(solonBlock).toContain('READ THE THREAD FIRST');
         expect(solonBlock).toContain('HOW TO ANSWER');

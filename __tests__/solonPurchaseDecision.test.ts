@@ -12,9 +12,11 @@
 import {
     checkPurchase,
     extractPurchase,
+    PURCHASE_CHECK_HEADER,
     purchaseVerdictSentence,
     readPurchaseContext,
     renderPurchaseCheckBlock,
+    SOLON_PURCHASE_CHECK_HEADER,
     solonVerdictFor,
     type CheckResult,
     type Purchase,
@@ -201,7 +203,7 @@ describe('block and fallback sentence follow the Solon tag', () => {
     it('a real wait: condition first, and the only cap offered is the computed plain-yes limit', () => {
         const res = run(gbp(), 'Can I buy a £120 jacket today?');
         const block = renderPurchaseCheckBlock(res, 'GBP', { persona: 'solon' });
-        expect(block).toMatch(/your verdict field: "wait" \(a conditional answer: the condition goes with the recommendation in the same sentence/);
+        expect(block).toMatch(/your verdict field: "wait" \(a conditional answer: no stand-alone yes before the condition/);
         expect(block).toContain('optional alternative, not a mandatory cap on the named purchase');
         expect(res.comfortable_up_to).toBe(50); // £40 left today + a quarter of a day
         expect(block).toMatch(/comfortable price limit \(optional cheaper option; the only limit to quote\): £50/);
@@ -668,9 +670,22 @@ describe('Solon block: facts and tag, no reusable summary sentence', () => {
         expect(block).toMatch(/do not convert/);
     });
 
-    it('unknown verdict is unchanged for both personas', () => {
+    it('unknown verdict is unchanged for both personas apart from the header', () => {
         const res = checkPurchase(readPurchaseContext({}), extractPurchase('Can I buy a £10 lunch?', 'GBP', NOW)!, NOW);
-        expect(solon(res)).toBe(renderPurchaseCheckBlock(res, 'GBP'));
+        expect(solon(res).replace(SOLON_PURCHASE_CHECK_HEADER, PURCHASE_CHECK_HEADER)).toBe(renderPurchaseCheckBlock(res, 'GBP'));
+    });
+
+    it('Solon reads the numbers as facts to draw on, not a quota; Atlas keeps its header byte for byte', () => {
+        const res = run(gbp(), 'Can I buy a £120 jacket today?');
+        const block = renderPurchaseCheckBlock(res, 'GBP', { persona: 'solon' });
+        expect(block.startsWith(`=== ${SOLON_PURCHASE_CHECK_HEADER} ===`)).toBe(true);
+        expect(SOLON_PURCHASE_CHECK_HEADER).toContain('keep the decision exactly');
+        expect(SOLON_PURCHASE_CHECK_HEADER).toContain('quote them exactly; do not recompute');
+        expect(SOLON_PURCHASE_CHECK_HEADER).toContain('at most two, possibly none');
+        expect(SOLON_PURCHASE_CHECK_HEADER).not.toContain('state the verdict and at most two');
+        expect(renderPurchaseCheckBlock(res, 'GBP').startsWith(
+            '=== PURCHASE CHECK (computed by Stash; state the verdict and at most two of these numbers exactly; do not recompute) ===',
+        )).toBe(true);
     });
 
     it('an unsafe purchase is never tagged go, with or without the summary', () => {

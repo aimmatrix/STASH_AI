@@ -279,8 +279,8 @@ describe('Solon characters — insult-the-decision licence', () => {
             const tail = solonCharacterTail('recap', level);
             expect(tail).not.toContain('RECAP IN PRACTICE');
             expect(tail).not.toContain('play-by-play');
-            // Same single tail as every other voice, apart from the one-line delivery reminder (3rd pass).
-            const withoutDelivery = (t: string) => t.replace(/ (Mum|Shifu|Recap): [^.]*\./, '');
+            // Same single tail as every other voice, apart from the short delivery reminder (3rd pass; two sentences since the 6th).
+            const withoutDelivery = (t: string) => t.replace(/ (Mum|Aunty|Banker|Bestie|Shifu|Recap): .*?(?= Keep it warm| Go as hard| They chose Roast me| A stated dislike)/, '');
             expect(withoutDelivery(tail)).toBe(withoutDelivery(solonCharacterTail('african_mum', level)).replace('AFRICAN MUM', 'RECAP').replace('"Mommy"', '"Recap"'));
         }
         // The two rules share the beats and differ only in the final intensity bullet.
@@ -842,9 +842,12 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
             for (const topic of ['going hungry, eating nothing or being deprived', 'cultural stereotypes', 'appearance']) expect(fieldLine(b, 'AVOID')).toContain(topic);
         });
 
-        it('the single tail gets a short delivery reminder for mum, Shifu and Recap only, and no extra last-rule block', () => {
+        it('the single tail gets a short delivery reminder for every selected character, and no extra last-rule block', () => {
             const reminders: Record<string, string> = {
                 african_mum: 'Mum: firm care, a practical instruction or ruling, never a friendly budget readout.',
+                desi_aunty: 'Aunty: the doubt travels as a courteous question about value or the real reason',
+                posh_banker: 'Banker: a formal ruling in proportion to the item',
+                gen_z_bestie: 'Bestie: your honest reaction to the specific thing first, then the call',
                 wise_shifu: 'Shifu: expose the real trade in a sideways question or reframe; warmth without a lecture.',
                 recap: 'Recap: let a thought form, pivot, and click into clarity; that pace survives a short reply.',
             };

@@ -113,6 +113,16 @@ describe('Solon prompt assembly: 7 characters x 4 stored intensities x text/voic
         expect(greeting).toContain('no self-announcement, spending agenda or money advice');
     });
 
+    it('does not require a numeric receipt for an easy approval, but keeps exact figures and consent for material conditions', () => {
+        const approval = buildSolonSystemPrompt(turn({ userMessage: 'can I buy £12 lunch today', solonCharacter: 'african_mum' }));
+        expect(approval).toContain('your verdict field: "go"');
+        expect(approval).toContain('an easy approval can need no quoted figure');
+        expect(approval).toContain('Quote the concrete limit or consequence when a condition needs it');
+        expect(approval).toContain('This never grants insults or profanity, raises the intensity');
+        expect(approval).not.toContain('Explain a decision with the one or two numbers');
+        expect(approval).toContain('never recompute or contradict it');
+    });
+
     it('states each reply-shape rule once: no duplicated Recap exception, no stacked LAST RULEs, no quoted opener scripts', () => {
         for (const character of SOLON_CHARACTER_IDS) {
             for (const coachIntensity of INTENSITIES) {

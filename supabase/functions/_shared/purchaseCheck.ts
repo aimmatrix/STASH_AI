@@ -1723,6 +1723,14 @@ export const PURCHASE_CHECK_HEADER =
     'PURCHASE CHECK (computed by Stash; state the verdict and at most two of these numbers exactly; do not recompute)';
 
 /**
+ * Solon's header: the same authority, but the numbers are facts to draw on, not a
+ * quota to recite. "State ... two of these numbers" made every character read the
+ * same allowance and per-day figure back after the verdict.
+ */
+export const SOLON_PURCHASE_CHECK_HEADER =
+    'PURCHASE CHECK (computed by Stash; the decision and these numbers are facts, not a script: keep the decision exactly, quote only the numbers the reply needs (at most two, possibly none) and quote them exactly; do not recompute)';
+
+/**
  * Why the check came out as it did, as a plain fact for the model to put in its own
  * words. Solon's block carries this INSTEAD of the ready-made summary sentence
  * (purchaseVerdictSentence stays the deterministic fallback), so there is no
@@ -1776,7 +1784,7 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
             // No ready-made summary sentence: the reply is the model's own, built from the facts below.
             add('reason', solonReasonFact(res));
             const tag = solonVerdictFor(res);
-            const hint = tag === 'wait' ? ' (a conditional answer: the condition goes with the recommendation in the same sentence; wording and order are yours)'
+            const hint = tag === 'wait' ? ' (a conditional answer: no stand-alone yes before the condition; wording and order are yours)'
                 : tag === 'go' && res.small_overrun ? " (a yes that uses a little of tomorrow's allowance: say so briefly, without making it sound like a warning)"
                     : '';
             if (tag) add('your verdict field', `"${tag}"${hint}`);
@@ -1854,7 +1862,8 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
     }
     if (res.context_incomplete) lines.push('Some of their data did not load, so these numbers may be low.');
 
-    return [`=== ${PURCHASE_CHECK_HEADER} ===`, ...lines, '=== END PURCHASE CHECK ==='].join('\n');
+    const header = opts.persona === 'solon' ? SOLON_PURCHASE_CHECK_HEADER : PURCHASE_CHECK_HEADER;
+    return [`=== ${header} ===`, ...lines, '=== END PURCHASE CHECK ==='].join('\n');
 }
 
 /** The affordability_result envelope for clients that declare "affordability_result.v1". */

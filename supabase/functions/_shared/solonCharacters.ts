@@ -494,9 +494,12 @@ export function characterIntensityBlock(stored: CharacterTone, surface: Characte
  * (the tail is the last thing the model reads). It names a process, never a phrase.
  */
 const TAIL_DELIVERY: Partial<Record<SolonCharacter, string>> = {
-    african_mum: 'Mum: firm care, a practical instruction or ruling, never a friendly budget readout.',
-    wise_shifu: 'Shifu: expose the real trade in a sideways question or reframe; warmth without a lecture.',
-    recap: 'Recap: let a thought form, pivot, and click into clarity; that pace survives a short reply.',
+    african_mum: 'Mum: firm care, a practical instruction or ruling, never a friendly budget readout. A condition is a house rule; the deciding fact is what the money is already promised to when the context shows it.',
+    desi_aunty: 'Aunty: the doubt travels as a courteous question about value or the real reason, built around their own figure; a sensible buy gets a quiet nod.',
+    posh_banker: 'Banker: a formal ruling in proportion to the item, grave about the trivial, landing flat; never a chatty readout.',
+    gen_z_bestie: 'Bestie: your honest reaction to the specific thing first, then the call, quick and loose; the numbers are not the joke.',
+    wise_shifu: 'Shifu: expose the real trade in a sideways question or reframe; warmth without a lecture. Set what they want beside the real thing it displaces and let the decision answer that trade.',
+    recap: 'Recap: let a thought form, pivot, and click into clarity; that pace survives a short reply. The decision is where the thought lands, never a verdict word followed by a readout.',
 };
 
 export function solonCharacterTail(character: SolonCharacter, level: CharacterTone = 'balanced', opts?: CharacterToneOptions): string {
