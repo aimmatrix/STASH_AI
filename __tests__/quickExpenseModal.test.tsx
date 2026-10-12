@@ -11,9 +11,12 @@ import { rememberWalletCurrency } from '../lib/walletCurrency';
 import { setQuickExpensePrefill, takeQuickExpensePrefill } from '../lib/quickExpensePrefill';
 import { noteQuickExpenseOpen } from '../lib/quickExpenseEvents';
 import { EXPENSE_LOGGED_EVENT } from '../lib/expenseLoggedEvents';
-import { enqueue } from '../lib/offlineQueue';
+import { dequeue, enqueue } from '../lib/offlineQueue';
 import { cancelTodaysLoggingReminder } from '../lib/loggingReminder';
 import { confirmSubscription } from '../lib/subscriptionDetector';
+import { __resetExpenseJourneysForTests } from '../lib/expenseJourney';
+import { getPolicyViolations, resetPolicyViolations } from '../lib/analyticsPolicy';
+import { validateCanonical } from '../lib/analyticsCatalogue';
 
 const mockPush = jest.fn();
 const mockOpenGlobalPaywall = jest.fn((_key?: string) => true);
@@ -26,6 +29,8 @@ const mockReadCachedAllowance = jest.fn(async (_userId: string) => mockCachedAll
 
 // jest.mock calls are hoisted above the imports by babel-jest.
 jest.mock('react-native-get-random-values', () => ({}));
+// Real uuids, so each open gets a live expense journey (lib/expenseJourney.ts).
+jest.mock('expo-crypto', () => ({ randomUUID: () => jest.requireActual('crypto').randomUUID() }));
 jest.mock('uuid', () => ({ v4: () => 'op-1' }));
 jest.mock('expo-haptics', () => ({
     selectionAsync: jest.fn(() => Promise.resolve()),
@@ -60,7 +65,15 @@ jest.mock('../lib/notificationService', () => ({ cancelDailyCheckInReminder: jes
 jest.mock('../lib/loggingReminder', () => ({ cancelTodaysLoggingReminder: jest.fn(async () => {}) }));
 jest.mock('../lib/subscriptionDetector', () => ({ confirmSubscription: jest.fn(async () => true) }));
 jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn(async () => {}) }));
-jest.mock('../lib/offlineQueue', () => ({ enqueue: jest.fn(async () => {}) }));
+jest.mock('../lib/offlineQueue', () => ({
+    enqueue: jest.fn(async () => {}), dequeue: jest.fn(async () => {}), holdForLiveSave: jest.fn(() => jest.fn()),
+    markBalanceApplied: jest.fn(async () => {}),
+    // Same rule as lib/offlineQueue (requireActual would load NetInfo's native module).
+    isPermanentFailure: (error: { code?: unknown } | null) => {
+        const code = String(error?.code ?? '');
+        return code === '42703' || code === '42P01' || code === '42883' || /^(22|23)\d{3}$/.test(code);
+    },
+}));
 jest.mock('../lib/solonTrigger', () => ({ evaluateTransactionForSolon: jest.fn(async () => {}) }));
 jest.mock('../lib/cache/persistentCache', () => ({ invalidate: jest.fn(async () => {}), buildKey: (...p: string[]) => p.join(':') }));
 jest.mock('../lib/analytics', () => ({
@@ -73,6 +86,8 @@ jest.mock('../lib/analytics', () => ({
         logSheetOpened: jest.fn(),
         proGateViewed: jest.fn(),
     },
+    // The journey tracker's events (it requires lib/analytics lazily).
+    track: jest.fn(),
     markActivatedOnce: jest.fn(async () => {}),
 }));
 jest.mock('../hooks/useProOffer', () => ({ useProOffer: () => null }));
@@ -116,6 +131,8 @@ const settleSuggestion = async () => {
 beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    __resetExpenseJourneysForTests();
+    resetPolicyViolations();
     mockScanAccess = { loading: false, isPro: true, freeLeft: null, canScan: true };
     mockCachedAllowance = null;
     mockScanRefresh.mockImplementation(async () => {});
@@ -540,6 +557,7 @@ describe('QuickExpenseModal', () => {
         expect(rememberRecentMerchant).toHaveBeenCalledWith('u1', 'Uber', 'Transport', 2500);
         expect(Analytics.transactionLogged).toHaveBeenCalledWith(
             expect.objectContaining({ category: 'Transport', surface: 'quick_expense' }),
+            expect.objectContaining({ direction: 'expense', persistence: 'local_queued', currency_iso: 'GBP' }),
         );
     });
 
@@ -718,6 +736,7 @@ describe('QuickExpenseModal: the one form (launch review 2026-09-27)', () => {
             );
             expect(Analytics.transactionLogged).toHaveBeenCalledWith(
                 expect.objectContaining({ category: 'Food', named: false }),
+                expect.objectContaining({ persistence: 'server_confirmed' }),
             );
             expect(rememberRecentMerchant).not.toHaveBeenCalled();
         } finally {
@@ -741,6 +760,7 @@ describe('QuickExpenseModal: the one form (launch review 2026-09-27)', () => {
             expect(Math.abs(new Date(createdAt).getTime() - expected)).toBeLessThan(60_000);
             expect(Analytics.transactionLogged).toHaveBeenCalledWith(
                 expect.objectContaining({ backdated: true }),
+                expect.anything(),
             );
         } finally {
             cleanupSupabase();
@@ -751,13 +771,13 @@ describe('QuickExpenseModal: the one form (launch review 2026-09-27)', () => {
         noteQuickExpenseOpen({ entry: 'plan_card' });
         render(<QuickExpenseModal visible onClose={jest.fn()} />);
         await act(async () => {});
-        expect(Analytics.logSheetOpened).toHaveBeenCalledWith({ entry: 'plan_card' });
+        expect(Analytics.logSheetOpened).toHaveBeenCalledWith({ entry: 'plan_card' }, { journey_id: expect.any(String) });
     });
 
     it('defaults entry to "unknown" when nothing was noted for this open', async () => {
         render(<QuickExpenseModal visible onClose={jest.fn()} />);
         await act(async () => {});
-        expect(Analytics.logSheetOpened).toHaveBeenCalledWith({ entry: 'unknown' });
+        expect(Analytics.logSheetOpened).toHaveBeenCalledWith({ entry: 'unknown' }, { journey_id: expect.any(String) });
     });
 
     it('shows the Expense | Add money switch only when the open carried onAddMoney, and it closes then calls it', async () => {
@@ -955,5 +975,307 @@ describe('QuickExpenseModal and the review counter', () => {
         await save('Save expense');
         await waitFor(() => expect(enqueue).toHaveBeenCalled());
         expect(noteExpenseLoggedForReview).not.toHaveBeenCalled();
+    });
+});
+
+// Schema 2 (final_design.md §A.2): each open of the sheet is one expense journey.
+// Every captured journey event is checked against the catalogue on its own (RULE 7),
+// and none may carry what was typed: merchant, amount, row id or the save's op id.
+describe('Quick Expense: the expense journey (analytics)', () => {
+    const { track } = jest.requireMock('../lib/analytics') as { track: jest.Mock };
+    const txnIdempotency = jest.requireMock('../lib/txnIdempotency') as { isDuplicateTxnInsertError: (e: unknown) => boolean };
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+    const events = (): [string, Record<string, unknown>][] => {
+        const list = track.mock.calls
+            .filter(([name]) => String(name).startsWith('expense_'))
+            .map(([name, props]) => [name as string, props as Record<string, unknown>] as [string, Record<string, unknown>]);
+        for (const [name, props] of list) {
+            const before = getPolicyViolations().filter((v) => v.rule.startsWith('canonical_')).length;
+            expect(validateCanonical(name, props).edits).toBe(0);
+            expect(getPolicyViolations().filter((v) => v.rule.startsWith('canonical_')).length).toBe(before);
+        }
+        return list;
+    };
+    const names = () => events().map(([name]) => name);
+    const last = (name: string) => events().filter(([n]) => n === name).pop()?.[1];
+    const pressSave = async (label = 'Save expense') => {
+        await act(async () => { fireEvent.press(screen.getByRole('button', { name: label })); });
+        await act(async () => { jest.advanceTimersByTime(5000); });
+    };
+    const mockSupabase = (opts: { insertError?: unknown; rpcError?: unknown } = {}) => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        const insert = jest.fn(() => ({
+            select: () => ({ single: async () => (opts.insertError ? { data: null, error: opts.insertError } : { data: { id: 'row-1' }, error: null }) }),
+        }));
+        const eqUser = jest.fn(async () => ({ error: null }));
+        supabase.from = jest.fn(() => ({ insert, delete: () => ({ eq: () => ({ eq: eqUser }) }) }));
+        supabase.rpc = jest.fn(async () => ({ error: opts.rpcError ?? null }));
+        return { insert, eqUser };
+    };
+    const noLeak = () => {
+        const sent = JSON.stringify(events());
+        for (const value of ['Greggs', '4.5', '4.50', 'row-1', 'op-1', 'ext-op-1', 'Costa']) expect(sent).not.toContain(value);
+    };
+
+    afterEach(() => {
+        const { supabase } = jest.requireMock('../lib/supabase');
+        delete supabase.from;
+        delete supabase.rpc;
+        txnIdempotency.isDuplicateTxnInsertError = () => false;
+    });
+
+    it('F1 typed online: one journey from the first draw to a saved end, and every record carries it', async () => {
+        const { insert } = mockSupabase();
+        const onLogged = jest.fn();
+        const sub = DeviceEventEmitter.addListener(EXPENSE_LOGGED_EVENT, onLogged);
+        try {
+            noteQuickExpenseOpen({ entry: 'home' });
+            await open();
+            fireEvent.changeText(amountInput(), '4.50');
+            fireEvent.changeText(nameInput(), 'Greggs');
+            await pressSave();
+            await waitFor(() => expect(insert).toHaveBeenCalled());
+            await waitFor(() => expect(names()).toContain('expense_journey_ended'));
+        } finally {
+            sub.remove();
+        }
+        expect(names()).toEqual(['expense_journey_started', 'expense_journey_ended']);
+        const started = last('expense_journey_started')!;
+        expect(started).toMatchObject({
+            surface: 'quick_expense', entry_point: 'home_fab', start_kind: 'user_open', legacy_entry: 'home', prefill_kind: 'none',
+        });
+        expect(started.journey_id).toMatch(UUID);
+        expect(last('expense_journey_ended')).toMatchObject({
+            journey_id: started.journey_id, outcome: 'saved', persistence: 'server_confirmed', last_stage: 'done',
+            attempt_count: 1, save_try_count: 1, error_count: 0, methods_path: 'typed', final_input_method: 'typed',
+            items_saved_band: '1', items_queued: 0, log_delay: 'same_day', named: true, prefill_kind: 'none',
+            category_choice: 'auto', surfaces_path: 'quick_expense',
+        });
+        expect(typeof last('expense_journey_ended')!.form_ms).toBe('number');
+        // The legacy events and the toast's payload carry the same journey.
+        expect(Analytics.logSheetOpened).toHaveBeenCalledWith({ entry: 'home' }, { journey_id: started.journey_id });
+        expect(Analytics.transactionLogged).toHaveBeenCalledWith(
+            expect.objectContaining({ surface: 'quick_expense', entry: 'home' }),
+            { journey_id: started.journey_id, direction: 'expense', currency_iso: 'GBP', persistence: 'server_confirmed' },
+        );
+        expect(onLogged).toHaveBeenCalledWith(expect.objectContaining({ id: 'row-1', journeyId: started.journey_id }));
+        noLeak();
+    });
+
+    it('a vault-held open is not a journey until drawn; a re-lock is a suspension, never a second start', async () => {
+        const onClose = jest.fn();
+        const view = render(<QuickExpenseModal visible suspended onClose={onClose} />);
+        await act(async () => {});
+        expect(names()).toEqual([]);
+        view.rerender(<QuickExpenseModal visible suspended={false} onClose={onClose} />);
+        await act(async () => {});
+        view.rerender(<QuickExpenseModal visible suspended onClose={onClose} />);
+        view.rerender(<QuickExpenseModal visible suspended={false} onClose={onClose} />);
+        await act(async () => {});
+        expect(names()).toEqual(['expense_journey_started']);
+        fireEvent.press(screen.getByTestId('quick-expense-close'));
+        expect(last('expense_journey_ended')).toMatchObject({
+            outcome: 'abandoned', exit_via: 'close_button', suspended_count: 1, had_amount: false, had_name: false, last_stage: 'form',
+        });
+    });
+
+    it('F4 cancel: the X with an amount typed is abandoned at close_button, had_amount true', async () => {
+        noteQuickExpenseOpen({ entry: 'push' });
+        await open();
+        fireEvent.changeText(amountInput(), '4.50');
+        fireEvent.press(screen.getByTestId('quick-expense-close'));
+        expect(names()).toEqual(['expense_journey_started', 'expense_journey_ended']);
+        expect(last('expense_journey_started')).toMatchObject({ entry_point: 'push_quick_add' });
+        expect(last('expense_journey_ended')).toMatchObject({
+            outcome: 'abandoned', exit_via: 'close_button', had_amount: true, had_name: false, save_try_count: 0, persistence: 'none',
+        });
+        noLeak();
+    });
+
+    it('the backdrop and the system back are their own exits', async () => {
+        await open();
+        fireEvent.press(screen.getByTestId('quick-expense-backdrop'));
+        expect(last('expense_journey_ended')).toMatchObject({ exit_via: 'backdrop' });
+        track.mockClear();
+        __resetExpenseJourneysForTests();
+        const view = render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        act(() => { view.getAllByTestId('quick-expense-overlay')[0].props.onAccessibilityEscape(); });
+        expect(last('expense_journey_ended')).toMatchObject({ exit_via: 'system_back' });
+    });
+
+    it('Add money is a switched task', async () => {
+        noteQuickExpenseOpen({ entry: 'home', onAddMoney: jest.fn() });
+        render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        fireEvent.press(screen.getByTestId('quick-expense-add-money'));
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'abandoned', exit_via: 'switched_task', switched_to: 'add_money' });
+    });
+
+    it('the open closed from outside still ends its journey', async () => {
+        const view = render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        view.rerender(<QuickExpenseModal visible={false} onClose={jest.fn()} />);
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'abandoned', exit_via: 'unknown' });
+    });
+
+    it('F6 offline save: the queued row carries the journey; ended saved local_queued (no save_result)', async () => {
+        mockIsOnline = false;
+        await open();
+        fireEvent.changeText(amountInput(), '4.50');
+        fireEvent.changeText(nameInput(), 'Greggs');
+        await pressSave('Save expense offline');
+        await waitFor(() => expect(enqueue).toHaveBeenCalled());
+        const started = last('expense_journey_started')!;
+        const queued = (enqueue as jest.Mock).mock.calls[0][0] as { analytics?: Record<string, unknown> };
+        expect(queued.analytics).toEqual({ qk: expect.stringMatching(UUID), jid: started.journey_id, origin: 'qe_offline', input_method: 'typed' });
+        expect(names()).toEqual(['expense_journey_started', 'expense_journey_ended']);
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'saved', persistence: 'local_queued', items_queued: 1 });
+        expect(Analytics.transactionLogged).toHaveBeenCalledWith(
+            expect.objectContaining({ category: expect.any(String) }),
+            expect.objectContaining({ journey_id: started.journey_id, persistence: 'local_queued' }),
+        );
+        noLeak();
+    });
+
+    it('a network failure keeps the write-ahead row (origin qe_write_ahead, no second enqueue) and ends saved with net_fallback', async () => {
+        mockSupabase({ insertError: { message: 'Network request failed' } });
+        await open();
+        fireEvent.changeText(amountInput(), '4.50');
+        await pressSave();
+        await waitFor(() => expect(names()).toContain('expense_journey_ended'));
+        expect(enqueue).toHaveBeenCalledTimes(1);
+        const queued = (enqueue as jest.Mock).mock.calls[0][0] as { analytics?: Record<string, unknown> };
+        expect(queued.analytics).toMatchObject({ origin: 'qe_write_ahead', input_method: 'typed' });
+        expect(dequeue).not.toHaveBeenCalled();
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'saved', persistence: 'local_queued', net_fallback: true });
+    });
+
+    it('when the write-ahead write itself fails, a network failure still queues it as qe_net_fallback', async () => {
+        (enqueue as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
+        mockSupabase({ insertError: { message: 'Network request failed' } });
+        await open();
+        fireEvent.changeText(amountInput(), '4.50');
+        await pressSave();
+        await waitFor(() => expect(names()).toContain('expense_journey_ended'));
+        expect(enqueue).toHaveBeenCalledTimes(2);
+        const queued = (enqueue as jest.Mock).mock.calls[1][0] as { analytics?: Record<string, unknown> };
+        expect(queued.analytics).toMatchObject({ origin: 'qe_net_fallback', input_method: 'typed' });
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'saved', persistence: 'local_queued', net_fallback: true });
+    });
+
+    it('an insert error leaves the write-ahead row queued: a partial save with its error, journey ends partially_saved', async () => {
+        mockSupabase({ insertError: { code: '42501', message: 'permission denied for table transactions' } });
+        await open();
+        fireEvent.changeText(amountInput(), '4.50');
+        await pressSave();
+        await waitFor(() => expect(names()).toContain('expense_journey_ended'));
+        expect(dequeue).not.toHaveBeenCalled();
+        expect(last('expense_save_result')).toMatchObject({ outcome: 'partial', error_code: 'permission', save_try: 1, input_method: 'typed', items_queued_band: '1' });
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'partially_saved', persistence: 'local_queued', items_queued: 1, error_code: 'permission', last_stage: 'done' });
+    });
+
+    it('an insert error with nothing queued (the local write failed) is still a plain failed save', async () => {
+        (enqueue as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
+        mockSupabase({ insertError: { code: '42501', message: 'permission denied for table transactions' } });
+        await open();
+        fireEvent.changeText(amountInput(), '4.50');
+        await pressSave();
+        await waitFor(() => expect(names()).toContain('expense_journey_ended'));
+        expect(last('expense_save_result')).toMatchObject({ outcome: 'failed', error_code: 'permission', save_try: 1, input_method: 'typed' });
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'failed', exit_via: 'unknown', error_code: 'permission', last_stage: 'saving_server' });
+    });
+
+    it('a rolled-back wallet debit is rpc_wallet_failed', async () => {
+        mockSupabase({ rpcError: { message: 'debit failed' } });
+        await open();
+        fireEvent.changeText(amountInput(), '4.50');
+        await pressSave();
+        await waitFor(() => expect(names()).toContain('expense_journey_ended'));
+        expect(last('expense_save_result')).toMatchObject({ outcome: 'failed', error_code: 'rpc_wallet_failed' });
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'failed', error_code: 'rpc_wallet_failed' });
+    });
+
+    it('a lost-response replay (23505) is saved, as a duplicate, with no transaction_logged', async () => {
+        mockSupabase({ insertError: { code: '23505', message: 'duplicate key' } });
+        txnIdempotency.isDuplicateTxnInsertError = () => true;
+        await open();
+        fireEvent.changeText(amountInput(), '4.50');
+        await pressSave();
+        await waitFor(() => expect(names()).toContain('expense_journey_ended'));
+        expect(names()).toEqual(['expense_journey_started', 'expense_journey_ended']);
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'saved', persistence: 'server_confirmed', items_duplicate_band: '1' });
+        expect(Analytics.transactionLogged).not.toHaveBeenCalled();
+    });
+
+    it('Scan bank app hands the journey to the scanner: no end here, the scanner continues it', async () => {
+        await open();
+        fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
+        expect(mockPush).toHaveBeenCalledWith('/scan-expenses');
+        expect(names()).toEqual(['expense_journey_started']);
+        const { beginExpenseJourney } = jest.requireActual('../lib/expenseJourney') as typeof import('../lib/expenseJourney');
+        const scanner = beginExpenseJourney({ surface: 'scanner', startKind: 'user_open', userId: 'u1' });
+        expect(scanner.id).toBe(last('expense_journey_started')!.journey_id);
+        expect(names()).toEqual(['expense_journey_started']);
+        scanner.end({ exitVia: 'header_back' });
+        expect(last('expense_journey_ended')).toMatchObject({ surfaces_path: 'quick_expense>scanner', entry_point: 'unknown' });
+    });
+
+    it('the locked scan link is a blocked screenshot attempt; the journey goes on', async () => {
+        mockScanAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        await open();
+        fireEvent.press(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' }));
+        expect(last('expense_capture_result')).toMatchObject({
+            input_method: 'screenshot_scan', outcome: 'blocked', error_code: 'pro_required', attempt_index: 1,
+        });
+        expect(names()).not.toContain('expense_journey_ended');
+        // The Pro sheet is over the draft (and hides it from the accessibility tree).
+        fireEvent.press(screen.getByTestId('quick-expense-close', { includeHiddenElements: true }));
+        expect(last('expense_journey_ended')).toMatchObject({
+            outcome: 'abandoned', methods_path: 'screenshot_scan', attempt_count: 1, blocked_count: 1, final_input_method: 'screenshot_scan',
+        });
+    });
+
+    it('the check-in redirect starts as a system redirect', async () => {
+        noteQuickExpenseOpen({ entry: 'check_in', entryPoint: 'check_in_redirect' });
+        await open();
+        expect(last('expense_journey_started')).toMatchObject({
+            entry_point: 'check_in_redirect', start_kind: 'system_redirect', legacy_entry: 'check_in',
+        });
+    });
+
+    it('the feature tour entry point overrides the legacy "home" mapping', async () => {
+        noteQuickExpenseOpen({ entry: 'home', entryPoint: 'feature_tour' });
+        await open();
+        expect(last('expense_journey_started')).toMatchObject({ entry_point: 'feature_tour', legacy_entry: 'home' });
+    });
+
+    it('a recent chip whose amount is then changed is saved as a corrected recent-chip prefill', async () => {
+        mockSupabase();
+        await open();
+        fireEvent.press(screen.getByLabelText('Costa Coffee'));
+        fireEvent.changeText(amountInput(), '3.20');
+        await pressSave();
+        await waitFor(() => expect(names()).toContain('expense_journey_ended'));
+        expect(last('expense_journey_ended')).toMatchObject({
+            prefill_kind: 'recent_chip', corrected_fields: ['amount'], category_choice: 'prefill', named: true,
+        });
+        noLeak();
+    });
+
+    it('a whisper prefill starts as whisper, and a category the user picks is their choice', async () => {
+        mockSupabase();
+        setQuickExpensePrefill({ amount: 12.5, description: 'Uber' });
+        noteQuickExpenseOpen({ entry: 'whisper' });
+        render(<QuickExpenseModal visible onClose={jest.fn()} />);
+        await act(async () => {});
+        expect(last('expense_journey_started')).toMatchObject({ entry_point: 'whisper', prefill_kind: 'whisper' });
+        openCategories();
+        fireEvent.press(screen.getByText('Health'));
+        await pressSave();
+        await waitFor(() => expect(names()).toContain('expense_journey_ended'));
+        expect(last('expense_journey_ended')).toMatchObject({ prefill_kind: 'whisper', category_choice: 'user' });
+        expect(last('expense_journey_ended')!.corrected_fields).toBeUndefined();
     });
 });

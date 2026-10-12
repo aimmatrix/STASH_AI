@@ -280,7 +280,7 @@ export function UsernameForm({ mode, title, onSuccess, onCancel, onSignOut }: Pr
                 ) : null}
 
                 {mode === 'onboarding' && onSignOut ? (
-                    <Pressable onPress={onSignOut} style={styles.signOutBtn} accessibilityRole="button" accessibilityLabel="Sign out">
+                    <Pressable onPress={() => onSignOut()} style={styles.signOutBtn} accessibilityRole="button" accessibilityLabel="Sign out">
                         <Text style={styles.signOutText}>Sign out</Text>
                     </Pressable>
                 ) : null}

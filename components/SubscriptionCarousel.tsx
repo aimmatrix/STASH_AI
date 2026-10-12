@@ -36,6 +36,7 @@ import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../l
 import { cancelSubscriptionReminder } from '../lib/subscriptionNotifications';
 import { supabase } from '../lib/supabase';
 import { Analytics } from '../lib/analytics';
+import { safeEmit } from '../lib/analyticsPolicy';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
 import { FeatureNudgeCard } from './FeatureNudgeCard';
 
@@ -528,7 +529,8 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                 } catch {
                     // Best-effort — BNPL metadata write failure does not block the main save.
                 }
-                Analytics.bnplMarked({ provider: addBnplProvider.trim() || null });
+                // Whether a provider was named, never the typed name.
+                safeEmit(() => Analytics.bnplMarked({ has_provider: !!addBnplProvider.trim() }));
             }
         } else {
             Alert.alert('Error', 'Failed to add subscription. Please try again.');

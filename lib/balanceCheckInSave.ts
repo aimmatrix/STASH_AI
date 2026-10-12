@@ -8,6 +8,7 @@
 import { supabase } from './supabase';
 import { emitDashboardInvalidate } from './offlineEvents';
 import { Analytics, markActivatedOnce } from './analytics';
+import { amountBand, currencyIso, safeEmit } from './analyticsPolicy';
 import { bumpLoggingStreak } from './loggingStreak';
 import { cancelTodaysLoggingReminder } from './loggingReminder';
 import { cancelDailyCheckInReminder } from './notificationService';
@@ -74,10 +75,14 @@ export async function saveBalanceCheckIn(
     userId: string,
     newBalance: number,
     source: CheckInSource,
+    /** The wallet currency the balance was typed in: analytics only (the correction's band needs it). */
+    currencyCode?: string | null,
 ): Promise<CheckInResult> {
     if (!isValidCheckInBalance(newBalance)) throw new Error('Enter your balance as a number, like 212.40');
+    let queueFlushedFirst = false;
     if ((await getPendingCount().catch(() => 0)) > 0) {
-        await flushQueueSafe(supabase).catch(() => undefined);
+        queueFlushedFirst = true;
+        await flushQueueSafe(supabase, undefined, { trigger: 'balance_checkin' }).catch(() => undefined);
         if ((await getPendingCount().catch(() => 0)) > 0) throw new PendingSpendsError();
     }
     let result: CheckInResult;
@@ -114,7 +119,10 @@ export async function saveBalanceCheckIn(
     void markActivatedOnce('balance_checkin').catch(() => {});
     void cancelDailyCheckInReminder().catch(() => {});
     void cancelTodaysLoggingReminder(userId).catch(() => {});
-    try { Analytics.balanceCheckInSaved({ direction, source }); } catch { /* analytics never fails a save */ }
+    // The correction's size is how much went unlogged: a band, and only with its currency.
+    const iso = currencyIso(currencyCode);
+    const savedExtras = { queue_flushed_first: queueFlushedFirst, ...(iso ? { difference_band: amountBand(result.amount), currency_iso: iso } : {}) };
+    safeEmit(() => Analytics.balanceCheckInSaved({ direction, source }, savedExtras));
     return result;
 }
 

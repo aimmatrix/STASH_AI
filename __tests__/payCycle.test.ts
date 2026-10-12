@@ -208,3 +208,14 @@ describe('pay cycle helpers', () => {
         });
     });
 });
+
+
+test('a null payday uses the configured next date instead of silently choosing the first', () => {
+    const cycle = getPayCycle({ pay_frequency: 'monthly', pay_day: null, next_payday: '2026-07-25' }, new Date(2026, 6, 10));
+    expect(cycle.cycleStart.getDate()).toBe(25);
+    expect(cycle.cycleStart.getMonth()).toBe(5);
+});
+
+test('days to payday count calendar days through the autumn clock change', () => {
+    expect(daysUntilPayday(new Date(2026, 9, 24), new Date(2026, 9, 26))).toBe(2);
+});

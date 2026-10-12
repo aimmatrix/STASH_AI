@@ -42,6 +42,8 @@ jest.mock('@react-native-community/netinfo', () => ({
     default: { addEventListener: jest.fn(() => jest.fn()) },
 }));
 
+// The queue's analytics (offline_record_resolved) reach PostHog through lib/analytics: never the network here.
+jest.mock('../lib/posthog', () => ({ posthog: { capture: jest.fn() } }));
 // Round-ups reach into supabase/wallet/analytics; the queue only fires them on
 // a successful sync and none of that is under test here.
 jest.mock('../lib/roundupSweep', () => ({

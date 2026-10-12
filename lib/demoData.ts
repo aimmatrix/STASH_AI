@@ -16,6 +16,7 @@ export const USE_DEMO_DATA = false;
 // ─── Types (re-used from hooks) ────────────────────────────────────────────
 
 import type { CategoryBudgetStatus, DashboardData, Transaction } from '../hooks/useDashboardData';
+import { weeklyFromMonthly } from './budgetPeriod';
 import type { Goal } from '../hooks/useGoals';
 import type { Subscription } from '../lib/subscriptionDetector';
 
@@ -62,14 +63,14 @@ export const DEMO_TRANSACTIONS: Transaction[] = [
     { id: 'demo-10', amount: -49.99, description: 'ASOS',               created_at: daysAgo(25) },
 ];
 
-// ─── Demo Category Budgets (weekly = monthly / 4) ──────────────────────────
+// ─── Demo Category Budgets (shared annualised weekly pace) ──────────────────────────
 
 export const DEMO_CATEGORY_BUDGETS: CategoryBudgetStatus[] = [
-    { category: 'Food',          limit: 300 / 4, spent: 187 / 4, emoji: '🍔', monthlyLimit: 300 },
-    { category: 'Entertainment', limit: 150 / 4, spent: 89 / 4,  emoji: '🎬', monthlyLimit: 150 },
-    { category: 'Transport',     limit: 200 / 4, spent: 142 / 4, emoji: '🚆', monthlyLimit: 200 },
-    { category: 'Shopping',      limit: 200 / 4, spent: 163 / 4, emoji: '🛍️', monthlyLimit: 200 },
-    { category: 'Subscriptions', limit: 80 / 4,  spent: 71 / 4,  emoji: '🔁', monthlyLimit: 80 },
+    { category: 'Food',          limit: weeklyFromMonthly(300), spent: 187 / 4, emoji: '🍔', monthlyLimit: 300 },
+    { category: 'Entertainment', limit: weeklyFromMonthly(150), spent: 89 / 4,  emoji: '🎬', monthlyLimit: 150 },
+    { category: 'Transport',     limit: weeklyFromMonthly(200), spent: 142 / 4, emoji: '🚆', monthlyLimit: 200 },
+    { category: 'Shopping',      limit: weeklyFromMonthly(200), spent: 163 / 4, emoji: '🛍️', monthlyLimit: 200 },
+    { category: 'Subscriptions', limit: weeklyFromMonthly(80),  spent: 71 / 4,  emoji: '🔁', monthlyLimit: 80 },
 ];
 
 // ─── Demo Subscriptions ────────────────────────────────────────────────────

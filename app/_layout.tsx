@@ -45,6 +45,7 @@ import { PendingReferralRedemptionHost } from '../components/referral/PendingRef
 import { AnimatedSplashScreen, SPLASH_QUICK_MS, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { markFullSplashSeen, readSplashMode } from '../lib/splashPrefs';
 import { ExpenseLoggedToast } from '../components/ExpenseLoggedToast';
+import { FeedbackPromptHost } from '../components/FeedbackPromptCard';
 import { BiometricVault, useVaultUnlocked } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { PlanDaySheet } from '../components/PlanDaySheet';
@@ -79,6 +80,7 @@ import { GoalsProvider } from '../hooks/useGoals';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
 import { restoreDeadLetterOnNewBuild, startAutoSync } from '../lib/offlineQueue';
+import { recoverInterruptedExpenseJourneys } from '../lib/expenseJourney';
 import { currentAppVersion } from '../lib/whatsNew';
 import { maybeRequestReview, openReviewFlow } from '../lib/reviewPrompt';
 import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/referral';
@@ -569,6 +571,24 @@ try {
 }
 
 /**
+ * Analytics: end the expense journeys an earlier launch left open
+ * (lib/expenseJourney.ts), once per real (non-anonymous) account per launch.
+ * Never awaited, and never throws into the offline-sync effect that calls it.
+ */
+export function recoverExpenseJourneysOnce(
+  user: { id: string; is_anonymous?: boolean } | null | undefined,
+  recoveredFor: { current: string | null },
+): void {
+  try {
+    if (!user || user.is_anonymous === true || recoveredFor.current === user.id) return;
+    recoveredFor.current = user.id;
+    void recoverInterruptedExpenseJourneys(user.id);
+  } catch {
+    // analytics never reaches the offline sync
+  }
+}
+
+/**
  * Quick add and quick subscription, drawn only while the biometric vault is
  * unlocked. Both present through ScreenOverlay (zIndex 10000), which sits ABOVE
  * the vault's lock card, and the vault re-locks every time the app is
@@ -711,8 +731,12 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // Start auto-sync of offline queue when user is authenticated.
   // Banner + dashboard listen to offline events emitted by flushQueue;
   // keep this callback for dev visibility (synced/failed).
+  // Analytics: expense journeys a previous launch left open end here, once per
+  // real account per launch (lib/expenseJourney.ts; never awaited).
+  const journeysRecoveredForRef = useRef<string | null>(null);
   useEffect(() => {
     if (!user) return;
+    recoverExpenseJourneysOnce(user, journeysRecoveredForRef);
     let stopSync: (() => void) | null = null;
     let cancelled = false;
     // Rows the server rejected on an older build get one clean retry on a new
@@ -1091,6 +1115,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       />
       <RoundupToast />
       <ExpenseLoggedToast />
+      <FeedbackPromptHost />
       {/* An invite share with no username asks for one here (D17 moved the
           ask from sign-up to the first share; lib/usernamePrompt.ts). Real
           accounts only: the anonymous scan session never shares. */}

@@ -62,6 +62,7 @@ import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { SCAN_GIFT_TRANSLATIONS } from './scanGiftStrings';
 import { SOFT_UPDATE_TRANSLATIONS } from './softUpdateStrings';
 import { STORE_BILLED_TRANSLATIONS } from './storeBilledStrings';
+import { SIGN_OUT_QUEUE_TRANSLATIONS } from './signOutQueueStrings';
 import { ATLAS_MEMORY_TRANSLATIONS } from './atlasMemoryStrings';
 import { SCAN_BALANCE_MATCH_TRANSLATIONS } from './scanBalanceMatchStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
@@ -91,6 +92,7 @@ import { WEB_AUDIT_TRANSLATIONS } from './webAuditStrings';
 import { STATEMENT_SCAN_TRANSLATIONS } from './statementScanStrings';
 import { SPEND_PLAN_TRANSLATIONS } from './spendPlanStrings';
 import { PAYDAY_CATCH_UP_TRANSLATIONS } from './paydayCatchUpStrings';
+import { FEEDBACK_PROMPT_TRANSLATIONS } from './feedbackPromptStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -277,6 +279,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, SOFT_UPDATE_TRANSLATIONS[code]);
     // "Which app is this?" for subscriptions billed as Apple / Google Play / PayPal.
     Object.assign(table, STORE_BILLED_TRANSLATIONS[code]);
+    // Profile sign-out dialog when offline expenses have not synced yet.
+    Object.assign(table, SIGN_OUT_QUEUE_TRANSLATIONS[code]);
     // Atlas memory V1 (2026-10-08): Profile -> Atlas memory, the chat memory
     // notice / opt-in / forget cards, and the planned-bill action card.
     Object.assign(table, ATLAS_MEMORY_TRANSLATIONS[code]);
@@ -363,6 +367,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // today's tip, the runway/income empty states, the hero captions and offline
     // states, and the Your money pills and empty values. Only new sources.
     Object.assign(table, FOCUSED_HOME_TRANSLATIONS[code]);
+    // Optional feedback card after a Quick Expense save (components/FeedbackPromptCard.tsx,
+    // shipped dark). "Not now", "Something else" and "A friend" are already generic sources.
+    Object.assign(table, FEEDBACK_PROMPT_TRANSLATIONS[code]);
     return table;
 }
 

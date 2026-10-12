@@ -9,7 +9,8 @@ import { Text } from './Text';
 import { PACKAGE_TYPE, PurchasesPackage, type SubscriptionOption } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCurrentOffering, isExpoGo, isLifetimePackage, playStudentOption, purchasePackage, restorePurchases } from '../lib/subscription';
-import { Analytics, type ProPlan } from '../lib/analytics';
+import { Analytics, type ClientPurchaseContext, type ProPlan } from '../lib/analytics';
+import { normalizeScreenPath } from '../lib/screenTimer';
 import { paywallTriggerOrUnspecified, type PaywallTrigger } from '../lib/paywallTrigger';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
@@ -80,30 +81,27 @@ function foundingDeadlineFrom(metadata: unknown): Date | null {
     return Number.isNaN(when.getTime()) ? null : when;
 }
 
-// ─── Route pattern (privacy) ─────────────────────────────────────────────────
-// Mirrors the privacy rule in lib/analytics.ts `screen()`: route param VALUES
-// never leave the device, only shapes. A raw pathname like "/goals/3f2c…-uuid"
-// or "/shopping-lists/482" would ship a real id as if it were a route name, so
-// any segment that looks like a UUID or is purely numeric is replaced with the
-// stable placeholder ":id" before the pathname is sent as `paywallViewed.route`.
-
-const UUID_SEGMENT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const NUMERIC_SEGMENT_RE = /^\d+$/;
+// ─── Purchase context (analytics) ────────────────────────────────────────────
 
 /**
- * Turns a pathname into a privacy-safe route pattern: every path segment that
- * is a UUID or all-digits (a record id) becomes ":id"; everything else
- * (screen names, static segments) passes through unchanged. Pure and total —
- * never throws, and null/undefined/empty input yields undefined so callers can
- * omit the prop entirely rather than send an empty string.
+ * RevenueCat's view of the purchase the store started, for the client
+ * subscription_started / free_trial_started (lowercase sandbox/production, the
+ * server's vocabulary). Each field is omitted when RevenueCat did not say.
+ * Analytics-only work on the purchase-success path: it never throws ({} then),
+ * so it can never turn a completed purchase into an error.
  */
-export function routePatternFrom(pathname: string | null | undefined): string | undefined {
-    if (!pathname) return undefined;
-    const pattern = pathname
-        .split('/')
-        .map(segment => (UUID_SEGMENT_RE.test(segment) || NUMERIC_SEGMENT_RE.test(segment) ? ':id' : segment))
-        .join('/');
-    return pattern || undefined;
+function purchaseContext(result: { isTrial?: boolean; periodType?: string; store?: string; isSandbox?: boolean }): ClientPurchaseContext {
+    try {
+        const period = result.periodType;
+        return {
+            is_trial: result.isTrial === true,
+            period_type: period === 'TRIAL' || period === 'INTRO' || period === 'NORMAL' ? period : undefined,
+            store: typeof result.store === 'string' ? result.store : undefined,
+            environment: typeof result.isSandbox === 'boolean' ? (result.isSandbox ? 'sandbox' : 'production') : undefined,
+        };
+    } catch {
+        return {};
+    }
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -196,7 +194,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         viewedRef.current = true;
         Analytics.paywallViewed({
             trigger: eventTrigger,
-            route: routePatternFrom(pathnameRef.current),
+            // The route under the paywall as a pattern (the screen() normaliser):
+            // ids, handles and invite codes never leave the device.
+            route_pattern: pathnameRef.current ? normalizeScreenPath(pathnameRef.current) : undefined,
             arm: arm ?? undefined,
             offering: arm,
             offering_status: isExpoGo ? 'expo_go' : arm ? 'loaded' : 'unavailable',
@@ -419,6 +419,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 const purchasedTrialDays = result.isTrial && Number.isFinite(trialEnd) && trialEnd > Date.now()
                     ? Math.ceil((trialEnd - Date.now()) / 86400000) : undefined;
                 const paidIntro = result.isPaidIntro === true;
+                // What RevenueCat says the store started (client view; billing truth is the webhook).
+                const purchase = purchaseContext(result);
                 Analytics.subscriptionStarted({
                     product_id: activePkg.product.identifier,
                     // The first charge, not the regular price: £3.99 when the store started this on the paid first month.
@@ -429,13 +431,14 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                     trial_length: purchasedTrialDays,
                     plan,
                     paid_intro: paidIntro,
+                    ...purchase,
                 });
                 // A non-consumable can never carry an introPrice, so the guard
                 // below already excludes Lifetime — it is spelled out anyway so
                 // a future store misconfiguration cannot schedule a
                 // "your trial ends" push for a purchase that never expires.
                 if (plan !== 'lifetime' && purchasedTrialDays) {
-                    Analytics.freeTrialStarted({ arm, trigger: eventTrigger, trial_length: purchasedTrialDays });
+                    Analytics.freeTrialStarted({ arm, trigger: eventTrigger, trial_length: purchasedTrialDays, ...purchase });
                     // Day-2 loss-framed nurture push (growth plan #9). Compute the
                     // trial length so "2 days left" stays accurate for any trial.
                     void scheduleTrialEndingReminder({ trialDays: purchasedTrialDays });

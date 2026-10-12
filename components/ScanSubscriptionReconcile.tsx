@@ -182,7 +182,6 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete, o
         if (promptedRef.current.has(item.key)) return;
         promptedRef.current.add(item.key);
         Analytics.scanSubscriptionPromptShown({
-            merchant_hash: Analytics.merchantHash(item.merchant),
             cycle: item.suggestedCycle ?? 'monthly',
             source: 'scan',
         });
@@ -203,7 +202,6 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete, o
         setInfo(null);
         if (!opts?.skipDeclinedAnalytics) {
             Analytics.scanSubscriptionDeclined({
-                merchant_hash: Analytics.merchantHash(item.merchant),
                 cycle: selectedCycle,
                 source: 'scan',
             });
@@ -245,7 +243,6 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete, o
         if (ok) {
             markHandled();
             Analytics.scanSubscriptionAdded({
-                merchant_hash: Analytics.merchantHash(nameOverride ?? item.merchant),
                 cycle: selectedCycle,
                 source: 'scan',
             });
@@ -282,7 +279,6 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete, o
         if (ok) {
             markHandled();
             Analytics.scanSubscriptionDateFixed({
-                merchant_hash: Analytics.merchantHash(item.merchant),
                 cycle: item.match.cycle,
                 source: 'scan',
             });

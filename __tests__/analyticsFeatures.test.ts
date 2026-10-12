@@ -3,8 +3,8 @@
  *
  * Guards the feature registry (lib/analyticsFeatures.json) that PostHog usage
  * dashboards depend on. Fails when:
- *   - a `track('...')` / `posthog.capture('...')` event name in lib/analytics.ts
- *     has no feature mapping (new event added without registering it)
+ *   - a `track('...')` / `emit('...')` / `posthog.capture('...')` event name in
+ *     the app has no feature mapping (new event added without registering it)
  *   - a screen route under app/ resolves to no feature
  *   - a mapping points at a feature/area that doesn't exist
  * and checks that track() / screen() actually stamp `feature` + `feature_area`.
@@ -25,6 +25,7 @@ import {
     featureForScreen,
 } from '../lib/analyticsFeatures';
 import { track, screen } from '../lib/analytics';
+import { CANONICAL_EVENTS } from '../lib/analyticsCatalogue';
 
 const { posthog: mockPosthog } = require('../lib/posthog') as {
     posthog: { capture: jest.Mock; screen: jest.Mock };
@@ -51,19 +52,35 @@ function sourceFiles(): string[] {
     return out;
 }
 
-const EVENT_CALL = /(?:\btrack|posthog\.capture)\(\s*(['"])([a-z0-9_]+)\1/g;
+// `emit('…'` is the typed canonical wrapper (a free function; `.emit(` on an
+// event emitter is not an analytics call). Same pattern as analyticsCatalogue.test.ts.
+const EVENT_CALL = /(?:\btrack|(?<![\w.])emit|posthog\.capture)\(\s*(['"])([a-z0-9_]+)\1/g;
 
-/** Every literal event name captured anywhere in the app (both quote styles). */
-function eventNamesInSource(): { names: string[]; directCaptureOutsideWrapper: string[] } {
+const CANONICAL_NAMES = Object.keys(CANONICAL_EVENTS);
+
+/**
+ * Every literal event name captured anywhere in the app (both quote styles).
+ * `canonicalInSource`: canonical names written as a string literal anywhere
+ * outside the catalogue itself. Canonical events may go through a typed helper
+ * (lib/expenseJourney.ts `send(name, …)`), so a fixed call pattern cannot see
+ * them; the literal is the evidence they are still emitted.
+ */
+function eventNamesInSource(): { names: string[]; directCaptureOutsideWrapper: string[]; canonicalInSource: string[] } {
     const names = new Set<string>();
     const direct: string[] = [];
+    const canonical = new Set<string>();
     for (const file of sourceFiles()) {
         const src = fs.readFileSync(file, 'utf8');
         for (const m of src.matchAll(EVENT_CALL)) names.add(m[2]);
         const rel = path.relative(ROOT, file);
         if (rel !== 'lib/analytics.ts' && /posthog\.capture\(/.test(src)) direct.push(rel);
+        if (rel !== 'lib/analyticsCatalogue.ts') {
+            for (const name of CANONICAL_NAMES) {
+                if (src.includes(`'${name}'`) || src.includes(`"${name}"`)) canonical.add(name);
+            }
+        }
     }
-    return { names: [...names].sort(), directCaptureOutsideWrapper: direct.sort() };
+    return { names: [...names].sort(), directCaptureOutsideWrapper: direct.sort(), canonicalInSource: [...canonical].sort() };
 }
 
 /**
@@ -137,7 +154,8 @@ describe('feature registry integrity', () => {
     ]);
 
     it('every registered event is still captured somewhere (no stale mappings)', () => {
-        const live = new Set(eventNamesInSource().names);
+        const scan = eventNamesInSource();
+        const live = new Set([...scan.names, ...scan.canonicalInSource]);
         const stale = Object.keys(registry.events).filter(
             (e) => !live.has(e) && !SDK_EMITTED_EVENTS.has(e) && !DYNAMIC_EVENTS.has(e),
         );
@@ -188,6 +206,15 @@ describe('stamping', () => {
     beforeEach(() => {
         mockPosthog.capture.mockClear();
         mockPosthog.screen.mockClear();
+    });
+
+    it('the scan pattern sees track, emit and posthog.capture but not emitter.emit', () => {
+        const names = (src: string) => [...src.matchAll(EVENT_CALL)].map((m) => m[2]);
+        expect(names("track('a', {}); emit(\"b\", {}); posthog.capture('c'); bus.emit('d'); DeviceEventEmitter.emit('e')")).toEqual([
+            'a',
+            'b',
+            'c',
+        ]);
     });
 
     it('track() stamps feature + feature_area and keeps caller props', () => {

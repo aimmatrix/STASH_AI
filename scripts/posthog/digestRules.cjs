@@ -17,7 +17,7 @@ const { normalizeScreen } = require('./launchQueries.cjs');
 const RULES = Object.freeze({
   /** Findings about fewer people than this are marked "small sample". */
   SMALL_SAMPLE_N: 10,
-  /** A feature under this share of active people is a remove candidate... */
+  /** A feature under this share of active people is flagged low reach (never a removal verdict)... */
   LOW_REACH_PCT: 5,
   /** ...unless it was first seen more recently than this (too new to judge). */
   NEW_FEATURE_DAYS: 30,
@@ -90,13 +90,18 @@ function toObjects(columns, results) {
 
 /**
  * Feature reach. `daysSinceFirstSeen` null = never seen in a year of data.
- * -> 'remove' | 'too_new' | 'never_seen' | null
+ * `availability` comes from scripts/posthog/featureAvailability.json: a feature
+ * that is not 'live' (switched off, or not offered to users) is never judged
+ * on reach. Low reach is a prompt to check reachability, never a removal
+ * verdict (retiring a feature is a decision, not a threshold).
+ * -> 'unavailable' | 'low_reach' | 'too_new' | 'never_seen' | null
  */
-function classifyUnused({ reachPct, daysSinceFirstSeen }) {
+function classifyUnused({ reachPct, daysSinceFirstSeen, availability }) {
+  if (availability && availability !== 'live') return 'unavailable';
   if (num(reachPct) >= RULES.LOW_REACH_PCT) return null;
   if (daysSinceFirstSeen === null || daysSinceFirstSeen === undefined) return 'never_seen';
   if (num(daysSinceFirstSeen) < RULES.NEW_FEATURE_DAYS) return 'too_new';
-  return 'remove';
+  return 'low_reach';
 }
 
 /** Rapid-tap bursts. -> 'fix' | null */
@@ -168,29 +173,42 @@ const elementPhrase = (el) => (label(el) === UNLABELLED ? 'an unlabelled control
 /** `1 open` / `3 opens`. */
 const opens = (n) => `${num(n)} ${num(n) === 1 ? 'open' : 'opens'}`;
 
-function unusedFinding(row, daysSinceFirstSeen, activeUsers) {
-  const verdict = classifyUnused({ reachPct: row.pct_of_active_users, daysSinceFirstSeen });
+/**
+ * One finding for a low-reach feature. `n` is the feature's OWN people (the
+ * sample behind the claim), not every active person, so a feature two people
+ * used is tagged "small sample" however busy the app is. `activeUsers` is kept
+ * in the signature for callers; it no longer sizes the finding.
+ */
+function unusedFinding(row, daysSinceFirstSeen, activeUsers, availability) {
+  const verdict = classifyUnused({ reachPct: row.pct_of_active_users, daysSinceFirstSeen, availability });
   if (!verdict) return null;
   const used = num(row.unique_users);
   const reach = `${people(used)} (${fmt(row.pct_of_active_users, 1)}% of active people) in 30 days`;
-  if (verdict === 'remove') {
+  if (verdict === 'unavailable') {
     return {
       verdict,
-      n: activeUsers,
-      text: `"${label(row.feature)}" reached ${reach} and was first seen ${daysSinceFirstSeen} days ago. Suggestion: remove it, or move it somewhere people will find it.`,
+      n: used,
+      text: `"${label(row.feature)}" is not live for users (${label(availability)}), so its reach is not judged.`,
+    };
+  }
+  if (verdict === 'low_reach') {
+    return {
+      verdict,
+      n: used,
+      text: `"${label(row.feature)}" reached ${reach} and was first seen ${daysSinceFirstSeen} days ago: low reach in 30 days. Suggestion: check it is reachable and visible before any decision.`,
     };
   }
   if (verdict === 'too_new') {
     return {
       verdict,
-      n: activeUsers,
+      n: used,
       text: `"${label(row.feature)}" reached ${reach}, but it was first seen ${daysSinceFirstSeen} days ago. Suggestion: too new to judge, look again in a fortnight.`,
     };
   }
   return {
     verdict,
-    n: activeUsers,
-    text: `"${label(row.feature)}" has never been used by a real person. Suggestion: check it is actually live and reachable before deciding to remove it.`,
+    n: used,
+    text: `"${label(row.feature)}" has never been used by a real person. Suggestion: check it is actually live and reachable before any decision.`,
   };
 }
 
@@ -240,6 +258,12 @@ function liftFinding(row) {
   };
 }
 
+/** A feature's availability from `data.availability` ({ featureId: 'live' | 'off' | 'unavailable' }). */
+function availabilityOf(data, feature) {
+  const map = data.availability || {};
+  return Object.prototype.hasOwnProperty.call(map, feature) ? map[feature] : undefined;
+}
+
 /** Sort by group, then by the size of the sample behind the finding. */
 function collectFindings(data) {
   const activeUsers = num(data.headline?.active_users_30d);
@@ -249,7 +273,7 @@ function collectFindings(data) {
   for (const r of data.exits || []) out.push(exitFinding(r));
   for (const r of data.unusedFeatures || []) {
     const days = Object.prototype.hasOwnProperty.call(firstSeen, r.feature) ? firstSeen[r.feature] : null;
-    out.push(unusedFinding(r, days, activeUsers));
+    out.push(unusedFinding(r, days, activeUsers, availabilityOf(data, r.feature)));
   }
   for (const r of data.oneAndDone || []) out.push(oneAndDoneFinding(r));
   for (const r of data.lift || []) out.push(liftFinding(r));
@@ -258,7 +282,7 @@ function collectFindings(data) {
 
 const GROUPS = [
   ['fix', 'Fix'],
-  ['remove', 'Remove'],
+  ['low_reach', 'Low reach (not a removal signal)'],
   ['improve', 'Improve'],
   ['double_down', 'Double down'],
 ];
@@ -270,9 +294,12 @@ function findingLines(findings, limit = 4) {
     const group = findings.filter((f) => f.verdict === key).sort((a, b) => b.n - a.n).slice(0, limit);
     for (const f of group) lines.push(`- **${title}:** ${f.text}${sampleTag(f.n)}`);
   }
-  // Never-seen / too-new are notes, not actions.
+  // Never-seen / too-new are notes, not actions; features that are not live are never judged.
   for (const f of findings.filter((x) => x.verdict === 'never_seen' || x.verdict === 'too_new').slice(0, limit)) {
     lines.push(`- **Check:** ${f.text}`);
+  }
+  for (const f of findings.filter((x) => x.verdict === 'unavailable').slice(0, limit)) {
+    lines.push(`- **Not live:** ${f.text}`);
   }
   return lines;
 }
@@ -340,17 +367,25 @@ function notDoingLines(data) {
   if (unused.length) {
     const tagged = unused.map((r) => {
       const days = Object.prototype.hasOwnProperty.call(firstSeen, r.feature) ? firstSeen[r.feature] : null;
-      return { r, verdict: classifyUnused({ reachPct: r.pct_of_active_users, daysSinceFirstSeen: days }) };
+      return {
+        r,
+        verdict: classifyUnused({
+          reachPct: r.pct_of_active_users,
+          daysSinceFirstSeen: days,
+          availability: availabilityOf(data, r.feature),
+        }),
+      };
     });
     const zero = unused.filter((r) => num(r.unique_users) === 0).length;
+    const off = tagged.filter((t) => t.verdict === 'unavailable').length;
     lines.push(
-      `- ${unused.length} features reached under 5% of active people in 30 days (${zero} nobody at all).${sampleTag(activeUsers)}`,
+      `- ${unused.length} features reached under 5% of active people in 30 days (${zero} nobody at all${off ? `; ${off} not live for users, so not judged` : ''}).${sampleTag(activeUsers)}`,
     );
     const names = tagged
-      .filter((t) => t.verdict === 'remove')
+      .filter((t) => t.verdict === 'low_reach')
       .slice(0, 5)
       .map((t) => label(t.r.feature));
-    if (names.length) lines.push(`- Not new and barely used: ${names.join(', ')}.`);
+    if (names.length) lines.push(`- Low reach, not new (check they are reachable and visible; not a removal signal): ${names.join(', ')}.`);
   }
   const routes = data.unusedRoutes || [];
   if (routes.length) {
@@ -452,7 +487,7 @@ function buildDigest(data, { date, failures = [] } = {}) {
     ...section('Not doing', notDoingLines(data), 'Nothing is being skipped.'),
     ...section('Clicking / rage taps', clickingLines(data), 'No tap data yet.'),
     ...section('Helping', helpingLines(data), 'Nothing stands out yet.'),
-    ...section('Fix / Remove / Improve', findingLines(findings), 'Nothing meets a rule this week.'),
+    ...section('Fix / Improve / Low reach', findingLines(findings), 'Nothing meets a rule this week.'),
   ];
   if (failures.length) {
     out.push('## Could not load', ...failures.map((f) => `- ${f}`), '');
@@ -484,5 +519,6 @@ module.exports = {
   liftFinding,
   collectFindings,
   findingLines,
+  availabilityOf,
   buildDigest,
 };

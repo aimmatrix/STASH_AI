@@ -65,3 +65,8 @@ describe('budgetPace', () => {
         expect(budgetPace(50, 0, 0.9)).toBe('under');
     });
 });
+
+
+test('52 weekly allowances use exactly twelve monthly budgets', () => {
+    expect(weeklyFromMonthly(400) * 52).toBeCloseTo(4800, 8);
+});

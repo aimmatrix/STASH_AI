@@ -397,3 +397,23 @@ test('payments beyond the plan end do not turn a protected-money shortfall into 
     const r = await load();
     expect(r.current.shortfallCause).toBe('protected_money');
 });
+
+test('recurring bills are reserved for every occurrence, not just the next one', async () => {
+    mockRecurring.rows = [{ name: 'Weekly pass', amount: 20, next_due_date: addDaysIso(todayIso(), 1), frequency: 'weekly' }];
+    const r = await load();
+    expect(r.current.weekly).toBe(280); // (1200 - 4 × 20) / 4
+    expect(r.current.ticks).toHaveLength(4);
+});
+
+test('the final two days never offer more than the cash remaining', async () => {
+    mockProfile.row = profile({ manual_wallet_balance: 100, next_payday: addDaysIso(todayIso(), 2) });
+    const r = await load();
+    expect(r.current.weekly).toBe(100);
+});
+
+test('invalid balances produce an unavailable state instead of a ready card with missing money', async () => {
+    mockProfile.row = profile({ manual_wallet_balance: 'invalid' });
+    const r = await load();
+    expect(r.current.status).toBe('error');
+    expect(r.current.weekly).toBeNull();
+});

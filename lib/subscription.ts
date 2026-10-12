@@ -18,6 +18,7 @@ import { readServerGrantedProWindow, invalidateServerGrantCache } from './server
 import { invokeAuthedFunction } from './functionAuth';
 import { evaluateSolonFreeCallEligibility } from './solonFreeCall';
 import { profileProActive } from './profileEntitlement';
+import { purchaseErrorCode, type ErrorCode } from './analyticsPolicy';
 
 // RevenueCat requires a real native build — skip in Expo Go
 // appOwnership === 'expo'  → older Expo SDK
@@ -121,11 +122,39 @@ export function detectCycle(productId: string): ProCycle {
 
 let _rcConfigured = false;
 
+// ─── Sign-out / sign-in ordering ────────────────────────────────────────────
+// AuthContext.signOut stops WAITING for logOutRevenueCat after a few seconds,
+// but the SDK call keeps running. Without this, a late logOut could land after
+// the next account's logIn and leave that account anonymous in RevenueCat
+// (purchases and entitlements on the wrong customer).
+
+/** How long a sign-in waits for the previous account's logOut to finish. */
+export const RC_PENDING_LOGOUT_WAIT_MS = 4000;
+/** The previous account's logOut, while it is still running. */
+let _rcLogOutInFlight: Promise<void> | null = null;
+/** Bumped by every logOut; identifies the one in flight. */
+let _rcLogOutGen = 0;
+/** The logOut generation that was in flight when the last logIn/configure was issued. */
+let _rcLogInIssuedDuringGen = -1;
+/** The account RevenueCat should be identified as (null after a logOut). */
+let _rcTargetUserId: string | null = null;
+
 export async function initRevenueCat(userId: string): Promise<void> {
   if (isExpoGo) {
     if (__DEV__) console.log('[RevenueCat] Skipping init — running in Expo Go');
     return;
   }
+  _rcTargetUserId = userId;
+  // Never identify the new account while the previous one's logOut is still
+  // running: wait for it (bounded). If it is still running after the wait, the
+  // logOut re-identifies this account when it finally lands (see logOutRevenueCat).
+  const pendingLogOut = _rcLogOutInFlight;
+  if (pendingLogOut) {
+    await withTimeout(pendingLogOut, RC_PENDING_LOGOUT_WAIT_MS, 'RevenueCat pending logOut').catch(() => {});
+    // A different account signed in while this one waited: it owns RevenueCat now.
+    if (_rcTargetUserId !== userId) return;
+  }
+  if (_rcLogOutInFlight) _rcLogInIssuedDuringGen = _rcLogOutGen;
   // Already configured — just switch the user ID, don't reconfigure
   if (_rcConfigured) {
     try {
@@ -178,12 +207,32 @@ export async function initRevenueCat(userId: string): Promise<void> {
 export async function logOutRevenueCat(): Promise<void> {
   resetProSyncState();
   if (isExpoGo || !_rcConfigured) return;
-  try {
-    await Purchases.logOut();
-    _rcConfigured = false;
-  } catch (e) {
-    if (__DEV__) console.warn('[RevenueCat] logOut failed:', (e as Error).message);
-  }
+  const gen = ++_rcLogOutGen;
+  _rcTargetUserId = null;
+  const run = (async () => {
+    try {
+      await Purchases.logOut();
+      if (_rcLogInIssuedDuringGen === gen && _rcTargetUserId) {
+        // The next account was identified while this logOut was still running,
+        // and the logOut just undid that: identify it again.
+        try {
+          await Purchases.logIn(_rcTargetUserId);
+        } catch (e) {
+          if (__DEV__) console.warn('[RevenueCat] re-logIn after late logOut failed:', (e as Error).message);
+        }
+      } else {
+        _rcConfigured = false;
+      }
+    } catch (e) {
+      if (__DEV__) console.warn('[RevenueCat] logOut failed:', (e as Error).message);
+    }
+  })();
+  _rcLogOutInFlight = run;
+  const settle = () => {
+    if (_rcLogOutInFlight === run) _rcLogOutInFlight = null;
+  };
+  void run.then(settle, settle);
+  return run;
 }
 
 // ─── Entitlement check ───────────────────────────────────────────────────────
@@ -616,6 +665,14 @@ export async function purchasePackage(
   /** The store started this purchase on a PAID introductory period (e.g. £3.99 first month), not a free trial. */
   isPaidIntro?: boolean;
   trialEndsAt?: string | null;
+  /** Analytics only: RevenueCat's sandbox flag for the entitlement (TestFlight, Play test tracks). */
+  isSandbox?: boolean;
+  /** Analytics only: RevenueCat `Store` of the entitlement (APP_STORE, PLAY_STORE, ...). */
+  store?: string;
+  /** Analytics only: RevenueCat period type of the entitlement (TRIAL, INTRO, NORMAL). */
+  periodType?: string;
+  /** Analytics only, on failure: the closed error code for the RevenueCat error (never its message). */
+  errorCode?: ErrorCode;
 }> {
   if (isExpoGo) return { success: false, isPro: false, error: 'Purchases not available in Expo Go' };
   try {
@@ -646,13 +703,16 @@ export async function purchasePackage(
       isTrial: entitlement?.periodType === 'TRIAL',
       isPaidIntro: entitlement?.periodType === 'INTRO',
       trialEndsAt: entitlement?.expirationDate ?? null,
+      isSandbox: typeof entitlement?.isSandbox === 'boolean' ? entitlement.isSandbox : undefined,
+      store: typeof entitlement?.store === 'string' ? entitlement.store : undefined,
+      periodType: typeof entitlement?.periodType === 'string' ? entitlement.periodType : undefined,
     };
   } catch (e: any) {
     if (e.userCancelled) {
-      return { success: false, isPro: false, userCancelled: true };
+      return { success: false, isPro: false, userCancelled: true, errorCode: purchaseErrorCode(e?.code) };
     }
     if (__DEV__) console.error('[RevenueCat] purchasePackage error:', e);
-    return { success: false, isPro: false, error: e.message ?? 'Purchase failed' };
+    return { success: false, isPro: false, error: e.message ?? 'Purchase failed', errorCode: purchaseErrorCode(e?.code) };
   }
 }
 

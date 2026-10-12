@@ -105,6 +105,8 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                 )}
             </View>
 
+            <Text style={styles.paceHint}>Weekly pace uses your monthly limits × 12 ÷ 52. Bills may fall unevenly across weeks.</Text>
+
             {/* Whole-week summary card with a pace marker */}
             {totalLimit > 0 && (
                 <View style={styles.summaryCard}>

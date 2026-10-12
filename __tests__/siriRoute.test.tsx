@@ -3,6 +3,10 @@ import { AppState } from 'react-native';
 import { act, render } from '@testing-library/react-native';
 import SiriActionRoute from '../app/siri-action';
 import { consumeVoiceExpenseLaunch } from '../lib/voiceExpenseLaunch';
+import { __resetExpenseJourneysForTests } from '../lib/expenseJourney';
+import { getPolicyViolations, resetPolicyViolations } from '../lib/analyticsPolicy';
+import { validateCanonical } from '../lib/analyticsCatalogue';
+import { SiriInputError } from '../lib/siriExpense';
 
 const mockRequest: { id: string; action: string; text: string; expiresAt: number; protocol?: number } = { id: '12345678-1234-1234-1234-123456789012', action: 'safe-to-spend', text: '', expiresAt: Date.now() + 55000, protocol: 2 };
 const mockComplete = jest.fn().mockReturnValue(true);
@@ -27,7 +31,27 @@ jest.mock('../hooks/useDashboardData', () => ({ useDashboardData: () => mockDash
 jest.mock('../lib/runwayStore', () => ({ loadActiveRunwayState: (...args: any[]) => mockRunway(...args) }));
 jest.mock('../lib/supabase', () => ({ supabase: { auth: { getSession: (...args: any[]) => mockSession(...args) } } }));
 jest.mock('../lib/siriMailbox', () => ({ readSiriRequest: () => mockMailboxOpen ? mockRequest : null, completeSiriRequest: (...args: any[]) => mockComplete(...args), consumeSiriAcknowledgement: (...args: any[]) => mockConsumeAcknowledgement(...args) }));
-jest.mock('../lib/siriActions', () => ({ performSiriAction: (...args: any[]) => mockAction(...args) }));
+jest.mock('../lib/siriActions', () => {
+    const { SiriInputError: InputError } = jest.requireActual('../lib/siriExpense');
+    return { SiriSaveUnconfirmedError: class extends InputError {}, performSiriAction: (...args: any[]) => mockAction(...args) };
+});
+// Analytics: the journey tracker's events land here (lib/analytics is required lazily by it).
+const mockTrack = jest.fn();
+jest.mock('../lib/analytics', () => ({ track: (...args: unknown[]) => mockTrack(...args) }));
+jest.mock('expo-crypto', () => ({ randomUUID: () => jest.requireActual('crypto').randomUUID() }));
+
+/** The journey events, each checked against the catalogue on its own (RULE 7). */
+function journeyEvents(): [string, Record<string, unknown>][] {
+    const events = mockTrack.mock.calls
+        .filter(([name]) => String(name).startsWith('expense_'))
+        .map(([name, props]) => [name as string, props as Record<string, unknown>] as [string, Record<string, unknown>]);
+    for (const [name, props] of events) {
+        const before = getPolicyViolations().filter((v) => v.rule.startsWith('canonical_')).length;
+        expect(validateCanonical(name, props).edits).toBe(0);
+        expect(getPolicyViolations().filter((v) => v.rule.startsWith('canonical_')).length).toBe(before);
+    }
+    return events;
+}
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -40,6 +64,8 @@ beforeEach(() => {
     mockDashboard = { data: { safeToSpend: 12.5, dailyAllowance: 30, todaySpending: 17.5, currencyCode: 'GBP' }, loading: false, error: null, lastFetchedAtRef: { current: Date.now() } };
     mockRunway.mockResolvedValue(null);
     mockSession.mockResolvedValue({ data: { session: { user: { id: 'user-1' } } } });
+    __resetExpenseJourneysForTests();
+    resetPolicyViolations();
 });
 
 afterEach(() => { jest.clearAllTimers(); jest.useRealTimers(); });
@@ -311,4 +337,140 @@ it('does not start Solon after the native acknowledgement handoff deadline', asy
         AppState.currentState = previousState;
         jest.useRealTimers();
     }
+});
+
+describe('expense journey (analytics, surface siri_text)', () => {
+    const SAVED = { id: 'tx', amount: 15, merchant: 'Tesco', currency: 'GBP', category: 'Food', via: 'place' };
+
+    it('a logged expense is one journey: started at the commit, rows, ended saved', async () => {
+        mockRequest.action = 'expense';
+        mockAction.mockResolvedValue({ reply: 'Logged £15 at Tesco, under Food.', saved: SAVED });
+        render(<SiriActionRoute />); await act(async () => {});
+        const events = journeyEvents();
+        expect(events.map(([name]) => name)).toEqual(['expense_journey_started', 'expense_capture_result', 'expense_journey_ended']);
+        const [, started] = events[0];
+        expect(started).toMatchObject({ surface: 'siri_text', entry_point: 'shortcuts_automation', start_kind: 'commit_tap' });
+        expect(events[1][1]).toMatchObject({ input_method: 'siri_text', outcome: 'rows', result_count_band: '1' });
+        expect(events[2][1]).toMatchObject({ outcome: 'saved', persistence: 'server_confirmed', final_input_method: 'siri_text' });
+        // The journey reaches the logged-expense effects, so transaction_logged carries it.
+        expect(mockAction.mock.calls[0][3]).toBe('siri');
+        expect(mockAction.mock.calls[0][4]).toEqual({ journeyId: started.journey_id, onStage: expect.any(Function) });
+        // Never the request id, the reply or the amount.
+        expect(JSON.stringify(events)).not.toContain(mockRequest.id);
+        expect(JSON.stringify(events)).not.toContain('Tesco');
+    });
+
+    it('a request Siri text could not be parsed into is a capture error, then the journey ends', async () => {
+        mockRequest.action = 'expense';
+        // The parser rejects the words (performSiriAction reached 'parsing', not 'parsed').
+        mockAction.mockImplementation(async (...args: any[]) => {
+            args[4]?.onStage?.('parsing');
+            throw new SiriInputError('I did not catch an amount.');
+        });
+        render(<SiriActionRoute />); await act(async () => {});
+        const events = journeyEvents();
+        expect(events[1]).toEqual(['expense_capture_result', expect.objectContaining({ outcome: 'error', error_code: 'parse_rejected' })]);
+        expect(events[2][1]).toMatchObject({ outcome: 'abandoned', error_count: 1 });
+    });
+
+    it('a failed currency read before parsing is a network capture error, not a parse error', async () => {
+        mockRequest.action = 'expense';
+        mockAction.mockRejectedValue(new SiriInputError('I could not load your wallet currency. Please open Stash AI and try again.'));
+        render(<SiriActionRoute />); await act(async () => {});
+        const events = journeyEvents();
+        expect(events[1]).toEqual(['expense_capture_result', expect.objectContaining({ outcome: 'error', error_code: 'network' })]);
+        expect(events.map(([name]) => name)).not.toContain('expense_save_result');
+    });
+
+    it('a write the server refused after it was sent is a failed save, not a parse error', async () => {
+        mockRequest.action = 'expense';
+        mockAction.mockImplementation(async (...args: any[]) => {
+            for (const stage of ['parsing', 'parsed', 'save_sent']) args[4]?.onStage?.(stage);
+            throw new SiriInputError('Please open Stash AI, sign in, and try again. Nothing was saved.');
+        });
+        render(<SiriActionRoute />); await act(async () => {});
+        const events = journeyEvents();
+        expect(events.map(([name]) => name)).toEqual(['expense_journey_started', 'expense_save_result', 'expense_journey_ended']);
+        expect(events[1][1]).toMatchObject({ outcome: 'failed', error_code: 'permission', save_try: 1 });
+        expect(events[2][1]).toMatchObject({ outcome: 'failed', last_stage: 'saving_server' });
+    });
+
+    it('an unconfirmed write is an unconfirmed save and journey', async () => {
+        const { SiriSaveUnconfirmedError } = jest.requireMock('../lib/siriActions') as { SiriSaveUnconfirmedError: new (m: string) => Error };
+        mockRequest.action = 'expense';
+        mockAction.mockImplementation(async (...args: any[]) => {
+            for (const stage of ['parsing', 'parsed', 'save_sent']) args[4]?.onStage?.(stage);
+            throw new SiriSaveUnconfirmedError('I could not confirm.');
+        });
+        render(<SiriActionRoute />); await act(async () => {});
+        const events = journeyEvents();
+        expect(events.map(([name]) => name)).toEqual(['expense_journey_started', 'expense_save_result', 'expense_journey_ended']);
+        expect(events[1][1]).toMatchObject({ outcome: 'unconfirmed', save_try: 1 });
+        expect(events[2][1]).toMatchObject({ outcome: 'unconfirmed' });
+    });
+
+    it('a request that runs out before its sent write answers ends unconfirmed (timeout)', async () => {
+        mockRequest.action = 'expense';
+        mockAction.mockImplementation((...args: any[]) => {
+            for (const stage of ['parsing', 'parsed', 'save_sent']) args[4]?.onStage?.(stage);
+            return new Promise(() => {});
+        });
+        render(<SiriActionRoute />); await act(async () => {});
+        act(() => jest.advanceTimersByTime(56_000));
+        const events = journeyEvents();
+        expect(events[1]).toEqual(['expense_save_result', expect.objectContaining({ outcome: 'unconfirmed', error_code: 'timeout' })]);
+        expect(events[2][1]).toMatchObject({ outcome: 'unconfirmed', error_code: 'timeout' });
+    });
+
+    it('a request that runs out before any write was sent is a capture timeout, not an unconfirmed save', async () => {
+        mockRequest.action = 'expense';
+        mockAction.mockImplementation(() => new Promise(() => {}));
+        render(<SiriActionRoute />); await act(async () => {});
+        act(() => jest.advanceTimersByTime(56_000));
+        const events = journeyEvents();
+        expect(events[1]).toEqual(['expense_capture_result', expect.objectContaining({ outcome: 'error', error_code: 'timeout' })]);
+        expect(events.map(([name]) => name)).not.toContain('expense_save_result');
+        expect(events[2][1]).toMatchObject({ outcome: 'abandoned' });
+    });
+
+    it('a remount joins the request\'s journey: one started event', async () => {
+        mockRequest.action = 'expense';
+        mockAction.mockImplementation(() => new Promise(() => {}));
+        const first = render(<SiriActionRoute />); await act(async () => {});
+        first.unmount();
+        render(<SiriActionRoute />); await act(async () => {});
+        expect(journeyEvents().filter(([name]) => name === 'expense_journey_started')).toHaveLength(1);
+    });
+
+    it('a superseded operation\'s liveness rejection is not a parse error; its replacement reports the save', async () => {
+        mockRequest.action = 'expense';
+        let rejectFirst: (error: unknown) => void = () => {};
+        let resolveSecond: (value: unknown) => void = () => {};
+        mockAction
+            .mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject; }))
+            .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+        const screen = render(<SiriActionRoute />); await act(async () => {});
+        // A brief vault lock: the first operation's liveness check is false for good.
+        mockUnlocked = false; screen.rerender(<SiriActionRoute />); await act(async () => {});
+        mockUnlocked = true; screen.rerender(<SiriActionRoute />); await act(async () => {});
+        expect(mockAction).toHaveBeenCalledTimes(2);
+        // Both operations carry the request's one journey.
+        expect(mockAction.mock.calls[1][4].journeyId).toBe(mockAction.mock.calls[0][4].journeyId);
+        await act(async () => rejectFirst(new SiriInputError('Please unlock Stash AI and try again.')));
+        expect(journeyEvents().map(([name]) => name)).toEqual(['expense_journey_started']);
+        await act(async () => resolveSecond({ reply: 'Logged £15 at Tesco, under Food.', saved: SAVED }));
+        const events = journeyEvents();
+        expect(events.map(([name]) => name)).toEqual(['expense_journey_started', 'expense_capture_result', 'expense_journey_ended']);
+        expect(events[1][1]).toMatchObject({ outcome: 'rows' });
+        expect(events[2][1]).toMatchObject({ outcome: 'saved', persistence: 'server_confirmed', error_count: 0 });
+        expect(mockComplete).toHaveBeenCalledWith(mockRequest.id, 'Logged £15 at Tesco, under Food.');
+    });
+
+    it('only an expense request is an expense journey', async () => {
+        mockRequest.action = 'call-solon';
+        mockAction.mockResolvedValue({ reply: 'You are already on a call with Solon.' });
+        render(<SiriActionRoute />); await act(async () => {});
+        expect(journeyEvents()).toEqual([]);
+        expect(mockAction.mock.calls[0]).toHaveLength(3);
+    });
 });

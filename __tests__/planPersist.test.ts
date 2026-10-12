@@ -256,9 +256,9 @@ const generatedDraft = (): PlanDraft => ({ ...draftWith('1000'), buildBudget: tr
 
 test('accepted category budgets reach tracking without spending the money kept aside or counting future bills', async () => {
     await savePlan('user-1', generatedDraft(), { today: TODAY });
-    expect(mockState.savedCategories.find(row => row.category_name === 'Food')).toMatchObject({ monthly_limit: 360 });
+    expect(mockState.savedCategories.find(row => row.category_name === 'Food')).toMatchObject({ monthly_limit: 390 });
     expect(mockState.savedCategories.find(row => row.category_name === 'Subscriptions')).toMatchObject({ monthly_limit: 0 });
-    expect(updated[0]).toMatchObject({ manual_wallet_balance: 1000, monthly_budget: 800 });
+    expect(updated[0]).toMatchObject({ manual_wallet_balance: 1000, monthly_budget: 866.66 });
 });
 
 test('an unreviewed or stale generated budget cannot finish onboarding', async () => {
@@ -526,12 +526,12 @@ describe('savePlan swipe variant', () => {
         // 1000 - 613 = 387 left; the lines total 239. A live draft with that mismatch is refused.
         expect(await savePlan('user-1', swipeDraft(), { today: TODAY })).toBe(true);
         expect(mockState.completed).toBe(true);
-        // 28 days is four weeks, so a period amount is also the tracker's monthly rate. Payments due in
+        // Everyday spending converts to the tracker's annualised monthly rate (x 52 / 12). Payments due in
         // the period are counted on their own lines (rent -> Housing, bills -> Bills); a no stays 0.
         expect(mockState.savedCategories.map(row => [row.category_name, row.monthly_limit]).filter(([, v]) => v !== 0))
-            .toEqual([['Food', 136], ['Housing', 529], ['Bills', 84], ['Entertainment', 103]]);
+            .toEqual([['Food', 147.33], ['Housing', 529], ['Bills', 84], ['Entertainment', 111.58]]);
         expect(limit('Transport')).toBe(0);
-        expect(updated[0]).toMatchObject({ monthly_budget: 852 });
+        expect(updated[0]).toMatchObject({ monthly_budget: 871.91 });
     });
 
     it('does not change the number: the wallet is the typed balance and the rows are the payments', async () => {
@@ -711,7 +711,7 @@ describe('six-habit plan persistence', () => {
         expect(mockState.savedPayments).toHaveLength(3);
         // An estimate says so in its key (nothing asked a due day), and is dated at the payday that ends the window.
         expect(mockState.savedPayments.some(row => row.origin_key === 'weekly-plan:estimate:swipe-subscriptions-0')).toBe(true);
-        expect(mockState.savedCategories.find(row => row.category_name === 'Food')?.monthly_limit).toBe(134);
+        expect(mockState.savedCategories.find(row => row.category_name === 'Food')?.monthly_limit).toBe(145.16);
         expect(calls.at(-1)).toBe('profiles:update');
         expect(calls).not.toContain('profiles:upsert');
     });
