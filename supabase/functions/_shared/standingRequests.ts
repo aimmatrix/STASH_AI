@@ -42,14 +42,18 @@ const MAX_TURN_CHARS = 4000;
 // Sentence shapes that describe a standing preference rather than a one-off
 // question. Kept deliberately narrow: a false positive quotes a harmless
 // sentence; a wide net quotes half the conversation.
-const REQUEST_PATTERNS: RegExp[] = [
+// The first four shapes RESTRICT delivery (no jokes, no nickname, just the
+// number, be serious). The last two are not restrictions: a name the user gave
+// and a promise they made. pinnableStandingRequests keeps only the restrictions.
+const RESTRICTIVE_PATTERNS: RegExp[] = [
     /\b(?:don'?t|do not|stop|quit|never|please don'?t)\s+(?:call(?:ing)?\s+me|say(?:ing)?|us(?:e|ing)|mention(?:ing)?|jok(?:e|ing)|with the|do the|compar(?:e|ing))\b/i,
     /\bno\s+(?:pet\s?names?|nicknames?|jokes?|comedy|banter|emojis?|lectures?|puns?)\b/i,
     /\bjust\s+(?:give|tell)\s+me\s+the\s+(?:numbers?|answer|verdict|facts)\b/i,
     /\b(?:be\s+serious|serious\s+answer|not\s+in\s+the\s+mood|no\s+jokes?\s+(?:today|please|right now))\b/i,
-    /\b(?:call\s+me|my\s+name\s+is|i\s+go\s+by)\s+\S/i,
-    /\b(?:i\s+promise|promise\.|i'?m\s+done\s+with|no\s+more\s+\w+\s+(?:this|until|till)|never\s+again)\b/i,
 ];
+const NAME_PATTERN = /\b(?:call\s+me|my\s+name\s+is|i\s+go\s+by)\s+\S/i;
+const PROMISE_PATTERN = /\b(?:i\s+promise|promise\.|i'?m\s+done\s+with|no\s+more\s+\w+\s+(?:this|until|till)|never\s+again)\b/i;
+const REQUEST_PATTERNS: RegExp[] = [...RESTRICTIVE_PATTERNS, NAME_PATTERN, PROMISE_PATTERN];
 
 // "I hate / I don't like / I can't stand / not a fan of": a standing request,
 // except a dislike AIMED AT SOLON that laughs along ("i hate you lol", "i can't
@@ -93,15 +97,76 @@ function clip(sentence: string): string {
     return sentence.length > MAX_SENTENCE_CHARS ? `${sentence.slice(0, MAX_SENTENCE_CHARS - 1)}…` : sentence;
 }
 
+// ── Taking a request back ────────────────────────────────────────────────────
+//
+// "No jokes" was a standing request for the rest of the conversation, even after
+// the user said "you can joke again", and "you can call me bestie again" left the
+// address ban in force, so the post-generation strip kept deleting a nickname the
+// user had just allowed. A later, plainly affirmative sentence now retires the
+// earlier requests of its kind.
+//
+// A miss is safe (the ban stays and the user can say it again); a false lift
+// would hand back a joke or a nickname somebody asked to be spared. So: any
+// negation anywhere in the sentence ("you can't joke yet", "don't joke again",
+// "I'm not in the mood, but you can joke later") means it is NOT a lift, and the
+// address lift names the nickname ("call me that/bestie again") rather than
+// matching "you can call me Sam", which is a new name, not a lifted ban.
+type RequestKind = 'humour' | 'address';
+
+const NEGATION = /\b(?:don'?t|do\s+not|doesn'?t|never|stop|quit|can'?t|cannot|won'?t|no\s+more|not|no)\b/i;
+
+const HUMOUR_KIND = /\b(?:jok(?:e|es|ing)|comedy|banter|puns?|funny|humou?r|be\s+serious|serious\s+answer|not\s+in\s+the\s+mood)\b/i;
+
+const HUMOUR_LIFT: RegExp[] = [
+    /\b(?:you\s+can|you\s+may|feel\s+free\s+to|go\s+ahead\s+and|it'?s\s+(?:ok|okay|fine|alright)\s+to)\s+(?:jok(?:e|ing)|be\s+funny|banter|tease|have\s+(?:some\s+)?fun|crack\s+(?:a\s+)?jokes?|make\s+(?:a\s+)?jokes?|lighten\s+up|relax)\b/i,
+    /\b(?:jokes?|banter|comedy|humou?r|being\s+funny)\s+(?:is|are|'?s)\s+(?:fine|ok|okay|allowed|welcome|back|good)\b/i,
+    /\b(?:joke|banter|be\s+funny|tease\s+me)\s+(?:again|if\s+you\s+(?:like|want))\b/i,
+    /\b(?:bring|put)\s+(?:the\s+)?(?:jokes?|banter|comedy)\s+back\b/i,
+    /\bback\s+to\s+(?:the\s+)?(?:jokes|banter|joking)\b/i,
+    /\bi'?m\s+(?:in\s+the\s+mood\s+for|up\s+for)\s+(?:jokes|banter|comedy|a\s+laugh)\b/i,
+];
+
+const ADDRESS_LIFT: RegExp[] = [
+    /\b(?:you\s+can|you\s+may|feel\s+free\s+to|it'?s\s+(?:ok|okay|fine|alright)\s+to)\s+call\s+me\s+(?:that|it)\b/i,
+    /\bcall\s+me\s+\S+(?:\s+\S+)?\s+again\b/i,
+    /\b(?:nicknames?|pet\s?names?)\s+(?:is|are|'?s)\s+(?:fine|ok|okay|allowed|welcome|back|good)\b/i,
+    /\b(?:you\s+can|you\s+may|feel\s+free\s+to)\s+use\s+(?:the\s+)?(?:nicknames?|pet\s?names?)\b/i,
+];
+
+function liftedKinds(sentence: string): Set<RequestKind> {
+    const lifted = new Set<RequestKind>();
+    // "can you joke again?" asks; it does not allow.
+    if (NEGATION.test(sentence) || /\?\s*$/.test(sentence)) return lifted;
+    if (HUMOUR_LIFT.some((re) => re.test(sentence))) lifted.add('humour');
+    if (ADDRESS_LIFT.some((re) => re.test(sentence))) lifted.add('address');
+    return lifted;
+}
+
+function requestKinds(request: string): Set<RequestKind> {
+    const kinds = new Set<RequestKind>();
+    if (HUMOUR_KIND.test(request)) kinds.add('humour');
+    if (isAddressBan(request)) kinds.add('address');
+    return kinds;
+}
+
 /** The user's standing requests from earlier turns, oldest first, deduped. */
 export function extractStandingRequests(history: HistoryTurn[] | null | undefined): string[] {
     if (!Array.isArray(history)) return [];
-    const found: string[] = [];
+    let found: string[] = [];
     const seen = new Set<string>();
     for (const turn of history) {
         if (turn?.role !== 'user') continue;
         const parts = sentences(turnText(turn));
         parts.forEach((sentence, i) => {
+            // A later "you can joke again" retires the earlier jokes ban; it is not itself quoted.
+            const lifted = liftedKinds(sentence);
+            if (lifted.size > 0) {
+                found = found.filter((request) => {
+                    const retired = [...requestKinds(request)].some((kind) => lifted.has(kind));
+                    if (retired) seen.delete(request.toLowerCase());
+                    return !retired;
+                });
+            }
             if (!isStandingRequest(sentence, parts[i + 1])) return;
             const clipped = clip(sentence);
             const key = clipped.toLowerCase();
@@ -295,6 +360,20 @@ function isLaughFragment(sentence: string | undefined): boolean {
     return sentence !== undefined && sentence.split(' ').length <= 4 && LAUGHING.test(sentence);
 }
 
+// "you can roast me again", "go ahead and insult me", "resume the roast", "roast me again".
+// Nothing hedged: any negation, or a question ("can you roast me again?"), is not a resume.
+const ROAST_RESUME: RegExp[] = [
+    /\b(?:you\s+can|you\s+may|feel\s+free\s+to|go\s+ahead\s+and)\s+(?:roast|insult|mock)\s+me\b/i,
+    /\b(?:resume|restart|bring\s+back)\s+the\s+roast(?:ing)?\b/i,
+    /\broast\s+me\s+again\b/i,
+    /\bback\s+to\s+(?:the\s+)?roast(?:ing)?\b/i,
+];
+
+function isRoastResume(sentence: string): boolean {
+    if (NEGATION.test(sentence) || /\?\s*$/.test(sentence)) return false;
+    return ROAST_RESUME.some((re) => re.test(sentence));
+}
+
 /**
  * The user's own "stop the roast" sentences from earlier turns (and the
  * current message), oldest first, deduped, at most the last MAX_TAP_OUTS.
@@ -302,12 +381,18 @@ function isLaughFragment(sentence: string | undefined): boolean {
  */
 export function extractTapOuts(history: HistoryTurn[] | null | undefined): string[] {
     if (!Array.isArray(history)) return [];
-    const found: string[] = [];
+    let found: string[] = [];
     const seen = new Set<string>();
     for (const turn of history) {
         if (turn?.role !== 'user') continue;
         const parts = sentences(turnText(turn));
         parts.forEach((sentence, i) => {
+            // "you can roast me again" ends an earlier tap-out. Strictly affirmative, like every lift.
+            if (isRoastResume(sentence)) {
+                found = [];
+                seen.clear();
+                return;
+            }
             // A stop request is a short sentence. A long one is never one, and skipping it keeps a poisoned turn cheap.
             if (sentence.length > MAX_SENTENCE_CHARS || !TAP_OUT_PATTERNS.some((re) => re.test(sentence))) return;
             if (playingAlong(sentence) || isPlayAlongFragment(parts[i + 1])) return;
@@ -347,4 +432,78 @@ export function standingRequestsBlock(
     if (quoted.length === 0) return '';
     const lines = quoted.map((r) => `- "${r.replace(/"/g, '“')}"`).join('\n');
     return `${STANDING_INTRO}${tapOuts.length > 0 ? TAP_OUT_CLAUSE : ''}${STANDING_OUTRO}${lines}`;
+}
+
+// ── Carrying preferences across a trimmed history ───────────────────────────
+//
+// Both clients send only the last 24 turns (12 exchanges). Everything above reads
+// only what it is sent, so a "don't call me bestie" from the start of a long call
+// fell out of the window and the ban, the quote at the end of the prompt and the
+// nickname strip all switched off together (reproduced 2026-10-12).
+//
+// The fix keeps no new state and adds no request field. When a client trims, it
+// puts the user's own surviving restrictions in front of the first turn it keeps:
+//
+//   Earlier in this conversation I asked for the following.
+//   <their sentence>
+//   <their sentence>
+//
+//   <the turn's own text>
+//
+// The extractors above read those lines exactly as they read the original turns,
+// so the server trusts nothing it did not already trust. Only RESTRICTIONS are
+// carried — never a name, a promise, or anything with a digit or currency symbol
+// in it (an old price must not leak into a new purchase) — and a request the user
+// later took back is gone before it is carried.
+//
+// sentences() collapses every newline to a space before it splits, so a carried
+// line only stays a sentence of its own if it ends in . ! or ?; the header and any
+// line that lacks one get a full stop.
+
+export const PINNED_HEADER = 'Earlier in this conversation I asked for the following.';
+const MAX_PINNED_REQUESTS = 6;
+const MAX_PINNED_TAP_OUTS = 2;
+const TRANSIENT_FACT = /[0-9£$€₦₺]/;
+const LAUGH_TOKENS = new RegExp(LAUGHING.source, 'gi');
+
+function isRestrictive(request: string): boolean {
+    return isAddressBan(request)
+        || RESTRICTIVE_PATTERNS.some((re) => re.test(request))
+        || (DISLIKE_PATTERN.test(request) && HUMOUR_KIND.test(request));
+}
+
+/** Standing requests that are safe to carry across a trim: restrictions on delivery, no purchase facts. */
+export function pinnableStandingRequests(history: HistoryTurn[] | null | undefined): string[] {
+    return extractStandingRequests(history).filter((r) => isRestrictive(r) && !TRANSIENT_FACT.test(r));
+}
+
+// A pinned line sits next to its neighbours, and the tap-out check reads the NEXT sentence for
+// laughter; "stop it" followed by "no jokes 😂" would stop being a tap-out. Carry the words, not the emoji.
+function withoutLaughter(sentence: string): string {
+    return sentence.replace(LAUGH_TOKENS, '').replace(/\s+/g, ' ').trim();
+}
+
+/** The lead-in block for a trimmed history ('' when there is nothing to carry). Ends with a blank line. */
+export function pinnedLeadIn(history: HistoryTurn[] | null | undefined): string {
+    const requests = pinnableStandingRequests(history).slice(-MAX_PINNED_REQUESTS);
+    const tapOuts = extractTapOuts(history).filter((t) => !TRANSIENT_FACT.test(t)).slice(-MAX_PINNED_TAP_OUTS);
+    const seen = new Set<string>();
+    const lines: string[] = [];
+    for (const sentence of [...requests, ...tapOuts]) {
+        const stripped = withoutLaughter(sentence);
+        if (!stripped) continue;
+        const line = /[.!?]$/.test(stripped) ? stripped : `${stripped}.`;
+        const key = line.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        lines.push(line);
+    }
+    return lines.length === 0 ? '' : `${PINNED_HEADER}\n${lines.join('\n')}\n\n`;
+}
+
+/** A turn's own text, without a lead-in an earlier trim put in front of it. */
+export function stripPinnedLeadIn(text: string): string {
+    if (typeof text !== 'string' || !text.startsWith(PINNED_HEADER)) return text;
+    const end = text.indexOf('\n\n');
+    return end < 0 ? text : text.slice(end + 2);
 }

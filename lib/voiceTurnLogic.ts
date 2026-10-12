@@ -8,6 +8,8 @@
 
 import { getCallGreeting } from './voice/voiceStrings';
 import type { LanguageCode } from '../constants/i18n/languages';
+// Pure and import-free, so safe on the device. The server reads the lead-in this builds (see windowHistory).
+import { pinnedLeadIn, stripPinnedLeadIn } from '../supabase/functions/_shared/standingRequests';
 
 export type ChatTurn = { role: 'user' | 'model'; parts: { text: string }[] };
 
@@ -205,12 +207,57 @@ export function looksLikeSilenceHallucination(
 /** Rolling history window: 24 turns = 12 user/model exchanges. */
 export const MAX_HISTORY_TURNS = 24;
 
+const turnTextOf = (turn: ChatTurn): string => turn.parts.map((p) => p.text).join(' ');
+
+/**
+ * Trim a history to the LAST `maxTurns` turns (and, when given, to `maxChars` of
+ * text), dropping leading 'model' turns so it starts with 'user' (Gemini
+ * requires that). Never mutates the input.
+ *
+ * Trimming used to throw away what the user asked for early on: "don't call me
+ * bestie" from the first minute of a call fell out of the 24-turn window and the
+ * server stopped honouring it. When anything is dropped, the user's own surviving
+ * restrictions (no jokes, no nickname, just the number, a roast tap-out — see
+ * standingRequests.pinnedLeadIn) are carried as lead-in lines on the first turn
+ * kept. No turn is added, so the history length and the server's item bound are
+ * unchanged, and the server reads the lines exactly as it reads any user turn.
+ */
+export function windowHistory(
+    history: ChatTurn[],
+    opts: { maxTurns?: number; maxChars?: number } = {},
+): ChatTurn[] {
+    const maxTurns = opts.maxTurns ?? MAX_HISTORY_TURNS;
+    if (maxTurns <= 0) return [];
+
+    let kept = history.length > maxTurns ? history.slice(-maxTurns) : [...history];
+    if (opts.maxChars !== undefined) {
+        let chars = kept.reduce((n, turn) => n + turnTextOf(turn).length, 0);
+        while (kept.length > 2 && chars > opts.maxChars) {
+            chars -= turnTextOf(kept[0]!).length;
+            kept = kept.slice(1);
+        }
+    }
+    // Drop any leading 'model' turns so history starts with 'user'.
+    let start = 0;
+    while (start < kept.length && kept[start]!.role === 'model') {
+        start += 1;
+    }
+    if (start > 0) kept = kept.slice(start);
+
+    if (kept.length === history.length || kept.length === 0) return kept;
+
+    // Something was dropped: carry the user's restrictions forward. The lead-in an earlier
+    // trim put on the (old) first turn is part of `history`, so it is carried too.
+    const first = kept[0]!;
+    const leadIn = pinnedLeadIn(history);
+    const ownText = stripPinnedLeadIn(first.parts[0]?.text ?? '');
+    if (leadIn === '' && ownText === (first.parts[0]?.text ?? '')) return kept;
+    return [{ ...first, parts: [{ text: `${leadIn}${ownText}` }, ...first.parts.slice(1)] }, ...kept.slice(1)];
+}
+
 /**
  * Returns a NEW history array with `{ role, parts: [{ text }] }` appended, then
- * trimmed to the LAST `maxTurns` items. If trimming leaves a leading 'model'
- * turn, leading 'model' turns are dropped so the result starts with a 'user'
- * turn (Gemini requires conversation history to begin with a user turn).
- * Never mutates the input array.
+ * windowed (see windowHistory). Never mutates the input array.
  */
 export function appendTurn(
     history: ChatTurn[],
@@ -218,17 +265,27 @@ export function appendTurn(
     text: string,
     maxTurns = MAX_HISTORY_TURNS,
 ): ChatTurn[] {
-    const next: ChatTurn[] = [...history, { role, parts: [{ text }] }];
+    return windowHistory([...history, { role, parts: [{ text }] }], { maxTurns });
+}
 
-    // Keep only the last maxTurns items.
-    const trimmed = maxTurns > 0 ? next.slice(-maxTurns) : [];
-
-    // Drop any leading 'model' turns so history starts with 'user'.
-    let start = 0;
-    while (start < trimmed.length && trimmed[start]!.role === 'model') {
-        start += 1;
+/**
+ * Merge consecutive same-role turns and drop empty ones, so a saved user message
+ * whose reply never arrived cannot send "user, user" (the Gemini SDK rejects that
+ * order in startChat history). Starts with a 'user' turn. Never mutates the input.
+ */
+export function normalizeHistoryRoles(history: ChatTurn[]): ChatTurn[] {
+    const out: ChatTurn[] = [];
+    for (const turn of history) {
+        const text = turnTextOf(turn).trim();
+        if (!text) continue;
+        const prev = out[out.length - 1];
+        if (prev && prev.role === turn.role) {
+            out[out.length - 1] = { role: prev.role, parts: [{ text: `${turnTextOf(prev)}\n\n${text}` }] };
+        } else if (prev || turn.role === 'user') {
+            out.push({ role: turn.role, parts: [{ text }] });
+        }
     }
-    return start === 0 ? trimmed : trimmed.slice(start);
+    return out;
 }
 
 /**
