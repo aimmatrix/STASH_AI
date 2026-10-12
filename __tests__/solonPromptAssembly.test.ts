@@ -95,6 +95,24 @@ describe('Solon prompt assembly: 7 characters x 4 stored intensities x text/voic
         }
     }
 
+    it('starts ordinary selected characters with their own AI identity and gives greetings one consistent direction', () => {
+        for (const character of SOLON_CHARACTER_IDS.filter((c) => c !== 'solon')) {
+            for (const coachIntensity of ['gentle', 'balanced', 'direct'] as const) {
+                const prompt = buildSolonSystemPrompt(turn({ solonCharacter: character, coachIntensity }));
+                expect(prompt.startsWith(`You are ${SOLON_CHARACTER_SELF_NAME[character]},`)).toBe(true);
+                expect(prompt).not.toContain('You are Solon, the Stash AI app');
+                expect(prompt).toContain('not a human life');
+                expect(prompt).toContain('Real financial facts, the verified decision');
+            }
+        }
+        const legacy = buildSolonSystemPrompt(turn({ solonCharacter: undefined as unknown as AtlasTurnInput['solonCharacter'] }));
+        expect(legacy.startsWith('You are Solon,')).toBe(true);
+        expect(legacy).not.toContain('You are undefined');
+        const greeting = buildSolonSystemPrompt(turn({ userMessage: 'hey recap', solonCharacter: 'recap' }));
+        expect(greeting).not.toContain('greet them back and ask what they want to look at');
+        expect(greeting).toContain('no self-announcement, spending agenda or money advice');
+    });
+
     it('states each reply-shape rule once: no duplicated Recap exception, no stacked LAST RULEs, no quoted opener scripts', () => {
         for (const character of SOLON_CHARACTER_IDS) {
             for (const coachIntensity of INTENSITIES) {

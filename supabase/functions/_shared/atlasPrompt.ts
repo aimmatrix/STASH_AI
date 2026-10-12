@@ -30,7 +30,7 @@ import {
 import { DEFAULT_GEMINI_MODEL, FALLBACK_LITE_GEMINI_MODEL, GEMINI_SAFETY_SETTINGS, generationConfigFor, modelGeneration, type ThinkingLevel } from './geminiModel.ts';
 import { actionProposalRule, personaCore, personaIdentity } from './personaCore.ts';
 import { solonConversationalTurnKind } from './solonTurnKind.ts';
-import { RECAP_REPETITION_RULE, characterIntensityBlock, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from './solonCharacters.ts';
+import { RECAP_REPETITION_RULE, characterIntensityBlock, normalizeSolonCharacter, solonCharacterIdentity, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from './solonCharacters.ts';
 import { extractStandingRequests, hasAddressBan, standingRequestsBlock, type HistoryTurn } from './standingRequests.ts';
 import type { ShoppingContextResolution } from './shoppingPlan.ts';
 import { BUDGET_MEALS_TOOL, isBudgetMealsRequest } from '../gemini-proxy/budgetMeals.ts';
@@ -870,7 +870,7 @@ export function buildSolonSystemPrompt(turn: AtlasTurnInput): string {
     const regionCode = input.regionCode;
     const cs = input.currencySymbol;
     const exchangeRateNote = d.exchangeRateNote;
-    const solonCharacter = input.solonCharacter;
+    const solonCharacter = normalizeSolonCharacter(input.solonCharacter);
     // The tone Solon speaks in: the stored dial as it is. 'roast' (written only
     // by the Roast me UI, 2026-09-29) is the roast tone; 'direct' is the plain
     // blunt voice, byte-identical to before Roast me existed. Computed once;
@@ -899,7 +899,8 @@ export function buildSolonSystemPrompt(turn: AtlasTurnInput): string {
         ? solonToneTail(tone, { swearing: roastSwearing })
         : solonCharacterTail(solonCharacter, tone, { swearing: roastSwearing });
 
-    const staticCore = `${personaIdentity('solon')}
+    const solonIdentity = !roastMe && solonCharacter !== 'solon' ? solonCharacterIdentity(solonCharacter) || personaIdentity('solon') : personaIdentity('solon');
+    const staticCore = `${solonIdentity}
 
 WHO THIS USER IS (financial_personality in context, when present):
 The context may carry a learned 'financial_personality' — their money archetype, a summary of how they spend, and their overspend_triggers (the situations where their budget slips, e.g. "Weekends", "Payday week"). Use it to sharpen your verdict and make it land personally — if the thing they're about to buy hits one of their known triggers, name that pattern ("this is exactly the weekend impulse we talked about"). Don't read the profile back to them, don't invent traits, and if it's null just work from the live numbers.
@@ -1004,11 +1005,11 @@ CURRENCY EXCHANGE: ${exchangeRateNote
 ${perUser}${memoryRule(input)}
 
 LIVE FINANCIAL CONTEXT:
-${enrichedContextJSON}${computedBlocks(input, d)}${greetingRule(d)}${solonToneTailText}`;
+${enrichedContextJSON}${computedBlocks(input, d)}${solonToneTailText}`;
 
     // Financial context is not an agenda for every turn. Keep this small, current-turn
     // distinction after that context so a complaint/thanks cannot become another verdict.
-    const turnKind = d.purchaseCheck ? 'other' : solonConversationalTurnKind(input.userMessage);
+    const turnKind = d.purchaseCheck ? 'other' : d.intent.primary === 'greeting' ? 'greeting' : solonConversationalTurnKind(input.userMessage);
     const focus = turnKind === 'tone_complaint'
         ? 'This turn is feedback about your delivery. Acknowledge it briefly and change the delivery; no purchase argument, money figures, verdict or new question.'
         : turnKind === 'greeting'
