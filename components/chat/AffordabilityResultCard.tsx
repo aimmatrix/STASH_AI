@@ -15,7 +15,7 @@
  * response can never log twice) and then runs afterExpenseLogged.
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Check } from 'lucide-react-native';
@@ -29,7 +29,8 @@ import { affordabilityCardCopy, type AffordabilityResultV1 } from '../../lib/aff
 import { asProposalCategory } from '../../lib/api/geminiWrapper';
 import { getCachedCategory } from '../../lib/merchantCategoryCache';
 import { inferCategoryFromMerchant } from '../../lib/transactionEmoji';
-import { logProposedItems, shortDate } from './ActionProposalCard';
+import { logProposedItems, noteAtlasLogResult, noteAtlasLogThrew, shortDate } from './ActionProposalCard';
+import { beginExpenseJourney, type JourneyHandle } from '../../lib/expenseJourney';
 
 interface AffordabilityResultCardProps {
     result: AffordabilityResultV1;
@@ -61,6 +62,18 @@ export function AffordabilityResultCard({ result, userId, messageRef, canLog, on
     // Same same-frame double-tap latch as ActionProposalCard: React state has
     // not flipped to 'working' by the time a second tap in the same frame runs.
     const inFlightRef = useRef(false);
+    // Analytics: the "Log" tap's expense journey (a retry reuses it); leaving the
+    // card with the log unfinished ends it; leaving while the log is in flight
+    // leaves the end to that log (handleLog, once it settles).
+    const logJourneyRef = useRef<JourneyHandle | null>(null);
+    const mountedRef = useRef(true);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            logJourneyRef.current?.end({ exitVia: 'unmount' });
+        };
+    }, []);
 
     const copy = useMemo(() => affordabilityCardCopy(result), [result]);
     const money = useCallback(
@@ -75,18 +88,28 @@ export function AffordabilityResultCard({ result, userId, messageRef, canLog, on
         if (status === 'working' || status === 'done') return;
         inFlightRef.current = true;
         setStatus('working');
+        const held = logJourneyRef.current;
+        const journey = held && !held.isEnded()
+            ? held
+            : beginExpenseJourney({ surface: 'atlas_affordability', startKind: 'commit_tap', entryPoint: 'atlas_affordability_card', userId });
+        logJourneyRef.current = journey;
+        const saveTry = (journey.currentAttempt() ?? journey.beginAttempt('atlas_affordability')).beginSave();
+        journey.stage('saving_server');
         let next: Status = 'error';
         try {
             const category = await categoryFor(result.item);
-            const { logged } = await logProposedItems({
+            const logResult = await logProposedItems({
                 userId,
                 currencyCode: result.currency,
                 items: [{ amount: logAmount, type: 'expense', description: result.item, category, reference: `${messageRef}:afford` }],
                 surface: 'atlas_affordability',
+                analytics: { journeyId: journey.id },
             });
-            next = logged > 0 ? 'done' : 'error';
-        } catch {
+            next = logResult.logged > 0 ? 'done' : 'error';
+            noteAtlasLogResult(journey, saveTry, logResult, !mountedRef.current);
+        } catch (err) {
             next = 'error';
+            noteAtlasLogThrew(journey, saveTry, err, !mountedRef.current);
         } finally {
             inFlightRef.current = false;
         }

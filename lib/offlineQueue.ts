@@ -12,6 +12,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import { toAccountMinor } from '../constants/Currencies';
+import { countBand, errorCode, isUuid, queueAgeBucket, safeEmit } from './analyticsPolicy';
+import type { FlushTrigger, InputMethod, QueueOrigin, Resolution } from './analyticsCatalogue';
 import {
     emitDashboardInvalidate,
     emitOfflineQueueChanged,
@@ -82,6 +84,19 @@ export interface OfflineTransaction {
     lastAttemptAt?: string;
     /** Message from the last rejection, carried into the dead letter. */
     lastError?: string;
+    /**
+     * Analytics only (schema 2): the row's local key, journey and origin for
+     * `offline_record_resolved`. Never part of the insert (the payload below is
+     * built field by field), and carried through park/restore by the row spreads,
+     * so `res_n` keeps counting a row's resolutions. Rows queued before it lack it.
+     */
+    analytics?: {
+        qk: string;
+        jid?: string;
+        origin: Exclude<QueueOrigin, 'legacy_unknown'>;
+        input_method?: InputMethod;
+        res_n?: number;
+    };
 }
 
 /** A row we have stopped retrying. Kept, never dropped — it is money history. */
@@ -114,6 +129,109 @@ const MAX_BACKOFF_MS = 30 * 60 * 1000;
 
 /** True while a flush owns the queue (flushQueue via startAutoSync / flushQueueSafe). */
 let syncInProgress = false;
+
+// ─── Analytics (schema 2; never on the sync path) ────────────────────────────
+
+type TrackFn = (event: string, properties?: Record<string, unknown>) => void;
+
+/**
+ * Send one queue event. lib/analytics is required here, not imported: it loads
+ * posthog-react-native (a native module) at module load, which this queue's
+ * own suites deliberately run without. Never throws.
+ */
+function sendQueueEvent(event: string, props: Record<string, unknown>): void {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    safeEmit(() => (require('./analytics') as { track: TrackFn }).track(event, props));
+}
+
+/** The type the flush writes for this row (the same derivation as flushQueue). */
+function recordKind(txn: OfflineTransaction): 'income' | 'expense' | 'transfer' {
+    return txn.type ?? (Number(txn.amount) < 0 ? 'expense' : 'income');
+}
+
+/** The row's next resolution number: each resolution of the same row counts on. */
+function nextResN(txn: OfflineTransaction): number {
+    const current = Number(txn.analytics?.res_n ?? 0);
+    return Math.min(20, (Number.isFinite(current) && current > 0 ? Math.floor(current) : 0) + 1);
+}
+
+/**
+ * `offline_record_resolved`: a queued row left the active queue. Only the
+ * row's enums, counts and local uuids leave the device: never its amount,
+ * merchant, date, localId or external_id.
+ */
+function noteResolved(
+    txn: OfflineTransaction,
+    resolution: Resolution,
+    trigger: FlushTrigger,
+    detail: { attempts: number; resN: number; parkReason?: 'rejected_permanent' | 'max_attempts'; error?: unknown },
+): void {
+    safeEmit(() => {
+        const meta = txn.analytics;
+        const queuedAt = Date.parse(txn.queued_at);
+        sendQueueEvent('offline_record_resolved', {
+            origin: meta?.origin ?? 'legacy_unknown',
+            record_kind: recordKind(txn),
+            resolution,
+            res_n: detail.resN,
+            attempts: Math.min(50, Math.max(0, Math.floor(detail.attempts) || 0)),
+            queue_age: queueAgeBucket(Number.isFinite(queuedAt) ? Date.now() - queuedAt : null),
+            trigger,
+            ...(detail.parkReason ? { park_reason: detail.parkReason, error_code: errorCode(detail.error).error_code } : {}),
+            ...(isUuid(meta?.qk) ? { qk: meta.qk } : {}),
+            ...(isUuid(meta?.jid) ? { journey_id: meta.jid } : {}),
+            ...(meta?.input_method ? { input_method: meta.input_method } : {}),
+        });
+    });
+}
+
+/** Read one queue key, rejecting (not defaulting to []) when it cannot be read. */
+function readRowsStrict(key: string): Promise<unknown[]> {
+    return AsyncStorage.getItem(key).then((raw) => {
+        const rows: unknown = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(rows)) throw new Error('not a list');
+        return rows;
+    });
+}
+
+/**
+ * Profile sign-out and account deletion wipe the queue and the dead letter with
+ * `AsyncStorage.clear()` (backlog B1). Called on the line right BEFORE that
+ * clear, never awaited: both `getItem` reads are dispatched synchronously here,
+ * and native AsyncStorage runs requests in order, so they read the rows the
+ * clear is about to destroy. `multiGet` is never used: it is batched onto a
+ * later tick and would run after the clear. Emits `offline_queue_discarded`
+ * only when something was lost (or the read failed). Never throws.
+ */
+export function measureOfflineDiscard(reason: 'sign_out' | 'account_delete'): void {
+    try {
+        let reads: Promise<unknown[][]>;
+        try {
+            reads = Promise.all([readRowsStrict(QUEUE_KEY), readRowsStrict(DEAD_LETTER_KEY)]);
+        } catch (err) {
+            reads = Promise.reject(err);
+        }
+        const now = Date.now();
+        reads.then(([pending, parked]) => {
+            if (pending.length + parked.length <= 0) return;
+            const queuedTimes = pending
+                .map((row) => Date.parse(String((row as { queued_at?: unknown } | null)?.queued_at ?? '')))
+                .filter((t) => Number.isFinite(t));
+            const oldest = queuedTimes.length > 0 ? Math.min(...queuedTimes) : null;
+            sendQueueEvent('offline_queue_discarded', {
+                reason,
+                pending_band: countBand(pending.length),
+                parked_band: countBand(parked.length),
+                read_ok: true,
+                ...(oldest !== null ? { oldest_pending_age: queueAgeBucket(now - oldest) } : {}),
+            });
+        }, () => {
+            sendQueueEvent('offline_queue_discarded', { reason, pending_band: '0', parked_band: '0', read_ok: false });
+        }).catch(() => {});
+    } catch {
+        // Measuring must never get in the way of signing out.
+    }
+}
 
 // ─── Queue Operations ────────────────────────────────────────────────────────
 
@@ -260,8 +378,20 @@ export async function restoreDeadLetterOnNewBuild(buildId: string): Promise<numb
 
 /** Drop the dead letter. Destructive — only for an explicit user action. */
 export async function clearDeadLetter(): Promise<void> {
+    // Count what is about to go (analytics): the read is dispatched before the
+    // remove and native AsyncStorage keeps that order, so it is never awaited here.
+    const before = getDeadLetter();
     await AsyncStorage.removeItem(DEAD_LETTER_KEY);
     emitOfflineQueueChanged();
+    void before.then((parked) => {
+        if (parked.length <= 0) return;
+        sendQueueEvent('offline_queue_discarded', {
+            reason: 'user_cleared_dead_letter',
+            pending_band: '0',
+            parked_band: countBand(parked.length),
+            read_ok: true,
+        });
+    }).catch(() => {});
 }
 
 /**
@@ -280,6 +410,10 @@ export async function removeParked(localId: string): Promise<boolean> {
         await AsyncStorage.setItem(DEAD_LETTER_KEY, JSON.stringify(next));
     }
     emitOfflineQueueChanged();
+    for (const removed of parked) {
+        if (removed.localId !== localId) continue;
+        noteResolved(removed, 'removed_by_user', 'user', { attempts: removed.attempts ?? 0, resN: nextResN(removed) });
+    }
     return true;
 }
 
@@ -445,7 +579,7 @@ export type FlushQueueResult = OfflineSyncResult;
 export async function flushQueue(
     supabase: any,
     onComplete?: SyncCallback,
-    opts?: { ignoreBackoff?: boolean },
+    opts?: { ignoreBackoff?: boolean; trigger?: FlushTrigger },
 ): Promise<FlushQueueResult> {
     const queue = await getQueue();
     if (queue.length === 0) {
@@ -457,6 +591,7 @@ export async function flushQueue(
     let failed = 0;
     let parked = 0;
     const now = Date.now();
+    const trigger: FlushTrigger = opts?.trigger ?? 'unknown';
 
     emitOfflineSyncStatus({ phase: 'syncing', pending: queue.length });
 
@@ -474,11 +609,17 @@ export async function flushQueue(
         txn: OfflineTransaction,
         message: string,
         permanent: boolean,
+        /** The rejection itself: only its closed error_code is ever sent. */
+        error?: unknown,
     ): Promise<void> => {
         const attempts = (txn.attempts ?? 0) + 1;
+        // The parked row keeps its resolution count, so a restore + sync is the next one.
+        const resN = nextResN(txn);
+        const parkable = txn.analytics ? { ...txn, analytics: { ...txn.analytics, res_n: resN } } : txn;
         if (permanent) {
-            await park(txn, message, { silent: true });
+            await park(parkable, message, { silent: true });
             parked++;
+            noteResolved(txn, 'parked', trigger, { attempts, resN, parkReason: 'rejected_permanent', error });
             console.warn(
                 '[OfflineQueue] Server rejected the row itself — parked, not retrying:',
                 txn.localId, message,
@@ -486,8 +627,9 @@ export async function flushQueue(
             return;
         }
         if (attempts >= MAX_FLUSH_ATTEMPTS) {
-            await park(txn, `Gave up after ${attempts} attempts: ${message}`, { silent: true });
+            await park(parkable, `Gave up after ${attempts} attempts: ${message}`, { silent: true });
             parked++;
+            noteResolved(txn, 'parked', trigger, { attempts, resN, parkReason: 'max_attempts', error });
             console.warn(
                 `[OfflineQueue] Parked after ${attempts} failed attempts:`,
                 txn.localId, message,
@@ -578,7 +720,7 @@ export async function flushQueue(
                     // moved the account, so this cannot double-debit/credit.
                     const settleError = await settleBankAccount(supabase, txn, derivedType, 'dedup path');
                     if (settleError) {
-                        await handleFailure(txn, settleError.message, isPermanentFailure(settleError));
+                        await handleFailure(txn, settleError.message, isPermanentFailure(settleError), settleError);
                         continue;
                     }
                 }
@@ -588,8 +730,9 @@ export async function flushQueue(
                 // otherwise park a row that in fact synced.
                 await dequeue(txn.localId, { silent: true });
                 synced++;
+                noteResolved(txn, 'already_on_server', trigger, { attempts: txn.attempts ?? 0, resN: nextResN(txn) });
             } else if (error) {
-                await handleFailure(txn, error.message, isPermanentFailure(error));
+                await handleFailure(txn, error.message, isPermanentFailure(error), error);
             } else {
                 // Wallet-funded rows (no bank account) must debit/credit the
                 // manual wallet balance: the insert alone never moves it. Atomic
@@ -612,12 +755,13 @@ export async function flushQueue(
                     // the server) and settles on the dedup path above.
                     const settleError = await settleBankAccount(supabase, txn, derivedType, 'flush');
                     if (settleError) {
-                        await handleFailure(txn, settleError.message, isPermanentFailure(settleError));
+                        await handleFailure(txn, settleError.message, isPermanentFailure(settleError), settleError);
                         continue;
                     }
                 }
                 await dequeue(txn.localId, { silent: true });
                 synced++;
+                noteResolved(txn, 'synced', trigger, { attempts: txn.attempts ?? 0, resN: nextResN(txn) });
                 // Round-up the expense now that it has synced online (the offline
                 // log path can't move money into a pot, so it's applied here).
                 // Skip for audit-only rows (e.g. pot transfer trails) — they
@@ -631,7 +775,7 @@ export async function flushQueue(
             // a verdict on the payload — always transient.
             const message = err instanceof Error ? err.message : String(err);
             console.warn('[OfflineQueue] Sync error for:', txn.localId, err);
-            await handleFailure(txn, message, false);
+            await handleFailure(txn, message, false, err);
         }
     }
 
@@ -685,7 +829,7 @@ export function startAutoSync(
         if (isOnline && !syncInProgress) {
             syncInProgress = true;
             try {
-                const result = await flushQueue(supabase);
+                const result = await flushQueue(supabase, undefined, { trigger: 'netinfo' });
                 if (result.synced > 0 || result.failed > 0) {
                     invokeAutoSyncCallback(onSynced, result);
                 }
@@ -715,7 +859,8 @@ export type FlushQueueSafeResult = FlushQueueResult & {
 export async function flushQueueSafe(
     supabase: any,
     onComplete?: SyncCallback,
-    opts?: { ignoreBackoff?: boolean },
+    /** `trigger` (analytics only) names who asked for this flush. */
+    opts?: { ignoreBackoff?: boolean; trigger?: FlushTrigger },
 ): Promise<FlushQueueSafeResult> {
     if (syncInProgress) return { synced: 0, failed: 0, parked: 0, started: false };
     syncInProgress = true;

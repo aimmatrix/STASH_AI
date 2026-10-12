@@ -14,8 +14,95 @@
 // bank account balance via the same row-locked account RPC used on insert.
 
 import { toAccountMinor } from '../constants/Currencies';
+import { dayKeyFromNumber, localDayNumber } from '../utils/calendarDays';
+import { errorCode, isUuid, logDelayBucket, safeEmit, type LogDelay } from './analyticsPolicy';
 import { emitDashboardInvalidate } from './offlineEvents';
 import { supabase } from './supabase';
+
+// ─── Analytics: expense_record_changed (schema 2) ───────────────────────────
+//
+// One event per edit/delete call, just before it returns, computed from the row
+// the call already read: which fields changed, how the amount moved (a band,
+// never the amount) and how old the row is (a log_delay bucket, never the date).
+
+/** Where an edit or delete was asked for; `journeyId` = the journey an Undo reverses. */
+export interface RecordChangeAnalytics {
+    surface: 'activity_sheet' | 'toast_undo' | 'voice_undo' | 'atlas_card';
+    journeyId?: string;
+}
+
+type AmountChange = 'same' | 'down_small' | 'down_large' | 'up_small' | 'up_large' | 'decimal_slip';
+type ReadRow = { amount?: unknown; type?: unknown; source?: unknown; created_at?: unknown } | null;
+type TrackFn = (event: string, properties?: Record<string, unknown>) => void;
+
+function recordSource(source: unknown): 'manual' | 'statement_scan' | 'statement_import' | 'other' | 'unknown' {
+    if (source === 'manual' || source === 'statement_scan' || source === 'statement_import') return source;
+    return source === null || source === undefined ? 'unknown' : 'other';
+}
+
+function recordDirection(type: unknown): 'expense' | 'income' | 'transfer' | 'unknown' {
+    return type === 'expense' || type === 'income' || type === 'transfer' ? type : 'unknown';
+}
+
+/** The row's direction: its `type` when read (an edit), else its stored sign (a delete: expenses are negative). */
+function directionOf(row: ReadRow): 'expense' | 'income' | 'transfer' | 'unknown' {
+    if (!row) return 'unknown';
+    if (row.type !== undefined) return recordDirection(row.type);
+    const signed = Number(row.amount);
+    return signed < 0 ? 'expense' : signed > 0 ? 'income' : 'unknown';
+}
+
+/** How the size moved: |new| ÷ |old|, with a ×10/×100/÷10/÷100 typo (±5%) called out. */
+function amountChange(oldSigned: unknown, newSigned: unknown): AmountChange | undefined {
+    const before = Math.abs(Number(oldSigned));
+    const after = Math.abs(Number(newSigned));
+    if (!Number.isFinite(before) || !Number.isFinite(after)) return undefined;
+    if (after === before) return 'same';
+    if (before === 0) return 'up_large';
+    const ratio = after / before;
+    if ([10, 100, 0.1, 0.01].some((slip) => Math.abs(ratio - slip) <= slip * 0.05)) return 'decimal_slip';
+    if (ratio < 0.5) return 'down_large';
+    if (ratio < 1) return 'down_small';
+    if (ratio <= 2) return 'up_small';
+    return 'up_large';
+}
+
+/** The row's local day against today, as a bucket. */
+function recordAge(createdAt: unknown): LogDelay {
+    if (typeof createdAt !== 'string') return 'unknown';
+    const day = localDayNumber(new Date(createdAt));
+    if (!Number.isFinite(day)) return 'unknown';
+    return logDelayBucket(dayKeyFromNumber(day));
+}
+
+function noteRecordChanged(
+    action: 'edit' | 'delete',
+    analytics: RecordChangeAnalytics | undefined,
+    row: ReadRow,
+    result: { error?: unknown },
+    edit?: { fields: string[]; amountChange?: AmountChange },
+): void {
+    safeEmit(() => {
+        const failed = result.error !== undefined && result.error !== null;
+        const props: Record<string, unknown> = {
+            action,
+            surface: analytics?.surface ?? 'unknown',
+            outcome: failed ? 'failed' : 'saved',
+            record_source: recordSource(row?.source),
+            direction: directionOf(row),
+            ...(edit && edit.fields.length > 0 ? { fields: edit.fields } : {}),
+            ...(edit?.amountChange ? { amount_change: edit.amountChange } : {}),
+            // Only when the call read the row's date (an edit; a delete does not).
+            ...(row && row.created_at !== undefined ? { record_age: recordAge(row.created_at) } : {}),
+            ...(isUuid(analytics?.journeyId) ? { journey_id: analytics.journeyId } : {}),
+            ...(failed ? { error_code: errorCode(result.error).error_code } : {}),
+        };
+        // lib/analytics is required, not imported: it loads posthog-react-native
+        // (a native module) at module load, which this module's suites run without.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        safeEmit(() => (require('./analytics') as { track: TrackFn }).track('expense_record_changed', props));
+    });
+}
 
 /**
  * Rows imported from a bank statement are HISTORY, not new money movement: the
@@ -210,6 +297,8 @@ export async function editTransactionAmount(opts: {
     createdAt?: string;
     /** Keep the row visible but out of budgets (lib/transactionFilters). */
     excludeFromBudget?: boolean;
+    /** Analytics only: where the edit came from (`expense_record_changed`). */
+    analytics?: RecordChangeAnalytics;
 }): Promise<{ error?: unknown }> {
     // Everything the edit can change is read up front so a failed balance step
     // can put ALL of it back (see rollbackRow).
@@ -238,7 +327,11 @@ export async function editTransactionAmount(opts: {
         category?: string | null;
         exclude_from_budget?: boolean | null;
     } | null;
-    if (fetchErr || !row) return { error: fetchErr ?? new Error('Transaction not found') };
+    if (fetchErr || !row) {
+        const notRead = { error: fetchErr ?? new Error('Transaction not found') };
+        noteRecordChanged('edit', opts.analytics, null, notRead);
+        return notRead;
+    }
 
     const patch: Record<string, unknown> = { amount: opts.newSignedAmount };
     if (opts.merchant !== undefined) patch.merchant = opts.merchant;
@@ -257,6 +350,22 @@ export async function editTransactionAmount(opts: {
         if (signedType !== existingType) patch.type = signedType;
     }
 
+    // Analytics: what this edit changes (names only, never the values).
+    const editedFields: string[] = [];
+    if (Number(opts.newSignedAmount) !== Number(row.amount)) editedFields.push('amount');
+    if (opts.merchant !== undefined && opts.merchant !== row.merchant) editedFields.push('name');
+    if (opts.category !== undefined && opts.category !== row.category) editedFields.push('category');
+    if (opts.createdAt !== undefined) editedFields.push('date');
+    if (opts.excludeFromBudget !== undefined && opts.excludeFromBudget !== (row.exclude_from_budget === true)) {
+        editedFields.push('budget_exclusion');
+    }
+    if (patch.type !== undefined) editedFields.push('direction');
+    const edited = { fields: editedFields, amountChange: amountChange(row.amount, opts.newSignedAmount) };
+    const finish = (result: { error?: unknown }): { error?: unknown } => {
+        noteRecordChanged('edit', opts.analytics, row, result, edited);
+        return result;
+    };
+
     let { error: updateErr } = await supabase
         .from('transactions')
         .update(patch)
@@ -272,7 +381,7 @@ export async function editTransactionAmount(opts: {
             .eq('id', opts.id)
             .eq('user_id', opts.userId));
     }
-    if (updateErr) return { error: updateErr };
+    if (updateErr) return finish({ error: updateErr });
 
     const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
     const oldSignedAmount = Number((row as { amount: number }).amount);
@@ -308,7 +417,7 @@ export async function editTransactionAmount(opts: {
     if (isStatementImport((row as { source?: string | null }).source)) {
         // The home ring and balance move from this; realtime alone is not guaranteed.
         emitDashboardInvalidate('transaction-edit');
-        return {};
+        return finish({});
     }
 
     if (!bankAccountId) {
@@ -319,13 +428,13 @@ export async function editTransactionAmount(opts: {
         });
         if (walletErr) {
             await rollbackRow();
-            return { error: walletErr };
+            return finish({ error: walletErr });
         }
     } else {
         const account = await readBalanceAccount(bankAccountId);
         if (account === null) {
             await rollbackRow();
-            return { error: new Error(ACCOUNT_UNREADABLE) };
+            return finish({ error: new Error(ACCOUNT_UNREADABLE) });
         }
         if (account.isManual) {
             const { error: acctErr } = await applyManualAccountDelta(
@@ -335,12 +444,12 @@ export async function editTransactionAmount(opts: {
             );
             if (acctErr) {
                 await rollbackRow();
-                return { error: acctErr };
+                return finish({ error: acctErr });
             }
         }
     }
     emitDashboardInvalidate('transaction-edit');
-    return {};
+    return finish({});
 }
 
 /**
@@ -351,6 +460,8 @@ export async function editTransactionAmount(opts: {
 export async function deleteTransaction(opts: {
     userId: string;
     id: string;
+    /** Analytics only: where the delete came from (`expense_record_changed`). */
+    analytics?: RecordChangeAnalytics;
 }): Promise<{ error?: unknown }> {
     const { data: row, error: fetchErr } = await supabase
         .from('transactions')
@@ -358,12 +469,22 @@ export async function deleteTransaction(opts: {
         .eq('id', opts.id)
         .eq('user_id', opts.userId)
         .single();
-    if (fetchErr || !row) return { error: fetchErr ?? new Error('Transaction not found') };
+    if (fetchErr || !row) {
+        const notRead = { error: fetchErr ?? new Error('Transaction not found') };
+        noteRecordChanged('delete', opts.analytics, null, notRead);
+        return notRead;
+    }
+    // Analytics: only the columns the delete reads for itself (direction from
+    // the amount's sign, no row age), never an extra column for analytics.
+    const finish = (result: { error?: unknown }): { error?: unknown } => {
+        noteRecordChanged('delete', opts.analytics, { amount: (row as ReadRow)?.amount, source: (row as ReadRow)?.source }, result);
+        return result;
+    };
 
     const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
     const account = await readBalanceAccount(bankAccountId);
     // Before anything moves: an unreadable account would skip an owed reversal.
-    if (account === null) return { error: new Error(ACCOUNT_UNREADABLE) };
+    if (account === null) return finish({ error: new Error(ACCOUNT_UNREADABLE) });
     const isManual = account.isManual;
     // Nothing to reverse for statement-import history: no balance was applied on
     // insert, so a reversal here would CREATE drift rather than undo it.
@@ -382,14 +503,14 @@ export async function deleteTransaction(opts: {
                 p_user_id: opts.userId,
                 p_delta: reverseDelta,
             });
-            if (walletErr) return { error: walletErr };
+            if (walletErr) return finish({ error: walletErr });
         }
     } else if (isManual) {
         // Same zero-guard as the wallet path above: a statement-import row has
         // reverseDelta 0, and there is no balance op to make for it.
         if (reverseDelta !== 0) {
             const { error: acctErr } = await applyManualAccountDelta(bankAccountId, reverseDelta, account.currency);
-            if (acctErr) return { error: acctErr };
+            if (acctErr) return finish({ error: acctErr });
         }
     }
 
@@ -414,8 +535,8 @@ export async function deleteTransaction(opts: {
                 await applyManualAccountDelta(bankAccountId, -reverseDelta, account.currency);
             }
         }
-        return { error: deleteErr };
+        return finish({ error: deleteErr });
     }
     emitDashboardInvalidate('transaction-delete');
-    return {};
+    return finish({});
 }

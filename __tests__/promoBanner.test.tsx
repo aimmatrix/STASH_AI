@@ -7,6 +7,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PromoBanner } from '../components/PromoBanner';
 import { PROMO_ALL_PRO_END } from '../lib/promo';
+import { __resetAnalyticsBusForTests, isAnyBusySurfaceVisible } from '../lib/analyticsBus';
 
 const mockOpenPaywall = jest.fn();
 const mockTrack = jest.fn();
@@ -15,6 +16,7 @@ const mockLoadPromoExpiryData = jest.fn();
 const mockLoadPromoOffer = jest.fn();
 const mockOpenPromoOffer = jest.fn();
 const mockPush = jest.fn();
+const mockNoteBusySurface = jest.fn();
 
 jest.mock('expo-router', () => ({ router: { push: (...args: unknown[]) => mockPush(...args) } }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
@@ -32,6 +34,17 @@ jest.mock('../lib/promoOffer', () => ({
     loadPromoOffer: () => mockLoadPromoOffer(),
     openPromoOffer: (...args: unknown[]) => mockOpenPromoOffer(...args),
 }));
+// The real bus, with the busy-surface flag observed (the feedback prompt reads it).
+jest.mock('../lib/analyticsBus', () => {
+    const actual = jest.requireActual('../lib/analyticsBus');
+    return {
+        ...actual,
+        noteBusySurface: (name: string, visible: boolean) => {
+            mockNoteBusySurface(name, visible);
+            actual.noteBusySurface(name, visible);
+        },
+    };
+});
 
 const D = 86_400_000;
 const END = PROMO_ALL_PRO_END.getTime();
@@ -45,6 +58,7 @@ function setNow(ms: number) {
 
 beforeEach(async () => {
     jest.clearAllMocks();
+    __resetAnalyticsBusForTests();
     await AsyncStorage.clear();
     mockGetSubscriptionStatus.mockResolvedValue(NO_SUB);
     mockLoadPromoOffer.mockResolvedValue(null);
@@ -234,3 +248,74 @@ it('a creator-gift holder sees neither the expiry banner nor the offer', async (
     const screen = await renderBanner();
     expect(screen.queryByTestId('promo-banner')).toBeNull();
 });
+
+// ─── Busy flag for the optional feedback prompt (2026-10-12) ────────────────
+// The countdown, expired and offer cards are a conversion moment: while one is up,
+// the feedback card (components/FeedbackPromptCard.tsx) stays away. Only a flag;
+// the render, dismissal, copy and CTA assertions above are unchanged.
+
+const busyCalls = () => mockNoteBusySurface.mock.calls.filter(([name]) => name === 'promo_banner');
+const lastBusy = () => {
+    const calls = busyCalls();
+    return calls.length ? calls[calls.length - 1][1] : undefined;
+};
+
+it('countdown phase: marks the banner busy while it is up, and not busy on unmount', async () => {
+    setNow(END - 2 * D);
+    const screen = await renderBanner();
+    await waitFor(() => expect(screen.getByText('Keep Pro')).toBeTruthy());
+    expect(lastBusy()).toBe(true);
+    expect(isAnyBusySurfaceVisible()).toBe(true);
+    screen.unmount();
+    expect(lastBusy()).toBe(false);
+    expect(isAnyBusySurfaceVisible()).toBe(false);
+});
+
+it('expired phase (plain and offer): marks the banner busy', async () => {
+    setNow(END + 2 * D);
+    const plain = await renderBanner();
+    await waitFor(() => expect(plain.getByText('Your free Pro has ended')).toBeTruthy());
+    expect(lastBusy()).toBe(true);
+    plain.unmount();
+    expect(lastBusy()).toBe(false);
+
+    mockNoteBusySurface.mockClear();
+    mockLoadPromoOffer.mockResolvedValue(OFFER);
+    const offer = await renderBanner();
+    await waitFor(() => expect(offer.getByText("We don't want to see you go")).toBeTruthy());
+    expect(lastBusy()).toBe(true);
+    offer.unmount();
+    expect(lastBusy()).toBe(false);
+});
+
+it('quiet phase: never marks the banner busy', async () => {
+    setNow(END - 20 * D);
+    const screen = await renderBanner();
+    await waitFor(() => expect(screen.getByText('All Pro features are free 🎉')).toBeTruthy());
+    expect(busyCalls().length).toBeGreaterThan(0);
+    expect(busyCalls().every(([, visible]) => visible === false)).toBe(true);
+    screen.unmount();
+    expect(lastBusy()).toBe(false);
+});
+
+it('a hidden banner (real subscriber) is not busy', async () => {
+    setNow(END - 2 * D);
+    mockGetSubscriptionStatus.mockResolvedValue(REAL_SUB);
+    const screen = await renderBanner();
+    expect(mockGetSubscriptionStatus).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('promo-banner')).toBeNull();
+    expect(busyCalls().every(([, visible]) => visible === false)).toBe(true);
+    expect(isAnyBusySurfaceVisible()).toBe(false);
+});
+
+it('dismissing the countdown clears the busy flag', async () => {
+    setNow(END - 5 * D);
+    const screen = await renderBanner();
+    await waitFor(() => expect(screen.getByTestId('promo-banner')).toBeTruthy());
+    expect(lastBusy()).toBe(true);
+    fireEvent.press(screen.getByTestId('promo-banner-dismiss'));
+    await waitFor(() => expect(screen.queryByTestId('promo-banner')).toBeNull());
+    expect(lastBusy()).toBe(false);
+    expect(isAnyBusySurfaceVisible()).toBe(false);
+});
+

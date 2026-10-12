@@ -7,6 +7,7 @@ import { subscriptionReply } from './siriSubscriptions';
 import { emitDashboardInvalidate } from './offlineEvents';
 import { canUseSolonCall } from './subscription';
 import { afterVoiceExpenseLogged, type VoiceExpenseSource } from './voiceExpenseEffects';
+import type { ExpenseLoggedContext, SiriSaveStage } from './afterExpenseLogged';
 import { loadSolonCharacter } from '../hooks/useSolonCharacter';
 import type { SiriRequest } from './siriMailbox';
 
@@ -78,12 +79,23 @@ function refusalReply(error: unknown): string | null {
     return 'Stash could not save that expense, so nothing was saved. Please try again or add it in the app.';
 }
 
+/** Analytics only: report how far the save got. Never throws into the save. */
+function noteStage(ctx: ExpenseLoggedContext | undefined, stage: SiriSaveStage): void {
+    try {
+        ctx?.onStage?.(stage);
+    } catch {
+        // analytics never reaches the Siri reply
+    }
+}
+
 /** Runs only after session, onboarding, and vault gates. Rechecks identity after reads. */
 export async function performSiriAction(
     request: SiriRequest,
     userId: string,
     isCurrent: () => boolean,
     source: VoiceExpenseSource = 'siri',
+    /** Analytics only: the expense journey a logged expense belongs to. */
+    ctx?: ExpenseLoggedContext,
 ): Promise<SiriActionResult> {
     const assertCurrent = async () => {
         const { data: { session } } = await supabase.auth.getSession();
@@ -117,11 +129,14 @@ export async function performSiriAction(
         return { reply: subscriptionReply(data ?? [], profile.currency_code) };
     }
     if (request.action !== 'expense') throw new SiriInputError('Please try that request again in Stash AI.');
+    noteStage(ctx, 'parsing');
     const parsed = parseSiriExpense(request.text, profile.currency_code);
+    noteStage(ctx, 'parsed');
     const expense: SpokenExpense = { ...parsed, category: await personalCategory(userId, parsed) };
     await assertCurrent();
     let data: unknown;
     let error: unknown;
+    noteStage(ctx, 'save_sent');
     try {
         ({ data, error } = await supabase.rpc('log_siri_expense', {
             p_request_id: request.id, p_expected_user_id: userId,
@@ -150,6 +165,6 @@ export async function performSiriAction(
         throw new SiriSaveUnconfirmedError(UNCONFIRMED);
     }
     const saved: SavedVoiceExpense = { ...expense, id: data };
-    afterVoiceExpenseLogged(userId, saved, source);
+    afterVoiceExpenseLogged(userId, saved, source, ctx);
     return { reply: loggedReply(saved), saved };
 }

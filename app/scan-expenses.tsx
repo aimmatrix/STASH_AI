@@ -14,7 +14,8 @@ import {
     ArrowDownLeft, ArrowLeft, Camera, Check, CheckCircle2, ChevronDown, Images,
     ScanLine, ShieldCheck, Sparkles, TriangleAlert, Users, X,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { NavigationContext } from '@react-navigation/native';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { TextInput } from '../components/TextInput';
@@ -38,7 +39,8 @@ import { type ScannedTransaction, looksLikeSubscription, normalizeMerchant, tota
 import {
     deletePickerCacheCopies,
     applyScannedTransactions, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, readCapturedScreenshots,
-    scanTransactionScreenshots, type ApplyResult, type PickedScreenshot,
+    scanTransactionScreenshotsWithShape, type ApplyProgress, type ApplyResult, type PickedScreenshot,
+    CAPTURED_TOO_LARGE_MSG, CAPTURED_UNREADABLE_MSG, SCREENSHOT_TOO_LARGE_MSG, SCREENSHOT_UNREADABLE_MSG,
 } from '../lib/scanTransactions';
 import { scanResultCopy } from '../lib/scanResultCopy';
 import { fetchReconcileSubscriptions } from '../lib/scanSubscriptionActions';
@@ -48,6 +50,12 @@ import { ReadingTransactions } from '../components/animations/ReadingTransaction
 import { ScanSuccess } from '../components/animations/ScanSuccess';
 import Animated, { FadeInDown, FadeInUp, ZoomIn, useReducedMotion } from 'react-native-reanimated';
 import { staggerDelays } from '../lib/motion';
+import {
+    beginExpenseJourney, classifyExpenseError, noteExpenseEntryPoint,
+    type AttemptHandle, type JourneyHandle, type SaveResultInput, type SaveTry,
+} from '../lib/expenseJourney';
+import { logDelayBucket, safeEmit, type ErrorCode } from '../lib/analyticsPolicy';
+import type { CorrectedField } from '../lib/analyticsCatalogue';
 
 const COLORS = {
     bg: '#111827',
@@ -90,6 +98,117 @@ function scanErrorMessage(err: unknown): string {
     return 'Could not read those screenshots. Check your connection and try again.';
 }
 
+// ─── Analytics (schema 2): the scanner's expense journey ─────────────────────
+// Memory only: nothing below is stored, and only the enums, bands and counts
+// of lib/expenseJourney.ts ever leave the device (never a name, amount or date).
+
+/** The expense-domain error_code for a scan failure this screen can name (the message is only inspected here). */
+function scanDomainCode(err: unknown): ErrorCode | undefined {
+    const msg = err instanceof Error ? err.message : '';
+    if (!msg) return undefined;
+    if (msg === SCREENSHOT_UNREADABLE_MSG || msg === CAPTURED_UNREADABLE_MSG) return 'image_unreadable';
+    if (msg === SCREENSHOT_TOO_LARGE_MSG || msg === CAPTURED_TOO_LARGE_MSG) return 'image_too_large';
+    return undefined;
+}
+
+/** A scanned row as the AI read it: what "the user corrected it" is measured against. */
+type ScannedOriginal = Pick<ScannedTransaction, 'merchant' | 'amount' | 'direction' | 'category' | 'dateISO'>;
+
+/** One save try and what the review changed, from Save to its result (the reconcile sheet can hold it). */
+interface ScanSaveTrack {
+    journey: JourneyHandle;
+    saveTry: SaveTry;
+    correctedFields: CorrectedField[];
+    rowsExcluded: number;
+    duplicatesIncluded: number;
+    duplicatesExcluded: number;
+}
+
+const CORRECTED_ORDER: readonly CorrectedField[] = ['amount', 'name', 'category', 'date', 'direction'];
+
+/** How the reviewed rows differ from the AI's reading (counts and field names only). Never throws. */
+function scanSaveTrack(
+    journey: JourneyHandle,
+    saveTry: SaveTry,
+    rows: readonly ReviewRow[],
+    prepared: readonly ReviewRow[],
+    originals: ReadonlyMap<string, ScannedOriginal>,
+    currencyCode: string,
+): ScanSaveTrack {
+    const track: ScanSaveTrack = {
+        journey, saveTry, correctedFields: [], rowsExcluded: 0, duplicatesIncluded: 0, duplicatesExcluded: 0,
+    };
+    try {
+        const changed = new Set<CorrectedField>();
+        for (const row of prepared) {
+            const before = originals.get(row.id);
+            if (!before) continue;
+            // Read back the way the review first showed it, so an untouched amount is never "corrected".
+            if (row.amount !== parseMoneyInput(before.amount.toFixed(2), currencyCode)) changed.add('amount');
+            if (row.merchant !== before.merchant.trim()) changed.add('name');
+            if (row.category !== before.category) changed.add('category');
+            if (row.dateISO !== before.dateISO) changed.add('date');
+            if (row.direction !== before.direction) changed.add('direction');
+        }
+        track.correctedFields = CORRECTED_ORDER.filter((f) => changed.has(f));
+        track.rowsExcluded = rows.filter((r) => !r.duplicate && !r.included).length;
+        track.duplicatesIncluded = rows.filter((r) => r.duplicate && r.included).length;
+        track.duplicatesExcluded = rows.filter((r) => r.duplicate && !r.included).length;
+    } catch {
+        // counts stay 0
+    }
+    return track;
+}
+
+/**
+ * A finished save try, from what applyScannedTransactions reported and the rows
+ * this call wrote (`landed`: inserted or queued, plus any the server refused).
+ * `reportDuplicates` is false once a try of this journey has already counted
+ * the duplicate rows the user left out (a double tap saves the same rows twice).
+ */
+function scanSaveResult(
+    applied: ApplyResult,
+    landed: readonly ReviewRow[],
+    track: ScanSaveTrack,
+    reportDuplicates: boolean,
+): SaveResultInput {
+    const durable = applied.inserted + applied.queued;
+    const lost = applied.rejected + applied.failed;
+    // Nothing written and nothing lost: an earlier try had already handled every row.
+    const outcome: SaveResultInput['outcome'] = durable === 0
+        ? (lost === 0 ? 'duplicates_only' : 'failed')
+        : lost > 0
+            ? 'partial'
+            : applied.inserted > 0 && applied.queued > 0
+                ? 'mixed'
+                : applied.queued > 0 ? 'local_queued' : 'server_confirmed';
+    // A row the device could not even store, else one the server refused for good (22xxx/23xxx).
+    const errorCode: ErrorCode | undefined = applied.failed > 0 ? 'local_storage' : applied.rejected > 0 ? 'constraint' : undefined;
+    // `landed` holds the refused rows too, and which ones they were is not
+    // known: with any refused, the saved rows' dates and directions are left out.
+    const described = applied.rejected === 0 ? landed : [];
+    // Day keys sort as dates: the newest is the last one.
+    const days = described.map((r) => r.dateISO).sort();
+    const directions = new Set(described.map((r) => r.direction));
+    return {
+        outcome,
+        ...(errorCode && (outcome === 'failed' || outcome === 'partial') ? { errorCode } : {}),
+        items: {
+            saved: applied.inserted,
+            queued: applied.queued,
+            notSaved: lost,
+            ...(reportDuplicates ? { duplicate: track.duplicatesExcluded } : {}),
+        },
+        balanceUpdateFailed: applied.walletUpdateFailed === true,
+        ...(days.length > 0 ? { logDelayNewest: logDelayBucket(days[days.length - 1]) } : {}),
+        ...(days.length > 1 ? { logDelayOldest: logDelayBucket(days[0]) } : {}),
+        correctedFields: track.correctedFields,
+        rowsExcluded: track.rowsExcluded,
+        duplicatesIncluded: track.duplicatesIncluded,
+        ...(directions.size > 0 ? { directionMix: directions.size > 1 ? 'mixed' as const : [...directions][0] } : {}),
+    };
+}
+
 export default function ScanExpensesScreen() {
     const router = useRouter();
     const { user } = useAuth();
@@ -128,6 +247,50 @@ export default function ScanExpensesScreen() {
     /** Ids of prepared rows already inserted — survives failed save retries. */
     const [insertedIds, setInsertedIds] = useState<Set<string>>(new Set());
 
+    // Analytics (schema 2, lib/expenseJourney.ts): this visit's expense journey,
+    // the current scan attempt, the rows as the AI read them, and the save try
+    // the reconcile sheet is holding. Refs only: none of it drives the screen.
+    const journeyRef = useRef<JourneyHandle | null>(null);
+    const attemptRef = useRef<AttemptHandle | null>(null);
+    const originalsRef = useRef<ReadonlyMap<string, ScannedOriginal>>(new Map());
+    const pendingSaveRef = useRef<ScanSaveTrack | null>(null);
+    /** Saves still running (a double tap runs two): the last one to finish ends the journey. */
+    const savesInFlightRef = useRef<{ count: number; reachedDone: boolean }>({ count: 0, reachedDone: false });
+    /** The journey whose excluded duplicate rows a save try already counted (once per journey). */
+    const duplicatesReportedRef = useRef<string | null>(null);
+    const unmountedRef = useRef(false);
+    const journeyEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const journeyInputsRef = useRef<{ userId: string | null; scanAccess: 'pro' | 'free_left' | 'locked' }>({
+        userId: null, scanAccess: 'locked',
+    });
+    journeyInputsRef.current = {
+        userId: user?.id ?? null,
+        scanAccess: accessIsPro ? 'pro' : canScan ? 'free_left' : 'locked',
+    };
+    /** A new scanner journey (or, after a fresh Quick Expense hand-off, that journey continued). */
+    const startScannerJourney = useCallback((): JourneyHandle => beginExpenseJourney({
+        surface: 'scanner',
+        startKind: 'user_open',
+        userId: journeyInputsRef.current.userId,
+        scanAccess: journeyInputsRef.current.scanAccess,
+    }), []);
+    // Leaving ends the journey a tick later: StrictMode's dev re-run of this
+    // effect cancels that, so only a real unmount ends it (a remount is a new one).
+    useEffect(() => {
+        unmountedRef.current = false;
+        if (journeyEndTimerRef.current) {
+            clearTimeout(journeyEndTimerRef.current);
+            journeyEndTimerRef.current = null;
+        }
+        return () => {
+            unmountedRef.current = true;
+            journeyEndTimerRef.current = setTimeout(() => {
+                journeyEndTimerRef.current = null;
+                journeyRef.current?.end({ exitVia: 'unmount' });
+            }, 0);
+        };
+    }, []);
+
     // A "log today" arrival without access hands over to quick add, whenever
     // the pick step is on screen: on arrival, when a later read takes away
     // what the first (cached) read allowed, and when an attempt ends back on
@@ -165,8 +328,17 @@ export default function ScanExpensesScreen() {
 
     const handlePickAndScan = useCallback(async (source: 'library' | 'camera' = 'library') => {
         if (!user) return;
+        // Analytics: one attempt per tap. Back here after the journey ended (the
+        // statement cross-link pushed /import over this screen) is a new task:
+        // the focus listener below starts it, and this covers a missed focus.
+        if (!journeyRef.current || journeyRef.current.isEnded()) journeyRef.current = startScannerJourney();
+        const journey = journeyRef.current;
+        const attempt = journey.beginAttempt('screenshot_scan');
+        attemptRef.current = attempt;
         if (!isOnline) {
             Alert.alert('You’re offline', 'Scanning needs an internet connection — reconnect and try again.');
+            journey.stage('gate_offline');
+            attempt.captureResult({ outcome: 'blocked', errorCode: 'offline' });
             return;
         }
         const isPro = accessIsPro;
@@ -177,7 +349,11 @@ export default function ScanExpensesScreen() {
         // below deletes them on every path: success, nothing found, an error,
         // or the hand-off to quick add.
         let cacheUris: string[] = [];
+        // Analytics: when extraction began, and how many images went (for a failed read).
+        let extractStarted = 0;
+        let imageCount = 0;
         try {
+            journey.stage('picking');
             // Camera path is for a paper statement or another phone's screen;
             // the library path stays the fast route for your own screenshots.
             let picked;
@@ -189,20 +365,30 @@ export default function ScanExpensesScreen() {
                     footnote: 'Photos are read, then discarded — never stored',
                 });
                 cacheUris = shots.map((shot) => shot.uri);
-                if (shots.length === 0) return;
+                if (shots.length === 0) {
+                    attempt.captureResult({ outcome: 'cancelled', cancelPoint: 'camera', imageSource: 'camera' });
+                    return;
+                }
                 picked = await readCapturedScreenshots(shots);
             } else {
                 picked = await pickTransactionScreenshots();
                 cacheUris = picked.map((p) => p.uri);
             }
             // Handed over to quick add while the picker was open: drop it.
-            if (picked.length === 0 || leavingRef.current) return;
+            if (picked.length === 0 || leavingRef.current) {
+                if (!leavingRef.current) attempt.captureResult({ outcome: 'cancelled', cancelPoint: 'picker', imageSource: source });
+                return;
+            }
             setScreenshots(picked);
             setStep('scanning');
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 
             attempted = true;
-            const scanned = await scanTransactionScreenshots(user.id, picked, currencyCode);
+            journey.stage('extracting');
+            extractStarted = Date.now();
+            imageCount = picked.length;
+            const { rows: scanned, responseShape, droppedInvalid } = await scanTransactionScreenshotsWithShape(user.id, picked, currencyCode);
+            const extractMs = Date.now() - extractStarted;
             // A free scan was spent, or refunded when nothing was found.
             if (!isPro) {
                 if (scanned.length > 0) setFreeLeftCeiling(Math.max(0, (freeLeftBefore ?? 1) - 1));
@@ -215,6 +401,11 @@ export default function ScanExpensesScreen() {
                     'No transactions found',
                     'We couldn’t read any transactions in those screenshots. Make sure the amounts and names are visible and try again.',
                 );
+                // Analytics: nothing found, or a reply the parser could not read (both are [] here).
+                attempt.captureResult({
+                    outcome: responseShape === 'unparseable' ? 'unparseable' : 'empty',
+                    responseShape, droppedInvalid, imageCount, imageSource: source, extractMs,
+                });
                 return;
             }
             setRows(scanned.map((row) => ({
@@ -225,6 +416,20 @@ export default function ScanExpensesScreen() {
             })));
             setStep('review');
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            // Analytics: the rows as read (memory only, for "corrected" at Save) and the attempt's result.
+            safeEmit(() => {
+                originalsRef.current = new Map(scanned.map((row) => [row.id, {
+                    merchant: row.merchant, amount: row.amount, direction: row.direction, category: row.category, dateISO: row.dateISO,
+                }]));
+                journey.stage('review');
+                attempt.captureResult({
+                    outcome: 'rows',
+                    resultCount: scanned.length,
+                    duplicateCount: scanned.filter((row) => row.duplicate).length,
+                    lowConfCount: scanned.filter((row) => row.confidence < 0.6).length,
+                    droppedInvalid, responseShape, imageCount, imageSource: source, extractMs,
+                });
+            });
         } catch (err) {
             setStep('pick');
             setScreenshots([]);
@@ -238,15 +443,31 @@ export default function ScanExpensesScreen() {
                 await markScanAllowanceSpent(user.id);
                 await refreshAccess();
                 openPaywall('scanReceipts');
+                attempt.captureResult({ outcome: 'blocked', errorCode: 'pro_required' });
                 return;
             }
             // The server refunds a scan that failed.
             if (attempted && !isPro) void refreshAccess();
             Alert.alert('Scan failed', scanErrorMessage(err));
+            // Analytics: only the closed error_code leaves (the message is inspected, never sent).
+            safeEmit(() => {
+                if (err instanceof Error && err.message === 'PRO_REQUIRED') {
+                    attempt.captureResult({ outcome: 'blocked', errorCode: 'pro_required' });
+                    return;
+                }
+                const code = classifyExpenseError(err, scanDomainCode(err));
+                attempt.captureResult({
+                    outcome: 'error',
+                    errorCode: code.error_code,
+                    errorStatus: code.error_status,
+                    imageSource: source,
+                    ...(attempted ? { imageCount, extractMs: Date.now() - extractStarted } : {}),
+                });
+            });
         } finally {
             void deletePickerCacheCopies(cacheUris);
         }
-    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, openPaywall]);
+    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, openPaywall, startScannerJourney]);
 
     const updateRow = useCallback((id: string, patch: Partial<ReviewRow>) => {
         setRows((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
@@ -270,13 +491,33 @@ export default function ScanExpensesScreen() {
     // Write the reviewed rows. `handledMerchants` (lowercased) are subscriptions
     // already reconciled in the sheet, so their billing-date auto-advance is
     // skipped inside applyScannedTransactions.
+    // `save` (analytics only) is this save try and what the review changed.
     const commitSave = useCallback(async (
         prepared: ReviewRow[],
         merchantsHandled: string[],
         progress: Set<string>,
+        save?: ScanSaveTrack,
     ) => {
         if (!user) return;
         setStep('saving');
+        // Analytics: written to the journey store at once, so a save the process
+        // never finishes reads as unconfirmed at the next launch.
+        save?.journey.stage(isOnline ? 'saving_server' : 'saving_local');
+        const handledBefore = save ? new Set(progress) : null;
+        // This call's row counts as they happen, for a save that throws part-way.
+        const rowCounts: ApplyProgress | null = save ? { inserted: 0, queued: 0, rejected: 0, failed: 0 } : null;
+        const inFlight = savesInFlightRef.current;
+        if (save) inFlight.count += 1;
+        /** The last running save ends the journey once one of them reached the done step. */
+        const settle = (reachedDone: boolean) => {
+            if (!save) return;
+            inFlight.count = Math.max(0, inFlight.count - 1);
+            if (reachedDone) inFlight.reachedDone = true;
+            if (inFlight.count > 0) return;
+            if (inFlight.reachedDone) save.journey.end();
+            else if (unmountedRef.current) save.journey.end({ exitVia: 'unmount' });
+            inFlight.reachedDone = false;
+        };
         try {
             const applied = await applyScannedTransactions(
                 user.id,
@@ -288,6 +529,9 @@ export default function ScanExpensesScreen() {
                     handledIds: progress,
                     offline: !isOnline,
                     accountCurrencies: Object.fromEntries(bankAccounts.map((a) => [a.id, a.currency])),
+                    ...(save?.journey.id && rowCounts
+                        ? { analytics: { journeyId: save.journey.id, inputMethod: 'screenshot_scan' as const, progress: rowCounts } }
+                        : {}),
                 },
             );
             setResult(applied);
@@ -299,17 +543,47 @@ export default function ScanExpensesScreen() {
                     ? Haptics.NotificationFeedbackType.Warning
                     : Haptics.NotificationFeedbackType.Success,
             ).catch(() => {});
+            // Analytics: this try's result (rows this call wrote), then the journey's end.
+            safeEmit(() => {
+                if (!save || !handledBefore) return;
+                const landed = prepared.filter((row) => progress.has(row.id) && !handledBefore.has(row.id));
+                const reportDuplicates = duplicatesReportedRef.current !== save.journey.id;
+                duplicatesReportedRef.current = save.journey.id;
+                save.saveTry.result(scanSaveResult(applied, landed, save, reportDuplicates));
+            });
+            settle(true);
         } catch (err) {
             setHandledMerchants(merchantsHandled);
             setInsertedIds(new Set(progress));
             setStep('review');
             const msg = err instanceof Error ? err.message : '';
             Alert.alert('Could not save', msg || 'Something went wrong while saving — nothing may have been logged. Try again.');
+            // Analytics: the journey stays open (a retry skips the rows already
+            // handled). Only rows this call inserted count as saved; any it
+            // queued are queued, and any refused or not stored are not saved.
+            safeEmit(() => {
+                if (!save || !rowCounts) return;
+                save.saveTry.result({
+                    outcome: 'failed',
+                    errorCode: 'save_threw',
+                    items: { saved: rowCounts.inserted, queued: rowCounts.queued, notSaved: rowCounts.rejected + rowCounts.failed },
+                });
+                save.journey.stage('review');
+            });
+            settle(false);
         }
     }, [user, currencySymbol, currencyCode, isOnline, bankAccounts]);
 
     const handleSave = useCallback(async () => {
-        if (!user || includedRows.length === 0) return;
+        if (!user || includedRows.length === 0) {
+            // Analytics: Save with nothing ticked (the button is disabled then, so this is rare).
+            if (user) attemptRef.current?.beginSave().result({ outcome: 'blocked', blockReason: 'nothing_included' });
+            return;
+        }
+        // Analytics: one save try per tap; `concurrent` marks a second tap while
+        // one is still running (backlog B3, measured, not prevented).
+        const journey = journeyRef.current;
+        const saveTry = attemptRef.current?.beginSave() ?? null;
 
         // Validate edited amounts before committing anything.
         const prepared: ReviewRow[] = [];
@@ -317,10 +591,12 @@ export default function ScanExpensesScreen() {
             const amount = parseMoneyInput(row.amountText, currencyCode);
             if (isNaN(amount) || amount <= 0) {
                 Alert.alert('Invalid amount', `"${row.merchant}" has an invalid amount — fix it or exclude the row.`);
+                saveTry?.result({ outcome: 'blocked', blockReason: 'invalid_amount' });
                 return;
             }
             if (!row.merchant.trim()) {
                 Alert.alert('Missing name', 'One of the included rows has no name — fix it or exclude the row.');
+                saveTry?.result({ outcome: 'blocked', blockReason: 'missing_name' });
                 return;
             }
             prepared.push({
@@ -333,6 +609,10 @@ export default function ScanExpensesScreen() {
         }
 
         Keyboard.dismiss();
+        // Analytics (memory only): what the review changed, read here and never in a state updater.
+        const save = journey && saveTry
+            ? scanSaveTrack(journey, saveTry, rows, prepared, originalsRef.current, currencyCode)
+            : undefined;
 
         // Before logging, reconcile anything the scanner flagged as a recurring
         // subscription: offer to track new ones, and fix mismatched billing dates.
@@ -366,6 +646,9 @@ export default function ScanExpensesScreen() {
                 if (queue.length > 0) {
                     setPendingPrepared(prepared);
                     setReconcileItems(queue);
+                    // Analytics: the sheet holds this save try until it completes or is cancelled.
+                    pendingSaveRef.current = save ?? null;
+                    journey?.stage('reconcile');
                     return; // reconcile sheet takes over → commitSave on complete
                 }
             } catch {
@@ -373,8 +656,8 @@ export default function ScanExpensesScreen() {
             }
         }
 
-        await commitSave(prepared, handledMerchants, insertedIds);
-    }, [user, includedRows, commitSave, handledMerchants, insertedIds, currencyCode]);
+        await commitSave(prepared, handledMerchants, insertedIds, save);
+    }, [user, includedRows, rows, commitSave, handledMerchants, insertedIds, currencyCode]);
 
     const resetForAnotherScan = useCallback(() => {
         setScreenshots([]);
@@ -383,12 +666,22 @@ export default function ScanExpensesScreen() {
         setHandledMerchants([]);
         setInsertedIds(new Set());
         setStep('pick');
-    }, []);
+        // Analytics: "Scan more" is a new task (the last journey ended at the done step).
+        journeyRef.current?.end();
+        attemptRef.current = null;
+        originalsRef.current = new Map();
+        noteExpenseEntryPoint('scan_again');
+        journeyRef.current = startScannerJourney();
+    }, [startScannerJourney]);
 
     const cancelReconcile = useCallback(() => {
         setReconcileItems([]);
         setPendingPrepared(null);
         setStep('review');
+        // Analytics: the save try the sheet held ends here; the user is back on review.
+        pendingSaveRef.current?.saveTry.result({ outcome: 'cancelled', cancelPoint: 'reconcile' });
+        pendingSaveRef.current?.journey.stage('review');
+        pendingSaveRef.current = null;
     }, []);
 
     const dateFromISO = useCallback((dateISO: string): Date => {
@@ -414,13 +707,57 @@ export default function ScanExpensesScreen() {
     const scanOpen = canScan || step !== 'pick';
     const freeLeftLabel = access.isPro ? null : freeScansLeftLabel(freeLeft);
 
+    // Analytics: the journey starts once the access check resolves (the user
+    // can see the scanner, or its lock card), once per visit; a "log today"
+    // arrival on its way to quick add never starts one.
+    const accessResolved = !accessPending;
+    useEffect(() => {
+        if (!accessResolved || journeyRef.current) return;
+        journeyRef.current = startScannerJourney();
+    }, [accessResolved, startScannerJourney]);
+    // The lock card is a gate (pro_gate_viewed itself is unchanged).
+    const lockCardShown = accessResolved && !scanOpen;
+    useEffect(() => {
+        if (lockCardShown) journeyRef.current?.stage('gate_pro');
+    }, [lockCardShown]);
+    // Back on this screen after its journey ended while it stayed mounted
+    // underneath (the statement cross-link pushes /import over it): the pick
+    // step is on screen again, so that is a new journey. useContext never
+    // throws; with no navigator there is simply no focus to hear.
+    const navigation = useContext(NavigationContext);
+    const restartOnFocusRef = useRef<() => void>(() => {});
+    restartOnFocusRef.current = () => {
+        if (!accessResolved || step !== 'pick' || !journeyRef.current?.isEnded()) return;
+        journeyRef.current = startScannerJourney();
+        if (lockCardShown) journeyRef.current.stage('gate_pro');
+    };
+    useEffect(() => {
+        if (!navigation) return undefined;
+        let unsubscribe: (() => void) | undefined;
+        try {
+            unsubscribe = navigation.addListener('focus', () => safeEmit(() => restartOnFocusRef.current()));
+        } catch {
+            unsubscribe = undefined;
+        }
+        return () => {
+            try {
+                unsubscribe?.();
+            } catch {
+                // never reaches the screen
+            }
+        };
+    }, [navigation]);
+
     return (
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
             {/* Header */}
             <View style={styles.header}>
                 <Pressable
                     ph-label="scan.back"
-                    onPress={() => router.back()}
+                    onPress={() => {
+                        router.back();
+                        journeyRef.current?.end({ exitVia: 'header_back' });
+                    }}
                     style={styles.headerBtn}
                     hitSlop={10}
                     accessibilityRole="button"
@@ -488,7 +825,10 @@ export default function ScanExpensesScreen() {
                         <Pressable
                             ph-label="scan.statement-instead"
                             style={styles.statementLink}
-                            onPress={() => router.push('/import' as never)}
+                            onPress={() => {
+                                router.push('/import' as never);
+                                journeyRef.current?.end({ exitVia: 'switched_task', switchedTo: 'statement_import' });
+                            }}
                             accessibilityRole="button"
                             accessibilityLabel="Scan a bank statement for a budget and subscription detection instead"
                         >
@@ -848,11 +1188,14 @@ export default function ScanExpensesScreen() {
                     onCancel={cancelReconcile}
                     onComplete={(handled) => {
                         const prepared = pendingPrepared;
+                        // Analytics: the save try the sheet held goes on to the commit.
+                        const save = pendingSaveRef.current ?? undefined;
+                        pendingSaveRef.current = null;
                         setReconcileItems([]);
                         setPendingPrepared(null);
                         if (prepared) {
                             setHandledMerchants(handled);
-                            void commitSave(prepared, handled, insertedIds);
+                            void commitSave(prepared, handled, insertedIds, save);
                         }
                     }}
                 />

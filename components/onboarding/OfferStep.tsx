@@ -20,7 +20,7 @@ import { LEGAL_URLS } from '../../constants/Legal';
 import { accent, surface } from '../../constants/designTokens';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
-import { Analytics } from '../../lib/analytics';
+import { Analytics, type ClientPurchaseContext, type OnboardingOfferReason } from '../../lib/analytics';
 import { formatIsolatedAmount, isolateName } from '../../lib/currencyBidi';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { firstChargePrice } from '../../lib/introOffer';
@@ -74,6 +74,27 @@ function track(props: Action) {
     try { Analytics.onboardingOffer(props); } catch { /* analytics never blocks sign-up */ }
 }
 
+/**
+ * RevenueCat's view of the purchase the store started, for the client
+ * subscription_started / free_trial_started (lowercase sandbox/production, the
+ * server's vocabulary). Each field is omitted when RevenueCat did not say.
+ * Analytics-only work on the purchase-success path: it never throws ({} then),
+ * so it can never turn a completed purchase into an error.
+ */
+function purchaseContext(result: { isTrial?: boolean; periodType?: string; store?: string; isSandbox?: boolean }): ClientPurchaseContext {
+    try {
+        const period = result.periodType;
+        return {
+            is_trial: result.isTrial === true,
+            period_type: period === 'TRIAL' || period === 'INTRO' || period === 'NORMAL' ? period : undefined,
+            store: typeof result.store === 'string' ? result.store : undefined,
+            environment: typeof result.isSandbox === 'boolean' ? (result.isSandbox ? 'sandbox' : 'production') : undefined,
+        };
+    } catch {
+        return {};
+    }
+}
+
 function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T | null> {
     return Promise.race([promise, new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]);
 }
@@ -114,7 +135,7 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
     }, []);
 
     useEffect(() => {
-        const skip = (reason: string) => { track({ action: 'skipped', reason }); finish(null); };
+        const skip = (reason: OnboardingOfferReason) => { track({ action: 'skipped', reason }); finish(null); };
         if (!userId) { skip('no_account'); return; }
         if (!planSaved) { skip('already_onboarded'); return; }
         let alive = true;
@@ -155,6 +176,8 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
             const trialDays = startedTrialDays(result.isTrial, result.trialEndsAt);
             try {
                 const paidIntro = result.isPaidIntro === true;
+                // What RevenueCat says the store started (client view; billing truth is the webhook).
+                const purchase = purchaseContext(result);
                 Analytics.subscriptionStarted({
                     product_id: target.pkg.product.identifier,
                     // The first charge: the intro price when the store started this on the paid first month.
@@ -165,8 +188,9 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
                     trigger: 'onboarding_offer',
                     trial_length: trialDays ?? undefined,
                     plan: target.kind === 'student' ? 'student_monthly' : 'monthly',
+                    ...purchase,
                 });
-                if (trialDays) Analytics.freeTrialStarted({ arm: loaded?.arm ?? undefined, trigger: 'onboarding_offer', trial_length: trialDays });
+                if (trialDays) Analytics.freeTrialStarted({ arm: loaded?.arm ?? undefined, trigger: 'onboarding_offer', trial_length: trialDays, ...purchase });
             } catch { /* best-effort */ }
             track({ action: 'purchased', kind: target.kind, trial_days: trialDays });
             // A no-op without notification permission; the reminder step
@@ -190,7 +214,8 @@ export function OfferStep({ planSaved, onFinish }: OfferStepProps) {
             finish(null);
             return;
         }
-        track({ action: 'failed', kind: target.kind, reason: result.error });
+        // The closed store error code, never the store's message.
+        track({ action: 'failed', kind: target.kind, error_code: result.errorCode ?? 'unknown' });
         // Student pricing went away (or the verification lapsed) after the
         // screen loaded: offer the regular plan instead of a store error.
         if (target.kind === 'student') {

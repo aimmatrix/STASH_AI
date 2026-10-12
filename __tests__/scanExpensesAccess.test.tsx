@@ -88,6 +88,8 @@ jest.mock('../lib/scanTransactions', () => ({
     pickTransactionScreenshots: () => mockPick(),
     readCapturedScreenshots: jest.fn(async () => []),
     scanTransactionScreenshots: (...args: unknown[]) => mockScan(...args),
+    // The screen reads the analytics-only reply shape alongside the same rows.
+    scanTransactionScreenshotsWithShape: async (...args: unknown[]) => ({ rows: await mockScan(...args) }),
     applyScannedTransactions: (...args: unknown[]) => mockApply(...args),
     deletePickerCacheCopies: (uris: readonly unknown[]) => mockDeleteCopies(uris),
 }));

@@ -212,6 +212,7 @@ export const OfflineBanner: React.FC = () => {
             // reconnect storms, not to make the user's own retry a no-op.
             const result = await flushQueueSafe(supabase, undefined, {
                 ignoreBackoff: true,
+                trigger: 'banner_retry',
             });
             // Another flush owns the lock. Its sync-status events remain the
             // source of truth; do not portray this tap as a completed retry.

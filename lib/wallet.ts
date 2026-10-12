@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { enqueue } from './offlineQueue';
+import { enqueue, type OfflineTransaction } from './offlineQueue';
 import { emitDashboardInvalidate } from './offlineEvents';
 // Pure derivation lives in lib/walletMath.ts (no supabase import) so pure
 // consumers like lib/safeToSpend.ts can use it; re-exported here so every
@@ -65,6 +65,21 @@ interface AuditTransactionInsert {
 }
 
 /**
+ * The queued audit row's analytics key (`offline_record_resolved`), or none.
+ * expo-crypto is required at the call, not imported: it loads a native module
+ * at import, and this module's suites run without it.
+ */
+function auditRowAnalytics(): Pick<OfflineTransaction, 'analytics'> {
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { randomUUID } = require('expo-crypto') as { randomUUID: () => string };
+        return { analytics: { qk: randomUUID(), origin: 'pot_transfer_audit' } };
+    } catch {
+        return {};
+    }
+}
+
+/**
  * **insertAuditTransactionWithFallback** — best-effort logging of the
  * post-transfer audit-trail `transactions` row.
  *
@@ -116,6 +131,7 @@ async function insertAuditTransactionWithFallback(payload: AuditTransactionInser
             type: payload.type,
             currency_code: row.currency_code,
             skipWalletAdjust: true,
+            ...auditRowAnalytics(),
         });
         console.warn(
             '[Wallet] Audit-log insert failed twice; enqueued for offline replay:',

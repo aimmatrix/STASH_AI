@@ -31,6 +31,7 @@ import { Alert, Share } from 'react-native';
 import { supabase } from './supabase';
 import { withDeadline } from './withDeadline';
 import { Analytics, setPersonProps } from './analytics';
+import { errorCode } from './analyticsPolicy';
 import { invalidateServerGrantCache } from './serverGrant';
 import { buildAddFriendLinks } from './shareProfile';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
@@ -339,7 +340,8 @@ export async function redeemPendingReferral(): Promise<void> {
       error = { message: err instanceof Error ? err.message : 'rpc_threw' };
     }
     if (error) {
-      Analytics.referralRedeemFailed({ reason: (error.message ?? 'rpc_error').slice(0, 80) });
+      // The closed code, never the RPC's error text.
+      Analytics.referralRedeemFailed({ reason: 'rpc_error', ...errorCode(error) });
       _settledCode = code; // anti-hammer; retries next cold start
       return;
     }

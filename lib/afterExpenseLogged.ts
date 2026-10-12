@@ -1,4 +1,5 @@
-import { amountBand, markActivatedOnce, track } from './analytics';
+import { Analytics, markActivatedOnce, type ExpenseLegacyExtras } from './analytics';
+import { safeEmit } from './analyticsPolicy';
 import { bumpLoggingStreak } from './loggingStreak';
 import { cacheCategory } from './merchantCategoryCache';
 import { cancelDailyCheckInReminder } from './notificationService';
@@ -24,18 +25,33 @@ export interface LoggedExpense {
     category: string;
 }
 
+/** The expense journey an Atlas card or the voice screen logged this under (analytics only). */
+/** How far performSiriAction got (analytics only; see ExpenseLoggedContext.onStage). */
+export type SiriSaveStage = 'parsing' | 'parsed' | 'save_sent';
+
+export interface ExpenseLoggedContext {
+    journeyId?: string;
+    /**
+     * Analytics only: how far a voice / Siri text save got before it settled, so
+     * a caller can tell a failed read ('parsing' not reached) from a parser
+     * rejection ('parsing' reached, 'parsed' not) and from a refused or
+     * unknowable write ('save_sent' reached). performSiriAction calls it, inside
+     * its own try/catch, before and after parsing and right before the RPC.
+     */
+    onStage?: (stage: SiriSaveStage) => void;
+}
+
 /**
- * The `transaction_logged` event with the surface stamped on. Same name and
- * props as Analytics.transactionLogged (exact amounts never leave the device,
- * only a band), plus `surface`.
+ * The `transaction_logged` event with the surface stamped on: exactly
+ * Analytics.transactionLogged (exact amounts never leave the device, only a
+ * band; the category is clamped to the known list there), plus `surface` and
+ * the schema-2 extras (journey, direction, currency, persistence).
  */
-export function trackTransactionLogged(props: { category: string; amount: number; currency?: string | null; surface: ExpenseLogSurface }): void {
-    track('transaction_logged', {
-        category: props.category,
-        amount_band: amountBand(props.amount),
-        currency: props.currency ?? null,
-        surface: props.surface,
-    });
+export function trackTransactionLogged(
+    props: { category: string; amount: number; currency?: string | null; surface: ExpenseLogSurface },
+    extras?: ExpenseLegacyExtras,
+): void {
+    safeEmit(() => Analytics.transactionLogged({ category: props.category, amount: props.amount, currency: props.currency ?? null, surface: props.surface }, extras));
 }
 
 /**
@@ -49,7 +65,12 @@ export function trackTransactionLogged(props: { category: string; amount: number
  * the expense is already saved, so nothing here may throw or block the caller.
  * Dashboard refreshes stay with the caller, which knows its own timing.
  */
-export function afterExpenseLogged(userId: string, expense: LoggedExpense, surface: ExpenseLogSurface): void {
+export function afterExpenseLogged(
+    userId: string,
+    expense: LoggedExpense,
+    surface: ExpenseLogSurface,
+    ctx?: ExpenseLoggedContext,
+): void {
     const quietly = (work: () => unknown) => {
         try { void Promise.resolve(work()).catch(() => {}); } catch { /* best effort */ }
     };
@@ -57,7 +78,10 @@ export function afterExpenseLogged(userId: string, expense: LoggedExpense, surfa
     // Category learning: the next time they type this merchant, the Quick
     // Expense sheet (and Siri) suggest the category they just confirmed.
     quietly(() => cacheCategory(expense.merchant, expense.category));
-    quietly(() => trackTransactionLogged({ category: expense.category, amount: expense.amount, currency: expense.currency, surface }));
+    quietly(() => trackTransactionLogged(
+        { category: expense.category, amount: expense.amount, currency: expense.currency, surface },
+        { journey_id: ctx?.journeyId, direction: 'expense', currency_iso: expense.currency, persistence: 'server_confirmed' },
+    ));
     quietly(() => markActivatedOnce('transaction_logged'));
     quietly(() => bumpLoggingStreak(userId));
     quietly(() => claimReferrerRewardOnce());

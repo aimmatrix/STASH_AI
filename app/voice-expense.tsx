@@ -12,6 +12,16 @@ import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { performSiriAction, SiriSaveUnconfirmedError, type SavedVoiceExpense } from '../lib/siriActions';
 import { previewSpokenExpense, SiriInputError, type SpokenExpense } from '../lib/siriExpense';
+import {
+    beginExpenseJourney,
+    classifySiriFailure,
+    handoffExpenseJourney,
+    type AttemptHandle,
+    type JourneyHandle,
+    type SaveTry,
+} from '../lib/expenseJourney';
+import { safeEmit } from '../lib/analyticsPolicy';
+import { noteQuickExpenseRouteEntryPoint } from '../lib/quickExpenseEvents';
 import { cancelPendingExpenseAskForReview, undoExpenseLoggedForReview } from '../lib/reviewMoments';
 import { deleteTransaction } from '../lib/transactionEdit';
 import { consumeVoiceExpenseLaunch } from '../lib/voiceExpenseLaunch';
@@ -20,7 +30,42 @@ import { assertExpenseAudioAvailable } from '../lib/voice/expenseAudioGuard';
 import { useIsFocused } from '@react-navigation/native';
 
 type Phase = 'ready' | 'preparing' | 'listening' | 'saving' | 'saved' | 'error' | 'uncertain';
-type Operation = { id: string; userId: string; generation: number; saving: boolean; heard?: boolean };
+type Operation = {
+    id: string; userId: string; generation: number; saving: boolean; heard?: boolean;
+    /** Analytics: this recording's attempt and save try in the screen's expense journey. */
+    attempt?: AttemptHandle | null; saveTry?: SaveTry | null;
+    /** Analytics: how far performSiriAction got, and whether the screen let go of a sent save. */
+    stage?: 'parsing' | 'parsed' | 'save_sent'; released?: boolean;
+};
+
+/**
+ * Analytics: the recording's save try, opened only once its save has an outcome
+ * (confirmed, unconfirmed or failed). A transcript the save path rejects opens
+ * none, so "Try speaking again" or a typed fallback is never counted as a
+ * second, concurrent save of the journey.
+ */
+function saveTryOf(op: Operation): SaveTry | null {
+    if (!op.saveTry) op.saveTry = op.attempt?.beginSave() ?? null;
+    return op.saveTry;
+}
+
+/**
+ * Analytics: the screen let go of a recording (Cancel, background, Close,
+ * unmount). Once the save was sent its result can no longer be confirmed;
+ * before that, nothing was written and the recording was cancelled.
+ */
+function releaseOp(op: Operation, point: 'recording' | 'background'): void {
+    try {
+        if (op.stage === 'save_sent') {
+            op.released = true;
+            saveTryOf(op)?.result({ outcome: 'unconfirmed' });
+        } else {
+            op.attempt?.captureResult({ outcome: 'cancelled', cancelPoint: point });
+        }
+    } catch {
+        // analytics never reaches the recording
+    }
+}
 
 const SAVE_DEADLINE_MS = 55_000;
 const UNDO_FAILED = 'Could not undo that. Open Activity to remove it.';
@@ -28,6 +73,8 @@ const UNDO_FAILED = 'Could not undo that. Open Activity to remove it.';
 // recording; otherwise the native three-second silence timer still applies.
 const COMPLETE_PAUSE_MS = 1200;
 const EXAMPLES: Record<string, string> = { GBP: '£15 at Tesco', EUR: '€15 at Lidl', USD: '$15 at Target', NGN: '5,000 naira at Shoprite' };
+/** The screen's own test for a microphone / speech permission message (it offers Settings then). */
+const PERMISSION_BLOCKED = /Allow (?:Microphone|Speech Recognition)/i;
 
 const haptic = (kind: 'start' | 'success' | 'warning') => {
     const run = kind === 'start'
@@ -78,8 +125,20 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
         && live.current.userId === op.userId && live.current.generation === op.generation, []);
     const currencyRef = useRef(currencyCode);
     currencyRef.current = currencyCode;
+    // Analytics: this screen's expense journey (lib/expenseJourney.ts), begun the
+    // first time the screen is ready. A Quick Expense "Speak it" hand-off
+    // continues that journey instead.
+    const journeyRef = useRef<JourneyHandle | null>(null);
+    const entryPoint = requestId ? 'siri_dictation' : 'voice_direct';
+    const journeyFor = useCallback((userId: string | null) => {
+        const existing = journeyRef.current;
+        if (existing && !existing.isEnded()) return existing;
+        const journey = beginExpenseJourney({ surface: 'voice', startKind: 'user_open', userId, entryPoint });
+        journeyRef.current = journey;
+        return journey;
+    }, [entryPoint]);
 
-    const cancel = useCallback(() => {
+    const cancelAt = useCallback((point: 'recording' | 'background') => {
         live.current.generation++;
         clearTimeout(pauseTimer.current);
         const op = operation.current;
@@ -91,7 +150,10 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
                 ? 'The save may have completed. Check Activity before recording this purchase again.'
                 : 'Recording cancelled. Nothing was saved.');
         }
+        // Analytics: a recording stopped, or a save the screen can no longer confirm.
+        if (op) releaseOp(op, point);
     }, []);
+    const cancel = useCallback(() => cancelAt('recording'), [cancelAt]);
 
     useEffect(() => {
         live.current.mounted = true;
@@ -113,7 +175,7 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
             }
         });
         const appState = AppState.addEventListener('change', state => {
-            if (state === 'background' && operation.current) cancel();
+            if (state === 'background' && operation.current) cancelAt('background');
         });
         const state = live.current;
         return () => {
@@ -121,10 +183,23 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
             state.generation++;
             clearTimeout(pauseTimer.current);
             const op = operation.current;
+            // Analytics first: the native cancel's rejection must not read as a capture error.
+            if (op) releaseOp(op, 'recording');
             if (op) void ExpenseDictation?.cancel(op.id).catch(() => {});
             listener?.remove(); appState.remove();
+            // Analytics: leaving the screen ends its journey (a no-op once saved or handed off).
+            journeyRef.current?.end({ exitVia: 'unmount' });
+            journeyRef.current = null;
         };
-    }, [cancel, current]);
+    }, [cancelAt, current]);
+
+    // Analytics: the journey starts when the screen can first be used.
+    const readyUserId = ready ? user?.id ?? null : null;
+    useEffect(() => {
+        if (!readyUserId || journeyRef.current) return;
+        const journey = journeyFor(readyUserId);
+        if (!ExpenseDictation) journey.stage('unavailable');
+    }, [readyUserId, journeyFor]);
 
     useEffect(() => {
         if (operation.current && (!ready || operation.current.userId !== user?.id)) cancel();
@@ -142,6 +217,11 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
         if (!live.current.ready || !live.current.userId || operation.current || !ExpenseDictation) return;
         const op: Operation = { id: randomUUID(), userId: live.current.userId, generation: live.current.generation, saving: false };
         operation.current = op;
+        // Analytics: one attempt per recording (never the recording's op id).
+        const journey = journeyFor(op.userId);
+        op.attempt = journey.beginAttempt('voice_dictation');
+        let heardAt = 0;
+        let deadlineHit = false;
         setTranscript(''); setPreview(null); setSaved(null); setUndoFailed(false); setMessage(''); setPhase('preparing');
         try {
             assertExpenseAudioAvailable();
@@ -149,17 +229,32 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
             clearTimeout(pauseTimer.current);
             if (!current(op)) return;
             setTranscript(text); setPhase('saving'); op.saving = true;
+            heardAt = Date.now();
             let timeout: ReturnType<typeof setTimeout> | undefined;
             const deadline = new Promise<never>((_, reject) => {
-                timeout = setTimeout(() => reject(new SiriSaveUnconfirmedError('The save could not be confirmed. Check Activity before recording this purchase again.')), SAVE_DEADLINE_MS);
+                timeout = setTimeout(() => {
+                    deadlineHit = true;
+                    reject(new SiriSaveUnconfirmedError('The save could not be confirmed. Check Activity before recording this purchase again.'));
+                }, SAVE_DEADLINE_MS);
             });
             let result;
             try {
                 result = await Promise.race([
-                    performSiriAction({ id: op.id, action: 'expense', text, expiresAt: Date.now() + SAVE_DEADLINE_MS }, op.userId, () => current(op), 'dictation'),
+                    performSiriAction({ id: op.id, action: 'expense', text, expiresAt: Date.now() + SAVE_DEADLINE_MS }, op.userId, () => current(op), 'dictation', {
+                        journeyId: journey.id || undefined,
+                        // Analytics: once the write is sent, the journey is saving and has a save try.
+                        onStage: (stage) => {
+                            op.stage = stage;
+                            if (stage === 'save_sent') { journey.stage('saving_server'); saveTryOf(op); }
+                        },
+                    }),
                     deadline,
                 ]);
             } finally { clearTimeout(timeout); }
+            // Analytics: the outcome is real even when the screen has moved on.
+            op.attempt.captureResult({ outcome: 'rows', resultCount: 1, extractMs: Date.now() - heardAt });
+            saveTryOf(op)?.result({ outcome: 'server_confirmed', items: { saved: 1 }, logDelayNewest: 'same_day' });
+            journey.end();
             if (current(op)) {
                 setMessage(result.reply);
                 setSaved(result.saved ?? null);
@@ -179,10 +274,38 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
                 // after an unconfirmed timeout. The RPC may already have saved.
                 if (error instanceof SiriSaveUnconfirmedError) live.current.generation++;
             }
+            // Analytics: the outcome is real even when the screen has moved on.
+            // A sent save the screen already let go of (Cancel, background, Close)
+            // was called unconfirmed then: the rejection that follows ("Please
+            // unlock…" at the next liveness check) only closes the journey.
+            const failure = classifySiriFailure(error, op.stage, {
+                inputError: error instanceof SiriInputError,
+                unconfirmed: error instanceof SiriSaveUnconfirmedError,
+            });
+            if (op.released) {
+                journey.end();
+            } else if (failure.kind === 'save' && failure.outcome === 'unconfirmed') {
+                saveTryOf(op)?.result({ outcome: 'unconfirmed', ...(deadlineHit ? { errorCode: 'timeout' as const } : {}) });
+                journey.end();
+            } else if (error instanceof SiriSaveUnconfirmedError) {
+                // The deadline ran out before the write was sent: nothing was saved.
+                op.attempt?.captureResult({ outcome: 'error', errorCode: failure.errorCode });
+                journey.end();
+            } else if (failure.kind === 'save') {
+                // The write was sent and refused (or threw): nothing was saved.
+                saveTryOf(op)?.result({ outcome: 'failed', errorCode: failure.errorCode });
+                if (!live.current.mounted) journey.end({ exitVia: 'unmount' });
+            } else {
+                const said = error instanceof Error ? error.message : '';
+                op.attempt?.captureResult({
+                    outcome: 'error',
+                    errorCode: PERMISSION_BLOCKED.test(said) ? 'mic_permission' : failure.errorCode,
+                });
+            }
         } finally {
             if (operation.current === op) operation.current = null;
         }
-    }, [current]);
+    }, [current, journeyFor]);
 
     const undo = useCallback(async () => {
         const expense = saved;
@@ -190,7 +313,9 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
         if (!expense || !userId || undoing) return;
         setUndoing(true);
         cancelPendingExpenseAskForReview(userId);
-        const { error } = await deleteTransaction({ userId, id: expense.id }).catch((e: unknown) => ({ error: e }));
+        const journeyId = journeyRef.current?.id || undefined;
+        const { error } = await deleteTransaction({ userId, id: expense.id, analytics: { surface: 'voice_undo', journeyId } })
+            .catch((e: unknown) => ({ error: e }));
         if (!error) undoExpenseLoggedForReview(userId);
         if (!live.current.mounted) return;
         setUndoing(false);
@@ -211,13 +336,25 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
     }, [ready, requestId, start, user]);
 
     const busy = phase === 'preparing' || phase === 'listening' || phase === 'saving';
-    const permissionBlocked = phase === 'error' && /Allow (?:Microphone|Speech Recognition)/i.test(message);
+    const permissionBlocked = phase === 'error' && PERMISSION_BLOCKED.test(message);
     const title = phase === 'listening' ? 'Listening…' : phase === 'saving' ? 'Saving…'
         : phase === 'saved' ? 'Saved' : phase === 'uncertain' ? 'Check your Activity' : 'Speak an expense';
     const primary = phase === 'saved' ? 'Done' : phase === 'uncertain' ? 'Open Stash'
         : phase === 'listening' ? 'Finish speaking' : permissionBlocked ? 'Open iPhone Settings' : phase === 'error' ? 'Try speaking again' : 'Speak and save';
     const example = `“${EXAMPLES[currencyCode] ?? '15 at the shop'}”`;
-    const goHome = () => router.replace('/(tabs)');
+    const goHome = () => {
+        // Analytics: a recording still running is cancelled before the journey closes.
+        if (operation.current) releaseOp(operation.current, 'recording');
+        journeyRef.current?.end({ exitVia: 'close_button' });
+        router.replace('/(tabs)');
+    };
+    // "Type an expense": Quick Expense continues this journey (a typed fallback).
+    // The route is the unchanged '/quick-expense': analytics never adds a param.
+    const typeInstead = () => {
+        if (journeyRef.current) handoffExpenseJourney(journeyRef.current, 'quick_expense');
+        safeEmit(() => noteQuickExpenseRouteEntryPoint('voice_fallback'));
+        router.replace('/quick-expense');
+    };
     const receipt = saved ?? (phase === 'listening' ? preview : null);
 
     return <ScrollView style={styles.page} contentContainerStyle={[styles.content, { paddingTop: insets.top + 28, paddingBottom: insets.bottom + 28 }]}>
@@ -230,7 +367,7 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
             </>}
         </> : !ExpenseDictation ? <>
             <Text style={styles.body}>Voice logging needs the latest iPhone build of Stash. You can still type an expense.</Text>
-            <Pressable accessibilityRole="button" style={styles.primary} onPress={() => router.replace('/quick-expense')}><Text style={styles.primaryText}>Type an expense</Text></Pressable>
+            <Pressable accessibilityRole="button" style={styles.primary} onPress={typeInstead}><Text style={styles.primaryText}>Type an expense</Text></Pressable>
         </> : <>
             {phase === 'ready' && !message && <Text style={styles.body}>Say what you spent, like {example}. It’s saved for today and taken from your manual wallet.</Text>}
             {phase !== 'saved' && <View style={styles.transcript}><Text style={styles.transcriptText}>{transcript || (phase === 'preparing' ? 'Getting the microphone ready…' : phase === 'listening' ? 'Say the amount and the shop…' : 'Your words will appear here.')}</Text></View>}
@@ -251,7 +388,7 @@ function VoiceExpense({ requestId }: { requestId?: string }) {
             {phase === 'saved' && undoFailed && <Text accessibilityRole="alert" style={styles.body}>{UNDO_FAILED}</Text>}
             {phase === 'saved' && !!saved && <Pressable accessibilityRole="button" accessibilityState={{ disabled: undoing }} disabled={undoing} style={styles.secondary} onPress={() => void undo()}><Text style={styles.secondaryText}>{undoing ? 'Undoing…' : 'Undo'}</Text></Pressable>}
             {(phase === 'preparing' || phase === 'listening') && <Pressable accessibilityRole="button" style={styles.secondary} onPress={cancel}><Text style={styles.secondaryText}>Cancel recording</Text></Pressable>}
-            {!busy && phase !== 'saved' && phase !== 'uncertain' && <Pressable accessibilityRole="button" style={styles.secondary} onPress={() => router.replace('/quick-expense')}><Text style={styles.secondaryText}>Type an expense instead</Text></Pressable>}
+            {!busy && phase !== 'saved' && phase !== 'uncertain' && <Pressable accessibilityRole="button" style={styles.secondary} onPress={typeInstead}><Text style={styles.secondaryText}>Type an expense instead</Text></Pressable>}
         </>}
     </ScrollView>;
 }
