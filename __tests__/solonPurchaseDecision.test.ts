@@ -191,7 +191,8 @@ describe('block and fallback sentence follow the Solon tag', () => {
         expect(line).toContain("tomorrow's allowance");
         expect(line).not.toMatch(/only if/i);
         const block = renderPurchaseCheckBlock(res, 'GBP', { persona: 'solon' });
-        expect(block).toMatch(/your verdict field: "go" \(a plain yes that borrows a little from tomorrow/);
+        expect(block).toMatch(/your verdict field: "go" \(a yes that uses a little of tomorrow's allowance: say so briefly/);
+        expect(block).toMatch(/over what is left today by: £4/);
         // Atlas wording is untouched.
         expect(purchaseVerdictSentence(res, 'GBP')).toMatch(/^Yes, if you go easy after/);
         expect(renderPurchaseCheckBlock(res, 'GBP')).not.toMatch(/your verdict field/);
@@ -200,7 +201,7 @@ describe('block and fallback sentence follow the Solon tag', () => {
     it('a real wait: condition first, and the only cap offered is the computed plain-yes limit', () => {
         const res = run(gbp(), 'Can I buy a £120 jacket today?');
         const block = renderPurchaseCheckBlock(res, 'GBP', { persona: 'solon' });
-        expect(block).toMatch(/your verdict field: "wait" \(say the condition first; never open with "Yes"\)/);
+        expect(block).toMatch(/your verdict field: "wait" \(a conditional answer: make the condition clear early, in your own words/);
         expect(res.comfortable_up_to).toBe(50); // £40 left today + a quarter of a day
         expect(block).toMatch(/a plain yes up to \(the only cap to offer; never invent another\): £50/);
         expect(purchaseVerdictSentence(res, 'GBP', { persona: 'solon' })).toMatch(/^Only if you go easy after/);
@@ -565,12 +566,115 @@ describe('small overrun needs the size of a day to be KNOWN', () => {
     it('the go prose for a small overrun says it borrows from tomorrow (never reads as a bare yes)', () => {
         const r = run(gbp(EIGHT_LEFT), 'Can I buy a £12 burrito today?');
         expect(purchaseVerdictSentence(r, 'GBP', { persona: 'solon' })).toMatch(/£4(?:\.00)? more than today's £8(?:\.00)?, which tomorrow's allowance absorbs/);
-        expect(renderPurchaseCheckBlock(r, 'GBP', { persona: 'solon' })).toMatch(/your verdict field: "go" \(a plain yes that borrows a little from tomorrow/);
+        expect(renderPurchaseCheckBlock(r, 'GBP', { persona: 'solon' })).toMatch(/your verdict field: "go" \(a yes that uses a little of tomorrow's allowance/);
     });
 
     it('not_yet stays skip however the day is known', () => {
         for (const ctx of [gbp(), unknown({ safe_to_spend_today: '£8.00' })]) {
             expect(solonVerdictFor(run(ctx, 'Can I buy a £900 monitor today?'))).toBe('skip');
+        }
+    });
+});
+
+// ─── The Solon block carries facts, not a ready-made reply ───────────────────
+// purchaseVerdictSentence stays the deterministic fallback (model failure / empty
+// reply). Atlas keeps its `meaning:` line byte-for-byte.
+
+describe('Solon block: facts and tag, no reusable summary sentence', () => {
+    const cases: Array<[string, object, string]> = [
+        ['easy go', gbp(), 'Can I buy a £12 burrito today?'],
+        ['small-overrun go', gbp(EIGHT_LEFT), 'Can I buy a £12 burrito today?'],
+        ['real wait', gbp(), 'Can I buy a £120 jacket today?'],
+        ['claimed-need wait', gbp(), 'my laptop broke, can I buy a £700 one?'],
+        ['justified skip', gbp(), 'Can I afford a £600 monitor?'],
+        ['recurring wait', gbp(), 'Can I afford a £15 a day coffee habit?'],
+    ];
+    const solon = (res: CheckResult) => renderPurchaseCheckBlock(res, 'GBP', { persona: 'solon' });
+
+    it.each(cases)('%s: no `meaning`, no copyable sentence, tag and facts present', (_l, ctx, msg) => {
+        const res = run(ctx, msg);
+        const block = solon(res);
+        const sentence = purchaseVerdictSentence(res, 'GBP', { persona: 'solon' });
+        expect(block).not.toMatch(/^meaning:/m);
+        expect(block).not.toContain(sentence);
+        // No line's value is a ready-made reply opening with a verdict word.
+        for (const line of block.split('\n')) {
+            const value = line.replace(/^[^:]+: /, '');
+            expect(value).not.toMatch(/^(?:Yes|Only if|Not yet|Just about|No)\b/);
+        }
+        const tag = solonVerdictFor(res);
+        expect(block).toContain(`your verdict field: "${tag}"`);
+        expect(block).toMatch(/^reason: .+/m);
+        expect(block).toMatch(/^verdict: (?:yes|yes_if|not_yet)$/m);
+        // Every authoritative number the summary sentence used is still stated on a labelled line.
+        for (const n of [res.price, res.safe_today, res.ceiling, res.per_day_after, res.shortfall, res.left_after]) {
+            if (n != null && n > 0) expect(block).toContain(`£${n.toFixed(2).replace(/\.00$/, '')}`);
+        }
+    });
+
+    it('Atlas keeps its block, including the `meaning:` line, untouched', () => {
+        for (const [, ctx, msg] of cases) {
+            const res = run(ctx, msg);
+            const atlas = renderPurchaseCheckBlock(res, 'GBP');
+            expect(atlas).toContain(`meaning: ${purchaseVerdictSentence(res, 'GBP')}`);
+            expect(atlas).not.toMatch(/^reason:/m);
+            expect(atlas).not.toMatch(/your verdict field/);
+            expect(renderPurchaseCheckBlock(res, 'GBP', { persona: 'atlas' })).toBe(atlas);
+        }
+    });
+
+    it('the deterministic fallback sentence is unchanged by the block change', () => {
+        expect(purchaseVerdictSentence(run(gbp(), 'Can I buy a £120 jacket today?'), 'GBP', { persona: 'solon' }))
+            .toMatch(/^Only if you go easy after: £120(?:\.00)? is more than today's £40/);
+        expect(purchaseVerdictSentence(run(gbp(), 'Can I afford a £600 monitor?'), 'GBP', { persona: 'solon' }))
+            .toMatch(/^Not yet: that's £40(?:\.00)? more than the £560(?:\.00)? you can spend/);
+        expect(purchaseVerdictSentence(run(gbp(), 'Can I buy a £12 burrito today?'), 'GBP', { persona: 'solon' }))
+            .toMatch(/^Yes, £12(?:\.00)? fits\./);
+    });
+
+    it('a wait states the condition as a fact and its supported cap; guidance forces no opener', () => {
+        const block = solon(run(gbp(), 'Can I buy a £120 jacket today?'));
+        expect(block).toMatch(/^reason: more than is left today; it only works if spending stays easy on the days until next money$/m);
+        expect(block).toMatch(/over what is left today by: £80/);
+        expect(block).toMatch(/a plain yes up to \(the only cap to offer; never invent another\): £50/);
+        expect(block).not.toMatch(/Only if|never open with|first sentence|start with|open with/i);
+    });
+
+    it('the ceiling is still stated when the sentence no longer carries it', () => {
+        const res = run(gbp(), 'Can I buy a £120 jacket today?');
+        expect(res.verdict).toBe('yes_if');
+        expect(solon(res)).toMatch(/can spend before next money: £560|most they can spend in this window: £/);
+    });
+
+    it('no_price: says the price is missing and asks for it; no allowance speech; numbers stay as reference', () => {
+        const p = extractPurchase('Can I afford a new jacket?', 'GBP', NOW)!;
+        const res = checkPurchase(readPurchaseContext(gbp()), p, NOW);
+        expect(res.verdict).toBe('no_price');
+        const block = solon(res);
+        expect(block).toMatch(/^reason: no price given yet$/m);
+        expect(block).toMatch(/ask for it in one short question/);
+        expect(block).toMatch(/do not volunteer an allowance speech/);
+        expect(block).not.toMatch(/tell them the most they can spend/);
+        expect(block).not.toMatch(/^your verdict field/m);
+        expect(block).toMatch(/can spend today: £40/);
+        // Atlas still tells the user the most they can spend.
+        expect(renderPurchaseCheckBlock(res, 'GBP')).toMatch(/tell them the most they can spend/);
+    });
+
+    it('a different-currency price is not converted and the reason says so', () => {
+        const block = solon(run(gbp(), 'Can I afford a €90 dinner?'));
+        expect(block).toMatch(/^reason: the price is in a different currency, so it cannot be checked$/m);
+        expect(block).toMatch(/do not convert/);
+    });
+
+    it('unknown verdict is unchanged for both personas', () => {
+        const res = checkPurchase(readPurchaseContext({}), extractPurchase('Can I buy a £10 lunch?', 'GBP', NOW)!, NOW);
+        expect(solon(res)).toBe(renderPurchaseCheckBlock(res, 'GBP'));
+    });
+
+    it('an unsafe purchase is never tagged go, with or without the summary', () => {
+        for (const msg of ['Can I afford a £600 monitor?', 'my laptop broke, can I buy a £700 one?', 'Can I buy a £120 jacket today?']) {
+            expect(solon(run(gbp(), msg))).not.toContain('your verdict field: "go"');
         }
     });
 });
