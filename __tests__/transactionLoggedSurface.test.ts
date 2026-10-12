@@ -70,3 +70,41 @@ it.each(Object.keys(everyExpenseSurface) as ExpenseLogSurface[])(
         expect(lastEvent()[1]).toEqual(sharedNoCurrency);
     },
 );
+
+// Schema 2 (final_design.md §A.4, §C13): a category outside constants/Categories.ts
+// (a custom or model-made one can be the merchant itself) ships as 'Other'.
+it('clamps a category that is not one of CATEGORY_NAMES to Other', () => {
+    Analytics.transactionLogged({ category: 'MyCustomCat', amount: 7, currency: '£' });
+    expect(lastEvent()[1]).toEqual({ category: 'Other', amount_band: '<10', currency: '£' });
+    Analytics.transactionLogged({ category: 'Tesco Express Leeds', amount: 7 });
+    expect(lastEvent()[1].category).toBe('Other');
+    Analytics.transactionLogged({ category: 'Transport', amount: 7 });
+    expect(lastEvent()[1].category).toBe('Transport');
+});
+
+it('spreads the schema-2 extras after the legacy props; currency_iso is ISO, undefined keys are not sent', () => {
+    const journeyId = '3f2b8c1e-9d4a-4b7e-8a1c-0123456789ab';
+    Analytics.transactionLogged(
+        { category: 'Food', amount: 12.5, currency: '£', surface: 'quick_expense', entry: 'home', named: true },
+        { journey_id: journeyId, direction: 'expense', currency_iso: '£', persistence: 'local_queued' },
+    );
+    const [event, props] = lastEvent();
+    expect(event).toBe('transaction_logged');
+    expect(props).toEqual({
+        category: 'Food',
+        amount_band: '10-50',
+        currency: '£',
+        surface: 'quick_expense',
+        entry: 'home',
+        named: true,
+        journey_id: journeyId,
+        direction: 'expense',
+        currency_iso: 'GBP',
+        persistence: 'local_queued',
+    });
+    // The legacy props keep their place and meaning; the extras come after them.
+    expect(Object.keys(props).slice(0, 6)).toEqual(['category', 'amount_band', 'currency', 'surface', 'entry', 'named']);
+
+    Analytics.transactionLogged({ category: 'Food', amount: 3 }, { journey_id: undefined, currency_iso: 'not a code', direction: 'income' });
+    expect(lastEvent()[1]).toEqual({ category: 'Food', amount_band: '<10', currency: null, direction: 'income' });
+});

@@ -45,6 +45,16 @@ const client = createClient({ host: HOST, projectId: PROJECT_ID, apiKey: API_KEY
 const registry = H.loadRegistry(REPO_ROOT);
 const p = { registry, notInternal: H.notInternalSql() };
 
+/**
+ * Feature availability ({ featureId: 'live' | 'off' | 'unavailable' }). A
+ * feature that is not live for users is never judged on its reach (C17). Kept
+ * by hand next to lib/analyticsFeatures.json; a registry feature missing here
+ * is treated as live.
+ */
+const AVAILABILITY = JSON.parse(
+  fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'posthog', 'featureAvailability.json'), 'utf8'),
+);
+
 /** key in the digest data -> SQL. Same builders as the dashboard tiles. */
 const QUERIES = {
   headline: L.headlineSql(p),
@@ -107,6 +117,7 @@ async function main() {
     touchpoints: rows.touchpoints,
     exits: rows.exits,
     oneAndDone: rows.oneAndDone,
+    availability: AVAILABILITY,
   };
 
   const markdown = D.buildDigest(data, { date: new Date().toISOString().slice(0, 10), failures });

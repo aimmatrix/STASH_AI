@@ -88,7 +88,7 @@ export default function NeedsAttentionScreen() {
         setRetrying(true);
         try {
             await restoreDeadLetter();
-            await flushQueueSafe(supabase);
+            await flushQueueSafe(supabase, undefined, { trigger: 'needs_attention_retry' });
         } finally {
             await load();
             setRetrying(false);

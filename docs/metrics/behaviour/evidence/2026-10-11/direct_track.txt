@@ -1,0 +1,56 @@
+app/promo-offer.tsx:56:                track('promo_offer_shown', { surface: 'screen', source });
+app/promo-offer.tsx:84:        track('promo_offer_dismissed', { surface: 'screen', source });
+app/assistant/[id].tsx:2702:                track('halal_search_shown', { surface: 'atlas' });
+app/assistant/[id].tsx:3140:        try { track('checkin_gate_shown', { checkin_id: checkinId }); } catch { /* best-effort */ }
+app/assistant/[id].tsx:3156:        try { track('checkin_dismissed', { checkin_id: checkin.id, status_before: checkin.status }); } catch { /* best-effort */ }
+app/assistant/[id].tsx:3187:            track('checkin_answered', {
+app/assistant/[id].tsx:3258:                track('checkin_advised', {
+app/assistant/[id].tsx:3277:                track('checkin_error', {
+app/assistant/[id].tsx:3446:                        track('checkin_opened', {
+app/assistant/[id].tsx:5465:                            track('checkin_gate_converted', {
+app/(tabs)/index.tsx:1405:      try { track('notif_preprompt_shown'); } catch { /* best-effort */ }
+app/(tabs)/index.tsx:1419:    try { track('notif_preprompt_action', { action: 'enable' }); } catch { /* best-effort */ }
+app/(tabs)/index.tsx:1424:    try { track('notif_permission_result', { status, state }); } catch { /* best-effort */ }
+app/(tabs)/index.tsx:1443:    try { track('notif_preprompt_action', { action: 'dismiss' }); } catch { /* best-effort */ }
+app/(tabs)/index.tsx:1565:          try { track('coach_style_prompt_shown'); } catch { /* best-effort */ }
+app/(tabs)/index.tsx:1696:    try { track('coach_style_prompt_dismissed'); } catch { /* best-effort */ }
+app/(tabs)/index.tsx:2615:      track('home_slot_dismissed', { candidate: slotShownRef.current });
+app/(tabs)/index.tsx:2623:      track('home_slot_shown', { candidate: slotWinner });
+app/(tabs)/index.tsx:2628:    track('home_slot_dismissed', { candidate: id });
+app/join-split/[code].tsx:457:        track('selfclaim_self_added', {});
+app/join-split/[code].tsx:633:            track('selfclaim_item_claimed', { count: claims.length });
+app/split-bill/scan.tsx:672:            track('selfclaim_bill_created', {
+app/split-bill/iou.tsx:87:            track('iou_created', { direction, has_friend: !!friendUserId });
+app/split-bill/[id].tsx:746:            track('selfclaim_finalized', { unclaimed: r.unclaimedAmount, unclaimed_total: r.unclaimedTotal });
+app/split-bill/assign/[id].tsx:355:            track('splitbill_assignments_edited', {
+app/goal-chat/[id].tsx:740:                    track('halal_search_shown', { surface: 'group' });
+app/summer/result.tsx:371:            track('summer_photocard_shared', { points, confidence: verdict.confidence });
+components/DebtAdviceCard.tsx:60:                      track('debt_resource_tapped', { name: res.name });
+components/AtlasCheckinCard.tsx:71:        try { track('checkin_card_opened', { checkin_id: id }); } catch { /* best-effort */ }
+components/AtlasCheckinCard.tsx:80:            track('checkin_dismissed', { checkin_id: id, source: 'card', status_before: row?.status ?? 'pending' });
+components/HomeWidgetNudge.tsx:271:        try { track('home_widget_nudge_opened'); } catch { /* best-effort */ }
+components/HomeWidgetNudge.tsx:279:        try { track('home_widget_nudge_dismissed'); } catch { /* best-effort */ }
+components/PromoOfferRow.tsx:52:            track('promo_offer_shown', { surface: 'paywall', trigger: trigger ?? null });
+components/SplitNotifyRow.tsx:65:        try { track('notif_permission_result', { status: result, source: 'split_bill' }); } catch { /* best-effort */ }
+components/PromoBanner.tsx:229:                    track('promo_expiry_banner_shown', {
+components/PromoBanner.tsx:255:        track('promo_expiry_keep_pro_tapped', {
+components/BankImportScreen.tsx:467:            track('statement_screenshots_added', { count: toAdd.length });
+components/BankImportScreen.tsx:740:            track('statement_scan_completed', {
+components/BankImportScreen.tsx:909:        track('statement_scan_started', { files: uploadedFiles.length, screenshots: screenshots.length });
+components/BankImportScreen.tsx:1002:                track('statement_scan_failed', { code: parsedError.code ?? String(parsedError.status ?? 'unknown') });
+components/BankImportScreen.tsx:1075:            track('statement_scan_failed', { code: parsedError.code ?? String(parsedError.status ?? 'unknown') });
+components/BankImportScreen.tsx:1429:            track('statement_backfill_accepted', { inserted, skipped });
+components/share/ShareProfileSheet.tsx:143:                    track('share_profile_card_shared', { style: activeStyleId, target });
+components/share/ShareProfileSheet.tsx:150:            track('share_profile_card_shared', { style: activeStyleId, target: 'system' });
+hooks/useSolonSwearing.ts:120:    try { track('solon_swearing_set', { on }); } catch { /* best-effort */ }
+hooks/useCoachIntensity.ts:233:        try { track('coach_style_set', { level, source }); } catch { /* best-effort */ }
+lib/halalPreference.ts:64:            try { track('halal_pref_changed', { enabled: value, source }); } catch { /* Save already succeeded. */ }
+lib/voiceExpenseEffects.ts:19:        track('voice_expense_logged', { source, category: expense.category, amount_band: amountBand(expense.amount) });
+lib/notificationService.ts:170:            track('push_token_register_failed', {
+lib/reviewPrompt.ts:102:        track('review_prompt_skipped', { trigger, reason });
+lib/reviewPrompt.ts:308:        track('review_prompt_requested', { trigger });
+lib/reviewPrompt.ts:349:        track('review_prompt_requested', { trigger: 'rating_push', via: opened ? 'native_or_store' : 'failed' });
+lib/notificationTap.ts:279:        // track('<literal>') call as an event name; these are destinations.
+lib/promoOffer.ts:119:    track('promo_offer_returned', { entitled });
+lib/promoOffer.ts:145:    track('promo_offer_redeem_tapped', { surface, ...props });
+lib/afterExpenseLogged.ts:33:    track('transaction_logged', {

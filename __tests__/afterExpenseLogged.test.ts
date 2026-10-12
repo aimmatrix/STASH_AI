@@ -4,12 +4,14 @@
  * proposal card, the affordability card's "Log" button).
  *
  * Pins: every step runs with the right arguments, the transaction_logged event
- * carries the surface (and never an exact amount), and one failing step (a
- * throw or a rejected promise) neither stops the rest nor reaches the caller —
- * the expense is already committed by then.
+ * goes through the shared builder (Analytics.transactionLogged: amount band,
+ * category clamp) with the surface and the schema-2 extras, and one failing
+ * step (a throw or a rejected promise) neither stops the rest nor reaches the
+ * caller — the expense is already committed by then.
  */
 
 const mockTrack = jest.fn();
+const mockTransactionLogged = jest.fn();
 const mockMarkActivatedOnce = jest.fn();
 const mockBumpLoggingStreak = jest.fn();
 const mockCacheCategory = jest.fn();
@@ -22,6 +24,7 @@ const mockEvaluateTransactionForSolon = jest.fn();
 jest.mock('../lib/analytics', () => ({
     amountBand: (n: number) => (n < 10 ? '0-10' : '10-50'),
     track: (...a: unknown[]) => mockTrack(...a),
+    Analytics: { transactionLogged: (...a: unknown[]) => mockTransactionLogged(...a) },
     markActivatedOnce: (...a: unknown[]) => mockMarkActivatedOnce(...a),
 }));
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: (...a: unknown[]) => mockBumpLoggingStreak(...a) }));
@@ -43,7 +46,7 @@ const EXPENSE = { id: 'txn-1', amount: 12.5, currency: 'GBP', merchant: 'Tesco',
 
 beforeEach(() => {
     jest.clearAllMocks();
-    for (const m of [mockTrack, mockMarkActivatedOnce, mockBumpLoggingStreak, mockCacheCategory,
+    for (const m of [mockTrack, mockTransactionLogged, mockMarkActivatedOnce, mockBumpLoggingStreak, mockCacheCategory,
         mockCancelDailyCheckInReminder, mockRememberRecentMerchant, mockClaimReferrerRewardOnce,
         mockMaybeSweepRoundup, mockEvaluateTransactionForSolon]) {
         m.mockResolvedValue(undefined);
@@ -64,18 +67,29 @@ describe('afterExpenseLogged', () => {
         expect(mockCancelDailyCheckInReminder).toHaveBeenCalled();
     });
 
-    it('stamps the surface on transaction_logged and bands the amount', () => {
+    it('logs transaction_logged through the shared builder, with the surface and the schema-2 extras', () => {
         afterExpenseLogged('user-1', EXPENSE, 'atlas_affordability');
 
-        expect(mockTrack).toHaveBeenCalledWith('transaction_logged', {
-            category: 'Food',
-            amount_band: '10-50',
-            currency: 'GBP',
-            surface: 'atlas_affordability',
-        });
-        // Exact amounts never leave the device.
-        const props = mockTrack.mock.calls[0][1] as Record<string, unknown>;
-        expect(Object.values(props)).not.toContain(12.5);
+        // The builder bands the amount and clamps the category (one place for both).
+        expect(mockTransactionLogged).toHaveBeenCalledTimes(1);
+        expect(mockTransactionLogged).toHaveBeenCalledWith(
+            { category: 'Food', amount: 12.5, currency: 'GBP', surface: 'atlas_affordability' },
+            { journey_id: undefined, direction: 'expense', currency_iso: 'GBP', persistence: 'server_confirmed' },
+        );
+        expect(mockTrack).not.toHaveBeenCalledWith('transaction_logged', expect.anything());
+    });
+
+    it('carries the journey of an Atlas card or the voice screen', () => {
+        const journeyId = '0b6c3a52-1f7e-4c1d-9a4b-2f3e4d5c6b7a';
+        afterExpenseLogged('user-1', EXPENSE, 'atlas_proposal', { journeyId });
+        expect(mockTransactionLogged.mock.calls[0][1]).toEqual(expect.objectContaining({ journey_id: journeyId }));
+    });
+
+    it('a throwing analytics builder never reaches the caller or stops the other steps', () => {
+        mockTransactionLogged.mockImplementation(() => { throw new Error('analytics down'); });
+        expect(() => afterExpenseLogged('user-1', EXPENSE, 'siri')).not.toThrow();
+        expect(mockMarkActivatedOnce).toHaveBeenCalledWith('transaction_logged');
+        expect(mockMaybeSweepRoundup).toHaveBeenCalledWith('user-1', 12.5, 'Food');
     });
 
     it('keeps going when a step throws or rejects, and never throws itself', () => {
@@ -90,9 +104,10 @@ describe('afterExpenseLogged', () => {
 
     it('trackTransactionLogged sends a null currency rather than omitting it', () => {
         trackTransactionLogged({ category: 'Other', amount: 3, surface: 'atlas_proposal' });
-        expect(mockTrack).toHaveBeenCalledWith('transaction_logged', {
-            category: 'Other', amount_band: '0-10', currency: null, surface: 'atlas_proposal',
-        });
+        expect(mockTransactionLogged).toHaveBeenCalledWith(
+            { category: 'Other', amount: 3, currency: null, surface: 'atlas_proposal' },
+            undefined,
+        );
     });
 });
 
@@ -102,9 +117,21 @@ describe('afterVoiceExpenseLogged (the Siri / dictation path)', () => {
 
         expect(mockBumpLoggingStreak).toHaveBeenCalledWith('user-1');
         expect(mockCancelDailyCheckInReminder).toHaveBeenCalled();
-        expect(mockTrack).toHaveBeenCalledWith('transaction_logged', expect.objectContaining({ surface: 'dictation' }));
+        expect(mockTransactionLogged).toHaveBeenCalledWith(
+            expect.objectContaining({ surface: 'dictation' }),
+            expect.objectContaining({ direction: 'expense', persistence: 'server_confirmed' }),
+        );
         expect(mockTrack).toHaveBeenCalledWith('voice_expense_logged', {
             source: 'dictation', category: 'Food', amount_band: '10-50',
         });
+    });
+
+    it('adds the journey to voice_expense_logged when there is one', () => {
+        const journeyId = '0b6c3a52-1f7e-4c1d-9a4b-2f3e4d5c6b7a';
+        afterVoiceExpenseLogged('user-1', EXPENSE, 'siri', { journeyId });
+        expect(mockTrack).toHaveBeenCalledWith('voice_expense_logged', {
+            source: 'siri', category: 'Food', amount_band: '10-50', journey_id: journeyId,
+        });
+        expect(mockTransactionLogged.mock.calls[0][1]).toEqual(expect.objectContaining({ journey_id: journeyId }));
     });
 });

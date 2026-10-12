@@ -52,6 +52,17 @@ function depsOfEffectContaining(marker: string): string {
 }
 
 describe('app/_layout.tsx guards', () => {
+    it('mounts the feedback prompt host once, next to the expense toast', () => {
+        expect(layout).toContain("import { FeedbackPromptHost } from '../components/FeedbackPromptCard';");
+        expect(layout).toMatch(/<ExpenseLoggedToast \/>\s*<FeedbackPromptHost \/>/);
+        expect(layout.match(/<FeedbackPromptHost \/>/g)).toHaveLength(1);
+    });
+
+    it('asks for the expense-journey recovery from the signed-in user effect (behaviour: recoverExpenseJourneysOnce below)', () => {
+        expect(layout).toContain('recoverExpenseJourneysOnce(user, journeysRecoveredForRef);');
+        expect(layout).not.toMatch(/await recoverInterruptedExpenseJourneys/);
+    });
+
     it('only vaults a real (non-anonymous) account, so the scan session never remounts the navigator', () => {
         expect(layout).toMatch(/const vaulted = !!user && user\.is_anonymous !== true;\s*if \(vaulted\)/);
         expect(layout).not.toMatch(/if \(user\) \{\s*return \(\s*<BiometricVault/);
@@ -217,7 +228,9 @@ describe('VaultGatedEntryModals: no quick add over the vault lock card', () => {
     };
     const mockVault = { unlocked: false };
     const mockSheetProps: Record<string, { visible: boolean; suspended?: boolean }> = {};
+    const mockRecover = jest.fn();
     let Host: React.ComponentType<HostProps>;
+    let recoverOnce: (user: { id: string; is_anonymous?: boolean } | null, ref: { current: string | null }) => void;
 
     beforeAll(() => {
         // app/_layout.tsx imports ~60 native-heavy modules. Stub every one of
@@ -237,6 +250,8 @@ describe('VaultGatedEntryModals: no quick add over the vault lock card', () => {
             '../components/QuickExpenseModal',
             '../components/QuickSubscriptionModal',
             '../components/BalanceCheckInModal',
+            '../components/FeedbackPromptCard',
+            '../lib/expenseJourney',
         ]);
         const stubFn = () => null;
         const stubModule = () => new Proxy({ __esModule: true } as Record<string | symbol, unknown>, {
@@ -262,9 +277,47 @@ describe('VaultGatedEntryModals: no quick add over the vault lock card', () => {
         jest.doMock('../components/QuickExpenseModal', () => ({ QuickExpenseModal: sheet('quick-expense-overlay') }));
         jest.doMock('../components/QuickSubscriptionModal', () => ({ QuickSubscriptionModal: sheet('quick-subscription-overlay') }));
         jest.doMock('../components/BalanceCheckInModal', () => ({ BalanceCheckInModal: sheet('balance-checkin-overlay') }));
+        // Virtual: the feedback card (package F) may not exist in every checkout this runs in.
+        jest.doMock('../components/FeedbackPromptCard', () => ({ FeedbackPromptHost: () => null }), { virtual: true });
+        jest.doMock('../lib/expenseJourney', () => ({
+            recoverInterruptedExpenseJourneys: (...a: unknown[]) => mockRecover(...a),
+        }));
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        Host = require('../app/_layout').VaultGatedEntryModals;
+        const root = require('../app/_layout');
+        Host = root.VaultGatedEntryModals;
+        recoverOnce = root.recoverExpenseJourneysOnce;
         expect(typeof Host).toBe('function');
+        expect(typeof recoverOnce).toBe('function');
+    });
+
+    describe('recoverExpenseJourneysOnce (analytics)', () => {
+        beforeEach(() => {
+            mockRecover.mockReset();
+            // Recovery waits on the SDK: it must never be awaited by the effect.
+            mockRecover.mockReturnValue(new Promise(() => {}));
+        });
+
+        it('runs once per real account per launch, never for the anonymous scan session', () => {
+            const ref = { current: null as string | null };
+            recoverOnce(null, ref);
+            recoverOnce({ id: 'anon', is_anonymous: true }, ref);
+            expect(mockRecover).not.toHaveBeenCalled();
+            // The anonymous session keeps its id when it becomes a real account.
+            recoverOnce({ id: 'anon', is_anonymous: false }, ref);
+            expect(mockRecover.mock.calls).toEqual([['anon']]);
+            // A token refresh hands the same user back: nothing more.
+            recoverOnce({ id: 'anon' }, ref);
+            // Another account signing in on the same launch gets its own pass.
+            recoverOnce({ id: 'u2' }, ref);
+            expect(mockRecover.mock.calls).toEqual([['anon'], ['u2']]);
+        });
+
+        it('returns at once (never awaited) and a throwing recovery never reaches the offline sync', () => {
+            expect(recoverOnce({ id: 'u1' }, { current: null })).toBeUndefined();
+            expect(mockRecover).toHaveBeenCalledWith('u1');
+            mockRecover.mockImplementation(() => { throw new Error('storage'); });
+            expect(() => recoverOnce({ id: 'u3' }, { current: null })).not.toThrow();
+        });
     });
 
     const props = (overrides: Partial<HostProps> = {}): HostProps => ({

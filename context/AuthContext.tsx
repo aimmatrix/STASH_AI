@@ -21,6 +21,8 @@ import { clearDashboardCache } from '../lib/dashboardCache';
 import { syncNotificationStateToProfile } from '../lib/notificationPermission';
 import { posthog } from '../lib/posthog';
 import { registerDeviceMarket } from '../lib/analyticsTraits';
+import { runBeforeResetHooks } from '../lib/analyticsBus';
+import { noteIdentityResetCause, takeIdentityResetCause } from '../lib/analyticsContext';
 import { Analytics, trackSignUpIfNew } from '../lib/analytics';
 import { resetCoachIntensityStore } from '../hooks/useCoachIntensity';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
@@ -36,6 +38,72 @@ import { clearPlanDraft } from '../lib/plan/planDraft';
 import { clearPlanHome } from '../lib/plan/planHome';
 
 const LAST_KNOWN_ONBOARDING_KEY = (userId: string) => `@stashai:last_known_onboarding:${userId}`;
+
+/** PostHog's current distinct id, or null when it cannot be read. Never throws. */
+function currentDistinctId(): string | null {
+    try {
+        const id = typeof posthog.getDistinctId === 'function' ? posthog.getDistinctId() : null;
+        return typeof id === 'string' ? id : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Whether PostHog holds an identified person right now: identify() moves the
+ * device's anonymous id aside and reset() clears the distinct id, so the two
+ * differ only while someone is identified. Undecidable (no client, storage not
+ * loaded, a test double) counts as identified. Never throws.
+ */
+function postHogHoldsPerson(): boolean {
+    try {
+        const distinctId = currentDistinctId();
+        const anonymousId = typeof posthog.getAnonymousId === 'function' ? posthog.getAnonymousId() : null;
+        if (!distinctId || typeof anonymousId !== 'string' || !anonymousId) return true;
+        return distinctId !== anonymousId;
+    } catch {
+        return true;
+    }
+}
+
+/**
+ * The one analytics identity reset (final_design.md §D.1): open expense
+ * journeys end under the identity they started with (before-reset hooks), then
+ * `identity_reset{cause}` is sent as the outgoing person, then the reset, then
+ * the device's `market_device` super property is put back. Each step on its
+ * own: none may block the next or the auth cleanup around it.
+ *
+ * `identity_reset` is sent only when PostHog held an identified person: a
+ * SIGNED_OUT with no one identified (a password-recovery session that was
+ * never adopted, a repeated SIGNED_OUT) still resets as before but is not a
+ * person leaving, so it must not count as a forced sign-out. The cause note is
+ * consumed either way, so it cannot leak into a later reset.
+ */
+function resetAnalyticsIdentity(): void {
+    const announce = postHogHoldsPerson();
+    try {
+        runBeforeResetHooks();
+    } catch {
+        // A hook failing must not stop the reset.
+    }
+    try {
+        const cause = takeIdentityResetCause();
+        if (announce) Analytics.identityReset(cause);
+    } catch {
+        // Analytics must not block auth state cleanup.
+    }
+    try {
+        posthog.reset();
+    } catch {
+        // Analytics must not block auth state cleanup.
+    }
+    try {
+        // reset() clears super properties; the device's market stays.
+        registerDeviceMarket();
+    } catch {
+        // Analytics must not block auth state cleanup.
+    }
+}
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -167,6 +235,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Keyed on the id, never the user object: that is re-issued on every token
     // refresh, and only a different account (or signing out) resets anything.
     const lastSessionUserIdRef = useRef<string | null>(null);
+    // Analytics only: the user of the immediately preceding applied session, set
+    // to null by applySession(null) and by SIGNED_OUT. A different user arriving
+    // with no sign-out in between (A -> B) is an analytics account switch.
+    const prevSessionUserIdRef = useRef<string | null>(null);
 
     const retrySessionCheck = useCallback(() => {
         setSessionCheckTimedOut(false);
@@ -267,9 +339,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (authUser.is_anonymous === true) return;
             try {
                 // Identify by user id only — never send email/PII to PostHog.
-                posthog.identify(authUser.id, {
-                    $set_once: { first_seen_at: authUser.created_at },
-                });
+                // Once per person: applySession runs on every launch, hourly
+                // TOKEN_REFRESHED and USER_UPDATED, and each identify is a $set
+                // plus a feature-flag reload.
+                if (currentDistinctId() !== authUser.id) {
+                    posthog.identify(authUser.id, {
+                        $set_once: { first_seen_at: authUser.created_at },
+                    });
+                }
             } catch {
                 // Analytics must not block startup.
             }
@@ -304,10 +381,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 return;
             }
 
+            const nextUserId = nextUser?.id ?? null;
+            // Account switch with no SIGNED_OUT (A -> B): reset analytics before
+            // B is identified, or PostHog would merge A into B. Only when the
+            // previous session was a real account that PostHog still holds; an
+            // anonymous session upgrading to a real one keeps its device id.
+            try {
+                const prevUserId = prevSessionUserIdRef.current;
+                if (
+                    prevUserId != null &&
+                    !lastSessionAnonymousRef.current &&
+                    nextUserId != null &&
+                    nextUserId !== prevUserId &&
+                    currentDistinctId() === prevUserId
+                ) {
+                    noteIdentityResetCause('account_switch');
+                    resetAnalyticsIdentity();
+                }
+            } catch {
+                // Analytics must not block auth.
+            }
+            prevSessionUserIdRef.current = nextUserId;
+
             // Read by the SIGNED_OUT handler, which runs before this call
             // clears it: it still describes the session being signed out.
             lastSessionAnonymousRef.current = nextUser?.is_anonymous === true;
-            const nextUserId = nextUser?.id ?? null;
             if (lastSessionUserIdRef.current !== nextUserId) {
                 lastSessionUserIdRef.current = nextUserId;
                 try {
@@ -463,14 +561,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     // pre-sign-up onboarding events merge into the real user on
                     // identify.
                     if (!lastSessionAnonymousRef.current) {
-                        try {
-                            posthog.reset();
-                        } catch {
-                            // Analytics must not block auth state cleanup.
-                        }
-                        // reset() clears super properties; the device's market stays.
-                        registerDeviceMarket();
+                        resetAnalyticsIdentity();
                     }
+                    prevSessionUserIdRef.current = null;
                     try {
                         resetProSyncState();
                     } catch {
@@ -736,7 +829,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, []);
 
     const signOut = useCallback(async () => {
-        try { Analytics.signOut(); } catch {}
+        try { Analytics.signOut({ surface: 'username_gate', clears_local_data: false }); } catch {}
+        // The SIGNED_OUT this causes reads it: identity_reset{cause:'user_sign_out'}.
+        noteIdentityResetCause('user_sign_out');
         // The next account must not inherit this one's Solon character or
         // style between sign-in and its own profile load.
         resetSolonCharacterStore();

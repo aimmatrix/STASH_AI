@@ -13,11 +13,18 @@ the feature registry changes.
 # key from process.env, or a KEY=VALUE line in .env at the repo root
 export POSTHOG_PERSONAL_API_KEY=phx_...
 
-node scripts/posthog/setup.mjs             # apply everything, print a summary + URLs
-node scripts/posthog/setup.mjs --dry-run   # print the plan + the HogQL for insight #1, no writes, no key needed
-node scripts/posthog/setup.mjs --verify    # read-only: run every HogQL query, print row counts (+ first rows for #1/#15)
-node scripts/posthog/setup.mjs --report    # no writes: print "what should we cut" tables to the terminal
+node scripts/posthog/setup.mjs --dry-run   # print the plan, no key, no network, no writes
+node scripts/posthog/setup.mjs --verify    # read-only: run every HogQL tile once, print row counts (--only=<name> for one)
+node scripts/posthog/setup.mjs --report    # read-only: print "what should we cut" tables to the terminal
+node scripts/posthog/setup.mjs --apply     # WRITES: create/update the managed dashboards and insights, print URLs
+node scripts/posthog/setup.mjs --apply --project-filters   # also merges the is_internal test-account filter (project-wide)
 ```
+
+Exactly one mode is required. With no flag, or an unknown or misspelt flag, the script prints this usage
+and exits 2 without touching PostHog (analytics schema 2, 2026-10; before that, no flag meant "apply").
+`--apply` only updates insights it manages (their description carries a managed marker); a same-named
+insight someone made by hand is left alone. The project-wide test-account filter is only changed with
+`--project-filters`.
 
 Overrides: `POSTHOG_HOST` (default `https://eu.posthog.com`), `POSTHOG_PROJECT_ID`
 (default `156279`). The key is never printed.
@@ -26,7 +33,7 @@ Overrides: `POSTHOG_HOST` (default `https://eu.posthog.com`), `POSTHOG_PROJECT_I
 
 `--verify` and `--report` never write anything — they only POST to the query endpoint.
 
-**Project settings** — our internal/test-account filter is *merged* onto the project's existing `test_account_filters` (deduped on key + type + operator + value, so re-runs are no-ops and UI-added filters survive)
+**Project settings (only with `--apply --project-filters`)** — our internal/test-account filter is *merged* onto the project's existing `test_account_filters` (deduped on key + type + operator + value, so re-runs are no-ops and UI-added filters survive)
 : the person filter `is_internal` is not `true`, plus `test_account_filters_default_checked: true`.
 The older `email` not-regex filter, if the project still has it, is left alone. Every HogQL
 query *also* filters inline, because HogQL insights don't always honour the project filter:

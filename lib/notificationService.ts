@@ -10,6 +10,7 @@ import { paydayCatchUpLine } from './paydayCatchUp';
 import { shouldScheduleRatingPush } from './reviewPrompt';
 import { WeeklyPushSummary, computeWeeklyPushSummary } from './weeklyRecap';
 import { track } from './analytics';
+import { errorCode } from './analyticsPolicy';
 import { isHourlyPayType } from './hourlyPay';
 import { canDeliver, getNotificationPermissionState, permissionStateOf } from './notificationPermission';
 import { fetchLastCheckInAt, isToday } from './balanceCheckIn';
@@ -166,9 +167,8 @@ export async function registerPushToken(userId: string): Promise<boolean> {
             return true;
         } catch (secondErr) {
             console.warn('[Notifications] Push token registration failed twice:', secondErr);
-            track('push_token_register_failed', {
-                reason: secondErr instanceof Error ? secondErr.message : String(secondErr),
-            });
+            // The closed code (FCM missing, network, ...), never the error text.
+            track('push_token_register_failed', { ...errorCode(secondErr) });
             return false;
         }
     }

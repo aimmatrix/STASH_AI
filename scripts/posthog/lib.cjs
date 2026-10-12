@@ -428,6 +428,223 @@ FROM (
 ORDER BY users DESC`.trim();
 }
 
+// ─── v2 HogQL predicates (analytics_schema 2; final_design §F.2) ─────────────
+//
+// One builder per macro so every v2 tile, the scorecard slices and the tests
+// share the exact text. Canonical charts read only `canonicalFilterSql()`:
+// app events, real persons, schema-2 bundles, production non-emulator builds.
+
+/** APP: events sent by the React Native SDK (no server, no web Lab). */
+function appSql() {
+  return "properties.$lib = 'posthog-react-native'";
+}
+
+/** REAL: the hard internal filter (the person's current `is_internal` flag). */
+function realSql() {
+  return notInternalSql();
+}
+
+/** SIGNED_IN: the person was identified (`first_seen_at` is `$set_once` at identify). */
+function signedInSql() {
+  return 'person_id IN (SELECT id FROM persons WHERE notEmpty(toString(properties.first_seen_at)))';
+}
+
+/** POP: a label, never a silent filter. internal / signed_in / anonymous_unlabelled. */
+function populationExpr() {
+  return [
+    'multiIf(',
+    `person_id IN (SELECT id FROM persons WHERE toString(properties.${INTERNAL_FLAG_KEY}) = 'true'), 'internal', `,
+    "person_id IN (SELECT id FROM persons WHERE notEmpty(toString(properties.first_seen_at))), 'signed_in', ",
+    "'anonymous_unlabelled')",
+  ].join('');
+}
+
+/** V2: the event came from a bundle that sends analytics_schema >= 2 (older bundles = 1). */
+function v2Sql() {
+  return 'ifNull(toInt(properties.analytics_schema), 0) >= 2';
+}
+
+/** PROD_V2: a production build on a real device (schema-2 context only). */
+function prodV2Sql() {
+  return "toString(properties.app_environment) = 'production' AND coalesce(toString(properties.$is_emulator), 'false') != 'true'";
+}
+
+/** PROD_ANY (legacy tiles): production, or a pre-v2 bundle that cannot say. */
+function prodAnySql() {
+  return "coalesce(nullIf(toString(properties.app_environment), ''), 'pre_v2') IN ('production', 'pre_v2') AND coalesce(toString(properties.$is_emulator), 'false') != 'true'";
+}
+
+/** LT: canonical local time of the occurrence (UTC timestamp + the device offset then). */
+function localTimeExpr() {
+  return "addMinutes(toTimeZone(timestamp, 'UTC'), toInt(properties.utc_offset_min))";
+}
+
+/** CLOCK_OK: the canonical local hour agrees with the device wall clock (±1 h for DST edges). */
+function clockOkSql() {
+  return `((toHour(${localTimeExpr()}) - toInt(properties.local_hour) + 24) % 24) IN (0, 1, 23)`;
+}
+
+/** RC_PROD: server billing truth (RevenueCat webhook, production store). */
+function rcProdSql() {
+  return "toString(properties.source) = 'revenuecat_webhook' AND toString(properties.environment) = 'production'";
+}
+
+/**
+ * STATUS(n, d, avail): the §0.3 status word for a rate cell. `n`, `d` and
+ * `avail` are HogQL expressions; `avail` defaults to 1 (available).
+ */
+function statusExpr(n, d, avail = '1') {
+  return `multiIf(${avail} = 0, 'unavailable', ${d} < 20, 'insufficient sample', ${n} = 0, 'zero (measured)', 'ok')`;
+}
+
+/** Canonical charts: APP AND REAL AND V2 AND PROD_V2. */
+function canonicalFilterSql() {
+  return `(${appSql()} AND ${realSql()} AND ${v2Sql()} AND ${prodV2Sql()})`;
+}
+
+/**
+ * Platform of an event: the schema-2 `$os_name` app property, else the native
+ * build number (iOS builds are numbered from 100, Android version codes are
+ * small), else 'unknown' (never guessed).
+ */
+function osExpr() {
+  return [
+    'multiIf(',
+    "notEmpty(coalesce(toString(properties.$os_name), '')), toString(properties.$os_name), ",
+    "isNull(toInt(properties.$app_build)), 'unknown', ",
+    "toInt(properties.$app_build) >= 100, 'iOS', ",
+    "'Android')",
+  ].join('');
+}
+
+// ─── setup.mjs argument parsing (C1: no flag ever falls through to a write) ──
+
+const SETUP_MODES = Object.freeze(['--dry-run', '--report', '--verify', '--apply']);
+
+/**
+ * Pure argv parser for setup.mjs. Exactly one mode is required; an unknown or
+ * misspelt flag is an error (it used to fall through to `apply`, a write).
+ * -> { mode: 'help' } | { error } | { mode, only, projectFilters }
+ */
+function parseSetupArgs(argv) {
+  const args = Array.isArray(argv) ? argv.map(String) : [];
+  const only = args.filter((a) => a.startsWith('--only='));
+  const flags = args.filter((a) => !a.startsWith('--only='));
+  if (flags.includes('--help') || flags.includes('-h')) return { mode: 'help' };
+  const unknown = flags.filter((a) => !SETUP_MODES.includes(a) && a !== '--project-filters');
+  if (unknown.length) return { error: `unknown argument(s): ${unknown.join(' ')}` };
+  const modes = flags.filter((a) => SETUP_MODES.includes(a));
+  if (modes.length !== 1) return { error: 'choose exactly one of --dry-run | --report | --verify | --apply' };
+  const mode = modes[0].slice(2);
+  if (only.length && mode !== 'verify') return { error: '--only=<name> works with --verify only' };
+  if (flags.includes('--project-filters') && mode !== 'apply') return { error: '--project-filters needs --apply' };
+  return {
+    mode,
+    only: only.length ? only[0].slice('--only='.length).toLowerCase() : null,
+    projectFilters: flags.includes('--project-filters'),
+  };
+}
+
+// ─── Managed insights (C3: never overwrite an insight someone made by hand) ──
+
+/** Every insight setup.mjs creates or updates ends its description with this. */
+const MANAGED_MARKER = ' [managed: scripts/posthog]';
+
+/**
+ * True when setup.mjs may PATCH this insight: it sits on one of the plan's
+ * dashboards, or its description carries the managed marker. A same-named
+ * insight anywhere else in the project is somebody's own and is left alone.
+ */
+function isManagedInsight(insight, managedDashboardIds) {
+  const ids = managedDashboardIds instanceof Set
+    ? managedDashboardIds
+    : new Set(Array.isArray(managedDashboardIds) ? managedDashboardIds : []);
+  const dashboards = Array.isArray(insight?.dashboards) ? insight.dashboards : [];
+  if (dashboards.some((d) => ids.has(d) || (d !== null && typeof d === 'object' && ids.has(d.id)))) return true;
+  return String(insight?.description ?? '').endsWith(MANAGED_MARKER);
+}
+
+/** The description as written to PostHog: the text plus the managed marker (idempotent). */
+function managedDescription(description) {
+  const text = String(description ?? '');
+  return text.endsWith(MANAGED_MARKER) ? text : `${text}${MANAGED_MARKER}`;
+}
+
+/**
+ * `LEGACY (pre analytics_schema 2 semantics): <reason>. See "<see>". <old text>`
+ * The prefix is never cut; the old description is shortened at a word boundary
+ * (with an ellipsis) so prefix + text + managed marker fit in `max` chars.
+ */
+function legacyDescription({ reason, see, description, max = 400 }) {
+  const prefix = `LEGACY (pre analytics_schema 2 semantics): ${String(reason).replace(/[.\s]+$/, '')}. See "${see}".`;
+  const room = max - MANAGED_MARKER.length - prefix.length - 1;
+  const old = String(description ?? '').trim();
+  if (!old || room < 2) return prefix;
+  if (old.length <= room) return `${prefix} ${old}`;
+  const cut = old.slice(0, room - 1);
+  const space = cut.lastIndexOf(' ');
+  const atWord = space > room / 2 ? cut.slice(0, space) : cut;
+  return `${prefix} ${atWord.replace(/[\s,.;:—-]+$/, '')}…`;
+}
+
+// ─── C6: feature → gate → paywall → paid, person-joined ─────────────────────
+
+/**
+ * One row per `gated_feature`: people who hit the gate 7-37 days ago (so every
+ * gate's 7-day purchase window has closed), then the paywall for that feature
+ * within a day, then a RevenueCat production trial or paid start within 7 days.
+ * Joined by person: a missed LEFT JOIN yields epoch timestamps (every
+ * condition false) and `g.pid` always comes from the left table, so there are
+ * no zero-UUID artefacts. Trials and paid starts are separate columns.
+ * `paid_rate` is NULL below 20 gate people (counts only).
+ */
+function sellFunnelSqlV2(notInternal = notInternalSql()) {
+  const APP = appSql();
+  const paid = 'uniqIf(g.pid, s.paid_ts >= g.gate_ts AND s.paid_ts <= g.gate_ts + INTERVAL 7 DAY)';
+  return `
+WITH
+g AS (
+  SELECT person_id AS pid, toString(properties.gated_feature) AS feature, min(timestamp) AS gate_ts
+  FROM events
+  WHERE event = 'pro_gate_viewed'
+    AND notEmpty(coalesce(toString(properties.gated_feature), ''))
+    AND timestamp >= now() - INTERVAL 37 DAY AND timestamp < now() - INTERVAL 7 DAY
+    AND ${APP} AND ${notInternal}
+  GROUP BY pid, feature
+),
+p AS (
+  SELECT person_id AS pid, toString(properties.trigger) AS feature, min(timestamp) AS pw_ts
+  FROM events
+  WHERE event = 'paywall_viewed'
+    AND timestamp >= now() - INTERVAL 37 DAY AND person_id IN (SELECT pid FROM g)
+    AND ${APP} AND ${notInternal}
+  GROUP BY pid, feature
+),
+s AS (
+  SELECT person_id AS pid,
+    minIf(timestamp, toString(properties.period_type) = 'TRIAL') AS trial_ts,
+    minIf(timestamp, toString(properties.period_type) IN ('NORMAL', 'INTRO')) AS paid_ts
+  FROM events
+  WHERE event = 'subscription_started' AND ${rcProdSql()}
+    AND timestamp >= now() - INTERVAL 37 DAY AND person_id IN (SELECT pid FROM g)
+  GROUP BY pid
+)
+SELECT
+  g.feature AS feature,
+  uniq(g.pid) AS gate_people,
+  uniqIf(g.pid, p.pw_ts >= g.gate_ts AND p.pw_ts <= g.gate_ts + INTERVAL 1 DAY) AS paywall_people_after_gate,
+  uniqIf(g.pid, s.trial_ts >= g.gate_ts AND s.trial_ts <= g.gate_ts + INTERVAL 7 DAY) AS trial_people,
+  ${paid} AS paid_people,
+  if(uniq(g.pid) >= 20, round(${paid} / uniq(g.pid), 3), NULL) AS paid_rate,
+  ${statusExpr(paid, 'uniq(g.pid)')} AS status
+FROM g
+LEFT JOIN p ON p.pid = g.pid AND p.feature = g.feature
+LEFT JOIN s ON s.pid = g.pid
+GROUP BY g.feature
+ORDER BY gate_people DESC
+LIMIT 200`.trim();
+}
+
 // ─── .env parsing ────────────────────────────────────────────────────────────
 
 /**
@@ -515,6 +732,26 @@ module.exports = {
   matchesBaseEventFilter,
   notInternalSql,
   sellFunnelSql,
+  sellFunnelSqlV2,
+  appSql,
+  realSql,
+  signedInSql,
+  populationExpr,
+  v2Sql,
+  prodV2Sql,
+  prodAnySql,
+  localTimeExpr,
+  clockOkSql,
+  rcProdSql,
+  statusExpr,
+  canonicalFilterSql,
+  osExpr,
+  SETUP_MODES,
+  parseSetupArgs,
+  MANAGED_MARKER,
+  isManagedInsight,
+  managedDescription,
+  legacyDescription,
   featureReachSql,
   retentionByFirstFeatureSql,
   parseEnvFile,

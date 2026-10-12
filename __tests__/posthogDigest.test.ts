@@ -1,7 +1,8 @@
 /**
  * Guards the pure rules + formatting behind scripts/posthog/digest.mjs: the
- * thresholds (remove / fix / improve / double down), the small-sample flag,
- * and that a digest never prints ids or emails.
+ * thresholds (low reach / fix / improve / double down), feature availability
+ * (a feature that is not live is never judged), the small-sample flag sized by
+ * the feature's own people, and that a digest never prints ids or emails.
  */
 
 /* eslint-disable @typescript-eslint/no-var-requires */
@@ -14,7 +15,7 @@ const d = require('../scripts/posthog/digestRules.cjs') as {
   fmt: (x: number, digits?: number) => string;
   weekOverWeek: (cur: number, prev: number, unit?: string) => string;
   toObjects: (columns: string[], results: unknown[][]) => Record<string, unknown>[];
-  classifyUnused: (a: { reachPct: number; daysSinceFirstSeen: number | null }) => string | null;
+  classifyUnused: (a: { reachPct: number; daysSinceFirstSeen: number | null; availability?: string }) => string | null;
   classifyRage: (a: { people: number }) => string | null;
   classifyExit: (a: { exitRatio: number; sessionsEnded: number }) => string | null;
   classifyOneAndDone: (a: { feature: string; reachPct: number; pctOneAndDone: number }) => string | null;
@@ -24,7 +25,7 @@ const d = require('../scripts/posthog/digestRules.cjs') as {
     to: string;
     lost: number;
   } | null;
-  unusedFinding: (row: Record<string, unknown>, days: number | null, active: number) => Finding | null;
+  unusedFinding: (row: Record<string, unknown>, days: number | null, active: number, availability?: string) => Finding | null;
   rageFinding: (row: Record<string, unknown>) => Finding | null;
   exitFinding: (row: Record<string, unknown>) => Finding | null;
   oneAndDoneFinding: (row: Record<string, unknown>) => Finding | null;
@@ -60,13 +61,24 @@ describe('weekOverWeek', () => {
   });
 });
 
-describe('classifyUnused (remove candidate = under 5% reach and not new)', () => {
-  it('removes an old feature under 5%', () => {
-    expect(d.classifyUnused({ reachPct: 1.3, daysSinceFirstSeen: 140 })).toBe('remove');
-    expect(d.classifyUnused({ reachPct: 0, daysSinceFirstSeen: 30 })).toBe('remove');
+describe('classifyUnused (low reach = under 5% reach and not new; never a removal verdict)', () => {
+  it('flags an old feature under 5% as low reach, never "remove"', () => {
+    expect(d.classifyUnused({ reachPct: 1.3, daysSinceFirstSeen: 140 })).toBe('low_reach');
+    expect(d.classifyUnused({ reachPct: 0, daysSinceFirstSeen: 30 })).toBe('low_reach');
+    expect(d.classifyUnused({ reachPct: 0, daysSinceFirstSeen: 30, availability: 'live' })).toBe('low_reach');
   });
 
-  it('does not remove at or above 5%', () => {
+  it('only ever says unavailable for a feature that is not live', () => {
+    for (const availability of ['off', 'unavailable']) {
+      for (const reachPct of [0, 1.3, 5, 40]) {
+        for (const daysSinceFirstSeen of [null, 0, 12, 30, 140]) {
+          expect(d.classifyUnused({ reachPct, daysSinceFirstSeen, availability })).toBe('unavailable');
+        }
+      }
+    }
+  });
+
+  it('does not flag at or above 5%', () => {
     expect(d.classifyUnused({ reachPct: 5, daysSinceFirstSeen: 200 })).toBeNull();
     expect(d.classifyUnused({ reachPct: 40, daysSinceFirstSeen: 200 })).toBeNull();
   });
@@ -133,14 +145,31 @@ describe('biggestOnboardingDrop', () => {
 describe('findings', () => {
   it('build one plain-English line with the number and a suggestion', () => {
     const f = d.unusedFinding(
-      { feature: 'tax', unique_users: 2, pct_of_active_users: 1.3 },
+      { feature: 'budgets', unique_users: 2, pct_of_active_users: 1.3 },
       140,
       158,
     ) as Finding;
-    expect(f.verdict).toBe('remove');
+    expect(f.verdict).toBe('low_reach');
     expect(f.text).toContain('2 people');
-    expect(f.text).toContain('Suggestion: remove it');
+    expect(f.text).toContain('low reach in 30 days. Suggestion: check it is reachable and visible before any decision.');
+    expect(f.text).not.toMatch(/remove/i);
     expect(f.text).not.toContain('\n');
+  });
+
+  it('sizes the small-sample tag by the feature\'s own people, not every active person', () => {
+    const f = d.unusedFinding({ feature: 'budgets', unique_users: 2, pct_of_active_users: 1.3 }, 140, 158) as Finding;
+    expect(f.n).toBe(2);
+    expect(d.findingLines([f])[0]).toMatch(/^- \*\*Low reach \(not a removal signal\):\*\* .* \(small sample\)$/);
+    const big = d.unusedFinding({ feature: 'budgets', unique_users: 40, pct_of_active_users: 4.9 }, 140, 900) as Finding;
+    expect(big.n).toBe(40);
+    expect(d.findingLines([big])[0]).not.toContain('(small sample)');
+  });
+
+  it('never judges a feature that is not live, and says why', () => {
+    const f = d.unusedFinding({ feature: 'tax', unique_users: 2, pct_of_active_users: 1.3 }, 140, 158, 'off') as Finding;
+    expect(f.verdict).toBe('unavailable');
+    expect(f.text).toContain('not live for users (off)');
+    expect(d.findingLines([f])).toEqual([`- **Not live:** ${f.text}`]);
   });
 
   it('explains an unlabelled tap instead of printing a placeholder', () => {
@@ -175,7 +204,7 @@ describe('findings', () => {
   });
 
   it('caps each group', () => {
-    const many = Array.from({ length: 9 }, (_, i) => ({ verdict: 'remove', n: 100, text: `f${i}.` }));
+    const many = Array.from({ length: 9 }, (_, i) => ({ verdict: 'low_reach', n: 100, text: `f${i}.` }));
     expect(d.findingLines(many, 4)).toHaveLength(4);
   });
 });
@@ -201,7 +230,7 @@ describe('toObjects + buildDigest', () => {
 
   it('writes the headline and the five sections, in order', () => {
     const md = d.buildDigest(data, { date: '2026-09-29' });
-    const order = ['## Headlines', '## Doing', '## Not doing', '## Clicking / rage taps', '## Helping', '## Fix / Remove / Improve'];
+    const order = ['## Headlines', '## Doing', '## Not doing', '## Clicking / rage taps', '## Helping', '## Fix / Improve / Low reach'];
     let at = -1;
     for (const h of order) {
       const i = md.indexOf(h);
@@ -221,7 +250,7 @@ describe('toObjects + buildDigest', () => {
     const md = d.buildDigest({}, { date: '2026-09-29', failures: ['exits: timeout'] });
     expect(md).toContain('## Could not load');
     expect(md).toContain('exits: timeout');
-    expect(md).toContain('## Fix / Remove / Improve');
+    expect(md).toContain('## Fix / Improve / Low reach');
   });
 
   it('never prints a handle or invite code, even from raw historical screen rows', () => {
@@ -253,5 +282,40 @@ describe('toObjects + buildDigest', () => {
     const md = d.buildDigest(data, { date: '2026-09-29' });
     expect(md).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
     expect(md).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  });
+});
+
+describe('feature availability (scripts/posthog/featureAvailability.json)', () => {
+  const availability = require('../scripts/posthog/featureAvailability.json') as Record<string, string>;
+  const registry = require('../lib/analyticsFeatures.json') as { features: Record<string, string> };
+
+  it('covers every registry feature with live, off or unavailable', () => {
+    expect(Object.keys(availability).sort()).toEqual(Object.keys(registry.features).sort());
+    for (const value of Object.values(availability)) expect(['live', 'off', 'unavailable']).toContain(value);
+  });
+
+  it('marks the switched-off features off and everything else live', () => {
+    const off = Object.keys(availability).filter((k) => availability[k] !== 'live').sort();
+    expect(off).toEqual(['bank_linking', 'complaints', 'credit_health', 'debt_help', 'giveaway', 'summer_challenge', 'tax']);
+  });
+
+  it('keeps an off feature out of the low-reach list in the digest', () => {
+    const md = d.buildDigest(
+      {
+        headline: { active_users_7d: 30, active_users_prev_7d: 30, active_users_30d: 158 },
+        unusedFeatures: [
+          { feature: 'tax', unique_users: 2, pct_of_active_users: 1.3 },
+          { feature: 'budgets', unique_users: 3, pct_of_active_users: 1.9 },
+        ],
+        firstSeenDays: { tax: 140, budgets: 140 },
+        availability,
+      },
+      { date: '2026-10-12' },
+    );
+    expect(md).toContain('2 features reached under 5% of active people in 30 days (0 nobody at all; 1 not live for users, so not judged).');
+    expect(md).toContain('- Low reach, not new (check they are reachable and visible; not a removal signal): budgets.');
+    expect(md).toContain('- **Not live:** "tax" is not live for users (off), so its reach is not judged.');
+    expect(md).toContain('- **Low reach (not a removal signal):** "budgets" reached 3 people');
+    expect(md).not.toMatch(/Suggestion: remove/);
   });
 });

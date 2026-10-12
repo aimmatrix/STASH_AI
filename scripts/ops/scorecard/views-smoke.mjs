@@ -7,8 +7,12 @@
 //     node scripts/ops/scorecard/views-smoke.mjs
 //
 // @electric-sql/pglite is deliberately NOT a project dependency (see the other
-// scripts/audit/*-smoke.mjs). The stubs below carry only the columns the views read;
-// the real tables have more. If a view starts reading a new column, add it here.
+// scripts/audit/*-smoke.mjs). Without it the script prints SKIPPED and exits 0. The stubs
+// below carry only the columns the views and the scorecard files read; the real tables have
+// more. If a view or a query starts reading a new column, add it here.
+//
+// The second half seeds one more account with every classification-v2 row shape (R1-R8,
+// design/metrics.md §1.2) dated relative to now(), and checks the four *_v2.sql files.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -16,7 +20,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..', '..');
-const { PGlite } = await import(pathToFileURL(process.env.PGLITE_MODULE ?? '@electric-sql/pglite').href);
+let PGlite;
+try {
+    ({ PGlite } = await import(pathToFileURL(process.env.PGLITE_MODULE ?? '@electric-sql/pglite').href));
+} catch (err) {
+    console.log(`SKIPPED: @electric-sql/pglite could not be loaded (${String(err?.message ?? err).split('\n')[0]}).`);
+    console.log('It is deliberately not a project dependency: install it in a scratch folder and set PGLITE_MODULE (see the header).');
+    process.exit(0);
+}
 
 const db = new PGlite();
 let failures = 0;
@@ -41,7 +52,7 @@ await db.exec(`
   create table public.profiles (
     id uuid primary key, created_at timestamptz default now(), full_name text, is_internal boolean not null default false,
     timezone text, region_code text, currency_code text, has_completed_onboarding boolean default false,
-    platform text, app_version text, referred_by uuid);
+    platform text, app_version text, referred_by uuid, logging_reminder_minutes smallint);
   create table public.transactions (
     id uuid primary key default gen_random_uuid(), user_id uuid, amount numeric, type text, category text, merchant text,
     source text default 'manual', external_id text, is_one_off boolean, is_sample boolean default false,
@@ -229,6 +240,105 @@ if (inWindow && ran['funnel_registered.sql']) {
             { signups: 0, eligible: 0, fv: 0, fvl: 0, rep: 0 });
     // The UK person: strict actions on 15 Sep only in days 0-6 -> first value yes, repeat (2 days) no.
     check('funnel_registered UK cohort of 14 Sep', uk, { signups: 1, eligible: 1, fv: 1, fvl: 1, rep: 0 });
+}
+
+// ── classification v2 (R1-R8) and the four *_v2.sql files ────────────────────
+// One more account, alone in market 'ng' (Africa/Lagos: UTC+1 all year, no clock change), with
+// a daily reminder at 20:30 local. It signed up 10 days ago; every row is 8 days ago, so the
+// checks below hold whatever day the script runs.
+const V2 = id(8);
+await insertUser(V2, 'v2@example.org', false, (await rows(`select (now() - interval '10 days')::text t`))[0].t);
+await db.query(
+    `insert into public.profiles (id, created_at, timezone, currency_code, logging_reminder_minutes)
+     values ($1, now() - interval '10 days', 'Africa/Lagos', 'NGN', 1230)`, [V2]);
+const BASE = (await rows(`select (date_trunc('day', now()) - interval '8 days')::text t`))[0].t;
+const at = async (hhmm) => (await rows(`select ($1::timestamptz + $2::interval)::text t`, [BASE, hhmm]))[0].t;
+const BANK = '00000000-0000-4000-8000-0000000000bb';
+const txv2 = async (time, o) => db.query(
+    `insert into public.transactions (user_id, amount, type, category, merchant, source, external_id, bank_account_id, recorded_at)
+     values ($1, 10, $2, $3, $4, 'manual', $5, $6, $7)`,
+    [V2, o.type, o.category, o.merchant, o.ext ?? null, o.bank ?? null, await at(time)]);
+await txv2('10:00', { type: 'expense', category: 'Debt Payment', merchant: 'Card', bank: BANK });                    // R1
+await txv2('11:00', { type: 'income', category: 'Goal', merchant: 'Refunded from Trip', ext: 'local:r2' });          // R2
+await txv2('12:00', { type: 'expense', category: 'Goal', merchant: 'Refunded from Car' });                           // R3
+await txv2('13:00', { type: 'expense', category: 'Manual Stash', merchant: 'Payday auto-save' });                    // R4
+await txv2('14:00', { type: 'income', category: 'Income', merchant: 'Chore reward: dishes', ext: 'local:r5' });     // R5
+await txv2('15:00', { type: 'income', category: 'Manual Stash', merchant: 'Pot deleted: Holiday' });                 // R6
+await txv2('16:00', { type: 'expense', category: 'Food', merchant: 'Shop', ext: 'eb_123' });                         // R7
+await txv2('19:45', { type: 'expense', category: 'Food', merchant: 'Shop', ext: 'local:v2e1' });                     // typed expense, 20:45 local
+await txv2('19:46', { type: 'expense', category: 'Manual Stash', merchant: 'Stashed to Pot', ext: 'local:r8' });     // R8 round-up sweep
+
+const v2Cte = (() => {
+    const text = readFileSync(join(sqlDir, 'weekly_money_task_users_v2.sql'), 'utf8');
+    const start = text.indexOf('-- V2_TASKS:');
+    const end = text.indexOf('\n', text.indexOf('-- lenient v2 ='));
+    return text.slice(start, end);
+})();
+check('classification v2: every R1-R8 row shape',
+    (await rows(`${v2Cte}\nselect merchant, task, excluded_reason_v2 from v2 where user_id = '${V2}' order by action_at`))
+        .map((r) => [r.merchant, r.task, r.excluded_reason_v2]),
+    [
+        ['Card', 'debt_payment', null],                                   // R1: counts (was bank_sync_import)
+        ['Refunded from Trip', 'goal_withdrawal', null],                  // R2: counts (was auto_goal_refund)
+        ['Refunded from Car', 'goal_contribution', 'auto_goal_refund'],   // R3: excluded
+        ['Payday auto-save', 'pot_move', 'auto_payday_autosave'],         // R4: excluded
+        ['Chore reward: dishes', 'income', 'family_income_received'],     // R5: excluded
+        ['Pot deleted: Holiday', 'pot_move', 'pot_delete_refund'],        // R6: excluded
+        ['Shop', 'expense', 'bank_sync_import'],                          // R7: excluded without a bank account
+        ['Shop', 'expense', null],                                        // the typed expense
+        ['Stashed to Pot', 'pot_move', null],                             // R8: a task-week, dropped from task counts only
+    ]);
+
+const runV2 = async (file) => {
+    try {
+        return await rows(readFileSync(join(sqlDir, file), 'utf8').replace(/;\s*$/, ''));
+    } catch (err) {
+        failures += 1;
+        console.log(`FAIL ${file} (v2 cast): ${err.message}`);
+        return [];
+    }
+};
+const localWeek = (await rows(`select date_trunc('week', ($1::timestamptz) at time zone 'Africa/Lagos')::date::text w`, [await at('19:45')]))[0].w;
+const wmtu = (await runV2('weekly_money_task_users_v2.sql')).find((r) => r.week_start === localWeek && r.market === 'ng');
+check('weekly_money_task_users_v2: the ng account is new in its week, one expense logger',
+    wmtu && [wmtu.wmtu, wmtu.new_users, wmtu.retained_users, wmtu.reactivated_users, wmtu.returning_wmtu,
+        wmtu.expense_family_users, wmtu.expense_typed_users, wmtu.expense_typed_2plus_days],
+    [1, 1, 0, 0, 0, 1, 1, 0]);
+const act = (await runV2('activation_v2.sql')).filter((r) => r.cohort_kind === 'month' && r.market === 'ng');
+check('activation_v2: first task on day 2 of a closed 7-day window',
+    act.map((r) => [r.signups, r.eligible_7d, r.immature_7d, r.first_task_7d]), [[1, 1, 0, 1]]);
+const ret = (await runV2('value_retention_v2.sql')).filter((r) => r.market === 'ng');
+check('value_retention_v2: W4 immature, active in L28, nobody in the S5b base',
+    ret.map((r) => [r.metric, r.members, r.eligible, r.immature, r.achieved]),
+    [['l28', 1, 1, 0, 1], ['s5b', 1, 0, 0, 0], ['w4', 1, 0, 1, 0]]);
+const timing = (await runV2('timing_v2.sql')).filter((r) => r.reminder_split === 'within 60 min of own reminder');
+check('timing_v2: the 20:45 expense is within 60 min of the 20:30 reminder; the R8 sweep is not a task',
+    timing.map((r) => [r.view, r.day_part, r.tasks, r.users]),
+    [['all_tasks', '18-23', 1, 1], ['expense', '18-23', 1, 1]]);
+
+// analytics.safe_tz() scans pg_timezone_names (~55 ms a call on the live DB) and is never inlined.
+// Selecting the view's week_start / action_local_date (m.*), or reading real_accounts.tz_effective
+// outside a materialized CTE, calls it once per candidate row or per reference: on 12 Oct 2026 that
+// ran three of the four *_v2.sql files into the 2-minute statement timeout. The plan must evaluate it
+// only inside `CTE ra` (one call per account). A cast this small cannot show the time; the plan can.
+for (const file of ['weekly_money_task_users_v2.sql', 'activation_v2.sql', 'value_retention_v2.sql', 'timing_v2.sql']) {
+    const sql = readFileSync(join(sqlDir, file), 'utf8').replace(/;\s*$/, '');
+    let plan = [];
+    try {
+        plan = (await rows(`explain (verbose) ${sql}`)).map((r) => r['QUERY PLAN']);
+    } catch (err) {
+        failures += 1;
+        console.log(`FAIL ${file} (plan): ${err.message}`);
+    }
+    let section = 'main';
+    const sections = [];
+    for (const line of plan) {
+        const cte = /^ {2}CTE (\S+)/.exec(line);
+        if (cte) section = cte[1];
+        else if (/^ {2}->/.test(line)) section = 'main';
+        if (line.includes('safe_tz')) sections.push(section);
+    }
+    check(`${file}: analytics.safe_tz runs only in the materialized ra CTE`, sections, ['ra']);
 }
 
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} check(s) FAILED`);

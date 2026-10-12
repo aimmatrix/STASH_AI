@@ -17,6 +17,7 @@ import { emitDashboardInvalidate } from './offlineEvents';
 import { readServerGrantedProWindow, invalidateServerGrantCache } from './serverGrant';
 import { invokeAuthedFunction } from './functionAuth';
 import { evaluateSolonFreeCallEligibility } from './solonFreeCall';
+import { purchaseErrorCode, type ErrorCode } from './analyticsPolicy';
 
 // RevenueCat requires a real native build — skip in Expo Go
 // appOwnership === 'expo'  → older Expo SDK
@@ -614,6 +615,14 @@ export async function purchasePackage(
   /** The store started this purchase on a PAID introductory period (e.g. £3.99 first month), not a free trial. */
   isPaidIntro?: boolean;
   trialEndsAt?: string | null;
+  /** Analytics only: RevenueCat's sandbox flag for the entitlement (TestFlight, Play test tracks). */
+  isSandbox?: boolean;
+  /** Analytics only: RevenueCat `Store` of the entitlement (APP_STORE, PLAY_STORE, ...). */
+  store?: string;
+  /** Analytics only: RevenueCat period type of the entitlement (TRIAL, INTRO, NORMAL). */
+  periodType?: string;
+  /** Analytics only, on failure: the closed error code for the RevenueCat error (never its message). */
+  errorCode?: ErrorCode;
 }> {
   if (isExpoGo) return { success: false, isPro: false, error: 'Purchases not available in Expo Go' };
   try {
@@ -644,13 +653,16 @@ export async function purchasePackage(
       isTrial: entitlement?.periodType === 'TRIAL',
       isPaidIntro: entitlement?.periodType === 'INTRO',
       trialEndsAt: entitlement?.expirationDate ?? null,
+      isSandbox: typeof entitlement?.isSandbox === 'boolean' ? entitlement.isSandbox : undefined,
+      store: typeof entitlement?.store === 'string' ? entitlement.store : undefined,
+      periodType: typeof entitlement?.periodType === 'string' ? entitlement.periodType : undefined,
     };
   } catch (e: any) {
     if (e.userCancelled) {
-      return { success: false, isPro: false, userCancelled: true };
+      return { success: false, isPro: false, userCancelled: true, errorCode: purchaseErrorCode(e?.code) };
     }
     if (__DEV__) console.error('[RevenueCat] purchasePackage error:', e);
-    return { success: false, isPro: false, error: e.message ?? 'Purchase failed' };
+    return { success: false, isPro: false, error: e.message ?? 'Purchase failed', errorCode: purchaseErrorCode(e?.code) };
   }
 }
 

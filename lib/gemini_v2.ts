@@ -5,6 +5,7 @@ import { completeSpendingBreakdown, selectSpendingReview, type SpendingReview } 
 
 import * as Sentry from '@sentry/react-native';
 import { FunctionsHttpError } from '@supabase/supabase-js';
+import { errorCode } from './analyticsPolicy';
 import { Platform } from 'react-native';
 import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
@@ -223,7 +224,7 @@ function isNonReportableAiError(msg: string): boolean {
  */
 function reportAiError(
     error: unknown,
-    ctx: { action: string; persona?: string; code?: string },
+    ctx: { action: string; persona?: string },
 ): void {
     const msg = error instanceof Error ? error.message : String(error ?? '');
     if (isNonReportableAiError(msg)) return;
@@ -232,7 +233,9 @@ function reportAiError(
             tags: {
                 ai_action: ctx.action,
                 ...(ctx.persona ? { ai_persona: ctx.persona } : {}),
-                ...(ctx.code ? { ai_error_code: ctx.code } : {}),
+                // The closed code (lib/analyticsPolicy errorCode): tags are not
+                // scrubbed by beforeSend, so the raw message never goes here.
+                ai_error_code: errorCode(error).error_code,
             },
         });
     } catch {
@@ -245,7 +248,7 @@ function mapGeminiClientError(error: unknown, personaLabel = 'Atlas'): string {
     if (__DEV__) console.log(`[${personaLabel}] Error: ${msg}`);
     // Telemetry first: everything below returns a friendly sentence, which is
     // exactly what makes these failures invisible without this call.
-    reportAiError(error, { action: 'chat', persona: personaLabel, code: msg || 'UNKNOWN' });
+    reportAiError(error, { action: 'chat', persona: personaLabel });
     if (msg === 'RATE_LIMIT' || msg.includes('429')) {
         return CLIENT_ERROR_TEXT.rateLimit;
     }
@@ -715,11 +718,11 @@ export const generateAIInsights = async (input: GenerateAuditInput): Promise<Aud
             // The audit was written but never stored, so the server handed the try back
             // and saved nothing. Nothing spent, nothing saved: "Try again". A real
             // failure worth seeing in Sentry (the store failed twice), so it IS reported.
-            reportAiError(error, { action: 'ai_insights', code: msg });
+            reportAiError(error, { action: 'ai_insights' });
             return { ok: false, error: 'not_saved', message: "We couldn't save your audit. Try again." };
         }
         if (__DEV__) console.error('[Atlas] Failed to generate/parse strategic audit:', msg);
-        reportAiError(error, { action: 'ai_insights', code: msg || 'UNKNOWN' });
+        reportAiError(error, { action: 'ai_insights' });
         return { ok: false, error: 'failed', message: auditErrorMessage(error) };
     }
 };
@@ -2187,7 +2190,7 @@ export const getAtlasResponse = async (
 
         // Report the UNDERLYING error before it is swapped for friendly copy —
         // expected states (rate limit / Pro gate / offline) are filtered inside.
-        reportAiError(error, { action: 'atlas_chat', persona, code: errorReply.code });
+        reportAiError(error, { action: 'atlas_chat', persona });
 
         // Voice has no bubble to put a friendly sentence in, and the call loop
         // must not have to string-match one to know the turn failed. Throw a

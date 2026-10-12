@@ -25,6 +25,11 @@ import {
     type CheckinCandidate,
 } from '../_shared/atlasCheckinDetect.ts';
 import { sendPushAndReconcile } from '../_shared/expoPush.ts';
+import {
+    checkinPushedCapture,
+    isoWeekKey,
+    type CheckinPushedCapture,
+} from '../_shared/checkinAnalytics.ts';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -479,34 +484,41 @@ async function fetchDismissedMerchants(
 /**
  * Server-side PostHog capture.
  *
- * There is no shared analytics helper in _shared/ — the only server-side capture
- * in the whole functions tree is a local helper in revenuecat-webhook/index.ts.
- * This mirrors it exactly (same env var, same EU endpoint, same fail-soft
- * semantics) rather than inventing new infra. The duplication is deliberate and
- * should be resolved by extracting BOTH into _shared/analytics.ts as a separate
- * change that can redeploy revenuecat-webhook.
+ * There is no shared capture helper in _shared/ — the only other server-side
+ * capture in the functions tree is a local helper in revenuecat-webhook/index.ts.
+ * This mirrors it (same env var, same EU endpoint, same fail-soft semantics,
+ * an abort timeout, a deterministic uuid) rather than inventing new infra. The
+ * duplication is deliberate and should be resolved by extracting BOTH into
+ * _shared/analytics.ts as a separate change that can redeploy revenuecat-webhook.
+ *
+ * The event, distinct_id, deterministic uuid and properties come from the pure
+ * builder in _shared/checkinAnalytics.ts (unit-tested; no merchant text), so
+ * a retried capture lands on the same PostHog event.
  *
  * Fail-soft by contract: analytics must never cost a user their push. If
- * POSTHOG_PROJECT_API_KEY is unset this is a silent no-op.
+ * POSTHOG_PROJECT_API_KEY is unset this is a silent no-op, and a slow PostHog
+ * is cut off after POSTHOG_CAPTURE_TIMEOUT_MS so it cannot hold the run.
  */
-async function captureAnalytics(
-    event: string,
-    distinctId: string,
-    props: Record<string, unknown>,
-): Promise<void> {
+const POSTHOG_CAPTURE_TIMEOUT_MS = 5000;
+
+async function captureAnalytics(capture: CheckinPushedCapture): Promise<void> {
     const apiKey = Deno.env.get('POSTHOG_PROJECT_API_KEY');
     if (!apiKey) return;
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), POSTHOG_CAPTURE_TIMEOUT_MS);
     try {
         const res = await fetch('https://eu.posthog.com/capture/', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 api_key: apiKey,
-                event,
-                distinct_id: distinctId,
-                properties: props,
+                event: capture.event,
+                distinct_id: capture.distinct_id,
+                uuid: capture.uuid,
+                properties: capture.properties,
             }),
+            signal: controller.signal,
         });
         if (!res.ok) {
             const body = await res.text();
@@ -515,6 +527,8 @@ async function captureAnalytics(
     } catch (e) {
         console.warn('[atlas-checkin] PostHog capture error (continuing):',
             e instanceof Error ? e.message : e);
+    } finally {
+        clearTimeout(timer);
     }
 }
 
@@ -722,12 +736,15 @@ async function runAtlasCheckinJob(serviceClient: SupabaseClient): Promise<RunSum
                 // sits inside the try whose catch DELETES the check-in and
                 // refunds the cooldown — an analytics failure must never be
                 // able to undo a delivered push.
+                // No merchant: the payload is the allowlist in
+                // _shared/checkinAnalytics.ts (checkin_id, cadence, source).
                 try {
-                    await captureAnalytics('checkin_pushed', user.user_id, {
-                        checkin_id: checkinId,
-                        merchant: candidate.merchantKey,
+                    await captureAnalytics(checkinPushedCapture({
+                        userId: user.user_id,
+                        checkinId,
+                        weekKey: isoWeekKey(now),
                         cadence: candidate.cadence,
-                    });
+                    }));
                 } catch { /* analytics is best-effort, the push already landed */ }
             } else {
                 // Nothing accepted (all dead tokens / ticket errors): undo both
