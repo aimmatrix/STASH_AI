@@ -23,6 +23,7 @@ import {
     thinDataCaveatSentence,
     withValidatedProposal,
     withoutLegacyTriggerPhrases,
+    openerConflict,
     withoutYesOpener,
 } from '../supabase/functions/_shared/atlasResponse';
 import type { AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
@@ -608,8 +609,10 @@ describe('round1: Solon verdict from the purchase check', () => {
 
     it('maps yes to go and not_yet to skip, and leaves no_price to the model', () => {
         expect(finalEnv({ text: reply('Go for it.', null, { verdict: 'wait' }) }, solon('can I buy a £5 coffee today?')).verdict).toBe('go');
-        expect(finalEnv({ text: reply('Yes.', null, { verdict: 'go' }) }, solon('can I buy a £5000 laptop today?')))
-            .toMatchObject({ verdict: 'skip', text_reply: 'No.' });
+        // A bare "Yes." on a computed no is repaired with the plain computed sentence, not mangled into "No.".
+        const noLaptop = finalEnv({ text: reply('Yes.', null, { verdict: 'go' }) }, solon('can I buy a £5000 laptop today?'));
+        expect(noLaptop.verdict).toBe('skip');
+        expect(noLaptop.text_reply).toMatch(/^Not yet: that's £[\d,.]+ more than/);
         expect(finalEnv({ text: reply('How much is it?', null, { verdict: null }) }, solon('can I buy a jacket today?')).verdict).toBeNull();
         expect(finalEnv({ text: reply('Sounds good.', null, { verdict: 'go' }) }, solon('hey Solon, what\'s up')).verdict).toBe('go');
     });
@@ -618,6 +621,43 @@ describe('round1: Solon verdict from the purchase check', () => {
         expect(withoutYesOpener('Yes, but you will need to go easy afterwards.', 'wait')).toBe('Maybe, but you will need to go easy afterwards.');
         expect(withoutYesOpener('Go for it, but only if you go easy afterwards.', 'wait')).toBe('Only if you go easy afterwards.');
         expect(withoutYesOpener('Nice try. Yes, if you go easy after.', 'wait')).toBe('Nice try. Yes, if you go easy after.');
+    });
+
+    describe('field and prose agree (openerConflict + finaliser path)', () => {
+        const path = (text: string, msg: string) => {
+            const out = finalizeAtlasResponse({ text: reply(text) }, solon(msg));
+            return { env: JSON.parse(out.envelope), path: out.telemetry.solonReplyPath };
+        };
+        it('replaces a refusal that opens a computed yes, and says it did', () => {
+            const r = path("Skip it. You'd regret it by Friday.", 'can I buy a £5 coffee today?');
+            expect(r.env.verdict).toBe('go');
+            expect(r.env.text_reply).toMatch(/^Yes, £5/);
+            expect(r.path).toBe('verdict_prose_repair');
+        });
+        it('keeps a justified reply that merely starts with the word "No" or "Wait"', () => {
+            for (const text of ['No problem, that fits easily.', "Wait, that's actually fine: it leaves plenty."]) {
+                const r = path(text, 'can I buy a £5 coffee today?');
+                expect(r.env.text_reply).toBe(text);
+                expect(r.path).toBe('normal');
+            }
+        });
+        it('replaces an unambiguous approval on a computed wait or skip', () => {
+            expect(path('Buy it, you deserve it.', 'Can I buy a £120 jacket today?').path).toBe('verdict_prose_repair');
+            expect(path('Absolutely, go ahead.', 'can I buy a £5000 laptop today?').path).toBe('verdict_prose_repair');
+            expect(path('Absolutely not, that is the whole month.', 'can I buy a £5000 laptop today?').path).toBe('normal');
+        });
+        it('only rewrites the "Yes" when a wait already carries its condition', () => {
+            const r = path('Yes, if you go easy after.', 'Can I buy a £120 jacket today?');
+            expect(r.env.text_reply).toBe('Only if you go easy after.');
+            expect(r.path).toBe('text_rewrite');
+            expect(openerConflict('Yes, if you go easy after.', 'skip')).toBe('repair');
+            expect(openerConflict('Yes, that works.', 'wait')).toBe('repair');
+        });
+        it('leaves a normal reply untouched and marks Atlas as null', () => {
+            const r = path("Thirty quid on that is fine, it leaves you about fifteen a day.", 'can I buy a £5 coffee today?');
+            expect(r.path).toBe('normal');
+            expect(finalizeAtlasResponse({ text: reply('Fine.') }, turn()).telemetry.solonReplyPath).toBeNull();
+        });
     });
 
     it('gives the fallback reply the same tag', () => {

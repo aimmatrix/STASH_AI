@@ -156,8 +156,9 @@ describe('conversational AI response style', () => {
         );
 
         expect(solonBlock).toContain('READ THE THREAD FIRST');
+        expect(solonBlock).toContain('HOW TO ANSWER');
         expect(solonBlock).toContain('DECISION PLAYBOOK');
-        for (const branch of ['GO (verdict "go")', 'YES-WITH-A-CAP', 'WAIT (verdict "wait")', 'SKIP (verdict "skip")', 'ALREADY BOUGHT', 'RECURRING', 'NO DAILY NUMBER', 'NOT A PURCHASE']) {
+        for (const branch of ['GO (verdict "go")', 'YES ONLY WITH A CONDITION OR CAP', 'WAIT (verdict "wait")', 'SKIP (verdict "skip")', 'ALREADY BOUGHT', 'RECURRING', 'NO DAILY NUMBER', 'NOT A PURCHASE']) {
             expect(solonBlock).toContain(branch);
         }
         // Post-purchase: recovery, never a scolding.
@@ -168,7 +169,12 @@ describe('conversational AI response style', () => {
         expect(solonBlock).toContain("don't pretend they have no money");
         // Envelope carries the tag and the tag must agree with the prose.
         expect(solonBlock).toContain('"verdict": "go" | "wait" | "skip" | null');
-        expect(solonBlock).toContain('MUST agree with the first sentence of text_reply');
+        expect(solonBlock).toContain('leave the reader with the same decision as the tag');
+        // The computed meaning line is reference material, never an obligatory opener.
+        expect(solonBlock).toContain('reference, not a script');
+        expect(solonBlock).not.toContain('open with its "meaning" line');
+        // An AI character must not claim a human life.
+        expect(solonBlock).toContain('You are an AI inside the Stash AI app, not a person');
     });
 
     it('clamps the verdict server-side and strips it from Atlas turns', () => {

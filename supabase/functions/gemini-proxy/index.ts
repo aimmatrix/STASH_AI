@@ -1094,6 +1094,11 @@ Deno.serve(async (req: Request) => {
         // Which request path produced an atlas_chat reply; the tool path gets
         // the brace-slice repair.
         let atlasReplyPath: 'tools' | 'json' = 'json';
+        // How a Solon reply was ultimately produced when something other than the
+        // plain model reply happened (a balanced retry, a failed call answered
+        // from the purchase check). The finaliser adds its own path; both are
+        // logged once, as bounded tokens only: never text, amounts or ids.
+        let solonRetryPath: 'balanced_retry_blocked' | 'balanced_retry_floor' | 'purchase_fallback_model_failed' | null = null;
         let regionCodePromise: Promise<string | null> | null = null;
         let systemPromptDebug: { persona?: string; length: number; includedUkTaxHelper: boolean } | null = null;
         const shouldDebugPrompt = Deno.env.get('NODE_ENV') === 'test' || Deno.env.get('GEMINI_DEBUG_PROMPT') === '1';
@@ -2484,6 +2489,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                                 console.warn('[gemini-proxy] roast floor guard — answered in the balanced voice', { userId: authContext.user.id, rule: floor.rule });
                                 result = balancedText;
                                 atlasReplyPath = 'json';
+                                solonRetryPath = 'balanced_retry_floor';
                             } else {
                                 console.warn('[gemini-proxy] roast floor guard hit, retry unavailable — served original', { userId: authContext.user.id, rule: floor.rule });
                             }
@@ -2512,6 +2518,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                                 console.warn('[gemini-proxy] roast blocked — answered in the balanced voice', { userId: authContext.user.id });
                                 result = balancedText;
                                 atlasReplyPath = 'json';
+                                solonRetryPath = 'balanced_retry_blocked';
                                 break;
                             }
                             console.error('[gemini-proxy] balanced-voice retry after a blocked roast came back empty', { userId: authContext.user.id });
@@ -2534,6 +2541,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     });
                     result = fallback;
                     atlasReplyPath = 'json';
+                    solonRetryPath = 'purchase_fallback_model_failed';
                 }
                 break;
             }
@@ -4336,6 +4344,14 @@ RULES
             );
             result = finalized.envelope;
             atlasReplyEmpty = finalized.telemetry.textFallback === 'empty';
+            if (atlasTurnInput.persona === 'solon') {
+                // One bounded line per Solon turn, so a fallback or rewrite is never silent.
+                console.log('[gemini-proxy] solon reply path', {
+                    reply_path: solonRetryPath ?? finalized.telemetry.solonReplyPath ?? 'normal',
+                    finalizer_path: finalized.telemetry.solonReplyPath,
+                    voice: atlasTurnInput.voiceCall === true,
+                });
+            }
             if (memoryTurn && memoryV2) {
                 // V2: same fail-open/closed rules as V1 below.
                 let memoryEnvelopeV2: Awaited<ReturnType<typeof runMemoryCaptureV2>> = { ...emptyMemoryEnvelope(memoryTurn.ctx.state) };

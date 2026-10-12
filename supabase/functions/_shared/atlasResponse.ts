@@ -604,7 +604,19 @@ export interface AtlasTurnTelemetry {
     thinCaveatAdded: boolean;
     /** The server dropped a sentence repeating a figure an override attempt asked for. */
     injectedFigureDropped: boolean;
+    /**
+     * Solon only (null on Atlas): how this FINAL reply was produced by the
+     * finaliser. 'normal' = the model's own text, untouched by the verdict
+     * guards; 'text_rewrite' = a "Yes, if…" opener was rewritten to match a
+     * wait tag; 'verdict_prose_repair' = the model's opening contradicted the
+     * forced tag, so the server's plain verdict sentence replaced the reply;
+     * 'purchase_fallback_empty' = the model said nothing and the server's plain
+     * verdict sentence stands in. The proxy adds the retry/failed-call paths.
+     */
+    solonReplyPath: SolonFinalizerPath | null;
 }
+
+export type SolonFinalizerPath = 'normal' | 'text_rewrite' | 'verdict_prose_repair' | 'purchase_fallback_empty';
 
 function parseObject(text: string): Record<string, unknown> | null {
     try {
@@ -902,6 +914,34 @@ export function withoutYesOpener(text: string, verdict: 'wait' | 'skip'): string
 }
 
 
+/**
+ * The reply's opening sentence plainly says the opposite of the forced tag.
+ * Narrow on purpose: only openers that cannot also begin a justified
+ * conditional ("No problem", "That's fine, but only if…" and "Wait, that
+ * actually fits" are not matched).
+ */
+const REFUSAL_OPENER_RE = /^\W*(?:skip (?:it|this|that)\b|(?:don'?t|do not) (?:buy|get) (?:it|this|that)\b|not (?:yet|now|today)\b[.!]|hold off\b|leave it\b|pass on (?:it|this|that)\b|put it back\b|no[.!]?\s*$)/i;
+const APPROVAL_OPENER_RE = /^\W*(?:buy it\b|go ahead\b|treat yourself\b|(?:absolutely|definitely)(?!\s+not\b)|of course(?!\s+not\b))/i;
+
+/**
+ * What to do when the model's opening disagrees with the tag the code forced:
+ *  - 'repair'  the reply says the opposite; word swaps cannot fix that
+ *              honestly, so the plain computed sentence replaces it;
+ *  - 'rewrite' a "Yes, if…" / "Yes, but…" on a wait: the condition is already
+ *              there, only the "Yes" goes (withoutYesOpener);
+ *  - null      nothing to do.
+ */
+export function openerConflict(text: string, tag: 'go' | 'wait' | 'skip'): 'repair' | 'rewrite' | null {
+    const first = text.trim().split(/(?<=[.!?])\s+/)[0] ?? '';
+    if (!first) return null;
+    if (tag === 'go') return REFUSAL_OPENER_RE.test(first) ? 'repair' : null;
+    if (APPROVAL_OPENER_RE.test(first)) return 'repair';
+    const yes = text.match(YES_OPENER_RE);
+    if (!yes) return null;
+    if (tag === 'skip') return 'repair';
+    return /^(?:but\s+)?(?:only\s+)?if\b|^but\b/i.test(text.slice(yes[0].length)) ? 'rewrite' : 'repair';
+}
+
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 function shortDay(iso: string): string {
     return `${Number(iso.slice(8, 10))} ${SHORT_MONTHS[Number(iso.slice(5, 7)) - 1] ?? ''}`.trim();
@@ -1094,6 +1134,7 @@ export function finalizeAtlasResponse(
         textFallback: null,
         thinCaveatAdded: false,
         injectedFigureDropped: false,
+        solonReplyPath: input.persona === 'solon' ? 'normal' : null,
     };
 
     const verdictCheck = d.purchaseCheck && d.purchaseCheck.verdict != null ? d.purchaseCheck : null;
@@ -1182,6 +1223,7 @@ export function finalizeAtlasResponse(
     if (!textReply.trim() && !forgetPending) {
         textReply = verdictCheck ? purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona }) : EMPTY_REPLY_TEXT;
         telemetry.textFallback = verdictCheck ? 'purchase_verdict' : 'empty';
+        if (telemetry.solonReplyPath && verdictCheck) telemetry.solonReplyPath = 'purchase_fallback_empty';
     }
 
     // Solon's verdict tag; Atlas never carries one. With a purchase check the
@@ -1190,7 +1232,14 @@ export function finalizeAtlasResponse(
     if (d.persona === 'solon') {
         const forced = solonVerdictFor(d.purchaseCheck?.verdict);
         env.verdict = forced ?? sanitizeSolonVerdict(env.verdict);
-        if (forced === 'wait' || forced === 'skip') textReply = withoutYesOpener(textReply, forced);
+        const conflict = forced && verdictCheck && telemetry.solonReplyPath === 'normal' ? openerConflict(textReply, forced) : null;
+        if (conflict === 'repair' && verdictCheck) {
+            textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona });
+            telemetry.solonReplyPath = 'verdict_prose_repair';
+        } else if (conflict === 'rewrite' && (forced === 'wait' || forced === 'skip')) {
+            textReply = withoutYesOpener(textReply, forced);
+            telemetry.solonReplyPath = 'text_rewrite';
+        }
     } else {
         delete env.verdict;
     }
