@@ -42,7 +42,7 @@ Precedence (written once, in HOW TO ANSWER): safety / data / schema / numeric in
 | What the user already said, preferences, revocation | `standingRequests.ts`, client pin in `voiceTurnLogic.ts` (A4) |
 | Tag agrees with prose | `finalizeAtlasResponse` + `openerConflict` (A1) |
 
-**PENDING:** the integrated before/after prompt sizes and counts of duplicated directives.
+Measured on the integrated tree (a13c13d6 + wiring), asserted by `__tests__/solonPromptAssembly.test.ts`: one HOW TO ANSWER section, one schema, one VERDICT FIELD, at most one RECAP EXCEPTION (Recap only) and at most two `LAST RULE` lines per assembled prompt, and no "Skip it." / "Go for it." quoted openers outside the opt-in Roast me block. Base counts for comparison (Agent 5's deterministic suite): "first sentence" rule mentions solon 4 / characters 5 / recap 7, now 1; Recap exception inserted twice, now once. Prompt size grew about 3k characters per turn for the six costumes (more behavioural guidance, fewer examples), and Recap shrank about 1.4k; live latency and token impact are in the evaluation report.
 
 ## 4. Verdict and prose agreement
 
@@ -53,7 +53,18 @@ Precedence (written once, in HOW TO ANSWER): safety / data / schema / numeric in
 
 ## 5. Verdict policy changes vs delivery changes
 
-**PENDING A2 integration.** Delivery changes (this branch): sections 3 and 4. Policy change under review: Solon's public tag for a small overrun of today's remainder (`yes_if / uses_future_days` within 25% of a day's allowance) becomes `go` instead of `wait`; `not_yet` stays `skip`. Public enum unchanged (`go | wait | skip | null`); old clients render the same three tags.
+Delivery changes: sections 3 and 4 and the character, history and spoken-text work (A3/A4). Verdict-policy changes, all public-tag only (engine verdicts, numbers and `affordability_result` are unchanged; the public enum stays `go | wait | skip | null`, so shipped clients render the same three tags):
+
+| Engine result | Before | Now |
+|---|---|---|
+| `yes_if / uses_future_days`, overrun of today's remainder <= 25% of a day's allowance, allowance known | wait | go (prose says it borrows the overrun from tomorrow) |
+| same, larger overrun or allowance unknown | wait | wait (condition first) |
+| `not_yet`, user claims a need (my X broke / medication words) | skip | wait: a gap with the computed routes, never an approval (D11) |
+| `not_yet` otherwise | skip | skip (unchanged) |
+| `no_price` | model's tag | null, forced |
+| greeting/thanks, "I already bought it" | model's tag | null |
+
+Caps: the only cap the model may quote is the check's "a plain yes up to" figure. Pressure alone ("come on, approve it") re-runs the previous check, so the decision and arithmetic are identical. The claimed-need exception lets a user move a badge from skip to wait by wording a want as a need; it moves no number and cannot approve, and is documented as an accepted limit.
 
 ## 6. Evaluation, tests, what was not tested, release boundary
 

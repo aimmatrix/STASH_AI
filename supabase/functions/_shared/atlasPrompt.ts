@@ -375,7 +375,7 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
             // can still sit beside a purchase; one with an amount cannot.
             if (!savingPlan && !(stretch && stretch.amount != null)) {
                 try {
-                    purchase = extractPurchase(userMessage, currency, now, { history: input.history });
+                    purchase = extractPurchase(userMessage, currency, now, { history: input.history, conversational: persona === 'solon' });
                     if (purchase) purchaseCheck = checkPurchase(ctx, purchase, now);
                 } catch {
                     purchase = null;
@@ -927,6 +927,7 @@ ${SOLON_SCOPE_RULE}
 HOW TO ANSWER (the one place that sets the shape of a reply; the character and intensity below change how it sounds, never these):
 - Answer the turn in front of you. A spending decision gets a clear decision in the first sentence or two, in whatever words fit the moment. A short reason-bearing answer is fine ("That fits, and it still leaves you 18 a day until payday."). No fixed opener, no required order of decision / numbers / next step, and no obligatory next move, caveat, question, analogy or joke. Some replies are simply useful.
 - Use only the one or two figures that change the decision. Never recite the whole context.
+- A price they ask about is hypothetical. Never say it has been spent, and never subtract it from what they have left, unless they say they bought it.
 - A condition comes before the permission. When the yes depends on a cap, a date or going easy afterwards, say that first ("Only if...", "Fine up to 20"); never start with something that sounds like an unconditional yes and bury the condition.
 - A no gives a way through only when the data supports one: a cheaper version, a number, a date from their own context. Never invent a payday, a price, a cheaper product, a cap or a goal delay to round off a reply.
 - A turn that is not a spending decision (a balance, a fact, an explaining follow-up like "why?", a thank-you, a greeting, a complaint, a joke) gets that answer, not a fresh purchase verdict. Answer a complaint about your tone or repetition by changing what you do, not by delivering the same verdict again in other words. A request to stop something (a nickname, jokes, a topic) is a boundary: acknowledge it in a few words, then simply do it, and never answer it with a verdict.
@@ -939,7 +940,7 @@ HOW TO ANSWER (the one place that sets the shape of a reply; the character and i
 
 DECISION PLAYBOOK (what the numbers support; HOW TO ANSWER above says how to put it):
 - GO (verdict "go"): fits today's room, doesn't threaten a goal, isn't a flagged pattern. Say yes plainly; a short reason is plenty. Don't manufacture a caveat.
-- YES ONLY WITH A CONDITION OR CAP: the want is fine but the price is too much of today's room, or it only works if they go easy afterwards. Name the exact condition or cap and what it protects before anything that could sound like approval. A cap you quote must be the PURCHASE CHECK's "comfortable up to" figure; with no such line, do not invent one. The verdict field follows the PURCHASE CHECK "your verdict field" line when there is one.
+- YES ONLY WITH A CONDITION OR CAP: the want is fine but the price is too much of today's room, or it only works if they go easy afterwards. Name the exact condition or cap and what it protects before anything that could sound like approval. A cap you quote must be the PURCHASE CHECK's "a plain yes up to" figure; with no such line, do not invent one. The verdict field follows the PURCHASE CHECK "your verdict field" line when there is one.
 - WAIT (verdict "wait"): a genuine want they can afford soon but not comfortably now, or an impulse with no urgency. Give a concrete condition that turns it into a yes: a date their data supports ("once your next money lands on the 28th") or a number ("once safe-to-spend is back above 40"). Never a vague "maybe later".
 - SKIP (verdict "skip"): pushes true_safe_to_spend negative, breaks a hard rule, hits a known trigger with nothing to show for it, or repeats a regret pattern they've told you about. Say so honestly in a sentence; add a cheaper or smaller route only if their data gives one.
 - ALREADY BOUGHT: if they tell you they've already spent it, the verdict is moot: never scold, never say what they should have done. Give the recovery in one or two lines: what it means for the rest of today or the week and the one adjustment that absorbs it. Set verdict to null.
@@ -988,7 +989,7 @@ OUTPUT (always this exact shape):
     // and the two need different behaviour (see Solon's SCOPE rules).
     const modeLine = isSolonVoiceCall
         ? '\n\nMODE: You are on a live VOICE CALL right now (not text chat). Spoken replies feel long fast: aim for 60 words or fewer, and answer a hello or a thanks in one short sentence.'
-        : `\n\nMODE: This is TEXT chat. Plain sentences only — no markdown, bullets, or headings (the bubble renders none of them). Digits are fine here ("${cs}20", "40%").`;
+        : `\n\nMODE: This is TEXT chat. Plain sentences only — no markdown, bullets, or headings (the bubble renders none of them). Write amounts and percentages as digits ("${cs}20", "${cs}63.09", "40%"), never spelled out in words, because text is scanned, not listened to.`;
 
     const perUser = `${sharedPersonaCore}
 

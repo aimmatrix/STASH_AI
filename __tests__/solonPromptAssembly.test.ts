@@ -89,6 +89,22 @@ describe('Solon prompt assembly: 7 characters x 4 stored intensities x text/voic
         }
     }
 
+    it('states each reply-shape rule once: no duplicated Recap exception, no stacked LAST RULEs, no quoted opener scripts', () => {
+        for (const character of SOLON_CHARACTER_IDS) {
+            for (const coachIntensity of INTENSITIES) {
+                const prompt = buildSolonSystemPrompt(turn({ solonCharacter: character, coachIntensity }));
+                expect([character, coachIntensity, count(prompt, 'RECAP EXCEPTION')]).toEqual([character, coachIntensity, character === 'recap' ? expect.any(Number) : 0]);
+                if (character === 'recap') expect(count(prompt, 'RECAP EXCEPTION')).toBeLessThanOrEqual(1);
+                expect(count(prompt, 'LAST RULE')).toBeLessThanOrEqual(2);
+                // The opt-in Roast me block is its own contract and keeps its verdict-first example.
+                if (coachIntensity !== 'roast') {
+                    expect(prompt).not.toContain('Skip it.');
+                    expect(prompt).not.toContain('Go for it.');
+                }
+            }
+        }
+    });
+
     it('turns opt-in swearing on only for roast + the server flag, never for another tone', () => {
         for (const coachIntensity of INTENSITIES) {
             const prompt = buildSolonSystemPrompt(turn({ solonCharacter: 'solon', coachIntensity, roastSwearing: true }));

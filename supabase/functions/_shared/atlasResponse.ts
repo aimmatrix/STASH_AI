@@ -1255,7 +1255,7 @@ export function finalizeAtlasResponse(
     // tag comes from code (yes → go, yes_if → wait, not_yet → skip), whatever
     // the message told the model to say, and the reply may not open with "Yes".
     if (d.persona === 'solon') {
-        const forced = solonVerdictFor(d.purchaseCheck?.verdict);
+        const forced = solonVerdictFor(d.purchaseCheck);
         env.verdict = forced ?? sanitizeSolonVerdict(env.verdict);
         // No decision is made without a price: the tag stays null whatever the model wrote.
         if (verdictCheck?.verdict === 'no_price') env.verdict = null;
@@ -1333,7 +1333,7 @@ export function purchaseFallbackEnvelope(input: AtlasTurnInput): string | null {
         const note = memoryCommitmentNote(d.memory.selected, d.memory.todayIso, input.currencyCode ?? check.currency ?? null, String(env.text_reply));
         if (note) env.text_reply = `${String(env.text_reply).trim()} ${note}`;
     }
-    if (d.persona === 'solon') env.verdict = solonVerdictFor(check.verdict);
+    if (d.persona === 'solon') env.verdict = solonVerdictFor(check);
     if (d.affordabilityResultEnabled) {
         const result = toAffordabilityResult(check);
         if (result) env.affordability_result = result;

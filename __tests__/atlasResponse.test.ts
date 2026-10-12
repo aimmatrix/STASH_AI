@@ -627,6 +627,22 @@ describe('round1: Solon verdict from the purchase check', () => {
         expect(withoutYesOpener('Nice try. Yes, if you go easy after.', 'wait')).toBe('Nice try. Yes, if you go easy after.');
     });
 
+    it('passes the whole check to the tag table: a claimed need that does not fit is a wait, never a go, and still no approval', () => {
+        const need = finalEnv({ text: reply('Yes, buy it.', null, { verdict: 'go' }) }, solon('my laptop broke, can I buy a £5000 laptop today?'));
+        expect(need.verdict).toBe('wait');
+        expect(need.text_reply).toMatch(/^Not yet: that's £[\d,.]+ more than/);
+        // Same facts without the claim stay a skip (the claim changes the label, not a number).
+        expect(finalEnv({ text: reply('No.', null, { verdict: 'skip' }) }, solon('can I buy a £5000 laptop today?')).verdict).toBe('skip');
+    });
+
+    it('keeps a small overrun a wait when the daily allowance is unknown (the go needs the allowance), and a large one a wait', () => {
+        // The small-overrun go itself is pinned in solonPurchaseDecision.test.ts with a known allowance.
+        const small = finalEnv({ text: reply('Only if you go easy after.', null, { verdict: 'go' }) }, solon('can I buy a £22 coffee today?'));
+        expect(small.verdict).toBe('wait');
+        const big = finalEnv({ text: reply('Only if you go easy after.', null, { verdict: 'go' }) }, solon('Can I buy a £120 jacket today?'));
+        expect(big.verdict).toBe('wait');
+    });
+
     describe('field and prose agree (openerConflict + finaliser path)', () => {
         const path = (text: string, msg: string) => {
             const out = finalizeAtlasResponse({ text: reply(text) }, solon(msg));
