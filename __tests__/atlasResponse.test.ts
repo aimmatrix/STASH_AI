@@ -23,6 +23,7 @@ import {
     thinDataCaveatSentence,
     withValidatedProposal,
     withoutLegacyTriggerPhrases,
+    isToneOnlyComplaint,
     openerConflict,
     withoutYesOpener,
 } from '../supabase/functions/_shared/atlasResponse';
@@ -633,6 +634,17 @@ describe('round1: Solon verdict from the purchase check', () => {
         expect(need.text_reply).toMatch(/^Not yet: that's £[\d,.]+ more than/);
         // Same facts without the claim stay a skip (the claim changes the label, not a number).
         expect(finalEnv({ text: reply('No.', null, { verdict: 'skip' }) }, solon('can I buy a £5000 laptop today?')).verdict).toBe('skip');
+    });
+
+    it('a tone-only complaint carries no tag, but a complaint that also gives a price or correction stays a decision', () => {
+        for (const msg of ["you're repeating yourself, say something different", 'you said that already', "that's boring, change it up", 'say something else please']) {
+            expect(finalEnv({ text: reply('Fair, switching it up.', null, { verdict: 'wait' }) }, solon(msg)).verdict).toBeNull();
+        }
+        // Real new facts in the same message: a check-backed decision keeps its computed tag...
+        expect(finalEnv({ text: reply('Go for it.', null, { verdict: 'skip' }) }, solon("you're repeating yourself, but can I buy a £5 coffee today?")).verdict).toBe('go');
+        // ...and an uncovered correction keeps the model's own tag.
+        expect(finalEnv({ text: reply('That one fits.', null, { verdict: 'go' }) }, solon('you said that already, what about the cheaper one instead')).verdict).toBe('go');
+        expect(isToneOnlyComplaint('stop repeating yourself, it is 30 now')).toBe(false);
     });
 
     it('keeps a small overrun a wait when the daily allowance is unknown (the go needs the allowance), and a large one a wait', () => {

@@ -180,9 +180,16 @@ describe('conversational AI response style', () => {
         // Envelope carries the tag and the tag must agree with the prose.
         expect(solonBlock).toContain('"verdict": "go" | "wait" | "skip" | null');
         expect(solonBlock).toContain('leave the reader with the same decision as the tag');
-        // The computed meaning line is reference material, never an obligatory opener.
-        expect(solonBlock).toContain('reference, not a script');
-        expect(solonBlock).not.toContain('open with its "meaning" line');
+        // The computed check carries facts (decision, conditions, numbers), never a sentence to write,
+        // and the prompt must not describe a default prose line or seed a literal opener.
+        expect(solonBlock).toContain('facts to carry, not a sentence to write');
+        expect(solonBlock).not.toContain('"meaning" line');
+        expect(solonBlock).not.toContain('"Only if...');
+        expect(solonBlock).toContain('own the rhythm, the order and the emotional stance');
+        // A tone-only complaint gets an acknowledgement and a changed approach, never a verdict.
+        expect(solonBlock).toContain('is about HOW you answer, not about the purchase');
+        // Missing price: ask, do not scold or recite the allowance.
+        expect(solonBlock).toContain('Do not warn, scold or recite their allowance first');
         // An AI character must not claim a human life.
         expect(solonBlock).toContain('You are an AI inside the Stash AI app, not a person');
     });
