@@ -67,7 +67,8 @@ jest.mock('../lib/proWelcome', () => ({ emitProWelcome: jest.fn() }));
 // The promo-end offer row has its own suite (promoOfferRow.test.tsx).
 jest.mock('../components/PromoOfferRow', () => ({ PromoOfferRow: () => null }));
 
-import { ProPaywallModal, routePatternFrom } from '../components/ProPaywallModal';
+import { ProPaywallModal } from '../components/ProPaywallModal';
+import { normalizeScreenPath } from '../lib/screenTimer';
 import { Analytics } from '../lib/analytics';
 import { purchasePackage, restorePurchases } from '../lib/subscription';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
@@ -308,38 +309,34 @@ describe('student pricing gate', () => {
 
 // ─── route pattern (privacy-safe pathname on paywall_viewed) ────────────────
 // 491 of 509 paywall_viewed events since April carried no `trigger` because
-// most screen-level <ProPaywallModal> mounts pass none — `route` (the
-// pathname under the modal) is the one reliable "where" for those. Route
-// param VALUES must never leave the device, so any id-shaped segment is
-// replaced with ":id" before it ships (mirrors lib/analytics.ts `screen()`).
-describe('routePatternFrom', () => {
+// most screen-level <ProPaywallModal> mounts pass none — the pathname under the
+// modal is the one reliable "where" for those. Analytics schema 2 replaced the
+// old `route` prop (it passed `/join/CODE` through) with `route_pattern`, built
+// by the same normaliser as screen tracking, so ids and invite codes never ship.
+describe('route_pattern uses the screen normaliser', () => {
     it('passes a plain static pathname through unchanged', () => {
-        expect(routePatternFrom('/goals')).toBe('/goals');
-        expect(routePatternFrom('/shopping-lists')).toBe('/shopping-lists');
+        expect(normalizeScreenPath('/goals')).toBe('/goals');
+        expect(normalizeScreenPath('/shopping-lists')).toBe('/shopping-lists');
     });
 
     it('replaces a UUID segment with :id', () => {
-        expect(routePatternFrom('/goals/3f2504e0-4f89-11d3-9a0c-0305e82c3301')).toBe('/goals/:id');
+        expect(normalizeScreenPath('/goals/3f2504e0-4f89-11d3-9a0c-0305e82c3301')).toBe('/goals/:id');
     });
 
     it('replaces a purely numeric segment with :id', () => {
-        expect(routePatternFrom('/shopping-lists/482')).toBe('/shopping-lists/:id');
+        expect(normalizeScreenPath('/shopping-lists/482')).toBe('/shopping-lists/:id');
     });
 
     it('replaces every dynamic segment when there are several', () => {
-        expect(routePatternFrom('/assistant/42/message/7')).toBe('/assistant/:id/message/:id');
+        expect(normalizeScreenPath('/assistant/42/message/7')).toBe('/assistant/:id/message/:id');
     });
 
-    it('leaves a non-id alphanumeric segment untouched', () => {
-        // A screen slug like "student-verification" is not a record id and must
-        // not be masked — only UUID-shaped or purely-numeric segments are ids.
-        expect(routePatternFrom('/student-verification')).toBe('/student-verification');
+    it('leaves a non-id route word untouched', () => {
+        expect(normalizeScreenPath('/student-verification')).toBe('/student-verification');
     });
 
-    it('returns undefined for empty, null or undefined input', () => {
-        expect(routePatternFrom('')).toBeUndefined();
-        expect(routePatternFrom(null)).toBeUndefined();
-        expect(routePatternFrom(undefined)).toBeUndefined();
+    it('masks an invite code the old helper passed through', () => {
+        expect(normalizeScreenPath('/join/AB12CD')).toBe('/join/:code');
     });
 });
 
@@ -349,13 +346,15 @@ describe('paywall_viewed carries the route pattern', () => {
         mockGetCurrentOffering.mockResolvedValue(offering());
     });
 
-    it('stamps the current pathname as `route` alongside `trigger`', async () => {
+    it('stamps the current pathname as `route_pattern` alongside `trigger`', async () => {
         renderPaywall();
         await waitFor(() => {
             expect(Analytics.paywallViewed).toHaveBeenCalledWith(
-                expect.objectContaining({ trigger: 'upgrade', route: '/upgrade' }),
+                expect.objectContaining({ trigger: 'upgrade', route_pattern: '/upgrade' }),
             );
         });
+        const props = jest.mocked(Analytics.paywallViewed).mock.calls[0][0] as Record<string, unknown>;
+        expect(props).not.toHaveProperty('route');
     });
 });
 

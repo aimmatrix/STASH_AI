@@ -26,8 +26,15 @@ test('paywall_viewed: an explicit offering wins; none at all is null, not missin
 
 test('conversion events carry the same offering', () => {
     Analytics.subscriptionStarted({ product_id: 'stash_ai_pro_monthly', price: 6.99, arm: 'default', trigger: 'pot_limit' });
-    expect(lastProps()).toMatchObject({ arm: 'default', offering: 'default', trigger: 'pot_limit' });
+    // source 'client' (schema 2): billing truth is the webhook's subscription_started.
+    expect(lastProps()).toMatchObject({ arm: 'default', offering: 'default', trigger: 'pot_limit', source: 'client' });
     expect(lastProps()).not.toHaveProperty('price'); // client events still never carry a price
     Analytics.freeTrialStarted({ arm: 'default', trigger: 'pot_limit', trial_length: 7 });
-    expect(lastProps()).toMatchObject({ offering: 'default', trigger: 'pot_limit' });
+    expect(lastProps()).toMatchObject({ offering: 'default', trigger: 'pot_limit', source: 'client' });
+});
+
+test('paywall_viewed: the route under the paywall ships as route_pattern only (schema 2)', () => {
+    Analytics.paywallViewed({ trigger: 'upgrade', route_pattern: '/goals/:id' });
+    expect(lastProps()).toMatchObject({ route_pattern: '/goals/:id' });
+    expect(lastProps()).not.toHaveProperty('route');
 });

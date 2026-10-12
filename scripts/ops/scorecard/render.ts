@@ -113,6 +113,36 @@ export const QUERY_TABLES = [
     'health_failures',
 ];
 
+/**
+ * The classification-v2 / analytics_schema 2 outputs behind section 7 (the founder weekly page).
+ * Kept apart from QUERY_TABLES so the v1 sections and their fixtures stay exactly as they were.
+ */
+export const V2_QUERY_TABLES = [
+    'weekly_money_task_users_v2',
+    'activation_v2',
+    'value_retention_v2',
+    'timing_v2',
+    'expense_journeys_v2',
+    'measurement_coverage_v2',
+];
+
+/** Every column section 7 reads, per v2 table: the contract its query must produce. */
+export const V2_TABLE_COLUMNS: Record<string, string[]> = {
+    weekly_money_task_users_v2: [
+        'week_start', 'week_complete', 'market', 'wmtu', 'new_users', 'retained_users', 'reactivated_users',
+        'churned_users', 'returning_wmtu', 'wmtu_lenient', 'expense_family_users', 'expense_typed_users',
+        'expense_typed_2plus_days', 'expense_import_users',
+    ],
+    activation_v2: ['cohort_kind', 'cohort_start', 'cohort_end', 'signups', 'eligible_7d', 'immature_7d', 'first_task_7d', 'first_task_7d_lenient'],
+    value_retention_v2: ['metric', 'period_start', 'period_end', 'members', 'eligible', 'immature', 'achieved', 'achieved_lenient'],
+    timing_v2: ['view', 'reminder_split', 'day_type', 'day_part', 'tasks', 'users', 'user_normalised_share', 'window_users'],
+    expense_journeys_v2: [
+        'week_start', 'period', 'os', 'started_people', 'durable_people', 'pending_people', 'lost_people',
+        'started_journeys', 'durable_journeys', 'top_person_journeys', 'server_confirmed_people', 'immature_journeys',
+    ],
+    measurement_coverage_v2: ['week_start', 'os', 'ota_update_id', 'signed_in_active', 'v2_senders'],
+};
+
 /** Reads every *.json in the folder. Slice files (<query>.<date>.json) are concatenated. */
 export function loadScorecardFolder(dir: string, asOf: string): ScorecardInput {
     const tables: Record<string, Row[]> = {};
@@ -565,6 +595,362 @@ function health(input: ScorecardInput): string {
     return out.join('\n');
 }
 
+// ─── 7. Founder weekly page (classification v2, analytics_schema 2) ────────────────────────────
+//
+// design/metrics.md §6.5 as amended by final_design §F. Status words are §0.3's: ok, zero
+// (measured), unavailable, insufficient sample, n/a, immature, pending, partial coverage. A rate
+// carries a Wilson 95% interval only from 20 in the denominator; below that it prints counts only.
+
+/** Minimum denominator for a printed rate (metrics.md §0.1 rule 3 / §0.3). */
+const MIN_RATE_D = 20;
+/** Share of signed-in weekly active persons that must send analytics_schema 2 for cutover (per OS). */
+const CUTOVER_SHARE = 0.8;
+
+/** Wilson score 95% interval for n/d, or null without a denominator. */
+export function wilson(n: number, d: number): [number, number] | null {
+    if (d <= 0) return null;
+    const z = 1.96;
+    const p = n / d;
+    const z2 = z * z;
+    const denom = 1 + z2 / d;
+    const centre = (p + z2 / (2 * d)) / denom;
+    const half = (z * Math.sqrt((p * (1 - p)) / d + z2 / (4 * d * d))) / denom;
+    return [Math.max(0, centre - half), Math.min(1, centre + half)];
+}
+
+const pct1 = (x: number): string => `${Math.round(1000 * x) / 10}%`;
+
+/**
+ * A v2 rate cell and its status: `n/d` only (insufficient sample) below 20, else
+ * `n/d (x%, 95% CI a–b%)`; a zero numerator is "zero (measured)", never blank.
+ */
+export function v2Rate(n: number, d: number): { text: string; status: string } {
+    if (d <= 0) return { text: `${n}/0`, status: 'n/a' };
+    if (d < MIN_RATE_D) return { text: `${n}/${d}`, status: 'insufficient sample' };
+    const ci = wilson(n, d) as [number, number];
+    return {
+        text: `${n}/${d} (${pct1(n / d)}, 95% CI ${pct1(ci[0])}–${pct1(ci[1])})`,
+        status: n === 0 ? 'zero (measured)' : 'ok',
+    };
+}
+
+/** Week-over-week count change: noise unless |a − b| > 2·√(a + b) (metrics.md §6.1 rule 6). */
+export function noiseOrSignal(current: number, previous: number): string {
+    if (current + previous === 0) return 'no change (both 0)';
+    return Math.abs(current - previous) > 2 * Math.sqrt(current + previous) ? 'signal' : 'noise';
+}
+
+/** Cells under 5 accounts / people are printed as <5 (privacy and noise). */
+const atLeast5 = (n: number): string | number => (n > 0 && n < 5 ? '<5' : n);
+
+/** PostHog's last read week (W−1) is provisional until it is re-read a week later (W−2). */
+function posthogPeriod(input: ScorecardInput, row: Row): string {
+    const week = str(row.week_start);
+    const fresh = !onOrAfter(input.asOf, addDays(week, 14));
+    return str(row.period) === 'provisional' || fresh ? 'provisional' : 'final';
+}
+
+interface Cutover { os: string; week: string | null; latest: string }
+
+/**
+ * Per-OS cutover (final_design §A.6): the first final (not provisional) week in which ≥ 80% of
+ * signed-in weekly active persons on that OS sent analytics_schema 2, with ≥ 20 persons.
+ */
+function cutovers(input: ScorecardInput): Cutover[] {
+    const rows = (input.tables.measurement_coverage_v2 ?? []).filter((r) => str(r.ota_update_id, '(all)') === '(all)');
+    const byOs = groupBy(rows.filter((r) => !['all', 'unknown'].includes(str(r.os))), (r) => str(r.os));
+    const out: Cutover[] = [];
+    for (const os of [...byOs.keys()].sort()) {
+        const list = (byOs.get(os) ?? []).slice().sort((a, b) => str(a.week_start).localeCompare(str(b.week_start)));
+        const done = list.find((r) => posthogPeriod(input, r) === 'final' && num(r.signed_in_active) >= MIN_RATE_D
+            && num(r.v2_senders) / num(r.signed_in_active) >= CUTOVER_SHARE);
+        const last = list[list.length - 1];
+        out.push({
+            os,
+            week: done ? str(done.week_start) : null,
+            latest: last ? `${num(last.v2_senders)}/${num(last.signed_in_active)} in the week of ${str(last.week_start)}` : 'no data',
+        });
+    }
+    return out;
+}
+
+/** Coverage status of one PostHog week on one OS (or 'all'), for the journey rows. */
+function coverageStatus(input: ScorecardInput, week: string, os: string): string | null {
+    const row = (input.tables.measurement_coverage_v2 ?? []).find((r) =>
+        str(r.week_start) === week && str(r.os) === os && str(r.ota_update_id, '(all)') === '(all)');
+    if (!row) return null;
+    const d = num(row.signed_in_active);
+    return d > 0 && num(row.v2_senders) / d < CUTOVER_SHARE ? 'partial coverage' : null;
+}
+
+/** Sum of `field` over rows whose `key` equals `value`. */
+const sumWhere = (rows: Row[], key: string, value: string, field: string): number =>
+    sum(rows.filter((r) => str(r[key]) === value), field);
+
+/** The latest YYYY-MM-DD in `field` across rows ('' when none is given). */
+const latestDate = (rows: Row[], field: string): string =>
+    rows.map((r) => str(r[field])).filter((d) => d !== '').sort().pop() ?? '';
+
+function founderWeekly(input: ScorecardInput): string {
+    const out = [
+        '## 7. Founder weekly page (classification v2, analytics_schema 2)',
+        '',
+        '_Definitions: design/metrics.md §6.5 as amended by final_design §F. DB rows use classification v2 (R1–R8), recomputed once with no v1/v2 dual-run. PostHog rows are canonical schema-2 events only (app, real person, production device); the latest PostHog week is provisional and is re-read a week later as final. A rate under 20 in its denominator prints counts only (insufficient sample); from 20 it carries a 95% Wilson interval. Pending = an input was not supplied, never zero._',
+        '',
+    ];
+    const weekly = input.tables.weekly_money_task_users_v2 ?? [];
+    const act = input.tables.activation_v2 ?? [];
+    const ret = input.tables.value_retention_v2 ?? [];
+    const timing = input.tables.timing_v2 ?? [];
+    const journeys = input.tables.expense_journeys_v2 ?? [];
+    const coverage = input.tables.measurement_coverage_v2 ?? [];
+    const cuts = cutovers(input);
+    const cutoverDone = cuts.length > 0 && cuts.every((c) => c.week !== null);
+
+    // ── 7a. The page ─────────────────────────────────────────────────────────────────────────
+    const completeWeeks = [...new Set(weekly.filter((r) => str(r.week_complete) === 'true').map((r) => str(r.week_start)))].sort();
+    const week = completeWeeks[completeWeeks.length - 1] ?? null;
+    const prevWeek = week ? addDays(week, -7) : null;
+    const at = (w: string | null, field: string) => (w ? sumWhere(weekly, 'week_start', w, field) : 0);
+    const healthNotes: string[] = [];
+    if (coverage.length === 0) healthNotes.push('coverage pending');
+    for (const c of cuts) if (c.week === null) healthNotes.push(`${c.os} below ${pct1(CUTOVER_SHARE)} coverage (${c.latest})`);
+    const health = healthNotes.length ? `amber: ${healthNotes.join('; ')}` : 'green';
+
+    out.push('### 7a. The page', '');
+    const lines: string[] = [];
+    lines.push(`**Week:** ${week ? `${shortRange(week, addDays(week, 6))} (latest complete local week)` : 'pending: run weekly_money_task_users_v2.sql'} · data as of ${input.asOf} · measurement health: ${health}.`);
+    if (week) {
+        const returning = at(week, 'returning_wmtu');
+        const returningPrev = at(prevWeek, 'returning_wmtu');
+        const l28 = ret.filter((r) => str(r.metric) === 'l28');
+        lines.push(
+            `**Headline:** ${at(week, 'wmtu')} money-task users (${at(week, 'new_users')} new, ${at(week, 'retained_users')} retained, ${at(week, 'reactivated_users')} back), ${at(week, 'churned_users')} stopped.`,
+            `Returning WMTU ${returning} (last week ${returningPrev}; change: ${noiseOrSignal(returning, returningPrev)}). L28 money-task users ${l28.length ? sum(l28, 'achieved') : 'pending'}.`,
+        );
+    } else {
+        lines.push('**Headline:** pending (no complete week in weekly_money_task_users_v2.json).');
+    }
+
+    // A sign-up cohort is closed only when no member is still inside the window AND the cohort's own window
+    // is over (its last sign-up day + the window, final_design §F.1). Without the date, a month whose
+    // sign-ups so far are all 7+ days old reads as closed and flips back when the next one signs up.
+    const months = groupBy(act.filter((r) => str(r.cohort_kind) === 'month'), (r) => str(r.cohort_start));
+    const monthWindowEnd = (m: string): string => addDays(latestDate(months.get(m) ?? [], 'cohort_end'), 7);
+    const monthClosed = (m: string): boolean =>
+        sum(months.get(m) ?? [], 'immature_7d') === 0 && onOrAfter(input.asOf, monthWindowEnd(m));
+    const closedMonths = [...months.keys()].sort().filter(monthClosed);
+    const openMonths = [...months.keys()].filter((m) => !closedMonths.includes(m));
+    const pooled = closedMonths.slice(-4);
+    const pooledRows = pooled.flatMap((m) => months.get(m) ?? []);
+    const a2 = v2Rate(sum(pooledRows, 'first_task_7d'), sum(pooledRows, 'eligible_7d'));
+    lines.push(act.length === 0
+        ? '**First week:** pending: run activation_v2.sql.'
+        : `**First week:** A2.v2, last ${pooled.length} closed sign-up month(s) pooled (${pooled[0] ?? '-'} → ${pooled[pooled.length - 1] ?? '-'}): ${a2.text} reached a first money task within 7 local days [${a2.status}]; ${openMonths.length} cohort month(s) still immature (${sum(openMonths.flatMap((m) => months.get(m) ?? []), 'immature_7d')} accounts inside their window).`);
+
+    const w4 = ret.filter((r) => str(r.metric) === 'w4');
+    const w4Cohorts = groupBy(w4, (r) => str(r.period_start));
+    // closed_w4 = local today > sign-up + 28, so the month's window is over from its last day + 29.
+    const w4WindowEnd = (k: string): string => addDays(latestDate(w4Cohorts.get(k) ?? [], 'period_end'), 29);
+    const w4Closed = (k: string): boolean =>
+        sum(w4Cohorts.get(k) ?? [], 'immature') === 0 && onOrAfter(input.asOf, w4WindowEnd(k));
+    const matureW4 = [...w4Cohorts.keys()].filter(w4Closed).flatMap((k) => w4Cohorts.get(k) ?? []);
+    const w4Rate = v2Rate(sum(matureW4, 'achieved'), sum(matureW4, 'eligible'));
+    const s5b = ret.filter((r) => str(r.metric) === 's5b');
+    const s5bRate = v2Rate(sum(s5b, 'achieved'), sum(s5b, 'eligible'));
+    lines.push(ret.length === 0
+        ? '**Keeping going:** pending: run value_retention_v2.sql.'
+        : `**Keeping going:** W4 value retention for mature cohorts ${w4Rate.text} [${w4Rate.status}]; cadence-adjusted retention (S5b) ${s5bRate.text} [${s5bRate.status}].`);
+
+    const rev = input.revenue ?? null;
+    lines.push(rev === null
+        ? '**Money:** RevenueCat pending (revenue.json not supplied; never counted from profiles).'
+        : `**Money:** RevenueCat ${str(rev.paying_subscriptions, '?')} paying subscriptions, MRR £${str(rev.mrr_gbp, '?')}, new paid 28 d ${str(rev.new_paid_28d, 'not given')}, trials ${str(rev.trials_active, 'not given')} (as of ${str(rev.as_of, 'date not given')}).`);
+
+    if (week) {
+        const loggers = at(week, 'expense_typed_users');
+        const depth = v2Rate(at(week, 'expense_typed_2plus_days'), loggers);
+        const jAll = journeys.find((r) => str(r.week_start) === week && str(r.os) === 'all');
+        const save = jAll ? v2Rate(num(jAll.durable_people), num(jAll.started_people)) : null;
+        lines.push(`**Expense logging:** ${loggers} typed-expense loggers, depth ${depth.text} on 2+ days [${depth.status}]; ` +
+            (jAll
+                ? `journey completion ${save?.text} [${save?.status}${posthogPeriod(input, jAll) === 'provisional' ? ', provisional' : ''}], offline losses ${num(jAll.lost_people)} people.`
+                : 'journey completion and offline losses pending (expense_journeys_v2 for that week not supplied).'));
+    } else {
+        lines.push('**Expense logging:** pending.');
+    }
+
+    const expenseCells = timing.filter((r) => str(r.view) === 'expense' && str(r.day_part) !== '(time unknown)');
+    const byCell = groupBy(expenseCells, (r) => `${str(r.day_type)} ${str(r.day_part)}`);
+    const ranked = [...byCell.entries()].map(([k, l]) => [k, sum(l, 'user_normalised_share')] as [string, number]).sort((a, b) => b[1] - a[1]);
+    const windowUsers = expenseCells.length ? Math.max(...expenseCells.map((r) => num(r.window_users))) : 0;
+    lines.push(timing.length === 0
+        ? '**When:** pending: run timing_v2.sql.'
+        : ranked.length === 0
+            ? '**When:** zero (measured): no expense tasks in the last 28 local days.'
+            : `**When:** most expense tasks ${ranked[0][0]} (user-normalised share ${Math.round(ranked[0][1] * 1000) / 10}%, ${atLeast5(windowUsers)} accounts${windowUsers < 5 ? ': insufficient sample' : ''}).`);
+
+    lines.push(
+        '**Top friction:** _(from "Stash v2 · Expense journeys" J3/J4 at the review: blocked people per point)_',
+        '**Feature verdicts that changed:** _(decision matrix not in v1)_',
+        '**What people told us [SELF]:** _(feedback prompt answers with n and response rate, or "control disabled")_',
+        '**Readouts:** _(brief → result → decision)_',
+        '**Decisions this week:** _…_      **Next week\'s focus:** _one thing_',
+    );
+    out.push(lines.join('\n\n'), '');
+
+    // ── 7b. WMTU table ───────────────────────────────────────────────────────────────────────
+    out.push('### 7b. Weekly money-task users (classification v2)', '');
+    if (weekly.length === 0) out.push('_Pending: run weekly_money_task_users_v2.sql._', '');
+    else {
+        const byWeek = groupBy(weekly, (r) => str(r.week_start));
+        const rows: unknown[][] = [];
+        const quiet: string[] = [];
+        for (const w of [...byWeek.keys()].sort()) {
+            const list = byWeek.get(w) ?? [];
+            const complete = list.every((r) => str(r.week_complete) === 'true');
+            const markets = [...new Set(list.map((r) => str(r.market)))].sort(byMarket);
+            for (const market of [...markets, 'all']) {
+                const l = market === 'all' ? list : list.filter((r) => str(r.market) === market);
+                if (market !== 'all' && sum(l, 'wmtu') === 0 && sum(l, 'churned_users') === 0) {
+                    quiet.push(`${w} ${market}`);
+                    continue;
+                }
+                rows.push([
+                    shortRange(w, addDays(w, 6)), market, sum(l, 'wmtu'), sum(l, 'new_users'), sum(l, 'retained_users'),
+                    sum(l, 'reactivated_users'), complete ? sum(l, 'churned_users') : 'pending (week in progress)',
+                    sum(l, 'returning_wmtu'), sum(l, 'wmtu_lenient'),
+                    complete ? (sum(l, 'wmtu') === 0 ? 'zero (measured)' : 'ok') : 'immature (week in progress, not a drop)',
+                ]);
+            }
+        }
+        const capped = cap(rows, 'week');
+        out.push(
+            table(['Week', 'Market', 'WMTU', 'New', 'Retained', 'Reactivated', 'Churned', 'Returning', 'Lenient (sensitivity)', 'Status'], capped.rows), capped.note, '',
+            `_The all-market row always prints (0 is a measured zero). Market rows with no task and no churn are left out${quiet.length ? ` (${quiet.length} week-market rows)` : ''}. Churned prints only once the week is complete (Monday 12:00 UTC)._`, '',
+        );
+    }
+
+    // ── 7c. A2.v2 activation ─────────────────────────────────────────────────────────────────
+    out.push('### 7c. Activation A2.v2 (first money task within 7 local days of sign-up)', '');
+    if (act.length === 0) out.push('_Pending: run activation_v2.sql._', '');
+    else {
+        const monthRows = [...months.keys()].sort().map((m) => {
+            const l = months.get(m) ?? [];
+            const open = sum(l, 'immature_7d');
+            const closed = monthClosed(m);
+            const r = v2Rate(sum(l, 'first_task_7d'), sum(l, 'eligible_7d'));
+            const lenient = sum(l, 'first_task_7d_lenient');
+            return [m.slice(0, 7), sum(l, 'signups'), closed ? r.text : `${sum(l, 'first_task_7d')}/${sum(l, 'eligible_7d')} so far`, lenient,
+                closed ? r.status : open > 0 ? `immature (${open} still inside the window)` : `immature (cohort window closes ${monthWindowEnd(m) || '?'})`];
+        });
+        out.push(table(['Sign-up month', 'Sign-ups', 'First task ≤ 7 days', 'Incl. onboarding rows (lenient)', 'Status'], monthRows), '',
+            `Rolling pooled figure, last ${pooled.length} closed month(s): **${a2.text}** [${a2.status}].`, '');
+        const weeks = groupBy(act.filter((r) => str(r.cohort_kind) === 'week'), (r) => str(r.cohort_start));
+        const weekRows = [...weeks.keys()].sort().map((w) => {
+            const l = weeks.get(w) ?? [];
+            return [shortRange(w, addDays(w, 6)), sum(l, 'signups'), sum(l, 'eligible_7d'), sum(l, 'first_task_7d'), sum(l, 'immature_7d')];
+        });
+        out.push(table(['Sign-up week', 'Sign-ups', 'Window closed', 'First task ≤ 7 days', 'Still inside the window'], weekRows), '',
+            '_Weekly cohorts are counts only: too small for a rate. Read the monthly rows, and only once a cohort has closed._', '');
+    }
+
+    // ── 7d. Value retention ──────────────────────────────────────────────────────────────────
+    out.push('### 7d. Value retention (classification v2)', '');
+    if (ret.length === 0) out.push('_Pending: run value_retention_v2.sql._', '');
+    else {
+        const rows = [...w4Cohorts.keys()].sort().map((k) => {
+            const l = w4Cohorts.get(k) ?? [];
+            const open = sum(l, 'immature');
+            const closed = w4Closed(k);
+            const r = v2Rate(sum(l, 'achieved'), sum(l, 'eligible'));
+            return [k.slice(0, 7), sum(l, 'members'), closed ? r.text : `${sum(l, 'achieved')}/${sum(l, 'eligible')} so far`,
+                sum(l, 'achieved_lenient'),
+                closed ? r.status : open > 0 ? `immature (${open} still inside the window)` : `immature (cohort window closes ${w4WindowEnd(k) || '?'})`];
+        });
+        const l28 = ret.filter((r) => str(r.metric) === 'l28');
+        out.push(
+            table(['Sign-up month', 'Accounts', 'Task on local days 22–28 (W4)', 'Lenient', 'Status'], rows), '',
+            `L28 money-task users (last 28 complete local days): **${sum(l28, 'achieved')}** of ${sum(l28, 'members')} real accounts.`, '',
+            `Cadence-adjusted retention (S5b): of accounts with a task 29–56 local days ago, ${s5bRate.text} also had one in the last 28 [${s5bRate.status}].`, '',
+        );
+    }
+
+    // ── 7e. Expense journeys (PostHog) ───────────────────────────────────────────────────────
+    out.push('### 7e. Expense journeys (PostHog, analytics_schema 2)', '');
+    if (journeys.length === 0) out.push('_Pending: run expense_journeys_v2.hogql for each ISO week._', '');
+    else {
+        const rows = journeys.slice().sort((a, b) => str(a.week_start).localeCompare(str(b.week_start)) || str(a.os).localeCompare(str(b.os))).map((r) => {
+            const w = str(r.week_start);
+            const period = posthogPeriod(input, r);
+            const completion = v2Rate(num(r.durable_people), num(r.started_people));
+            const flows = num(r.started_journeys);
+            const partial = coverageStatus(input, w, str(r.os));
+            const status = [partial ?? completion.status, ...(period === 'provisional' ? ['provisional'] : [])].join(', ');
+            return [
+                shortRange(w, addDays(w, 6)), str(r.os, 'all'), num(r.started_people), completion.text, num(r.pending_people), num(r.lost_people),
+                flows > 0 ? `${num(r.durable_journeys)}/${flows}` : '0/0',
+                flows > 0 ? pct1(num(r.top_person_journeys) / flows) : 'n/a', num(r.immature_journeys), status,
+            ];
+        });
+        const capped = cap(rows, 'journey');
+        out.push(
+            table(['Week (UTC)', 'OS', 'People who started (user_open)', 'Completed (durable, user-weighted)', 'Pending', 'Lost (offline)', 'Journeys durable (flow-weighted)', 'Heaviest person\'s share', 'Not yet folded (< 24 h)', 'Status'], capped.rows), capped.note, '',
+            '_Completion = people with ≥ 1 durable journey ÷ people who started one. Durable = server confirmed, or every queued row synced within 7 days. A week is provisional until re-read a week later; partial coverage = fewer than 80% of that OS\'s active people sent schema 2._', '',
+        );
+    }
+
+    // ── 7f. When ─────────────────────────────────────────────────────────────────────────────
+    out.push('### 7f. When money tasks happen (local time, last 28 complete local days)', '');
+    if (timing.length === 0) out.push('_Pending: run timing_v2.sql._', '');
+    else {
+        const rows = timing.slice()
+            .sort((a, b) => [str(a.view), str(a.reminder_split), str(a.day_type), str(a.day_part)].join('|').localeCompare([str(b.view), str(b.reminder_split), str(b.day_type), str(b.day_part)].join('|')))
+            .map((r) => [str(r.view), str(r.reminder_split), str(r.day_type), str(r.day_part), num(r.tasks), atLeast5(num(r.users)),
+                num(r.users) < 5 ? '<5 accounts' : `${Math.round(num(r.user_normalised_share) * 1000) / 10}%`,
+                num(r.users) < 5 ? 'insufficient sample' : 'ok']);
+        const capped = cap(rows, 'cell');
+        out.push(
+            table(['View', 'Own reminder', 'Day type', 'Day part', 'Tasks', 'Accounts', 'User-normalised share', 'Status'], capped.rows), capped.note, '',
+            '_User-normalised: each account\'s tasks weigh 1 in total. Both reminders default to 20:30, so a reminder-time decision reads the "other times" rows of the expense view, never the raw peak. Balance check-ins are not in the expense view._', '',
+        );
+    }
+
+    // ── 7g. Measurement health ───────────────────────────────────────────────────────────────
+    out.push('### 7g. Measurement health (S8a coverage, cutover, S8b)', '');
+    if (coverage.length === 0) out.push('_Pending: run measurement_coverage_v2.hogql for each ISO week._', '');
+    else {
+        const rows = coverage.filter((r) => str(r.ota_update_id, '(all)') === '(all)')
+            .sort((a, b) => str(a.week_start).localeCompare(str(b.week_start)) || str(a.os).localeCompare(str(b.os)))
+            .map((r) => {
+                const d = num(r.signed_in_active);
+                const n = num(r.v2_senders);
+                const status = d < MIN_RATE_D ? 'insufficient sample' : n / d >= CUTOVER_SHARE ? 'cutover-ready' : 'partial coverage';
+                return [shortRange(str(r.week_start), addDays(str(r.week_start), 6)), str(r.os), d, v2Rate(n, d).text,
+                    posthogPeriod(input, r) === 'provisional' ? `${status}, provisional` : status];
+            });
+        out.push(table(['Week (UTC)', 'OS', 'Signed-in active people', 'Sending analytics_schema 2', 'Status'], rows), '');
+        out.push(cuts.map((c) => `- ${c.os}: ${c.week ? `cutover in the week of ${c.week}` : `legacy-only population so far (latest ${c.latest})`}`).join('\n'), '');
+    }
+    if (!cutoverDone) {
+        out.push('_S8b reconciliation (PostHog vs DB) is not reported before cutover on every platform._');
+    } else {
+        const finals = journeys.filter((r) => str(r.os) === 'all' && posthogPeriod(input, r) === 'final').map((r) => str(r.week_start)).sort();
+        const w = finals[finals.length - 1];
+        if (!w) out.push('_S8b: pending (no final expense_journeys_v2 week)._');
+        else {
+            const ph = num(journeys.find((r) => str(r.week_start) === w && str(r.os) === 'all')?.server_confirmed_people);
+            const db = sumWhere(weekly, 'week_start', w, 'expense_family_users');
+            const ratio = db > 0 ? ph / db : null;
+            out.push(table(['Week', 'PostHog people with a durable server-confirmed expense journey', 'DB accounts with an expense-family task', 'Ratio', 'Status'],
+                [[shortRange(w, addDays(w, 6)), ph, db, ratio === null ? 'n/a' : (Math.round(ratio * 100) / 100).toString(),
+                    ratio === null ? 'n/a' : ratio >= 0.9 && ratio <= 1.1 ? 'ok' : 'partial coverage']]), '',
+            '_Aggregates side by side (PostHog persons vs DB accounts; UTC vs local weeks): no row-level join. Outside 0.9–1.1 every PostHog journey chart for that week is partial coverage._');
+        }
+    }
+    return out.join('\n').trimEnd();
+}
+
 // ─── Entry points ───────────────────────────────────────────────────────────────────────────────
 
 export function renderScorecard(input: ScorecardInput): string {
@@ -575,7 +961,7 @@ export function renderScorecard(input: ScorecardInput): string {
         '',
         'Primary measure: **returning weekly value users** (section 4a), a new stricter baseline. Proposed decision thresholds (not forecasts): first-week repetition ≥ 20% and week-4 value retention ≥ 15%, each only after ≥ 50 eligible accounts.',
     ];
-    return [header.join('\n'), populations(input), acquisition(input), funnels(input), repetition(input), repeatValue(input), revenue(input), health(input)].join('\n\n') + '\n';
+    return [header.join('\n'), populations(input), acquisition(input), funnels(input), repetition(input), repeatValue(input), revenue(input), health(input), founderWeekly(input)].join('\n\n') + '\n';
 }
 
 function todayUtc(): string {

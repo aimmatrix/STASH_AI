@@ -19,6 +19,8 @@ export interface ExpenseLoggedEvent {
     amount: number;
     currencySymbol: string;
     entry: LogSheetEntry;
+    /** The expense journey that saved it (analytics: Undo and the feedback prompt carry it). */
+    journeyId?: string;
 }
 
 export function emitExpenseLogged(event: ExpenseLoggedEvent): void {

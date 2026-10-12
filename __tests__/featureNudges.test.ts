@@ -17,6 +17,7 @@ jest.mock('../lib/supabase', () => {
     const mockFeatureNudgeRows = new Set<string>();
     (globalThis as unknown as { __TEST_FEATURE_NUDGE_ROWS__: Set<string> }).__TEST_FEATURE_NUDGE_ROWS__ =
         mockFeatureNudgeRows;
+    (globalThis as unknown as { __TEST_FEATURE_NUDGE_DELETED__: string[][] }).__TEST_FEATURE_NUDGE_DELETED__ = [];
 
     return {
         supabase: {
@@ -43,6 +44,8 @@ jest.mock('../lib/supabase', () => {
                 delete: jest.fn(() => ({
                     eq: jest.fn((_col: string, userId: string) => ({
                         in: jest.fn(async (_nudgeCol: string, keys: string[]) => {
+                            (globalThis as unknown as { __TEST_FEATURE_NUDGE_DELETED__: string[][] })
+                                .__TEST_FEATURE_NUDGE_DELETED__.push([...keys]);
                             for (const k of keys) {
                                 mockFeatureNudgeRows.delete(`${userId}:${k}`);
                             }
@@ -67,12 +70,25 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     },
 }));
 
-import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS, resetAllNudges } from '../lib/featureNudges';
+import {
+    FEEDBACK_DISCOVERY_DONE_KEY,
+    FEEDBACK_PROMPT_STOP_KEY,
+    hasSeenNudge,
+    markNudgeSeen,
+    NUDGE_KEYS,
+    resetAllNudges,
+} from '../lib/featureNudges';
+import { supabase } from '../lib/supabase';
 
 beforeEach(() => {
     mockMemoryStore.clear();
     (globalThis as unknown as { __TEST_FEATURE_NUDGE_ROWS__?: Set<string> }).__TEST_FEATURE_NUDGE_ROWS__?.clear();
+    const deleted = (globalThis as unknown as { __TEST_FEATURE_NUDGE_DELETED__?: string[][] }).__TEST_FEATURE_NUDGE_DELETED__;
+    if (deleted) deleted.length = 0;
 });
+
+const deletedKeyLists = (): string[][] =>
+    (globalThis as unknown as { __TEST_FEATURE_NUDGE_DELETED__: string[][] }).__TEST_FEATURE_NUDGE_DELETED__;
 
 describe('featureNudges', () => {
     it('returns false for an unseen nudge', async () => {
@@ -115,5 +131,52 @@ describe('featureNudges', () => {
         expect(await hasSeenNudge('user-1', NUDGE_KEYS.siriQuickExpense)).toBe(false);
         expect(await hasSeenNudge('user-1', NUDGE_KEYS.shareGoalsWithFriends)).toBe(false);
         expect(await hasSeenNudge('user-1', NUDGE_KEYS.importSubsToFindThem)).toBe(false);
+    });
+
+    // The optional feedback prompt keeps its permanent stop and its once-per-account
+    // discovery question in the same table. "Reset tips" (Profile -> App & security)
+    // must never bring either back.
+    it('resetAllNudges deletes exactly the NUDGE_KEYS values and never the two feedback keys', async () => {
+        await markNudgeSeen('user-1', NUDGE_KEYS.siriQuickExpense, 'dismissed');
+        await markNudgeSeen('user-1', FEEDBACK_PROMPT_STOP_KEY, 'dismissed');
+        await markNudgeSeen('user-1', FEEDBACK_DISCOVERY_DONE_KEY, 'acted');
+
+        await resetAllNudges('user-1');
+
+        expect(deletedKeyLists()).toHaveLength(1);
+        expect([...deletedKeyLists()[0]].sort()).toEqual([...Object.values(NUDGE_KEYS)].sort());
+        expect(deletedKeyLists()[0]).not.toContain(FEEDBACK_PROMPT_STOP_KEY);
+        expect(deletedKeyLists()[0]).not.toContain(FEEDBACK_DISCOVERY_DONE_KEY);
+        expect(await hasSeenNudge('user-1', NUDGE_KEYS.siriQuickExpense)).toBe(false);
+        expect(await hasSeenNudge('user-1', FEEDBACK_PROMPT_STOP_KEY)).toBe(true);
+        expect(await hasSeenNudge('user-1', FEEDBACK_DISCOVERY_DONE_KEY)).toBe(true);
+    });
+
+    it('keeps the feedback keys out of NUDGE_KEYS, with their stable row names', () => {
+        expect(FEEDBACK_PROMPT_STOP_KEY).toBe('feedback_prompt_stop_v1');
+        expect(FEEDBACK_DISCOVERY_DONE_KEY).toBe('feedback_discovery_done_v1');
+        expect(Object.values(NUDGE_KEYS)).not.toContain(FEEDBACK_PROMPT_STOP_KEY);
+        expect(Object.values(NUDGE_KEYS)).not.toContain(FEEDBACK_DISCOVERY_DONE_KEY);
+    });
+
+    it('hasSeenNudge / markNudgeSeen accept the two feedback keys', async () => {
+        expect(await hasSeenNudge('user-1', FEEDBACK_PROMPT_STOP_KEY)).toBe(false);
+        expect(await hasSeenNudge('user-1', FEEDBACK_DISCOVERY_DONE_KEY)).toBe(false);
+        await markNudgeSeen('user-1', FEEDBACK_PROMPT_STOP_KEY, 'dismissed');
+        await markNudgeSeen('user-1', FEEDBACK_DISCOVERY_DONE_KEY, 'acted');
+        expect(await hasSeenNudge('user-1', FEEDBACK_PROMPT_STOP_KEY)).toBe(true);
+        expect(await hasSeenNudge('user-1', FEEDBACK_DISCOVERY_DONE_KEY)).toBe(true);
+        const upsert = (supabase.from as jest.Mock).mock.results
+            .map((r) => (r.value as { upsert: jest.Mock }).upsert)
+            .flatMap((fn) => fn.mock.calls.map((c) => c[0] as { nudge_key: string; reason: string }));
+        expect(upsert).toEqual(expect.arrayContaining([
+            expect.objectContaining({ nudge_key: 'feedback_prompt_stop_v1', reason: 'dismissed' }),
+            expect.objectContaining({ nudge_key: 'feedback_discovery_done_v1', reason: 'acted' }),
+        ]));
+    });
+
+    it('still fails closed for the feedback keys without a user', async () => {
+        expect(await hasSeenNudge('', FEEDBACK_PROMPT_STOP_KEY)).toBe(true);
+        expect(await hasSeenNudge('', FEEDBACK_DISCOVERY_DONE_KEY)).toBe(true);
     });
 });

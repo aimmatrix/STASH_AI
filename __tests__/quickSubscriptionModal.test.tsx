@@ -58,6 +58,7 @@ jest.mock('../lib/subscriptionDetector', () => ({
 }));
 
 import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
+import { Analytics } from '../lib/analytics';
 
 const nameInput = () => screen.UNSAFE_getAllByType(RNTextInput)[0];
 const amountInput = () =>
@@ -145,6 +146,35 @@ describe('QuickSubscriptionModal', () => {
         await pressSave();
         expect(mockConfirmSubscription).not.toHaveBeenCalled();
         expect(Alert.alert).toHaveBeenCalledWith('How many payments?', expect.any(String));
+    });
+
+    it('a saved BNPL plan reports whether a provider was named, never the name', async () => {
+        renderSheet();
+        fireEvent.changeText(nameInput(), 'Klarna sofa');
+        fireEvent.changeText(amountInput(), '50');
+        const [, bnplSwitch] = screen.UNSAFE_getAllByType(Switch);
+        fireEvent(bnplSwitch, 'valueChange', true);
+        fireEvent.changeText(screen.getByPlaceholderText('BNPL provider (optional)'), '  Klarna  ');
+        fireEvent.changeText(screen.getByPlaceholderText('Number of payments (e.g. 4)'), '4');
+        await pressSave();
+        await act(async () => { await Promise.resolve(); });
+
+        expect(mockConfirmSubscription).toHaveBeenCalledTimes(1);
+        expect(Analytics.bnplMarked).toHaveBeenCalledWith({ has_provider: true });
+        expect(JSON.stringify(jest.mocked(Analytics.bnplMarked).mock.calls)).not.toContain('Klarna');
+        expect(Alert.alert).not.toHaveBeenCalled();
+    });
+
+    it('a BNPL plan with no provider sends has_provider: false', async () => {
+        renderSheet();
+        fireEvent.changeText(nameInput(), 'Sofa');
+        fireEvent.changeText(amountInput(), '50');
+        const [, bnplSwitch] = screen.UNSAFE_getAllByType(Switch);
+        fireEvent(bnplSwitch, 'valueChange', true);
+        fireEvent.changeText(screen.getByPlaceholderText('Number of payments (e.g. 4)'), '3');
+        await pressSave();
+        await act(async () => { await Promise.resolve(); });
+        expect(Analytics.bnplMarked).toHaveBeenCalledWith({ has_provider: false });
     });
 
     it('clears the form when it is re-opened', async () => {

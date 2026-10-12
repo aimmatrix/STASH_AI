@@ -37,7 +37,7 @@
  *    an overlay pass `keyboardVerticalOffset={frame.y}`.
  * Pass a `ref` when you need to measure the container yourself.
  */
-import React, { createContext, forwardRef, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, forwardRef, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
     Animated,
     BackHandler,
@@ -51,6 +51,7 @@ import {
     type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
+import { noteBusySurface } from '../lib/analyticsBus';
 
 export type ScreenOverlayAnimation = 'none' | 'fade' | 'slide';
 
@@ -150,6 +151,25 @@ export const ScreenOverlay = forwardRef<View, ScreenOverlayProps>(function Scree
             );
         });
     }, []);
+
+    // An open overlay is a busy surface: the optional feedback card never shows over it.
+    const busyId = useId();
+    useEffect(() => {
+        if (!visible) return;
+        const name = `screen_overlay:${busyId}`;
+        try {
+            noteBusySurface(name, true);
+        } catch {
+            // analytics bus only; never reaches the overlay
+        }
+        return () => {
+            try {
+                noteBusySurface(name, false);
+            } catch {
+                // as above
+            }
+        };
+    }, [visible, busyId]);
 
     // Modal owned the hardware Back button for us; keep that behaviour, and
     // keep consuming the event so Back can't navigate underneath the overlay.

@@ -6,16 +6,34 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { CATEGORY_NAMES } from '../constants/Categories';
 import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import type { NotificationPermissionState } from './notificationPermission';
 import type { CheckInSource } from './balanceCheckIn';
+import { noteAnalyticsEvent } from './analyticsBus';
+import { LEGACY_EVENTS, isCanonicalEvent, validateCanonical, type CanonicalEventName } from './analyticsCatalogue';
+import type { IdentityResetCause } from './analyticsContext';
 import { featureForScreen, featureProps, screenFeatureProps } from './analyticsFeatures';
+import {
+  amountBand,
+  currencyIso,
+  recordPolicyViolation,
+  sanitizeProps,
+  type AmountBand,
+  type ErrorCode,
+} from './analyticsPolicy';
 import { posthog } from './posthog';
 import { normalizeScreenPath } from './screenTimer';
 import type { FriendRequestSendSource, FriendsOpenSource, FriendsUseArea, FriendsUseScreen } from './friendsTracking';
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 type JsonProps = { [key: string]: JsonValue };
+
+/** What `track()` accepts. The policy (lib/analyticsPolicy.ts) decides what is actually sent. */
+export type AnalyticsProps = Record<string, unknown>;
+
+/** The SDK's own property type, for the hand-off to `posthog.capture` / `posthog.screen`. */
+type CaptureProps = Parameters<typeof posthog.capture>[1];
 
 /**
  * Stamped on every funnel event of the current onboarding (onboarding_* and
@@ -45,22 +63,18 @@ export type SpendScanOutcomeKind =
  * replaced with a coarse band via this helper before it reaches PostHog.
  * Banding uses the absolute value, so sign/direction must be conveyed by a
  * separate prop (e.g. event name or a `direction` field) if needed.
+ * The one implementation lives in lib/analyticsPolicy.ts (same values).
  */
-export function amountBand(n: number): '0' | '<10' | '10-50' | '50-100' | '100-500' | '500+' {
-  const abs = Math.abs(n);
-  if (abs === 0) return '0';
-  if (abs < 10) return '<10';
-  if (abs < 50) return '10-50';
-  if (abs < 100) return '50-100';
-  if (abs < 500) return '100-500';
-  return '500+';
-}
+export { amountBand } from './analyticsPolicy';
 
 // ─── Identify ────────────────────────────────────────────────────────────────
 
 /**
  * Link the anonymous distinct ID to a known user ID.
  * Call this right after sign-in / sign-up.
+ *
+ * `first_seen_at` is NOT stamped here: it has one meaning, the account's
+ * `created_at`, set once by AuthContext's identify.
  */
 export function identifyUser(
   userId: string,
@@ -68,7 +82,6 @@ export function identifyUser(
 ): void {
   posthog.identify(userId, {
     $set: properties ?? {},
-    $set_once: { first_seen_at: new Date().toISOString() },
   });
 }
 
@@ -77,17 +90,26 @@ export function identifyUser(
  * how money reaches the user. Called whenever the mode is resolved or changed
  * (see hooks/useIncomeMode.ts) rather than at sign-in, because the mode lives on
  * the profile and isn't known at identify time.
+ *
+ * Fire-and-forget: it waits for the SDK's storage, then sets the property only
+ * while PostHog's current person is still this user (the same "still the same
+ * person" guard as lib/analyticsTraits.ts). It never identifies: AuthContext
+ * owns identify, and an identify per mode change was a $set + flag reload each.
  */
 export function setIncomeModeProperty(
   user: { id: string; is_anonymous?: boolean | null },
   incomeMode: string,
 ): void {
-  // Never identify the throwaway anonymous session the onboarding spend scan
+  // Never touch the throwaway anonymous session the onboarding spend scan
   // signs in: it would bind this device's PostHog person to that id, and the real
   // account's identify could not merge.
   if (user.is_anonymous === true) return;
   try {
-    identifyUser(user.id, { income_mode: incomeMode });
+    void Promise.resolve(typeof posthog.ready === 'function' ? posthog.ready() : undefined)
+      .then(() => {
+        if (posthog.getDistinctId() === user.id) setPersonProps({ income_mode: incomeMode });
+      })
+      .catch(() => {});
   } catch {
     // Analytics must never crash the app
   }
@@ -111,21 +133,93 @@ export function setPersonProps(
 
 // ─── Track ───────────────────────────────────────────────────────────────────
 
+type AnalyticsTestTap = (event: string, rawProps: Record<string, unknown> | undefined) => void;
+let testTap: AnalyticsTestTap | null = null;
+
 /**
- * Track a custom event.
+ * Tests only: see every event's props exactly as the builder produced them,
+ * BEFORE the policy runs (__tests__/analyticsForbiddenKeys.test.ts asserts on
+ * builder output, not only on what the sanitiser lets through). Pass null to
+ * remove it.
+ */
+export function __setAnalyticsTestTap(fn: AnalyticsTestTap | null): void {
+  testTap = fn;
+}
+
+function tapRaw(event: string, rawProps: Record<string, unknown> | undefined): void {
+  if (!testTap) return;
+  try {
+    testTap(event, rawProps);
+  } catch {
+    // A test hook must never change what is sent.
+  }
+}
+
+const LEGACY_EVENT_SET: ReadonlySet<string> = new Set(LEGACY_EVENTS);
+
+/**
+ * Track a custom event (analytics schema 2, final_design.md §B.5).
+ *
+ * 1. canonical name (lib/analyticsCatalogue.ts) → strict allowlist;
+ * 2. a name that is neither canonical nor a frozen legacy name is still sent,
+ *    sanitised, but counted (`policy_edits` + an 'unknown_event' violation);
+ * 3. the legacy sanitiser (lib/analyticsPolicy.ts) on every event;
+ * 4. `policy_edits` only when something was dropped/redacted, then the
+ *    feature-registry stamp LAST (callers can never override it);
+ * 5. the in-process bus (ask/error registry, subscribers), then PostHog.
+ *
+ * Never throws and never awaits: it is called on product paths. `timestamp`
+ * backdates the event (a reconstructed journey end); its local time comes from
+ * that instant in before_send.
  *
  * Usage:
  *   track('transaction_logged', { category: 'Food', amount_band: '10-50' });
  */
 export function track(
   event: string,
-  properties?: JsonProps
+  properties?: AnalyticsProps,
+  options?: { timestamp?: Date },
 ): void {
   try {
-    posthog.capture(event, { ...properties, ...featureProps(event) });
+    tapRaw(event, properties);
+    let props: Record<string, unknown> | undefined = properties;
+    let edits = 0;
+    if (isCanonicalEvent(event)) {
+      const checked = validateCanonical(event, props);
+      props = checked.props;
+      edits += checked.edits;
+    } else if (!LEGACY_EVENT_SET.has(event)) {
+      recordPolicyViolation({ event, key: '', rule: 'unknown_event' });
+      edits += 1;
+    }
+    const clean = sanitizeProps(event, props);
+    edits += clean.edits;
+    const finalProps: Record<string, unknown> = {
+      ...clean.props,
+      ...(edits > 0 ? { policy_edits: edits } : {}),
+      ...featureProps(event),
+    };
+    noteAnalyticsEvent(event, finalProps);
+    if (options?.timestamp) {
+      posthog.capture(event, finalProps as CaptureProps, { timestamp: options.timestamp });
+    } else {
+      posthog.capture(event, finalProps as CaptureProps);
+    }
   } catch {
     // Analytics must never crash the app
   }
+}
+
+/**
+ * A canonical event (final_design.md §A.2/§A.3). Identical to track(); the
+ * type only accepts catalogued canonical names, so a typo is a compile error.
+ */
+export function emit<E extends CanonicalEventName>(
+  event: E,
+  properties: AnalyticsProps,
+  options?: { timestamp?: Date },
+): void {
+  track(event, properties, options);
 }
 
 /**
@@ -147,13 +241,17 @@ export function screen(
   try {
     const keys = options?.params ? Object.keys(options.params).sort() : [];
     const name = normalizeScreenPath(pathname);
-    posthog.screen(name, {
-      previous_screen: options?.previous_screen ? normalizeScreenPath(options.previous_screen) : null,
-      param_keys: keys,
-      // true when the app came back from the background to this screen
-      ...(options?.resumed ? { resumed: true } : {}),
-      ...screenFeatureProps(name),
-    });
+    // The SDK's screen() is async: a rejection must not surface as an
+    // unhandled promise (only a synchronous throw reaches the catch below).
+    Promise.resolve(
+      posthog.screen(name, {
+        previous_screen: options?.previous_screen ? normalizeScreenPath(options.previous_screen) : null,
+        param_keys: keys,
+        // true when the app came back from the background to this screen
+        ...(options?.resumed ? { resumed: true } : {}),
+        ...screenFeatureProps(name),
+      }),
+    ).catch(() => {});
   } catch {
     // Analytics must never crash the app
   }
@@ -200,6 +298,81 @@ export type LogSheetEntry =
   | 'audit'
   | 'unknown';
 
+/**
+ * Schema-2 additive props on the legacy expense events (final_design.md §A.4).
+ * Spread AFTER the legacy props, so their meaning is unchanged; a key whose
+ * value is undefined is not sent.
+ */
+export interface ExpenseLegacyExtras {
+  /** The expense journey this record belongs to (lib/expenseJourney.ts). */
+  journey_id?: string;
+  direction?: 'expense' | 'income';
+  /** A stored currency code or symbol; sent as ISO 4217 via currencyIso(), omitted when unknown. */
+  currency_iso?: string | null;
+  persistence?: 'server_confirmed' | 'local_queued';
+}
+
+/** Where a sign-out started (`sign_out.surface`). */
+export type SignOutSurface = 'profile' | 'delete_save_step' | 'username_gate';
+
+/** Why the analytics identity was reset (`identity_reset.cause`, final_design.md §A.3). */
+export type { IdentityResetCause };
+
+/** Client purchase context from RevenueCat (`subscription_started` / `free_trial_started`). */
+export interface ClientPurchaseContext {
+  is_trial?: boolean;
+  /** RevenueCat period type of the active entitlement. */
+  period_type?: 'TRIAL' | 'INTRO' | 'NORMAL';
+  /** RevenueCat `Store` (APP_STORE, PLAY_STORE, ...). */
+  store?: string;
+  /** Lower case, the same vocabulary as the server's eventEnvironment(). */
+  environment?: 'sandbox' | 'production';
+}
+
+/**
+ * Every `onboarding_offer.reason` (components/onboarding/OfferStep.tsx): why
+ * the offer was skipped, or 'pending' for a purchase the store has not
+ * finished. Closed, so a store's raw message can never ride along as a reason.
+ */
+const ONBOARDING_OFFER_REASONS = [
+  'no_account',
+  'already_onboarded',
+  'timeout',
+  'already_pro',
+  'unavailable',
+  'error',
+  'pending',
+] as const;
+export type OnboardingOfferReason = (typeof ONBOARDING_OFFER_REASONS)[number];
+
+function isOnboardingOfferReason(reason: unknown): reason is OnboardingOfferReason {
+  return (ONBOARDING_OFFER_REASONS as readonly unknown[]).includes(reason);
+}
+
+/** A category from constants/Categories.ts, else 'Other' (custom and model categories never ship). */
+function knownCategory(category: unknown): string {
+  return typeof category === 'string' && CATEGORY_NAMES.includes(category) ? category : 'Other';
+}
+
+/** Only the keys whose value is defined (an absent extra sends nothing). */
+function definedOnly(extras: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(extras)) {
+    if (extras[key] !== undefined) out[key] = extras[key];
+  }
+  return out;
+}
+
+function expenseExtras(extras: ExpenseLegacyExtras | undefined): Record<string, unknown> {
+  if (!extras) return {};
+  return definedOnly({
+    journey_id: extras.journey_id,
+    direction: extras.direction,
+    currency_iso: currencyIso(extras.currency_iso),
+    persistence: extras.persistence,
+  });
+}
+
 /** Where Restore Purchases was tapped. */
 export type RestoreSurface = 'paywall' | 'customer_center' | 'upgrade';
 
@@ -207,7 +380,24 @@ export const Analytics = {
   // Auth
   signUp: () => track('sign_up'),
   signIn: () => track('sign_in'),
-  signOut: () => track('sign_out'),
+  // `surface` = where the sign-out started; `clears_local_data` = the path wipes
+  // AsyncStorage (Profile, the delete flow's save step), which also destroys any
+  // unsynced offline expenses (offline_queue_discarded measures that).
+  signOut: (props?: { surface: SignOutSurface; clears_local_data: boolean }) =>
+    track('sign_out', props && { surface: props.surface, clears_local_data: props.clears_local_data }),
+  // Fired immediately BEFORE every posthog.reset() (context/AuthContext.tsx).
+  identityReset: (cause: IdentityResetCause) => track('identity_reset', { cause }),
+  // After delete-user answered (or timed out), before local cleanup (app/(tabs)/profile.tsx).
+  accountDeletionResult: (p: {
+    outcome: 'deleted' | 'failed' | 'unconfirmed_timeout';
+    error_code?: ErrorCode;
+    error_status?: number;
+  }) =>
+    track('account_deletion_result', definedOnly({
+      outcome: p.outcome,
+      error_code: p.error_code,
+      error_status: p.error_status,
+    })),
   /** Sign-in email change started from Personal details (both confirmations still pending). */
   emailChangeRequested: () => track('email_change_requested'),
 
@@ -266,12 +456,24 @@ export const Analytics = {
 
   // The one-plan Pro offer between saving the plan and the reminder step.
   // `kind` = student (£3.99) or regular monthly; `skipped` carries `reason`.
+  // A store failure (`failed`) carries `error_code` (purchaseErrorCode), never
+  // the store's raw message: `reason` is sent only when it is one of the closed
+  // ONBOARDING_OFFER_REASONS, whatever a caller passes.
   onboardingOffer: (props: {
     action: 'viewed' | 'start_tapped' | 'not_now' | 'skipped' | 'code_sent' | 'verified' | 'switched_to_regular' | 'purchased' | 'cancelled' | 'failed';
     kind?: 'student' | 'regular';
     trial_days?: number | null;
-    reason?: string;
-  }) => track('onboarding_offer', { ...props, flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions', flow_version: flowVersion() }),
+    reason?: OnboardingOfferReason;
+    error_code?: ErrorCode;
+  }) => {
+    const { reason, ...rest } = props;
+    track('onboarding_offer', {
+      ...rest,
+      ...(isOnboardingOfferReason(reason) ? { reason } : {}),
+      flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions',
+      flow_version: flowVersion(),
+    });
+  },
 
   // Income mode — `surface` is where the change was made ('onboarding' | 'profile' | 'catch_up_card').
   incomeModeChanged: (props: { from: string; to: string; surface: string }) =>
@@ -291,31 +493,41 @@ export const Analytics = {
   // Exact amounts intentionally never leave the device — banded via amountBand().
   // `surface` (optional) says where the expense was logged, so logging can be
   // split by surface; call sites that pass none send no `surface` key at all.
-  transactionLogged: (props: {
-    category: string;
-    amount: number;
-    currency?: string | null;
-    surface?: TransactionLogSurface;
-    /** Quick Expense only: what opened the sheet. */
-    entry?: LogSheetEntry;
-    /** Quick Expense only: false when saved with the amount alone. */
-    named?: boolean;
-    /** Quick Expense only: logged for yesterday. */
-    backdated?: boolean;
-  }) =>
+  // `category` is one of constants/Categories.ts CATEGORY_NAMES, else 'Other':
+  // a custom or model-made category can be the merchant itself.
+  // `extras` (schema 2, additive): journey_id, direction, currency_iso, persistence.
+  // This is record volume, never "tasks done" (expense_journey_ended is the task row).
+  transactionLogged: (
+    props: {
+      category: string;
+      amount: number;
+      currency?: string | null;
+      surface?: TransactionLogSurface;
+      /** Quick Expense only: what opened the sheet. */
+      entry?: LogSheetEntry;
+      /** Quick Expense only: false when saved with the amount alone. */
+      named?: boolean;
+      /** Quick Expense only: logged for yesterday. */
+      backdated?: boolean;
+    },
+    extras?: ExpenseLegacyExtras,
+  ) =>
     track('transaction_logged', {
-      category: props.category,
+      category: knownCategory(props.category),
       amount_band: amountBand(props.amount),
       currency: props.currency ?? null,
       ...(props.surface ? { surface: props.surface } : {}),
       ...(props.entry ? { entry: props.entry } : {}),
       ...(props.named !== undefined ? { named: props.named } : {}),
       ...(props.backdated ? { backdated: true } : {}),
+      ...expenseExtras(extras),
     }),
   /** The Quick Expense sheet opened (fires once per open, before anything is typed). */
-  logSheetOpened: (props: { entry: LogSheetEntry }) => track('log_sheet_opened', props),
+  logSheetOpened: (props: { entry: LogSheetEntry }, extras?: { journey_id?: string }) =>
+    track('log_sheet_opened', { entry: props.entry, ...definedOnly({ journey_id: extras?.journey_id }) }),
   /** "Undo" on the logged toast removed the expense it just saved. */
-  transactionLogUndone: (props: { entry: LogSheetEntry }) => track('transaction_log_undone', props),
+  transactionLogUndone: (props: { entry: LogSheetEntry }, extras?: { journey_id?: string }) =>
+    track('transaction_log_undone', { entry: props.entry, ...definedOnly({ journey_id: extras?.journey_id }) }),
   potCreated: () => track('pot_created'),
   // Shake-to-log gesture: opt-in toggles and each recognised shake that opened
   // the Quick Expense sheet (fires before the sheet, so it counts attempts).
@@ -359,17 +571,29 @@ export const Analytics = {
   // (it needed more per day than the user could spare, and we said so). The
   // ratio of the two is the read on whether people are setting targets they
   // can actually hit.
+  // Money is banded here (schema 2): `*_per_day_band` + `currency_iso` from the
+  // optional `currency` (code or symbol); `days_left` is unchanged.
   goalReserveNotice: (props: {
     outcome: string;
     priority: string;
     reserved_per_day: number;
     required_per_day: number;
     days_left: number;
-  }) => track('goal_reserve_notice', props),
+    currency?: string | null;
+  }) =>
+    track('goal_reserve_notice', {
+      outcome: props.outcome,
+      priority: props.priority,
+      reserved_per_day_band: amountBand(props.reserved_per_day),
+      required_per_day_band: amountBand(props.required_per_day),
+      days_left: props.days_left,
+      ...definedOnly({ currency_iso: currencyIso(props.currency) }),
+    }),
   goalReserveAtlasHandoff: (props: { outcome: string; priority: string }) =>
     track('goal_reserve_atlas_handoff', props),
-  goalInviteShared: (props: { invite_code: string }) =>
-    track('goal_invite_shared', props),
+  // Intent to share (fired before the share sheet). No props: the invite code is
+  // a bearer code that lets anyone join the goal.
+  goalInviteShared: () => track('goal_invite_shared'),
 
   // Events — a goal with a date and event framing (lib/goalEvents.ts).
   //
@@ -689,10 +913,12 @@ export const Analytics = {
   // property people queried was never sent (it read null on every event), only `arm` was.
   // `offering_status` says why it is null when it is ('unavailable' = RevenueCat gave no offering,
   // 'expo_go' = no store in this build).
+  // `route_pattern` (schema 2) replaced `route`, whose weaker normaliser let a
+  // code through (`/join/CODE`): it is lib/screenTimer.ts normalizeScreenPath.
   paywallViewed: (props: {
     trigger: string;
-    /** The route under the paywall, a second "where" beside the trigger. */
-    route?: string;
+    /** The route under the paywall (normalizeScreenPath), a second "where" beside the trigger. */
+    route_pattern?: string;
     arm?: string;
     offering?: string | null;
     offering_status?: 'loaded' | 'unavailable' | 'expo_go';
@@ -721,7 +947,11 @@ export const Analytics = {
   // sent to PostHog (RevenueCat is the revenue source of truth); it stays in the signature so
   // callers need no change. `paid_intro` (2026-10-05) is the PostHog-safe marker for that case,
   // so intro and regular conversions can be told apart without a price in PostHog.
-  subscriptionStarted: (props: { product_id: string; price: number; currency?: string; arm?: string; trigger?: string; trial_length?: number; plan?: ProPlan; paid_intro?: boolean }) => {
+  // `source: 'client'` (schema 2) marks "the purchase UI reached success": billing
+  // truth is the server's subscription_* (source revenuecat_webhook). `is_trial`,
+  // `period_type`, `store` and `environment` (sandbox/production) come from
+  // RevenueCat's active entitlement, the same vocabulary as the server events.
+  subscriptionStarted: (props: { product_id: string; price: number; currency?: string; arm?: string; trigger?: string; trial_length?: number; plan?: ProPlan; paid_intro?: boolean } & ClientPurchaseContext) => {
     track('subscription_started', {
       product_id: props.product_id,
       arm: props.arm ?? null,
@@ -730,11 +960,18 @@ export const Analytics = {
       trial_length: props.trial_length ?? null,
       plan: props.plan ?? null,
       paid_intro: props.paid_intro ?? null,
+      source: 'client',
+      ...definedOnly({
+        is_trial: props.is_trial,
+        period_type: props.period_type,
+        store: props.store,
+        environment: props.environment,
+      }),
     });
   },
   subscriptionCancelled: () => track('subscription_cancelled'),
-  freeTrialStarted: (props?: { arm?: string; trigger?: string; trial_length?: number }) =>
-    track('free_trial_started', { ...props, offering: props?.arm ?? null }),
+  freeTrialStarted: (props?: { arm?: string; trigger?: string; trial_length?: number } & ClientPurchaseContext) =>
+    track('free_trial_started', { ...props, source: 'client', offering: props?.arm ?? null }),
   // Full-screen Pro welcome celebration. `trigger` is 'purchase' (fired from the
   // paywall success branches) or 'backfill' (the one-time catch-up for users who
   // were already Pro before it shipped) — keeping them separable stops the
@@ -747,11 +984,12 @@ export const Analytics = {
   proWelcomeDismissed: (props: { trigger: 'purchase' | 'backfill'; action: 'explored' | 'continued' }) =>
     track('pro_welcome_dismissed', props),
   // Exit surveys — churn reasons. `reason` is a stable id from
-  // lib/exitSurveyReasons (or 'skipped'); `detail` is free-text for "Other".
-  subscriptionCancelledSurvey: (props: { reason: string; detail?: string; was_pro: boolean }) =>
-    track('subscription_cancelled_survey', props),
-  accountDeletionSurvey: (props: { reason: string; detail?: string; was_pro: boolean }) =>
-    track('account_deletion_survey', props),
+  // lib/exitSurveyReasons (or 'skipped'); `has_detail` says free text was typed
+  // for "Other". The text itself goes only to Supabase exit_surveys, never here.
+  subscriptionCancelledSurvey: (props: { reason: string; has_detail: boolean; was_pro: boolean }) =>
+    track('subscription_cancelled_survey', { reason: props.reason, has_detail: props.has_detail, was_pro: props.was_pro }),
+  accountDeletionSurvey: (props: { reason: string; has_detail: boolean; was_pro: boolean }) =>
+    track('account_deletion_survey', { reason: props.reason, has_detail: props.has_detail, was_pro: props.was_pro }),
   // Fired when a user explicitly chooses to cancel (taps "Cancel subscription"
   // in-app, or the cancel option inside RevenueCat's Customer Center).
   subscriptionCancelIntent: (props?: { source?: string }) =>
@@ -874,9 +1112,10 @@ export const Analytics = {
   // `referral_referrer_rewarded` fires when their first activation pays the
   // REFERRER (status referrer_rewarded / referrer_capped); `referral_redeem_failed`
   // flags a failed redemption so the redeem→grant funnel's drop-off is visible.
-  // `reason` carries either a transient RPC error message or the server's
-  // terminal status (not_eligible / self / invalid_code) — the terminal cases
-  // also surface a one-time in-app banner via ReferralGrantedHost.tsx.
+  // `reason` is either 'rpc_error' (the redeem call itself failed; `error_code`
+  // / `error_status` say how, never the error text) or the server's terminal
+  // status (not_eligible / self / invalid_code) — the terminal cases also
+  // surface a one-time in-app banner via ReferralGrantedHost.tsx.
   // ── Back-to-school giveaway (docs/GIVEAWAY_BTS_2026.md) ──
   giveawayEntryShown: () => track('giveaway_entry_shown'),
   giveawayEntryDismissed: () => track('giveaway_entry_dismissed'),
@@ -897,8 +1136,12 @@ export const Analytics = {
   }) => track('referral_redeemed', props),
   referralOfferTrialDetected: (props: { referred_by_linked: boolean | null }) =>
     track('referral_offer_trial_detected', props),
-  referralRedeemFailed: (props: { reason: string }) =>
-    track('referral_redeem_failed', props),
+  referralRedeemFailed: (props: { reason: string; error_code?: ErrorCode; error_status?: number }) =>
+    track('referral_redeem_failed', definedOnly({
+      reason: props.reason,
+      error_code: props.error_code,
+      error_status: props.error_status,
+    })),
   referrerRewardClaimed: (props: { status: string; reward_days: number; referral_count: number }) =>
     track('referral_referrer_rewarded', props),
   // `referral_code_entered` fires when a user types a code into the sign-up
@@ -941,8 +1184,22 @@ export const Analytics = {
   // bank app shows. `direction` is how it moved against what we tracked.
   balanceCheckInOpened: (props: { source: CheckInSource }) =>
     track('balance_checkin_opened', props),
-  balanceCheckInSaved: (props: { direction: 'down' | 'up' | 'same'; source: CheckInSource }) =>
-    track('balance_checkin_saved', props),
+  // `extras` (schema 2, additive): `difference_band` = amountBand of the
+  // correction, with its `currency_iso`; `queue_flushed_first` = pending offline
+  // expenses were flushed before the save.
+  balanceCheckInSaved: (
+    props: { direction: 'down' | 'up' | 'same'; source: CheckInSource },
+    extras?: { difference_band?: AmountBand; currency_iso?: string | null; queue_flushed_first?: boolean },
+  ) =>
+    track('balance_checkin_saved', {
+      direction: props.direction,
+      source: props.source,
+      ...definedOnly({
+        difference_band: extras?.difference_band,
+        currency_iso: currencyIso(extras?.currency_iso),
+        queue_flushed_first: extras?.queue_flushed_first,
+      }),
+    }),
   balanceCheckInLabelled: (props: { category: string }) =>
     track('balance_checkin_labelled', props),
   // Friend requests (2026-09-28). The Home card is on trial: `source` says
@@ -1005,8 +1262,11 @@ export const Analytics = {
   // `savePlanCreated` fires when the user taps "Start a Save Plan" on a RED verdict.
   affordabilityCheck: (p: { verdict: string; has_price: boolean; is_pro: boolean }) =>
     track('affordability_check', p),
-  productDiscoveryView: (p: { query: string; count: number }) =>
-    track('product_discovery_view', p),
+  // `query_source` says which fallback produced the shopping query
+  // (item_query | item_label | default); the query itself is AI text taken from
+  // the user's chat and never leaves the device.
+  productDiscoveryView: (p: { query_source: 'item_query' | 'item_label' | 'default'; count: number }) =>
+    track('product_discovery_view', { query_source: p.query_source, count: p.count }),
   productCardTap: (p: { retailer: string; fit_tag: string; sponsored: boolean }) =>
     track('product_card_tap', p),
   affiliateLinkClick: (p: { retailer: string }) =>
@@ -1056,8 +1316,8 @@ export const Analytics = {
   receiptScanned: (p: { items: number }) =>
     track('receipt_scanned', p),
   // "Scan receipt" card on the expense form (Quick Expense / Log expense sheet) — 2026-09-19.
-  expenseReceiptScanned: (p: { surface: 'quick_expense' | 'log_sheet' }) =>
-    track('expense_receipt_scanned', p),
+  expenseReceiptScanned: (p: { surface: 'quick_expense' | 'log_sheet' }, extras?: { journey_id?: string }) =>
+    track('expense_receipt_scanned', { surface: p.surface, ...definedOnly({ journey_id: extras?.journey_id }) }),
   receiptTaxHeuristic: (p: { direction: 'dropped' | 'missing'; currency: string; items: number }) =>
     track('receipt_tax_heuristic', p),
   receiptTaxCorrected: (p: { direction: 'dropped' | 'missing'; currency: string }) =>
@@ -1134,8 +1394,9 @@ export const Analytics = {
 
   // BNPL tracking (Feature H-B) — added 2026-06-23.
   // Fires when the user saves a subscription and toggles is_bnpl=true.
-  bnplMarked: (p: { provider: string | null }) =>
-    track('bnpl_marked', p),
+  // `has_provider` only: the provider name is typed by the user.
+  bnplMarked: (p: { has_provider: boolean }) =>
+    track('bnpl_marked', { has_provider: p.has_provider }),
 
   // Debt-advice pointer (Feature H-C) — added 2026-06-23.
   // `debtAdviceShown` fires on DebtAdviceCard mount; `context` is 'audit'|'debt_help'.
@@ -1180,14 +1441,16 @@ export const Analytics = {
   settleRejected: () => track('settle_rejected'),
 
   // Screenshot scan → subscription reconcile sheet — added 2026-07-01.
-  scanSubscriptionPromptShown: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
-    track('scan_subscription_prompt_shown', p),
-  scanSubscriptionAdded: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
-    track('scan_subscription_added', p),
-  scanSubscriptionDateFixed: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
-    track('scan_subscription_date_fixed', p),
-  scanSubscriptionDeclined: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
-    track('scan_subscription_declined', p),
+  // No merchant fingerprint (schema 2): the old djb2 `merchant_hash` was
+  // reversible for any known merchant name.
+  scanSubscriptionPromptShown: (p: { cycle: string; source: 'scan' }) =>
+    track('scan_subscription_prompt_shown', { cycle: p.cycle, source: p.source }),
+  scanSubscriptionAdded: (p: { cycle: string; source: 'scan' }) =>
+    track('scan_subscription_added', { cycle: p.cycle, source: p.source }),
+  scanSubscriptionDateFixed: (p: { cycle: string; source: 'scan' }) =>
+    track('scan_subscription_date_fixed', { cycle: p.cycle, source: p.source }),
+  scanSubscriptionDeclined: (p: { cycle: string; source: 'scan' }) =>
+    track('scan_subscription_declined', { cycle: p.cycle, source: p.source }),
 
   // Goals save/withdraw funnel — added 2026-07-01.
   // `priority` is the goal's high/medium/low band, so contribution volume can be
@@ -1218,15 +1481,6 @@ export const Analytics = {
     track('goal_coach_fallback', p),
   goalCoachFeedback: (p: { helpful: boolean; state: string }) =>
     track('goal_coach_feedback', p),
-
-  /** Privacy-safe merchant fingerprint for scan-subscription analytics. */
-  merchantHash(merchant: string): string | undefined {
-    const n = merchant.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!n) return undefined;
-    let h = 5381;
-    for (let i = 0; i < n.length; i += 1) h = ((h << 5) + h) ^ n.charCodeAt(i);
-    return (h >>> 0).toString(16);
-  },
 };
 
 // ─── Activation (fire once per install) ───────────────────────────────────────
@@ -1236,6 +1490,30 @@ export const Analytics = {
 // module (its posthog-react-native import breaks un-mocked jest suites).
 // Re-exported here for convenience.
 export { ACTIVATED_FLAG_KEY } from './activationFlag';
+
+/**
+ * `activated` and `sign_up` are captured directly (track() drops every `$`
+ * key, and these two need `$set_once`). Their own props still go through the
+ * sanitiser and the bus like any other event. `$set_once` keeps its shape and
+ * timestamps; the code it copies (`activation_action`, `signup_method`) is the
+ * sanitised one, which is the caller's code itself for every real input.
+ */
+function setOnceCaptureProps<P extends Record<string, unknown>>(
+  event: string,
+  props: P,
+  setOnce: (codes: Record<string, unknown>) => Record<string, unknown>,
+): Record<string, unknown> {
+  tapRaw(event, { ...props, $set_once: setOnce(props) });
+  const clean = sanitizeProps(event, props);
+  const finalProps: Record<string, unknown> = {
+    ...clean.props,
+    ...(clean.edits > 0 ? { policy_edits: clean.edits } : {}),
+    $set_once: setOnce(clean.props),
+    ...featureProps(event),
+  };
+  noteAnalyticsEvent(event, finalProps);
+  return finalProps;
+}
 
 /**
  * Fire the `activated` event exactly once per install — the first time the user
@@ -1250,14 +1528,11 @@ export async function markActivatedOnce(firstAction: string): Promise<void> {
     if (already) return;
     await AsyncStorage.setItem(ACTIVATED_FLAG_KEY, new Date().toISOString());
     try {
-      posthog.capture('activated', {
-        first_action: firstAction,
-        $set_once: {
-          activated_at: new Date().toISOString(),
-          activation_action: firstAction,
-        },
-        ...featureProps('activated'),
-      });
+      const activatedAt = new Date().toISOString();
+      posthog.capture('activated', setOnceCaptureProps('activated', { first_action: firstAction }, (codes) => ({
+        activated_at: activatedAt,
+        activation_action: codes.first_action,
+      })) as CaptureProps);
     } catch {
       // analytics must never crash the app
     }
@@ -1284,11 +1559,11 @@ export async function markSignUpOnce(method: string): Promise<void> {
     if (already) return;
     await AsyncStorage.setItem(SIGNUP_FLAG_KEY, new Date().toISOString());
     try {
-      posthog.capture('sign_up', {
-        method,
-        $set_once: { signed_up_at: new Date().toISOString(), signup_method: method },
-        ...featureProps('sign_up'),
-      });
+      const signedUpAt = new Date().toISOString();
+      posthog.capture('sign_up', setOnceCaptureProps('sign_up', { method }, (codes) => ({
+        signed_up_at: signedUpAt,
+        signup_method: codes.method,
+      })) as CaptureProps);
     } catch {
       // analytics must never crash the app
     }

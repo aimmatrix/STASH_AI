@@ -89,6 +89,7 @@ import { WEB_AUDIT_TRANSLATIONS } from './webAuditStrings';
 import { STATEMENT_SCAN_TRANSLATIONS } from './statementScanStrings';
 import { SPEND_PLAN_TRANSLATIONS } from './spendPlanStrings';
 import { PAYDAY_CATCH_UP_TRANSLATIONS } from './paydayCatchUpStrings';
+import { FEEDBACK_PROMPT_TRANSLATIONS } from './feedbackPromptStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -355,6 +356,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // "Goodbye daily, hello weekly" swipe deck (2026-10-06, lib/weeklyStsIntro.ts).
     // "Ask Atlas" is already a generic source.
     Object.assign(table, WEEKLY_STS_INTRO_TRANSLATIONS[code]);
+    // Optional feedback card after a Quick Expense save (components/FeedbackPromptCard.tsx,
+    // shipped dark). "Not now", "Something else" and "A friend" are already generic sources.
+    Object.assign(table, FEEDBACK_PROMPT_TRANSLATIONS[code]);
     return table;
 }
 

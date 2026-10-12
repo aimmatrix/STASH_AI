@@ -114,6 +114,9 @@ import { requestComebackSheet } from '../../lib/comebackSheetEvents';
 import { markDone as markSpendPlanDone } from '../../lib/spendPlanStore';
 import { DASHBOARD_INVALIDATE_EVENT } from '../../lib/offlineEvents';
 import type { LogSheetEntry } from '../../lib/analytics';
+import { safeEmit } from '../../lib/analyticsPolicy';
+import type { EntryPoint } from '../../lib/analyticsCatalogue';
+import { noteExpenseEntryPoint } from '../../lib/expenseJourney';
 import { RoastMeModal } from '../../components/RoastMeModal';
 import { CoachStylePrompt } from '../../components/CoachStylePrompt';
 import { ScanGiftPopup } from '../../components/ScanGiftPopup';
@@ -1248,6 +1251,8 @@ export default function DashboardScreen() {
     if (reason !== 'interrupted') {
       void markTourSeen(user?.id, reason === 'skipped' ? 'dismissed' : 'acted');
     }
+    // The tour pushes its slide's route right after this close: say where a scan journey came from.
+    if (meta?.route === '/scan-expenses') safeEmit(() => noteExpenseEntryPoint('feature_tour_scan'));
     Analytics.featureTourClosed({
       reason,
       slide_id: meta?.slideId ?? null,
@@ -1579,6 +1584,7 @@ export default function DashboardScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     closeScanGift();
     try { Analytics.scanGiftUsed(); } catch { /* best-effort */ }
+    safeEmit(() => noteExpenseEntryPoint('scan_gift'));
     router.push('/scan-expenses' as Href);
   }, [closeScanGift, router]);
 
@@ -2084,15 +2090,19 @@ export default function DashboardScreen() {
   // (launch review 2026-09-27, 5.2): amount-only, closes on Save, works
   // offline. The dashboard's old sheet and its 30% shake-to-add overlay are
   // gone. From Home the form carries the Add money switch.
-  const openLogSheet = useCallback((entry: LogSheetEntry) => {
+  const openLogSheet = useCallback((entry: LogSheetEntry, entryPoint?: EntryPoint) => {
     requestQuickExpenseOpen({
       entry,
+      // Analytics only: the feature tour and What's New open it as `home` too.
+      ...(entryPoint ? { entryPoint } : {}),
       // The offline fallback screen doesn't mount AddCashModal, so there is
       // no Add money to switch to there.
       onAddMoney: entry === 'offline' ? undefined : () => setAddCashVisible(true),
     });
   }, []);
   const handleOpenBottomSheet = useCallback(() => openLogSheet('home'), [openLogSheet]);
+  const handleTourLogSpend = useCallback(() => openLogSheet('home', 'feature_tour'), [openLogSheet]);
+  const handleWhatsNewLogSpend = useCallback(() => openLogSheet('home', 'whats_new'), [openLogSheet]);
 
   // Quick Expense commits after it closes and tells the dashboard (its data
   // hook listens for the same event). The feed and the subscription card
@@ -3319,7 +3329,7 @@ export default function DashboardScreen() {
                   <Timer size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>{t('runway_widget_title')}</Text>
                 </Pressable>
-                <Pressable ph-label="home.scan-today" style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/scan-expenses' as Href); }} accessibilityRole="button" accessibilityLabel="Scan today's transaction screenshots">
+                <Pressable ph-label="home.scan-today" style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); safeEmit(() => noteExpenseEntryPoint('home_daily_scan')); router.push('/scan-expenses' as Href); }} accessibilityRole="button" accessibilityLabel="Scan today's transaction screenshots">
                   <ScanLine size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>Daily Scan</Text>
                 </Pressable>
@@ -3781,7 +3791,7 @@ export default function DashboardScreen() {
               taxRoute={regionResolved && isUk ? '/uk-tax' : '/region-tax'}
               currencySymbol={currencySymbol}
               hero={tourHero}
-              onLogSpend={handleOpenBottomSheet}
+              onLogSpend={handleTourLogSpend}
               onClose={handleTourClose}
             />
           )}
@@ -3793,7 +3803,7 @@ export default function DashboardScreen() {
               slides={whatsNewSlides}
               currencySymbol={currencySymbol}
               hero={tourHero}
-              onLogSpend={handleOpenBottomSheet}
+              onLogSpend={handleWhatsNewLogSpend}
               onClose={handleWhatsNewClose}
             />
           )}

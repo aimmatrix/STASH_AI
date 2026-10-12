@@ -39,10 +39,10 @@ const mockBumpStreak = jest.fn(async (_id: string) => {});
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: (id: string) => mockBumpStreak(id) }));
 const mockCancelCheckIn = jest.fn(async () => {});
 let mockPending = [0, 0];
-const mockFlush = jest.fn(async (_client: unknown) => ({ synced: 0, failed: 0, parked: 0, started: true }));
+const mockFlush = jest.fn(async (_client: unknown, _onComplete?: unknown, _opts?: unknown) => ({ synced: 0, failed: 0, parked: 0, started: true }));
 jest.mock('../lib/offlineQueue', () => ({
     getPendingCount: jest.fn(async () => mockPending.shift() ?? 0),
-    flushQueueSafe: (client: unknown) => mockFlush(client),
+    flushQueueSafe: (client: unknown, onComplete?: unknown, opts?: unknown) => mockFlush(client, onComplete, opts),
 }));
 jest.mock('../lib/notificationService', () => ({ cancelDailyCheckInReminder: () => mockCancelCheckIn() }));
 const mockCancelToday = jest.fn(async (_id: string) => {});
@@ -146,7 +146,25 @@ describe('saveBalanceCheckIn', () => {
         expect(mockInvalidate).toHaveBeenCalledWith('balance-checkin');
         expect(mockBumpStreak).toHaveBeenCalledWith('u1');
         expect(mockCancelCheckIn).toHaveBeenCalled();
-        expect(Analytics.balanceCheckInSaved).toHaveBeenCalledWith({ direction: 'down', source: 'reminder' });
+        // No currency given: no money band either (a band is never sent without its currency).
+        expect(Analytics.balanceCheckInSaved).toHaveBeenCalledWith({ direction: 'down', source: 'reminder' }, { queue_flushed_first: false });
+    });
+
+    it('adds the correction band with its currency, and whether the queue was flushed first', async () => {
+        mockPending = [2, 0];
+        mockRpc.mockResolvedValue({ data: { difference: -17.6, transaction_id: 'tx1' }, error: null });
+        await saveBalanceCheckIn('u1', 212.4, 'reminder', 'GBP');
+        expect(Analytics.balanceCheckInSaved).toHaveBeenCalledWith(
+            { direction: 'down', source: 'reminder' },
+            { queue_flushed_first: true, difference_band: '10-50', currency_iso: 'GBP' },
+        );
+        expect(mockFlush).toHaveBeenCalledWith(expect.anything(), undefined, { trigger: 'balance_checkin' });
+    });
+
+    it('a throwing analytics builder never fails the saved check-in', async () => {
+        (Analytics.balanceCheckInSaved as jest.Mock).mockImplementationOnce(() => { throw new Error('analytics down'); });
+        mockRpc.mockResolvedValue({ data: { difference: -4, transaction_id: 'tx1' }, error: null });
+        await expect(saveBalanceCheckIn('u1', 96, 'reminder', '£')).resolves.toEqual({ direction: 'down', amount: 4, transactionId: 'tx1' });
     });
 
     // One reminder per person per day: today's daily reminder stands down once
@@ -185,7 +203,7 @@ describe('saveBalanceCheckIn', () => {
         await expect(saveBalanceCheckIn('u1', 2424.38, 'reminder')).resolves.toEqual({ direction: 'same', amount: 0, transactionId: null });
         expect(mockRpc).not.toHaveBeenCalled();
         expect(mockBumpStreak).toHaveBeenCalledWith('u1');
-        expect(Analytics.balanceCheckInSaved).toHaveBeenCalledWith({ direction: 'same', source: 'reminder' });
+        expect(Analytics.balanceCheckInSaved).toHaveBeenCalledWith({ direction: 'same', source: 'reminder' }, { queue_flushed_first: false });
     });
 
     it('still saves a real change when the tracked balance is known', async () => {

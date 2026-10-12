@@ -50,6 +50,7 @@ import { resolveBnplTotal, bnplExtraOverSimpleSum, planTotal } from '../lib/bnpl
 import { confirmSubscription } from '../lib/subscriptionDetector';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { Analytics } from '../lib/analytics';
+import { safeEmit } from '../lib/analyticsPolicy';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { supabase } from '../lib/supabase';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
@@ -226,7 +227,8 @@ export function QuickSubscriptionModal({ visible, onClose, suspended = false }: 
                 } catch {
                     // Best-effort — BNPL metadata write failure does not block the main save.
                 }
-                Analytics.bnplMarked({ provider: bnplProvider.trim() || null });
+                // Whether a provider was named, never the typed name.
+                safeEmit(() => Analytics.bnplMarked({ has_provider: !!bnplProvider.trim() }));
             }
         } catch {
             Alert.alert(

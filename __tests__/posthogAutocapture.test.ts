@@ -52,6 +52,25 @@ describe('POSTHOG_AUTOCAPTURE_OPTIONS', () => {
     expect(JSON.stringify(els)).not.toContain('PostHogProvider');
   });
 
+  it('captures ph-label only: never testID (built from ids, e.g. family-add-friend-${user_id})', () => {
+    expect(POSTHOG_AUTOCAPTURE_OPTIONS.propsToCapture).toEqual(['ph-label']);
+    const els = tap(
+      chain([
+        {
+          memoizedProps: { testID: 'family-add-friend-3f2b8c1e-9d4a-4b7e-8a1c-0123456789ab', 'ph-label': 'family.add' },
+          elementType: { displayName: 'Pressable' },
+        },
+        { memoizedProps: { testID: 'row-42' }, elementType: { displayName: 'Row' } },
+        provider,
+      ]),
+    );
+    expect(els[0]['attr__ph-label']).toBe('family.add');
+    const payload = JSON.stringify(els);
+    expect(payload).not.toContain('testID');
+    expect(payload).not.toContain('3f2b8c1e');
+    expect(payload).not.toContain('row-42');
+  });
+
   it('without ignoreLabels the provider name would leak (documents the bug)', () => {
     const posthog = { autocapture: jest.fn() };
     autocaptureFromTouchEvent(

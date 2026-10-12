@@ -51,6 +51,8 @@ import { isHourlyPayType } from '../../lib/hourlyPay';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { fetchMemorySettings, subscribeMemoriesChanged } from '../../lib/atlasMemory';
 import { Analytics } from '../../lib/analytics';
+import { noteIdentityResetCause } from '../../lib/analyticsContext';
+import { errorCode, safeEmit } from '../../lib/analyticsPolicy';
 import { useSolonCharacter } from '../../hooks/useSolonCharacter';
 import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
 import { friendsRequestsCopy } from '../../components/friends/friendsCopy';
@@ -61,7 +63,7 @@ import { SOLON_SWEAR_ROW_TITLE } from '../../lib/solonSwearing';
 import { useSolonSwearingSwitch } from '../../hooks/useSolonSwearingSwitch';
 import { NEEDS_ATTENTION_ROUTE } from '../../lib/navigation';
 import { OFFLINE_QUEUE_CHANGED_EVENT } from '../../lib/offlineEvents';
-import { getDeadLetterCount } from '../../lib/offlineQueue';
+import { getDeadLetterCount, measureOfflineDiscard } from '../../lib/offlineQueue';
 import {
     COACH_INTENSITY_LABEL,
     COACH_STYLE_ROW_A11Y_HINT,
@@ -420,11 +422,17 @@ export default function Profile() {
         );
     };
 
-    const _doSignOut = async () => {
+    const _doSignOut = async (surface: 'profile' | 'delete_save_step' = 'profile') => {
         setLoggingOut(true);
         try {
+            safeEmit(() => Analytics.signOut({ surface, clears_local_data: true }));
+            // The SIGNED_OUT this causes reads it: identity_reset{cause:'user_sign_out'}.
+            safeEmit(() => noteIdentityResetCause('user_sign_out'));
             // Clear all local cache so the next user starts fresh
             resetProSyncState();
+            // Analytics only, never awaited: it starts its queue reads now, before
+            // the clear below (unsynced expenses this clear destroys, backlog B1).
+            safeEmit(() => measureOfflineDiscard('sign_out'));
             await AsyncStorage.clear();
             const { error } = await supabase.auth.signOut();
             if (error) {
@@ -486,7 +494,7 @@ export default function Profile() {
             setDeleteSurveyVisible(false);
             InteractionManager.runAfterInteractions(() => {
                 if (route === SAVE_ACTION_SIGN_OUT) {
-                    void _doSignOut();
+                    void _doSignOut('delete_save_step');
                 } else if (route === SAVE_ACTION_SUPPORT) {
                     void Linking.openURL(LEGAL_URLS.support).catch(() => {});
                 } else {
@@ -514,6 +522,8 @@ export default function Profile() {
         const finalizeLocalCleanup = async () => {
             try {
                 resetProSyncState();
+                // Analytics only, never awaited (see _doSignOut).
+                safeEmit(() => measureOfflineDiscard('account_delete'));
                 await AsyncStorage.clear();
                 await supabase.auth.signOut({ scope: 'local' });
             } catch (cleanupErr) {
@@ -545,16 +555,22 @@ export default function Profile() {
                     : null;
 
             if (parsedError) {
+                safeEmit(() => Analytics.accountDeletionResult({ outcome: 'failed', ...errorCode(parsedError) }));
                 console.error('Delete account error:', parsedError);
                 showDeleteFailure(parsedError.message, parsedError.status);
                 setDeletingAccount(false);
                 return;
             }
 
+            // Sent as the account being deleted, before the cleanup signs it out.
+            safeEmit(() => Analytics.accountDeletionResult({ outcome: 'deleted' }));
+            safeEmit(() => noteIdentityResetCause('account_deleted'));
             await finalizeLocalCleanup();
         } catch (err: any) {
             console.error('Delete account error:', err);
             if (err?.message === 'timeout') {
+                safeEmit(() => Analytics.accountDeletionResult({ outcome: 'unconfirmed_timeout' }));
+                safeEmit(() => noteIdentityResetCause('account_deleted'));
                 await finalizeLocalCleanup();
                 Alert.alert(
                     'Deletion in Progress',
@@ -568,6 +584,7 @@ export default function Profile() {
                         500: 'Could not delete your account right now. Please try again.',
                     },
                 });
+                safeEmit(() => Analytics.accountDeletionResult({ outcome: 'failed', ...errorCode(parsedError) }));
                 showDeleteFailure(parsedError.message, parsedError.status);
                 setDeletingAccount(false);
             }

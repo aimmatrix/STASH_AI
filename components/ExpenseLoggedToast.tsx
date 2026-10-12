@@ -40,6 +40,7 @@ import { useVaultUnlocked } from './BiometricVault';
 import { accent, border, surface, text } from '../constants/designTokens';
 import { usePlanWeek } from '../hooks/usePlanWeek';
 import { Analytics } from '../lib/analytics';
+import { noteBusySurface } from '../lib/analyticsBus';
 import { requestComebackSheet } from '../lib/comebackSheetEvents';
 import { EXPENSE_LOGGED_EVENT, type ExpenseLoggedEvent } from '../lib/expenseLoggedEvents';
 import { comebackOverState } from '../lib/heroPlanLine';
@@ -173,11 +174,11 @@ export function ExpenseLoggedToast() {
         undoClaimed.current = true;
         setUndoing(true);
         if (timer.current) clearTimeout(timer.current);
-        const { userId, id, entry } = logged;
+        const { userId, id, entry, journeyId } = logged;
         // A pending review ask must not land mid-Undo; the count only drops once the delete succeeds.
         cancelPendingExpenseAskForReview(userId);
         await dismissSolonFlags(userId, id);
-        const { error } = await deleteTransaction({ userId, id })
+        const { error } = await deleteTransaction({ userId, id, analytics: { surface: 'toast_undo', journeyId } })
             .catch((e: unknown) => ({ error: e }));
         hide();
         if (error) {
@@ -185,9 +186,25 @@ export function ExpenseLoggedToast() {
             return;
         }
         undoExpenseLoggedForReview(userId);
-        try { Analytics.transactionLogUndone({ entry }); } catch { /* best-effort */ }
+        try { Analytics.transactionLogUndone({ entry }, { journey_id: journeyId }); } catch { /* best-effort */ }
         emitDashboardInvalidate('quick-expense-undo');
     };
+
+    // While the toast or its Undo is on screen, the optional feedback card waits.
+    useEffect(() => {
+        try {
+            noteBusySurface('expense_toast', (!!logged && unlocked) || undoing);
+        } catch {
+            // analytics bus only; never reaches the toast
+        }
+        return () => {
+            try {
+                noteBusySurface('expense_toast', false);
+            } catch {
+                // as above
+            }
+        };
+    }, [logged, unlocked, undoing]);
 
     if (!logged || !unlocked) return null;
 

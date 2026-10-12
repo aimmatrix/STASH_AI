@@ -33,6 +33,25 @@ const lib = require('../scripts/posthog/lib.cjs') as {
     properties: { $set: Record<string, unknown> };
   }[];
   parseIdList: (text: string) => { ids: string[]; rejected: string[] };
+  sellFunnelSqlV2: (notInternal?: string) => string;
+  appSql: () => string;
+  realSql: () => string;
+  signedInSql: () => string;
+  populationExpr: () => string;
+  v2Sql: () => string;
+  prodV2Sql: () => string;
+  prodAnySql: () => string;
+  localTimeExpr: () => string;
+  clockOkSql: () => string;
+  rcProdSql: () => string;
+  statusExpr: (n: string, d: string, avail?: string) => string;
+  canonicalFilterSql: () => string;
+  osExpr: () => string;
+  parseSetupArgs: (argv: string[]) => { mode?: string; error?: string; only?: string | null; projectFilters?: boolean };
+  MANAGED_MARKER: string;
+  isManagedInsight: (insight: unknown, managedDashboardIds: unknown) => boolean;
+  managedDescription: (description: string) => string;
+  legacyDescription: (o: { reason: string; see: string; description: string; max?: number }) => string;
 };
 
 const registry = require('../lib/analyticsFeatures.json') as {
@@ -309,5 +328,182 @@ describe('parseEnvFile', () => {
 
   it('returns an empty object for empty input', () => {
     expect(lib.parseEnvFile('')).toEqual({});
+  });
+});
+
+describe('parseSetupArgs (C1: no flag ever falls through to a write)', () => {
+  const writes = (argv: string[]) => lib.parseSetupArgs(argv).mode === 'apply';
+
+  it.each([
+    [[]],
+    [['--verfiy']],
+    [['--help']],
+    [['-h']],
+    [['--only=x']],
+    [['--dry-run', '--apply']],
+    [['--report', '--project-filters']],
+    [['--verify', '--project-filters']],
+    [['--apply', '--only=x']],
+    [['--project-filters']],
+    [['apply']],
+  ])('%j never yields a write mode', (argv) => {
+    expect(writes(argv as string[])).toBe(false);
+  });
+
+  it('errors on no mode, an unknown flag, or two modes', () => {
+    expect(lib.parseSetupArgs([]).error).toMatch(/choose exactly one/);
+    expect(lib.parseSetupArgs(['--verfiy']).error).toBe('unknown argument(s): --verfiy');
+    expect(lib.parseSetupArgs(['--dry-run', '--apply']).error).toMatch(/choose exactly one/);
+    expect(lib.parseSetupArgs(['--only=x']).error).toMatch(/choose exactly one/);
+    expect(lib.parseSetupArgs(['--report', '--project-filters']).error).toBe('--project-filters needs --apply');
+    expect(lib.parseSetupArgs(['--apply', '--only=x']).error).toBe('--only=<name> works with --verify only');
+  });
+
+  it('returns help, and the read-only modes with their options', () => {
+    expect(lib.parseSetupArgs(['--help'])).toEqual({ mode: 'help' });
+    expect(lib.parseSetupArgs(['--dry-run'])).toEqual({ mode: 'dry-run', only: null, projectFilters: false });
+    expect(lib.parseSetupArgs(['--verify', '--only=Unmapped'])).toEqual({ mode: 'verify', only: 'unmapped', projectFilters: false });
+    expect(lib.parseSetupArgs(['--report'])).toEqual({ mode: 'report', only: null, projectFilters: false });
+  });
+
+  it('only --apply writes, and only --apply --project-filters touches the project filter', () => {
+    expect(lib.parseSetupArgs(['--apply'])).toEqual({ mode: 'apply', only: null, projectFilters: false });
+    expect(lib.parseSetupArgs(['--apply', '--project-filters'])).toEqual({ mode: 'apply', only: null, projectFilters: true });
+    expect(writes(['--apply', '--project-filters'])).toBe(true);
+  });
+});
+
+describe('setup.mjs end to end (no network, no key)', () => {
+  const { spawnSync } = require('node:child_process') as typeof import('node:child_process');
+  const pathMod = require('node:path') as typeof import('node:path');
+  // An unroutable host: any request at all would fail and exit non-zero.
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [pathMod.join('scripts', 'posthog', 'setup.mjs'), ...args], {
+      cwd: pathMod.join(__dirname, '..'),
+      env: { ...process.env, POSTHOG_HOST: 'http://127.0.0.1:9', POSTHOG_PERSONAL_API_KEY: '' },
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+
+  it('a misspelt mode exits 2 with the usage, before doing anything', () => {
+    const out = run('--verfiy');
+    expect(out.status).toBe(2);
+    expect(out.stdout).toBe('');
+    expect(out.stderr).toContain('unknown argument(s): --verfiy');
+    expect(out.stderr).toContain('usage: node scripts/posthog/setup.mjs <mode>');
+  });
+
+  it('--dry-run prints the 12 v2 tiles and the LEGACY prefixes without writing', () => {
+    const out = run('--dry-run');
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain('Dashboard: Stash v2 · Expense journeys');
+    expect(out.stdout).toContain('Dashboard: Stash v2 · Measurement health');
+    for (const id of ['J1', 'J2', 'J3', 'J4', 'J5', 'J6', 'J7', 'J8', 'J9', 'H1', 'H2', 'H3']) {
+      expect(out.stdout).toMatch(new RegExp(`v2 · ${id} .*\\[v2\\]`));
+    }
+    expect(out.stdout).toMatch(/Totals: 12 v2 tiles on 2 v2 dashboards \(12 built\)/);
+    expect(out.stdout).toContain('Weekly retention (all users)  [LEGACY] app-open retention (presence; includes foreground resumes), not value');
+    // The launch dashboard (launchQueries.cjs) is pre-schema-2 too: all 14 of its tiles carry the prefix.
+    expect(out.stdout.match(/^ {2}\d+\. Launch · .*\[LEGACY\]/gm) ?? []).toHaveLength(14);
+    expect(out.stdout).toMatch(/Launch · Onboarding step drop-off \(30d\) {2}\[LEGACY\] .*\(C16\)/);
+    expect(out.stdout).toContain('only merged with --apply --project-filters');
+    expect(out.stdout).toContain('(no writes performed; nothing was sent to PostHog)');
+  });
+});
+
+describe('C7: the client-reported paywall funnel', () => {
+  it('counts only subscription_started sent by the app SDK, never a server event without `source`', () => {
+    const fsMod = require('node:fs') as typeof import('node:fs');
+    const pathMod = require('node:path') as typeof import('node:path');
+    const text = fsMod.readFileSync(pathMod.join(__dirname, '..', 'scripts', 'posthog', 'setup.mjs'), 'utf8');
+    const at = text.indexOf("name: 'subscription_started (client)'");
+    expect(at).toBeGreaterThan(0);
+    const step = text.slice(at, text.indexOf('],', at));
+    expect(step).toContain("eventProp('$lib', 'exact', ['posthog-react-native'])");
+  });
+});
+
+describe('managed insights (C3)', () => {
+  it('marks every description it writes, once', () => {
+    expect(lib.MANAGED_MARKER).toBe(' [managed: scripts/posthog]');
+    expect(lib.managedDescription('Hello.')).toBe('Hello. [managed: scripts/posthog]');
+    expect(lib.managedDescription(lib.managedDescription('Hello.'))).toBe('Hello. [managed: scripts/posthog]');
+  });
+
+  it('manages an insight on a plan dashboard or carrying the marker, and nothing else', () => {
+    const managed = new Set([11, 12]);
+    expect(lib.isManagedInsight({ name: 'x', dashboards: [99, 12] }, managed)).toBe(true);
+    expect(lib.isManagedInsight({ name: 'x', dashboards: [], description: 'old [managed: scripts/posthog]' }, managed)).toBe(true);
+    expect(lib.isManagedInsight({ name: 'x', dashboards: [99], description: 'Made by hand.' }, managed)).toBe(false);
+    expect(lib.isManagedInsight({ name: 'x' }, [11])).toBe(false);
+    expect(lib.isManagedInsight({ name: 'x', dashboards: [11] }, [11])).toBe(true);
+    expect(lib.isManagedInsight({ name: 'x', dashboards: [{ id: 12 }] }, managed)).toBe(true);
+    expect(lib.isManagedInsight(null, managed)).toBe(false);
+  });
+
+  it('LEGACY descriptions keep the prefix whole and fit PostHog\'s 400 chars with the marker', () => {
+    const short = lib.legacyDescription({ reason: 'counts exposure as use (C4).', see: 'Stash v2 · Measurement health', description: 'Old text.' });
+    expect(short).toBe('LEGACY (pre analytics_schema 2 semantics): counts exposure as use (C4). See "Stash v2 · Measurement health". Old text.');
+    const long = lib.legacyDescription({ reason: 'r', see: 'Stash v2 · Expense journeys', description: 'word '.repeat(200) });
+    expect(long.startsWith('LEGACY (pre analytics_schema 2 semantics): r. See "Stash v2 · Expense journeys". word')).toBe(true);
+    expect(long.endsWith('…')).toBe(true);
+    expect(lib.managedDescription(long).length).toBeLessThanOrEqual(400);
+  });
+});
+
+describe('v2 HogQL predicates (final_design §F.2)', () => {
+  it('builds each macro exactly', () => {
+    expect(lib.appSql()).toBe("properties.$lib = 'posthog-react-native'");
+    expect(lib.realSql()).toBe(lib.notInternalSql());
+    expect(lib.signedInSql()).toBe('person_id IN (SELECT id FROM persons WHERE notEmpty(toString(properties.first_seen_at)))');
+    expect(lib.populationExpr()).toBe(
+      "multiIf(person_id IN (SELECT id FROM persons WHERE toString(properties.is_internal) = 'true'), 'internal', "
+        + "person_id IN (SELECT id FROM persons WHERE notEmpty(toString(properties.first_seen_at))), 'signed_in', 'anonymous_unlabelled')",
+    );
+    expect(lib.v2Sql()).toBe('ifNull(toInt(properties.analytics_schema), 0) >= 2');
+    expect(lib.prodV2Sql()).toBe(
+      "toString(properties.app_environment) = 'production' AND coalesce(toString(properties.$is_emulator), 'false') != 'true'",
+    );
+    expect(lib.prodAnySql()).toBe(
+      "coalesce(nullIf(toString(properties.app_environment), ''), 'pre_v2') IN ('production', 'pre_v2') AND coalesce(toString(properties.$is_emulator), 'false') != 'true'",
+    );
+    expect(lib.localTimeExpr()).toBe("addMinutes(toTimeZone(timestamp, 'UTC'), toInt(properties.utc_offset_min))");
+    expect(lib.clockOkSql()).toBe(
+      "((toHour(addMinutes(toTimeZone(timestamp, 'UTC'), toInt(properties.utc_offset_min))) - toInt(properties.local_hour) + 24) % 24) IN (0, 1, 23)",
+    );
+    expect(lib.rcProdSql()).toBe("toString(properties.source) = 'revenuecat_webhook' AND toString(properties.environment) = 'production'");
+    expect(lib.statusExpr('n', 'd', 'a')).toBe("multiIf(a = 0, 'unavailable', d < 20, 'insufficient sample', n = 0, 'zero (measured)', 'ok')");
+    expect(lib.statusExpr('n', 'd')).toBe("multiIf(1 = 0, 'unavailable', d < 20, 'insufficient sample', n = 0, 'zero (measured)', 'ok')");
+    expect(lib.osExpr()).toBe(
+      "multiIf(notEmpty(coalesce(toString(properties.$os_name), '')), toString(properties.$os_name), "
+        + "isNull(toInt(properties.$app_build)), 'unknown', toInt(properties.$app_build) >= 100, 'iOS', 'Android')",
+    );
+  });
+
+  it('canonical charts read APP AND REAL AND V2 AND PROD_V2', () => {
+    expect(lib.canonicalFilterSql()).toBe(`(${lib.appSql()} AND ${lib.realSql()} AND ${lib.v2Sql()} AND ${lib.prodV2Sql()})`);
+  });
+});
+
+describe('sellFunnelSqlV2 (C6): person-joined, RevenueCat truth, trials apart from paid', () => {
+  const sql = lib.sellFunnelSqlV2();
+
+  it('joins by person and only counts gates whose 7-day purchase window has closed', () => {
+    expect(sql).toContain('LEFT JOIN p ON p.pid = g.pid AND p.feature = g.feature');
+    expect(sql).toContain('LEFT JOIN s ON s.pid = g.pid');
+    expect(sql).toContain('timestamp >= now() - INTERVAL 37 DAY AND timestamp < now() - INTERVAL 7 DAY');
+    expect(sql).not.toContain('free_trial_started');
+  });
+
+  it('reads purchases from RevenueCat production only and separates trials from paid starts', () => {
+    expect(sql).toContain(`event = 'subscription_started' AND ${lib.rcProdSql()}`);
+    expect(sql).toContain("minIf(timestamp, toString(properties.period_type) = 'TRIAL') AS trial_ts");
+    expect(sql).toContain("minIf(timestamp, toString(properties.period_type) IN ('NORMAL', 'INTRO')) AS paid_ts");
+    expect(sql).toContain('if(uniq(g.pid) >= 20,');
+    expect(sql).toMatch(/LIMIT \d+$/);
+  });
+
+  it('keeps the old builder for the legacy tile', () => {
+    expect(lib.sellFunnelSql()).toContain("event = 'free_trial_started'");
   });
 });
