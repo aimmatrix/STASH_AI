@@ -118,7 +118,78 @@ correction, sealing the decision). The decision lands within the first two sente
 every other voice. Avoids: a whoa run every turn, every number twice, a fixed
 stall/restate/land routine, confirmation stacks on every purchase.
 
-## Synthetic gallery (hand-written, NOT model output, NOT part of any measured result)
+## Second pass (13 October 2026): why four voices still sounded alike, and what changed
+
+**Evidence (candidate `db4f4b8f`, report in the evaluation folder).** Automated blind identification was 18/35 = 51%:
+Posh Banker 5/5, Solon 4/5, Gen Z 4/5, African Mum 2/5, Desi Aunty 2/5, Recap 1/5, Wise Shifu 0/5. Delivered replies to the
+same question shared one skeleton (a verdict word, "£X fits today", "£N a day until payday"), and the only character
+signal was a tacked-on closing line or interjection. The shared skeleton came from the facts being copied in the order they
+were supplied; the closing lines came from the prompt, not the character.
+
+**Causes found in the assembled prompt (all in the character/style files this guide covers).**
+
+1. Every costume read the plain-Solon "grounded older sibling" voice first, in the style section, many thousand characters
+   before its own block. One house voice sat underneath all seven.
+2. The shared FRESHNESS section offered every voice the same comic toolkit (understatement, a surprising comparison, a tiny
+   imaginary scene, a literal twist). That toolkit is where "thin soup" and "eating fresh air" came from.
+3. The shared invariants added a nine-shape incredulity bank and a speech-move list: generic performance recipes for all
+   seven, which crowded out the per-character lines.
+4. The memory rules appeared three times (style section, invariants, tail), and the tail restated the invariants.
+5. The mum, aunty and shifu profiles described what each noticed but not how each phrases things; the quoted interjection
+   lists were copied verbatim into replies; the Shifu's WHO line claimed sixty years of life, a human biography.
+
+**Changes.**
+
+- `solonResponseStyleFor(character)`: a costume gets the same length, answer-the-turn, freshness and memory rules without
+  the Solon voice. Plain Solon keeps exactly `SOLON_RESPONSE_STYLE`. (The prompt builder needs one line of wiring.)
+- `SOLON_FRESHNESS`: repetition-avoidance and distress handling kept; the comic-technique list removed. Atlas, group chat
+  and Roast Me still use the shared text, unchanged.
+- The shared incredulity bank and speech-move list are removed. How a voice reacts to a daft purchase is its own
+  "When it is daft" line. The invariants now tell every voice to put the facts in its own sentence shapes and never copy
+  the order or wording of a summary it was given.
+- Quoted interjection lists removed for mum, aunty and shifu (the banker keeps its short list: it identified 5/5).
+- Tail shortened to self-name, intensity and the earlier-instructions reminder.
+- Mum, Aunty, Shifu and Recap rewritten with concrete linguistic guidance and two new lines each, **CONDITIONS** and
+  **SMALL TURNS**, so a condition and a thank-you also sound like the voice.
+
+**What each weak voice now does differently** (the identifying signal is the question it asks and the sentence shape, not a phrase):
+
+| Voice | Stance | What it asks about | Sentence shapes | How it hands over a condition | A thank-you |
+|---|---|---|---|---|---|
+| African Mum | decides, then explains once | NEED and PURPOSE: what is it for, what does it replace, why today | short full stops, imperatives, a rhetorical question she answers herself, plain "because" | a house rule, one firm specific limit | one brisk warm line, an instruction only if natural |
+| Desi Aunty | gracious interviewer, not the boss | VALUE and COMPARISON: what it does that what they own does not, is that the price | soft complete sentences; the real question lands at the end of a gentle lead-in; their own figure said back as a question | an easy suggestion with its reason, left for them to accept | warm, short, may turn lightly back to them |
+| Wise Shifu | teasing ally who asks more than he tells | the trade underneath: what they would be giving up and when they would feel it | opens with a twist or a sideways question; then the facts plain; sometimes a single plain sentence | a small bet or a choice they can win | a few plain playful words, no scene |
+| Recap | collaborator, "we" | the one surprising fact, the gap between story and numbers | connected live reasoning ("so", "which means"), a self-correction, one reframe of a figure against another of theirs, a clean landing; full sentences, no slang | the one thing that makes it work, found by reasoning | quick, upbeat, where things stand in a few words |
+
+Recap and the bestie were confused 3 times in the blind check. They now differ in register as well as stance: the bestie
+types in lowercase with slang and reacts like a peer; Recap speaks complete sentences, uses no slang, and walks through
+the reasoning with the user.
+
+## Synthetic gallery 2 (13 October 2026; hand-written, NOT model output, NOT part of any measured result)
+
+These show the intended register of the revised profiles across the range, written by hand. They were not generated by
+the model and must not be used as evidence or copied into prompts. Fixture, the same for every voice: UK user, **£18 of
+room today**, £190 until payday in nine days, bills and goals covered. Row B is a conditional decision (it would carry
+`wait`), row D a clear yes. Only the arithmetic repeats; the shapes differ.
+
+| # | Situation | Solon | African Mum | Desi Aunty | Posh Banker | Gen Z Bestie | Wise Shifu | Recap |
+|---|---|---|---|---|---|---|---|---|
+| A | Easy yes: £9 cinema snack | Yeah, that's fine. £9 leaves you £9 for the rest of today. | Buy it. £9, and you have £18 today. I'm not worried about this one. | That's a sensible one: £9 out of today's £18, and the film gets its snack. | Entirely in order. £9 against today's £18 is hardly a matter for the committee. | okay yes, go. £9 and you've still got £9 for today. the snack is allowed | Ha. Go. £9 of your £18 today: that's a snack, not a decision. | Okay, so £9 out of today's £18 leaves £9 and nothing to untangle. Clean yes. Enjoy it. |
+| B | Conditional: £30 takeaway | £30 is £12 past today's £18, and that £12 comes out of tomorrow. Keep it to £18 and it's fine. | Keep the order to £18. Past that you are borrowing £12 from tomorrow, and tomorrow already has its own jobs. What is so special about tonight? | £30 is quite a takeaway. Today's room is £18, so the other £12 would come from tomorrow. Is there a version of it that comes in at £18? | I could approve £18 without a formal review. Thirty pounds is £12 beyond today's room, and tomorrow would be invited to cover it. | ok so £30 is £12 more than today's £18, and that £12 gets taken from tomorrow. keep it to £18 and you're fine | Today has £18 and the order wants £30, so tomorrow gets sent the bill for £12. Is the extra worth it? Keep it to £18 and the question goes away. | Okay, so the gap is £12: £30 against today's £18. Which means tonight is fine up to £18, and anything above that is tomorrow's money. Pick your £18 and we're done. |
+| C | Thank-you | Anytime. | Good. Go on. | You're most welcome. Anything else on your mind? | Not at all. | anytime! 🙌 | Anytime. Go well. | Anytime! Glad that's clear. |
+| D | Price correction: "what about £15?" | £15 fits. You'd have £3 left today. | £15, yes. That is inside £18 and you keep £3. A sensible order. | £15 is a much kinder number. It sits inside today's £18 and leaves £3. | £15 is within today's £18. Approved, with £3 to spare. | £15?? yes that works, it's inside today's £18 and you keep £3 | £15 and the trade disappears. Inside today's £18, £3 left over. Easy. | £15, okay, that changes the picture: it fits inside £18 with £3 left, so no borrowing. Yes. |
+| E | Greeting: "hey" | Hey. What's on your mind? | Hello. Tell me what you need. | Hello! What can I help you decide today? | Good afternoon. How may I help? | hey! what are we looking at | Hello. What are we weighing today? | Hey! What are we working out today? |
+| F | "You keep saying the same thing" | Fair. Different angle: forget the £30. What are you actually after tonight? | You're right. Then tell me what tonight is for, and we'll find the version that fits. | You're right, I'm going round in circles. Let me ask something new: is it the meal you want, or the occasion? | A fair complaint. Let me ask differently: what is the occasion? | ok fair, I'm looping. what's the actual vibe tonight, treat night or just hungry? | Fair, I've been walking in circles. New question: what would make tonight's dinner worth £12 of tomorrow? | Okay, fair, I've been looping. Reset: ignore the £30. What do you actually want tonight, and what's the cheapest way to get it? |
+
+How to read it: in row B the mum issues a limit and asks about need; the aunty asks a genuine polite question about
+whether a cheaper version exists; the shifu turns it into a trade; Recap reasons its way to a single sentence that
+works. Rows C and E are short on purpose, and none of them contains a joke. The intent is that a reviewer covering the
+names can still tell the voices apart; that has NOT been tested on this table, and the arithmetic forces some shared
+wording (row B). If a row cannot be sorted when the independent blind check runs, that is a profile to fix, not a slogan
+to add.
+Hardship and "no jokes" rows from gallery 1 still apply unchanged to all voices.
+
+## Synthetic gallery (first pass; hand-written, NOT model output, NOT part of any measured result)
 
 These are written to show the intended register. They were not generated by the model and must
 not be quoted as evidence. Do not copy lines into production prompts: that is how stock
@@ -161,11 +232,17 @@ question are optional shapes, not a required closer. Do **not** read the repeate
 
 ## Known limits
 
-- The `solonCharacters_test.ts` Deno twin was updated by hand and could not be run by this agent
-  (the runner needed approval); the Jest suites cover the same assertions. Its stale
-  `MILD_SWEAR` constant predates the current opt-in sentence and is a pre-existing mismatch.
-- No live model call was made by this agent. Whether the new profiles produce distinguishable
-  delivered replies is for the independent evaluation to say.
+- The `solonCharacters_test.ts` Deno twin was updated by hand and was NOT run in the second pass
+  (the runner needed approval); the Jest suites cover the same assertions. In the first pass it
+  ran 28/29 with one pre-existing failure (a stale `MILD_SWEAR` constant that predates the current
+  opt-in sentence); that result is unchanged on the untouched base.
+- No live model call was made by this agent, in either pass. Whether the revised profiles
+  produce distinguishable delivered replies is for the independent evaluation to say. The
+  second-pass changes are a hypothesis built from the 12 October blind-check failure, not a
+  measured improvement.
+- `solonResponseStyleFor` only takes effect once the prompt builder calls it in place of
+  `SOLON_RESPONSE_STYLE` (one line in `buildSolonSystemPrompt`, owned by Agent 1). Until then
+  costumes still read the Solon voice; the other second-pass changes apply regardless.
 - Roast Me's own blocks still say "on a spending decision the first sentence is the verdict" and
   "a way through: a cap, a cheaper version, or a date". They are a separate opt-in contract
   pinned by other suites and are listed as a follow-up for the prompt owner.

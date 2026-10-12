@@ -83,7 +83,8 @@ describe('Solon characters — insult-the-decision licence', () => {
         expect(daft).toMatch(/about the purchase/i);
         // The shared licence names the "are you mad?" question once, for every character.
         expect(b).toMatch(/are you mad/i);
-        expect(b).toMatch(/SHAPES, NOT LINES/);
+        // The reaction is each character's own line; the shared block only says so.
+        expect(b).toContain('HOW YOU REACT TO A DAFT PURCHASE');
         // Behaviour, not a script: at most one short quoted illustration per character.
         expect((daft!.match(/"[^"]+"/g) ?? []).length).toBeLessThanOrEqual(1);
     });
@@ -319,12 +320,13 @@ describe('Solon characters — conversation memory and callbacks', () => {
         expect(b).toContain('REMEMBER THE CONVERSATION');
         expect(b).toContain('it is dead from that turn on');
         expect(b).toContain('never ask twice');
-        expect(b).toContain('never claim one');
+        expect(b).toContain('you know only the EARLIER CONVERSATIONS lines Stash gives you');
         expect(b).toContain('A callback to something THEY said beats a new joke');
+        // The tail is a short reminder, not a second copy of the memory rules.
         const t = solonCharacterTail(character);
-        expect(t).toContain('a callback to something THEY said');
-        expect(t).toContain('a stated dislike or request');
-        expect(t).toContain('stays in force for the WHOLE conversation until they change it');
+        expect(t).toContain('A stated dislike or request from any earlier turn');
+        expect(t).toContain('stays in force until they change it');
+        expect(t.length).toBeLessThan(800);
     });
 
     it.each(CHARACTERS)('%s treats "no jokes", "you repeated yourself" and a changed price as instructions, not as another purchase lecture', (character) => {
@@ -340,23 +342,24 @@ describe('Solon characters — conversation memory and callbacks', () => {
 // The product decision is unchanged (a question about the DECISION is banter,
 // a verdict on the person never is); what widens is the number of ways each
 // character can throw it, so "are you mad?" stops being the only swing.
-describe('Solon characters — the incredulity bank and speech moves', () => {
-    it.each(CHARACTERS)('%s carries the shared bank and the speech moves on every surface', (character) => {
+// 2026-10-13 second pass: the nine-shape incredulity bank and the speech-move
+// list were SHARED by every voice, so seven characters threw the same swing
+// (blind identification 51%, report candidate-db4f4b8f). The reaction to a daft
+// purchase is now each character's own "When it is daft" line; the shared
+// block only says it is that line, once, aimed at the decision, followed
+// straight away by the verdict.
+describe('Solon characters — daft-purchase reaction and interjections belong to the character', () => {
+    it.each(CHARACTERS)('%s has no shared bank of shapes and no shared speech-move list on any surface', (character) => {
         for (const surface of SURFACES) {
             const b = solonCharacterBlock(character, surface);
-            expect(b).toContain('THE INCREDULITY BANK');
-            expect(b).toContain('"are you mad?" is one option out of nine');
-            expect(b).toContain('the decision, never them');
-            expect(b).toContain('SPEECH MOVES');
-            expect(b).toContain('THESE ARE SHAPES, NOT LINES');
-            expect(b).toContain('Say the shape in YOUR register');
-            // The bank is written WITHOUT dialogue on purpose: quoted examples
-            // in a shared block turned up verbatim in two different characters
-            // on the 2026-09-20 bench, and one of them broke that character's
-            // own no-raised-voice rule.
-            expect(b).not.toContain('Blink twice');
-            // The bank must not become a licence to skip the verdict.
+            expect(b).toContain('HOW YOU REACT TO A DAFT PURCHASE');
+            expect(b).toContain('"Are you mad?" is one possible shape out of many, never the reflex');
             expect(b).toContain('the verdict and the way through arrive immediately after');
+            expect(b).not.toContain('THE INCREDULITY BANK');
+            expect(b).not.toContain('(1) the disbelieving question');
+            expect(b).not.toContain('SPEECH MOVES');
+            expect(b).toContain('Interjections and stage business are optional and most replies have none');
+            expect(b).not.toContain('Blink twice');
         }
     });
 
@@ -377,6 +380,7 @@ describe('Solon characters — the incredulity bank and speech moves', () => {
         }
         const gentle = characterIntensityBlock('gentle', 'solon');
         expect(gentle).toContain('warm bank');
+        expect(gentle).not.toContain('Interesting choice');
         expect(gentle).not.toContain('ESCALATION BANK');
         // Gentle still switches incredulity off entirely.
         expect(gentle).toContain('"are you mad?" register is OFF');
@@ -428,12 +432,23 @@ describe('Gen Z bestie — brain rot, and the rails around it', () => {
 });
 
 describe('Solon characters — verbal texture is not a pet name', () => {
-    const WITH_TEXTURE = ['african_mum', 'desi_aunty', 'posh_banker', 'wise_shifu'] as const;
+    // 2026-10-13: only the banker keeps a short quoted interjection list (it
+    // identified 5/5 on the blind check). The mum, aunty and shifu lists were
+    // copied into delivered replies ("Ehn?" verbatim) and are gone: their
+    // interjections are described, not quoted.
+    const WITH_TEXTURE = ['posh_banker'] as const;
+    const WITHOUT_QUOTED_TEXTURE = ['african_mum', 'desi_aunty', 'wise_shifu'] as const;
 
     it.each(WITH_TEXTURE)('%s keeps its interjections when the user bans pet names', (character) => {
         const banned = solonCharacterBlock(character, 'solon', { noTermsOfAddress: true });
         expect(banned).toContain('VERBAL TEXTURE');
         expect(banned).toContain('at most one per reply');
+    });
+
+    it.each(WITHOUT_QUOTED_TEXTURE)('%s has no quoted interjection list to copy', (character) => {
+        const b = solonCharacterBlock(character, 'solon');
+        expect(b).not.toContain('VERBAL TEXTURE');
+        for (const copied of ['Ehn?', 'Ehen.', 'Arre.', 'Hain?', 'Tell me one thing', 'Look at this.']) expect(b).not.toContain(copied);
     });
 
     it('the aunty keeps the English-only rule after the strip, since it left the address line', () => {
@@ -577,7 +592,7 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
         expect(b).toContain('One earned comic beat is often enough; zero is valid');
         expect(b).toContain('Many replies need no joke, no analogy, no question and no reassurance');
         expect(b).toContain('TERMS OF ADDRESS and interjections are optional');
-        expect(b).toContain('SPEECH MOVES are optional and a reply may use none');
+        expect(b).toContain('Interjections and stage business are optional and most replies have none');
         expect(b).toContain('No fake stammers, forced hesitations or invented typos');
         expect(b).toContain('With every nickname and catchphrase deleted');
     });
@@ -586,9 +601,91 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
         for (const character of CHARACTERS) {
             for (const surface of SOLON_SURFACES) {
                 const total = solonCharacterBlock(character, surface).length + solonCharacterTail(character).length;
-                expect(total).toBeLessThan(13500);
+                expect(total).toBeLessThan(12800);
             }
         }
+    });
+
+    // 2026-10-13 second pass. Blind identification of the 12 Oct candidate: Shifu 0/5, Recap 1/5,
+    // African Mum 2/5, Desi Aunty 2/5 (banker 5/5, Solon 4/5, bestie 4/5 already worked). The four weak
+    // voices now say HOW they phrase things (sentence shapes, what they ask, how they hand over a
+    // condition, how they take a thank-you), not only what they notice, and each asks a different question.
+    describe('second pass: the four weak voices carry concrete linguistic guidance', () => {
+        const WEAK = ['african_mum', 'desi_aunty', 'wise_shifu', 'recap'] as const;
+
+        it.each(WEAK)('%s has CONDITIONS and SMALL TURNS lines, so a condition and a thank-you sound like it too', (character) => {
+            const b = solonCharacterBlock(character, 'solon');
+            expect(fieldLine(b, 'CONDITIONS')).toBeDefined();
+            expect(fieldLine(b, 'SMALL TURNS')).toBeDefined();
+            // RHYTHM is syntax, not an adjective: it names sentence shapes and where the facts go.
+            expect(fieldLine(b, 'RHYTHM')!.length).toBeGreaterThan(300);
+        });
+
+        it('CONDITIONS and SMALL TURNS differ for every weak voice', () => {
+            for (const field of ['CONDITIONS', 'SMALL TURNS']) {
+                const lines = WEAK.map((c) => fieldLine(solonCharacterBlock(c, 'solon'), field));
+                expect(new Set(lines).size).toBe(WEAK.length);
+            }
+        });
+
+        it('each weak voice asks a different kind of question, so mum and aunty stop reading as one voice', () => {
+            const notices = (c: (typeof WEAK)[number]) => fieldLine(solonCharacterBlock(c, 'solon'), 'NOTICES')!;
+            expect(notices('african_mum')).toContain('NEED and PURPOSE');
+            expect(notices('desi_aunty')).toContain('VALUE and COMPARISON');
+            expect(notices('wise_shifu')).toContain('the trade underneath');
+            expect(notices('recap')).toContain('surprising fact');
+            const stance = (c: (typeof WEAK)[number]) => fieldLine(solonCharacterBlock(c, 'solon'), 'STANCE')!;
+            // The mum decides and then explains; the aunty interviews and leaves the problem with them.
+            expect(stance('african_mum')).toContain('You decide, then you explain once');
+            expect(stance('desi_aunty')).toContain('not the boss');
+            expect(stance('recap')).toContain('"we"');
+        });
+
+        it('syntax guidance is written as sentence shapes: rulings, a polite closing question, a sideways opening, live reasoning', () => {
+            const rhythm = (c: (typeof WEAK)[number]) => fieldLine(solonCharacterBlock(c, 'solon'), 'RHYTHM')!;
+            expect(rhythm('african_mum')).toContain('Short full-stop sentences');
+            expect(rhythm('african_mum')).toContain('an imperative where a friend would hedge');
+            expect(rhythm('desi_aunty')).toContain('the real question lands at the END of a gentle lead-in');
+            expect(rhythm('wise_shifu')).toContain('open with a twist of thought or a small sideways question');
+            expect(rhythm('recap')).toContain('live reasoning in connected spoken sentences');
+            expect(rhythm('recap')).toContain('no internet slang');
+        });
+
+        it('Recap is told it is not the bestie, and carries none of the bestie slang', () => {
+            const recap = solonCharacterBlock('recap', 'solon');
+            expect(recap).toContain('that is the bestie, not you');
+            for (const slang of ['delulu', "it's giving", 'clock it', 'aura', 'side quest']) expect(recap).not.toContain(slang);
+        });
+
+        it('no profile claims a human past: the teacher, the mum and the aunty are ways of seeing', () => {
+            for (const c of WEAK) {
+                const b = solonCharacterBlock(c, 'solon');
+                expect(fieldLine(b, 'WHO')).toMatch(/way of (seeing|speaking)/);
+                for (const biography of ['sixty years', 'has watched money', 'who raised', 'my own children', 'in my day']) {
+                    expect(b).not.toContain(biography);
+                }
+            }
+            expect(fieldLine(solonCharacterBlock('wise_shifu', 'solon'), 'WHO')).toContain('never a claim to years lived or any past of your own');
+        });
+
+        it('Shifu keeps correct grammar, rare proverbs and plain speech; a thank-you gets no scene', () => {
+            const b = solonCharacterBlock('wise_shifu', 'solon');
+            expect(b).toContain('NEVER broken grammar');
+            expect(fieldLine(b, 'HUMOUR')).toContain('A proverb-shaped line is rare and never attributed to anyone');
+            expect(fieldLine(b, 'HUMOUR')).toContain('a thank-you gets no scene at all');
+            expect(fieldLine(b, 'SMALL TURNS')).toContain('nothing invented about what they are doing');
+            expect(fieldLine(b, 'RHYTHM')).toContain('Sometimes the whole reply is one plain sentence');
+        });
+
+        it('the shared invariants tell every voice to phrase the facts in its own syntax and not echo a summary', () => {
+            for (const c of CHARACTERS) {
+                const b = solonCharacterBlock(c, 'solon');
+                expect(b).toContain('put the facts in your own sentence shapes and order');
+                expect(b).toContain('never copy the order or wording of any summary or example you were given');
+                // The comic toolkit is not shared: humour is the character's own line.
+                expect(b).toContain('Your humour comes from the HUMOUR line of your own character');
+            }
+        });
     });
 
     it("the cultural labels do not become claims about the user's culture or stock stereotype material", () => {

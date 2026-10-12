@@ -214,7 +214,7 @@ Deno.test('every character carries the insult-the-decision licence, its own regi
             assert.ok(b.includes('When it is daft'), `${character}/${surface} lacks its own incredulity register`);
             assert.ok(/are you mad/i.test(b), `${character}/${surface} lacks the sanctioned incredulity question`);
             assert.ok(/about the purchase/i.test(b), `${character}/${surface} register is not pinned to the purchase`);
-            assert.ok(b.includes('SHAPES, NOT LINES'), `${character}/${surface} register is not marked as shapes-not-script`);
+            assert.ok(b.includes('HOW YOU REACT TO A DAFT PURCHASE'), `${character}/${surface} register is not marked as the character's own`);
             // The floor ships at EVERY intensity, not only inside the direct block.
             assert.ok(b.includes('THE FLOOR, at every intensity'), `${character}/${surface} lacks the always-on floor`);
             assert.ok(b.includes('"You are stupid"') && b.toLowerCase().includes('"you are pathetic"'), `${character}/${surface} lost the declarative ban`);
@@ -234,8 +234,8 @@ Deno.test('gentle switches the incredulity register off entirely', () => {
 Deno.test('the tail tells the model to use the conversation it was given', () => {
     for (const character of CHARACTERS) {
         const t = solonCharacterTail(character);
-        assert.ok(t.includes('a callback to something THEY said beats a new joke'), `${character} tail lacks the callback rule`);
-        assert.ok(t.includes('a stated dislike or request') && t.includes('stays in force for the WHOLE conversation until they change it'), `${character} tail lacks the dislike rule`);
+        assert.ok(t.includes('A stated dislike or request from any earlier turn') && t.includes('stays in force until they change it'), `${character} tail lacks the dislike rule`);
+        assert.ok(t.length < 800, `${character} tail is no longer a short reminder`);
         assert.ok(t.includes('never asked for again'), `${character} tail lacks the no-re-ask rule`);
     }
 });
@@ -300,14 +300,15 @@ Deno.test('the Shifu is not named after the Kung Fu Panda character', () => {
 
 // 2026-09-20 — wider insult range, more speech variety, brain rot for the
 // bestie. Deno twin of the jest pins in __tests__/solonCharacterBanter.test.ts.
-Deno.test('every character carries the shared incredulity bank and the speech moves', () => {
+Deno.test('no character shares a bank of incredulity shapes or a list of speech moves (second pass, 2026-10-13)', () => {
     for (const character of CHARACTERS) {
         for (const surface of SURFACES) {
             const b = solonCharacterBlock(character, surface);
-            assert.ok(b.includes('THE INCREDULITY BANK'), `${character}/${surface} lacks the incredulity bank`);
-            assert.ok(b.includes('"are you mad?" is one option out of nine'), `${character}/${surface} lets one swing dominate`);
-            assert.ok(b.includes('SPEECH MOVES'), `${character}/${surface} lacks the speech moves`);
-            assert.ok(b.includes('THESE ARE SHAPES, NOT LINES'), `${character}/${surface} bank may be copied verbatim`);
+            assert.ok(b.includes('HOW YOU REACT TO A DAFT PURCHASE'), `${character}/${surface} lacks the pointer to its own reaction`);
+            assert.ok(b.includes('"Are you mad?" is one possible shape out of many, never the reflex'), `${character}/${surface} lets one swing dominate`);
+            assert.ok(!b.includes('THE INCREDULITY BANK') && !b.includes('(1) the disbelieving question'), `${character}/${surface} still carries the shared bank`);
+            assert.ok(!b.includes('SPEECH MOVES'), `${character}/${surface} still carries the shared speech-move list`);
+            assert.ok(b.includes('Interjections and stage business are optional and most replies have none'), `${character}/${surface} lacks the optional-interjection rule`);
             assert.ok(!b.includes('Blink twice'), `${character}/${surface} carries a quotable shared line`);
             assert.ok(b.includes('the verdict and the way through arrive immediately after'), `${character}/${surface} lets the bank replace the verdict`);
             assert.ok(b.includes('What that bans is respelling an accent'), `${character}/${surface} lacks the typed-emphasis carve-out`);

@@ -7,9 +7,12 @@ import {
     ATLAS_RESPONSE_STYLE,
     CONVERSATION_MEMORY,
     GROUP_CHAT_RESPONSE_STYLE,
+    CONVERSATION_FRESHNESS,
+    SOLON_FRESHNESS,
     SOLON_RESPONSE_STYLE,
     TAX_RESPONSE_STYLE,
     normalizeCoachIntensity,
+    solonResponseStyleFor,
 } from '../supabase/functions/_shared/conversationStyle';
 import {
     buildAtlasSystemPrompt,
@@ -156,7 +159,45 @@ describe('conversational AI response style', () => {
         // The sibling voice is candid and dry, a sensible yes is a real yes, and humour is optional.
         expect(SOLON_RESPONSE_STYLE).toContain('grounded older sibling');
         expect(SOLON_RESPONSE_STYLE).toContain('many replies need none');
-        expect(SOLON_RESPONSE_STYLE).toContain('A selected character below replaces this voice entirely');
+    });
+
+    // 2026-10-13 second pass: a costume must not read the Solon voice, and no Solon voice reads the shared comic toolkit.
+    describe('Solon style per character', () => {
+        const COSTUMES = ['african_mum', 'desi_aunty', 'posh_banker', 'gen_z_bestie', 'wise_shifu', 'recap'];
+
+        it('plain Solon, an old row, a null or an unknown value get exactly SOLON_RESPONSE_STYLE', () => {
+            for (const c of ['solon', null, undefined, '', 'hype_man', 'SOLON']) expect(solonResponseStyleFor(c)).toBe(SOLON_RESPONSE_STYLE);
+        });
+
+        it.each(COSTUMES)('%s reads the same rules as Solon but not the Solon older-sibling voice', (c) => {
+            const style = solonResponseStyleFor(c);
+            expect(style).not.toBe(SOLON_RESPONSE_STYLE);
+            expect(style).not.toContain('older sibling');
+            expect(style).not.toContain('dry warmth');
+            expect(style).toContain('belong to the CHARACTER block below');
+            // Everything that is not the voice is identical: length, answer-the-turn, freshness, memory.
+            for (const keep of ['80 words or fewer', 'Answer the turn they actually sent', 'only when the facts support one', 'FRESHNESS (', 'CONVERSATION MEMORY (']) {
+                expect(style).toContain(keep);
+            }
+            expect(style.length).toBeLessThan(SOLON_RESPONSE_STYLE.length);
+        });
+
+        it('Solon reads its own FRESHNESS without the shared comic-technique list; Atlas and group chat keep the shared one unchanged', () => {
+            expect(SOLON_RESPONSE_STYLE).toContain(SOLON_FRESHNESS);
+            expect(SOLON_RESPONSE_STYLE).not.toContain(CONVERSATION_FRESHNESS);
+            for (const toolkit of ['tiny imaginary scene', 'a literal twist', 'Vary the comic technique']) {
+                expect(SOLON_FRESHNESS).not.toContain(toolkit);
+                for (const c of COSTUMES) expect(solonResponseStyleFor(c)).not.toContain(toolkit);
+            }
+            // Repetition-avoidance and distress handling survive; humour is the character's own.
+            expect(SOLON_FRESHNESS).toContain('do not open two replies the same way');
+            expect(SOLON_FRESHNESS).toContain('a joke that is not in your voice is left out');
+            expect(SOLON_FRESHNESS).toContain('Never make hardship or identity the punchline');
+            // Other surfaces are byte-for-byte the shared text.
+            expect(CONVERSATION_FRESHNESS).toContain('Vary the comic technique');
+            expect(ATLAS_RESPONSE_STYLE.endsWith(CONVERSATION_FRESHNESS)).toBe(true);
+            expect(GROUP_CHAT_RESPONSE_STYLE.endsWith(CONVERSATION_FRESHNESS)).toBe(true);
+        });
     });
 
     it('gives Solon a decision playbook and a machine-readable verdict', () => {

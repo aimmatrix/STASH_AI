@@ -60,9 +60,9 @@ it.each(['solon', 'solon_call', 'roast'] as const)('replaces the stall-restate-l
     expect(prompt).not.toContain('STALL, RESTATE, LAND');
     expect(prompt).not.toContain('VERDICT PLACEMENT');
     expect(prompt).not.toContain('at least twice');
-    // The stall is for a genuinely surprising purchase and counts as ONE interjection; "bro" is allowed but not a habit.
-    expect(prompt).toContain('for a genuinely surprising purchase: one beat, never a paragraph, and not in most replies');
-    expect(prompt).toContain('A run of "whoa" counts as ONE interjection');
+    // A surprised beat is for a genuinely surprising number, in different words each time; "bro" is allowed but not a habit.
+    expect(prompt).toContain('A surprised beat is for a genuinely surprising number: one beat, in different words each time, never a paragraph and not in most replies');
+    expect(prompt).not.toContain('A run of "whoa"');
     expect(prompt).toContain('You may call them "bro" or "man" when the moment carries it, at most once in a reply and not in most replies');
     // The decision is never delayed past the opening of the reply, and a non-purchase turn gets a plain answer.
     expect(prompt).toContain('within the first two sentences like every other voice');
