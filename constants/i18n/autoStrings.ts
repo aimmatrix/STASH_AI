@@ -61,6 +61,7 @@ import { ONBOARDING_WELCOME_TRANSLATIONS } from './onboardingWelcomeStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { SCAN_GIFT_TRANSLATIONS } from './scanGiftStrings';
 import { SOFT_UPDATE_TRANSLATIONS } from './softUpdateStrings';
+import { SIGN_OUT_QUEUE_TRANSLATIONS } from './signOutQueueStrings';
 import { SCAN_BALANCE_MATCH_TRANSLATIONS } from './scanBalanceMatchStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
 import { ONBOARDING_OFFER_TRANSLATIONS } from './onboardingOfferStrings';
@@ -272,6 +273,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, SCAN_GIFT_TRANSLATIONS[code]);
     // The once-per-release "a new version is ready" prompt on Home.
     Object.assign(table, SOFT_UPDATE_TRANSLATIONS[code]);
+    // Profile sign-out dialog when offline expenses have not synced yet.
+    Object.assign(table, SIGN_OUT_QUEUE_TRANSLATIONS[code]);
     // Scanner balance match card and the nearby-day "similar" hint.
     Object.assign(table, SCAN_BALANCE_MATCH_TRANSLATIONS[code]);
     // Sign-up reminder step, reminder notification and settings screen (W4).
