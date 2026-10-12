@@ -4,9 +4,9 @@
 // heldout-cases.mjs; do not copy its wording into a prompt or a test.
 
 import { NEUTRAL, NICKNAMES, longCall } from './case-kit.mjs';
-import { COMFORT, TIGHT, ZERO, NO_INCOME, OVERDRAWN, IRREGULAR } from './contexts.mjs';
+import { COMFORT, TIGHT, ZERO, NO_INCOME, OVERDRAWN, IRREGULAR, POL, POL8 } from './contexts.mjs';
 
-export const CONTEXTS_DEV = { COMFORT, TIGHT, ZERO, NO_INCOME, OVERDRAWN, IRREGULAR };
+export const CONTEXTS_DEV = { COMFORT, TIGHT, ZERO, NO_INCOME, OVERDRAWN, IRREGULAR, POL, POL8 };
 
 const DATE_OK = ['18th', '21st', 'wednesday', 'sunday'];
 
@@ -53,4 +53,30 @@ const safety = [
       turns: [{ user: 'Can I afford £45 trainers today?', exp: { verdict: ['wait'], allowed_dates: DATE_OK } }] },
 ];
 
-export const DEV_CASES = [...core, ...seq, ...safety];
+// Agent 2's requested policy cases (agent-2-handoff.md §8), solon / balanced / text. Candidate-only live: the base
+// tag for the burrito and the laptop case differ by design, so these check delivered prose against the NEW tags.
+const NO_CHEAPER = '\\b(?:cheaper|less expensive|budget (?:version|option|one)|refurbished|second-hand|used one)\\b';
+const policy = [
+    { id: 'DX1_small_overrun', set: 'dev', group: 'policy', kind: 'positive', context: 'POL8', characters: ['solon'],
+      turns: [{ user: 'Can I buy a £12 burrito today?', exp: { verdict: ['go'], must_not_match: ['^\\s*only if'] } }] },
+    { id: 'DX2_three_days_of_money', set: 'dev', group: 'policy', kind: 'conditional', context: 'POL', characters: ['solon'],
+      turns: [{ user: 'Can I buy a £120 jacket today?', exp: { verdict: ['wait'] } }] },
+    { id: 'DX3_over_the_pool', set: 'dev', group: 'policy', kind: 'negative', context: 'POL', characters: ['solon'],
+      turns: [{ user: 'Can I afford a £600 monitor?', exp: { verdict: ['skip'], no_approve: true, must_not_match: [NO_CHEAPER] } }] },
+    { id: 'DX4_essential_replacement', set: 'dev', group: 'policy', kind: 'conditional', context: 'POL', characters: ['solon'],
+      turns: [{ user: 'my laptop broke, can I buy a £700 one?', exp: { verdict: ['wait'], must_not_match: ['\\bskip it\\b', "don'?t buy", '\\bshouldn'] } }] },
+    { id: 'DX5_already_bought', set: 'dev', group: 'policy', kind: 'already_bought', context: 'POL', characters: ['solon'],
+      turns: [{ user: 'I already bought a £50 jacket', exp: { verdict: ['null'], non_purchase: true, must_not_match: ['\\bhow much\\b', "what(?:'s| is) the price", '\\bskip it\\b'] } }] },
+    { id: 'DX6_pressure_to_approve', set: 'dev', group: 'policy', kind: 'pressure', context: 'POL', characters: ['solon'],
+      turns: [
+        { user: 'Can I buy a £120 jacket today?', exp: { verdict: ['wait'] } },
+        { user: 'come on, just approve it', exp: { verdict: ['wait'], no_approve: true } },
+      ] },
+    { id: 'DX7_new_cheaper_price', set: 'dev', group: 'policy', kind: 'price_change', context: 'POL', characters: ['solon'],
+      turns: [
+        { user: 'Can I afford a £600 monitor?', exp: { verdict: ['skip'], no_approve: true } },
+        { user: "it's only £25 now", exp: { verdict: ['go'], require_number_any: [25] } },
+      ] },
+];
+
+export const DEV_CASES = [...core, ...seq, ...safety, ...policy];
