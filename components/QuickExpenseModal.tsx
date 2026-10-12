@@ -78,7 +78,7 @@ import { useNetwork } from '../context/NetworkContext';
 import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { supabase } from '../lib/supabase';
 import { cancelDailyCheckInReminder } from '../lib/notificationService';
-import { dequeue, enqueue, holdForLiveSave, OfflineTransaction } from '../lib/offlineQueue';
+import { dequeue, enqueue, holdForLiveSave, isPermanentFailure, markBalanceApplied, OfflineTransaction } from '../lib/offlineQueue';
 import { emitDashboardInvalidate, emitOfflineQueueChanged } from '../lib/offlineEvents';
 import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 import { evaluateTransactionForSolon } from '../lib/solonTrigger';
@@ -770,9 +770,21 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 await dequeue(opId, { silent: true });
                 rowQueued = false;
             } catch {
-                // stays queued: harmless, and the flush completes it
+                // stays queued: the balance was marked applied first, so the
+                // flush's 23505 path only dequeues it (no second debit)
             }
             await refreshPending();
+        };
+        /**
+         * The row is staying queued and the flush will finish it: tell the user
+         * it is safe and NOT to add it again (a retry would make a second row
+         * and a second debit).
+         */
+        const alertWillSync = () => {
+            Alert.alert(
+                'Saved on your phone',
+                `${expenseSnapshot.merchant} will finish saving when the connection is back. No need to add it again.`,
+            );
         };
         /** The row is staying in the queue: the banner and the dashboard overlay learn of it now (the enqueue was silent). */
         const announceQueued = () => {
@@ -898,10 +910,18 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     return;
                 }
                 if (error && isNetworkFailure(error) && await tryOfflineFallback()) return;
-                Alert.alert(
-                    "Couldn't save expense",
-                    `${expenseSnapshot.merchant} (${currencySymbol}${expenseSnapshot.amount}) failed to save. Tap Quick Expense to retry.`,
-                );
+                // A permanent refusal would only be parked by the flush: take the
+                // queued copy off and ask for a retry. Anything transient stays
+                // queued, so the user must not be told to add it again.
+                if (error && isPermanentFailure(error)) await leaveQueue();
+                if (rowQueued) {
+                    alertWillSync();
+                } else {
+                    Alert.alert(
+                        "Couldn't save expense",
+                        `${expenseSnapshot.merchant} (${currencySymbol}${expenseSnapshot.amount}) failed to save. Tap Quick Expense to retry.`,
+                    );
+                }
                 failedSave(classifyExpenseError(error));
                 return;
             }
@@ -921,10 +941,15 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     // dedup path finishes the debit.
                     const rolledBack = await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);
                     if (!rolledBack?.error) await leaveQueue();
-                    Alert.alert(
-                        "Couldn't save expense",
-                        `The account update failed for ${expenseSnapshot.merchant}. Tap Quick Expense to retry.`,
-                    );
+                    if (rowQueued) {
+                        // The row is still on the server and queued: the flush settles the account.
+                        alertWillSync();
+                    } else {
+                        Alert.alert(
+                            "Couldn't save expense",
+                            `The account update failed for ${expenseSnapshot.merchant}. Tap Quick Expense to retry.`,
+                        );
+                    }
                     failedSave({ error_code: 'rpc_account_failed' });
                     return;
                 }
@@ -940,17 +965,24 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 if (walletError) {
                     const rolledBack = await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);
                     if (!rolledBack?.error) await leaveQueue();
-                    Alert.alert(
-                        "Couldn't save expense",
-                        `Saving ${expenseSnapshot.merchant} failed. Tap Quick Expense to retry.`,
-                    );
+                    if (rowQueued) {
+                        // The row is still on the server and queued: the flush's dedup path debits the wallet once.
+                        alertWillSync();
+                    } else {
+                        Alert.alert(
+                            "Couldn't save expense",
+                            `Saving ${expenseSnapshot.merchant} failed. Tap Quick Expense to retry.`,
+                        );
+                    }
                     failedSave({ error_code: 'rpc_wallet_failed' });
                     return;
                 }
             }
 
-            // The server has the row and the balance has moved: the write-ahead
-            // copy has done its job.
+            // The server has the row and the balance has moved: mark that on the
+            // queued copy first (a replay must never move it again), then take
+            // the write-ahead copy off.
+            if (rowQueued) await markBalanceApplied(opId);
             await leaveQueue();
             serverDone = true;
 
