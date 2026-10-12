@@ -509,52 +509,104 @@ describe('save tries', () => {
         noLeak();
     });
 
-    it('a same-tick double tap: the second try is concurrent, and the journey still ends once', async () => {
-        // Both saves read the same empty progress before either writes (backlog B3: measured, not fixed).
-        mockApply.mockImplementation(applyWrites({ awaitInsert: true }));
+    it('a same-tick double tap runs one save: one apply, no concurrent try, the button busy until it lands', async () => {
+        // Both taps land before React re-renders the button as disabled; the single-flight claim is synchronous.
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        const write = applyWrites({ awaitInsert: true });
+        mockApply.mockImplementation(async (...args: Parameters<typeof write>) => {
+            await gate;
+            return write(...args);
+        });
         await renderScreen();
         await pick();
         await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
-        // Both taps land before React re-renders the button as disabled.
         const onPress = onPressOf('Add 1 transactions');
         await act(async () => {
             onPress();
             onPress();
         });
-        await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(2));
+        // Still in flight: one apply started, and the button says it is busy (label unchanged).
+        expect(mockApply).toHaveBeenCalledTimes(1);
+        expect(screen.getByLabelText('Add 1 transactions').props.accessibilityState).toEqual({ disabled: true, busy: true });
+        await act(async () => { release(); });
         await waitFor(() => expect(all('expense_journey_ended')).toHaveLength(1));
-        expect(all('expense_save_result')).toEqual([expect.objectContaining({ save_try: 2, outcome: 'server_confirmed', concurrent: true })]);
-        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'saved', save_try_count: 2 });
+        expect(mockApply).toHaveBeenCalledTimes(1);
+        expect(applyCalls).toEqual([{ handledOnEntry: [], inserted: 1 }]);
+        expect(all('expense_save_result').filter((p) => p.concurrent === true)).toEqual([]);
+        expect(all('expense_save_result')).toEqual([]);
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'saved', save_try_count: 1 });
     });
 
-    it('a double tap counts the duplicate rows the user left out once, not once per try', async () => {
-        mockApply.mockImplementation(applyWrites({ awaitInsert: true }));
+    it('a double tap during the subscription lookup (before the saving step) still runs one save', async () => {
+        const { fetchReconcileSubscriptions } = jest.requireMock('../lib/scanSubscriptionActions') as { fetchReconcileSubscriptions: jest.Mock };
+        let release!: () => void;
+        fetchReconcileSubscriptions.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve([]); }));
+        mockScanOutcome.mockResolvedValue(outcome([scanned('r1', { merchant: 'Netflix', isSubscription: true, suggestedCycle: 'monthly' })]));
+        await renderScreen();
+        await pick();
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        const onPress = onPressOf('Add 1 transactions');
+        await act(async () => {
+            onPress();
+            onPress();
+        });
+        expect(screen.getByLabelText('Add 1 transactions').props.accessibilityState).toMatchObject({ busy: true });
+        await act(async () => { release(); });
+        // One lookup, one reconcile sheet, nothing written yet.
+        await waitFor(() => expect(mockReconcileProps).not.toBeNull());
+        expect(mockApply).not.toHaveBeenCalled();
+        await act(async () => { mockReconcileProps!.onComplete(['netflix']); });
+        await waitFor(() => expect(all('expense_journey_ended')).toHaveLength(1));
+        expect(fetchReconcileSubscriptions).toHaveBeenCalledTimes(1);
+        expect(mockApply).toHaveBeenCalledTimes(1);
+        expect(all('expense_save_result').filter((p) => p.concurrent === true)).toEqual([]);
+    });
+
+    it('after a failed save the claim is released: a separate tap retries (and the button is not busy)', async () => {
+        mockApply.mockImplementationOnce(applyWrites({ throwAfter: 0 })).mockImplementationOnce(applyWrites());
+        await renderScreen();
+        await pick();
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await save(1);
+        await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Could not save', 'save path blew up'));
+        expect(screen.getByLabelText('Add 1 transactions').props.accessibilityState).toEqual({ disabled: false, busy: false });
+        await save(1);
+        await waitFor(() => expect(all('expense_journey_ended')).toHaveLength(1));
+        expect(mockApply).toHaveBeenCalledTimes(2);
+        expect(all('expense_save_result').filter((p) => p.concurrent === true)).toEqual([]);
+    });
+
+    it('a retry counts the duplicate rows the user left out once, not once per try', async () => {
+        mockApply.mockImplementationOnce(applyWrites({ throwAfter: 0 })).mockImplementationOnce(applyWrites());
         mockScanOutcome.mockResolvedValue(outcome([scanned('r1'), scanned('r2', { duplicate: true, duplicateReason: 'history' })]));
         await renderScreen();
         await pick();
         await waitFor(() => expect(screen.getByText(/Found 2 transactions/)).toBeTruthy());
-        const onPress = onPressOf('Add 1 transactions');
-        await act(async () => {
-            onPress();
-            onPress();
-        });
+        await save(1);
+        await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Could not save', 'save path blew up'));
+        await save(1);
         await waitFor(() => expect(all('expense_journey_ended')).toHaveLength(1));
         expect(mockApply).toHaveBeenCalledTimes(2);
         // Two tries over the same reviewed rows: one excluded duplicate, not two.
         expect(last('expense_journey_ended')).toMatchObject({ outcome: 'saved', save_try_count: 2, items_duplicate_band: '1' });
     });
 
-    it('a second save that finds every row already written is duplicates_only; the journey stays saved', async () => {
+    it('a retry that finds every row already written is duplicates_only; the journey stays saved', async () => {
+        // The first try writes the row and then dies before reporting; the retry finds it already handled.
+        mockApply.mockImplementationOnce(async (...args: Parameters<ReturnType<typeof applyWrites>>) => {
+            await applyWrites()(...args);
+            throw new Error('save path blew up');
+        }).mockImplementationOnce(applyWrites());
         await renderScreen();
         await pick();
         await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
-        const onPress = onPressOf('Add 1 transactions');
-        await act(async () => {
-            onPress();
-            onPress();
-        });
+        await save(1);
+        await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Could not save', 'save path blew up'));
+        await save(1);
         await waitFor(() => expect(all('expense_journey_ended')).toHaveLength(1));
-        expect(all('expense_save_result')).toEqual([expect.objectContaining({ save_try: 2, outcome: 'duplicates_only', concurrent: true })]);
+        expect(all('expense_save_result').map((p) => p.outcome)).toContain('duplicates_only');
+        expect(all('expense_save_result').filter((p) => p.concurrent === true)).toEqual([]);
         expect(last('expense_journey_ended')).toMatchObject({ outcome: 'saved', items_saved_band: '1' });
     });
 
