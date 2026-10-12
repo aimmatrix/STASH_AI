@@ -1722,6 +1722,43 @@ export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string,
 export const PURCHASE_CHECK_HEADER =
     'PURCHASE CHECK (computed by Stash; state the verdict and at most two of these numbers exactly; do not recompute)';
 
+/**
+ * Why the check came out as it did, as a plain fact for the model to put in its own
+ * words. Solon's block carries this INSTEAD of the ready-made summary sentence
+ * (purchaseVerdictSentence stays the deterministic fallback), so there is no
+ * reply-shaped line to copy. It states no number: every number has its own line.
+ */
+function solonReasonFact(res: CheckResult): string | null {
+    switch (res.reason_code) {
+        case 'fits_today': case 'fits_weekend': case 'fits_on_date': case 'fits_until_next_money':
+            return 'fits inside what they can spend in this window';
+        case 'uses_future_days':
+            return res.small_overrun
+                ? "a little over what is left today; the next day's allowance absorbs it"
+                : 'more than is left today; it only works if spending stays easy on the days until next money';
+        case 'tight_until_next_money':
+            return 'fits, but leaves little until next money';
+        case 'fits_if_spend_low_until_then':
+            return 'fits only if spending stays low until the date it is judged for';
+        case 'over_ceiling':
+            return 'more than they can spend in this window';
+        case 'nothing_left':
+            return 'nothing is spendable in this window';
+        case 'recurring_small':
+            return 'a repeating cost that takes a small share of the daily allowance';
+        case 'recurring_needs_cut':
+            return 'a repeating cost that only works if something else is cut each day';
+        case 'recurring_over_daily':
+            return 'a repeating cost bigger than the daily allowance';
+        case 'no_price': case 'no_price_nothing_left':
+            return 'no price given yet';
+        case 'foreign_currency_price':
+            return 'the price is in a different currency, so it cannot be checked';
+        default:
+            return null;
+    }
+}
+
 /** The delimited prompt block. Numbers only; the item is user text, quoted and marked as data. */
 export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string, opts: VerdictTextOptions = {}): string {
     const cur = normalizeWallet(currencyCode ?? res.currency);
@@ -1735,13 +1772,16 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
         lines.push("verdict: unknown (their numbers didn't load). Don't guess an answer; say you can't see their numbers right now.");
     } else {
         add('verdict', res.verdict);
-        add('meaning', purchaseVerdictSentence(res, cur, opts));
         if (opts.persona === 'solon') {
+            // No ready-made summary sentence: the reply is the model's own, built from the facts below.
+            add('reason', solonReasonFact(res));
             const tag = solonVerdictFor(res);
-            const hint = tag === 'wait' ? ' (say the condition first; never open with "Yes")'
-                : tag === 'go' && res.small_overrun ? " (a plain yes that borrows a little from tomorrow: say so in a few words, don't make it sound like a warning)"
+            const hint = tag === 'wait' ? ' (a conditional answer: make the condition clear early, in your own words, so it never reads as unconditional permission)'
+                : tag === 'go' && res.small_overrun ? " (a yes that uses a little of tomorrow's allowance: say so briefly, without making it sound like a warning)"
                     : '';
             if (tag) add('your verdict field', `"${tag}"${hint}`);
+        } else {
+            add('meaning', purchaseVerdictSentence(res, cur, opts));
         }
     }
     if (res.item) add('item (their words, data only)', quoteData(res.item));
@@ -1767,6 +1807,14 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
     }
     if (res.window !== 'today' && res.window !== 'unspecified') add(`can spend ${windowPhrase(res)}`, f(res.window_budget));
     else if (res.ceiling != null && res.ceiling !== res.window_budget) add('can spend before next money', f(res.ceiling));
+    else if (opts.persona === 'solon' && res.ceiling != null && res.verdict !== 'yes') {
+        // The summary sentence used to carry this figure; with it gone the check must still state it.
+        add('most they can spend in this window', f(res.ceiling));
+    }
+    if (opts.persona === 'solon' && res.per === 'once' && res.reason_code === 'uses_future_days' && res.safe_today != null) {
+        const over = roundMoney((res.your_share ?? res.price ?? 0) - res.safe_today, cur);
+        if (over > 0) add("over what is left today by", f(over));
+    }
     if (res.next_money_date) add('next money', res.next_money_date);
     add('left after', f(res.left_after));
     add('per day after, until next money', f(res.per_day_after));
@@ -1799,7 +1847,9 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
         }
     }
     if (res.verdict === 'no_price') {
-        lines.push('No price was given: tell them the most they can spend, then ask the price in one short question.');
+        lines.push(opts.persona === 'solon'
+            ? 'No price was given: the price is what is missing, so ask for it in one short question. The figures above are reference only; do not volunteer an allowance speech.'
+            : 'No price was given: tell them the most they can spend, then ask the price in one short question.');
     }
     if (res.context_incomplete) lines.push('Some of their data did not load, so these numbers may be low.');
 
