@@ -62,6 +62,7 @@ import { SolonCharacterPickerSheet } from '@/components/SolonCharacterPicker';
 import { NEEDS_ATTENTION_ROUTE } from '../../lib/navigation';
 import { OFFLINE_QUEUE_CHANGED_EVENT } from '../../lib/offlineEvents';
 import { getDeadLetterCount, measureOfflineDiscard } from '../../lib/offlineQueue';
+import { guardedSignOut } from '../../lib/safeSignOut';
 import {
     COACH_INTENSITY_LABEL,
     COACH_STYLE_ROW_A11Y_HINT,
@@ -158,7 +159,7 @@ function Row({ label, value, valueSuffix, mono, onPress, right, last, disabled, 
 // ── Screen ─────────────────────────────────────────────────────────────────
 
 export default function Profile() {
-    const { user, username, nickname, avatarUrl, isVerified } = useAuth();
+    const { user, username, nickname, avatarUrl, isVerified, signOut } = useAuth();
     const { viewerIsPro, proStatusLoading } = useProStatus();
     const { setCurrency: setCurrencyContext } = useCurrency();
     const { isUk, regionResolved } = useUserRegion();
@@ -420,20 +421,17 @@ export default function Profile() {
     const _doSignOut = async (surface: 'profile' | 'delete_save_step' = 'profile') => {
         setLoggingOut(true);
         try {
-            safeEmit(() => Analytics.signOut({ surface, clears_local_data: true }));
-            // The SIGNED_OUT this causes reads it: identity_reset{cause:'user_sign_out'}.
-            safeEmit(() => noteIdentityResetCause('user_sign_out'));
-            // Clear all local cache so the next user starts fresh
-            resetProSyncState();
-            // Analytics only, never awaited: it starts its queue reads now, before
-            // the clear below (unsynced expenses this clear destroys, backlog B1).
-            safeEmit(() => measureOfflineDiscard('sign_out'));
-            await AsyncStorage.clear();
-            const { error } = await supabase.auth.signOut();
-            if (error) {
+            // Syncs the offline queue first and asks before discarding what
+            // will not sync; storage is cleared only after the sign-out worked.
+            // AuthContext.signOut sends sign_out{surface, clears_local_data}, notes
+            // the reset cause, and handles RevenueCat and notifications.
+            const outcome = await guardedSignOut({
+                signOut: () => signOut({ surface, clearsLocalData: true }),
+            });
+            if (outcome === 'failed') {
                 Alert.alert('Something went wrong', 'Sign out failed. Please try again.');
-                setLoggingOut(false);
             }
+            if (outcome !== 'signed_out') setLoggingOut(false);
             // AuthContext will handle the redirect
         } catch {
             Alert.alert('Error', 'An unexpected error occurred');
