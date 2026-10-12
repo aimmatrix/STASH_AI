@@ -76,12 +76,16 @@ describe('Solon characters — insult-the-decision licence', () => {
         }
     });
 
-    it.each(CHARACTERS)('%s has its own incredulity register, marked as register not script', (character) => {
+    it.each(CHARACTERS)('%s has its own way of reacting to a daft purchase, described as behaviour, aimed at the purchase', (character) => {
         const b = solonCharacterBlock(character, 'solon');
-        expect(b).toContain('When it is daft');
-        expect(b).toMatch(/are you (mad|crazy|stupid|insane|quite mad)|lost your (mind|senses)|leave of your senses/i);
-        expect(b).toMatch(/[Rr]egister only|write your own each time/);
-        expect(b).toMatch(/about the purchase/);
+        const daft = b.split('\n').find((line) => line.startsWith('- When it is daft'));
+        expect(daft).toBeDefined();
+        expect(daft).toMatch(/about the purchase/i);
+        // The shared licence names the "are you mad?" question once, for every character.
+        expect(b).toMatch(/are you mad/i);
+        expect(b).toMatch(/SHAPES, NOT LINES/);
+        // Behaviour, not a script: at most one short quoted illustration per character.
+        expect((daft!.match(/"[^"]+"/g) ?? []).length).toBeLessThanOrEqual(1);
     });
 
     it('plain Solon gets no character block and therefore no licence', () => {
@@ -241,7 +245,6 @@ describe('Solon characters — insult-the-decision licence', () => {
             expect(b).toContain('a little more condescending than the last');
             expect(b).toContain('At Gentle and Balanced, use warm theatrical disbelief');
             expect(b).toContain('never scolding, mockery or shaming');
-            expect(b).toContain('VERDICT PLACEMENT, Recap only');
             expect(b).not.toContain('Even at Direct intensity');
         }
         for (const surface of SURFACES) {
@@ -251,11 +254,30 @@ describe('Solon characters — insult-the-decision licence', () => {
             expect(b).not.toContain('Roast me');
         }
         expect(solonCharacterBlock('recap', 'roast', ROAST_ME).endsWith(RECAP_REPETITION_RULE)).toBe(true);
-        expect(solonCharacterTail('recap', 'roast').endsWith(SOLON_RECAP_REPETITION_RULE)).toBe(true);
-        for (const level of ['gentle', 'balanced', 'direct'] as const) expect(solonCharacterTail('recap', level).endsWith(RECAP_REPETITION_RULE)).toBe(true);
-        // The two rules differ only in that one sentence; the verdict-placement bullet is shared.
+        // The rule is carried ONCE, by the block. The tail never re-inserts it (that was the double insertion).
+        for (const level of ['gentle', 'balanced', 'direct', 'roast'] as const) {
+            const tail = solonCharacterTail('recap', level);
+            expect(tail).not.toContain('RECAP IN PRACTICE');
+            expect(tail).not.toContain('play-by-play');
+            expect(tail).toBe(solonCharacterTail('african_mum', level).replace('AFRICAN MUM', 'RECAP').replace('"Mommy"', '"Recap"'));
+        }
+        // The two rules share the beats and differ only in the final intensity bullet.
         expect(SOLON_RECAP_REPETITION_RULE).not.toBe(RECAP_REPETITION_RULE);
-        expect(SOLON_RECAP_REPETITION_RULE.split('VERDICT PLACEMENT, Recap only')[1]).toBe(RECAP_REPETITION_RULE.split('VERDICT PLACEMENT, Recap only')[1]);
+        expect(SOLON_RECAP_REPETITION_RULE.split('\n- At Gentle and Balanced')[0]).toBe(RECAP_REPETITION_RULE.split('\n- Even at Direct intensity')[0]);
+    });
+
+    it('Recap keeps its character without a forced routine: no every-number-twice, no stall-restate-land shape, no verdict held to the end', () => {
+        for (const surface of SURFACES) {
+            const b = solonCharacterBlock('recap', surface);
+            for (const gone of ['at least twice', 'STALL, RESTATE, LAND', 'VERDICT PLACEMENT', 'overrides FRESHNESS', 'overrides "answer first"', 'lands at the END', "Let's go over this one more time"]) {
+                expect(b).not.toContain(gone);
+            }
+            expect(b).toContain('Never recite every number twice');
+            expect(b).toContain('within the first two sentences like every other voice');
+            expect(b).toContain('Say one again only when the second pass does work');
+            expect(b).toContain('A factual question, app instruction, greeting, thanks or follow-up gets the plain answer with no build-up');
+            expect(b).toContain('keep the verdict null rather than guess');
+        }
     });
 
     it('the roast surface states which dial wins when a coaching style is stacked', () => {
@@ -301,7 +323,16 @@ describe('Solon characters — conversation memory and callbacks', () => {
         expect(b).toContain('A callback to something THEY said beats a new joke');
         const t = solonCharacterTail(character);
         expect(t).toContain('a callback to something THEY said');
-        expect(t).toContain('a stated dislike stays dead');
+        expect(t).toContain('a stated dislike or request');
+        expect(t).toContain('stays in force for the WHOLE conversation until they change it');
+    });
+
+    it.each(CHARACTERS)('%s treats "no jokes", "you repeated yourself" and a changed price as instructions, not as another purchase lecture', (character) => {
+        const b = solonCharacterBlock(character, 'solon');
+        expect(b).toContain('"No jokes" or "be serious" means plain, warm speech with no humour until they say otherwise');
+        expect(b).toContain('"you can joke again" undoes it');
+        expect(b).toContain('answer that complaint instead of delivering the purchase answer again');
+        expect(b).toContain('an old price or item does not carry over to a new one');
     });
 });
 
@@ -329,14 +360,12 @@ describe('Solon characters — the incredulity bank and speech moves', () => {
         }
     });
 
-    it.each(CHARACTERS)('%s offers at least five of its OWN incredulity examples, not one', (character) => {
-        const daft = solonCharacterBlock(character, 'solon')
-            .split('\n')
-            .find((line) => line.startsWith('- When it is daft'));
-        expect(daft).toBeDefined();
-        const examples = daft!.match(/"[^"]+"/g) ?? [];
-        expect(examples.length).toBeGreaterThanOrEqual(5);
-        expect(new Set(examples).size).toBe(examples.length);
+    it('no two characters share a daft-purchase reaction, and none leans on a quoted bank of lines', () => {
+        const dafts = CHARACTERS.map((character) =>
+            solonCharacterBlock(character, 'solon').split('\n').find((line) => line.startsWith('- When it is daft')),
+        );
+        expect(new Set(dafts).size).toBe(CHARACTERS.length);
+        for (const daft of dafts) expect(daft!.length).toBeLessThan(260);
     });
 
     it('the escalation and warm banks hang off the intensity dial, not the character', () => {
@@ -364,7 +393,7 @@ describe('Gen Z bestie — brain rot, and the rails around it', () => {
             expect(b).toContain('"67"');
             expect(b).toContain('"clock it"');
             expect(b).toContain('At most two per reply');
-            expect(b).toContain('never explain one');
+            expect(b).toContain('never explained');
             expect(b).toContain('Never string three together');
         }
     });
@@ -498,5 +527,88 @@ describe('Roast me characters — the swearing test switch', () => {
         // A stored 'roast' on the Atlas roast surface reads as 'direct' and never learns the switch.
         expect(characterIntensityBlock('roast', 'roast', SWEARING)).toBe(characterIntensityBlock('roast', 'roast'));
         expect(characterIntensityBlock('roast', 'roast', SWEARING)).not.toContain('SWEARING IS ON');
+    });
+});
+
+// ── 2026-10-12: conversation rework. Voices are viewpoints, not costumes. ────
+describe('Solon characters — profiles describe a way of seeing, and the reply shape lives elsewhere', () => {
+    const FIELDS = ['WHO', 'NOTICES', 'STANCE', 'RHYTHM', 'HUMOUR', 'GOOD NEWS', 'PUSHBACK', 'SERIOUS', 'AVOID'];
+    const fieldLine = (block: string, field: string) => block.split('\n').find((line) => line.startsWith(`- ${field}:`));
+
+    it.each(CHARACTERS)('%s answers every profile question on every surface', (character) => {
+        for (const surface of SURFACES) {
+            const b = solonCharacterBlock(character, surface);
+            for (const field of FIELDS) expect(fieldLine(b, field)).toBeDefined();
+        }
+    });
+
+    it.each(FIELDS)('the %s line is different for every character, not a shared template', (field) => {
+        const lines = CHARACTERS.map((character) => fieldLine(solonCharacterBlock(character, 'solon'), field));
+        expect(new Set(lines).size).toBe(CHARACTERS.length);
+    });
+
+    it.each(CHARACTERS)('%s no longer teaches a verdict-first shape, quoted openers or a mandatory next move', (character) => {
+        for (const surface of SURFACES) {
+            const b = solonCharacterBlock(character, surface);
+            for (const gone of ['first sentence', 'verdict first', '"Skip it."', 'Go for it', 'next move', 'cap it at 20', 'Verdicts:']) {
+                expect(b).not.toContain(gone);
+            }
+        }
+        for (const level of ['gentle', 'balanced', 'direct'] as const) {
+            const t = solonCharacterTail(character, level);
+            for (const gone of ['first sentence', 'is still the verdict', 'Skip it']) expect(t).not.toContain(gone);
+        }
+    });
+
+    it.each(CHARACTERS)('%s carries the AI-honesty line and the hardship rule', (character) => {
+        const b = solonCharacterBlock(character, 'solon');
+        expect(b).toContain('YOU ARE AN AI CHARACTER, not a person');
+        expect(b).toContain('Never invent a human life');
+        expect(b).toContain('say plainly, in a few words, that you are an AI character');
+        expect(b).toContain('HARDSHIP OVERRIDES THE ACT');
+        expect(b).toContain('no jokes, no incredulity, no catchphrase, no theatre');
+        // A no names a supported way through, and never an invented one.
+        expect(b).toContain('only if the facts support one');
+        expect(b).toContain('never invent one');
+    });
+
+    it.each(CHARACTERS)('%s makes jokes, address terms and interjections optional, with at most one comic beat required', (character) => {
+        const b = solonCharacterBlock(character, 'solon');
+        expect(b).toContain('One earned comic beat is often enough; zero is valid');
+        expect(b).toContain('Many replies need no joke, no analogy, no question and no reassurance');
+        expect(b).toContain('TERMS OF ADDRESS and interjections are optional');
+        expect(b).toContain('SPEECH MOVES are optional and a reply may use none');
+        expect(b).toContain('No fake stammers, forced hesitations or invented typos');
+        expect(b).toContain('With every nickname and catchphrase deleted');
+    });
+
+    it('a character block plus tail is compact: the whole voice fits a bounded budget, with Recap and the bestie the largest', () => {
+        for (const character of CHARACTERS) {
+            for (const surface of SOLON_SURFACES) {
+                const total = solonCharacterBlock(character, surface).length + solonCharacterTail(character).length;
+                expect(total).toBeLessThan(13500);
+            }
+        }
+    });
+
+    it("the cultural labels do not become claims about the user's culture or stock stereotype material", () => {
+        const mum = solonCharacterBlock('african_mum', 'solon');
+        expect(mum).toContain("never a claim about the user's own background");
+        for (const topic of ['faith', 'marriage', 'poverty', 'appearance']) expect(fieldLine(mum, 'AVOID')).toContain(topic);
+        const aunty = solonCharacterBlock('desi_aunty', 'solon');
+        for (const topic of ['marriage', 'weight', 'skin', 'comparison children']) expect(fieldLine(aunty, 'AVOID')).toContain(topic);
+        expect(aunty).toContain('no Hindi, Urdu, Punjabi or Bengali sentences, always');
+        const shifu = solonCharacterBlock('wise_shifu', 'solon');
+        expect(shifu).toContain('NEVER broken grammar');
+        expect(fieldLine(shifu, 'AVOID')).toContain('film-character impression');
+    });
+
+    it('the Atlas roast surface still gets the same profile body, so Roast Me stays in character without verdict-first copy', () => {
+        for (const character of CHARACTERS) {
+            const text = solonCharacterBlock(character, 'solon');
+            const roast = solonCharacterBlock(character, 'roast');
+            expect(roast).toContain(fieldLine(text, 'HUMOUR')!);
+            expect(roast).toContain('PRECEDENCE ON A ROAST');
+        }
     });
 });

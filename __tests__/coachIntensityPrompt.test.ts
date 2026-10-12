@@ -94,9 +94,9 @@ describe('coach intensity — server-side tone block', () => {
             expect(block).toContain('State the real figure every time');
             expect(block).toContain('No sarcasm');
         }
-        // Solon still opens on the decision, phrased as a recommendation.
-        expect(coachIntensityBlock('gentle', 'solon')).toContain('The first sentence is still the decision');
-        expect(coachIntensityBlock('gentle', 'solon')).toContain("I'd hold off on this one.");
+        // Solon still makes the decision clear early, phrased as a recommendation (no quoted opener).
+        expect(coachIntensityBlock('gentle', 'solon')).toContain('The decision is still clear within the first sentence or two, phrased as a recommendation rather than an order');
+        expect(coachIntensityBlock('gentle', 'solon')).not.toContain("I'd hold off on this one.");
         // One-shot cards change wording only.
         for (const surface of ['whisper', 'report'] as CoachSurface[]) {
             expect(coachIntensityBlock('gentle', surface)).toContain('adjust wording only');
@@ -254,16 +254,20 @@ describe('coach intensity reaches the one-shot Atlas surfaces too', () => {
 /** The exact DIRECT block origin/main sends on each surface, Solon included. */
 const LEGACY_DIRECT_SURFACE_LINE: Record<CoachSurface, string> = {
     atlas: '- Cut the framing sentence, not the answer.',
-    solon: '- The first sentence is the decision — "Skip it." — then the number behind it.',
+    // Solon (2026-10-12): no quoted opener; the decision goes early and flat, in the model's own words.
+    solon: '- The decision is clear within the first sentence or two, flat, then the number behind it. Direct is a register, not a phrase: a one-word call, a short reason-bearing sentence or a plain yes all fit.',
     whisper: '- This is a one-shot card with no verdict: the opener is the insight itself. Adjust wording only, never its length or structure.',
     report: '- This is a one-shot card with no verdict: each opener is the finding itself. Adjust wording only, never its length, bullet count or structure.',
     checkin: '- Keep the fair-verdict-first rule exactly as written in this prompt; a fair habit is still called fair.',
 };
+const LEGACY_DIRECT_OPENERS = `- Verdict or answer first, one short flat sentence, then only the numbers that decide it. Say it once and stop.
+- The opener IS the verdict: "Bad." / "Skip it." / "Yes, but cap it at 20." Never "Alright", "Let's look at the numbers", "So,", or their name — this overrides any earlier example that opens with a name; if you use the name at all, it goes mid-sentence.`;
+const SOLON_DIRECT_OPENERS = `- Say the decision early and plainly, then only the numbers that decide it. Say it once and stop.
+- No warm-up opener ("Alright", "Let's look at the numbers", "So,") and never their name — if you use the name at all, it goes mid-sentence.`;
 const legacyDirectBlock = (surface: CoachSurface) => `
 
 COACHING STYLE — DIRECT (${'delivery only; ' + PRECEDENCE}):
-- Verdict or answer first, one short flat sentence, then only the numbers that decide it. Say it once and stop.
-- The opener IS the verdict: "Bad." / "Skip it." / "Yes, but cap it at 20." Never "Alright", "Let's look at the numbers", "So,", or their name — this overrides any earlier example that opens with a name; if you use the name at all, it goes mid-sentence.
+${surface === 'solon' ? SOLON_DIRECT_OPENERS : LEGACY_DIRECT_OPENERS}
 - No hedging ("maybe", "you might want to"), no cushioning, no compliments, no pep, no emoji.
 - HARD LIMITS: never insult, mock, shame, moralise or use sarcasm; never judge the person instead of the number. Blunt is not cruel.
 - A "no" always still comes with a way through: a cap, a cheaper version, or a date it becomes a yes.
@@ -425,13 +429,16 @@ describe('Roast me — plain Solon (the coach blocks are exactly as before)', ()
         expect(coachIntensityTail('gentle')).toContain('LAST RULE — COACHING STYLE IS GENTLE');
     });
 
-    it("solonToneBlock/Tail are the plain coach block and tail for every tone but 'roast'", () => {
+    it("solonToneBlock/Tail are the plain coach block and tail for every tone but 'roast' (Direct's Solon tail drops the first-sentence shape)", () => {
         for (const tone of ['gentle', 'balanced', 'direct'] as CoachLevel[]) {
             expect(solonToneBlock(tone as SolonTone)).toBe(coachIntensityBlock(tone, 'solon'));
-            expect(solonToneTail(tone as SolonTone)).toBe(coachIntensityTail(tone));
         }
+        for (const tone of ['gentle', 'balanced'] as CoachLevel[]) expect(solonToneTail(tone as SolonTone)).toBe(coachIntensityTail(tone));
         expect(solonToneBlock('direct')).toBe(legacyDirectBlock('solon'));
-        expect(solonToneTail('direct')).toBe(LEGACY_DIRECT_TAIL);
+        // Solon's Direct tail: the same rule without "the first sentence is the verdict"; every other surface keeps the legacy tail.
+        expect(solonToneTail('direct')).toBe('\n\nLAST RULE — COACHING STYLE IS DIRECT: say the decision early and flat, then the number that decides it. No warm-up, no name opener, no cushioning. Safety and output-schema rules still win.');
+        expect(solonToneTail('direct')).not.toBe(LEGACY_DIRECT_TAIL);
+        expect(coachIntensityTail('direct')).toBe(LEGACY_DIRECT_TAIL);
         expect(solonToneBlock('roast')).toBe(SOLON_ROAST_BLOCK);
         expect(solonToneTail('roast')).toBe(SOLON_ROAST_TAIL);
     });

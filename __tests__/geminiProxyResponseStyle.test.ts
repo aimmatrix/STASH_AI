@@ -134,19 +134,29 @@ describe('conversational AI response style', () => {
         expect(ATLAS_RESPONSE_STYLE).toContain('Do not tack on generic offers');
     });
 
-    it('makes Solon shorter without weakening verdict quality or safety exceptions', () => {
-        expect(SOLON_RESPONSE_STYLE).toContain('lead with the verdict');
+    it('keeps Solon short, with the length numbers, without weakening honesty or safety exceptions', () => {
         expect(SOLON_RESPONSE_STYLE).toContain('one or two numbers');
         expect(SOLON_RESPONSE_STYLE).toContain('2-4 short spoken sentences');
         expect(SOLON_RESPONSE_STYLE).toContain('80 words or fewer');
-        expect(SOLON_RESPONSE_STYLE).toContain('Do not force a closing question');
+        expect(SOLON_RESPONSE_STYLE).toContain('Do not force a next move, a closing question or a wrap-up');
         expect(SOLON_RESPONSE_STYLE).toContain('complex or sensitive money question');
     });
 
-    it('opens every Solon verdict with the decision and never re-asks a known fact', () => {
-        expect(SOLON_RESPONSE_STYLE).toContain('The first sentence of a verdict is the decision in plain words');
+    it('describes Solon as a voice and leaves reply shape to HOW TO ANSWER: no verdict-first script, no quoted openers, no forced next move', () => {
+        for (const gone of ['lead with the verdict', 'first sentence of a verdict', '"Skip it."', '"Go for it."', 'cap it at 20', 'Sit on it till', 'then give one concrete next move', 'A "no" always comes with a way through']) {
+            expect(SOLON_RESPONSE_STYLE).not.toContain(gone);
+        }
+        // It still says when to answer the turn as itself, how to take a complaint, and not to re-ask a known fact.
+        expect(SOLON_RESPONSE_STYLE).toContain('Answer the turn they actually sent');
+        expect(SOLON_RESPONSE_STYLE).toContain('answer that and change how you answer');
         expect(SOLON_RESPONSE_STYLE).toContain('never ask for something the user already told you earlier in this conversation');
-        expect(SOLON_RESPONSE_STYLE).toContain('A "no" always comes with a way through');
+        // A way through only when the facts support one; never invented.
+        expect(SOLON_RESPONSE_STYLE).toContain('only when the facts support one');
+        expect(SOLON_RESPONSE_STYLE).toContain('never invent one');
+        // The sibling voice is candid and dry, a sensible yes is a real yes, and humour is optional.
+        expect(SOLON_RESPONSE_STYLE).toContain('grounded older sibling');
+        expect(SOLON_RESPONSE_STYLE).toContain('many replies need none');
+        expect(SOLON_RESPONSE_STYLE).toContain('A selected character below replaces this voice entirely');
     });
 
     it('gives Solon a decision playbook and a machine-readable verdict', () => {

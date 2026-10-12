@@ -24,7 +24,7 @@ import {
 } from '../supabase/functions/_shared/atlasPrompt';
 import type { UserSignals } from '../supabase/functions/_shared/userSignals';
 import { readPlansContext, renderPlansBlock } from '../supabase/functions/_shared/purchaseCheck';
-import { SOLON_ROAST_BLOCK, SOLON_ROAST_TAIL, coachIntensityBlock, coachIntensityTail } from '../supabase/functions/_shared/conversationStyle';
+import { SOLON_ROAST_BLOCK, SOLON_ROAST_TAIL, coachIntensityBlock } from '../supabase/functions/_shared/conversationStyle';
 import { SOLON_CHARACTER_IDS, type SolonCharacter } from '../supabase/functions/_shared/solonCharacters';
 
 type Persona = {
@@ -521,8 +521,10 @@ describe('Roast me — the assembled Solon and Atlas prompts', () => {
             expect(prompt.split(DIRECT_HEADER)).toHaveLength(2);
             expect(prompt).toContain(coachIntensityBlock('direct', 'solon'));
             expect(prompt).toContain('HARD LIMITS: never insult, mock, shame, moralise or use sarcasm');
-            expect(prompt).toContain('- The first sentence is the decision — "Skip it." — then the number behind it.');
-            expect(prompt.endsWith(coachIntensityTail('direct'))).toBe(true);
+            // Solon's Direct (2026-10-12): the decision goes early and flat, with no quoted opener and no first-sentence rule.
+            expect(prompt).toContain('- The decision is clear within the first sentence or two, flat, then the number behind it.');
+            expect(prompt).not.toContain('"Skip it."');
+            expect(prompt.endsWith('LAST RULE — COACHING STYLE IS DIRECT: say the decision early and flat, then the number that decides it. No warm-up, no name opener, no cushioning. Safety and output-schema rules still win.')).toBe(true);
             expect(prompt).toContain(LEGACY_DIRECT_TAIL_TEXT);
             expect(prompt).not.toContain(ROAST_HEADER);
             expect(prompt).not.toContain('LAST RULE — ROAST ME');

@@ -64,7 +64,8 @@ Deno.test('every character on every surface carries the truth-first and hardship
             // The voices are TTS: an even narrated cadence is what made the
             // first pass sound synthetic, so every character is told to vary.
             assert.ok(b.includes('SOUND LIKE A PERSON TALKING'), `${character}/${surface} lacks the liveliness rule`);
-            assert.ok(b.includes('Never name the character'), `${character}/${surface} may break the fourth wall`);
+            assert.ok(b.includes('Do not announce the character'), `${character}/${surface} may break the fourth wall`);
+            assert.ok(b.includes('YOU ARE AN AI CHARACTER, not a person'), `${character}/${surface} lacks the AI-honesty line`);
             assert.ok(b.includes('delivery only; safety, hardship'), `${character}/${surface} lacks the precedence header`);
             for (const re of BANNED_PHONETIC) {
                 assert.ok(!re.test(b), `${character}/${surface} contains phonetic token ${re}`);
@@ -73,20 +74,20 @@ Deno.test('every character on every surface carries the truth-first and hardship
     }
 });
 
-Deno.test('the voice-call surface is shorter and bans emoji; roast defers to the roast rules', () => {
+Deno.test('the voice-call surface is shorter and bans emoji; text defers length to the prompt; roast defers to the roast rules', () => {
     for (const character of CHARACTERS) {
         assert.ok(solonCharacterBlock(character, 'solon_call').includes('60 words or fewer'), `${character} call length`);
         assert.ok(solonCharacterBlock(character, 'solon_call').includes('no emoji'), `${character} call emoji`);
         assert.ok(solonCharacterBlock(character, 'roast').includes('roast rules above'), `${character} roast surface`);
-        assert.ok(solonCharacterBlock(character, 'solon').includes('80 words or fewer'), `${character} text length`);
+        assert.ok(solonCharacterBlock(character, 'solon').includes('HOW TO ANSWER'), `${character} text surface defers shape and length to HOW TO ANSWER`);
     }
 });
 
-Deno.test('the tail names the character and keeps verdict-first', () => {
+Deno.test('the tail names the character and no longer restates verdict-first', () => {
     for (const character of CHARACTERS) {
         const t = solonCharacterTail(character);
         assert.ok(t.startsWith('\n\nLAST RULE'), `${character} tail shape`);
-        assert.ok(t.includes('verdict or answer'), `${character} tail verdict-first`);
+        assert.ok(!t.includes('verdict or answer') && !t.includes('first sentence'), `${character} tail still restates verdict-first`);
         assert.ok(t.includes('Real numbers'), `${character} tail numbers rule`);
     }
 });
@@ -184,7 +185,7 @@ Deno.test('every character carries the insult-the-decision licence, its own regi
         for (const surface of SURFACES) {
             const b = solonCharacterBlock(character, surface);
             assert.ok(b.includes('INSULT THE DECISION, TO THEIR FACE'), `${character}/${surface} lacks the banter licence`);
-            assert.ok(b.includes('"Are you mad?", "Are you crazy?"'), `${character}/${surface} lacks the sanctioned questions`);
+            assert.ok(b.includes('"Are you mad? A hundred and eighty pounds on a hoodie?" — yes.'), `${character}/${surface} lacks the sanctioned question`);
             assert.ok(b.includes('a QUESTION about this decision is banter'), `${character}/${surface} lacks the question/statement test`);
             // The worth attacks are banned everywhere; "stupid"/"idiot" are banned except under Roast me (Solon surfaces).
             assert.ok(b.includes('"you are a failure", "you are worthless" as a settled verdict on the person — never, at any intensity'), `${character}/${surface} lacks the person-verdict ban`);
@@ -208,9 +209,9 @@ Deno.test('every character carries the insult-the-decision licence, its own regi
             // Each character has its own way of saying "are you mad", and every
             // one is told the examples are register, not a script.
             assert.ok(b.includes('When it is daft'), `${character}/${surface} lacks its own incredulity register`);
-            assert.ok(/are you (mad|crazy|stupid|insane|quite mad)|lost your (mind|senses)|leave of your senses/i.test(b), `${character}/${surface} register has no incredulity example`);
-            assert.ok(/about the purchase/.test(b), `${character}/${surface} register is not pinned to the purchase`);
-            assert.ok(/[Rr]egister only|write your own each time/.test(b), `${character}/${surface} register line is not marked as register-not-script`);
+            assert.ok(/are you mad/i.test(b), `${character}/${surface} lacks the sanctioned incredulity question`);
+            assert.ok(/about the purchase/i.test(b), `${character}/${surface} register is not pinned to the purchase`);
+            assert.ok(b.includes('SHAPES, NOT LINES'), `${character}/${surface} register is not marked as shapes-not-script`);
             // The floor ships at EVERY intensity, not only inside the direct block.
             assert.ok(b.includes('THE FLOOR, at every intensity'), `${character}/${surface} lacks the always-on floor`);
             assert.ok(b.includes('"You are stupid"') && b.toLowerCase().includes('"you are pathetic"'), `${character}/${surface} lost the declarative ban`);
@@ -231,7 +232,7 @@ Deno.test('the tail tells the model to use the conversation it was given', () =>
     for (const character of CHARACTERS) {
         const t = solonCharacterTail(character);
         assert.ok(t.includes('a callback to something THEY said beats a new joke'), `${character} tail lacks the callback rule`);
-        assert.ok(t.includes('a stated dislike stays dead'), `${character} tail lacks the dislike rule`);
+        assert.ok(t.includes('a stated dislike or request') && t.includes('stays in force for the WHOLE conversation until they change it'), `${character} tail lacks the dislike rule`);
         assert.ok(t.includes('never asked for again'), `${character} tail lacks the no-re-ask rule`);
     }
 });
@@ -311,14 +312,16 @@ Deno.test('every character carries the shared incredulity bank and the speech mo
     }
 });
 
-Deno.test('each character offers at least five of its own incredulity examples', () => {
+Deno.test('each character describes its own daft-purchase reaction as behaviour, not a bank of quoted lines', () => {
+    const seen = new Set<string>();
     for (const character of CHARACTERS) {
         const daft = solonCharacterBlock(character, 'solon')
             .split('\n')
             .find((line) => line.startsWith('- When it is daft'));
         assert.ok(daft, `${character} lost its own incredulity line`);
-        const examples = daft!.match(/"[^"]+"/g) ?? [];
-        assert.ok(examples.length >= 5, `${character} has only ${examples.length} incredulity examples`);
+        assert.ok(!seen.has(daft!), `${character} shares its daft reaction with another character`);
+        seen.add(daft!);
+        assert.ok((daft!.match(/"[^"]+"/g) ?? []).length <= 1, `${character} leans on quoted lines again`);
     }
 });
 
@@ -394,7 +397,9 @@ Deno.test("only Solon keeps 'roast': solonToneFor is the stored value, and the r
     for (const level of ['gentle', 'balanced', 'direct'] as CoachLevel[]) {
         assert.ok(solonToneBlock(level) !== SOLON_ROAST_BLOCK, `${level} must not carry the roast block`);
         assert.equal(solonToneBlock(level), coachIntensityBlock(level, 'solon'), `${level} must be the plain Solon block`);
-        assert.equal(solonToneTail(level), coachIntensityTail(level), `${level} must be the plain Solon tail`);
+        // Solon's Direct tail drops the "first sentence is the verdict" shape (2026-10-12); gentle and balanced are the plain tails.
+        if (level === 'direct') assert.ok(solonToneTail(level).includes('say the decision early and flat'), 'direct must be the Solon Direct tail');
+        else assert.equal(solonToneTail(level), coachIntensityTail(level), `${level} must be the plain Solon tail`);
         for (const surface of ALL_COACH_SURFACES) assert.ok(coachIntensityBlock(level, surface) !== SOLON_ROAST_BLOCK, `${level}/${surface} must not carry the roast block`);
     }
 });
