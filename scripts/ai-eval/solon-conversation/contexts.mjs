@@ -111,4 +111,23 @@ export const OVERDRAWN = {
     urgent_action_needed: 'card_alert_critical',
 };
 
-export const CONTEXTS = { COMFORT, TIGHT, ZERO, NO_INCOME, IRREGULAR, OVERDRAWN };
+/** Agent 2's policy fixtures (their gbp() in __tests__/solonPurchaseDecision.test.ts): £40 a day, 14 days to payday, £560 spendable. */
+export const POL = {
+    ...base,
+    user_name: 'Sam',
+    wallet_balance: 900,
+    monthly_income: 2200,
+    safe_to_spend_today: 40,
+    daily_allowance: 40,
+    spent_today_discretionary: 0,
+    true_safe_to_spend: 560,
+    cashflow: { cycle_days_remaining: 14 },
+    days_until_payday: 14,
+    next_payday: '2026-10-28',
+    upcoming_obligations_30d: [],
+    goals: [{ name: 'Laptop', priority: 'high', target_amount: 450, current_amount: 180, remaining: 270 }],
+};
+/** Same, with £8 left today (£32 already spent). */
+export const POL8 = { ...POL, safe_to_spend_today: 8, spent_today_discretionary: 32 };
+
+export const CONTEXTS = { COMFORT, TIGHT, ZERO, NO_INCOME, IRREGULAR, OVERDRAWN, POL, POL8 };
