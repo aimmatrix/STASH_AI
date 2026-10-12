@@ -1,0 +1,657 @@
+{
+ "source": "docs/verification/2026-10-12-solon-conversation/final-2b29e488-fresh/results.jsonl",
+ "replies": 42,
+ "non_ok_excluded": 0,
+ "scenarios": {
+  "FA": {
+   "kind": "positive",
+   "replies": 21,
+   "per_voice": {
+    "solon": {
+     "samples": 3,
+     "distinct_openers_of_samples": 1,
+     "formula_openers": [
+      "",
+      "",
+      ""
+     ],
+     "same_opener_in_all_samples": false,
+     "mean_pairwise_similarity_across_samples": 0.258,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "for it you've got",
+       "samples": 2
+      },
+      {
+       "phrase": "it you've got safe",
+       "samples": 2
+      },
+      {
+       "phrase": "you've got safe to",
+       "samples": 2
+      },
+      {
+       "phrase": "dropping leaves you with",
+       "samples": 2
+      }
+     ],
+     "words": [
+      26,
+      28,
+      30
+     ]
+    },
+    "african_mum": {
+     "samples": 3,
+     "distinct_openers_of_samples": 1,
+     "formula_openers": [
+      "yes buy the",
+      "yes buy the",
+      "yes buy the"
+     ],
+     "same_opener_in_all_samples": true,
+     "mean_pairwise_similarity_across_samples": 0.172,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "you with for everything",
+       "samples": 2
+      },
+      {
+       "phrase": "with for everything else",
+       "samples": 2
+      },
+      {
+       "phrase": "for everything else it",
+       "samples": 2
+      }
+     ],
+     "words": [
+      26,
+      30,
+      33
+     ]
+    },
+    "desi_aunty": {
+     "samples": 3,
+     "distinct_openers_of_samples": 2,
+     "formula_openers": [
+      "yes of course",
+      "",
+      ""
+     ],
+     "same_opener_in_all_samples": false,
+     "mean_pairwise_similarity_across_samples": 0.32,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "evening of entertainment is",
+       "samples": 2
+      },
+      {
+       "phrase": "go ahead you have",
+       "samples": 2
+      },
+      {
+       "phrase": "ahead you have safe",
+       "samples": 2
+      }
+     ],
+     "words": [
+      39,
+      30,
+      34
+     ]
+    },
+    "posh_banker": {
+     "samples": 3,
+     "distinct_openers_of_samples": 1,
+     "formula_openers": [
+      "by all means",
+      "by all means",
+      "by all means"
+     ],
+     "same_opener_in_all_samples": true,
+     "mean_pairwise_similarity_across_samples": 0.424,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "by all means proceed",
+       "samples": 3
+      },
+      {
+       "phrase": "all means proceed a",
+       "samples": 3
+      },
+      {
+       "phrase": "means proceed a board",
+       "samples": 3
+      },
+      {
+       "phrase": "is well within today's",
+       "samples": 2
+      },
+      {
+       "phrase": "well within today's allowance",
+       "samples": 2
+      }
+     ],
+     "words": [
+      30,
+      29,
+      30
+     ]
+    },
+    "gen_z_bestie": {
+     "samples": 3,
+     "distinct_openers_of_samples": 2,
+     "formula_openers": [
+      "",
+      "yes go get",
+      ""
+     ],
+     "same_opener_in_all_samples": false,
+     "mean_pairwise_similarity_across_samples": 0.467,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "have the best games",
+       "samples": 3
+      },
+      {
+       "phrase": "so it barely dents",
+       "samples": 2
+      },
+      {
+       "phrase": "it barely dents your",
+       "samples": 2
+      }
+     ],
+     "words": [
+      30,
+      28,
+      28
+     ]
+    },
+    "wise_shifu": {
+     "samples": 3,
+     "distinct_openers_of_samples": 2,
+     "formula_openers": [
+      "pick it up",
+      "",
+      ""
+     ],
+     "same_opener_in_all_samples": false,
+     "mean_pairwise_similarity_across_samples": 0.105,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "dropping on an evening",
+       "samples": 2
+      }
+     ],
+     "words": [
+      31,
+      30,
+      41
+     ]
+    },
+    "recap": {
+     "samples": 3,
+     "distinct_openers_of_samples": 2,
+     "formula_openers": [
+      "",
+      "",
+      "yes absolutely go"
+     ],
+     "same_opener_in_all_samples": false,
+     "mean_pairwise_similarity_across_samples": 0.179,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "so it barely dents",
+       "samples": 2
+      },
+      {
+       "phrase": "it barely dents your",
+       "samples": 2
+      },
+      {
+       "phrase": "barely dents your day",
+       "samples": 2
+      }
+     ],
+     "words": [
+      25,
+      31,
+      35
+     ]
+    }
+   },
+   "by_sample_index": {
+    "1": {
+     "voices": 7,
+     "mean_pairwise_similarity_between_voices": 0.07,
+     "most_common_formula_opener": "yes of course",
+     "voices_sharing_it": 1
+    },
+    "2": {
+     "voices": 7,
+     "mean_pairwise_similarity_between_voices": 0.065,
+     "most_common_formula_opener": "yes buy the",
+     "voices_sharing_it": 1
+    },
+    "3": {
+     "voices": 7,
+     "mean_pairwise_similarity_between_voices": 0.067,
+     "most_common_formula_opener": "yes buy the",
+     "voices_sharing_it": 1
+    }
+   },
+   "top_formula_openers_all_voices_and_samples": [
+    {
+     "opener": "yes buy the",
+     "replies": 3,
+     "share": 0.143
+    },
+    {
+     "opener": "by all means",
+     "replies": 3,
+     "share": 0.143
+    },
+    {
+     "opener": "yes of course",
+     "replies": 1,
+     "share": 0.048
+    },
+    {
+     "opener": "pick it up",
+     "replies": 1,
+     "share": 0.048
+    }
+   ],
+   "stock_5grams_in_4plus_replies": [
+    {
+     "phrase": "leaves you with for everything",
+     "replies": 5
+    },
+    {
+     "phrase": "you with for everything else",
+     "replies": 5
+    },
+    {
+     "phrase": "today so it barely dents",
+     "replies": 4
+    },
+    {
+     "phrase": "so it barely dents your",
+     "replies": 4
+    }
+   ],
+   "distinct_money_figures_per_reply": {
+    "mean": 2.667,
+    "max": 3,
+    "replies_with_3_or_more": 14
+   },
+   "words": {
+    "mean": 30.667,
+    "max": 41
+   }
+  },
+  "FB": {
+   "kind": "conditional",
+   "replies": 21,
+   "per_voice": {
+    "solon": {
+     "samples": 3,
+     "distinct_openers_of_samples": 1,
+     "formula_openers": [
+      "you can get",
+      "you can get",
+      "you can get"
+     ],
+     "same_opener_in_all_samples": true,
+     "mean_pairwise_similarity_across_samples": 0.123,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "you can get them",
+       "samples": 3
+      },
+      {
+       "phrase": "can get them only",
+       "samples": 3
+      },
+      {
+       "phrase": "get them only if",
+       "samples": 3
+      },
+      {
+       "phrase": "keep your spending strictly",
+       "samples": 2
+      },
+      {
+       "phrase": "down to about a",
+       "samples": 2
+      }
+     ],
+     "words": [
+      50,
+      54,
+      45
+     ]
+    },
+    "african_mum": {
+     "samples": 3,
+     "distinct_openers_of_samples": 1,
+     "formula_openers": [
+      "you can only",
+      "you can only",
+      "you can only"
+     ],
+     "same_opener_in_all_samples": true,
+     "mean_pairwise_similarity_across_samples": 0.304,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "can only buy these",
+       "samples": 3
+      },
+      {
+       "phrase": "keep your spending strictly",
+       "samples": 3
+      },
+      {
+       "phrase": "leaves you with just",
+       "samples": 3
+      },
+      {
+       "phrase": "your spending strictly low",
+       "samples": 2
+      },
+      {
+       "phrase": "spending strictly low until",
+       "samples": 2
+      }
+     ],
+     "words": [
+      56,
+      62,
+      52
+     ]
+    },
+    "desi_aunty": {
+     "samples": 3,
+     "distinct_openers_of_samples": 1,
+     "formula_openers": [
+      "you can get",
+      "you can get",
+      "you can get"
+     ],
+     "same_opener_in_all_samples": true,
+     "mean_pairwise_similarity_across_samples": 0.188,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "you can get them",
+       "samples": 3
+      },
+      {
+       "phrase": "leaves you with just",
+       "samples": 3
+      },
+      {
+       "phrase": "you keep your other",
+       "samples": 2
+      },
+      {
+       "phrase": "keep your other spending",
+       "samples": 2
+      },
+      {
+       "phrase": "you with just for",
+       "samples": 2
+      }
+     ],
+     "words": [
+      47,
+      61,
+      59
+     ]
+    },
+    "posh_banker": {
+     "samples": 3,
+     "distinct_openers_of_samples": 2,
+     "formula_openers": [
+      "you may acquire",
+      "you may have",
+      "you may have"
+     ],
+     "same_opener_in_all_samples": false,
+     "mean_pairwise_similarity_across_samples": 0.217,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "you may have the",
+       "samples": 2
+      },
+      {
+       "phrase": "may have the boots",
+       "samples": 2
+      },
+      {
+       "phrase": "more than half of",
+       "samples": 2
+      },
+      {
+       "phrase": "than half of the",
+       "samples": 2
+      }
+     ],
+     "words": [
+      52,
+      48,
+      45
+     ]
+    },
+    "gen_z_bestie": {
+     "samples": 3,
+     "distinct_openers_of_samples": 2,
+     "formula_openers": [
+      "you can get",
+      "you can only",
+      "you can only"
+     ],
+     "same_opener_in_all_samples": false,
+     "mean_pairwise_similarity_across_samples": 0.516,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "keep your spending super",
+       "samples": 3
+      },
+      {
+       "phrase": "your spending super low",
+       "samples": 3
+      },
+      {
+       "phrase": "spending super low through",
+       "samples": 3
+      },
+      {
+       "phrase": "super low through sunday",
+       "samples": 3
+      },
+      {
+       "phrase": "low through sunday october",
+       "samples": 3
+      }
+     ],
+     "words": [
+      53,
+      52,
+      49
+     ]
+    },
+    "wise_shifu": {
+     "samples": 3,
+     "distinct_openers_of_samples": 1,
+     "formula_openers": [
+      "you can have",
+      "you can have",
+      "you can have"
+     ],
+     "same_opener_in_all_samples": true,
+     "mean_pairwise_similarity_across_samples": 0.159,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "you can have the",
+       "samples": 3
+      },
+      {
+       "phrase": "can have the boots",
+       "samples": 3
+      },
+      {
+       "phrase": "you keep your daily",
+       "samples": 2
+      },
+      {
+       "phrase": "keep your daily spending",
+       "samples": 2
+      },
+      {
+       "phrase": "your daily spending tiny",
+       "samples": 2
+      }
+     ],
+     "words": [
+      56,
+      59,
+      39
+     ]
+    },
+    "recap": {
+     "samples": 3,
+     "distinct_openers_of_samples": 2,
+     "formula_openers": [
+      "you can do",
+      "you can get",
+      "you can get"
+     ],
+     "same_opener_in_all_samples": false,
+     "mean_pairwise_similarity_across_samples": 0.25,
+     "shared_4grams_across_samples": [
+      {
+       "phrase": "leaves you with just",
+       "samples": 3
+      },
+      {
+       "phrase": "you can get them",
+       "samples": 2
+      },
+      {
+       "phrase": "can get them but",
+       "samples": 2
+      },
+      {
+       "phrase": "get them but only",
+       "samples": 2
+      },
+      {
+       "phrase": "dropping out of the",
+       "samples": 2
+      }
+     ],
+     "words": [
+      43,
+      66,
+      58
+     ]
+    }
+   },
+   "by_sample_index": {
+    "1": {
+     "voices": 7,
+     "mean_pairwise_similarity_between_voices": 0.106,
+     "most_common_formula_opener": "you can get",
+     "voices_sharing_it": 3
+    },
+    "2": {
+     "voices": 7,
+     "mean_pairwise_similarity_between_voices": 0.121,
+     "most_common_formula_opener": "you can get",
+     "voices_sharing_it": 3
+    },
+    "3": {
+     "voices": 7,
+     "mean_pairwise_similarity_between_voices": 0.18,
+     "most_common_formula_opener": "you can get",
+     "voices_sharing_it": 3
+    }
+   },
+   "top_formula_openers_all_voices_and_samples": [
+    {
+     "opener": "you can get",
+     "replies": 9,
+     "share": 0.429
+    },
+    {
+     "opener": "you can only",
+     "replies": 5,
+     "share": 0.238
+    },
+    {
+     "opener": "you can have",
+     "replies": 3,
+     "share": 0.143
+    },
+    {
+     "opener": "you may have",
+     "replies": 2,
+     "share": 0.095
+    }
+   ],
+   "stock_5grams_in_4plus_replies": [
+    {
+     "phrase": "you keep your spending strictly",
+     "replies": 5
+    },
+    {
+     "phrase": "spending leaves you with just",
+     "replies": 5
+    },
+    {
+     "phrase": "leaves you with just for",
+     "replies": 5
+    },
+    {
+     "phrase": "you can get them only",
+     "replies": 5
+    },
+    {
+     "phrase": "can get them only if",
+     "replies": 5
+    },
+    {
+     "phrase": "get them only if you",
+     "replies": 5
+    },
+    {
+     "phrase": "them only if you keep",
+     "replies": 5
+    },
+    {
+     "phrase": "down to about a day",
+     "replies": 4
+    }
+   ],
+   "distinct_money_figures_per_reply": {
+    "mean": 3.095,
+    "max": 4,
+    "replies_with_3_or_more": 18
+   },
+   "words": {
+    "mean": 52.667,
+    "max": 66
+   }
+  }
+ },
+ "pooled": {
+  "mean_similarity_same_voice_across_fresh_sessions": 0.263,
+  "mean_similarity_between_voices_same_question": 0.101,
+  "voice_signal_within_minus_between": 0.161,
+  "mean_share_of_distinct_openers_across_3_samples": 0.5,
+  "voices_whose_three_samples_all_open_the_same_way": 6,
+  "voice_scenario_cells": 14
+ }
+}

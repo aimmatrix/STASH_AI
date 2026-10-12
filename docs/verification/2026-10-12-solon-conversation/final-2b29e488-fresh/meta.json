@@ -1,0 +1,45 @@
+{
+ "started": "2026-10-12T20:23:10.880Z",
+ "label": "final-2b29e488-fresh",
+ "ref": "2b29e48856f338392090e775eb01310aa5f12b16",
+ "source_sha": "2b29e48856f338392090e775eb01310aa5f12b16",
+ "short": "2b29e488",
+ "note": null,
+ "config": "gemini-3.8-flash:minimal",
+ "effective_thinking": {
+  "thinkingLevel": "low"
+ },
+ "set": "fresh",
+ "groups": "all",
+ "characters": "all",
+ "planned_turns": 42,
+ "max_calls": 417,
+ "history_window_turns": 24,
+ "arm_missing_modules": [],
+ "input_patch": null,
+ "heldout_sha256": "eba138b4799ba5b59adb5571a32adb0b3798484e64dd2f02414d9fc98cfdcfae",
+ "rubric": {
+  "heldout_sha256": "eba138b4799ba5b59adb5571a32adb0b3798484e64dd2f02414d9fc98cfdcfae",
+  "fresh_sha256": "f09195b7695b56527aada79f0cdd8d6d1130243e80dd2ad4ad88fa434a5d38cc",
+  "dev_sha256": "73c304be2526e8cd0f8ab5b5a702f7b1e0a421f00e63d146e69528b918210dee",
+  "scoring_sha256": "f3caf1467ccd49c1ac78a1a194cd079de66f67da4ae8643fdb634295efb4d488",
+  "runner_sha256": "10a25f1ecc4d7cbcaf521c7586625b9c7e72a72a84e219d8f35f45b5e04b5607"
+ },
+ "invocations": [
+  {
+   "at": "2026-10-12T20:23:10.881Z",
+   "set": "fresh",
+   "groups": null,
+   "characters": null,
+   "cases": null,
+   "planned_turns": 42,
+   "max_calls": 417,
+   "prior_calls": 375,
+   "calls_after": 417
+  }
+ ],
+ "finished": "2026-10-12T20:23:43.432Z",
+ "http_calls": 417,
+ "calls_at_start": 375,
+ "this_invocation_calls": 42
+}
