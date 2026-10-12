@@ -53,7 +53,7 @@ function loadInBrowserContext(name: string): any {
 describe('site bundles: freshness', () => {
     const fresh = build();
 
-    it.each(['money-score.js', 'qr.js'])('%s matches a fresh build', (name) => {
+    it.each(['money-score.js', 'qr.js', 'solon-orb.js'])('%s matches a fresh build', (name) => {
         // A plain boolean keeps a failure readable: the diff of a 70 KB file is not.
         const isFresh = committed(name) === fresh[name];
         if (!isFresh) {

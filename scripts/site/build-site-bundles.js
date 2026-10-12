@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * Builds the two browser helpers the marketing site loads:
+ * Builds the three browser helpers the marketing site loads:
  *
  *   marketing-site/js/money-score.js  window.StashMoneyScore  (the app's own score)
  *   marketing-site/js/qr.js           window.StashQR          (QR encoder, level M)
+ *   marketing-site/js/solon-orb.js    window.StashSolonOrb    (the app's Solon orb geometry)
  *
  * No bundler and no new dependency: the money score is the app's TypeScript
  * (lib/statementAnalysis.ts and what it imports) transpiled file by file with
@@ -499,11 +500,54 @@ function buildQr() {
 }
 
 // ---------------------------------------------------------------------------
+// Solon orb
+// ---------------------------------------------------------------------------
+
+/**
+ * Only the geometry is bundled: lib/solonSculptureCanvas.ts (the WebGL draw)
+ * reads window/document, so the site carries its own small renderer and feeds
+ * it the same mesh the app's call screen draws.
+ */
+const SOLON_ORB_ENTRY = 'lib/solonSculpture';
+
+const SOLON_ORB_API = `
+var sculpture = load("lib/solonSculpture");
+
+root.StashSolonOrb = {
+    // buildSculptureMesh(size, time, turn, pose, energy) -> { vertices, colors, indices }
+    buildSculptureMesh: sculpture.buildSculptureMesh,
+    // Per-state pose targets (connecting, listening, processing, speaking, idle, error).
+    POSES: sculpture.SCULPTURE_POSES
+};
+`;
+
+function buildSolonOrb() {
+    const { modules, files } = collectMoneyScoreGraph(SOLON_ORB_ENTRY);
+    const sources = Object.keys(files)
+        .sort()
+        .map((id) => ` *   ${files[id]}`)
+        .join('\n');
+    const preamble = [
+        ' * GENERATED FILE. DO NOT EDIT.',
+        ` * Regenerate with: ${REGENERATE}`,
+        ' *',
+        ' * The Stash app\'s Solon orb geometry for the website: window.StashSolonOrb.',
+        ' * Same lib file the call screen draws from, transpiled unchanged, so the',
+        ' * site\'s orb is the app\'s orb. Edit the lib file, then regenerate.',
+        ' *',
+        ' * Sources:',
+        sources,
+    ].join('\n');
+    return emitBundle({ preamble, modules, entry: SOLON_ORB_API });
+}
+
+// ---------------------------------------------------------------------------
 
 function build() {
     return {
         'money-score.js': buildMoneyScore(),
         'qr.js': buildQr(),
+        'solon-orb.js': buildSolonOrb(),
     };
 }
 

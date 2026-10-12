@@ -468,54 +468,47 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
 .mini-a { transform: rotate(-5deg) translateX(-56%); z-index: 1; }
 .mini-b { transform: rotate(4deg) translateX(38%) translateY(9%); z-index: 2; }
 
-/* ============ Solon ============ */
-.pull-quote { font-family: var(--serif); font-style: italic; font-size: clamp(1.25rem, 2.4vw, 1.6rem); color: var(--ink); margin-top: 1.4rem; }
-.pull-quote em { color: var(--em-bright); font-style: inherit; }
-.solon-grid { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(28px, 4vw, 48px); align-items: stretch; max-width: 980px; margin-inline: auto; }
-.call-core { padding: clamp(26px, 3.5vw, 40px); display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; height: 100%; }
-.solon-orb {
-  width: 92px; height: 92px; border-radius: 50%; position: relative; margin-bottom: 14px;
-  background: radial-gradient(circle at 32% 28%, #59f0b4, #10B981 52%, #045c40);
-  box-shadow: 0 0 50px rgba(16,185,129,0.4), inset 0 2px 10px rgba(255,255,255,0.3);
+/* ============ Solon (live demo) ============ */
+.call-card-shell { scroll-margin-top: 90px; }
+.solon-grid { display: grid; grid-template-columns: 1fr 1.05fr; gap: clamp(22px, 3vw, 36px); align-items: stretch; max-width: 1040px; margin-inline: auto; }
+.call-core {
+  padding: clamp(22px, 3vw, 34px); display: flex; flex-direction: column; align-items: center; text-align: center; height: 100%;
+  background: radial-gradient(120% 70% at 50% 34%, rgba(16,185,129,0.10), transparent 62%), linear-gradient(180deg, #0a121c, #060a10);
 }
-.solon-orb::after {
-  content: ""; position: absolute; inset: -12px; border-radius: 50%;
-  border: 1px solid rgba(16,185,129,0.4);
-  animation: orbPulse 3s var(--ease) infinite;
+.call-top { width: 100%; display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; color: var(--ink-3); }
+.call-top b { color: var(--ink); font-family: var(--display); font-weight: 600; font-size: 1.05rem; letter-spacing: -0.01em; }
+.call-who { display: inline-flex; align-items: center; gap: 8px; }
+.call-timer { font-variant-numeric: tabular-nums; }
+.orb-wrap { position: relative; width: min(100%, 300px); aspect-ratio: 1; margin: 6px auto 0; }
+.orb-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Shown only when WebGL is unavailable: a calm emerald glow in place of the sculpture. */
+.orb-fallback { position: absolute; inset: 24%; border-radius: 50%; background: radial-gradient(circle at 34% 30%, #43e5a0, #10B981 48%, #04412e); box-shadow: 0 0 60px rgba(16,185,129,0.35); opacity: 0; }
+.orb-wrap.no-gl .orb-fallback { opacity: 1; }
+.call-state { font-family: var(--display); font-weight: 600; font-size: 1.05rem; color: var(--em-bright); min-height: 1.5em; transition: opacity 0.3s; }
+.call-hint { font-size: 0.8rem; color: var(--ink-3); margin-top: 2px; }
+.call-card {
+  width: 100%; margin-top: 18px; text-align: left; padding: 14px 16px; border-radius: 18px;
+  background: rgba(255,255,255,0.035); border: 1px solid var(--line); min-height: 108px;
 }
-@keyframes orbPulse { 0% { transform: scale(0.9); opacity: 1; } 100% { transform: scale(1.25); opacity: 0; } }
-.call-name { font-family: var(--display); font-weight: 600; font-size: 1.4rem; }
-.call-sub { color: var(--ink-3); font-size: 0.85rem; }
-.waveform { display: flex; align-items: center; gap: 4px; height: 44px; margin: 22px 0 10px; }
-.waveform i { width: 3.5px; border-radius: 99px; background: linear-gradient(180deg, var(--em-bright), var(--em)); animation: wave 1.3s ease-in-out infinite alternate; }
-@keyframes wave { from { height: 20%; opacity: 0.55; } to { height: 100%; opacity: 1; } }
-.call-line { color: var(--ink-2); font-size: 0.95rem; max-width: 34ch; }
-.call-script { width: 100%; margin-top: 26px; display: flex; flex-direction: column; gap: 10px; text-align: left; }
-.call-script li {
-  list-style: none; display: flex; gap: 12px; align-items: baseline;
-  padding: 10px 14px; border-radius: 14px;
-  background: rgba(255,255,255,0.03); border: 1px solid var(--line);
-  font-size: 0.85rem; color: var(--ink-2);
-}
-.call-script time { font-variant-numeric: tabular-nums; color: var(--ink-3); font-size: 0.75rem; flex: none; }
-.call-badge { margin-top: auto; padding-top: 22px; font-size: 0.72rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink-3); }
-.solon-phone-wrap { display: flex; justify-content: center; align-items: center; }
-.solon-phone-wrap .phone { transform: rotate(3deg); width: clamp(220px, 20vw, 264px); }
-
-/* ============ Manifesto ============ */
-.manifesto-row {
-  display: grid; grid-template-columns: 120px 1fr 1.4fr; gap: clamp(20px, 4vw, 60px);
-  padding: clamp(30px, 4vw, 46px) 0; border-top: 1px solid var(--line); align-items: start;
-}
-.manifesto-row:last-of-type { border-bottom: 1px solid var(--line); }
-.manifesto-num {
-  font-family: var(--display); font-weight: 500;
-  font-size: clamp(2rem, 4vw, 3rem); color: var(--ink-3); line-height: 1;
-  transition: color 0.6s var(--ease);
-}
-.manifesto-row:hover .manifesto-num { color: var(--em-bright); }
-.manifesto-row h3 { font-size: clamp(1.3rem, 2.2vw, 1.7rem); }
-.manifesto-row p { color: var(--ink-2); max-width: 72ch; }
+.call-card small { display: block; font-size: 0.66rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 6px; }
+.call-card p { color: var(--ink); font-size: 0.98rem; line-height: 1.5; }
+.call-card .verdict-pill { margin: 10px 0 0; }
+.call-card .verdict-pill[hidden] { display: none; }
+.ask-core { padding: clamp(22px, 3vw, 34px); display: flex; flex-direction: column; height: 100%; }
+.ask-step + .ask-step { margin-top: 22px; }
+.ask-label { display: block; font-size: 0.8rem; color: var(--ink-2); margin-bottom: 10px; font-weight: 500; }
+.ask-label small { color: var(--ink-3); font-weight: 400; }
+.ask-core .demo-chips { margin-bottom: 0; gap: 8px; }
+.ask-core .demo-chip { padding: 9px 15px; font-size: 0.88rem; }
+.ask-other { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px 0 15px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--glass); font-size: 0.88rem; transition: border-color 0.3s; }
+.ask-other:focus-within, .ask-other.is-on { border-color: var(--em); background: rgba(16,185,129,0.12); }
+.ask-other input { width: 4.6em; background: transparent; border: 0; color: var(--ink); font: inherit; padding: 9px 4px; font-variant-numeric: tabular-nums; }
+.ask-other input:focus { outline: none; }
+.ask-other i { font-style: normal; color: var(--ink-3); }
+.who-note { font-size: 0.8rem; color: var(--ink-3); margin-top: 10px; min-height: 1.4em; }
+.ask-go { margin-top: auto; padding-top: 24px; display: flex; flex-direction: column; gap: 10px; }
+.ask-go .btn { justify-content: center; }
+.ask-foot { font-size: 0.78rem; color: var(--ink-3); }
 
 /* ============ Bento ============ */
 .bento { display: grid; grid-template-columns: repeat(12, 1fr); gap: 18px; }
@@ -647,10 +640,10 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
   .how-grid { grid-template-columns: 1fr; }
   .how-visual { min-height: 420px; }
   .solon-grid { grid-template-columns: 1fr; max-width: 560px; }
+  .orb-wrap { width: min(100%, 230px); }
+  .call-card { min-height: 0; }
   .b-atlas, .b-receipt, .b-budgets, .b-subs, .b-goals { grid-column: span 12; }
   .b-budgets, .b-subs { grid-column: span 6; }
-  .manifesto-row { grid-template-columns: 70px 1fr; }
-  .manifesto-row p { grid-column: 2; }
   .footer-grid { grid-template-columns: 1fr 1fr; }
 }
 /* Narrow phones: compact the nav CTA so the logo, button and burger all fit the pill. */
@@ -661,6 +654,12 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
 }
 @media (max-width: 360px) {
   .nav .btn-primary { display: none; }
+}
+@media (max-width: 480px) {
+  .ask-core, .call-core { padding: 18px 16px; }
+  .ask-core .demo-chips { gap: 6px; }
+  .ask-core .demo-chip { padding: 8px 12px; font-size: 0.84rem; gap: 6px; }
+  .ask-other { padding-left: 12px; font-size: 0.84rem; }
 }
 @media (max-width: 700px) {
   .pricing-grid { grid-template-columns: 1fr; }
@@ -804,13 +803,11 @@ html.js img.is-loaded { opacity: 1; }
     Stash AI
   </a>
   <div class="nav-links">
-    <a href="#how">How it works</a>
     <a href="#demo">Make it last</a>
-    <a href="/audit">Money check</a>
     <a href="#solon">Solon</a>
-    <a href="/no-job">No job?</a>
+    <a href="/audit">Money check</a>
     <a href="#pricing">Pricing</a>
-    <a href="#trust">Trust</a>
+    <a href="#faq">FAQ</a>
   </div>
   <a href="https://apps.apple.com/app/id6760971684" rel="noopener" class="btn btn-primary">
     Download
@@ -824,14 +821,13 @@ html.js img.is-loaded { opacity: 1; }
 </nav>
 
 <div class="mobile-menu" id="mobile-menu">
-  <a href="#how">How it works</a>
   <a href="#demo">Make it last</a>
-  <a href="/audit">Money check</a>
   <a href="#solon">Solon</a>
-  <a href="/no-job">No job?</a>
+  <a href="/audit">Money check</a>
+  <a href="#how">How it works</a>
   <a href="#pricing">Pricing</a>
-  <a href="#trust">Trust</a>
-  <a href="#about">About</a>
+  <a href="#faq">FAQ</a>
+  <a href="/no-job">No job?</a>
   <p class="menu-meta">Free on iPhone and Android · UK-built, EU-hosted</p>
 </div>
 
@@ -1000,66 +996,67 @@ html.js img.is-loaded { opacity: 1; }
     </div>
   </section>
 
-  <!-- ============ SOLON ============ -->
-  <section id="solon">
+  <!-- ============ SOLON (live demo: the app's own orb geometry, js/solon-orb.js) ============ -->
+  <section id="solon" aria-labelledby="solon-heading">
     <div class="aurora" aria-hidden="true"><i class="a2" style="left:auto; right:-18vw; bottom:auto; top:-10vw;"></i></div>
     <div class="container">
       <div class="sec-head">
         <span class="eyebrow" data-reveal>Meet Solon</span>
-        <h2 class="h-section" data-reveal style="--d:80ms">Two minutes a week, <span class="serif-accent">out loud.</span></h2>
-        <p class="lead" data-reveal style="--d:160ms">Solon is the voice you call before you splurge. He knows your days-left number, your rent date and your goals — and once a week he calls you to walk the week ahead, out loud, in two minutes.</p>
-        <p class="pull-quote" data-reveal style="--d:240ms">"Cleo texts you. <em>Stash calls you.</em>"</p>
+        <h2 class="h-section" id="solon-heading" data-reveal style="--d:80ms">Ask before you <span class="serif-accent">buy.</span></h2>
+        <p class="lead" data-reveal style="--d:160ms">Solon is the voice you call when your thumb hovers over "buy now". He knows your days-left number, says out loud what it really costs, and gives you a way to get it properly. Try him with the numbers from above.</p>
       </div>
       <div class="solon-grid">
-        <div class="shell" data-reveal style="--d:160ms">
+        <div class="shell call-card-shell" data-reveal style="--d:160ms">
           <div class="core call-core">
-            <div class="solon-orb" aria-hidden="true"></div>
-            <p class="call-name">Solon</p>
-            <p class="call-sub">Weekly money call · 02:04</p>
-            <div class="waveform" aria-hidden="true">
-              <i style="height:34%; animation-delay:0s"></i><i style="height:70%; animation-delay:.1s"></i><i style="height:45%; animation-delay:.2s"></i><i style="height:90%; animation-delay:.3s"></i><i style="height:55%; animation-delay:.4s"></i><i style="height:80%; animation-delay:.5s"></i><i style="height:38%; animation-delay:.6s"></i><i style="height:65%; animation-delay:.7s"></i><i style="height:95%; animation-delay:.8s"></i><i style="height:50%; animation-delay:.9s"></i><i style="height:72%; animation-delay:1s"></i><i style="height:40%; animation-delay:1.1s"></i>
+            <div class="call-top">
+              <span class="call-who"><span id="sl-emoji" aria-hidden="true">🪐</span><b id="sl-name">Solon</b></span>
+              <span class="call-timer" id="sl-timer" aria-hidden="true">00:00</span>
             </div>
-            <p class="call-line">"You've got 61 days and £14 a day. That £60 tonight is four of them — go if it's worth four days."</p>
-            <ul class="call-script" aria-label="What a weekly call covers">
-              <li><time>0:12</time><span>What landed — loan, wages, anything unusual</span></li>
-              <li><time>0:48</time><span>What's spoken for — rent and bills before the next money lands</span></li>
-              <li><time>1:36</time><span>The one thing to watch this week</span></li>
-            </ul>
-            <p class="call-badge">One call a week and you're on top of it</p>
-          </div>
-        </div>
-        <div class="solon-phone-wrap" data-reveal style="--d:240ms">
-          <div class="phone">
-            <div class="phone-island" aria-hidden="true"></div>
-            <div class="phone-screen">
-              <img src="img/S_solon_call.jpg" width="368" height="800" loading="lazy" decoding="async" alt="A live Solon voice call in Stash: the glowing orb, Speaking…, and Solon asking what you are thinking of buying." />
+            <div class="orb-wrap" id="sl-orb" aria-hidden="true">
+              <div class="orb-fallback"></div>
+              <canvas id="sl-canvas"></canvas>
+            </div>
+            <p class="call-state" id="sl-state">Listening</p>
+            <p class="call-hint" id="sl-hint">Pick what's tempting you</p>
+            <div class="call-card" aria-live="polite">
+              <small id="sl-card-who">Solon</small>
+              <p id="sl-line">Solon here. What are you thinking of buying?</p>
+              <span class="verdict-pill vp-green" id="sl-verdict" hidden></span>
             </div>
           </div>
         </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============ MANIFESTO ============ -->
-  <section aria-labelledby="manifesto-heading">
-    <div class="container">
-      <span class="eyebrow" data-reveal>Why Stash</span>
-      <h2 class="h-section" id="manifesto-heading" data-reveal style="--d:80ms">A money app that's on <span class="serif-accent">your</span> side.</h2>
-      <div style="margin-top: clamp(30px, 4vw, 50px);">
-        <div class="manifesto-row" data-reveal>
-          <span class="manifesto-num" aria-hidden="true">01</span>
-          <h3>Built around one number</h3>
-          <p>Most money apps show you twelve charts about what you already spent. Stash gives you the one number that matters today — and steps in <em>before</em> you buy, which is the only moment that actually keeps money in your account.</p>
-        </div>
-        <div class="manifesto-row" data-reveal style="--d:100ms">
-          <span class="manifesto-num" aria-hidden="true">02</span>
-          <h3>Honest — never upsells</h3>
-          <p>No surprise charges, no selling you a loan mid-chat, and one-tap honest cancellation whenever you want. Advice you can trust because nothing's riding on you overspending.</p>
-        </div>
-        <div class="manifesto-row" data-reveal style="--d:200ms">
-          <span class="manifesto-num" aria-hidden="true">03</span>
-          <h3>Works without a bank login</h3>
-          <p>You shouldn't have to hand over your bank password to know your number. Screenshot your banking app or snap a receipt — Stash reads it, and the number updates.</p>
+        <div class="shell ask-card" data-reveal style="--d:240ms">
+          <div class="core ask-core">
+            <div class="ask-step">
+              <span class="ask-label" id="sl-what-label">What's tempting you?</span>
+              <div class="demo-chips" role="group" aria-labelledby="sl-what-label">
+                <button type="button" class="demo-chip sl-what" data-cost="145" data-name="the trainers" aria-pressed="true">👟 £145 trainers</button>
+                <button type="button" class="demo-chip sl-what" data-cost="60" data-name="a night out" aria-pressed="false">🍻 £60 night out</button>
+                <button type="button" class="demo-chip sl-what" data-cost="24" data-name="the takeaway" aria-pressed="false">🍕 £24 takeaway</button>
+                <label class="ask-other" id="sl-other-wrap"><span>Other</span><i>£</i><input id="sl-other" type="number" inputmode="decimal" min="1" step="1" placeholder="0" aria-label="Something else, price in pounds" /></label>
+              </div>
+            </div>
+            <div class="ask-step">
+              <span class="ask-label" id="sl-who-label">Who's talking? <small>Same numbers, same verdict, only the delivery changes.</small></span>
+              <div class="demo-chips" role="group" aria-labelledby="sl-who-label">
+                  <button type="button" class="demo-chip sl-who" data-who="solon" aria-pressed="true">🪐 Solon</button>
+                  <button type="button" class="demo-chip sl-who" data-who="african_mum" aria-pressed="false">👩🏾 African Mum</button>
+                  <button type="button" class="demo-chip sl-who" data-who="desi_aunty" aria-pressed="false">🧕🏽 Desi Aunty</button>
+                  <button type="button" class="demo-chip sl-who" data-who="posh_banker" aria-pressed="false">🎩 Posh Banker</button>
+                  <button type="button" class="demo-chip sl-who" data-who="gen_z_bestie" aria-pressed="false">💅 Gen Z Bestie</button>
+                  <button type="button" class="demo-chip sl-who" data-who="wise_shifu" aria-pressed="false">🍵 Wise Shifu</button>
+                  <button type="button" class="demo-chip sl-who" data-who="recap" aria-pressed="false">🎤 Recap</button>
+              </div>
+              <p class="who-note" id="sl-tagline">Straight, calm and specific. The classic.</p>
+            </div>
+            <div class="ask-go">
+              <button type="button" class="btn btn-primary" id="sl-ask">
+                Ask Solon
+                <span class="btn-orb" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              </button>
+              <p class="ask-foot">Illustrative demo, worked out on this page from the calculator above. In the app Solon talks out loud, with your real balance.</p>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -1210,7 +1207,7 @@ html.js img.is-loaded { opacity: 1; }
             <p class="plan-sub">The coach that calls you before you overspend.</p>
             <ul class="plan-list">
               <li><span class="check" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><strong>Affordability checks</strong> — "can I really afford this?" with a Red/Amber/Green verdict</span></li>
-              <li><span class="check" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><strong>Call Solon</strong> before you splurge, plus your weekly money call</span></li>
+              <li><span class="check" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><strong>Call Solon</strong> before you splurge, in the voice you pick</span></li>
               <li><span class="check" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><strong>Save-plans</strong> and cheaper "Green" alternatives</span></li>
               <li><span class="check" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><strong>Advanced Atlas</strong> with full spending context</span></li>
             </ul>
@@ -1377,6 +1374,7 @@ html.js img.is-loaded { opacity: 1; }
 </footer>
 
 <script src="/js/reviews.js" defer></script>
+<script src="/js/solon-orb.js" defer></script>
 <script>
 (function () {
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1496,6 +1494,8 @@ html.js img.is-loaded { opacity: 1; }
   var impChips = document.querySelectorAll(".rc-imp");
   var whenChips = document.querySelectorAll(".rc-when");
   var impulse = null;
+  /* Shared with the Solon demo below: what's left to spend and over how many days. */
+  var runway = { spendable: 0, days: 0, perDay: 0, ok: false };
   function nextDrop(month) {
     /* Maintenance-loan instalments land roughly mid Sep / early Jan / late Apr. */
     var now = new Date(); var y = now.getFullYear();
@@ -1537,12 +1537,14 @@ html.js img.is-loaded { opacity: 1; }
     var today = new Date(); today.setHours(0, 0, 0, 0);
     var days = target ? Math.round((target - today) / 86400000) : 0;
     if (!target || days < 1) {
+      runway = { spendable: 0, days: 0, perDay: 0, ok: false };
       [daysEl, perdayEl].forEach(function (el) { if (tweens[el.id]) cancelAnimationFrame(tweens[el.id]); el._val = null; });
       daysEl.textContent = "—"; perdayEl.textContent = "£—"; lineEl.textContent = "Pick a date after today to see your number.";
       pillEl.className = "verdict-pill vp-amber"; pillEl.textContent = "Needs a date"; ringEl.style.setProperty("--pct", 100); return;
     }
     var spendable = landed - fixed;
     var perDay = spendable / days;
+    runway = { spendable: spendable, days: days, perDay: perDay, ok: true };
     tween(daysEl, days, function (v) { return String(Math.round(v)); });
     ringEl.style.setProperty("--pct", Math.max(4, Math.min(100, Math.round((Math.min(days, 140) / 140) * 100))));
     if (spendable <= 0) {
@@ -1589,7 +1591,206 @@ html.js img.is-loaded { opacity: 1; }
     if (demoParam !== null && impChips[Number(demoParam)]) impChips[Number(demoParam)].click();
     compute();
   }
+
+  /* ============ Solon demo ============
+     The verdict is the calculator's maths (what the impulse costs in days of money);
+     the character only changes the delivery, exactly as in the app. Nothing is sent anywhere. */
+  var CHARACTERS = {
+    solon: { name: "Solon", emoji: "🪐", tagline: "Straight, calm and specific. The classic.", lines: {
+      red: "Wait on {item}. {cost} is {days} of money and drops you to {after} a day. Want a save-plan so you can get it properly?",
+      amber: "{item}? That's {days} of money. If it's still worth that on Friday, go. If not, that's your answer.",
+      green: "Go for it. {cost} barely moves your number. You're still on {after} a day.",
+      broke: "Not this one. There isn't a spare day to give it right now." } },
+    african_mum: { name: "African Mum", emoji: "👩🏾", tagline: "Loves you. Will still ask if money grows on trees.", lines: {
+      red: "Ah ah! {cost} on {item}? That is {days} of money. Is money growing on trees now? Put it down.",
+      amber: "{days} of money for {item}? Sleep on it. If you still want it on Friday, then we talk.",
+      green: "Fine, take it. {cost} is small. But I am watching you. You still have {after} a day.",
+      broke: "With what money? We have food at home." } },
+    desi_aunty: { name: "Desi Aunty", emoji: "🧕🏽", tagline: "Sweet on the surface. Savage underneath.", lines: {
+      red: "Beta, {cost} on {item}? That is {days} of money. Very nice. And what will you eat after?",
+      amber: "Hmm, {item}. {days} of money, beta. Wait one week, then decide like a sensible person.",
+      green: "Okay beta, this one is fine. You still have {after} a day. Don't make it a habit.",
+      broke: "Beta, there is nothing left to spend. Not this one." } },
+    posh_banker: { name: "Posh Banker", emoji: "🎩", tagline: "Dry, clipped and faintly appalled.", lines: {
+      red: "Declined. {cost} on {item} is {days} of runway. One does not.",
+      amber: "{item}. {days} of runway. Defensible, barely. Sleep on it.",
+      green: "Approved. {cost} is immaterial. You remain at {after} a day.",
+      broke: "Declined. There are no funds to speak of." } },
+    gen_z_bestie: { name: "Gen Z Bestie", emoji: "💅", tagline: "Chaotic. Loyal. Has seen your bank app.", lines: {
+      red: "Bestie, no. {cost} on {item} is {days} of money. It's giving overdraft.",
+      amber: "Okay, {item}? Cute. But it's {days} of money. If you still want it Friday, it's meant to be.",
+      green: "Go, bestie. You're still on {after} a day. We love a guilt-free buy.",
+      broke: "Bestie. The account is empty. It's a no." } },
+    wise_shifu: { name: "Wise Shifu", emoji: "🍵", tagline: "Answers an impulse buy with a proverb.", lines: {
+      red: "{cost} on {item} is {days} of money. The river does not refill because you are thirsty. Wait.",
+      amber: "What you still want on Friday, you may keep. {item}: {days} of money.",
+      green: "A small cup does not empty the pot. Go. You still have {after} a day.",
+      broke: "An empty bowl cannot be shared. Not today." } },
+    recap: { name: "Recap", emoji: "🎤", tagline: "Big hype. Real numbers. One more recap.", lines: {
+      red: "Whoa, whoa, whoa. So you're telling me you want {cost} on {item}. That's {days} of money. Nah.",
+      amber: "Okay, recap: {item}, {cost}, {days} of money. If it's still worth it Friday, go.",
+      green: "Recap: {cost}, and you're still on {after} a day. That's a yes. Go on then.",
+      broke: "Recap: nothing left, and you want to spend. Nah." } }
+  };
+  var VERDICT = { red: ["vp-red", "Wait"], amber: ["vp-amber", "Think it over"], green: ["vp-green", "Go"], broke: ["vp-red", "Not this one"] };
+
+  var askBtn = document.getElementById("sl-ask");
+  if (askBtn) {
+    var whatChips = document.querySelectorAll(".sl-what");
+    var whoChips = document.querySelectorAll(".sl-who");
+    var otherEl = document.getElementById("sl-other");
+    var otherWrap = document.getElementById("sl-other-wrap");
+    var nameEl = document.getElementById("sl-name"), emojiEl = document.getElementById("sl-emoji");
+    var cardWho = document.getElementById("sl-card-who"), lineOut = document.getElementById("sl-line");
+    var verdictEl = document.getElementById("sl-verdict"), stateEl = document.getElementById("sl-state");
+    var hintEl = document.getElementById("sl-hint"), taglineEl = document.getElementById("sl-tagline");
+    var timerEl = document.getElementById("sl-timer");
+    var what = { cost: 145, name: "the trainers" }, who = "solon", run = 0, callStart = 0, timerId = 0;
+
+    var orb = { state: "listening", energy: 0 };
+    window.__solonOrb = orb; /* read by the renderer script below */
+
+    function press(list, el) { list.forEach(function (o) { o.setAttribute("aria-pressed", o === el ? "true" : "false"); }); }
+    function days(n) { var r = Math.round(n); return n < 1 ? "under a day" : r === 1 ? "a day" : r + " days"; }
+    function cap(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+    function setState(state, label, hint) { orb.state = state; stateEl.textContent = label; hintEl.textContent = hint; }
+
+    function reply() {
+      var c = CHARACTERS[who];
+      var kind, after = 0;
+      if (!runway.ok || runway.perDay <= 0) kind = "broke";
+      else {
+        var cost = what.cost / runway.perDay;
+        after = (runway.spendable - what.cost) / runway.days;
+        kind = after <= 0 || cost >= 7 ? "red" : cost >= 3 ? "amber" : "green";
+      }
+      var text = c.lines[kind]
+        .replace(/\{cost\}/g, fmt0(what.cost))
+        .replace(/\{item\}/g, what.name)
+        .replace(/\{days\}/g, runway.perDay > 0 ? days(what.cost / runway.perDay) : "")
+        .replace(/\{after\}/g, fmt(Math.max(0, after)));
+      return { kind: kind, text: cap(text).replace(/([.?] )([a-z])/g, function (m, p, ch) { return p + ch.toUpperCase(); }) };
+    }
+
+    function tick() { var s = Math.floor((Date.now() - callStart) / 1000); timerEl.textContent = (s < 600 ? "0" : "") + Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60); }
+
+    var callCard = document.querySelector(".call-card-shell");
+    function ask() {
+      var id = ++run, c = CHARACTERS[who], r = reply();
+      /* One-column layout: the answer sits above the button, so bring it into view. */
+      var box = lineOut.parentNode.getBoundingClientRect();
+      if (box.top < 80 || box.bottom > window.innerHeight) callCard.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+      verdictEl.hidden = true;
+      cardWho.textContent = "You"; lineOut.textContent = "Should I get " + what.name + " for " + fmt0(what.cost) + "?";
+      if (!callStart) { callStart = Date.now(); tick(); timerId = setInterval(tick, 1000); }
+      setState("processing", "Thinking…", "Checking your number");
+      setTimeout(function () {
+        if (id !== run) return;
+        cardWho.textContent = c.name; lineOut.textContent = "";
+        setState("speaking", "Speaking…", "Tap Ask again to cut in");
+        var words = r.text.split(" "), i = 0, step = reduceMotion ? 0 : 210;
+        (function next() {
+          if (id !== run) return;
+          if (step === 0) { lineOut.textContent = r.text; i = words.length; }
+          else { lineOut.textContent = words.slice(0, ++i).join(" "); orb.energy = 0.55 + Math.random() * 0.45; setTimeout(function () { orb.energy = 0.3; }, step * 0.55); }
+          if (i < words.length) return void setTimeout(next, step);
+          setTimeout(function () {
+            if (id !== run) return;
+            orb.energy = 0; verdictEl.className = "verdict-pill " + VERDICT[r.kind][0]; verdictEl.textContent = VERDICT[r.kind][1]; verdictEl.hidden = false;
+            setState("listening", "Listening", "Try another, or switch who's talking");
+          }, step ? 380 : 0);
+        })();
+      }, reduceMotion ? 0 : 900);
+    }
+
+    whatChips.forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        press(whatChips, chip); otherWrap.classList.remove("is-on"); otherEl.value = "";
+        what = { cost: Number(chip.dataset.cost), name: chip.dataset.name };
+      });
+    });
+    otherEl.addEventListener("input", function () {
+      var v = Math.round(Number(otherEl.value));
+      if (v > 0) { press(whatChips, null); otherWrap.classList.add("is-on"); what = { cost: v, name: "it" }; }
+    });
+    otherEl.addEventListener("keydown", function (e) { if (e.key === "Enter" && Number(otherEl.value) > 0) ask(); });
+    whoChips.forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        press(whoChips, chip); who = chip.dataset.who;
+        var c = CHARACTERS[who];
+        nameEl.textContent = c.name; emojiEl.textContent = c.emoji; taglineEl.textContent = c.tagline;
+      });
+    });
+    askBtn.addEventListener("click", ask);
+  }
 })();
+</script>
+<script>
+/* Solon orb: the app's own sculpture geometry (js/solon-orb.js, generated from
+   lib/solonSculpture.ts) drawn with the same tiny WebGL shader the app's web build
+   uses. Runs only while the section is on screen; a still frame for reduced motion. */
+document.addEventListener("DOMContentLoaded", function () {
+  var canvas = document.getElementById("sl-canvas"), wrap = document.getElementById("sl-orb");
+  var api = window.StashSolonOrb, input = window.__solonOrb;
+  if (!canvas || !wrap || !input) return;
+  var gl = api && canvas.getContext("webgl", { alpha: true, antialias: true, premultipliedAlpha: false });
+  if (!gl) { wrap.classList.add("no-gl"); return; }
+  var program = gl.createProgram();
+  [[gl.VERTEX_SHADER, "attribute vec2 position; attribute vec3 color; varying vec3 shade; void main(){gl_Position=vec4(position.x*2.0-1.0,1.0-position.y*2.0,0.0,1.0);shade=color;}"],
+   [gl.FRAGMENT_SHADER, "precision mediump float;varying vec3 shade;void main(){gl_FragColor=vec4(shade,1.0);}"]].forEach(function (pair) {
+    var sh = gl.createShader(pair[0]); gl.shaderSource(sh, pair[1]); gl.compileShader(sh); gl.attachShader(program, sh);
+  });
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { wrap.classList.add("no-gl"); return; }
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+  var pos = gl.getAttribLocation(program, "position"), col = gl.getAttribLocation(program, "color");
+  gl.enableVertexAttribArray(pos); gl.enableVertexAttribArray(col);
+  gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 20, 0);
+  gl.vertexAttribPointer(col, 3, gl.FLOAT, false, 20, 8);
+  function draw(mesh) {
+    var data = new Float32Array(mesh.vertices.length * 5);
+    for (var i = 0; i < mesh.vertices.length; i++) {
+      var rgb = mesh.colors[i].slice(4, -1).split(",");
+      data.set([mesh.vertices[i].x, mesh.vertices[i].y, rgb[0] / 255, rgb[1] / 255, rgb[2] / 255], i * 5);
+    }
+    var w = Math.round(canvas.clientWidth * Math.min(window.devicePixelRatio || 1, 2));
+    if (w && canvas.width !== w) { canvas.width = w; canvas.height = w; gl.viewport(0, 0, w, w); }
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(mesh.indices), gl.DYNAMIC_DRAW);
+    gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0);
+  }
+  var POSES = api.POSES, still = window.matchMedia("(prefers-reduced-motion: reduce)");
+  var pose = {}, from = {}, key;
+  for (key in POSES.listening) pose[key] = POSES.listening[key];
+  var current = "listening", progress = 1, last = 0, time = 0, turn = -0.35, level = 0, frame = 0, visible = false;
+  function loop(now) {
+    frame = 0;
+    if (!visible || document.hidden) return;
+    frame = requestAnimationFrame(loop);
+    var dt = Math.min((now - (last || now)) / 1000, 0.064); last = now;
+    var calm = still.matches;
+    if (input.state !== current) { for (key in pose) from[key] = pose[key]; current = input.state; progress = 0; }
+    progress = Math.min(1, progress + dt / 0.56);
+    var t = calm ? 1 : progress < 0.5 ? 4 * progress * progress * progress : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+    var target = POSES[current];
+    for (key in target) pose[key] = progress >= 1 ? target[key] : from[key] + (target[key] - from[key]) * t;
+    if (!calm) { time += dt; turn += dt * pose.speed; }
+    /* Fast attack, slow release, like the app's voice meter. */
+    level = calm ? 0 : level + (input.energy - level) * Math.min(1, dt / (input.energy > level ? 0.07 : 0.26));
+    draw(api.buildSculptureMesh(1, time, turn, pose, level));
+    if (calm && progress >= 1) { cancelAnimationFrame(frame); frame = 0; setTimeout(function () { if (visible && !frame) frame = requestAnimationFrame(loop); }, 250); }
+  }
+  function wake() { if (visible && !document.hidden && !frame) { last = 0; frame = requestAnimationFrame(loop); } }
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(function (entries) { visible = entries[0].isIntersecting; wake(); }, { rootMargin: "120px" }).observe(wrap);
+  } else { visible = true; }
+  document.addEventListener("visibilitychange", wake);
+  draw(api.buildSculptureMesh(1, 0, -0.35, pose, 0));
+  wake();
+});
 </script>
 <script>
 (function () {
