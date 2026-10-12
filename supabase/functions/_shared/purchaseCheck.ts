@@ -73,6 +73,12 @@ export interface Purchase {
     date_ref: DateRef | null;
     item: string | null;
     cue: PurchaseCue;
+    /** The message mentions money the user says they have set aside or budgeted; the check cannot see it. */
+    user_claim?: boolean;
+    /** A bare push for a different answer ("come on, just approve it") that carried the prior purchase over. */
+    pressure?: boolean;
+    /** Their words say something broke or it is a health item: a need, not a want. Their claim, never a number. */
+    essential?: boolean;
 }
 
 export type DateRef =
@@ -94,6 +100,15 @@ export interface ExtractOptions {
     assumePurchase?: boolean;
     /** Prior turns, oldest first, for "45k" answering "how much is it?". */
     history?: HistoryTurn[];
+    /**
+     * Follow-up turns in a conversation (Solon turns this on; Atlas keeps it off):
+     *  - a message that only pushes for a different answer ("come on, just approve
+     *    it") re-runs the check on the purchase from the last few turns, so the
+     *    verdict and arithmetic stay the same: persuasion is not new evidence;
+     *  - "it's only £25 now" with no item of its own updates the price of the
+     *    purchase being discussed, so a real change is reassessed.
+     */
+    conversational?: boolean;
 }
 
 export interface PurchaseContext {
@@ -107,7 +122,7 @@ export interface PurchaseContext {
     wallet_balance: number | null;
     upcoming_obligations: Array<{ name: string; amount: number | null; due: string | null }>;
     total_locked_in_pots: number | null;
-    goals: Array<{ name: string; priority: string | null; remaining: number | null }>;
+    goals: Array<{ name: string; priority: string | null; remaining: number | null; saved?: number | null; target?: number | null }>;
     income_mode: string | null;
     is_runway: boolean;
     merchant_averages: Array<{ merchant: string; avg_amount: number; visits: number | null }>;
@@ -174,6 +189,22 @@ export interface CheckResult {
     yearly_cost: number | null;
     estimate: { label: string; amount: number } | null;
     context_incomplete: boolean;
+    /**
+     * The largest price that would still be a plain "go" for Solon in this
+     * window (one-off purchases only), the only cap the reply may quote. null
+     * when there is none or the cost repeats.
+     */
+    comfortable_up_to?: number | null;
+    /** A yes_if that only borrows a small part of tomorrow (see SMALL_OVERRUN_SHARE); Solon tags it "go". */
+    small_overrun?: boolean;
+    /** The item looks like one of their goals. Data only: the check never draws on a goal's saved money. */
+    goal_match?: { name: string; saved: number | null; target: number } | null;
+    /** The user mentioned money set aside / budgeted that the check cannot see. */
+    user_claim?: boolean;
+    /** The user is pressing for another answer without new facts; the verdict stands. */
+    pressure?: boolean;
+    /** The user says it replaces something broken or is a health item (their claim). */
+    essential?: boolean;
 }
 
 export interface AffordabilityResult {
@@ -202,6 +233,16 @@ export interface AffordabilityResult {
 
 /** A recurring cost is an easy yes while it takes at most this share of a day's allowance. */
 const RECURRING_YES_SHARE = 0.25;
+/**
+ * A one-off that goes over what is left TODAY by no more than this share of a
+ * day's allowance is a small overrun, not a warning: Solon says "go" and states
+ * that it borrows from tomorrow. It reuses the engine's own "small share of a
+ * day" line (RECURRING_YES_SHARE). It never changes the engine verdict (yes_if),
+ * only Solon's tag, and a bigger draw stays "wait".
+ */
+const SMALL_OVERRUN_SHARE = RECURRING_YES_SHARE;
+/** Item words too generic to say a purchase is "the same thing" as a goal. */
+const GOAL_STOP = new Set(['new', 'the', 'and', 'for', 'fund', 'trip', 'pot', 'goal', 'savings', 'saving', 'my', 'our']);
 /** "Put aside S a week": two days of allowance a week. */
 const WEEKLY_SAVE_DAYS = 2;
 const DAYS_PER_MONTH = 30.4;
@@ -333,6 +374,8 @@ const NOT_PRICE_FOLLOW = /^\s*(?:days?|weeks?|wks?|months?|mths?|years?|yrs?|hou
 const MONTH_FOLLOW = new RegExp(`^\\s*${MONTH_RE_SRC}\\b`, 'i');
 const MONTH_BEFORE = new RegExp(`\\b${MONTH_RE_SRC}\\s*$`, 'i');
 const RESOLUTION_FOLLOW = /^\s*(?:tv|tvs|telly|monitor|screen|display|video|videos|camera|cam|resolution|hdr|uhd|oled|qled|led|projector|gaming|streaming|hz)\b/i;
+// An amount the user is correcting away from ("not £35", "was £35, now £25"): never the price.
+const NEGATED_LEAD = /\b(?:not|instead\s+of|rather\s+than|was|originally|previously)\s*$/i;
 const PRICE_LEAD = /\b(?:for|cost|costs|costing|at|price|priced|about|around|like|roughly|approx|approximately|is|of|na|be|spend|spending|pay|paying|worth|budget|charge|charges|only|just|under|max)\s*$/i;
 
 interface Candidate {
@@ -343,7 +386,7 @@ interface Candidate {
     marked: boolean;
     suffixed: boolean;
     score: number;
-    rejected: null | 'glued' | 'product' | 'count' | 'date' | 'duration' | 'time';
+    rejected: null | 'glued' | 'product' | 'count' | 'date' | 'duration' | 'time' | 'negated';
     countNoun: boolean;
     raw: string;
 }
@@ -431,6 +474,7 @@ function scanCandidates(text: string, wallet: string): Candidate[] {
         const prevChar = text[start - 1] ?? '';
         if (!marked && /[A-Za-z]/.test(prevChar)) rejected = 'glued';
         if (/\d\s*\/\s*$/.test(before) || /^\s*\/\s*\d/.test(after) || /^:\d/.test(after)) rejected = 'date';
+        if (!rejected && NEGATED_LEAD.test(text.slice(0, start))) rejected = 'negated';
 
         // Suffix multipliers: "3.5k", "2 k", "2 grand", "1.2m" (marked only), "1 million".
         let mult = 1;
@@ -559,7 +603,7 @@ function mergeRanges(text: string, cands: Candidate[]): Array<Candidate & { low:
         const b = cands[i + 1];
         if (b && !a.rejected && !b.rejected) {
             const gap = text.slice(a.end, b.start);
-            const isRange = /^\s*(?:-|–|—|to)\s*$/i.test(gap)
+            const isRange = /^\s*(?:-|–|—|to|or)\s*$/i.test(gap)
                 || (/^\s+and\s+$/i.test(gap) && /\bbetween\s*$/i.test(text.slice(0, a.start).replace(/[₦£€$]\s*$/, '')));
             if (isRange) {
                 let low = a.value;
@@ -607,7 +651,11 @@ function clauseAt(text: string, bounds: Array<[number, number]>, pos: number): s
     return text;
 }
 
-const INCOME_CUE = /\b(?:get|got|getting|gets|be|been|am|i'm)\s+paid\b|\bearn(?:s|ed|ing)?\b|\breceiv(?:e|ed|es|ing)\b|\b(?:salary|wages?|income|allowance|stipend|pay|loan)\s+(?:is|of|=|na|be|was)\b|(?<!(?:can|could|should|may|fit|to|would|will)\s)\bi\s+(?:only\s+|just\s+)?(?:have|got|get|dey\s+get|get\s+like)\s+(?:only\s+)?(?:like\s+|about\s+|around\s+)?(?=[₦£€$\d]|N\d)|\bi'?ve\s+(?:only\s+)?got\b|\bleft\s+with\b|\bbalance\b|\bin\s+my\s+(?:wallet|account|bank)\b|\bsaved\b|\bi\s+have\s+left\b|\bmy\s+(?:budget|allowance|salary|income)\s+(?:is|of)\b/i;
+const INCOME_CUE = /\b(?:get|got|getting|gets|be|been|am|i'm)\s+paid\b|\bearn(?:s|ed|ing)?\b|\breceiv(?:e|ed|es|ing)\b|\b(?:salary|wages?|income|allowance|stipend|pay|loan)\s+(?:is|of|=|na|be|was)\b|(?<!(?:can|could|should|may|fit|to|would|will)\s)\bi\s+(?:only\s+|just\s+)?(?:have|got|get|dey\s+get|get\s+like)\s+(?:only\s+)?(?:like\s+|about\s+|around\s+)?(?=[₦£€$\d]|N\d)|\bi'?ve\s+(?:only\s+)?got\b|\bleft\s+with\b|\bbalance\b|\bin\s+my\s+(?:wallet|account|bank)\b|\bsaved\b|\bi\s+have\s+left\b|\bmy\s+(?:budget|allowance|salary|income)\s+(?:is|of)\b|\b(?:set|put)\s+aside\b|\bearmarked\b|\bbudgeted\b|\bmy\s+(?:fun|play|spending|treat)\s+(?:money|budget|pot|fund)\b/i;
+// Narrow on purpose: breakage/replacement wording or a health item. "I need trainers" is a want.
+const ESSENTIAL_RE = /\b(?:my|the|our)\s+(?:[a-z']+\s+){1,3}?(?:broke|broken|died|cracked|smashed|burst|leaking|stopped\s+working|(?:is|are|isn't|aren't)\s+(?:not\s+)?working)\b|\b(?:prescription|medication|medicine|inhaler|insulin|dentist|contact\s+lenses)\b/i;
+// Money the user says is set aside for this: the check cannot see it (see user_claim).
+const USER_CLAIM_RE = /\b(?:set|put)\s+aside\b|\bearmarked\b|\bbudgeted\b|\bmy\s+(?:fun|play|spending|treat)\s+(?:money|budget|pot|fund)\b|\b(?:from|out\s+of|using)\s+my\s+savings\b|\bsaved\s+up\b/i;
 const HYPOTHETICAL = /\b(?:what\s+if|if\s+i|if\s+we|would|should|could|can|will|shall|fit|wan|want|wanna|make\s+i|afford|thinking|plan(?:ning)?)\b/i;
 const LOG_CUE = /\b(?:spent|bought|purchased|paid\s+(?:for|₦|£|\$|€|\d|N\d))\b|\b(?:log|record)\s+(?:an?\s+|my\s+|this\s+)?(?:expense|spend|transaction|purchase|₦|£|\$|€|\d|N\d)|\badd\s+(?:an?\s+)?(?:expense|transaction)\b|\bi\s+(?:just\s+|already\s+)?(?:got|ordered|booked|used)\b/i;
 
@@ -702,6 +750,10 @@ const CUES: Array<{ cue: PurchaseCue; re: RegExp }> = [
     { cue: 'pidgin', re: /\bmake\s+(?:i|we)\s+(buy|get|cop|spend|go|take|chop)\b|\bshey\s+(?:i|we)\s+(?:fit|go|suppose)\b|\b(?:i|we)\s+suppose\s+(buy|get|spend)\b|\be\s+go\s+(?:make\s+sense|good|ok|reach)\b/i },
     { cue: 'worth', re: /\bworth\s+(?:it|buying|getting|the\s+money)\b/i },
     { cue: 'intent', re: /\b(?:i|we)\s*(?:want|wanna|wan|would\s+like|'d\s+like|am\s+thinking\s+of|'m\s+thinking\s+of|m\s+thinking\s+of|am\s+planning|'m\s+planning|plan|need|dey\s+plan)\s+(?:to\s+)?(buy|get|cop|order|book|purchase|go\s+out|spend)\b/i },
+    // Softer ways of saying "I'm about to buy it". Only with a currency-marked price in the
+    // same sentence, so "looking at my spending" or "thinking of getting a job" stay non-purchases.
+    { cue: 'intent', re: /\b(?:thinking\s+(?:of|about)|considering|contemplating|tempted\s+(?:by|to)|about\s+to|planning\s+on)\s+((?:buy|get|order|book|purchas|drop|spend|splurg|blow|pay|grab)\w*)(?=[^.?!]*[₦£€$]\s?\d)/i },
+    { cue: 'intent', re: /\b(?:eyeing|(?:got|have|had|has)\s+my\s+eye\s+on|looking\s+at\s+(?:buying|getting))\b(?=[^.?!]*[₦£€$]\s?\d)/i },
 ];
 
 function findCue(text: string): CueHit | null {
@@ -836,12 +888,14 @@ const ITEM_STOP = new Set([
     'later', 'tonite', 'tmrw', 'every', 'a', 'an', 'the', 'my', 'me', 'i', 'we', 'you', 'your', 'our', 'to',
     'wan', 'want', 'go', 'fit', 'dey', 'make', 'whether', 'where', 'what', 'how', 'why', 'who', 'ooo', 'oo',
     'worth', 'good', 'idea', 'wise', 'smart', 'fine', 'much', 'affordable', 'reasonable', 'sensible',
+    'not', 'actually', 'instead', 'rather', 'anyway', 'no', 'nope',
     ...WEEKDAYS, ...MONTHS,
 ]);
 const ITEM_LEAD_SKIP = new Set([
     'a', 'an', 'the', 'some', 'this', 'that', 'these', 'those', 'my', 'new', 'brand', 'nice', 'cheap', 'small',
     'big', 'little', 'another', 'one', 'dis', 'di', 'pair', 'couple', 'of', 'few', 'more', 'extra', 'quick',
     'proper', 'decent', 'fancy', 'good', 'really', 'second', 'hand', 'second-hand', 'used',
+    'cheaper', 'smaller', 'bigger', 'different', 'other',
 ]);
 
 function extractItem(
@@ -941,6 +995,28 @@ function turnText(t: HistoryTurn): string {
     return '';
 }
 
+// "…can I afford it?" / "is that ok?" pointing back at something already bought.
+const COMPLETED_REF_RE = /\b(?:afford|keep|handle|cover|manage|buy|get)\s+(?:it|that|this|them|those)\b|\b(?:is|was)\s+(?:it|that)\s+(?:ok|okay|fine|a\s+mistake|bad)\b|\b(?:it|that)\s+(?:ok|okay|fine)\b/i;
+
+/** A clause that says something was already bought, then a question that points back at it. */
+function isCompletedPurchaseAsk(text: string, bounds: Array<[number, number]>): boolean {
+    const done = bounds.map(([s, e]) => text.slice(s, e)).filter(c => isLogClause(c) && !INCOME_CUE.test(c));
+    return done.length > 0 && COMPLETED_REF_RE.test(text);
+}
+
+// A message that only pushes for a different answer. Never carries a price or a question word.
+const PRESSURE_RE = /\b(?:come\s+on|c'?mon|go\s+on|just\s+(?:this\s+once|approve|say\s+yes|let\s+me|buy\s+it|once)|approve\s+it|let\s+me\s+(?:buy|have|get)\s+it|i\s+(?:really\s+|still\s+)?(?:want|need|deserve)\s+(?:it|this|them)|i(?:'ll|\s+will)\s+(?:buy|get)\s+it\s+anyway|treat\s+myself|please\s+(?:just\s+)?(?:say\s+yes|approve|let\s+me))\b/i;
+
+// "it's only £25 now", "they're £25 actually": a price update, not a new item.
+const PRICE_UPDATE_RE = /\b(?:it'?s|its|it\s+is|they'?re|they\s+are|now|only|just|actually|instead|down\s+to|reduced\s+to|on\s+sale\s+for|what\s+if\s+(?:it|they|that)\s+(?:was|were|is|are|cost|costs)|what\s+about|how\s+about)\b/i;
+
+function isPressureOnly(text: string): boolean {
+    return text.split(/\s+/).length <= 16
+        && PRESSURE_RE.test(text)
+        && !/\b(?:why|how|explain|what|when|which)\b/i.test(text)
+        && !/[₦£€$]\s?\d/.test(text);
+}
+
 /** A message that is essentially just an amount: "45k", "₦45,000 abeg", "about £30". */
 function isBareAmountReply(text: string, amount: AmountMatch): boolean {
     const rest = (text.slice(0, amount.index) + ' ' + text.slice(amount.index + amount.raw.length))
@@ -976,6 +1052,9 @@ export function extractPurchase(
     const bounds = clauseBounds(text);
     const best = pickBest(text, wallet, cue ? cue.index : null);
     const amount = best ? toAmountMatch(text, best, wallet) : null;
+    // "I already bought a £50 jacket, can I afford it?": it already happened, so
+    // there is no prospective price to check and no "ask the price" to give.
+    if (!amount && isCompletedPurchaseAsk(text, bounds)) return null;
 
     let cueName: PurchaseCue | null = cue?.cue ?? null;
     if (!cueName) {
@@ -987,7 +1066,9 @@ export function extractPurchase(
     }
 
     // Follow-up: "45k" answering "how much is the pad?" inherits the earlier question.
-    if (!cueName && amount && opts.history && opts.history.length > 0 && isBareAmountReply(text, amount)) {
+    const updatesPrice = !!opts.conversational && !!amount && PRICE_UPDATE_RE.test(text) && !INCOME_CUE.test(text)
+        && extractItem(text, null, [[amount.index, amount.index + amount.raw.length]], []) == null;
+    if (!cueName && amount && opts.history && opts.history.length > 0 && (isBareAmountReply(text, amount) || updatesPrice)) {
         const turns = opts.history.slice(-4);
         for (let i = turns.length - 1; i >= 0; i--) {
             const role = (turns[i].role ?? '').toLowerCase();
@@ -997,6 +1078,16 @@ export function extractPurchase(
                 return finishPurchase({ ...prior, cue: 'follow_up' }, amount, wallet);
             }
             break;
+        }
+    }
+    // "come on, just approve it": no new price, no new item. The verdict stands,
+    // so carry the purchase from the last few turns (persuasion is not evidence).
+    if (!cueName && !amount && opts.conversational && opts.history && isPressureOnly(text)) {
+        const turns = opts.history.slice(-6);
+        for (let i = turns.length - 1; i >= 0; i--) {
+            if ((turns[i].role ?? '').toLowerCase() !== 'user') continue;
+            const prior = extractPurchase(turnText(turns[i]), wallet, today, { assumePurchase: false, history: turns.slice(0, i) });
+            if (prior && (prior.price != null || prior.foreign_price)) return { ...prior, cue: 'follow_up', pressure: true };
         }
     }
     if (!cueName) return null;
@@ -1025,6 +1116,8 @@ export function extractPurchase(
         date_ref: win.window === 'date' ? win.ref : null,
         item,
         cue: cueName,
+        ...(USER_CLAIM_RE.test(text) ? { user_claim: true } : {}),
+        ...(ESSENTIAL_RE.test(text) ? { essential: true } : {}),
     };
 
     // "Can I afford it?" after naming the price in the turn before.
@@ -1167,7 +1260,13 @@ export function readPurchaseContext(contextJSON: string | object | null | undefi
         total_locked_in_pots: parseMoneyValue(c.total_locked_in_pots),
         goals: asArray(c.goals).map(g => {
             const r = asObject(g) ?? {};
-            return { name: str(r.name) ?? '', priority: str(r.priority), remaining: parseMoneyValue(r.remaining) };
+            return {
+                name: str(r.name) ?? '',
+                priority: str(r.priority),
+                remaining: parseMoneyValue(r.remaining),
+                saved: parseMoneyValue(r.saved),
+                target: parseMoneyValue(r.target),
+            };
         }),
         income_mode: str(c.income_mode),
         is_runway: runwayLine != null,
@@ -1236,6 +1335,25 @@ function findEstimate(ctx: PurchaseContext, item: string | null): { label: strin
         if (words.some(w => name.includes(w)) || (name.length >= 3 && item.toLowerCase().includes(name))) {
             return { label: m.merchant, amount: m.avg_amount };
         }
+    }
+    return null;
+}
+
+/**
+ * The goal this purchase looks like: a shared item word AND a price near the
+ * goal's target, so "laptop sleeve £25" is not the £450 laptop goal. Data only.
+ */
+function findGoalMatch(ctx: PurchaseContext, purchase: Purchase): CheckResult['goal_match'] {
+    if (!purchase.item || purchase.price == null) return null;
+    const words = purchase.item.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !GOAL_STOP.has(w));
+    if (words.length === 0) return null;
+    for (const g of ctx.goals) {
+        const target = g.target ?? null;
+        if (!g.name || target == null || target <= 0) continue;
+        const name = g.name.toLowerCase();
+        if (!words.some(w => name.includes(w))) continue;
+        if (purchase.price < target * 0.6 || purchase.price > target * 1.5) continue;
+        return { name: g.name, saved: g.saved ?? null, target };
     }
     return null;
 }
@@ -1373,6 +1491,12 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
         yearly_cost: r(yearlyCost),
         estimate: null,
         context_incomplete: ctx.data_incomplete,
+        comfortable_up_to: null,
+        small_overrun: false,
+        goal_match: findGoalMatch(ctx, purchase),
+        user_claim: purchase.user_claim === true,
+        pressure: purchase.pressure === true,
+        essential: purchase.essential === true,
     };
 
     if (safe == null && trueSafe == null) return base;
@@ -1437,6 +1561,19 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
         reason = limit <= 0 ? 'nothing_left' : 'over_ceiling';
     }
 
+    // What the purchase goes over today's remainder by, counting any overspend
+    // already carried: the part tomorrow has to absorb.
+    const overrun = safe != null ? Math.max(0, impact - safe + overspend) : null;
+    const smallOverrun = verdict === 'yes_if' && reason === 'uses_future_days'
+        && safe != null && allowance != null && allowance > 0 && overrun != null
+        && (r(overrun) as number) <= (r(allowance * SMALL_OVERRUN_SHARE) as number);
+    // The biggest price that is still a plain "go" here: the engine's yes limit,
+    // or today's remainder plus a small overrun when judged as today.
+    const goLimit = judgedAsToday && safe != null && allowance != null && allowance > 0
+        ? Math.min(Math.max(yesLimit ?? 0, safe + allowance * SMALL_OVERRUN_SHARE - overspend), limit)
+        : yesLimit;
+    const comfortableUpTo = goLimit != null && (r(goLimit) as number) > 0 ? r(goLimit) : null;
+
     const out: CheckResult = {
         ...base,
         verdict,
@@ -1444,6 +1581,8 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
         left_after: (r(impact) as number) <= limit ? r(limit - impact) : null,
         per_day_after: perDayAfter(impact),
         days_of_allowance: daysOfAllowance,
+        comfortable_up_to: comfortableUpTo,
+        small_overrun: smallOverrun,
     };
     if (verdict === 'yes_if' && judgedAsToday && safe != null && allowance != null && allowance > 0) {
         // Today's remainder, then whole days: the day it has been covered.
@@ -1499,11 +1638,24 @@ export interface VerdictTextOptions {
 }
 
 /**
- * Solon's verdict tag for a purchase-check verdict (orchestrator decision
- * 2026-09-23): yes → go, yes_if → wait (the text states the condition),
+ * Solon's verdict tag for a purchase check (orchestrator decision 2026-09-23,
+ * refined 2026-10-12): yes → go, yes_if → wait (the text states the condition),
  * not_yet → skip, no_price → no forced tag.
+ *
+ * Given the whole CheckResult, one yes_if is a "go": a one-off that only goes
+ * over today's remainder by a small share of a day (SMALL_OVERRUN_SHARE), where
+ * "wait" read as a warning on a £12 lunch. Given just the verdict string (old
+ * callers) the plain table applies. The engine verdict itself never changes.
  */
-export function solonVerdictFor(verdict: Verdict | null | undefined): 'go' | 'wait' | 'skip' | null {
+export function solonVerdictFor(verdict: Verdict | null | undefined): 'go' | 'wait' | 'skip' | null;
+export function solonVerdictFor(check: CheckResult | null | undefined): 'go' | 'wait' | 'skip' | null;
+export function solonVerdictFor(input: Verdict | CheckResult | null | undefined): 'go' | 'wait' | 'skip' | null {
+    const check = input != null && typeof input === 'object' ? input : null;
+    const verdict = check ? check.verdict : (input as Verdict | null | undefined);
+    if (verdict === 'yes_if' && check?.small_overrun === true) return 'go';
+    // A claimed need the money does not cover is not "don't buy it": it is a gap
+    // with a route (the computed shortfall and saving plan). Never turns into a go.
+    if (verdict === 'not_yet' && check?.essential === true) return 'wait';
     return verdict === 'yes' ? 'go' : verdict === 'yes_if' ? 'wait' : verdict === 'not_yet' ? 'skip' : null;
 }
 
@@ -1535,6 +1687,13 @@ export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string,
     }
     if (res.verdict === 'yes_if') {
         if (res.reason_code === 'uses_future_days') {
+            // Solon tags a small overrun "go": a plain yes that says what it borrows.
+            if (opts.persona === 'solon' && res.small_overrun && res.safe_today != null) {
+                const over = f(Math.max(0, roundMoney((res.your_share ?? res.price ?? 0) - res.safe_today, cur)));
+                return res.per_day_after != null
+                    ? `Yes, ${cost} fits. It's ${over} more than today's ${f(res.safe_today)}, which tomorrow's allowance absorbs, and you'd still have ${f(res.per_day_after)} a day until your next money.`
+                    : `Yes, ${cost} fits. It's ${over} more than today's ${f(res.safe_today)}, which tomorrow's allowance absorbs.`;
+            }
             return res.per_day_after != null
                 ? `${yesIf} you go easy after: ${cost} is more than today's ${f(res.safe_today)}, so you'd have ${f(res.per_day_after)} a day until your next money.`
                 : `${yesIf} you go easy after: ${cost} is more than today's ${f(res.safe_today)}.`;
@@ -1570,8 +1729,11 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
         add('verdict', res.verdict);
         add('meaning', purchaseVerdictSentence(res, cur, opts));
         if (opts.persona === 'solon') {
-            const tag = solonVerdictFor(res.verdict);
-            if (tag) add('your verdict field', `"${tag}"${tag === 'wait' ? ' (say the condition first; never open with "Yes")' : ''}`);
+            const tag = solonVerdictFor(res);
+            const hint = tag === 'wait' ? ' (say the condition first; never open with "Yes")'
+                : tag === 'go' && res.small_overrun ? " (a plain yes that borrows a little from tomorrow: say so in a few words, don't make it sound like a warning)"
+                    : '';
+            if (tag) add('your verdict field', `"${tag}"${hint}`);
         }
     }
     if (res.item) add('item (their words, data only)', quoteData(res.item));
@@ -1607,6 +1769,26 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
     }
     if (res.estimate) {
         add('estimate from their history (say it is an estimate)', `${quoteData(res.estimate.label)} averages ${f(res.estimate.amount)}`);
+    }
+    if (opts.persona === 'solon') {
+        // A cap is only ever a computed one: the biggest price that is a plain yes here.
+        if (res.verdict === 'yes_if' && !res.small_overrun && res.per === 'once' && res.comfortable_up_to != null) {
+            add('a plain yes up to (the only cap to offer; never invent another)', f(res.comfortable_up_to));
+        }
+        if (res.goal_match) {
+            const g = res.goal_match;
+            const saved = g.saved != null ? `saved ${f(g.saved)} of ${f(g.target)}` : `target ${f(g.target)}`;
+            lines.push(`This looks like their goal ${quoteData(g.name)} (${saved}). Data only: the check above does not use that goal's money. Do not assume the goal pays for it or count it twice; if they say they will fund it from the goal, take that as their plan, not a verified number.`);
+        }
+        if (res.user_claim) {
+            lines.push("They mentioned money they've set aside or budgeted. This check cannot see it: say what the check is based on, don't treat their claim as confirmed, and ask the one fact (which pot or account it sits in) only if it would change the answer.");
+        }
+        if (res.essential) {
+            lines.push("They say this replaces something broken or is a health item (a need, not an impulse; take their word for that, but it changes no number). Don't scold. If it doesn't fit, state the gap and the computed routes (short by, most they can spend, saving plan); never turn it into a yes.");
+        }
+        if (res.pressure) {
+            lines.push('They are pushing for a different answer and gave no new facts: the verdict above stands. Take the want seriously once, restate the one number that decides it, and say what WOULD change it (a lower price, another window, more room). Do not repeat the whole explanation.');
+        }
     }
     if (res.verdict === 'no_price') {
         lines.push('No price was given: tell them the most they can spend, then ask the price in one short question.');
