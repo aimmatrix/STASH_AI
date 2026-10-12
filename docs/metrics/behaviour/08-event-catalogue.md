@@ -324,16 +324,24 @@ of the same journey had not finished), and then durable results are sent too (`l
 already saved on the server or queued offline, the tracker changes it to `partial` (`lib/expenseJourney.ts:632-636`).
 Those rows are real, so the try is not a plain failure. It still counts as an error, and the journey then ends
 `partially_saved`, unless a later try in the same journey ends durably or finds the rest already there
-(`duplicates_only`); then it ends `saved`. Two places use this:
+(`duplicates_only`); then it ends `saved`. Three places use this:
 
 - the scanner batch that throws part-way (`app/scan-expenses.tsx:584-590`);
-- the statement backfill that throws after inserting some rows (`components/BankImportScreen.tsx:1478-1486`).
+- the statement backfill that throws after inserting some rows (`components/BankImportScreen.tsx:1478-1486`);
+- the Quick Expense online save whose insert failed while its write-ahead copy stayed in the offline queue
+  (`components/QuickExpenseModal.tsx`, `failedSave`). It reports `failed` with one queued item, so it is `partial`
+  with its `error_code`, and the journey ends `partially_saved` with `persistence` `local_queued`. The row is
+  not lost: the queue flush completes it later and sends `offline_record_resolved` with origin `qe_write_ahead`.
+  Only when the local write itself failed (nothing queued) is it a plain `failed`.
 
 Other examples:
 
 - **Quick Expense** sends `blocked` for `invalid_amount`, `no_session` and `offline_card_unavailable`
   (`components/QuickExpenseModal.tsx:561`, `:565`, `:600`). It sends `failed` + `local_storage` when the offline
-  write fails (`:650`).
+  write fails (`:650`). Its online save writes the row to the offline queue (origin `qe_write_ahead`) before the
+  sheet shows "Saved" and takes it off once the server has it, so a successful online save still ends `saved` /
+  `server_confirmed` and sends no `offline_record_resolved`; a network failure keeps that queued row and ends `saved` /
+  `local_queued` with `net_fallback: true`.
 - **The scanner** sends `blocked` for `nothing_included`, `invalid_amount` and `missing_name`
   (`app/scan-expenses.tsx:600`, `:614`, `:619`). It sends `cancelled` at `reconcile` (`:728`).
 - **Atlas** sends `duplicates_only`, `partial` or `failed` (`components/chat/ActionProposalCard.tsx:249-266`).
@@ -506,7 +514,7 @@ Only enums, counts and client uuids are sent: never the amount, merchant, date, 
 
 | Property | Type | Req | Values / notes |
 |---|---|---|---|
-| `origin` | enum | R | `qe_offline` `qe_net_fallback` `scanner_offline` `scanner_retry` `scanner_rejected` `pot_transfer_audit` `legacy_unknown` (rows queued before schema 2) |
+| `origin` | enum | R | `qe_offline` `qe_net_fallback` `qe_write_ahead` (a Quick Expense row queued before its online save began; it only reaches a flush when the live save did not finish) `scanner_offline` `scanner_retry` `scanner_rejected` `pot_transfer_audit` `legacy_unknown` (rows queued before schema 2) |
 | `record_kind` | enum | R | `expense` `income` `transfer` |
 | `resolution` | enum | R | table above |
 | `res_n` | int 1–20 | R | counts each time this row has been resolved; kept through park and restore. Rows queued before schema 2 carry no analytics block, so they always send 1 (`lib/offlineQueue.ts:153-156`, `:617-618`) |

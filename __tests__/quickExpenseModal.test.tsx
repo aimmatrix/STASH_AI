@@ -11,7 +11,7 @@ import { rememberWalletCurrency } from '../lib/walletCurrency';
 import { setQuickExpensePrefill, takeQuickExpensePrefill } from '../lib/quickExpensePrefill';
 import { noteQuickExpenseOpen } from '../lib/quickExpenseEvents';
 import { EXPENSE_LOGGED_EVENT } from '../lib/expenseLoggedEvents';
-import { enqueue } from '../lib/offlineQueue';
+import { dequeue, enqueue } from '../lib/offlineQueue';
 import { cancelTodaysLoggingReminder } from '../lib/loggingReminder';
 import { confirmSubscription } from '../lib/subscriptionDetector';
 import { __resetExpenseJourneysForTests } from '../lib/expenseJourney';
@@ -65,7 +65,7 @@ jest.mock('../lib/notificationService', () => ({ cancelDailyCheckInReminder: jes
 jest.mock('../lib/loggingReminder', () => ({ cancelTodaysLoggingReminder: jest.fn(async () => {}) }));
 jest.mock('../lib/subscriptionDetector', () => ({ confirmSubscription: jest.fn(async () => true) }));
 jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn(async () => {}) }));
-jest.mock('../lib/offlineQueue', () => ({ enqueue: jest.fn(async () => {}) }));
+jest.mock('../lib/offlineQueue', () => ({ enqueue: jest.fn(async () => {}), dequeue: jest.fn(async () => {}), holdForLiveSave: jest.fn(() => jest.fn()) }));
 jest.mock('../lib/solonTrigger', () => ({ evaluateTransactionForSolon: jest.fn(async () => {}) }));
 jest.mock('../lib/cache/persistentCache', () => ({ invalidate: jest.fn(async () => {}), buildKey: (...p: string[]) => p.join(':') }));
 jest.mock('../lib/analytics', () => ({
@@ -1131,19 +1131,45 @@ describe('Quick Expense: the expense journey (analytics)', () => {
         noLeak();
     });
 
-    it('the network fallback queues with origin qe_net_fallback and ends saved with net_fallback', async () => {
+    it('a network failure keeps the write-ahead row (origin qe_write_ahead, no second enqueue) and ends saved with net_fallback', async () => {
         mockSupabase({ insertError: { message: 'Network request failed' } });
         await open();
         fireEvent.changeText(amountInput(), '4.50');
         await pressSave();
-        await waitFor(() => expect(enqueue).toHaveBeenCalled());
         await waitFor(() => expect(names()).toContain('expense_journey_ended'));
+        expect(enqueue).toHaveBeenCalledTimes(1);
         const queued = (enqueue as jest.Mock).mock.calls[0][0] as { analytics?: Record<string, unknown> };
+        expect(queued.analytics).toMatchObject({ origin: 'qe_write_ahead', input_method: 'typed' });
+        expect(dequeue).not.toHaveBeenCalled();
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'saved', persistence: 'local_queued', net_fallback: true });
+    });
+
+    it('when the write-ahead write itself fails, a network failure still queues it as qe_net_fallback', async () => {
+        (enqueue as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
+        mockSupabase({ insertError: { message: 'Network request failed' } });
+        await open();
+        fireEvent.changeText(amountInput(), '4.50');
+        await pressSave();
+        await waitFor(() => expect(names()).toContain('expense_journey_ended'));
+        expect(enqueue).toHaveBeenCalledTimes(2);
+        const queued = (enqueue as jest.Mock).mock.calls[1][0] as { analytics?: Record<string, unknown> };
         expect(queued.analytics).toMatchObject({ origin: 'qe_net_fallback', input_method: 'typed' });
         expect(last('expense_journey_ended')).toMatchObject({ outcome: 'saved', persistence: 'local_queued', net_fallback: true });
     });
 
-    it('an insert error is a failed save, and the journey (its sheet closed) ends failed', async () => {
+    it('an insert error leaves the write-ahead row queued: a partial save with its error, journey ends partially_saved', async () => {
+        mockSupabase({ insertError: { code: '42501', message: 'permission denied for table transactions' } });
+        await open();
+        fireEvent.changeText(amountInput(), '4.50');
+        await pressSave();
+        await waitFor(() => expect(names()).toContain('expense_journey_ended'));
+        expect(dequeue).not.toHaveBeenCalled();
+        expect(last('expense_save_result')).toMatchObject({ outcome: 'partial', error_code: 'permission', save_try: 1, input_method: 'typed', items_queued_band: '1' });
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'partially_saved', persistence: 'local_queued', items_queued: 1, error_code: 'permission', last_stage: 'done' });
+    });
+
+    it('an insert error with nothing queued (the local write failed) is still a plain failed save', async () => {
+        (enqueue as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
         mockSupabase({ insertError: { code: '42501', message: 'permission denied for table transactions' } });
         await open();
         fireEvent.changeText(amountInput(), '4.50');
