@@ -78,8 +78,8 @@ import { useNetwork } from '../context/NetworkContext';
 import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { supabase } from '../lib/supabase';
 import { cancelDailyCheckInReminder } from '../lib/notificationService';
-import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
-import { emitDashboardInvalidate } from '../lib/offlineEvents';
+import { dequeue, enqueue, holdForLiveSave, OfflineTransaction } from '../lib/offlineQueue';
+import { emitDashboardInvalidate, emitOfflineQueueChanged } from '../lib/offlineEvents';
 import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
@@ -138,6 +138,12 @@ interface OnlineExpense {
     bankAccountCurrency: string | null;
     /** ISO timestamp the row is filed at (yesterday, same time, when backdated). */
     createdAt: string;
+    /**
+     * The write-ahead copy reached the offline queue before "Saved" (same localId as
+     * the insert's external_id). False only when the local write itself failed: the
+     * save then runs exactly as it did before write-ahead, with nothing to fall back on.
+     */
+    queued: boolean;
     named: boolean;
     backdated: boolean;
     entry: LogSheetEntry;
@@ -172,7 +178,7 @@ const journeyIdOf = (journey: JourneyHandle | null | undefined) => (journey?.id 
 
 /** The queued row's analytics meta (lib/offlineQueue `analytics`); none without a uuid. */
 function queueAnalytics(
-    origin: 'qe_offline' | 'qe_net_fallback',
+    origin: 'qe_offline' | 'qe_net_fallback' | 'qe_write_ahead',
     journey: JourneyHandle | null,
     inputMethod: InputMethod,
 ): Pick<OfflineTransaction, 'analytics'> {
@@ -654,16 +660,47 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             return;
         }
 
-        // ── Online path: optimistic — close modal instantly, run insert in
-        // background, invalidate caches so the next focus refetches with
-        // the new expense included. Failure → alert + restore caches.
+        // ── Online path: write-ahead, then optimistic. The expense is made
+        // durable in the offline queue BEFORE "Saved" shows, so the sheet can
+        // still close at once while the insert runs in the background: a failed
+        // insert or a killed app leaves the row queued for the flush (same
+        // localId = same external_id, so a retry can never make a second row)
+        // instead of losing an expense the user believes is saved. The tail
+        // takes it back off the queue once the server has it.
+        const bankAccountCurrency = bankAccounts.find((a) => a.id === selectedBankAccountId)?.currency ?? null;
+        // Taken BEFORE the enqueue: no flush may see the row while this
+        // save's own insert is still running (it would insert and debit twice).
+        const releaseLiveHold = holdForLiveSave(opId);
+        let queued = false;
+        try {
+            await enqueue({
+                localId: opId,
+                user_id: user.id,
+                amount: -Math.abs(amountValue),
+                merchant: merchantName,
+                category: saveCategory,
+                type: 'expense',
+                created_at: loggedAtIso,
+                queued_at: new Date().toISOString(),
+                ...(selectedBankAccountId ? { bank_account_id: selectedBankAccountId, account_currency: bankAccountCurrency } : {}),
+                ...queueAnalytics('qe_write_ahead', journey, inputMethod),
+            // Silent: this row is expected to leave again within moments, and the
+            // pending banner must not flash for every online save.
+            }, { silent: true });
+            queued = true;
+        } catch {
+            // Storage refused the write. Carry on as before write-ahead: a working
+            // network usually saves it, and blocking the sheet would be worse.
+            releaseLiveHold();
+        }
         const expenseSnapshot: OnlineExpense = {
             merchant: merchantName,
             amount: formatRecentAmount(amountValue) || amount,
             category: saveCategory,
             bankAccountId: selectedBankAccountId,
-            bankAccountCurrency: bankAccounts.find((a) => a.id === selectedBankAccountId)?.currency ?? null,
+            bankAccountCurrency,
             createdAt: loggedAtIso,
+            queued,
             named,
             backdated,
             entry,
@@ -681,7 +718,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             // Teach the suggester: next time this name is typed, this category wins.
             void cacheCategory(expenseSnapshot.merchant, saveCategory);
         }
-        // Analytics: the sheet closes before anything is durable (backlog B2);
+        // Analytics: the sheet closes before the server has it (backlog B2);
         // the tail below owns this journey's end from here.
         journey?.stage('saving_server');
         await showSaved();
@@ -693,7 +730,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         // expense's Save a silent no-op while this one was still in flight.
         // The tail runs unguarded; distinct saves mint distinct opIds, so
         // overlapping tails are safe.
-        void finishOnlineSave(amountValue, opId, externalId, expenseSnapshot);
+        void finishOnlineSave(amountValue, opId, externalId, expenseSnapshot).finally(releaseLiveHold);
     };
 
     // The online network tail — insert + balance RPC + follow-ups. Runs
@@ -707,13 +744,58 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         if (!user) return;
         // Analytics: this save's own journey (never journeyRef: a new open replaces it).
         const { journey, saveTry, saveFields } = expenseSnapshot;
-        const failedSave = (code: { error_code: SaveResultInput['errorCode']; error_status?: number }) => {
-            saveTry?.result({ outcome: 'failed', errorCode: code.error_code, errorStatus: code.error_status });
-            // The sheet closed at Save: nothing is left to do in this journey.
-            journey?.end({ outcome: 'failed', exitVia: 'unknown' });
+
+        // Write-ahead state: is this save's row still in the offline queue?
+        let rowQueued = expenseSnapshot.queued;
+        // True once the server has the row and its balance moved: anything that
+        // throws after that is a follow-up, never a reason to save it again.
+        let serverDone = false;
+        const refreshPending = async () => {
+            try {
+                await refreshPendingCount();
+            } catch {
+                // the banner catches up on the next queue event
+            }
         };
-        const duplicateSave = () => {
+        /**
+         * The server has the row (or it was rolled back on purpose): take the
+         * write-ahead copy off the queue, so the flush never replays it. Runs
+         * BEFORE the dashboard is told to refetch, so the queue overlay and the
+         * server row are never both on screen. If the write fails the row stays
+         * queued and the flush's 23505 path settles it.
+         */
+        const leaveQueue = async () => {
+            if (!rowQueued) return;
+            try {
+                await dequeue(opId, { silent: true });
+                rowQueued = false;
+            } catch {
+                // stays queued: harmless, and the flush completes it
+            }
+            await refreshPending();
+        };
+        /** The row is staying in the queue: the banner and the dashboard overlay learn of it now (the enqueue was silent). */
+        const announceQueued = () => {
+            emitOfflineQueueChanged();
+            void refreshPending();
+        };
+        const failedSave = (code: { error_code: SaveResultInput['errorCode']; error_status?: number }) => {
+            // A row still in the queue is not lost, and a failed save that already
+            // stored items is `partial` (lib/expenseJourney): the journey ends
+            // saved to the queue with this error, not as a plain failure.
+            if (rowQueued) announceQueued();
+            saveTry?.result({
+                outcome: 'failed',
+                errorCode: code.error_code,
+                errorStatus: code.error_status,
+                ...(rowQueued ? { items: { queued: 1 } } : {}),
+            });
+            // The sheet closed at Save: nothing is left to do in this journey.
+            journey?.end(rowQueued ? undefined : { outcome: 'failed', exitVia: 'unknown' });
+        };
+        const duplicateSave = async () => {
             // A previous attempt of THIS save already inserted the row.
+            await leaveQueue();
             saveTry?.result({ outcome: 'server_confirmed', items: { duplicate: 1 }, ...saveFields });
             journey?.end();
         };
@@ -748,26 +830,31 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         const tryOfflineFallback = async (): Promise<boolean> => {
             if (expenseSnapshot.bankAccountId) return false;
             // Analytics: once queued, the row is durable whatever happens next.
-            let queued = false;
+            // Write-ahead already queued it: nothing to enqueue, only to report.
+            let queued = rowQueued;
             const queuedResult = () => {
                 saveTry?.result({ outcome: 'local_queued', items: { queued: 1 }, netFallback: true, ...saveFields });
                 journey?.end();
             };
             try {
-                const offlineTxn: OfflineTransaction = {
-                    localId: opId,
-                    user_id: user.id,
-                    amount: -Math.abs(amountValue),
-                    merchant: expenseSnapshot.merchant,
-                    category: expenseSnapshot.category,
-                    type: 'expense',
-                    created_at: expenseSnapshot.createdAt,
-                    queued_at: new Date().toISOString(),
-                    ...queueAnalytics('qe_net_fallback', journey, expenseSnapshot.inputMethod),
-                };
-                await enqueue(offlineTxn);
-                queued = true;
-                await refreshPendingCount();
+                if (rowQueued) {
+                    announceQueued();
+                } else {
+                    const offlineTxn: OfflineTransaction = {
+                        localId: opId,
+                        user_id: user.id,
+                        amount: -Math.abs(amountValue),
+                        merchant: expenseSnapshot.merchant,
+                        category: expenseSnapshot.category,
+                        type: 'expense',
+                        created_at: expenseSnapshot.createdAt,
+                        queued_at: new Date().toISOString(),
+                        ...queueAnalytics('qe_net_fallback', journey, expenseSnapshot.inputMethod),
+                    };
+                    await enqueue(offlineTxn);
+                    queued = true;
+                    await refreshPendingCount();
+                }
                 safeEmit(() => Analytics.transactionLogged({
                     category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol, surface: 'quick_expense',
                     entry: expenseSnapshot.entry, named: expenseSnapshot.named, backdated: expenseSnapshot.backdated,
@@ -807,7 +894,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 // balance RPC below — the attempt that inserted owns it, so
                 // re-running it would debit the account/wallet twice.
                 if (isDuplicateTxnInsertError(error, { sentExternalId: true })) {
-                    duplicateSave();
+                    await duplicateSave();
                     return;
                 }
                 if (error && isNetworkFailure(error) && await tryOfflineFallback()) return;
@@ -828,7 +915,12 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     p_amount_minor: toAccountMinor(Math.abs(amountValue), expenseSnapshot.bankAccountCurrency),
                 });
                 if (accountError) {
-                    await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);
+                    // Rolled back and the user told: the write-ahead copy must not
+                    // bring it back. If the delete itself failed the row is still
+                    // on the server, so the queued copy stays and the flush's
+                    // dedup path finishes the debit.
+                    const rolledBack = await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);
+                    if (!rolledBack?.error) await leaveQueue();
                     Alert.alert(
                         "Couldn't save expense",
                         `The account update failed for ${expenseSnapshot.merchant}. Tap Quick Expense to retry.`,
@@ -846,7 +938,8 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     p_delta: -Math.abs(amountValue),
                 });
                 if (walletError) {
-                    await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);
+                    const rolledBack = await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);
+                    if (!rolledBack?.error) await leaveQueue();
                     Alert.alert(
                         "Couldn't save expense",
                         `Saving ${expenseSnapshot.merchant} failed. Tap Quick Expense to retry.`,
@@ -855,6 +948,11 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     return;
                 }
             }
+
+            // The server has the row and the balance has moved: the write-ahead
+            // copy has done its job.
+            await leaveQueue();
+            serverDone = true;
 
             // The home ring drains from this. The dashboard's realtime channel
             // is not guaranteed on device (backgrounded socket, failed join),
@@ -921,10 +1019,16 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 }
             }
         } catch (e) {
+            // A follow-up threw after the row and its balance were saved: the
+            // journey has already ended saved, and saving it again would double it.
+            if (serverDone) {
+                if (__DEV__) console.warn('[QuickExpense] follow-up failed after the save', e);
+                return;
+            }
             // Same already-inserted case, if the client throws instead of
             // returning the error — skip the balance RPC for the same reason.
             if (isDuplicateTxnInsertError(e as { code?: string }, { sentExternalId: true })) {
-                duplicateSave();
+                await duplicateSave();
                 return;
             }
             if (isNetworkFailure(e) && await tryOfflineFallback()) return;

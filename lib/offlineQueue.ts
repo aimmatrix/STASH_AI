@@ -235,6 +235,43 @@ export function measureOfflineDiscard(reason: 'sign_out' | 'account_delete'): vo
 
 // ─── Queue Operations ────────────────────────────────────────────────────────
 
+/**
+ * Every queue write below is a read-modify-write of one JSON array, so two that
+ * overlap lose an update: a write-ahead enqueue (components/QuickExpenseModal)
+ * landing while another save's dequeue is mid-flight could drop a row that is
+ * the only durable copy of an expense, or bring a finished one back. They run
+ * one at a time, in call order. Only the single-row writers take it (none calls
+ * another), so it cannot deadlock; restore/clear stay as they were.
+ */
+let queueLock: Promise<unknown> = Promise.resolve();
+function withQueueLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = queueLock.then(fn, fn);
+    queueLock = run.catch(() => undefined);
+    return run;
+}
+
+/**
+ * Rows whose live save is still running in THIS process. A write-ahead row sits
+ * in the queue while its own insert is in flight; a flush that picked it up
+ * then would insert it a second time (a 23505) and run the wallet debit its
+ * dedup path owns, on top of the one the live save is about to make. The set is
+ * memory only on purpose: after the app is killed it is empty, so the row is
+ * an orphan and the next flush completes it.
+ */
+const liveSaves = new Set<string>();
+
+/**
+ * Keep flushQueue's hands off `localId` until the returned release runs (call it
+ * when the live save has finished, whatever its result). Take it BEFORE the
+ * enqueue, so no flush can see the row unprotected.
+ */
+export function holdForLiveSave(localId: string): () => void {
+    liveSaves.add(localId);
+    return () => {
+        liveSaves.delete(localId);
+    };
+}
+
 /** Read the current offline queue */
 export async function getQueue(): Promise<OfflineTransaction[]> {
     try {
@@ -248,13 +285,21 @@ export async function getQueue(): Promise<OfflineTransaction[]> {
 /**
  * Add a transaction to the offline queue. A row without a currency_code takes
  * the remembered wallet currency now, while it still matches what was typed.
+ * Pass `{ silent: true }` to skip the queue-changed event: a write-ahead row
+ * that is expected to be dequeued within moments must not flash the pending
+ * banner (the caller emits the event itself if the row ends up staying).
  */
-export async function enqueue(txn: OfflineTransaction): Promise<void> {
-    const queue = await getQueue();
-    const currency = normalizeCurrencyCode(txn.currency_code) ?? knownWalletCurrency(txn.user_id);
-    queue.push(currency ? { ...txn, currency_code: currency } : txn);
-    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-    emitOfflineQueueChanged();
+export async function enqueue(
+    txn: OfflineTransaction,
+    opts?: { silent?: boolean },
+): Promise<void> {
+    await withQueueLock(async () => {
+        const queue = await getQueue();
+        const currency = normalizeCurrencyCode(txn.currency_code) ?? knownWalletCurrency(txn.user_id);
+        queue.push(currency ? { ...txn, currency_code: currency } : txn);
+        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    });
+    if (!opts?.silent) emitOfflineQueueChanged();
 }
 
 /** Remove a single item from the queue by localId.
@@ -265,9 +310,11 @@ export async function dequeue(
     localId: string,
     opts?: { silent?: boolean },
 ): Promise<void> {
-    const queue = await getQueue();
-    const filtered = queue.filter(t => t.localId !== localId);
-    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(filtered));
+    await withQueueLock(async () => {
+        const queue = await getQueue();
+        const filtered = queue.filter(t => t.localId !== localId);
+        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(filtered));
+    });
     if (!opts?.silent) emitOfflineQueueChanged();
 }
 
@@ -462,9 +509,11 @@ export function isDueForRetry(txn: OfflineTransaction, now: number): boolean {
 
 /** Persist that a queued bank row's balance RPC has run (see `settled`). */
 async function markSettled(localId: string): Promise<void> {
-    const queue = await getQueue();
-    const next = queue.map(t => (t.localId === localId ? { ...t, settled: true } : t));
-    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+    await withQueueLock(async () => {
+        const queue = await getQueue();
+        const next = queue.map(t => (t.localId === localId ? { ...t, settled: true } : t));
+        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+    });
 }
 
 /** Persist an attempt against a still-retryable row. */
@@ -473,13 +522,15 @@ async function recordAttempt(
     attempts: number,
     message: string,
 ): Promise<void> {
-    const queue = await getQueue();
-    const next = queue.map(t =>
-        t.localId === localId
-            ? { ...t, attempts, lastAttemptAt: new Date().toISOString(), lastError: message }
-            : t,
-    );
-    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+    await withQueueLock(async () => {
+        const queue = await getQueue();
+        const next = queue.map(t =>
+            t.localId === localId
+                ? { ...t, attempts, lastAttemptAt: new Date().toISOString(), lastError: message }
+                : t,
+        );
+        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+    });
 }
 
 /**
@@ -652,6 +703,12 @@ export async function flushQueue(
         // Leave them queued for the correct user — not a sync failure for this session.
         if (txn.user_id !== user.id) {
             console.warn('[OfflineQueue] Skipping transaction for different user:', txn.localId);
+            continue;
+        }
+
+        // Its own live save is still running in this process (see liveSaves).
+        // Not a failure and not synced: the row is simply not the flush's yet.
+        if (liveSaves.has(txn.localId)) {
             continue;
         }
 
