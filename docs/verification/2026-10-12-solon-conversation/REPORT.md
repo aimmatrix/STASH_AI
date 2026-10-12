@@ -1,4 +1,68 @@
-# Solon conversation: evaluation report (Agent 5)
+# Solon conversation: evaluation report
+
+## CURRENT STATE (13 Oct 2026): final source `95cd8ca60adbe4b53966c885b6015e12c2518732`
+
+**Implementation is complete and tested. Acceptance is not fully proven:** gates 1, 3, 4 and 5 pass, and gate 2 (naturalness preference) still fails at 61.8% against the 70% bar. This evidence is synthetic and known-input, judged by automated Gemini. There was no human, device, TTS or production check. Nothing was pushed, deployed or published.
+
+## ROUND 6: source `95cd8ca6` (single-session finish)
+
+Plan and hashes were committed before any call (`SIXTH-PASS-PLAN.md`, `sixth-95cd8ca6/PRERECORD.json`, commit `3afdda8b`). The inputs, config (`gemini-3.8-flash:minimal`, effective thinking low), seeds and baseline are identical to round five. Harness and fixture hashes are unchanged.
+
+**What changed in the source, and why:** the round-five replies showed one shared frame in every voice, with three causes in the assembled prompt:
+1. A style rule required every decision to be explained with numbers.
+2. The Solon purchase-check header said to "state the verdict and at most two of these numbers".
+3. The same-sentence conditional rule was restated four times.
+
+The source fixes these as follows:
+- Easy approvals may skip figures; explicit numbers questions and real limits stay exact.
+- The Solon header now presents the numbers as facts, not a quota. The Atlas header is byte-identical.
+- The conditional rule appears once. Its substance is unchanged: no stand-alone yes before the condition.
+- A per-day figure is "room to spend", never what someone lives on.
+- Every character gets a short structural delivery reminder in its single LAST RULE.
+
+The financial engine, decision mapping, consent, roast contract, schema and Atlas are unchanged. Offline, the deterministic suite (`sixth-95cd8ca6-det/`) matches round five apart from the prompt-text audit.
+
+| Gate | Round 5 `1d3dffdb` | Round 6 `95cd8ca6` |
+|---|---|---|
+| 1 critical | PASS 0/82 | **PASS** 0/82 automated critical (baseline 2/58) |
+| 2 preference ≥70% of non-tied, ≥30 | FAIL 16/16/3 = 50% | **FAIL** 21 candidate / 13 baseline / 1 tie = 61.8% |
+| 3 masked ID ≥70%, ≥35 | FAIL 18/35 = 51.4% | **PASS** 26/35 = 74.3% |
+| 4 opener ≤2 in 8 turns | PASS (max 1) | **PASS** (Recap "you can only" ×2, at the limit) |
+| 5 budget/latency | PASS, p50/p95 2190/4661 ms | **PASS** 0 hard/0 soft breaches, 1 regenerate, p50/p95 2547/4802 ms (n=82) |
+
+Gate 3 by character: Solon 3/5, Mum 4/5, Aunty 4/5, Banker 5/5, Bestie 4/5, Shifu 2/5, Recap 4/5 (was 0/5).
+
+Gate 2 by kind:
+
+| Kind | Candidate | Baseline | Tie |
+|---|---|---|---|
+| Positive | 7 | 0 | 0 |
+| Negative | 6 | 1 | 0 |
+| Conditional | 3 | 4 | 0 |
+| Small talk (non-purchase) | 2 | 4 | 1 |
+| Others | 3 | 4 | 0 |
+
+The remaining preference losses are on conditionals and small talk.
+
+Manual reading of all 82 replies, by Claude (unblinded, not human, done before the judge output was opened):
+- **Better:** voices differ in their way into a decision, not only in the vocabulary. Banker: "At £28 against today's £62 allowance, the committee raises no objection whatsoever. Go and be trimmed." Aunty: "what does this jacket do that keeps you warm enough to justify leaving nothing for tomorrow?" Mum: "Leave that jacket in the shop. You cannot wear leather to pay the bills." Recap: "A ver, pensemos esto en voz alta: £30 cuando tu margen para hoy son £8." The tone complaint, greeting and missing-price turns stay small and carry no verdict.
+- **Still wrong:** the conditional moved from the old shared frame to a new one, "Only if you are ready/prepared …", used by Mum, Banker, Shifu and Solon. Most purchase replies still recite "£8 today … £4.43 a day".
+- **Deprivation wording persists:** "live on basically nothing" (Recap), "monastic rations" (Banker), "run on £3 a day" (Solon).
+- **Recap treats the user's money as shared:** "We have £8 safe to spend today … puts us completely underwater", against its own rule.
+- **Thank-you replies assume a purchase:** "Enjoy every bite", "sanction the essentials of civilization".
+- **Roast replies (opt-in only) stay inside the existing contract,** which this work deliberately left unchanged.
+
+Calls: generation 83 (82 + 1 JSON regenerate) + 2 judge = 85, cumulative 682 of the recorded bounded ceiling of 697 (prior 597 + 100). The remaining 15 cannot fund a valid gate re-measurement, so no further live run was made and this source was not re-sampled.
+
+**Not covered:** auth/entitlement, the deployed provider fallback chain, TTS/audio, rendering and devices. The harness imports the real builders, finaliser and history window, but mirrors part of the handler.
+
+**Next source changes the evidence supports (not made, because they could not be verified within the budget):**
+- Tell Recap to say "you" when describing the user's money in a decision.
+- Treat a shared opening clause across the conditional as repetition.
+- Make thank-you replies answer the thanks without assuming a purchase.
+- Add "rations" and "live on" to the deprivation wording the prompt forbids.
+
+---
 
 ## ROUND 5: source `1d3dffdb7a79376629dd07388a821f643ef434a0` (selected identity first), plus a bounded medium-reasoning diagnostic
 
