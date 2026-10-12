@@ -42,18 +42,19 @@ export async function recordExitSurvey(params: RecordExitSurveyParams): Promise<
   const reasonForEvent = reasonId ?? 'skipped';
 
   // 1) PostHog — primary sink. The analytics wrapper already swallows errors,
-  //    but guard again so a malformed call can never bubble up here.
+  //    but guard again so a malformed call can never bubble up here. Only
+  //    `has_detail` goes to PostHog; the free text goes only to (2) below.
   try {
     if (kind === 'trial_cancel') {
       Analytics.subscriptionCancelledSurvey({
         reason: reasonForEvent,
-        detail: cleanDetail,
+        has_detail: !!detail?.trim(),
         was_pro: !!wasPro,
       });
     } else {
       Analytics.accountDeletionSurvey({
         reason: reasonForEvent,
-        detail: cleanDetail,
+        has_detail: !!detail?.trim(),
         was_pro: !!wasPro,
       });
     }

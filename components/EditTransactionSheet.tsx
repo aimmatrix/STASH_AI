@@ -97,6 +97,7 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
             createdAt: dateChanged && txnDate ? mergeEditedDate(transaction.created_at, txnDate) : undefined,
             excludeFromBudget:
                 excluded !== (transaction.exclude_from_budget === true) ? excluded : undefined,
+            analytics: { surface: 'activity_sheet' },
         });
         setBusy(false);
         if (error) {
@@ -120,7 +121,7 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
                     style: 'destructive',
                     onPress: async () => {
                         setBusy(true);
-                        const { error } = await deleteTransaction({ userId: user.id, id: transaction.id });
+                        const { error } = await deleteTransaction({ userId: user.id, id: transaction.id, analytics: { surface: 'activity_sheet' } });
                         setBusy(false);
                         if (error) {
                             Alert.alert('Could not delete', 'Please try again.');

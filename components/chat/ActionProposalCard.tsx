@@ -68,6 +68,8 @@ import { emitGoalsChanged } from '../../lib/goals';
 import { canonicalizeBudgetCategory, isSavingsCategory, splitBudgetBySpendable } from '../../lib/budgetCategories';
 import { deleteTransaction, editTransactionAmount, signedAmountForMagnitudeEdit } from '../../lib/transactionEdit';
 import { afterExpenseLogged, trackTransactionLogged, type ExpenseLogSurface } from '../../lib/afterExpenseLogged';
+import { beginExpenseJourney, classifyExpenseError, type JourneyHandle, type SaveTry } from '../../lib/expenseJourney';
+import type { ErrorCode } from '../../lib/analyticsPolicy';
 import { PLAN_LABEL_DEFAULT, sameProposalAmount, type ActionProposal, type ProposedLogItem } from '../../lib/api/geminiWrapper';
 import { appliedProposalKey, hydrateAppliedProposals, isProposalApplied, markProposalApplied } from '../../lib/appliedProposals';
 import { loadPlanDayCheck, planDayView, samePlanDayView, type PlanDayCheck, type PlanDayReady, type PlanDayView } from '../../lib/planDayCard';
@@ -152,9 +154,24 @@ export async function logProposedItems(opts: {
     currencyCode: string;
     items: LogRequest[];
     surface: ExpenseLogSurface;
-}): Promise<{ logged: number; failed: number }> {
+    /** Analytics only: the expense journey these rows are logged under. */
+    analytics?: { journeyId: string };
+}): Promise<{
+    logged: number;
+    failed: number;
+    /** Analytics: rows an earlier attempt had already committed (counted in `logged`). */
+    duplicates: number;
+    /** Analytics: the first failure's closed code. */
+    errorCode?: ErrorCode;
+}> {
     let logged = 0;
     let failedCount = 0;
+    let duplicates = 0;
+    let firstError: ErrorCode | undefined;
+    const noteFailure = (err: unknown) => {
+        if (firstError === undefined) firstError = classifyExpenseError(err).error_code;
+    };
+    const ctx = opts.analytics?.journeyId ? { journeyId: opts.analytics.journeyId } : undefined;
     for (const item of opts.items) {
         const signed = item.type === 'expense' ? -Math.abs(item.amount) : Math.abs(item.amount);
         try {
@@ -170,12 +187,16 @@ export async function logProposedItems(opts: {
             const row = (Array.isArray(data) ? data[0] : data) as { transaction_id?: string; inserted?: boolean } | null;
             if (error || !row?.transaction_id) {
                 failedCount += 1;
+                noteFailure(error);
                 continue;
             }
             logged += 1;
             // inserted:false = an earlier attempt of this same row committed
             // and its response was lost. The row is there; its effects ran then.
-            if (row.inserted !== true) continue;
+            if (row.inserted !== true) {
+                duplicates += 1;
+                continue;
+            }
             if (item.type === 'expense') {
                 afterExpenseLogged(opts.userId, {
                     id: row.transaction_id,
@@ -183,18 +204,70 @@ export async function logProposedItems(opts: {
                     currency: opts.currencyCode,
                     merchant: item.description,
                     category: item.category,
-                }, opts.surface);
+                }, opts.surface, ctx);
             } else {
                 try {
-                    trackTransactionLogged({ category: item.category, amount: item.amount, currency: opts.currencyCode, surface: opts.surface });
+                    trackTransactionLogged(
+                        { category: item.category, amount: item.amount, currency: opts.currencyCode, surface: opts.surface },
+                        { journey_id: ctx?.journeyId, direction: 'income', currency_iso: opts.currencyCode, persistence: 'server_confirmed' },
+                    );
                 } catch { /* best-effort */ }
             }
-        } catch {
+        } catch (err) {
             failedCount += 1;
+            noteFailure(err);
         }
     }
     if (logged > 0) emitDashboardInvalidate('atlas-log');
-    return { logged, failed: failedCount };
+    return { logged, failed: failedCount, duplicates, ...(firstError ? { errorCode: firstError } : {}) };
+}
+
+/**
+ * Analytics: one logProposedItems call as a save try of an Atlas journey.
+ * Everything new landed (some may have been there already): server_confirmed,
+ * and the journey is done. Only rows that were already there: duplicates_only,
+ * done. Some landed, some failed: partial; nothing landed: failed. Either way
+ * the card offers "Try again", so the journey stays open for the retry.
+ *
+ * `cardGone`: the card unmounted while the log was in flight. Its unmount end
+ * waited for this save (the journey was at saving_server), so whatever is
+ * still open ends now, exit unmount.
+ */
+export function noteAtlasLogResult(
+    journey: JourneyHandle,
+    saveTry: SaveTry,
+    result: { logged: number; failed: number; duplicates: number; errorCode?: ErrorCode },
+    cardGone = false,
+): void {
+    try {
+        const inserted = result.logged - result.duplicates;
+        const items = { saved: inserted, duplicate: result.duplicates, notSaved: result.failed };
+        if (result.failed === 0 && inserted > 0) {
+            saveTry.result({ outcome: 'server_confirmed', items, logDelayNewest: 'same_day' });
+            journey.end();
+        } else if (result.failed === 0 && result.duplicates > 0) {
+            saveTry.result({ outcome: 'duplicates_only', items });
+            journey.end();
+        } else if (result.logged > 0) {
+            saveTry.result({ outcome: 'partial', items, errorCode: result.errorCode, logDelayNewest: 'same_day' });
+        } else {
+            saveTry.result({ outcome: 'failed', items, errorCode: result.errorCode });
+        }
+        if (cardGone) journey.end({ exitVia: 'unmount' });
+    } catch {
+        // analytics never reaches the card
+    }
+}
+
+/** Analytics: logProposedItems threw, so the try failed (see noteAtlasLogResult for `cardGone`). */
+export function noteAtlasLogThrew(journey: JourneyHandle, saveTry: SaveTry, err: unknown, cardGone = false): void {
+    try {
+        const code = classifyExpenseError(err);
+        saveTry.result({ outcome: 'failed', errorCode: code.error_code, errorStatus: code.error_status });
+        if (cardGone) journey.end({ exitVia: 'unmount' });
+    } catch {
+        // analytics never reaches the card
+    }
 }
 
 const roundCents = (n: number) => Math.round(n * 100) / 100;
@@ -304,6 +377,18 @@ function MoneyActionProposalCard({
      * await, which is the only place that can't be raced.
      */
     const inFlightRef = useRef(false);
+    // Analytics: the expense journey a log card's taps belong to (a retry reuses
+    // it). Leaving the card with a log still unfinished ends it; leaving while a
+    // log is in flight leaves the end to that log (runLog, once it settles).
+    const logJourneyRef = useRef<{ ref: string; journey: JourneyHandle } | null>(null);
+    const mountedRef = useRef(true);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            logJourneyRef.current?.journey.end({ exitVia: 'unmount' });
+        };
+    }, []);
 
     // goalId null: this hook is used purely for its saveToGoal writer, so it
     // must not subscribe to (or fetch) any one goal's contribution list.
@@ -358,7 +443,22 @@ function MoneyActionProposalCard({
         const items: LogRequest[] = proposal.kind === 'log_transaction'
             ? [{ amount: proposal.amount, type: proposal.type, description: proposal.description, category: proposal.category, reference: proposalRef }]
             : proposal.items.map((item, i) => ({ ...item, reference: `${proposalRef}:${i}` }));
-        const result = await logProposedItems({ userId, currencyCode, items, surface: 'atlas_proposal' });
+        // Analytics: the tap is the journey; a "Try again" tap is its next save try.
+        const held = logJourneyRef.current;
+        const journey = held && held.ref === proposalRef && !held.journey.isEnded()
+            ? held.journey
+            : beginExpenseJourney({ surface: 'atlas_proposal', startKind: 'commit_tap', entryPoint: 'atlas_proposal_card', userId });
+        logJourneyRef.current = { ref: proposalRef, journey };
+        const saveTry = (journey.currentAttempt() ?? journey.beginAttempt('atlas_proposal')).beginSave();
+        journey.stage('saving_server');
+        let result: Awaited<ReturnType<typeof logProposedItems>>;
+        try {
+            result = await logProposedItems({ userId, currencyCode, items, surface: 'atlas_proposal', analytics: { journeyId: journey.id } });
+        } catch (err) {
+            noteAtlasLogThrew(journey, saveTry, err, !mountedRef.current);
+            throw err;
+        }
+        noteAtlasLogResult(journey, saveTry, result, !mountedRef.current);
         if (result.failed === 0) return { state: 'done' };
         if (result.logged === 0) return failed();
         return {
@@ -442,7 +542,7 @@ function MoneyActionProposalCard({
         if (proposal.kind !== 'delete_transaction') return { state: 'idle' };
         const read = await readProposedRow(userId, proposal.transaction_id, proposal.amount);
         if ('status' in read) return read.status;
-        const { error } = await deleteTransaction({ userId, id: proposal.transaction_id });
+        const { error } = await deleteTransaction({ userId, id: proposal.transaction_id, analytics: { surface: 'atlas_card' } });
         if (error) return failed();
         return { state: 'done' };
     }, [proposal, userId]);
@@ -463,6 +563,7 @@ function MoneyActionProposalCard({
             newSignedAmount,
             ...(changes.description ? { merchant: changes.description } : {}),
             ...(changes.category ? { category: changes.category } : {}),
+            analytics: { surface: 'atlas_card' },
         });
         if (error) return failed();
         return { state: 'done' };

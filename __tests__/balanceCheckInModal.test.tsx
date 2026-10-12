@@ -33,8 +33,18 @@ jest.mock('../lib/supabase', () => ({
 
 jest.mock('../lib/analytics', () => ({
     Analytics: { balanceCheckInOpened: jest.fn() },
+    track: jest.fn(),
 }));
-import { Analytics } from '../lib/analytics';
+import { Analytics, track } from '../lib/analytics';
+import { getPolicyViolations, resetPolicyViolations } from '../lib/analyticsPolicy';
+import { validateCanonical } from '../lib/analyticsCatalogue';
+
+/** Every captured balance_checkin_failed passes the canonical catalogue on its own (RULE 7). */
+function expectCanonical(name: string, props: Record<string, unknown>) {
+    const before = getPolicyViolations().filter((v) => v.rule.startsWith('canonical_')).length;
+    expect(validateCanonical(name, props).edits).toBe(0);
+    expect(getPolicyViolations().filter((v) => v.rule.startsWith('canonical_')).length).toBe(before);
+}
 
 // ── The sheet ────────────────────────────────────────────────────────────────
 
@@ -50,7 +60,7 @@ jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' 
 jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencySymbol: '£', currencyCode: 'GBP' }) }));
 jest.mock('../lib/singleFlight', () => ({ useSingleFlight: () => (fn: () => unknown) => fn() }));
 const mockQuickAdd = jest.fn();
-jest.mock('../lib/quickExpenseEvents', () => ({ requestQuickExpenseOpen: () => mockQuickAdd() }));
+jest.mock('../lib/quickExpenseEvents', () => ({ requestQuickExpenseOpen: (...args: unknown[]) => mockQuickAdd(...args) }));
 const mockPlan = { current: { status: 'none' } as Record<string, unknown> };
 const mockUsePlanWeek = jest.fn((..._args: unknown[]) => mockPlan.current);
 jest.mock('../hooks/usePlanWeek', () => ({ usePlanWeek: (...args: unknown[]) => mockUsePlanWeek(...args) }));
@@ -95,6 +105,8 @@ describe('BalanceCheckInModal', () => {
         mockResult = { data: { manual_wallet_balance: 230, wallet_balance: 230 }, error: null };
         for (const k of Object.keys(mockTableResult)) delete mockTableResult[k];
         (Analytics.balanceCheckInOpened as jest.Mock).mockClear();
+        (track as jest.Mock).mockReset();
+        resetPolicyViolations();
     });
 
     it('asks one question with one button, disabled until a balance is typed', async () => {
@@ -130,7 +142,8 @@ describe('BalanceCheckInModal', () => {
         fireEvent.changeText(screen.getByTestId('balance-checkin-input'), '212.40');
         fireEvent.press(screen.getByTestId('balance-checkin-save'));
         await waitFor(() => expect(screen.getByText('Spent since last time')).toBeTruthy());
-        expect(mockSave).toHaveBeenCalledWith('u1', 212.4, 'plan_card');
+        // The wallet currency rides along for the analytics band only.
+        expect(mockSave).toHaveBeenCalledWith('u1', 212.4, 'plan_card', 'GBP');
         expect(screen.getByTestId('balance-checkin-change').props.children).toMatch(/17\.60/);
         expect(textOf(screen.getByTestId('balance-checkin-plan-line'))).toMatch(/You can spend .*12\.50.* a day until/);
         // Measured from what the save found, not a re-read: 212.40 + 17.60.
@@ -182,13 +195,25 @@ describe('BalanceCheckInModal', () => {
         fireEvent.press(screen.getByTestId('balance-checkin-save'));
         await waitFor(() => expect(screen.getByText('Couldn’t save your balance. Check your connection and try again.')).toBeTruthy());
         expect(screen.getByTestId('balance-checkin-input')).toBeTruthy();
+        expect(track).toHaveBeenCalledWith('balance_checkin_failed', { source: 'reminder', error_code: 'unknown' });
+        expectCanonical('balance_checkin_failed', (track as jest.Mock).mock.calls[0][1]);
+    });
+
+    it('a throwing analytics call never changes what the failed save shows', async () => {
+        (track as jest.Mock).mockImplementation(() => { throw new Error('analytics down'); });
+        mockSave.mockRejectedValue(new Error('network'));
+        open();
+        fireEvent.changeText(screen.getByTestId('balance-checkin-input'), '100');
+        fireEvent.press(screen.getByTestId('balance-checkin-save'));
+        await waitFor(() => expect(screen.getByText('Couldn’t save your balance. Check your connection and try again.')).toBeTruthy());
+        expect(screen.getByTestId('balance-checkin-save')).toBeTruthy();
     });
 
     it('hands over to quick add for someone who wants to log one spend', () => {
         open();
         fireEvent.press(screen.getByTestId('balance-checkin-quick-add'));
         expect(onClose).toHaveBeenCalled();
-        expect(mockQuickAdd).toHaveBeenCalled();
+        expect(mockQuickAdd).toHaveBeenCalledWith({ entry: 'check_in', entryPoint: 'check_in_link' });
     });
 
     it('draws nothing while the vault is locked', () => {
@@ -212,6 +237,8 @@ describe('BalanceCheckInModal', () => {
         open();
         await waitFor(() => expect(mockQuickAdd).toHaveBeenCalled());
         expect(onClose).toHaveBeenCalled();
+        // The automatic redirect is its own entry point (start_kind system_redirect in Quick Expense).
+        expect(mockQuickAdd).toHaveBeenCalledWith({ entry: 'check_in', entryPoint: 'check_in_redirect' });
     });
 
     it('sets the main account when opened from its own card on Accounts, even with it empty', async () => {
@@ -270,6 +297,8 @@ describe('BalanceCheckInModal', () => {
         fireEvent.changeText(screen.getByTestId('balance-checkin-input'), '100');
         fireEvent.press(screen.getByTestId('balance-checkin-save'));
         await waitFor(() => expect(screen.getByText('Some spends are still saving. Try again in a moment.')).toBeTruthy());
+        expect(track).toHaveBeenCalledWith('balance_checkin_failed', { source: 'reminder', error_code: 'pending_spends' });
+        expectCanonical('balance_checkin_failed', (track as jest.Mock).mock.calls[0][1]);
     });
 
     it('cannot be closed while the save is running', async () => {

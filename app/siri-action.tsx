@@ -8,8 +8,9 @@ import { useAuth } from '../context/AuthContext';
 import { useDashboardData } from '../hooks/useDashboardData';
 import { loadActiveRunwayState } from '../lib/runwayStore';
 import { supabase } from '../lib/supabase';
-import { performSiriAction, type SiriActionResult } from '../lib/siriActions';
+import { performSiriAction, SiriSaveUnconfirmedError, type SiriActionResult } from '../lib/siriActions';
 import { SiriInputError } from '../lib/siriExpense';
+import { beginExpenseJourney, classifySiriFailure, type AttemptHandle, type JourneyHandle, type SaveTry } from '../lib/expenseJourney';
 import { completeSiriRequest, consumeSiriAcknowledgement, readSiriRequest, type SiriRequest } from '../lib/siriMailbox';
 import { spokenMoney } from '../lib/siriSubscriptions';
 import { dailySafeToSpendReply, weeklySafeToSpendReply } from '../lib/siriSafeToSpend';
@@ -30,6 +31,71 @@ interface SiriOperation {
 }
 
 const operations = new Map<string, SiriOperation>();
+
+// Analytics: a Siri "log an expense" request is one expense journey (surface
+// siri_text), kept per request id next to `operations` so a remount or a
+// re-run of the same request joins it rather than starting another.
+interface SiriJourney {
+    journey: JourneyHandle;
+    attempt: AttemptHandle;
+    /** How far performSiriAction got, and the save try opened when its write was sent. */
+    stage?: 'parsing' | 'parsed' | 'save_sent';
+    save?: SaveTry;
+}
+
+/** The request's save try: the one opened when the write was sent, else a new one. */
+function siriSaveTry(tracked: SiriJourney): SaveTry {
+    if (!tracked.save) tracked.save = tracked.attempt.beginSave();
+    return tracked.save;
+}
+
+/** Analytics only: performSiriAction's progress for this request (never throws into it). */
+function siriStageNote(tracked: SiriJourney) {
+    return (stage: 'parsing' | 'parsed' | 'save_sent') => {
+        tracked.stage = stage;
+        if (stage === 'save_sent') {
+            tracked.journey.stage('saving_server');
+            siriSaveTry(tracked);
+        }
+    };
+}
+const siriJourneys = new Map<string, SiriJourney>();
+
+function siriJourneyFor(id: string, userId: string): SiriJourney {
+    const existing = siriJourneys.get(id);
+    if (existing && !existing.journey.isEnded()) return existing;
+    const journey = beginExpenseJourney({ surface: 'siri_text', startKind: 'commit_tap', entryPoint: 'shortcuts_automation', userId });
+    const tracked = { journey, attempt: journey.beginAttempt('siri_text') };
+    siriJourneys.set(id, tracked);
+    return tracked;
+}
+
+/** How the request's write ended (analytics). Never throws: it runs in the operation's own promise chain. */
+function noteSiriOutcome(tracked: SiriJourney, outcome: { saved: boolean } | { error: unknown }): void {
+    try {
+        const { journey, attempt } = tracked;
+        if ('saved' in outcome) {
+            attempt.captureResult({ outcome: 'rows', resultCount: 1 });
+            siriSaveTry(tracked).result({ outcome: 'server_confirmed', items: { saved: 1 }, logDelayNewest: 'same_day' });
+        } else {
+            // Classified by how far the request got: a read or liveness failure,
+            // the parser rejecting the words, or a sent write refused/unknowable.
+            const failure = classifySiriFailure(outcome.error, tracked.stage, {
+                inputError: outcome.error instanceof SiriInputError,
+                unconfirmed: outcome.error instanceof SiriSaveUnconfirmedError,
+            });
+            if (failure.kind === 'save') {
+                siriSaveTry(tracked).result({ outcome: failure.outcome, ...(failure.errorCode ? { errorCode: failure.errorCode } : {}) });
+            } else {
+                attempt.captureResult({ outcome: 'error', errorCode: failure.errorCode });
+            }
+        }
+        journey.end();
+    } catch {
+        // analytics never reaches the Siri reply
+    }
+}
+
 // The mailbox does not carry credentials. Once a live route has claimed a
 // request, keep that account binding for the request lifetime so a deep-link
 // replay after sign-out cannot apply the same UUID to another wallet.
@@ -136,11 +202,32 @@ function SiriAction({ id }: { id: string }) {
         // liveness check is then permanently false, so a later deep link must
         // start a new (database-idempotent) operation rather than join it.
         if (!operation || operation.userId !== userId || !operation.isCurrent()) {
-            operation = { userId, isCurrent, promise: performSiriAction(request, userId, isCurrent) };
+            const tracked = request.action === 'expense' ? siriJourneyFor(id, userId) : null;
+            operation = {
+                userId,
+                isCurrent,
+                promise: tracked
+                    ? performSiriAction(request, userId, isCurrent, 'siri', { journeyId: tracked.journey.id || undefined, onStage: siriStageNote(tracked) })
+                    : performSiriAction(request, userId, isCurrent),
+            };
             operations.set(id, operation);
+            if (tracked) {
+                // Only the request's current, still-live operation settles its
+                // journey. One a lock or remount invalidated rejects at its next
+                // liveness check ("Please unlock…") before its replacement is
+                // registered: not a parse error, and the replacement (idempotent
+                // by request id) or the expiry timer reports the real outcome.
+                const op = operation;
+                const settles = () => (operations.get(id) ?? op) === op;
+                op.promise.then(
+                    (result) => { if (settles()) noteSiriOutcome(tracked, { saved: !!result.saved }); },
+                    (error: unknown) => { if (settles() && op.isCurrent()) noteSiriOutcome(tracked, { error }); },
+                );
+            }
             // Retain settled promises for the native request's whole lifetime.
             setTimeout(() => {
                 if (operations.get(id) === operation) operations.delete(id);
+                if (tracked && siriJourneys.get(id) === tracked) siriJourneys.delete(id);
             }, Math.max(0, request.expiresAt - Date.now()) + 1000);
         }
         let active = true;
@@ -152,11 +239,21 @@ function SiriAction({ id }: { id: string }) {
 
     useEffect(() => {
         if (!request) return;
-        const timer = setTimeout(() => finish({ reply: request.action === 'expense'
-            ? 'I could not confirm whether that expense was saved. Check your activity before trying again.'
-            : 'This Siri request expired. Please try again.' }), Math.max(0, request.expiresAt - Date.now()));
+        const timer = setTimeout(() => {
+            finish({ reply: request.action === 'expense'
+                ? 'I could not confirm whether that expense was saved. Check your activity before trying again.'
+                : 'This Siri request expired. Please try again.' });
+            // Analytics: the request ran out before its write answered.
+            const tracked = request.action === 'expense' ? siriJourneys.get(id) : undefined;
+            if (tracked && !tracked.journey.isEnded()) {
+                // Only a sent write can be unconfirmed; before that nothing was saved.
+                if (tracked.stage === 'save_sent') siriSaveTry(tracked).result({ outcome: 'unconfirmed', errorCode: 'timeout' });
+                else tracked.attempt.captureResult({ outcome: 'error', errorCode: 'timeout' });
+                tracked.journey.end();
+            }
+        }, Math.max(0, request.expiresAt - Date.now()));
         return () => clearTimeout(timer);
-    }, [finish, request]);
+    }, [finish, request, id]);
 
     return <View style={styles.page}>
         <Text style={styles.title}>Stash with Siri</Text>

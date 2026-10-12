@@ -85,6 +85,19 @@ import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics, markActivatedOnce, type LogSheetEntry } from '../lib/analytics';
+import { safeEmit } from '../lib/analyticsPolicy';
+import type { CorrectedField, ExitVia, InputMethod, SwitchedTo } from '../lib/analyticsCatalogue';
+import {
+    beginExpenseJourney,
+    classifyExpenseError,
+    entryPointFromLegacy,
+    handoffExpenseJourney,
+    newLocalId,
+    type AttemptHandle,
+    type JourneyHandle,
+    type SaveResultInput,
+    type SaveTry,
+} from '../lib/expenseJourney';
 import { bumpLoggingStreak } from '../lib/loggingStreak';
 import { noteExpenseLoggedForReview } from '../lib/reviewMoments';
 import { claimReferrerRewardOnce } from '../lib/referral';
@@ -130,6 +143,47 @@ interface OnlineExpense {
     entry: LogSheetEntry;
     /** "Split this with others" was on: open the split once the expense is safe. */
     splitAfterSave: boolean;
+    /**
+     * Analytics: this save's journey and save try, and what is known about it at
+     * Save. A snapshot: the tail outlives the open, and the next open replaces
+     * journeyRef.
+     */
+    journey: JourneyHandle | null;
+    saveTry: SaveTry | null;
+    inputMethod: InputMethod;
+    saveFields: SaveFields;
+}
+
+/** The save-time fields a durable result folds into the journey's end (never values). */
+type SaveFields = Pick<SaveResultInput, 'logDelayNewest' | 'categoryChoice' | 'named' | 'prefillKind' | 'correctedFields'>;
+
+/** What a prefill put in the form, held in memory only to see what the user changed at Save. */
+interface PrefillSnapshot {
+    kind: 'receipt' | 'recent_chip' | 'whisper' | 'plan_checkin' | 'other';
+    name: string;
+    amount: string;
+    category: string | null;
+    /** Set when the prefill chose the day (the plan check-in's "yesterday"). */
+    yesterday?: boolean;
+}
+
+/** journey_id for a legacy event's extras ('' = the no-op journey: none). */
+const journeyIdOf = (journey: JourneyHandle | null | undefined) => (journey?.id ? journey.id : undefined);
+
+/** The queued row's analytics meta (lib/offlineQueue `analytics`); none without a uuid. */
+function queueAnalytics(
+    origin: 'qe_offline' | 'qe_net_fallback',
+    journey: JourneyHandle | null,
+    inputMethod: InputMethod,
+): Pick<OfflineTransaction, 'analytics'> {
+    try {
+        const qk = newLocalId();
+        if (!qk) return {};
+        const jid = journeyIdOf(journey);
+        return { analytics: { qk, ...(jid ? { jid } : {}), origin, input_method: inputMethod } };
+    } catch {
+        return {};
+    }
 }
 
 // Where an expense goes until its name says otherwise.
@@ -197,6 +251,16 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
     const entryRef = useRef<LogSheetEntry>('unknown');
     const onAddMoneyRef = useRef<(() => void) | null>(null);
     const [hasAddMoney, setHasAddMoney] = useState(false);
+    // Analytics (schema 2): this open's expense journey (lib/expenseJourney.ts),
+    // started the first time the sheet is drawn; what a prefill put in the form
+    // (memory only, compared at Save, never sent); whether the user picked the
+    // category themselves.
+    const journeyRef = useRef<JourneyHandle | null>(null);
+    const journeyStartedRef = useRef(false);
+    const prefillSnapshotRef = useRef<PrefillSnapshot | null>(null);
+    const userPickedCategoryRef = useRef(false);
+    const userIdRef = useRef<string | null>(user?.id ?? null);
+    userIdRef.current = user?.id ?? null;
     const proSheet = useProUpsellSheet();
     const receipt = useReceiptExpense({
         surface: 'quick_expense',
@@ -204,9 +268,11 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             setMerchant(name);
             setAmount(amountText);
             Keyboard.dismiss();
+            safeEmit(() => { prefillSnapshotRef.current = { kind: 'receipt', name, amount: amountText, category: null }; });
         },
         // Already in the type-it-in form, so the sheet's link just closes it.
         onProRequired: () => proSheet.open('receiptExpense'),
+        journey: () => journeyRef.current,
     });
     // Read through a ref so the reset-on-open effect keys on `visible` alone.
     const resetReceiptRef = useRef(receipt.reset);
@@ -242,7 +308,6 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             entryRef.current = options.entry ?? 'unknown';
             onAddMoneyRef.current = options.onAddMoney ?? null;
             setHasAddMoney(!!options.onAddMoney);
-            try { Analytics.logSheetOpened({ entry: entryRef.current }); } catch { /* best-effort */ }
 
             const prefill = takeQuickExpensePrefill();
             const prefillName = typeof prefill?.description === 'string' ? prefill.description.trim() : '';
@@ -259,7 +324,56 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             // The morning-after check-in for a planned day: it happened yesterday.
             if (prefill?.yesterday === true) setDay('yesterday');
             prefilledRef.current = !!prefillName && !!prefillAmount;
+
+            // Analytics: a new journey for this open, started once the sheet is
+            // actually drawn (the vault can hold it hidden). A fresh hand-off
+            // from the voice screen continues that journey instead.
+            const entry = entryRef.current;
+            const prefillApplied = !!prefillName || !!prefillAmount || isKnownCategory(prefillCategory) || prefill?.yesterday === true;
+            const startPrefill = entry === 'whisper' ? 'whisper' : entry === 'plan_checkin' ? 'plan_checkin' : prefillApplied ? 'other' : 'none';
+            prefillSnapshotRef.current = prefillApplied
+                ? {
+                    kind: startPrefill === 'none' ? 'other' : startPrefill,
+                    name: prefillName,
+                    amount: prefillAmount,
+                    category: isKnownCategory(prefillCategory) ? prefillCategory : null,
+                    yesterday: prefill?.yesterday === true,
+                }
+                : null;
+            userPickedCategoryRef.current = false;
+            journeyStartedRef.current = false;
+            journeyRef.current = beginExpenseJourney({
+                surface: 'quick_expense',
+                startKind: options.entryPoint === 'check_in_redirect' ? 'system_redirect' : 'user_open',
+                userId: userIdRef.current,
+                entryPoint: options.entryPoint ?? entryPointFromLegacy(entry),
+                legacyEntry: entry,
+                prefillKind: startPrefill,
+                deferStart: true,
+            });
+            try { Analytics.logSheetOpened({ entry }, { journey_id: journeyIdOf(journeyRef.current) }); } catch { /* best-effort */ }
         }
+    }, [visible]);
+
+    // Analytics: the journey starts the first time this open is drawn; a vault
+    // lock that hides it again (suspended) is counted, never a second start.
+    useEffect(() => {
+        const journey = journeyRef.current;
+        if (!journey) return;
+        if (shown) {
+            if (journeyStartedRef.current) return;
+            journeyStartedRef.current = true;
+            journey.start();
+            journey.stage('form');
+        } else if (visible && journeyStartedRef.current) {
+            journey.suspended();
+        }
+    }, [shown, visible]);
+
+    // Analytics: an open closed from outside (not by the sheet's own buttons)
+    // ends its journey too. A no-op after an exit, a save or a hand-off.
+    useEffect(() => {
+        if (!visible) journeyRef.current?.end({ exitVia: 'unknown' });
     }, [visible]);
 
     useEffect(() => {
@@ -350,6 +464,14 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         setMerchant(recent.merchant);
         if (isKnownCategory(recent.category)) setCategory(recent.category);
         const lastAmount = formatRecentAmount(recent.amount);
+        safeEmit(() => {
+            prefillSnapshotRef.current = {
+                kind: 'recent_chip',
+                name: recent.merchant,
+                amount: !amount.trim() && lastAmount ? lastAmount : amount,
+                category: isKnownCategory(recent.category) ? recent.category : null,
+            };
+        });
         Analytics.quickExpenseRecentChipTapped({ filled_amount: !amount.trim() && !!lastAmount });
         if (!amount.trim() && lastAmount) {
             // Same place, same price: everything's filled, so clear the keyboard
@@ -363,8 +485,17 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         }
     };
 
-    const handleClose = () => {
+    /**
+     * Close the sheet. `exit` says the user left without saving (analytics: the
+     * journey ends abandoned there); Save and the hand-offs close without one.
+     */
+    const handleClose = (exit?: { exitVia: ExitVia; switchedTo?: SwitchedTo }) => {
         Keyboard.dismiss();
+        if (exit) {
+            const journey = journeyRef.current;
+            journey?.dirty({ hadAmount: !!amount.trim(), hadName: !!merchant.trim() });
+            journey?.end(exit);
+        }
         onClose();
     };
     /** Play the saved beat (button → tick) and hold it before closing. */
@@ -373,15 +504,67 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         await new Promise((resolve) => setTimeout(resolve, SAVED_HOLD_MS));
     };
 
+    /**
+     * Analytics: the attempt this save belongs to. A receipt read whose prefill
+     * is being saved keeps its attempt; otherwise the save is typed (a fallback
+     * when it follows an assisted attempt, e.g. a failed read or a voice hand-off).
+     */
+    const saveAttempt = (journey: JourneyHandle | null): AttemptHandle | null => {
+        if (!journey) return null;
+        const current = journey.currentAttempt();
+        if (current?.method === 'receipt_scan' && prefillSnapshotRef.current?.kind === 'receipt') return current;
+        if (current?.method === 'typed') return current;
+        return journey.beginAttempt('typed', current ? { isFallback: true, fallbackFrom: current.method } : undefined);
+    };
+
+    /**
+     * Analytics: what the saved row says against what a prefill put in the form
+     * (names only). It runs on the save path, so it can never throw into it: a
+     * malformed snapshot falls back to the save's day alone.
+     */
+    const saveFieldsFor = (saved: { name: string; amountValue: number; category: string; backdated: boolean; named: boolean }): SaveFields => {
+        try {
+            const snapshot = prefillSnapshotRef.current;
+            const correctedFields: CorrectedField[] = [];
+            if (snapshot) {
+                const prefilledAmount = snapshot.amount ? parseMoneyInput(snapshot.amount, currencyCode) : NaN;
+                if (Number.isFinite(prefilledAmount) && prefilledAmount !== saved.amountValue) correctedFields.push('amount');
+                if (snapshot.name.trim() && snapshot.name.trim() !== saved.name) correctedFields.push('name');
+                if (snapshot.category && snapshot.category !== saved.category) correctedFields.push('category');
+                if (snapshot.yesterday !== undefined && snapshot.yesterday !== saved.backdated) correctedFields.push('date');
+            }
+            return {
+                logDelayNewest: saved.backdated ? '1d' : 'same_day',
+                categoryChoice: userPickedCategoryRef.current
+                    ? 'user'
+                    : snapshot?.category && snapshot.category === saved.category ? 'prefill' : 'auto',
+                named: saved.named,
+                prefillKind: snapshot?.kind ?? 'none',
+                correctedFields,
+            };
+        } catch {
+            return { logDelayNewest: saved.backdated ? '1d' : 'same_day' };
+        }
+    };
+
     const saveExpense = async () => {
+        // Analytics: inside the single-flight claim, so one save try per claim.
+        const journey = journeyRef.current;
+        const attempt = saveAttempt(journey);
+        const saveTry = attempt?.beginSave() ?? null;
+        const inputMethod: InputMethod = attempt?.method ?? 'typed';
         // "3.5k bolt" typed into the name with no amount: the line is both.
         const line = amount.trim() ? null : previewTypedExpense(merchant, currencyCode);
         const amountValue = line ? line.amount : parseMoneyInput(amount, currencyCode);
         if (!Number.isFinite(amountValue) || amountValue <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
+            saveTry?.result({ outcome: 'blocked', blockReason: 'invalid_amount' });
             return;
         }
-        if (!user) return;
+        if (!user) {
+            saveTry?.result({ outcome: 'blocked', blockReason: 'no_session' });
+            return;
+        }
         const name = (line ? line.merchant : merchant).trim();
         const named = name.length > 0;
 
@@ -394,6 +577,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         // category, in the user's language (it is their own row).
         const merchantName = named ? name : unnamedSpendMerchant(saveCategory);
         const backdated = day === 'yesterday';
+        const saveFields = saveFieldsFor({ name, amountValue, category: saveCategory, backdated, named });
         const loggedAtIso = new Date(Date.now() - (backdated ? DAY_MS : 0)).toISOString();
         const entry = entryRef.current;
         const splitAfterSave = splitWithOthers && isOnline;
@@ -413,9 +597,16 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     'Account unavailable offline',
                     'Choose Wallet to save offline, or reconnect before logging this expense to a card.',
                 );
+                saveTry?.result({ outcome: 'blocked', blockReason: 'offline_card_unavailable' });
                 return;
             }
             setLoading(true);
+            // Analytics: true once the row is durable in the local queue.
+            let queued = false;
+            const queuedResult = () => {
+                saveTry?.result({ outcome: 'local_queued', items: { queued: 1 }, ...saveFields });
+                journey?.end();
+            };
             try {
                 const offlineTxn: OfflineTransaction = {
                     localId: opId,
@@ -426,15 +617,19 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     type: 'expense',
                     created_at: loggedAtIso,
                     queued_at: new Date().toISOString(),
+                    ...queueAnalytics('qe_offline', journey, inputMethod),
                 };
+                journey?.stage('saving_local');
                 await enqueue(offlineTxn);
+                queued = true;
                 await refreshPendingCount();
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 if (named) {
                     setRecentMerchants(rememberRecentMerchant(user.id, merchantName, saveCategory, amountValue));
                     void cacheCategory(merchantName, saveCategory);
                 }
-                Analytics.transactionLogged({ category: saveCategory, amount: amountValue, currency: currencySymbol, surface: 'quick_expense', entry, named, backdated });
+                safeEmit(() => Analytics.transactionLogged({ category: saveCategory, amount: amountValue, currency: currencySymbol, surface: 'quick_expense', entry, named, backdated }, { journey_id: journeyIdOf(journey), direction: 'expense', currency_iso: currencyCode, persistence: 'local_queued' }));
+                queuedResult();
                 cancelDailyCheckInReminder().catch(() => {});
                 void cancelTodaysLoggingReminder(user.id).catch(() => {});
                 markActivatedOnce('transaction_logged').catch(() => {});
@@ -449,6 +644,10 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 handleClose();
             } catch {
                 Alert.alert('Error', 'Something went wrong. Please try again.');
+                // Queued already (a later step threw): durable all the same. Else
+                // the queue write failed and the sheet stays open for a retry.
+                if (queued) queuedResult();
+                else saveTry?.result({ outcome: 'failed', errorCode: 'local_storage' });
             } finally {
                 setLoading(false);
             }
@@ -469,6 +668,10 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             backdated,
             entry,
             splitAfterSave,
+            journey,
+            saveTry,
+            inputMethod,
+            saveFields,
         };
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         if (named) {
@@ -478,6 +681,9 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             // Teach the suggester: next time this name is typed, this category wins.
             void cacheCategory(expenseSnapshot.merchant, saveCategory);
         }
+        // Analytics: the sheet closes before anything is durable (backlog B2);
+        // the tail below owns this journey's end from here.
+        journey?.stage('saving_server');
         await showSaved();
         handleClose();
 
@@ -499,6 +705,18 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         expenseSnapshot: OnlineExpense,
     ) => {
         if (!user) return;
+        // Analytics: this save's own journey (never journeyRef: a new open replaces it).
+        const { journey, saveTry, saveFields } = expenseSnapshot;
+        const failedSave = (code: { error_code: SaveResultInput['errorCode']; error_status?: number }) => {
+            saveTry?.result({ outcome: 'failed', errorCode: code.error_code, errorStatus: code.error_status });
+            // The sheet closed at Save: nothing is left to do in this journey.
+            journey?.end({ outcome: 'failed', exitVia: 'unknown' });
+        };
+        const duplicateSave = () => {
+            // A previous attempt of THIS save already inserted the row.
+            saveTry?.result({ outcome: 'server_confirmed', items: { duplicate: 1 }, ...saveFields });
+            journey?.end();
+        };
         // "Split this with others": the split starts with this amount filled
         // in, once the expense is saved (queued counts), never for one that
         // failed, so a retry can't leave a second split behind.
@@ -529,6 +747,12 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         };
         const tryOfflineFallback = async (): Promise<boolean> => {
             if (expenseSnapshot.bankAccountId) return false;
+            // Analytics: once queued, the row is durable whatever happens next.
+            let queued = false;
+            const queuedResult = () => {
+                saveTry?.result({ outcome: 'local_queued', items: { queued: 1 }, netFallback: true, ...saveFields });
+                journey?.end();
+            };
             try {
                 const offlineTxn: OfflineTransaction = {
                     localId: opId,
@@ -539,13 +763,16 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     type: 'expense',
                     created_at: expenseSnapshot.createdAt,
                     queued_at: new Date().toISOString(),
+                    ...queueAnalytics('qe_net_fallback', journey, expenseSnapshot.inputMethod),
                 };
                 await enqueue(offlineTxn);
+                queued = true;
                 await refreshPendingCount();
-                Analytics.transactionLogged({
+                safeEmit(() => Analytics.transactionLogged({
                     category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol, surface: 'quick_expense',
                     entry: expenseSnapshot.entry, named: expenseSnapshot.named, backdated: expenseSnapshot.backdated,
-                });
+                }, { journey_id: journeyIdOf(journey), direction: 'expense', currency_iso: currencyCode, persistence: 'local_queued' }));
+                queuedResult();
                 cancelDailyCheckInReminder().catch(() => {});
                 void cancelTodaysLoggingReminder(user.id).catch(() => {});
                 markActivatedOnce('transaction_logged').catch(() => {});
@@ -555,6 +782,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 openSplit();
                 return true;
             } catch {
+                if (queued) queuedResult();
                 return false;
             }
         };
@@ -578,12 +806,16 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 // is already closed and the haptic already fired. Skip the
                 // balance RPC below — the attempt that inserted owns it, so
                 // re-running it would debit the account/wallet twice.
-                if (isDuplicateTxnInsertError(error, { sentExternalId: true })) return;
+                if (isDuplicateTxnInsertError(error, { sentExternalId: true })) {
+                    duplicateSave();
+                    return;
+                }
                 if (error && isNetworkFailure(error) && await tryOfflineFallback()) return;
                 Alert.alert(
                     "Couldn't save expense",
                     `${expenseSnapshot.merchant} (${currencySymbol}${expenseSnapshot.amount}) failed to save. Tap Quick Expense to retry.`,
                 );
+                failedSave(classifyExpenseError(error));
                 return;
             }
 
@@ -601,6 +833,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         "Couldn't save expense",
                         `The account update failed for ${expenseSnapshot.merchant}. Tap Quick Expense to retry.`,
                     );
+                    failedSave({ error_code: 'rpc_account_failed' });
                     return;
                 }
             } else {
@@ -618,6 +851,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         "Couldn't save expense",
                         `Saving ${expenseSnapshot.merchant} failed. Tap Quick Expense to retry.`,
                     );
+                    failedSave({ error_code: 'rpc_wallet_failed' });
                     return;
                 }
             }
@@ -629,13 +863,19 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             emitDashboardInvalidate('quick-expense');
 
             // The confirmation and its Undo: the row and the balance agree now.
-            emitExpenseLogged({ id: inserted.id, userId: user.id, amount: amountValue, currencySymbol, entry: expenseSnapshot.entry });
+            const journeyId = journeyIdOf(journey);
+            emitExpenseLogged({
+                id: inserted.id, userId: user.id, amount: amountValue, currencySymbol, entry: expenseSnapshot.entry,
+                ...(journeyId ? { journeyId } : {}),
+            });
             openSplit();
 
-            Analytics.transactionLogged({
+            safeEmit(() => Analytics.transactionLogged({
                 category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol, surface: 'quick_expense',
                 entry: expenseSnapshot.entry, named: expenseSnapshot.named, backdated: expenseSnapshot.backdated,
-            });
+            }, { journey_id: journeyId, direction: 'expense', currency_iso: currencyCode, persistence: 'server_confirmed' }));
+            saveTry?.result({ outcome: 'server_confirmed', items: { saved: 1 }, ...saveFields });
+            journey?.end();
             markActivatedOnce('transaction_logged').catch(() => {});
             void bumpLoggingStreak(user?.id ?? '').catch(() => {});
             noteExpenseLoggedForReview(user?.id, { suppressAsk: expenseSnapshot.splitAfterSave });
@@ -683,12 +923,18 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         } catch (e) {
             // Same already-inserted case, if the client throws instead of
             // returning the error — skip the balance RPC for the same reason.
-            if (isDuplicateTxnInsertError(e as { code?: string }, { sentExternalId: true })) return;
+            if (isDuplicateTxnInsertError(e as { code?: string }, { sentExternalId: true })) {
+                duplicateSave();
+                return;
+            }
             if (isNetworkFailure(e) && await tryOfflineFallback()) return;
             Alert.alert(
                 "Couldn't save expense",
                 `${expenseSnapshot.merchant} (${currencySymbol}${expenseSnapshot.amount}) failed to save. Tap Quick Expense to retry.`,
             );
+            // A generic class when one is known, else "the save threw".
+            const thrown = classifyExpenseError(e);
+            failedSave(thrown.error_code === 'unknown' ? classifyExpenseError(e, 'save_threw') : thrown);
         }
     };
 
@@ -703,10 +949,10 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         <ScreenOverlay
             visible={shown}
             animationType="slide"
-            onRequestClose={handleClose}
+            onRequestClose={() => handleClose({ exitVia: 'system_back' })}
             testID="quick-expense-overlay"
         >
-            <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={handleClose} testID="quick-expense-backdrop" />
+            <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={() => handleClose({ exitVia: 'backdrop' })} testID="quick-expense-backdrop" />
 
             <OverlayKeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -734,7 +980,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                                     onPress={() => {
                                         Haptics.selectionAsync().catch(() => {});
                                         const addMoney = onAddMoneyRef.current;
-                                        handleClose();
+                                        handleClose({ exitVia: 'switched_task', switchedTo: 'add_money' });
                                         addMoney?.();
                                     }}
                                     accessibilityRole="tab"
@@ -747,7 +993,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         ) : (
                             <Text style={styles.title}>Log expense</Text>
                         )}
-                        <Pressable onPress={handleClose} style={styles.closeBtn} hitSlop={8} testID="quick-expense-close">
+                        <Pressable onPress={() => handleClose({ exitVia: 'close_button' })} style={styles.closeBtn} hitSlop={8} testID="quick-expense-close">
                             <X color="#9CA3AF" size={20} />
                         </Pressable>
                     </View>
@@ -763,6 +1009,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         onCategoryChange={(name) => {
                             setCategoryTouched(true);
                             setCategory(name);
+                            userPickedCategoryRef.current = true;
                         }}
                         accounts={bankAccounts}
                         walletLabel={walletLabel}
@@ -772,7 +1019,12 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         loading={loading}
                         canSave={canSave}
                         onSave={handleSave}
-                        onSpeakExpense={() => { handleClose(); router.push('/voice-expense'); }}
+                        onSpeakExpense={() => {
+                            // Analytics: the voice screen continues this journey.
+                            if (journeyRef.current) handoffExpenseJourney(journeyRef.current, 'voice');
+                            handleClose();
+                            router.push('/voice-expense');
+                        }}
                         saveOnNameSubmit
                         day={day}
                         onDayChange={setDay}
@@ -787,9 +1039,13 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                                 try { Analytics.scanUpsellTapped({ surface: 'quick_add' }); } catch { /* best-effort */ }
                                 Keyboard.dismiss();
                                 proSheet.open('scanReceipts');
+                                // Analytics: a screenshot attempt the Pro gate stopped; the journey goes on.
+                                journeyRef.current?.beginAttempt('screenshot_scan').captureResult({ outcome: 'blocked', errorCode: 'pro_required' });
                                 return;
                             }
                             try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
+                            // Analytics: the scanner continues this journey.
+                            if (journeyRef.current) handoffExpenseJourney(journeyRef.current, 'scanner');
                             handleClose();
                             router.push('/scan-expenses' as never);
                         }}

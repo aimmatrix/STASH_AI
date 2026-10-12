@@ -30,7 +30,9 @@ import { useCurrency } from '../context/CurrencyContext';
 import { usePlanWeek } from '../hooks/usePlanWeek';
 import { supabase } from '../lib/supabase';
 import { useSingleFlight } from '../lib/singleFlight';
-import { Analytics } from '../lib/analytics';
+import { Analytics, track } from '../lib/analytics';
+import { safeEmit } from '../lib/analyticsPolicy';
+import { classifyExpenseError } from '../lib/expenseJourney';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
 import { iconForCategory } from '../lib/categoryIcon';
 import { formatDayMonth } from '../lib/plan/planMath';
@@ -99,7 +101,7 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
     const openQuickAdd = () => {
         if (busyRef.current) return;
         closeNow();
-        requestQuickExpenseOpen({ entry: 'check_in' });
+        requestQuickExpenseOpen({ entry: 'check_in', entryPoint: 'check_in_link' });
     };
 
     // Fresh form on every OPEN (`visible`), not every time it is drawn
@@ -146,7 +148,7 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
                     // account's own "Update balance", so that is the one to set.
                     if (source !== 'accounts' && !checkInFitsMainAccount(value, accounts)) {
                         closeNow();
-                        requestQuickExpenseOpen({ entry: 'check_in' });
+                        requestQuickExpenseOpen({ entry: 'check_in', entryPoint: 'check_in_redirect' });
                         return;
                     }
                     setTracked(value);
@@ -188,7 +190,7 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
         setSaving(true);
         setError(null);
         try {
-            const saved = await saveBalanceCheckIn(userId, parsed, source);
+            const saved = await saveBalanceCheckIn(userId, parsed, source, currencyCode);
             Keyboard.dismiss();
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
             setResult(saved);
@@ -196,6 +198,7 @@ export function BalanceCheckInModal({ visible, source, onClose, suspended = fals
             setError(err instanceof PendingSpendsError
                 ? t('Some spends are still saving. Try again in a moment.')
                 : t('Couldn’t save your balance. Check your connection and try again.'));
+            safeEmit(() => track('balance_checkin_failed', { source, error_code: classifyExpenseError(err).error_code }));
         } finally {
             busyRef.current = false;
             setSaving(false);

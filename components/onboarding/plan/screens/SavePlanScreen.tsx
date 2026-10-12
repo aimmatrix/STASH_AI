@@ -42,7 +42,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accent, text as textToken, type as typeToken } from '../../../../constants/designTokens';
 import { LEGAL_URLS } from '../../../../constants/Legal';
 import { useAuth } from '../../../../context/AuthContext';
-import { Analytics } from '../../../../lib/analytics';
+import { Analytics, markSignUpOnce } from '../../../../lib/analytics';
+import { safeEmit } from '../../../../lib/analyticsPolicy';
 import { describePassword, friendlySignUpError, isValidEmail, isValidPassword } from '../../../../lib/authValidation';
 import { clampCodeInput } from '../../../../lib/plan/planDraft';
 import { supabase } from '../../../../lib/supabase';
@@ -283,6 +284,9 @@ export function SavePlanScreen({
             // confirm card and let the deep link bring them back.
             onSignupEmailChange(email.trim());
             onAwaitingConfirmChange(true);
+            // sign_up at submit time, the same email semantics as
+            // app/(auth)/signup.tsx (once per install; never awaited).
+            safeEmit(() => { void markSignUpOnce('email'); });
         } catch {
             setError('Could not create your account. Please try again.');
         } finally {

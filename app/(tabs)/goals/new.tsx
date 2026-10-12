@@ -484,6 +484,8 @@ export default function NewGoalScreen() {
                     reserved_per_day: notice.appliedPerDay,
                     required_per_day: notice.line.requiredPerDay,
                     days_left: notice.line.daysLeft,
+                    // Banded inside the builder; this only names the currency.
+                    currency: currencyCode,
                 });
                 pendingAfterNotice.current = finish;
                 setReserveNotice(notice);
@@ -562,7 +564,7 @@ export default function NewGoalScreen() {
                         style={styles.shareCodeButton}
                         onPress={() => {
                             const shareUrl = buildInviteUrl('goal', createdInviteCode);
-                            Analytics.goalInviteShared({ invite_code: createdInviteCode });
+                            Analytics.goalInviteShared();
                             Share.share({
                                 message: `Join my "${goalName}" savings goal on Stash! 🎯\n\nUse invite code: ${createdInviteCode}\n\nOr tap to join directly: ${shareUrl}`,
                                 url: shareUrl,

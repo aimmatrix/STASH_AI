@@ -1,0 +1,1538 @@
+{
+  "$comment": "Frozen subset of docs/analytics/catalogue.json (schema 2) for __tests__ that must run before the generated catalogue exists. Never edited by hand to make a test pass: regenerate from the real catalogue.",
+  "schema": 2,
+  "questions": {
+    "Q0": {
+      "decision": "Filters, cutover, release checks",
+      "question": "Can the data be trusted (coverage, environment, identity)?"
+    },
+    "Q4": {
+      "decision": "What to fix (bug, UX, offline, server)",
+      "question": "Where do they succeed, struggle, recover or leave?"
+    }
+  },
+  "canonical_events": {
+    "expense_journey_started": {
+      "decision": "Which entry points deserve prominence; who retries after failure",
+      "evidence": "observed",
+      "fires_on": "The user can SEE an expense surface for a new task (QE sheet first shown; scanner once access resolved; voice first ready; Atlas/Siri-text commit tap; backfill offer shown). Not re-fired on hand-off, vault re-show or remount within the same journey.",
+      "props": {
+        "entry_point": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "home_fab",
+            "feature_tour",
+            "whats_new",
+            "offline_fab",
+            "weekly_recap",
+            "first_wins",
+            "plan_checkin",
+            "plan_card",
+            "audit",
+            "whisper",
+            "check_in_link",
+            "check_in_redirect",
+            "shake",
+            "push_quick_add",
+            "siri_or_widget",
+            "voice_fallback",
+            "home_daily_scan",
+            "scan_gift",
+            "atlas_roast_cta",
+            "feature_tour_scan",
+            "scan_again",
+            "siri_dictation",
+            "voice_direct",
+            "shortcuts_automation",
+            "atlas_proposal_card",
+            "atlas_affordability_card",
+            "statement_import_offer",
+            "unknown"
+          ]
+        },
+        "host": {
+          "t": "enum",
+          "values": [
+            "route",
+            "dashboard_modal"
+          ]
+        },
+        "journey_id": {
+          "req": true,
+          "t": "local_id"
+        },
+        "legacy_entry": {
+          "t": "enum",
+          "values": [
+            "home",
+            "plan_card",
+            "weekly_recap",
+            "offline",
+            "shake",
+            "push",
+            "siri_widget",
+            "whisper",
+            "check_in",
+            "plan_checkin",
+            "scanner",
+            "first_wins",
+            "audit",
+            "unknown"
+          ]
+        },
+        "net": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "online",
+            "offline",
+            "unknown"
+          ]
+        },
+        "prefill_kind": {
+          "t": "enum",
+          "values": [
+            "none",
+            "whisper",
+            "plan_checkin",
+            "other"
+          ]
+        },
+        "prev_had_error": {
+          "t": "bool"
+        },
+        "prev_input_method": {
+          "t": "enum",
+          "values": [
+            "typed",
+            "receipt_scan",
+            "screenshot_scan",
+            "voice_dictation",
+            "siri_text",
+            "atlas_proposal",
+            "atlas_affordability",
+            "statement_import",
+            "none"
+          ]
+        },
+        "prev_journey_outcome": {
+          "t": "enum",
+          "values": [
+            "saved",
+            "partially_saved",
+            "duplicates_only",
+            "unconfirmed",
+            "failed",
+            "blocked",
+            "abandoned"
+          ]
+        },
+        "scan_access": {
+          "t": "enum",
+          "values": [
+            "pro",
+            "free_left",
+            "locked",
+            "unknown"
+          ]
+        },
+        "start_kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "user_open",
+            "system_redirect",
+            "system_offer",
+            "commit_tap"
+          ]
+        },
+        "surface": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "quick_expense",
+            "scanner",
+            "voice",
+            "siri_text",
+            "atlas_proposal",
+            "atlas_affordability",
+            "statement_backfill"
+          ]
+        }
+      },
+      "questions": [
+        "Q1",
+        "Q2",
+        "Q3"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "expense_journey_ended": {
+      "decision": "Prioritisation across surfaces (the task row; supersedes transaction_logged for tasks completed)",
+      "evidence": "observed",
+      "fires_on": "Exactly once per journey at its terminal point; or reconstructed at the next launch (reconstructed:true, SDK timestamp = last activity).",
+      "props": {
+        "active_ms": {
+          "max": 1800000,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "attempt_count": {
+          "max": 20,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "background_count": {
+          "max": 100,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "balance_update_failed": {
+          "t": "bool"
+        },
+        "blocked_count": {
+          "max": 50,
+          "min": 0,
+          "t": "int"
+        },
+        "category_choice": {
+          "t": "enum",
+          "values": [
+            "user",
+            "auto",
+            "prefill"
+          ]
+        },
+        "corrected_fields": {
+          "maxItems": 5,
+          "t": "enum_list",
+          "values": [
+            "amount",
+            "name",
+            "category",
+            "date",
+            "direction"
+          ]
+        },
+        "direction_mix": {
+          "t": "enum",
+          "values": [
+            "expense",
+            "income",
+            "mixed"
+          ]
+        },
+        "duplicates_included_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "entry_point": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "home_fab",
+            "feature_tour",
+            "whats_new",
+            "offline_fab",
+            "weekly_recap",
+            "first_wins",
+            "plan_checkin",
+            "plan_card",
+            "audit",
+            "whisper",
+            "check_in_link",
+            "check_in_redirect",
+            "shake",
+            "push_quick_add",
+            "siri_or_widget",
+            "voice_fallback",
+            "home_daily_scan",
+            "scan_gift",
+            "atlas_roast_cta",
+            "feature_tour_scan",
+            "scan_again",
+            "siri_dictation",
+            "voice_direct",
+            "shortcuts_automation",
+            "atlas_proposal_card",
+            "atlas_affordability_card",
+            "statement_import_offer",
+            "unknown"
+          ]
+        },
+        "error_code": {
+          "t": "enum",
+          "values": [
+            "network",
+            "timeout",
+            "offline",
+            "auth",
+            "permission",
+            "not_found",
+            "conflict",
+            "constraint",
+            "rate_limited",
+            "pro_required",
+            "server",
+            "bad_request",
+            "cancelled",
+            "store_pending",
+            "store_not_allowed",
+            "store_unavailable",
+            "store_already_owned",
+            "store_ineligible",
+            "store_problem",
+            "store_config",
+            "push_no_fcm",
+            "push_permission",
+            "parse",
+            "unknown",
+            "image_unreadable",
+            "image_too_large",
+            "too_many_pages",
+            "receipt_unreadable",
+            "empty",
+            "unparseable",
+            "parse_rejected",
+            "mic_permission",
+            "dictation_unavailable",
+            "rpc_account_failed",
+            "rpc_wallet_failed",
+            "local_storage",
+            "save_threw",
+            "pending_spends"
+          ]
+        },
+        "error_count": {
+          "max": 50,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "exit_via": {
+          "t": "enum",
+          "values": [
+            "close_button",
+            "backdrop",
+            "system_back",
+            "header_back",
+            "cancel_recording",
+            "not_now",
+            "switched_task",
+            "unmount",
+            "process_ended_background",
+            "process_ended_foreground",
+            "sign_out",
+            "unknown"
+          ]
+        },
+        "final_input_method": {
+          "t": "enum",
+          "values": [
+            "typed",
+            "receipt_scan",
+            "screenshot_scan",
+            "voice_dictation",
+            "siri_text",
+            "atlas_proposal",
+            "atlas_affordability",
+            "statement_import"
+          ]
+        },
+        "form_ms": {
+          "max": 1800000,
+          "min": 0,
+          "t": "int"
+        },
+        "had_amount": {
+          "t": "bool"
+        },
+        "had_name": {
+          "t": "bool"
+        },
+        "items_duplicate_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "items_not_saved_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "items_queued": {
+          "max": 200,
+          "min": 0,
+          "t": "int"
+        },
+        "items_saved_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "journey_id": {
+          "req": true,
+          "t": "local_id"
+        },
+        "last_stage": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "entry",
+            "form",
+            "method_choice",
+            "picking",
+            "extracting",
+            "review",
+            "reconcile",
+            "saving_local",
+            "saving_server",
+            "done",
+            "gate_pro",
+            "gate_offline",
+            "gate_permission",
+            "unavailable"
+          ]
+        },
+        "log_delay": {
+          "t": "enum",
+          "values": [
+            "same_day",
+            "1d",
+            "2_7d",
+            "8_30d",
+            "31d_plus",
+            "future",
+            "unknown"
+          ]
+        },
+        "log_delay_oldest": {
+          "t": "enum",
+          "values": [
+            "same_day",
+            "1d",
+            "2_7d",
+            "8_30d",
+            "31d_plus",
+            "future",
+            "unknown"
+          ]
+        },
+        "methods_path": {
+          "flags": "",
+          "maxLen": 100,
+          "re": "^[a-z_]+(>[a-z_]+){0,3}$",
+          "t": "code"
+        },
+        "named": {
+          "t": "bool"
+        },
+        "net": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "online",
+            "offline",
+            "unknown"
+          ]
+        },
+        "net_fallback": {
+          "t": "bool"
+        },
+        "outcome": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "saved",
+            "partially_saved",
+            "duplicates_only",
+            "unconfirmed",
+            "failed",
+            "blocked",
+            "abandoned"
+          ]
+        },
+        "persistence": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "server_confirmed",
+            "local_queued",
+            "mixed",
+            "none",
+            "unknown"
+          ]
+        },
+        "prefill_kind": {
+          "t": "enum",
+          "values": [
+            "none",
+            "receipt",
+            "recent_chip",
+            "whisper",
+            "plan_checkin",
+            "other"
+          ]
+        },
+        "reconstructed": {
+          "t": "bool"
+        },
+        "rows_excluded_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "save_try_count": {
+          "max": 50,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "start_kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "user_open",
+            "system_redirect",
+            "system_offer",
+            "commit_tap"
+          ]
+        },
+        "surface": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "quick_expense",
+            "scanner",
+            "voice",
+            "siri_text",
+            "atlas_proposal",
+            "atlas_affordability",
+            "statement_backfill"
+          ]
+        },
+        "surfaces_path": {
+          "flags": "",
+          "maxLen": 100,
+          "re": "^[a-z_]+(>[a-z_]+){0,3}$",
+          "req": true,
+          "t": "code"
+        },
+        "suspended_count": {
+          "max": 100,
+          "min": 0,
+          "t": "int"
+        },
+        "switched_to": {
+          "t": "enum",
+          "values": [
+            "add_money",
+            "statement_import",
+            "other"
+          ]
+        }
+      },
+      "questions": [
+        "Q1",
+        "Q2",
+        "Q3",
+        "Q4",
+        "Q5",
+        "Q6",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "expense_capture_result": {
+      "decision": "Client timeout, empty-vs-unparseable copy, permission copy",
+      "evidence": "observed",
+      "fires_on": "An assisted input attempt finished (receipt, screenshot, voice, Siri text): rows / empty / unparseable / cancelled / blocked / error.",
+      "props": {
+        "after_journey_end": {
+          "t": "bool"
+        },
+        "attempt_index": {
+          "max": 20,
+          "min": 1,
+          "req": true,
+          "t": "int"
+        },
+        "cancel_point": {
+          "t": "enum",
+          "values": [
+            "method_choice",
+            "permission",
+            "picker",
+            "camera",
+            "recording",
+            "background",
+            "reconcile"
+          ]
+        },
+        "dropped_invalid_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "duplicate_count_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "error_code": {
+          "t": "enum",
+          "values": [
+            "network",
+            "timeout",
+            "offline",
+            "auth",
+            "permission",
+            "not_found",
+            "conflict",
+            "constraint",
+            "rate_limited",
+            "pro_required",
+            "server",
+            "bad_request",
+            "cancelled",
+            "store_pending",
+            "store_not_allowed",
+            "store_unavailable",
+            "store_already_owned",
+            "store_ineligible",
+            "store_problem",
+            "store_config",
+            "push_no_fcm",
+            "push_permission",
+            "parse",
+            "unknown",
+            "image_unreadable",
+            "image_too_large",
+            "too_many_pages",
+            "receipt_unreadable",
+            "empty",
+            "unparseable",
+            "parse_rejected",
+            "mic_permission",
+            "dictation_unavailable",
+            "rpc_account_failed",
+            "rpc_wallet_failed",
+            "local_storage",
+            "save_threw",
+            "pending_spends"
+          ]
+        },
+        "error_status": {
+          "max": 599,
+          "min": 100,
+          "t": "int"
+        },
+        "extract_ms": {
+          "max": 1800000,
+          "min": 0,
+          "t": "int"
+        },
+        "fallback_from": {
+          "t": "enum",
+          "values": [
+            "typed",
+            "receipt_scan",
+            "screenshot_scan",
+            "voice_dictation",
+            "siri_text",
+            "atlas_proposal",
+            "atlas_affordability",
+            "statement_import"
+          ]
+        },
+        "foreign_currency": {
+          "t": "bool"
+        },
+        "image_count": {
+          "max": 6,
+          "min": 0,
+          "t": "int"
+        },
+        "image_source": {
+          "t": "enum",
+          "values": [
+            "library",
+            "camera",
+            "none",
+            "unknown"
+          ]
+        },
+        "input_method": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "receipt_scan",
+            "screenshot_scan",
+            "voice_dictation",
+            "siri_text"
+          ]
+        },
+        "is_fallback": {
+          "t": "bool"
+        },
+        "journey_id": {
+          "req": true,
+          "t": "local_id"
+        },
+        "low_conf_count_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "net": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "online",
+            "offline",
+            "unknown"
+          ]
+        },
+        "outcome": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "rows",
+            "empty",
+            "unparseable",
+            "cancelled",
+            "blocked",
+            "error"
+          ]
+        },
+        "response_shape": {
+          "t": "enum",
+          "values": [
+            "empty_text",
+            "unparseable",
+            "no_list",
+            "list",
+            "unknown"
+          ]
+        },
+        "result_count_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "source_date_delay": {
+          "t": "enum",
+          "values": [
+            "same_day",
+            "1d",
+            "2_7d",
+            "8_30d",
+            "31d_plus",
+            "future",
+            "unknown"
+          ]
+        },
+        "surface": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "quick_expense",
+            "scanner",
+            "voice",
+            "siri_text",
+            "atlas_proposal",
+            "atlas_affordability",
+            "statement_backfill"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "expense_save_result": {
+      "decision": "Validation UX, durability fixes",
+      "evidence": "observed",
+      "fires_on": "A save try resolved non-durably (partial, duplicates_only, failed, blocked, cancelled, unconfirmed), or any save try flagged concurrent:true (then durable outcomes are sent too).",
+      "props": {
+        "attempt_index": {
+          "max": 20,
+          "min": 1,
+          "req": true,
+          "t": "int"
+        },
+        "balance_update_failed": {
+          "t": "bool"
+        },
+        "block_reason": {
+          "t": "enum",
+          "values": [
+            "invalid_amount",
+            "missing_name",
+            "nothing_included",
+            "offline_card_unavailable",
+            "no_session"
+          ]
+        },
+        "cancel_point": {
+          "t": "enum",
+          "values": [
+            "reconcile"
+          ]
+        },
+        "concurrent": {
+          "t": "bool"
+        },
+        "error_code": {
+          "t": "enum",
+          "values": [
+            "network",
+            "timeout",
+            "offline",
+            "auth",
+            "permission",
+            "not_found",
+            "conflict",
+            "constraint",
+            "rate_limited",
+            "pro_required",
+            "server",
+            "bad_request",
+            "cancelled",
+            "store_pending",
+            "store_not_allowed",
+            "store_unavailable",
+            "store_already_owned",
+            "store_ineligible",
+            "store_problem",
+            "store_config",
+            "push_no_fcm",
+            "push_permission",
+            "parse",
+            "unknown",
+            "image_unreadable",
+            "image_too_large",
+            "too_many_pages",
+            "receipt_unreadable",
+            "empty",
+            "unparseable",
+            "parse_rejected",
+            "mic_permission",
+            "dictation_unavailable",
+            "rpc_account_failed",
+            "rpc_wallet_failed",
+            "local_storage",
+            "save_threw",
+            "pending_spends"
+          ]
+        },
+        "error_status": {
+          "max": 599,
+          "min": 100,
+          "t": "int"
+        },
+        "input_method": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "typed",
+            "receipt_scan",
+            "screenshot_scan",
+            "voice_dictation",
+            "siri_text",
+            "atlas_proposal",
+            "atlas_affordability",
+            "statement_import"
+          ]
+        },
+        "items_duplicate_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "items_not_saved_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "items_queued_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "items_saved_band": {
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "journey_id": {
+          "req": true,
+          "t": "local_id"
+        },
+        "net": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "online",
+            "offline",
+            "unknown"
+          ]
+        },
+        "outcome": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "server_confirmed",
+            "local_queued",
+            "mixed",
+            "partial",
+            "duplicates_only",
+            "failed",
+            "blocked",
+            "cancelled",
+            "unconfirmed"
+          ]
+        },
+        "save_try": {
+          "max": 50,
+          "min": 1,
+          "req": true,
+          "t": "int"
+        },
+        "surface": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "quick_expense",
+            "scanner",
+            "voice",
+            "siri_text",
+            "atlas_proposal",
+            "atlas_affordability",
+            "statement_backfill"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "offline_record_resolved": {
+      "decision": "Flush-on-foreground, getSession fix",
+      "evidence": "system",
+      "fires_on": "A queued row left the active queue: synced, already on server (23505), parked, removed by user.",
+      "props": {
+        "attempts": {
+          "max": 50,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "error_code": {
+          "t": "enum",
+          "values": [
+            "network",
+            "timeout",
+            "offline",
+            "auth",
+            "permission",
+            "not_found",
+            "conflict",
+            "constraint",
+            "rate_limited",
+            "pro_required",
+            "server",
+            "bad_request",
+            "cancelled",
+            "store_pending",
+            "store_not_allowed",
+            "store_unavailable",
+            "store_already_owned",
+            "store_ineligible",
+            "store_problem",
+            "store_config",
+            "push_no_fcm",
+            "push_permission",
+            "parse",
+            "unknown",
+            "image_unreadable",
+            "image_too_large",
+            "too_many_pages",
+            "receipt_unreadable",
+            "empty",
+            "unparseable",
+            "parse_rejected",
+            "mic_permission",
+            "dictation_unavailable",
+            "rpc_account_failed",
+            "rpc_wallet_failed",
+            "local_storage",
+            "save_threw",
+            "pending_spends"
+          ]
+        },
+        "input_method": {
+          "t": "enum",
+          "values": [
+            "typed",
+            "receipt_scan",
+            "screenshot_scan",
+            "voice_dictation",
+            "siri_text",
+            "atlas_proposal",
+            "atlas_affordability",
+            "statement_import"
+          ]
+        },
+        "journey_id": {
+          "t": "local_id"
+        },
+        "origin": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "qe_offline",
+            "qe_net_fallback",
+            "scanner_offline",
+            "scanner_retry",
+            "scanner_rejected",
+            "pot_transfer_audit",
+            "legacy_unknown"
+          ]
+        },
+        "park_reason": {
+          "t": "enum",
+          "values": [
+            "rejected_permanent",
+            "max_attempts"
+          ]
+        },
+        "qk": {
+          "t": "local_id"
+        },
+        "queue_age": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "lt_1m",
+            "1_10m",
+            "10_60m",
+            "1_6h",
+            "6_24h",
+            "1_7d",
+            "7d_plus",
+            "unknown"
+          ]
+        },
+        "record_kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "expense",
+            "income",
+            "transfer"
+          ]
+        },
+        "res_n": {
+          "max": 20,
+          "min": 1,
+          "req": true,
+          "t": "int"
+        },
+        "resolution": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "synced",
+            "already_on_server",
+            "parked",
+            "removed_by_user"
+          ]
+        },
+        "trigger": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "netinfo",
+            "banner_retry",
+            "needs_attention_retry",
+            "bank_account_screen",
+            "balance_checkin",
+            "scanner_post_save",
+            "user",
+            "unknown"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "offline_queue_discarded": {
+      "decision": "Prioritise backlog B1 (sign-out data loss)",
+      "evidence": "system",
+      "fires_on": "Queue/dead-letter rows destroyed: Profile sign-out, account deletion (both AsyncStorage.clear()), user cleared dead letter. Sent only when pending+parked > 0 or the read failed.",
+      "props": {
+        "oldest_pending_age": {
+          "t": "enum",
+          "values": [
+            "lt_1m",
+            "1_10m",
+            "10_60m",
+            "1_6h",
+            "6_24h",
+            "1_7d",
+            "7d_plus",
+            "unknown"
+          ]
+        },
+        "parked_band": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "pending_band": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "read_ok": {
+          "req": true,
+          "t": "bool"
+        },
+        "reason": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "sign_out",
+            "account_delete",
+            "user_cleared_dead_letter"
+          ]
+        }
+      },
+      "questions": [
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "analytics_delivery_issue": {
+      "decision": "Tune SDK config / investigate ingestion",
+      "evidence": "system",
+      "fires_on": "At most once per process, first background after any drop/overflow/shed/policy failure.",
+      "props": {
+        "http_drops_band": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "network_errors_band": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "overflow_band": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "policy_failures_band": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "queue_band": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        },
+        "shed_band": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "0",
+            "1",
+            "2-5",
+            "6-20",
+            "21+"
+          ]
+        }
+      },
+      "questions": [
+        "Q0"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "balance_checkin_failed": {
+      "decision": "Whether the pending-queue gate blocks the balance check-in habit",
+      "evidence": "observed",
+      "fires_on": "A balance check-in save threw.",
+      "props": {
+        "error_code": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "network",
+            "timeout",
+            "offline",
+            "auth",
+            "permission",
+            "not_found",
+            "conflict",
+            "constraint",
+            "rate_limited",
+            "pro_required",
+            "server",
+            "bad_request",
+            "cancelled",
+            "store_pending",
+            "store_not_allowed",
+            "store_unavailable",
+            "store_already_owned",
+            "store_ineligible",
+            "store_problem",
+            "store_config",
+            "push_no_fcm",
+            "push_permission",
+            "parse",
+            "unknown",
+            "image_unreadable",
+            "image_too_large",
+            "too_many_pages",
+            "receipt_unreadable",
+            "empty",
+            "unparseable",
+            "parse_rejected",
+            "mic_permission",
+            "dictation_unavailable",
+            "rpc_account_failed",
+            "rpc_wallet_failed",
+            "local_storage",
+            "save_threw",
+            "pending_spends"
+          ]
+        },
+        "source": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "plan_card",
+            "reminder",
+            "link",
+            "home_balance",
+            "accounts",
+            "scan"
+          ]
+        }
+      },
+      "questions": [
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    }
+  },
+  "legacy_events": [
+    "attribution_recorded",
+    "goal_invite_shared",
+    "notification_opened",
+    "paywall_viewed",
+    "pro_gate_viewed",
+    "sign_out",
+    "subscription_started",
+    "transaction_logged"
+  ],
+  "server_events": [
+    {
+      "emitter": "revenuecat-webhook: INITIAL_PURCHASE with period_type TRIAL (_shared/revenueCatAnalytics.ts)",
+      "name": "trial_started",
+      "source": "revenuecat_webhook"
+    },
+    {
+      "emitter": "revenuecat-webhook: INITIAL_PURCHASE, NON_RENEWING_PURCHASE (_shared/revenueCatAnalytics.ts)",
+      "name": "subscription_started",
+      "source": "revenuecat_webhook"
+    }
+  ],
+  "legacy_changed": [
+    {
+      "added_props": [
+        "direction",
+        "journey_id",
+        "currency_iso",
+        "persistence"
+      ],
+      "detail": "Additive only: direction (expense/income), journey_id, currency_iso, persistence (server_confirmed/local_queued). Privacy fix: category clamped to constants/Categories.ts CATEGORY_NAMES, else 'Other'. Legacy currency, surface, entry, named, backdated unchanged; scanner and Atlas rows still send no surface. After cutover: record volume only (direction='expense'), never tasks; never summed with voice_expense_logged.",
+      "event": "transaction_logged",
+      "kind": "added_prop",
+      "removed_props": [],
+      "schema": 2
+    }
+  ],
+  "legacy_exemptions": [
+    {
+      "event": "credit_health_resource_tapped",
+      "key": "name",
+      "why": "static resource name"
+    },
+    {
+      "event": "debt_resource_tapped",
+      "key": "name",
+      "why": "static resource name"
+    }
+  ],
+  "reserved_prop_names": [
+    "ota_update_id",
+    "ota_embedded",
+    "ota_emergency",
+    "app_environment",
+    "analytics_schema",
+    "local_hour",
+    "local_dow",
+    "utc_offset_min",
+    "policy_edits",
+    "feature",
+    "feature_area",
+    "$*"
+  ],
+  "app_properties": [
+    "$os_name",
+    "$os_version",
+    "$is_emulator",
+    "ota_update_id",
+    "ota_embedded",
+    "ota_emergency",
+    "app_environment",
+    "analytics_schema"
+  ],
+  "occurrence_properties": [
+    "local_hour",
+    "local_dow",
+    "utc_offset_min"
+  ],
+  "property_dictionary": [
+    {
+      "meaning": "One expense task from the first visible entry to one terminal outcome; client expo-crypto uuid, never a DB id, external_id, localId, voice op id, Siri request id or account id.",
+      "name": "journey_id",
+      "type": "local_id"
+    },
+    {
+      "meaning": "One feedback-prompt showing (client uuid).",
+      "name": "prompt_id",
+      "type": "local_id"
+    },
+    {
+      "meaning": "Client key of one offline-queue row (absent for rows queued before schema 2).",
+      "name": "qk",
+      "type": "local_id"
+    },
+    {
+      "meaning": "The journey's FIRST entry; hand-offs never change it.",
+      "name": "entry_point",
+      "type": "enum",
+      "values": [
+        "home_fab",
+        "feature_tour",
+        "whats_new",
+        "offline_fab",
+        "weekly_recap",
+        "first_wins",
+        "plan_checkin",
+        "plan_card",
+        "audit",
+        "whisper",
+        "check_in_link",
+        "check_in_redirect",
+        "shake",
+        "push_quick_add",
+        "siri_or_widget",
+        "voice_fallback",
+        "home_daily_scan",
+        "scan_gift",
+        "atlas_roast_cta",
+        "feature_tour_scan",
+        "scan_again",
+        "siri_dictation",
+        "voice_direct",
+        "shortcuts_automation",
+        "atlas_proposal_card",
+        "atlas_affordability_card",
+        "statement_import_offer",
+        "unknown"
+      ]
+    },
+    {
+      "meaning": "Calendar days between the expense date and when it was logged (logDelayBucket()); never the date.",
+      "name": "log_delay",
+      "type": "enum",
+      "values": [
+        "same_day",
+        "1d",
+        "2_7d",
+        "8_30d",
+        "31d_plus",
+        "future",
+        "unknown"
+      ]
+    }
+  ],
+  "changelog": [
+    {
+      "added_props": [],
+      "detail": "invite_code removed (builder takes no props)",
+      "event": "goal_invite_shared",
+      "kind": "removed_prop",
+      "removed_props": [
+        "invite_code"
+      ],
+      "schema": 2
+    },
+    {
+      "added_props": [],
+      "detail": "merchant removed",
+      "event": "checkin_opened",
+      "kind": "removed_prop",
+      "removed_props": [
+        "merchant"
+      ],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "route_pattern"
+      ],
+      "detail": "route removed (passed /join/CODE through), route_pattern added (normalizeScreenPath); cutover analytics_schema >= 2",
+      "event": "paywall_viewed",
+      "kind": "removed_prop+added_prop",
+      "removed_props": [
+        "route"
+      ],
+      "schema": 2
+    }
+  ]
+}
