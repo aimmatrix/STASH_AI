@@ -63,6 +63,12 @@ describe('Solon prompt assembly: 7 characters x 4 stored intensities x text/voic
                     expect(count(prompt, 'OUTPUT (always this exact shape):')).toBe(1);
                     expect(count(prompt, 'VERDICT FIELD:')).toBe(1);
 
+                    // Selected voices must not inherit Solon's default sibling performance.
+                    expect(prompt.includes('Sound like a grounded older sibling')).toBe(character === 'solon');
+                    if (character !== 'solon') {
+                        expect(prompt).toContain('Your voice, humour, rhythm and the way you phrase the facts belong to the CHARACTER block');
+                    }
+
                     // The model is told which surface it is on, and the right one only.
                     expect(prompt.includes('MODE: You are on a live VOICE CALL')).toBe(voiceCall);
                     expect(prompt.includes('MODE: This is TEXT chat.')).toBe(!voiceCall);

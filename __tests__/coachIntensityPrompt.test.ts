@@ -155,7 +155,7 @@ describe('coach intensity — gemini-proxy wiring', () => {
         // me) — the pair is pinned so neither side can silently drop the other.
         // Brain v2: the style is static (first), the per-user tone block sits
         // with the per-user rules — both still reach every Solon prompt.
-        expect(proxySource).toContain('${SOLON_RESPONSE_STYLE}');
+        expect(proxySource).toContain('${solonResponseStyleFor(solonCharacter)}');
         expect(proxySource).toMatch(/\$\{solonToneBlockText\}`;/);
         expect(proxySource).toContain("? solonToneBlock(tone, { swearing: roastSwearing })\n        : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon', characterOpts)");
         expect(proxySource).toContain("${coachIntensityBlock(reportCoachIntensity, 'report')}");

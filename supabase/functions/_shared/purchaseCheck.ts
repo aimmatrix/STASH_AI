@@ -1829,7 +1829,7 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
     if (opts.persona === 'solon') {
         // A cap is only ever a computed one: the biggest price that is a plain yes here.
         if (res.verdict === 'yes_if' && !res.small_overrun && res.per === 'once' && res.comfortable_up_to != null) {
-            add('a plain yes up to (the only cap to offer; never invent another)', f(res.comfortable_up_to));
+            add('spending cap for this purchase (the only cap to offer; never invent another)', f(res.comfortable_up_to));
         }
         if (res.goal_match) {
             const g = res.goal_match;

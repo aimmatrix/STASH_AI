@@ -271,14 +271,14 @@ describe('conversational AI response style', () => {
             'AI_WHISPER_RESPONSE_STYLE',
             'ATLAS_RESPONSE_STYLE',
             'GROUP_CHAT_RESPONSE_STYLE',
-            'SOLON_RESPONSE_STYLE',
+            'solonResponseStyleFor',
             'TAX_RESPONSE_STYLE',
         ]) {
             expect(chatPromptSource).toContain(contract);
         }
 
         expect(atlasPromptSource).toContain("${roastMode ? '' : ATLAS_RESPONSE_STYLE}");
-        expect(atlasPromptSource).toContain('${SOLON_RESPONSE_STYLE}');
+        expect(atlasPromptSource).toContain('${solonResponseStyleFor(solonCharacter)}');
         expect(proxySource).toContain('${TAX_RESPONSE_STYLE}');
     });
 
