@@ -227,9 +227,8 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
         const props = stripFeatureStamp(rawProps);
         expect(event).toBe('subscription_started');
         // `source: 'client'` (schema 2): the purchase UI reached success; billing
-        // truth is the webhook's subscription_started. (No `offering` on this runtime:
-        // the billing-truth change that added it is not in Android 2.3.1.)
-        expect(props).toEqual({ product_id: 'pro_monthly', arm: 'default', trigger: 'upgrade', trial_length: null, plan: null, paid_intro: null, source: 'client' });
+        // truth is the webhook's subscription_started.
+        expect(props).toEqual({ product_id: 'pro_monthly', arm: 'default', offering: 'default', trigger: 'upgrade', trial_length: null, plan: null, paid_intro: null, source: 'client' });
         expect(props).not.toHaveProperty('price');
     });
 

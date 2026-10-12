@@ -909,7 +909,9 @@ export const Analytics = {
     has_student_package?: boolean;
     default_package?: 'student' | 'annual' | 'monthly' | 'lifetime' | 'other';
   }) =>
-    track('paywall_viewed', props),
+    // `offering` (same value as `arm`): the RevenueCat offering id served, the property the
+    // v2 dashboards read. Sent here too so this runtime matches iOS 2.3.3.
+    track('paywall_viewed', { ...props, offering: props?.arm ?? null }),
   // `gated_feature` (not `feature`) — every event's `feature` prop is reserved
   // for the registry stamp (lib/analyticsFeatures.json) and would clobber it.
   proGateViewed: (props: { gated_feature: string }) =>
@@ -939,6 +941,7 @@ export const Analytics = {
     track('subscription_started', {
       product_id: props.product_id,
       arm: props.arm ?? null,
+      offering: props.arm ?? null,
       trigger: props.trigger ?? null,
       trial_length: props.trial_length ?? null,
       plan: props.plan ?? null,
