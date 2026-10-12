@@ -62,6 +62,7 @@ import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { SCAN_GIFT_TRANSLATIONS } from './scanGiftStrings';
 import { SOFT_UPDATE_TRANSLATIONS } from './softUpdateStrings';
 import { STORE_BILLED_TRANSLATIONS } from './storeBilledStrings';
+import { SIGN_OUT_QUEUE_TRANSLATIONS } from './signOutQueueStrings';
 import { ATLAS_MEMORY_TRANSLATIONS } from './atlasMemoryStrings';
 import { SCAN_BALANCE_MATCH_TRANSLATIONS } from './scanBalanceMatchStrings';
 import { REMINDER_TRANSLATIONS } from './reminderStrings';
@@ -278,6 +279,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, SOFT_UPDATE_TRANSLATIONS[code]);
     // "Which app is this?" for subscriptions billed as Apple / Google Play / PayPal.
     Object.assign(table, STORE_BILLED_TRANSLATIONS[code]);
+    // Profile sign-out dialog when offline expenses have not synced yet.
+    Object.assign(table, SIGN_OUT_QUEUE_TRANSLATIONS[code]);
     // Atlas memory V1 (2026-10-08): Profile -> Atlas memory, the chat memory
     // notice / opt-in / forget cards, and the planned-bill action card.
     Object.assign(table, ATLAS_MEMORY_TRANSLATIONS[code]);

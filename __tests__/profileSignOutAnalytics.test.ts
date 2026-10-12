@@ -2,15 +2,16 @@
  * __tests__/profileSignOutAnalytics.test.ts
  *
  * Profile sign-out and account deletion wipe AsyncStorage, which also destroys
- * any unsynced offline expenses (backlog B1). They are now measured, with no
- * change to what is cleared, the order, or the alerts (final_design.md §D.1):
+ * any unsynced offline expenses (backlog B1). The wipe is measured, with the
+ * analytics contract of final_design.md §D.1:
  *   - `measureOfflineDiscard(...)` is started (never awaited) on the line
  *     immediately before each `await AsyncStorage.clear();`: its queue reads
  *     reach native AsyncStorage before the clear does;
- *   - nothing is awaited before the clear in `_doSignOut` (analytics never
- *     delays a sign-out);
- *   - `sign_out{surface, clears_local_data}` and the identity-reset cause note
- *     come first; `account_deletion_result` comes before the local cleanup.
+ *   - sign-out no longer clears first: Profile calls lib/safeSignOut.ts, which
+ *     syncs, asks, signs out and only then clears (behaviour is covered in
+ *     safeSignOut.test.ts), and routes through AuthContext.signOut, which sends
+ *     `sign_out{surface, clears_local_data}` and notes the reset cause first;
+ *   - `account_deletion_result` comes before the local cleanup.
  * The app screen is far too heavy to render here, so the order is pinned on the
  * source, and the event shape on the real builder.
  */
@@ -59,38 +60,70 @@ function lineBefore(lines: string[], target: string): string {
 
 describe('Profile sign-out (_doSignOut)', () => {
     const body = functionBody('_doSignOut');
-    const lines = codeLines(body);
 
-    it('starts measureOfflineDiscard on the line immediately before the clear, not awaited', () => {
-        expect(lines.filter((l) => l === 'await AsyncStorage.clear();')).toHaveLength(1);
-        expect(lineBefore(lines, 'await AsyncStorage.clear();')).toBe("safeEmit(() => measureOfflineDiscard('sign_out'));");
-        expect(body).not.toMatch(/await[^\n;]*measureOfflineDiscard/);
+    it('goes through the guarded sign-out and AuthContext.signOut, with its own surface', () => {
+        expect(body).toContain('await guardedSignOut({');
+        expect(body).toContain('signOut: () => signOut({ surface, clearsLocalData: true }),');
+        expect(SRC).toContain("import { guardedSignOut } from '../../lib/safeSignOut';");
+        expect(SRC).toMatch(/const \{[^}]*\bsignOut\b[^}]*\} = useAuth\(\);/);
     });
 
-    it('awaits nothing before AsyncStorage.clear() (the sign-out is never delayed by analytics)', () => {
-        const beforeClear = body.slice(0, body.indexOf('await AsyncStorage.clear();'));
-        expect(beforeClear).not.toMatch(/\bawait\b/);
+    it('never clears storage or signs out of Supabase itself any more', () => {
+        expect(body).not.toContain('AsyncStorage.clear');
+        expect(body).not.toContain('supabase.auth.signOut');
+        expect(body).not.toContain('measureOfflineDiscard');
     });
 
-    it('sends sign_out{surface, clears_local_data: true} and notes the reset cause first, all guarded', () => {
-        const tryAt = lines.indexOf('try {');
-        expect(lines[tryAt + 1]).toBe('safeEmit(() => Analytics.signOut({ surface, clears_local_data: true }));');
-        expect(lines[tryAt + 2]).toBe("safeEmit(() => noteIdentityResetCause('user_sign_out'));");
-    });
-
-    it('keeps the product order: reset the Pro cache, clear, sign out, the same alerts', () => {
-        const order = ['resetProSyncState();', 'await AsyncStorage.clear();', 'const { error } = await supabase.auth.signOut();'];
-        const at = order.map((l) => lines.indexOf(l));
-        expect(at.every((i) => i > -1)).toBe(true);
-        expect([...at].sort((a, b) => a - b)).toEqual(at);
+    it('keeps the same alerts, and stays on the screen unless the sign-out happened', () => {
         expect(body).toContain("Alert.alert('Something went wrong', 'Sign out failed. Please try again.');");
         expect(body).toContain("Alert.alert('Error', 'An unexpected error occurred');");
+        expect(body).toContain("if (outcome !== 'signed_out') setLoggingOut(false);");
     });
 
     it('the delete flow’s "sign out instead" passes its own surface', () => {
         expect(SRC).toContain("void _doSignOut('delete_save_step');");
         expect(SRC).toMatch(/onPress: \(\) => _doSignOut\(\),/);
         expect(SRC).toMatch(/const _doSignOut = async \(surface: 'profile' \| 'delete_save_step' = 'profile'\) =>/);
+    });
+});
+
+describe('lib/safeSignOut.ts (the clear)', () => {
+    const GUARD = fs.readFileSync(path.join(__dirname, '..', 'lib', 'safeSignOut.ts'), 'utf8');
+    const start = GUARD.indexOf('export async function guardedSignOut');
+    const lines = codeLines(GUARD.slice(start));
+
+    it('starts measureOfflineDiscard on the line immediately before the clear, not awaited', () => {
+        expect(lines.filter((l) => l === 'await AsyncStorage.clear().catch(() => {});')).toHaveLength(1);
+        expect(lineBefore(lines, 'await AsyncStorage.clear().catch(() => {});')).toBe("safeEmit(() => measureOfflineDiscard('sign_out'));");
+        expect(GUARD).not.toMatch(/await[^\n;]*measureOfflineDiscard/);
+    });
+
+    it('signs out first and clears only after a successful sign-out', () => {
+        const order = ['const result = await deps.signOut();', 'if (result?.error) return \'failed\';', 'await AsyncStorage.clear().catch(() => {});'];
+        const at = order.map((l) => lines.indexOf(l));
+        expect(at.every((i) => i > -1)).toBe(true);
+        expect([...at].sort((a, b) => a - b)).toEqual(at);
+    });
+});
+
+describe('AuthContext.signOut (analytics, RevenueCat, notifications)', () => {
+    const AUTH = fs.readFileSync(path.join(__dirname, '..', 'context', 'AuthContext.tsx'), 'utf8');
+    const at = AUTH.indexOf('const signOut = useCallback(async');
+    const body = AUTH.slice(at, AUTH.indexOf('}, []);', at));
+
+    it('sends sign_out{surface, clears_local_data} and notes the reset cause first', () => {
+        expect(body.indexOf('Analytics.signOut({')).toBeGreaterThan(-1);
+        expect(body).toContain("surface: opts?.surface ?? 'username_gate',");
+        expect(body).toContain('clears_local_data: opts?.clearsLocalData ?? false,');
+        expect(body.indexOf("noteIdentityResetCause('user_sign_out');")).toBeGreaterThan(body.indexOf('Analytics.signOut({'));
+        expect(body.indexOf('Analytics.signOut({')).toBeLessThan(body.indexOf('cancelAllScheduledNotificationsAsync'));
+    });
+
+    it('logs out of RevenueCat, cancels notifications, then signs out with the offline fallback', () => {
+        const order = ['cancelAllScheduledNotificationsAsync', 'logOutRevenueCat()', 'return signOutWithLocalFallback();'];
+        const idx = order.map((l) => body.indexOf(l));
+        expect(idx.every((i) => i > -1)).toBe(true);
+        expect([...idx].sort((a, b) => a - b)).toEqual(idx);
     });
 });
 
