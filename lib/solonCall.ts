@@ -27,6 +27,7 @@ import {
 import { stopVoicePlayback } from './voice/tts';
 import { acquireExpenseAudio } from './voice/expenseAudioGuard';
 import { createSpeechRecording } from './voice/recordingOptions';
+import { cleanSpokenReply } from './voice/spokenReply';
 import {
     appendTurn,
     createSpeechGate,
@@ -460,9 +461,13 @@ export async function brainTurn(
         throw new Error(sentinel);
     }
 
-    const nextHistory = appendTurn(appendTurn(history, 'user', transcript_in), 'model', reply);
+    // What is returned is what is spoken, captioned and remembered: no emoji, stage
+    // directions, stretched letters or "!!!" for the TTS to read out (spokenReply.ts).
+    // Done AFTER the sentinel check, which compares the model's exact fallback sentence.
+    const spoken = cleanSpokenReply(reply);
+    const nextHistory = appendTurn(appendTurn(history, 'user', transcript_in), 'model', spoken);
 
-    return { empty: false, transcript_in, transcript_out: reply, history: nextHistory };
+    return { empty: false, transcript_in, transcript_out: spoken, history: nextHistory };
 }
 
 /**
