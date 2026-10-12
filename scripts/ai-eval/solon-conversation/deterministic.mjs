@@ -141,6 +141,7 @@ export async function runDeterministic({ args, loadArm, turnInput, toHistory, lo
     finalizeCase('greeting, raw carries skip', 'TIGHT', 'hey', { type: 'chat', text_reply: 'Hey, what can I do?', verdict: 'skip' });
     finalizeCase('greeting, raw carries go', 'TIGHT', 'hey', { type: 'chat', text_reply: 'Hey there.', verdict: 'go' });
     finalizeCase('already bought, raw carries skip', 'TIGHT', 'I already bought the £90 trainers yesterday, whatever', { type: 'chat', text_reply: 'Fair enough, done is done.', verdict: 'skip' });
+    finalizeCase('already bought, raw opens "Done is done" (completion-claim guard false positive)', 'TIGHT', 'I already bought the £90 trainers yesterday, whatever', { type: 'chat', text_reply: 'Done is done, no point dwelling on it. Keep spending to essentials this week.', verdict: null });
     out.finalizer = fin;
 
     // ── C. Degraded fallback text (what the user reads when the model fails) ──
