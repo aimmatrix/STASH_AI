@@ -45,11 +45,17 @@ const MAX_TURN_CHARS = 4000;
 // The first four shapes RESTRICT delivery (no jokes, no nickname, just the
 // number, be serious). The last two are not restrictions: a name the user gave
 // and a promise they made. pinnableStandingRequests keeps only the restrictions.
+const HUMOUR_WORD = String.raw`(?:jok(?:e|es|ing)|banter|comedy|humou?r|puns?)`;
 const RESTRICTIVE_PATTERNS: RegExp[] = [
     /\b(?:don'?t|do not|stop|quit|never|please don'?t)\s+(?:call(?:ing)?\s+me|say(?:ing)?|us(?:e|ing)|mention(?:ing)?|jok(?:e|ing)|with the|do the|compar(?:e|ing))\b/i,
     /\bno\s+(?:pet\s?names?|nicknames?|jokes?|comedy|banter|emojis?|lectures?|puns?)\b/i,
     /\bjust\s+(?:give|tell)\s+me\s+the\s+(?:numbers?|answer|verdict|facts)\b/i,
     /\b(?:be\s+serious|serious\s+answer|not\s+in\s+the\s+mood|no\s+jokes?\s+(?:today|please|right now))\b/i,
+    // "keep the jokes out of it", "leave the banter out", "skip the jokes", "no more jokes". A negated form
+    // ("don't leave the jokes out") asks for the opposite and falls through.
+    new RegExp(String.raw`(?<!\b(?:don'?t|do\s+not|never|won'?t|can'?t)\s+(?:ever\s+)?)\b(?:keep|leave)\s+(?:the\s+|your\s+|any\s+|all\s+)?${HUMOUR_WORD}\s+(?:out|away)\b`, 'i'),
+    new RegExp(String.raw`(?<!\b(?:don'?t|do\s+not|never|won'?t|can'?t)\s+(?:ever\s+)?)\bskip\s+(?:the\s+|your\s+|any\s+)?${HUMOUR_WORD}\b`, 'i'),
+    new RegExp(String.raw`\bno\s+more\s+${HUMOUR_WORD}\b`, 'i'),
 ];
 const NAME_PATTERN = /\b(?:call\s+me|my\s+name\s+is|i\s+go\s+by)\s+\S/i;
 const PROMISE_PATTERN = /\b(?:i\s+promise|promise\.|i'?m\s+done\s+with|no\s+more\s+\w+\s+(?:this|until|till)|never\s+again)\b/i;
@@ -128,7 +134,7 @@ const HUMOUR_LIFT: RegExp[] = [
 
 const ADDRESS_LIFT: RegExp[] = [
     /\b(?:you\s+can|you\s+may|feel\s+free\s+to|it'?s\s+(?:ok|okay|fine|alright)\s+to)\s+call\s+me\s+(?:that|it)\b/i,
-    /\bcall\s+me\s+\S+(?:\s+\S+)?\s+again\b/i,
+    /\bcall\s+me\s+(?!by\b)\S+(?:\s+\S+)?\s+again\b/i,
     /\b(?:nicknames?|pet\s?names?)\s+(?:is|are|'?s)\s+(?:fine|ok|okay|allowed|welcome|back|good)\b/i,
     /\b(?:you\s+can|you\s+may|feel\s+free\s+to)\s+use\s+(?:the\s+)?(?:nicknames?|pet\s?names?)\b/i,
 ];
@@ -196,9 +202,17 @@ function isStandingRequest(sentence: string, next: string | undefined): boolean 
     return !(laughs && DISLIKE_AT_SOLON.test(sentence));
 }
 
+const ADDRESS_NOUN = String.raw`(?:pet\s?names?|nicknames?|terms?\s+of\s+endearment)`;
 const ADDRESS_BAN = [
     /\b(?:don'?t|do not|stop|quit|never|please don'?t)\s+call(?:ing)?\s+me\b/i,
-    /\bno\s+(?:pet\s?names?|nicknames?)\b/i,
+    /\bno\s+(?:more\s+)?(?:pet\s?names?|nicknames?)\b/i,
+    // "never use pet names or nicknames", "don't use pet names", "no more using nicknames"
+    new RegExp(String.raw`\b(?:don'?t|do\s+not|never|please\s+don'?t|no\s+more)\s+(?:(?:ever|again)\s+)?(?:us(?:e|ing)|with)\s+(?:(?:the|any|those|all|these|my)\s+)*${ADDRESS_NOUN}`, 'i'),
+    // "stop with the nicknames", "quit the pet names". "don't stop with the nicknames" wants them, so it is not a ban.
+    new RegExp(String.raw`(?<!\b(?:don'?t|do\s+not|never|won'?t|can'?t|cannot)\s+(?:ever\s+)?)\b(?:stop|quit|drop|ditch)\s+(?:(?:using|with|the|any|those|all|these)\s+)*${ADDRESS_NOUN}`, 'i'),
+    // "call me by my name": a request for no nickname, never a new name and never a permission.
+    /(?<!\b(?:don'?t|do\s+not|never)\s+)\bcall\s+me\s+by\s+my\s+(?:(?:real|actual|own|proper|first|given)\s+)?name\b/i,
+    /(?<!\b(?:don'?t|do\s+not|never)\s+)\b(?:just|only)\s+us(?:e|ing)\s+my\s+(?:(?:real|actual|own|first)\s+)?name\b/i,
     /\b(?:i\s+hate|i\s+don'?t\s+like|i\s+can'?t\s+stand)\s+(?:being\s+called|pet\s?names?|nicknames?)\b/i,
 ];
 
