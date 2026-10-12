@@ -1681,6 +1681,7 @@
           "values": [
             "qe_offline",
             "qe_net_fallback",
+            "qe_write_ahead",
             "scanner_offline",
             "scanner_retry",
             "scanner_rejected",

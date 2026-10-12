@@ -92,7 +92,7 @@ jest.mock('../lib/notificationService', () => ({ cancelDailyCheckInReminder: jes
 jest.mock('../lib/loggingReminder', () => ({ cancelTodaysLoggingReminder: jest.fn(async () => {}) }));
 jest.mock('../lib/subscriptionDetector', () => ({ confirmSubscription: jest.fn(async () => true) }));
 jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn(async () => {}) }));
-jest.mock('../lib/offlineQueue', () => ({ enqueue: jest.fn(async () => {}) }));
+jest.mock('../lib/offlineQueue', () => ({ enqueue: jest.fn(async () => {}), dequeue: jest.fn(async () => {}), holdForLiveSave: jest.fn(() => jest.fn()) }));
 jest.mock('../lib/solonTrigger', () => ({ evaluateTransactionForSolon: jest.fn(async () => {}) }));
 jest.mock('../lib/cache/persistentCache', () => ({ invalidate: jest.fn(async () => {}), buildKey: (...p: string[]) => p.join(':') }));
 jest.mock('../hooks/useProOffer', () => ({ useProOffer: () => null }));
@@ -208,6 +208,8 @@ describe.each(kinds)('a Quick Expense %s save', (kind) => {
         if (kind === 'online') {
             expect(baseline.supabase).toEqual(expect.arrayContaining([['rpc', 'adjust_wallet_balance', { p_user_id: 'u1', p_delta: -4.5 }]]));
             expect(baseline.roundups).toEqual([['u1', 4.5, expect.any(String)]]);
+            // Write-ahead: the same save was queued first, so an analytics fault cannot cost the row its durability.
+            expect(baseline.queued).toEqual([expect.objectContaining({ localId: 'op-1', amount: -4.5, merchant: 'Greggs' })]);
         } else {
             expect(baseline.queued).toEqual([expect.objectContaining({ localId: 'op-1', amount: -4.5, merchant: 'Greggs' })]);
         }

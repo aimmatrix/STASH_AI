@@ -257,6 +257,7 @@ export const NET_STATES = ['online', 'offline', 'unknown'] as const;
 export const QUEUE_ORIGINS = [
   'qe_offline',
   'qe_net_fallback',
+  'qe_write_ahead',
   'scanner_offline',
   'scanner_retry',
   'scanner_rejected',
