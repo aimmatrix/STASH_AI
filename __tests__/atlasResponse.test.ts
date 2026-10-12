@@ -614,7 +614,11 @@ describe('round1: Solon verdict from the purchase check', () => {
         expect(noLaptop.verdict).toBe('skip');
         expect(noLaptop.text_reply).toMatch(/^Not yet: that's £[\d,.]+ more than/);
         expect(finalEnv({ text: reply('How much is it?', null, { verdict: null }) }, solon('can I buy a jacket today?')).verdict).toBeNull();
-        expect(finalEnv({ text: reply('Sounds good.', null, { verdict: 'go' }) }, solon('hey Solon, what\'s up')).verdict).toBe('go');
+        // Small talk and "I already bought it" never carry a badge, even if the model emitted one.
+        expect(finalEnv({ text: reply('Sounds good.', null, { verdict: 'go' }) }, solon('hey Solon, what\'s up')).verdict).toBeNull();
+        expect(finalEnv({ text: reply('Done is done.', null, { verdict: 'skip' }) }, solon('I already bought it')).verdict).toBeNull();
+        // A decision the check did not cover keeps the model's own tag.
+        expect(finalEnv({ text: reply('Fine by me.', null, { verdict: 'go' }) }, solon('thinking of a meal deal')).verdict).toBe('go');
     });
 
     it('rewrites only the opener', () => {
@@ -650,8 +654,39 @@ describe('round1: Solon verdict from the purchase check', () => {
             const r = path('Yes, if you go easy after.', 'Can I buy a £120 jacket today?');
             expect(r.env.text_reply).toBe('Only if you go easy after.');
             expect(r.path).toBe('text_rewrite');
-            expect(openerConflict('Yes, if you go easy after.', 'skip')).toBe('repair');
+            // A conditional "Yes" on a skip is left alone (unsure => no repair); a bare approval on a wait is not.
+            expect(openerConflict('Yes, if you go easy after.', 'skip')).toBeNull();
             expect(openerConflict('Yes, that works.', 'wait')).toBe('repair');
+        });
+        // Boundary cases from the supervisor review of e8328130. The guard is lexical: it may MISS, it must not
+        // replace a reply that has the same financial meaning as the tag, and it must catch the plain contradictions.
+        it('does not repair correct negative, figurative or conditional replies', () => {
+            expect(openerConflict('Absolutely do not buy it.', 'skip')).toBeNull();
+            expect(openerConflict('Definitely hold off.', 'wait')).toBeNull();
+            expect(openerConflict('Go ahead only if you keep it below £20.', 'wait')).toBeNull();
+            expect(openerConflict('Go ahead only if you keep it below £20.', 'skip')).toBeNull();
+            expect(openerConflict('No problem, that fits easily.', 'go')).toBeNull();
+            expect(openerConflict('No stress, it fits.', 'go')).toBeNull();
+            expect(openerConflict("No, that's fine, it fits.", 'go')).toBeNull();
+            expect(openerConflict("No, it's not too much.", 'go')).toBeNull();
+            expect(openerConflict('Skip it? Honestly, no, it fits.', 'go')).toBeNull();
+            expect(openerConflict("No, I wouldn't skip this one, it fits.", 'go')).toBeNull();
+            expect(openerConflict("Not yet, unless you wait until Friday.", 'go')).toBeNull();
+            expect(openerConflict('Wait, that actually fits.', 'go')).toBeNull();
+            expect(openerConflict('Sure thing, but only up to £20.', 'wait')).toBeNull();
+        });
+        it('catches plain contradictions of a go', () => {
+            expect(openerConflict('Not yet: the bills need that money.', 'go')).toBe('repair');
+            expect(openerConflict('No, this does not fit.', 'go')).toBe('repair');
+            expect(openerConflict("I wouldn't buy it today.", 'go')).toBe('repair');
+            expect(openerConflict('Skip it.', 'go')).toBe('repair');
+        });
+        it('is skipped for translated replies and forces a null tag when there is no price', () => {
+            const translated = finalizeAtlasResponse({ text: reply('Salta esto.') }, solon('can I buy a £5 coffee today?', { languageDirective: '\nReply in Spanish.' }));
+            expect(translated.telemetry.solonReplyPath).toBe('normal');
+            expect(JSON.parse(translated.envelope).text_reply).toBe('Salta esto.');
+            const noPrice = finalEnv({ text: reply('Go for it.', null, { verdict: 'go' }) }, solon('can I buy a jacket today?'));
+            expect(noPrice.verdict).toBeNull();
         });
         it('leaves a normal reply untouched and marks Atlas as null', () => {
             const r = path("Thirty quid on that is fine, it leaves you about fifteen a day.", 'can I buy a £5 coffee today?');

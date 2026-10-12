@@ -915,13 +915,23 @@ export function withoutYesOpener(text: string, verdict: 'wait' | 'skip'): string
 
 
 /**
- * The reply's opening sentence plainly says the opposite of the forced tag.
- * Narrow on purpose: only openers that cannot also begin a justified
- * conditional ("No problem", "That's fine, but only if…" and "Wait, that
- * actually fits" are not matched).
+ * A LEXICAL backstop, not a semantic validator. It looks only at the reply's
+ * first sentence, in English, and only repairs a reply whose opening plainly
+ * says the opposite of the tag the code forced. It deliberately lets through
+ * anything it cannot be sure of: questions, hedged or conditional sentences,
+ * negations ("Absolutely do not buy it", "Definitely hold off"), figurative
+ * openers ("No problem", "No stress") and a refusal word that answers a
+ * negatively framed question ("No, that's fine"). A miss is safe (the tag is
+ * still forced and the reply is still in character); a false repair would
+ * replace a good reply with a stock sentence, so the rules lean to the miss.
+ * The caller skips it for translated replies.
  */
-const REFUSAL_OPENER_RE = /^\W*(?:skip (?:it|this|that)\b|(?:don'?t|do not) (?:buy|get) (?:it|this|that)\b|not (?:yet|now|today)\b[.!]|hold off\b|leave it\b|pass on (?:it|this|that)\b|put it back\b|no[.!]?\s*$)/i;
-const APPROVAL_OPENER_RE = /^\W*(?:buy it\b|go ahead\b|treat yourself\b|(?:absolutely|definitely)(?!\s+not\b)|of course(?!\s+not\b))/i;
+const HEDGE_RE = /\b(?:if|unless|only|but|though|although|however|except|once|until|provided|as long as|up to|below|under|at most|before|after)\b/i;
+const NEGATION_RE = /\b(?:not|never|no|nothing|nope|nah|hold off|wait|skip|pass|leave it|can'?t|cannot|won'?t|wouldn'?t|shouldn'?t|don'?t|doesn'?t|isn'?t|aren'?t|wasn'?t|hardly)\b|n['’]t\b/i;
+const REFUSAL_START_RE = /^\W*(?:no(?!(?:\s*,)?\s+(?:problem|worries|worry|stress|bother|doubt|way|harm|issue)\b)\b|nope\b|nah\b|not (?:yet|now|today|this)\b|skip\b|hold off\b|leave it\b|pass\b|put it back\b|i (?:wouldn['’]?t|would not|don['’]?t|do not|can['’]?t|cannot|won['’]?t|shouldn['’]?t|would hold off|would skip|would pass)\b|(?:don['’]?t|do not|never) (?:buy|get)\b)/i;
+const POSITIVE_RE = /(?<!\bnot\s)(?<!n['’]t\s)(?<!\bnever\s)\b(?:fine|fits|ok|okay|good|affordable|worth it|bargain|safe|go for it|go ahead|no issue|no harm)\b/i;
+const NEGATED_NEGATIVE_RE = /\bnot (?:too|a |an |bad|much|that|really|even close|going to hurt)|\bnothing wrong\b/i;
+const APPROVAL_START_RE = /^\W*(?:yes|yeah|yep|yup|sure|go ahead|go for it|buy it|get it|treat yourself|absolutely|definitely|of course|that(?:['’]s| is)? (?:works|fits|fine|fair|good|okay|ok|affordable))\b/i;
 
 /**
  * What to do when the model's opening disagrees with the tag the code forced:
@@ -929,17 +939,32 @@ const APPROVAL_OPENER_RE = /^\W*(?:buy it\b|go ahead\b|treat yourself\b|(?:absol
  *              honestly, so the plain computed sentence replaces it;
  *  - 'rewrite' a "Yes, if…" / "Yes, but…" on a wait: the condition is already
  *              there, only the "Yes" goes (withoutYesOpener);
- *  - null      nothing to do.
+ *  - null      nothing to do (including every case it is unsure about).
  */
 export function openerConflict(text: string, tag: 'go' | 'wait' | 'skip'): 'repair' | 'rewrite' | null {
     const first = text.trim().split(/(?<=[.!?])\s+/)[0] ?? '';
-    if (!first) return null;
-    if (tag === 'go') return REFUSAL_OPENER_RE.test(first) ? 'repair' : null;
-    if (APPROVAL_OPENER_RE.test(first)) return 'repair';
-    const yes = text.match(YES_OPENER_RE);
-    if (!yes) return null;
-    if (tag === 'skip') return 'repair';
-    return /^(?:but\s+)?(?:only\s+)?if\b|^but\b/i.test(text.slice(yes[0].length)) ? 'rewrite' : 'repair';
+    if (!first || /[?"“”]/.test(first)) return null;
+    if (tag === 'go') {
+        if (!REFUSAL_START_RE.test(first) || HEDGE_RE.test(first)) return null;
+        const rest = first.replace(REFUSAL_START_RE, '');
+        return POSITIVE_RE.test(rest) || NEGATED_NEGATIVE_RE.test(rest) ? null : 'repair';
+    }
+    const yes = first.match(YES_OPENER_RE);
+    if (yes && tag === 'wait' && /^(?:but\s+)?(?:only\s+)?if\b|^but\b/i.test(first.slice(yes[0].length))) return 'rewrite';
+    if (!APPROVAL_START_RE.test(first) || NEGATION_RE.test(first) || HEDGE_RE.test(first)) return null;
+    return 'repair';
+}
+
+const ALREADY_BOUGHT_RE = /\b(?:already|just) (?:bought|spent|got|paid|ordered|booked)\b|\bi (?:bought|ordered|booked|paid for)\b/i;
+
+/**
+ * A turn that is plainly not a spending decision (a greeting or thanks, or "I
+ * already bought it"): its tag is null even when the model emitted one, so a
+ * badge never lands on small talk. Conservative on purpose: any other turn
+ * without a purchase check keeps whatever tag the model gave it.
+ */
+export function isNonDecisionTurn(message: string, intent: string): boolean {
+    return intent === 'greeting' || ALREADY_BOUGHT_RE.test(message);
 }
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -1232,7 +1257,12 @@ export function finalizeAtlasResponse(
     if (d.persona === 'solon') {
         const forced = solonVerdictFor(d.purchaseCheck?.verdict);
         env.verdict = forced ?? sanitizeSolonVerdict(env.verdict);
-        const conflict = forced && verdictCheck && telemetry.solonReplyPath === 'normal' ? openerConflict(textReply, forced) : null;
+        // No decision is made without a price: the tag stays null whatever the model wrote.
+        if (verdictCheck?.verdict === 'no_price') env.verdict = null;
+        // Small talk and "I already bought it" carry no badge.
+        if (!verdictCheck && isNonDecisionTurn(askText(input), d.intent.primary)) env.verdict = null;
+        // English only: the guard reads English words, so a translated reply is left alone.
+        const conflict = forced && verdictCheck && !input.languageDirective && telemetry.solonReplyPath === 'normal' ? openerConflict(textReply, forced) : null;
         if (conflict === 'repair' && verdictCheck) {
             textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona });
             telemetry.solonReplyPath = 'verdict_prose_repair';
