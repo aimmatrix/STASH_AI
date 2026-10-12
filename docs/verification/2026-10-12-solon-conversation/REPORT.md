@@ -2,7 +2,7 @@
 
 ## ROUND 2: candidate `9018b0d02b4930e34624652efff1aa012c88f514` (A1 integration after the round-1 findings)
 
-**Verdict: still not complete.** Correctness is at least as good as round 1 and the character voices are more distinct on easy cases, but Gates 2, 3 and 4 are still not met, and two small regressions appeared. Calls used 292 of the 295 allocated (candidate 134 generation + 3 judge). Held-out sha256 unchanged (`eba138b4...`); the fresh set (`fresh-cases.mjs`, sha256 `851559ff...`) was written by the supervisor before any round-2 output was viewed. Evidence: `candidate2-9018b0d0/` (GATES.md, report.md, review.json, review/).
+**Verdict: still not complete.** Correctness is at least as good as round 1 and the character voices are more distinct on easy cases, but Gates 2, 3 and 4 are still not met, and two small regressions appeared. Calls used 292 of the 295 allocated (candidate 134 generation + 3 judge). Held-out sha256 unchanged (`eba138b4...`); the fresh set (`fresh-cases.mjs`) was written by the supervisor before any round-2 output was viewed; its sha256 as recorded by the runner at run time is `f09195b7695b...` (**corrected**: this report first said `851559ff...`, a hash I took shortly before the run from a file that was edited again before the run; `candidate2-9018b0d0/meta.json` is authoritative, see `LATE-AUDIT-pass2.md`). Wherever this report says "my read", "my pass" or "manual", it means **Claude (Sonnet 5.5) reading the replies, not a human reviewer**. Evidence: `candidate2-9018b0d0/` (GATES.md, report.md, review.json, review/).
 
 | Gate | Round 2 result |
 |---|---|
@@ -25,7 +25,7 @@
 
 **Other observations**: Solon, Recap and African Mum remain easy to confuse in plain replies; Recap now speaks as "we/us" ("our buffer" for the user's own £90); hardship replies still open "Take a breath" in 6 of 7; three fresh sessions of one voice are near-identical (cross-session similarity 0.36–0.44 vs 0.26–0.33 between voices), so a voice is consistent but repeats itself across conversations; absent-allowance still says "data didn't load".
 
-**Coverage not run in round 2**: repeated samples beyond the fresh set, a device or listening check, live planned/recurring purchases. Judge calls are automated (same model family); my passes: ID blind, pairs not blind to arm.
+**Coverage not run in round 2**: repeated samples beyond the fresh set, a device or listening check, live planned/recurring purchases. Judge calls are automated (same model family); my passes (Claude reading, not a human): ID blind, pairs not blind to arm. No device, listening or TTS claim is made anywhere in this report.
 
 ---
 

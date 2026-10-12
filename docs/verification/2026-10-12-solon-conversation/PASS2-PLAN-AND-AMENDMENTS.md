@@ -1,5 +1,7 @@
 # Second-candidate evaluation: plan, sources, amendments (written BEFORE any second-candidate model call)
 
+> **ERRATUM (added later; the text below is left as written).** (1) This plan was prepared by a headless continuation that could not run Node; the pass-2 live calls were in fact executed (19:29:44Z-19:31:59Z, 134 calls, by the terminal continuation, committed as `ff63fa05`). (2) The "freeze record" `FREEZE-pass2.txt` mentioned below was NOT written before the model calls: it was produced by an offline stage0 at 19:39:30Z, after them. It has been relabelled; see `LATE-AUDIT-pass2.md` for the real chronology. No freeze claim for pass 2 rests on it. (3) The authoritative run-time hashes are those in `candidate2-9018b0d0/meta.json` (fresh set `f09195b7...`). (4) Actual calls: pass 2 used 134 generation + 3 judge; cumulative A5 = 292, not the planned 291 with 6 judge calls (blind ID: 1 judge call on 49 mixed held-out and fresh replies; pairs: baseline only, 35 pairs in two judge calls of up to 30; no fresh-only or first-candidate pair judging).
+
 Author: Agent 5 (evaluation). Status when written: harness and driver prepared; **no second-candidate model output has been seen**. This note exists so the plan, the call budget, the amendments and the limits are on record before the data.
 
 ## Sources (exact commits; nothing evaluated from a moving branch)

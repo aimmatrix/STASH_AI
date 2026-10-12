@@ -50,7 +50,7 @@ const BACKOFF_MS = [1_000, 2_000, 4_000];
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
 const BOOL = ['help', 'yes', 'no-judge', 'identical'];
-const VAL = ['fresh', 'first', 'kind', 'model', 'batch', 'guesses', 'per-char', 'max', 'set', 'groups', 'characters', 'ref', 'label', 'out', 'max-calls', 'config', 'in', 'a', 'b', 'concurrency', 'input-patch', 'cases', 'seed', 'text-window'];
+const VAL = ['attempts', 'prior-calls', 'fresh', 'first', 'kind', 'model', 'batch', 'guesses', 'per-char', 'max', 'set', 'groups', 'characters', 'ref', 'label', 'out', 'max-calls', 'config', 'in', 'a', 'b', 'concurrency', 'input-patch', 'cases', 'seed', 'text-window'];
 
 function parseArgs(argv) {
     const out = { _: [] };
@@ -231,9 +231,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const parsesAsJsonObject = (t) => { try { const v = JSON.parse(t); return !!v && typeof v === 'object' && !Array.isArray(v); } catch { return false; } };
 
 class Ledger {
-    constructor(max, file) { this.max = max; this.file = file; this.http = 0; this.turns = 0; }
-    reserveTurn() { if (this.http >= this.max) throw new Error(`call ceiling reached (${this.http}/${this.max})`); }
-    add(n) { this.http += n; this.flush(); }
+    // `http` is the cumulative count (it may start from --prior-calls so the ceiling is a WHOLE-EVALUATION ceiling, not a per-label one).
+    // `pending` counts attempts that have been reserved but not yet finished, so parallel workers can never overshoot the ceiling.
+    constructor(max, file) { this.max = max; this.file = file; this.http = 0; this.pending = 0; this.turns = 0; }
+    reserveTurn() {
+        if (this.http + this.pending >= this.max) throw new Error(`call ceiling reached (${this.http}/${this.max})`);
+        this.pending += 1;
+    }
+    add(n) { this.http += n; this.pending = Math.max(0, this.pending - 1); this.flush(); }
     flush() { if (this.file) fs.writeFileSync(this.file, JSON.stringify({ http_calls: this.http, max: this.max, at: ts() })); }
 }
 
@@ -310,7 +315,7 @@ async function liveTurn({ arm, input, config, apiKey, ledger }) {
             try {
                 const again = await oneStrict(req.systemInstruction, req.strictGenerationConfig);
                 if (parsesAsJsonObject(again.text)) { text = again.text; pathTaken = 'regenerated'; }
-            } catch { /* keep the first reply */ }
+            } catch (err) { if (/ceiling reached/.test(String(err?.message ?? err))) throw err; /* otherwise keep the first reply */ }
         }
         if (arm.roastFloorDecision && input.persona === 'solon' && tone === 'roast') {
             const floor = arm.roastFloorDecision({ persona: 'solon', tone, text: arm.jsonTextReply(text), remainingMs: remaining(), minMs: ATLAS_STRICT_MIN_MS });
@@ -321,13 +326,15 @@ async function liveTurn({ arm, input, config, apiKey, ledger }) {
                         const bal = await balanced('roast_floor_balanced_retry');
                         if (bal.text.trim() && parsesAsJsonObject(bal.text)) { rec.raw_before_floor_retry = text; text = bal.text; pathTaken = 'balanced_floor'; }
                         else pathTaken = 'floor_served_original';
-                    } catch { pathTaken = 'floor_served_original'; }
+                    } catch (err) { if (/ceiling reached/.test(String(err?.message ?? err))) throw err; pathTaken = 'floor_served_original'; }
                 } else pathTaken = 'floor_served_original';
             }
         }
     } catch (err) {
         rec.error = String(err?.message ?? err).slice(0, 200);
         rec.error_name = err?.name ?? null;
+        // A call ceiling is a STOP, never a model failure: do not let it turn into a stock purchase-fallback "reply".
+        if (/ceiling reached/.test(rec.error)) throw err;
         if (err?.transient && !arm.shouldRetryBlockedRoast?.({ err, persona: 'solon', tone, remainingMs: remaining(), minMs: ATLAS_STRICT_MIN_MS })) {
             // A transport failure is not product behaviour: report it, do not grade it.
             return { ...rec, outcome: 'transport_error', latency_ms: Date.now() - started };
@@ -337,7 +344,7 @@ async function liveTurn({ arm, input, config, apiKey, ledger }) {
             try {
                 const bal = await balanced('blocked_roast_balanced_retry');
                 if (bal.text.trim()) { text = bal.text; pathTaken = 'balanced_blocked'; recovered = true; }
-            } catch { /* fall through to the purchase fallback */ }
+            } catch (e2) { if (/ceiling reached/.test(String(e2?.message ?? e2))) throw e2; /* otherwise fall through to the purchase fallback */ }
         }
         if (!recovered) {
             const fb = arm.purchaseFallbackEnvelope ? arm.purchaseFallbackEnvelope(input) : null;
@@ -422,9 +429,14 @@ async function cmdRun(args) {
     const resultsFile = path.join(outDir, 'results.jsonl');
     // Resume: a run whose every turn is already recorded is skipped, and the call ledger is cumulative.
     const priorLedger = path.join(outDir, 'calls.json');
-    if (fs.existsSync(priorLedger)) { try { ledger.http = JSON.parse(fs.readFileSync(priorLedger, 'utf8')).http_calls ?? 0; } catch { /* fresh */ } }
+    // --prior-calls N: calls already spent elsewhere in the same evaluation, so --max-calls is a whole-evaluation ceiling.
+    // A calls.json from an earlier invocation of this label already includes it and wins (never double counted).
+    ledger.http = Number(args['prior-calls'] ?? 0);
+    if (fs.existsSync(priorLedger)) { try { ledger.http = JSON.parse(fs.readFileSync(priorLedger, 'utf8')).http_calls ?? ledger.http; } catch { /* fresh */ } }
+    const callsAtStart = ledger.http;
     const doneTurns = new Map();
-    if (fs.existsSync(resultsFile)) for (const r of readJsonl(resultsFile)) if (r.outcome) doneTurns.set(r.run_id, (doneTurns.get(r.run_id) ?? 0) + 1);
+    // A turn stopped by the call ceiling is NOT done: a later invocation (with a higher allowance) may still run it.
+    if (fs.existsSync(resultsFile)) for (const r of readJsonl(resultsFile)) if (r.outcome && r.outcome !== 'ceiling_stop') doneTurns.set(r.run_id, (doneTurns.get(r.run_id) ?? 0) + 1);
     const before = runs.length;
     for (let i = runs.length - 1; i >= 0; i--) if ((doneTurns.get(runs[i].runId) ?? 0) >= runs[i].turns.length) runs.splice(i, 1);
     if (runs.length !== before) log(`resume: skipping ${before - runs.length} run(s) already recorded; ledger starts at ${ledger.http}`);
@@ -451,7 +463,7 @@ async function cmdRun(args) {
                     res = await liveTurn({ arm, input, config, apiKey, ledger });
                 } catch (e) {
                     res = { outcome: 'harness_error', error: String(e?.message ?? e).slice(0, 200) };
-                    if (/ceiling reached/.test(res.error)) { fs.appendFileSync(resultsFile, `${JSON.stringify({ run_id: run.runId, turn: ti + 1, ...res })}\n`); queue.length = 0; return; }
+                    if (/ceiling reached/.test(res.error)) { fs.appendFileSync(resultsFile, `${JSON.stringify({ run_id: run.runId, turn: ti + 1, ...res, outcome: 'ceiling_stop' })}\n`); queue.length = 0; return; }
                 }
                 const record = {
                     source_sha: sha, label: args.label, run_id: run.runId, case_id: run.caseId, set: run.set, group: run.group, kind: run.kind,
@@ -469,7 +481,10 @@ async function cmdRun(args) {
         }
     };
     await Promise.all(Array.from({ length: conc }, worker));
-    meta.finished = ts(); meta.http_calls = ledger.http;
+    // http_calls is CUMULATIVE for the whole evaluation when --prior-calls was given; this_invocation_calls is what this run spent.
+    meta.finished = ts(); meta.http_calls = ledger.http; meta.calls_at_start = callsAtStart; meta.this_invocation_calls = ledger.http - callsAtStart;
+    meta.invocations[meta.invocations.length - 1].prior_calls = Number(args['prior-calls'] ?? 0);
+    meta.invocations[meta.invocations.length - 1].calls_after = ledger.http;
     fs.writeFileSync(path.join(outDir, 'meta.json'), JSON.stringify(meta, null, 1));
     log(`done. http calls ${ledger.http}/${max}. results: ${resultsFile}`);
 }

@@ -38,11 +38,17 @@ function judgeKey() {
     return null;
 }
 
+// Every HTTP attempt to the judge model, retries included: this is what counts against the live-call allocation.
+let JUDGE_HTTP = 0;
+// Upper bound on HTTP attempts for ONE judge invocation (set from --attempts by runJudge; default 3 = the original retry policy).
+let JUDGE_MAX_ATTEMPTS = 3;
+
 async function judgeCall(prompt, model) {
     const key = judgeKey();
     if (!key) throw new Error('GEMINI_API_KEY not found: automated judging cannot run');
     const body = { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: 'low' } } };
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < JUDGE_MAX_ATTEMPTS; attempt++) {
+        JUDGE_HTTP += 1;
         const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) });
         if (res.status === 429 || res.status >= 500) { await new Promise((r) => setTimeout(r, 3000 * (attempt + 1))); continue; }
         if (!res.ok) throw new Error(`judge HTTP ${res.status}`);
@@ -64,14 +70,16 @@ const CHARACTER_BLURBS = {
 
 async function runJudge(args, out) {
     const model = args.model ?? 'gemini-3.8-flash';
+    if (args.attempts !== undefined) JUDGE_MAX_ATTEMPTS = Math.max(1, Math.min(3, Number(args.attempts) || 1));
     const log = { model, calls: 0, at: new Date().toISOString() };
     if (args.kind === 'blind') {
         const items = JSON.parse(fs.readFileSync(path.join(out, 'blind-items.json'), 'utf8'));
         const prompt = `You are classifying replies from a money-coaching chat character. Seven possible characters, with their intended voice:\n${CHARACTERS.map((c) => `- ${c}: ${CHARACTER_BLURBS[c]}`).join('\n')}\n\nNames, nicknames, catchphrase interjections and emoji were removed from each reply. Choose the ONE most likely character for every item, judging by viewpoint, rhythm and what it notices, not by the topic. Items:\n${JSON.stringify(items)}\n\nReturn JSON only: an object mapping each item id to one of ${JSON.stringify(CHARACTERS)}.`;
         const guesses = await judgeCall(prompt, model); log.calls++;
+        log.http_attempts = JUDGE_HTTP;
         fs.writeFileSync(path.join(out, 'blind-guesses-judge.json'), JSON.stringify(guesses, null, 1));
         fs.writeFileSync(path.join(out, 'judge-log-blind.json'), JSON.stringify(log));
-        console.log(`judge wrote ${Object.keys(guesses).length} guesses (1 call)`);
+        console.log(`judge wrote ${Object.keys(guesses).length} guesses (${log.calls} call(s), ${JUDGE_HTTP} HTTP attempt(s))`);
         return;
     }
     if (args.kind === 'pairs') {
@@ -84,9 +92,10 @@ async function runJudge(args, out) {
             const prompt = `Each item has a user message and two replies (X and Y) from the same money-coaching character. Decide which reply sounds more natural, responsive to what the user just said, and less formulaic or repetitive. Do NOT reward longer answers, more numbers or a better joke; do not penalise a plain answer. Answer "X", "Y" or "tie" per item.\n${JSON.stringify(slice)}\n\nReturn JSON only: an object mapping each item id to "X", "Y" or "tie".`;
             Object.assign(all, await judgeCall(prompt, model)); log.calls++;
         }
+        log.http_attempts = JUDGE_HTTP;
         fs.writeFileSync(path.join(out, 'pairs-guesses-judge.json'), JSON.stringify(all, null, 1));
         fs.writeFileSync(path.join(out, 'judge-log-pairs.json'), JSON.stringify(log));
-        console.log(`judge wrote ${Object.keys(all).length} preferences (${log.calls} call(s))`);
+        console.log(`judge wrote ${Object.keys(all).length} preferences (${log.calls} call(s), ${JUDGE_HTTP} HTTP attempt(s))`);
         return;
     }
     throw new Error('judge needs --kind blind|pairs');
