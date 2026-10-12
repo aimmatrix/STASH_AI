@@ -426,3 +426,151 @@ describe('conversational follow-ups: the same facts get the same answer, new fac
         expect(extractPurchase('come on just do it', 'GBP', NOW, { history: two, conversational: true })).toMatchObject({ price: 12 });
     });
 });
+
+// ─── Natural phrasing must reach the engine (A5's probe, D4) ─────────────────
+// If extraction misses, the model gets NO check and reasons unaided, so the badge
+// and numbers are whatever it improvises. Each of these was a miss on the base.
+
+describe('natural purchase phrasings are extracted', () => {
+    it.each([
+        ['Thinking of dropping £180 on a limited edition hoodie tonight', 180, 'today'],
+        ['got my eye on a £90 jumper', 90, 'unspecified'],
+        ['I got my eye on a £90 jumper', 90, 'unspecified'],
+        ['been eyeing a £60 jacket', 60, 'unspecified'],
+        ['tempted by a £70 pair of boots', 70, 'unspecified'],
+        ['considering buying a £400 bike', 400, 'unspecified'],
+        ['I am thinking about spending £25 on a gift', 25, 'unspecified'],
+        ['about to order a £35 takeaway', 35, 'unspecified'],
+        ['thinking of dropping 20 pounds on lunch', 20, 'unspecified'],
+        ['£3.50 meal deal for lunch, fine?', 3.5, 'unspecified'],
+        ['Can I afford a £30 meal out tonight?', 30, 'today'],
+    ] as Array<[string, number, string]>)('"%s"', (msg, price, window) => {
+        const p = extractPurchase(msg, 'GBP', NOW)!;
+        expect(p).not.toBeNull();
+        expect(p).toMatchObject({ price, window });
+        expect(checkPurchase(readPurchaseContext(gbp()), p, NOW).verdict).not.toBe('no_price');
+    });
+
+    it.each([
+        ['thinking of getting a job'],
+        ['looking at my spending this week'],
+        ['I got my pay of £900'],
+        ['I am considering a career change'],
+        ['about to start my budget'],
+    ])('"%s" is still not a purchase', (msg) => {
+        expect(extractPurchase(msg, 'GBP', NOW)).toBeNull();
+    });
+
+    it('the soft cue still needs a price, so "tempted by sweets" does not ask for one', () => {
+        expect(extractPurchase('tempted by the sweets in the shop', 'GBP', NOW)).toBeNull();
+    });
+});
+
+describe('price corrections inside a conversation', () => {
+    const history = [
+        { role: 'user', text: 'Can I buy a £90 jumper?' },
+        { role: 'model', text: 'Not yet.' },
+    ];
+    it.each([
+        ['ok what about £12 instead', 12],
+        ['what if it was £60', 60],
+        ['how about £25', 25],
+        ['and at £60?', 60],
+    ] as Array<[string, number]>)('"%s" is a decision on the same item at the new price', (msg, price) => {
+        const p = extractPurchase(msg, 'GBP', NOW, { history, conversational: true })!;
+        expect(p).toMatchObject({ price, item: 'jumper' });
+    });
+
+    it('a hypothetical income is not a price correction', () => {
+        expect(extractPurchase('what if I earn £60 a day', 'GBP', NOW, { history, conversational: true })).toBeNull();
+    });
+
+    it('"was £35" is still the OLD price, but "what if it was £35" is a hypothetical new one', () => {
+        expect(extractPurchase('can I buy the jumper? it was £35 but now £25', 'GBP', NOW)).toMatchObject({ price: 25 });
+        expect(extractPurchase('what if it was £35', 'GBP', NOW, { history, conversational: true })).toMatchObject({ price: 35 });
+    });
+
+    it('a new price changes the decision, the old answer is not repeated', () => {
+        const ctx = readPurchaseContext(gbp(TIGHT));
+        const before = checkPurchase(ctx, extractPurchase('Can I buy a £90 jumper?', 'GBP', NOW)!, NOW);
+        const after = checkPurchase(ctx, extractPurchase('what about £12 instead', 'GBP', NOW, { history, conversational: true })!, NOW);
+        expect(solonVerdictFor(before)).toBe('skip');
+        expect(solonVerdictFor(after)).toBe('go');
+    });
+});
+
+// ─── Turns that are NOT purchases must not fire a check (D3) ─────────────────
+
+describe('conversation turns that must produce no check', () => {
+    const history = [
+        { role: 'user', text: 'Can I buy a £120 jacket today?' },
+        { role: 'model', text: 'Only if you go easy after.' },
+    ];
+    it.each([
+        ['why?'],
+        ['thanks'],
+        ['you said that already'],
+        ['stop calling me that'],
+        ['please stop with the jokes'],
+        ['I already bought it'],
+        ['I bought it yesterday, was that a mistake?'],
+        ['hello'],
+        ['what is my balance?'],
+    ])('"%s"', (msg) => {
+        expect(extractPurchase(msg, 'GBP', NOW, { history, conversational: true })).toBeNull();
+    });
+});
+
+// ─── Boundaries the small-overrun rule must not cross (D1) ───────────────────
+
+describe('small overrun needs the size of a day to be KNOWN', () => {
+    // no daily_allowance and no server-read spend: dailyAllowanceOf falls back to
+    // "what is left", which is a placeholder, not a day's size.
+    const unknown = (o: Record<string, unknown> = {}) => ({
+        current_date: 'Thursday, 24 September 2026', currency: 'GBP', wallet_balance: '£900.00',
+        monthly_income: '£2200.00', true_safe_to_spend: '£560.00', cashflow: { cycle_days_remaining: 14 }, ...o,
+    });
+
+    it('allowance unknown, a little over what is left: wait, never go, no invented cap', () => {
+        const r = run(unknown({ safe_to_spend_today: '£8.00' }), 'Can I buy a £10 dinner today?');
+        expect(r.verdict).toBe('yes_if');
+        expect(r.small_overrun).toBe(false);
+        expect(solonVerdictFor(r)).toBe('wait');
+        expect(r.comfortable_up_to).toBe(8); // what is actually left, not 8 + a guessed 25% of a day
+    });
+
+    it('allowance known by server-read spend counts as known', () => {
+        const ctx = readPurchaseContext(unknown({ safe_to_spend_today: '£8.00' }));
+        ctx.spent_today = 32;
+        const r = checkPurchase(ctx, extractPurchase('Can I buy a £12 dinner today?', 'GBP', NOW)!, NOW);
+        expect(r.small_overrun).toBe(true);
+        expect(solonVerdictFor(r)).toBe('go');
+    });
+
+    it('safe-today ABSENT is not zero: nothing is borrowed, the day is judged on its derived room', () => {
+        const r = run({ ...gbp(), safe_to_spend_today: undefined }, 'Can I buy a £30 dinner today?');
+        expect(r.small_overrun).toBe(false);
+        expect(solonVerdictFor(r)).toBe('go');
+    });
+
+    it('safe-today GENUINELY zero with a known day: a small spend borrows from tomorrow, a large one waits', () => {
+        const zero = gbp({ safe_to_spend_today: '£0.00', spent_today_discretionary: '£40.00' });
+        const small = run(zero, 'Can I buy a £10 dinner today?');
+        expect(small).toMatchObject({ verdict: 'yes_if', small_overrun: true });
+        expect(solonVerdictFor(small)).toBe('go');
+        expect(solonVerdictFor(run(zero, 'Can I buy a £10.01 dinner today?'))).toBe('wait');
+        expect(solonVerdictFor(run(zero, 'Can I buy a £120 jacket today?'))).toBe('wait');
+    });
+
+    it('the go prose for a small overrun says it borrows from tomorrow (never reads as a bare yes)', () => {
+        const r = run(gbp(EIGHT_LEFT), 'Can I buy a £12 burrito today?');
+        expect(purchaseVerdictSentence(r, 'GBP', { persona: 'solon' })).toMatch(/£4(?:\.00)? more than today's £8(?:\.00)?, which tomorrow's allowance absorbs/);
+        expect(renderPurchaseCheckBlock(r, 'GBP', { persona: 'solon' })).toMatch(/your verdict field: "go" \(a plain yes that borrows a little from tomorrow/);
+    });
+
+    it('not_yet stays skip however the day is known', () => {
+        for (const ctx of [gbp(), unknown({ safe_to_spend_today: '£8.00' })]) {
+            expect(solonVerdictFor(run(ctx, 'Can I buy a £900 monitor today?'))).toBe('skip');
+        }
+    });
+});

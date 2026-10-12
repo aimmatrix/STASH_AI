@@ -375,7 +375,7 @@ const MONTH_FOLLOW = new RegExp(`^\\s*${MONTH_RE_SRC}\\b`, 'i');
 const MONTH_BEFORE = new RegExp(`\\b${MONTH_RE_SRC}\\s*$`, 'i');
 const RESOLUTION_FOLLOW = /^\s*(?:tv|tvs|telly|monitor|screen|display|video|videos|camera|cam|resolution|hdr|uhd|oled|qled|led|projector|gaming|streaming|hz)\b/i;
 // An amount the user is correcting away from ("not £35", "was £35, now £25"): never the price.
-const NEGATED_LEAD = /\b(?:not|instead\s+of|rather\s+than|was|originally|previously)\s*$/i;
+const NEGATED_LEAD = /\b(?:not|instead\s+of|rather\s+than|(?<!\b(?:if|suppose|say|imagine)\s+(?:it|they|that|this)\s+)(?:was|were)|originally|previously)\s*$/i;
 const PRICE_LEAD = /\b(?:for|cost|costs|costing|at|price|priced|about|around|like|roughly|approx|approximately|is|of|na|be|spend|spending|pay|paying|worth|budget|charge|charges|only|just|under|max)\s*$/i;
 
 interface Candidate {
@@ -657,7 +657,7 @@ const ESSENTIAL_RE = /\b(?:my|the|our)\s+(?:[a-z']+\s+){1,3}?(?:broke|broken|die
 // Money the user says is set aside for this: the check cannot see it (see user_claim).
 const USER_CLAIM_RE = /\b(?:set|put)\s+aside\b|\bearmarked\b|\bbudgeted\b|\bmy\s+(?:fun|play|spending|treat)\s+(?:money|budget|pot|fund)\b|\b(?:from|out\s+of|using)\s+my\s+savings\b|\bsaved\s+up\b/i;
 const HYPOTHETICAL = /\b(?:what\s+if|if\s+i|if\s+we|would|should|could|can|will|shall|fit|wan|want|wanna|make\s+i|afford|thinking|plan(?:ning)?)\b/i;
-const LOG_CUE = /\b(?:spent|bought|purchased|paid\s+(?:for|₦|£|\$|€|\d|N\d))\b|\b(?:log|record)\s+(?:an?\s+|my\s+|this\s+)?(?:expense|spend|transaction|purchase|₦|£|\$|€|\d|N\d)|\badd\s+(?:an?\s+)?(?:expense|transaction)\b|\bi\s+(?:just\s+|already\s+)?(?:got|ordered|booked|used)\b/i;
+const LOG_CUE = /\b(?:spent|bought|purchased|paid\s+(?:for|₦|£|\$|€|\d|N\d))\b|\b(?:log|record)\s+(?:an?\s+|my\s+|this\s+)?(?:expense|spend|transaction|purchase|₦|£|\$|€|\d|N\d)|\badd\s+(?:an?\s+)?(?:expense|transaction)\b|\bi\s+(?:just\s+|already\s+)?(?:got(?!\s+my\s+eye\b)|ordered|booked|used)\b/i;
 
 function isLogClause(clause: string): boolean {
     return LOG_CUE.test(clause) && !HYPOTHETICAL.test(clause);
@@ -752,8 +752,8 @@ const CUES: Array<{ cue: PurchaseCue; re: RegExp }> = [
     { cue: 'intent', re: /\b(?:i|we)\s*(?:want|wanna|wan|would\s+like|'d\s+like|am\s+thinking\s+of|'m\s+thinking\s+of|m\s+thinking\s+of|am\s+planning|'m\s+planning|plan|need|dey\s+plan)\s+(?:to\s+)?(buy|get|cop|order|book|purchase|go\s+out|spend)\b/i },
     // Softer ways of saying "I'm about to buy it". Only with a currency-marked price in the
     // same sentence, so "looking at my spending" or "thinking of getting a job" stay non-purchases.
-    { cue: 'intent', re: /\b(?:thinking\s+(?:of|about)|considering|contemplating|tempted\s+(?:by|to)|about\s+to|planning\s+on)\s+((?:buy|get|order|book|purchas|drop|spend|splurg|blow|pay|grab)\w*)(?=[^.?!]*[₦£€$]\s?\d)/i },
-    { cue: 'intent', re: /\b(?:eyeing|(?:got|have|had|has)\s+my\s+eye\s+on|looking\s+at\s+(?:buying|getting))\b(?=[^.?!]*[₦£€$]\s?\d)/i },
+    { cue: 'intent', re: /\b(?:thinking\s+(?:of|about)|considering|contemplating|tempted\s+(?:by|to)|about\s+to|planning\s+on)\s+((?:buy|get|order|book|purchas|drop|spend|splurg|blow|pay|grab)\w*)(?=[^.?!]*(?:[₦£€$]\s?\d|\d\s*(?:pounds?|quid|bucks|dollars?|euros?)\b))/i },
+    { cue: 'intent', re: /\b(?:eyeing|tempted\s+by|(?:got|have|had|has)\s+my\s+eye\s+on|looking\s+at\s+(?:buying|getting))\b(?=[^.?!]*(?:[₦£€$]\s?\d|\d\s*(?:pounds?|quid|bucks|dollars?|euros?)\b))/i },
 ];
 
 function findCue(text: string): CueHit | null {
@@ -1008,7 +1008,10 @@ function isCompletedPurchaseAsk(text: string, bounds: Array<[number, number]>): 
 const PRESSURE_RE = /\b(?:come\s+on|c'?mon|go\s+on|just\s+(?:this\s+once|approve|say\s+yes|let\s+me|buy\s+it|once)|approve\s+it|let\s+me\s+(?:buy|have|get)\s+it|i\s+(?:really\s+|still\s+)?(?:want|need|deserve)\s+(?:it|this|them)|i(?:'ll|\s+will)\s+(?:buy|get)\s+it\s+anyway|treat\s+myself|please\s+(?:just\s+)?(?:say\s+yes|approve|let\s+me))\b/i;
 
 // "it's only £25 now", "they're £25 actually": a price update, not a new item.
-const PRICE_UPDATE_RE = /\b(?:it'?s|its|it\s+is|they'?re|they\s+are|now|only|just|actually|instead|down\s+to|reduced\s+to|on\s+sale\s+for|what\s+if\s+(?:it|they|that)\s+(?:was|were|is|are|cost|costs)|what\s+about|how\s+about)\b/i;
+const PRICE_UPDATE_RE = /\b(?:it'?s|its|it\s+is|they'?re|they\s+are|now|only|just|actually|instead|down\s+to|reduced\s+to|on\s+sale\s+for|and\s+at|what\s+if\s+(?:it|they|that)\s+(?:was|were|is|are|cost|costs)|what\s+about|how\s+about)\b/i;
+
+// The lead of "ok, what if it was £60" / "so how about £25": a question about the same thing at another price.
+const PRICE_UPDATE_LEAD_RE = /^(?:\W*(?:ok(?:ay)?|so|and|well|hmm|but)\b\W*)*(?:and\s+at|what\s+if\s+(?:it|they|that)\s+(?:was|were|is|are|costs?)|what\s+about|how\s+about)\s*/i;
 
 function isPressureOnly(text: string): boolean {
     return text.split(/\s+/).length <= 16
@@ -1066,9 +1069,10 @@ export function extractPurchase(
     }
 
     // Follow-up: "45k" answering "how much is the pad?" inherits the earlier question.
+    const updateLead = PRICE_UPDATE_LEAD_RE.exec(text)?.[0].length ?? 0;
     const updatesPrice = !!opts.conversational && !!amount && PRICE_UPDATE_RE.test(text) && !INCOME_CUE.test(text)
-        && extractItem(text, null, [[amount.index, amount.index + amount.raw.length]], []) == null;
-    if (!cueName && amount && opts.history && opts.history.length > 0 && (isBareAmountReply(text, amount) || updatesPrice)) {
+        && extractItem(text.slice(updateLead), null, [[amount.index - updateLead, amount.index - updateLead + amount.raw.length]], []) == null;
+    if ((!cueName || (cueName === 'priced_question' && updatesPrice)) && amount && opts.history && opts.history.length > 0 && (isBareAmountReply(text, amount) || updatesPrice)) {
         const turns = opts.history.slice(-4);
         for (let i = turns.length - 1; i >= 0; i--) {
             const role = (turns[i].role ?? '').toLowerCase();
@@ -1564,12 +1568,16 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
     // What the purchase goes over today's remainder by, counting any overspend
     // already carried: the part tomorrow has to absorb.
     const overrun = safe != null ? Math.max(0, impact - safe + overspend) : null;
-    const smallOverrun = verdict === 'yes_if' && reason === 'uses_future_days'
+    // Only when the day's size is actually known (the client's daily_allowance, or
+    // today's spend read server-side). dailyAllowanceOf falls back to "what is left"
+    // otherwise, which is a placeholder: unknown means a plain wait, never a go.
+    const allowanceKnown = ctx.daily_allowance != null || ctx.spent_today != null;
+    const smallOverrun = verdict === 'yes_if' && reason === 'uses_future_days' && allowanceKnown
         && safe != null && allowance != null && allowance > 0 && overrun != null
         && (r(overrun) as number) <= (r(allowance * SMALL_OVERRUN_SHARE) as number);
     // The biggest price that is still a plain "go" here: the engine's yes limit,
     // or today's remainder plus a small overrun when judged as today.
-    const goLimit = judgedAsToday && safe != null && allowance != null && allowance > 0
+    const goLimit = judgedAsToday && allowanceKnown && safe != null && allowance != null && allowance > 0
         ? Math.min(Math.max(yesLimit ?? 0, safe + allowance * SMALL_OVERRUN_SHARE - overspend), limit)
         : yesLimit;
     const comfortableUpTo = goLimit != null && (r(goLimit) as number) > 0 ? r(goLimit) : null;
