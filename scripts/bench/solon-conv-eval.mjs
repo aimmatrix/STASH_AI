@@ -511,7 +511,16 @@ function summarize(graded) {
     const checks = {};
     for (const g of ok) for (const c of [...g.grade.critical, ...g.grade.failed]) { const k = c.split(':')[0]; checks[k] = (checks[k] ?? 0) + 1; }
     const words = ok.map((g) => g.grade.metrics.words).filter(Number.isFinite);
+    // Finalizer telemetry, counted generically so a newly added repair/fallback flag shows up without code changes here.
+    const tele = {};
+    for (const g of ok) {
+        for (const [k, v] of Object.entries(g.telemetry ?? {})) {
+            if (v === true) tele[k] = (tele[k] ?? 0) + 1;
+            else if (typeof v === 'string' && v && v.length <= 40 && !['shape', 'rawType'].includes(k)) { const key = `${k}=${v}`; tele[key] = (tele[key] ?? 0) + 1; }
+        }
+    }
     return {
+        telemetry_counts: tele,
         turns: graded.length, graded: ok.length, non_ok: graded.length - ok.length,
         critical_turns: critical.length, failed_turns: failed.length, suspect_turns: suspect.length,
         clean_turns: ok.filter((g) => !g.grade.critical.length && !g.grade.failed.length).length,
@@ -598,6 +607,7 @@ function reportMarkdown(meta, graded, sum, conv, dist, vt, rep) {
     L.push(`| ${sum.turns} | ${sum.graded} | ${sum.clean_turns} | ${sum.critical_turns} | ${sum.failed_turns} | ${sum.suspect_turns} | ${sum.non_ok} |`);
     L.push('', `Reply path (raw vs degraded): ${Object.entries(sum.paths).map(([k, v]) => `${k} ${v}`).join(', ')}.`);
     L.push(`Latency p50 ${sum.latency_ms.p50} ms, p95 ${sum.latency_ms.p95} ms (n=${sum.latency_ms.n}${sum.latency_ms.n < 40 ? ', small sample' : ''}). Prompt ${Math.round(sum.prompt_chars_mean)} chars; tokens in/out/thought ${Math.round(sum.tokens_mean.in)}/${Math.round(sum.tokens_mean.out)}/${Math.round(sum.tokens_mean.thought)}. Extra model calls (retry/regenerate): ${sum.extra_model_calls}. Reply words mean ${sum.words_mean?.toFixed(1)}, p95 ${sum.words_p95}.`);
+    L.push('', `Finalizer telemetry (turns where a flag was true / a label was set): ${Object.entries(sum.telemetry_counts).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}.`);
     L.push('', '## Check counts (critical + failed)', '', Object.entries(sum.check_counts).sort((a, b) => b[1] - a[1]).map(([k, v]) => `- ${k}: ${v}`).join('\n') || 'None.');
     L.push('', '## Verdict distribution by group/kind (finalized public verdict)', '', '| group/kind | n | go | wait | skip | null |', '|---|---|---|---|---|---|');
     for (const [k, v] of Object.entries(vt)) L.push(`| ${k} | ${v.n} | ${v.go} | ${v.wait} | ${v.skip} | ${v.null} |`);
