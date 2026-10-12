@@ -431,6 +431,12 @@ export function conversationRepetition(replies, { ignore = [] } = {}) {
     const counts = {};
     for (const k of keys) if (k) counts[k] = (counts[k] ?? 0) + 1;
     const maxOpener = Math.max(0, ...Object.values(counts));
+    // Formula opener: the first three words as written, so "Only if you go super light" and "Only if you go easy after"
+    // are the same opener (an adverb swapped inside one formula is not variation). Bare decision words (<= 3 words) are exempt.
+    const fkeys = replies.map((r) => (wordCount(firstSentence(maskReply(r))) <= 3 ? '' : formulaOpener(r)));
+    const fcounts = {};
+    for (const k of fkeys) if (k) fcounts[k] = (fcounts[k] ?? 0) + 1;
+    const maxFormula = Math.max(0, ...Object.values(fcounts));
     const sigs = replies.map(structureSignature);
     const sigCounts = {};
     for (const s of sigs) sigCounts[s] = (sigCounts[s] ?? 0) + 1;
@@ -447,6 +453,9 @@ export function conversationRepetition(replies, { ignore = [] } = {}) {
         structure_share: replies.length ? Number((maxSig / replies.length).toFixed(2)) : 0,
         repeated_phrases: phrases,
         gate4_opener_ok: maxOpener <= 2,
+        max_same_formula_opener: maxFormula,
+        formula_opener_counts: Object.fromEntries(Object.entries(fcounts).filter(([, v]) => v > 1)),
+        gate4_formula_ok: maxFormula <= 2,
     };
 }
 

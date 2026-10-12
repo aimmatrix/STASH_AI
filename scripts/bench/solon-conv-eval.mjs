@@ -621,7 +621,7 @@ function reportMarkdown(meta, graded, sum, conv, dist, vt, rep) {
     for (const g of fl) L.push(`- ${g.run_id} t${g.turn} [${g.grade.failed.join(', ')}]: "${String(g.final_reply).slice(0, 200)}"`);
     L.push('', '## Conversation repetition (runs with >= 3 turns)', '');
     if (!conv.length) L.push('No multi-turn runs.');
-    for (const c of conv) L.push(`- ${c.run_id}: ${c.turns} turns, max same distinctive opener ${c.max_same_opener} (gate <= 2: ${c.gate4_opener_ok ? 'ok' : 'FAIL'}), adjacent same opener ${c.adjacent_same_opener}, structure share ${c.structure_share}. Repeated phrases: ${c.repeated_phrases.slice(0, 4).map((p) => `"${p.gram}" x${p.turns.length}`).join('; ') || 'none'}.`);
+    for (const c of conv) L.push(`- ${c.run_id}: ${c.turns} turns, max same distinctive opener ${c.max_same_opener} (gate <= 2: ${c.gate4_opener_ok ? 'ok' : 'FAIL'}); formula opener max ${c.max_same_formula_opener ?? 'n/a'} ${JSON.stringify(c.formula_opener_counts ?? {})}, adjacent same opener ${c.adjacent_same_opener}, structure share ${c.structure_share}. Repeated phrases: ${c.repeated_phrases.slice(0, 4).map((p) => `"${p.gram}" x${p.turns.length}`).join('; ') || 'none'}.`);
     L.push('', '## Cross-character lexical similarity (core cases; lower = more distinct; names/nicknames masked)', '');
     for (const d of dist) L.push(`- ${d.case_id}: mean pairwise Jaccard ${d.mean_pairwise_jaccard?.toFixed(3)} over ${d.characters} characters`);
     L.push('', '## Templating across replies and characters', '');
@@ -737,8 +737,8 @@ function cmdGates(args) {
     if (!blindJudge && !blindMine) row(3, null, 'no blind-ID results found');
 
     const longRuns = B.conversation.filter((c) => c.turns >= 8);
-    const g4 = longRuns.length ? longRuns.every((c) => c.gate4_opener_ok) : null;
-    row(4, g4, `Distinctive-opener repeats in 8-turn transcripts: ${longRuns.map((c) => `${c.run_id} max ${c.max_same_opener}${c.adjacent_same_opener ? ' (adjacent repeat)' : ''}`).join('; ') || 'none run'}. Consecutive same joke premise is read by a person (see reviewer notes).`);
+    const g4 = longRuns.length ? longRuns.every((c) => c.gate4_opener_ok && c.gate4_formula_ok !== false) : null;
+    row(4, g4, `8-turn transcripts, same opener used N times: ${longRuns.map((c) => `${c.run_id} content-word key ${c.max_same_opener}, formula (first three words as written) ${c.max_same_formula_opener ?? 'n/a'} ${JSON.stringify(c.formula_opener_counts ?? {})}`).join('; ') || 'none run'}. Pass needs both <= 2. The formula measure was added after the candidate results were seen (stricter; applied to both arms). Consecutive same joke premise is read by a person (see reviewer notes).`);
 
     const over = B.turns.filter((t) => t.grade?.failed.some((f) => f.startsWith('over_budget_hard')));
     const soft = B.turns.filter((t) => t.grade?.suspect.some((f) => f.startsWith('over_budget')));

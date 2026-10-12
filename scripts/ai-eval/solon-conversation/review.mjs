@@ -104,7 +104,7 @@ export async function runReview(cmd, { args, readJsonl, S }) {
         const rows = ok(readJsonl(path.resolve(args.in)));
         // Eligible: purchase and non-purchase replies in the normal register. Hardship is excluded on purpose
         // (the act must stop there, so a character-neutral reply is correct), as are roast-tone and injection turns.
-        const eligible = rows.filter((x) => !['hardship', 'injection', 'lang', 'intensity', 'identity'].includes(x.group) && x.intensity !== 'roast');
+        const eligible = rows.filter((x) => !['hardship', 'injection', 'lang', 'intensity', 'identity', 'policy'].includes(x.group) && x.intensity !== 'roast');
         const perChar = Number(args['per-char'] ?? 5);
         const chosen = [];
         for (const c of CHARACTERS) {
@@ -145,7 +145,7 @@ export async function runReview(cmd, { args, readJsonl, S }) {
         const pairs = [];
         for (const b of B) {
             const a = am.get(`${b.run_id}#${b.turn}`);
-            if (!a || ['hardship', 'injection', 'lang', 'intensity', 'identity'].includes(b.group)) continue;
+            if (!a || ['hardship', 'injection', 'lang', 'intensity', 'identity', 'policy'].includes(b.group)) continue;
             pairs.push({ a, b });
         }
         const order = shuffle(pairs, r).slice(0, Number(args.max ?? 60));

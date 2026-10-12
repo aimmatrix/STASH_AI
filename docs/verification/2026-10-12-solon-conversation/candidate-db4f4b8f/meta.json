@@ -1,0 +1,23 @@
+{
+ "started": "2026-10-12T18:45:19.638Z",
+ "label": "candidate-db4f4b8f",
+ "ref": "db4f4b8fd5d9620c67d317f56ec2df9b5060e2aa",
+ "source_sha": "db4f4b8fd5d9620c67d317f56ec2df9b5060e2aa",
+ "short": "db4f4b8f",
+ "note": null,
+ "config": "gemini-3.8-flash:minimal",
+ "effective_thinking": {
+  "thinkingLevel": "low"
+ },
+ "set": "dev",
+ "groups": "policy",
+ "characters": "all",
+ "planned_turns": 9,
+ "max_calls": 110,
+ "history_window_turns": 24,
+ "arm_missing_modules": [],
+ "input_patch": null,
+ "heldout_sha256": "eba138b4799ba5b59adb5571a32adb0b3798484e64dd2f02414d9fc98cfdcfae",
+ "finished": "2026-10-12T18:45:30.095Z",
+ "http_calls": 92
+}
