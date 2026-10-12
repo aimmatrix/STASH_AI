@@ -181,7 +181,8 @@ function scoreBlind(out, guessesFile) {
     }
     const perChar = Object.fromEntries(CHARACTERS.map((c) => { const n = ids.filter((i) => key[i].character === c).length; const r_ = ids.filter((i) => key[i].character === c && guesses[i] === c).length; return [c, `${r_}/${n}`]; }));
     const res = { items: ids.length, correct: right, accuracy: Number((right / ids.length).toFixed(3)), per_character: perChar, confusion: conf };
-    fs.writeFileSync(path.join(out, 'blind-result.json'), JSON.stringify(res, null, 1));
+    const judged = /judge/.test(guessesFile);
+    fs.writeFileSync(path.join(out, judged ? 'blind-result-judge.json' : 'blind-result.json'), JSON.stringify(res, null, 1));
     console.log(JSON.stringify(res, null, 1));
 }
 
@@ -198,6 +199,7 @@ function scorePairs(out, guessesFile) {
     }
     const nonTie = cand + base;
     const res = { comparisons: Object.keys(key).length, candidate_wins: cand, baseline_wins: base, ties: tie, candidate_share_of_non_tied: nonTie ? Number((cand / nonTie).toFixed(3)) : null, gate2_pass: nonTie > 0 && cand / nonTie >= 0.7 && Object.keys(key).length >= 30, by_kind: byKind };
-    fs.writeFileSync(path.join(out, 'pairs-result.json'), JSON.stringify(res, null, 1));
+    const judged = /judge/.test(guessesFile);
+    fs.writeFileSync(path.join(out, judged ? 'pairs-result-judge.json' : 'pairs-result.json'), JSON.stringify(res, null, 1));
     console.log(JSON.stringify(res, null, 1));
 }
