@@ -1400,7 +1400,7 @@ export default function SolonCall() {
                 subtitle: callPrompt
                     ?? (muted
                         ? translateUiString('Mic muted — tap the mic to reply')
-                        : translateUiString('Tap the orb to cut in')),
+                        : translateUiString('Tap to cut in')),
             };
         }
         if (muted) {
