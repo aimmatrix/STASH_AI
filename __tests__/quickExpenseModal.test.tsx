@@ -65,7 +65,15 @@ jest.mock('../lib/notificationService', () => ({ cancelDailyCheckInReminder: jes
 jest.mock('../lib/loggingReminder', () => ({ cancelTodaysLoggingReminder: jest.fn(async () => {}) }));
 jest.mock('../lib/subscriptionDetector', () => ({ confirmSubscription: jest.fn(async () => true) }));
 jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn(async () => {}) }));
-jest.mock('../lib/offlineQueue', () => ({ enqueue: jest.fn(async () => {}), dequeue: jest.fn(async () => {}), holdForLiveSave: jest.fn(() => jest.fn()) }));
+jest.mock('../lib/offlineQueue', () => ({
+    enqueue: jest.fn(async () => {}), dequeue: jest.fn(async () => {}), holdForLiveSave: jest.fn(() => jest.fn()),
+    markBalanceApplied: jest.fn(async () => {}),
+    // Same rule as lib/offlineQueue (requireActual would load NetInfo's native module).
+    isPermanentFailure: (error: { code?: unknown } | null) => {
+        const code = String(error?.code ?? '');
+        return code === '42703' || code === '42P01' || code === '42883' || /^(22|23)\d{3}$/.test(code);
+    },
+}));
 jest.mock('../lib/solonTrigger', () => ({ evaluateTransactionForSolon: jest.fn(async () => {}) }));
 jest.mock('../lib/cache/persistentCache', () => ({ invalidate: jest.fn(async () => {}), buildKey: (...p: string[]) => p.join(':') }));
 jest.mock('../lib/analytics', () => ({
