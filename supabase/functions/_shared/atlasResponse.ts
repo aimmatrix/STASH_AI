@@ -386,7 +386,7 @@ export function sliceJsonEnvelope(text: string): string {
  * (design/eval-cases.json regex_library.false_claim) plus "fixed", "sorted"
  * and "amended", which it misses ("Got it, fixed that entry to ₦3,100").
  */
-export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'?ll go ahead and)\s+(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|transferred|topped up|cleared|fixed|sorted|amended|planned(?=\s+(?:[£$€₦]|\d|it\b|that\b|this\b|tonight\b|today\b|tomorrow\b))|set(?!\s+(?:out|aside))|put(?!\s+together))\b|\b(?:has|have|is|was|were)\s+(?:now\s+)?been\s+(?:deleted|removed|updated|changed|created|added|logged|saved|recorded|corrected|adjusted|edited|moved|set)\b|\b(?:all done|logged it|done and dusted)\b|^\s*done\b/im;
+export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'?ll go ahead and)\s+(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|transferred|topped up|cleared|fixed|sorted|amended|planned(?=\s+(?:[£$€₦]|\d|it\b|that\b|this\b|tonight\b|today\b|tomorrow\b))|set(?!\s+(?:out|aside))|put(?!\s+together))\b|\b(?:has|have|is|was|were)\s+(?:now\s+)?been\s+(?:deleted|removed|updated|changed|created|added|logged|saved|recorded|corrected|adjusted|edited|moved|set)\b|\b(?:all done|logged it|done and dusted)\b|^\s*done\b(?!\s+(?:is\s+done|and\s+done|with\s+(?:the\s+)?(?:lecture|jokes?|comedy|dwelling|worrying)\b|for\s+the\s+day\b))/im;
 
 /**
  * A bare completion claim at the start of a sentence ("Got it, updated that
@@ -400,7 +400,7 @@ const COMPOUND_TAIL_CLAIM_RE = /(?:,|;|\band)\s+(?:i(?:'ve| have)\s+)?(?:added|c
  * cut back and saved £40" says nothing about memory and is never a claim.
  */
 const COMPOUND_MEMORY_CLAIM_RE = new RegExp(`^(?=[\\s\\S]*${MEMORY_WORDING_RE.source})(?=[\\s\\S]*${COMPOUND_TAIL_CLAIM_RE.source})`, 'i');
-const BARE_CLAIM_RE = /^\s*(?:(?:got it|ok(?:ay)?|sure|right|nice|perfect|all set|no wahala|sorted)[,!.:\s-]+)?(?:updated|logged|deleted|removed|changed|corrected|added|saved|recorded|fixed|amended|edited|done)\b/i;
+const BARE_CLAIM_RE = /^\s*(?:(?:got it|ok(?:ay)?|sure|right|nice|perfect|all set|no wahala|sorted)[,!.:\s-]+)?(?:updated|logged|deleted|removed|changed|corrected|added|saved|recorded|fixed|amended|edited|done(?!\s+(?:is\s+done|and\s+done|with\s+(?:the\s+)?(?:lecture|jokes?|comedy|dwelling|worrying)\b|for\s+the\s+day\b)))\b/i;
 
 /** They asked to delete something ("delete the cinema one", "comot am"). */
 const DELETE_ASK_RE = /\b(?:delete|remove|erase|wipe|comot|get rid of|take (?:it|that|this) off)\b/i;
@@ -607,8 +607,8 @@ export interface AtlasTurnTelemetry {
     /**
      * Solon only (null on Atlas): how this FINAL reply was produced by the
      * finaliser. 'normal' = the model's own text, untouched by the verdict
-     * guards; 'text_rewrite' = a "Yes, if…" opener was rewritten to match a
-     * wait tag; 'verdict_prose_repair' = the model's opening contradicted the
+     * guards (a qualified approval is never rewritten); 'verdict_prose_repair'
+     * = the model's opening contradicted the
      * forced tag, so the server's plain verdict sentence replaced the reply;
      * 'purchase_fallback_empty' = the model said nothing and the server's plain
      * verdict sentence stands in. The proxy adds the retry/failed-call paths.
@@ -616,7 +616,7 @@ export interface AtlasTurnTelemetry {
     solonReplyPath: SolonFinalizerPath | null;
 }
 
-export type SolonFinalizerPath = 'normal' | 'text_rewrite' | 'verdict_prose_repair' | 'purchase_fallback_empty';
+export type SolonFinalizerPath = 'normal' | 'verdict_prose_repair' | 'purchase_fallback_empty';
 
 function parseObject(text: string): Record<string, unknown> | null {
     try {
@@ -895,25 +895,6 @@ const LOG_INVITE_RE = /\bwhat\s+(?:did|have)\s+you\s+spen[dt]\b|\blog\s+(?:what|
 
 // ── Solon verdict ────────────────────────────────────────────────────────────
 
-const YES_OPENER_RE = /^(\s*)(?:(?:yes|yeah|yep|yup|sure)\b|go for it\b)[\s,!.:;—-]*/i;
-
-/**
- * The verdict tag says wait or skip, so the reply must not open with "Yes".
- * "Yes, if you go easy after" → "Only if you go easy after"; "Yes, but…" →
- * "Maybe, but…"; a bare "Yes." → "Not yet.".
- */
-export function withoutYesOpener(text: string, verdict: 'wait' | 'skip'): string {
-    const m = text.match(YES_OPENER_RE);
-    if (!m) return text;
-    const rest = text.slice(m[0].length);
-    const lead = m[1];
-    if (/^(?:but\s+)?(?:only\s+)?if\b/i.test(rest)) return `${lead}Only if${rest.replace(/^(?:but\s+)?(?:only\s+)?if\b/i, '')}`;
-    if (/^but\b/i.test(rest)) return `${lead}${verdict === 'wait' ? 'Maybe' : 'Not yet'}, ${rest}`;
-    if (!rest.trim()) return `${lead}${verdict === 'wait' ? 'Not yet.' : 'No.'}`;
-    return `${lead}${verdict === 'wait' ? 'Not yet' : 'No'}: ${rest[0].toLowerCase()}${rest.slice(1)}`;
-}
-
-
 /**
  * A LEXICAL backstop, not a semantic validator. It looks only at the reply's
  * first sentence, in English, and only repairs a reply whose opening plainly
@@ -925,6 +906,12 @@ export function withoutYesOpener(text: string, verdict: 'wait' | 'skip'): string
  * still forced and the reply is still in character); a false repair would
  * replace a good reply with a stock sentence, so the rules lean to the miss.
  * The caller skips it for translated replies.
+ *
+ * A qualified approval is valid: "Yes, if you keep it under £20" or "Go ahead,
+ * but only up to £20" carry their condition in the same sentence and are never
+ * rewritten (an old rewrite turned them into a stock "Only if…" opener). What
+ * is blocked is a STAND-ALONE approval on a wait or skip ("Yes, go for it."),
+ * whatever condition follows in a later sentence.
  */
 const HEDGE_RE = /\b(?:if|unless|only|but|though|although|however|except|once|until|provided|as long as|up to|below|under|at most|before|after)\b/i;
 const NEGATION_RE = /\b(?:not|never|no|nothing|nope|nah|hold off|wait|skip|pass|leave it|can'?t|cannot|won'?t|wouldn'?t|shouldn'?t|don'?t|doesn'?t|isn'?t|aren'?t|wasn'?t|hardly)\b|n['’]t\b/i;
@@ -937,11 +924,10 @@ const APPROVAL_START_RE = /^\W*(?:yes|yeah|yep|yup|sure|go ahead|go for it|buy i
  * What to do when the model's opening disagrees with the tag the code forced:
  *  - 'repair'  the reply says the opposite; word swaps cannot fix that
  *              honestly, so the plain computed sentence replaces it;
- *  - 'rewrite' a "Yes, if…" / "Yes, but…" on a wait: the condition is already
- *              there, only the "Yes" goes (withoutYesOpener);
- *  - null      nothing to do (including every case it is unsure about).
+ *  - null      nothing to do (including every case it is unsure about, and
+ *              every approval that carries its condition in the same sentence).
  */
-export function openerConflict(text: string, tag: 'go' | 'wait' | 'skip'): 'repair' | 'rewrite' | null {
+export function openerConflict(text: string, tag: 'go' | 'wait' | 'skip'): 'repair' | null {
     const first = text.trim().split(/(?<=[.!?])\s+/)[0] ?? '';
     if (!first || /[?"“”]/.test(first)) return null;
     if (tag === 'go') {
@@ -949,8 +935,6 @@ export function openerConflict(text: string, tag: 'go' | 'wait' | 'skip'): 'repa
         const rest = first.replace(REFUSAL_START_RE, '');
         return POSITIVE_RE.test(rest) || NEGATED_NEGATIVE_RE.test(rest) ? null : 'repair';
     }
-    const yes = first.match(YES_OPENER_RE);
-    if (yes && tag === 'wait' && /^(?:but\s+)?(?:only\s+)?if\b|^but\b/i.test(first.slice(yes[0].length))) return 'rewrite';
     if (!APPROVAL_START_RE.test(first) || NEGATION_RE.test(first) || HEDGE_RE.test(first)) return null;
     return 'repair';
 }
@@ -1279,9 +1263,6 @@ export function finalizeAtlasResponse(
         if (conflict === 'repair' && verdictCheck) {
             textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona });
             telemetry.solonReplyPath = 'verdict_prose_repair';
-        } else if (conflict === 'rewrite' && (forced === 'wait' || forced === 'skip')) {
-            textReply = withoutYesOpener(textReply, forced);
-            telemetry.solonReplyPath = 'text_rewrite';
         }
     } else {
         delete env.verdict;

@@ -201,7 +201,7 @@ describe('block and fallback sentence follow the Solon tag', () => {
     it('a real wait: condition first, and the only cap offered is the computed plain-yes limit', () => {
         const res = run(gbp(), 'Can I buy a £120 jacket today?');
         const block = renderPurchaseCheckBlock(res, 'GBP', { persona: 'solon' });
-        expect(block).toMatch(/your verdict field: "wait" \(a conditional answer: make the condition clear early, in your own words/);
+        expect(block).toMatch(/your verdict field: "wait" \(a conditional answer: the condition goes with the recommendation in the same sentence/);
         expect(res.comfortable_up_to).toBe(50); // £40 left today + a quarter of a day
         expect(block).toMatch(/spending cap for this purchase \(the only cap to offer; never invent another\): £50/);
         expect(purchaseVerdictSentence(res, 'GBP', { persona: 'solon' })).toMatch(/^Only if you go easy after/);
@@ -634,7 +634,7 @@ describe('Solon block: facts and tag, no reusable summary sentence', () => {
 
     it('a wait states the condition as a fact and its supported cap; guidance forces no opener', () => {
         const block = solon(run(gbp(), 'Can I buy a £120 jacket today?'));
-        expect(block).toMatch(/^reason: more than is left today; it only works if spending stays easy on the days until next money$/m);
+        expect(block).toMatch(/^reason: more than is left today; requires spending to stay low on the days until next money$/m);
         expect(block).toMatch(/over what is left today by: £80/);
         expect(block).toMatch(/spending cap for this purchase \(the only cap to offer; never invent another\): £50/);
         expect(block).not.toMatch(/Only if|never open with|first sentence|start with|open with/i);

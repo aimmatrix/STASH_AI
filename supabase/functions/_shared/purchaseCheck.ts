@@ -1735,11 +1735,11 @@ function solonReasonFact(res: CheckResult): string | null {
         case 'uses_future_days':
             return res.small_overrun
                 ? "a little over what is left today; the next day's allowance absorbs it"
-                : 'more than is left today; it only works if spending stays easy on the days until next money';
+                : 'more than is left today; requires spending to stay low on the days until next money';
         case 'tight_until_next_money':
             return 'fits, but leaves little until next money';
         case 'fits_if_spend_low_until_then':
-            return 'fits only if spending stays low until the date it is judged for';
+            return 'requires spending to stay low until the date it is judged for';
         case 'over_ceiling':
             return 'more than they can spend in this window';
         case 'nothing_left':
@@ -1747,7 +1747,7 @@ function solonReasonFact(res: CheckResult): string | null {
         case 'recurring_small':
             return 'a repeating cost that takes a small share of the daily allowance';
         case 'recurring_needs_cut':
-            return 'a repeating cost that only works if something else is cut each day';
+            return 'a repeating cost requiring an equivalent cut elsewhere each day';
         case 'recurring_over_daily':
             return 'a repeating cost bigger than the daily allowance';
         case 'no_price': case 'no_price_nothing_left':
@@ -1776,7 +1776,7 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
             // No ready-made summary sentence: the reply is the model's own, built from the facts below.
             add('reason', solonReasonFact(res));
             const tag = solonVerdictFor(res);
-            const hint = tag === 'wait' ? ' (a conditional answer: make the condition clear early, in your own words, so it never reads as unconditional permission)'
+            const hint = tag === 'wait' ? ' (a conditional answer: the condition goes with the recommendation in the same sentence; wording and order are yours)'
                 : tag === 'go' && res.small_overrun ? " (a yes that uses a little of tomorrow's allowance: say so briefly, without making it sound like a warning)"
                     : '';
             if (tag) add('your verdict field', `"${tag}"${hint}`);

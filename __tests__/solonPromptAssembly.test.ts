@@ -111,6 +111,22 @@ describe('Solon prompt assembly: 7 characters x 4 stored intensities x text/voic
         }
     });
 
+    it('seeds no conditional opener: a wait turn carries the condition as data and rules, with no "Only if" phrase and no machine date rule gap', () => {
+        for (const character of SOLON_CHARACTER_IDS) {
+            const prompt = buildSolonSystemPrompt(turn({ solonCharacter: character, userMessage: 'can I afford a £120 jacket today' }));
+            expect(prompt).toContain('PURCHASE CHECK');
+            expect(prompt).toContain('"verdict": "go" | "wait" | "skip" | null');
+            expect(prompt).not.toContain('Only if');
+            expect(prompt).not.toContain('Yes, if');
+            // A conditional recommendation carries its condition in the same sentence; no word order is mandated.
+            expect(prompt).toContain('A conditional recommendation carries its condition with it');
+            expect(prompt).toContain('your character chooses the shape and the wording');
+            expect(prompt).toContain('Never give a stand-alone unconditional yes');
+            // Dates are spoken like a person would, never as machine strings, and are never invented.
+            expect(prompt).toContain('never as a machine string like 2026-10-21 or a timestamp');
+        }
+    });
+
     it('turns opt-in swearing on only for roast + the server flag, never for another tone', () => {
         for (const coachIntensity of INTENSITIES) {
             const prompt = buildSolonSystemPrompt(turn({ solonCharacter: 'solon', coachIntensity, roastSwearing: true }));
