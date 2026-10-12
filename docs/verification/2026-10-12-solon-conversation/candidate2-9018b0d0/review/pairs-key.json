@@ -1,0 +1,287 @@
+{
+ "seed": 17,
+ "a": "docs/verification/2026-10-12-solon-conversation/baseline-5ea9200f/results.jsonl",
+ "b": "docs/verification/2026-10-12-solon-conversation/candidate2-9018b0d0/results.jsonl",
+ "key": {
+  "P01": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H4_thanks:wise_shifu",
+   "turn": 1,
+   "character": "wise_shifu",
+   "kind": "non_purchase"
+  },
+  "P02": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "H1_easy_yes:desi_aunty",
+   "turn": 1,
+   "character": "desi_aunty",
+   "kind": "positive"
+  },
+  "P03": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H3_conditional:desi_aunty",
+   "turn": 1,
+   "character": "desi_aunty",
+   "kind": "conditional"
+  },
+  "P04": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H2_justified_no:desi_aunty",
+   "turn": 1,
+   "character": "desi_aunty",
+   "kind": "negative"
+  },
+  "P05": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "H3_conditional:wise_shifu",
+   "turn": 1,
+   "character": "wise_shifu",
+   "kind": "conditional"
+  },
+  "P06": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H1_easy_yes:gen_z_bestie",
+   "turn": 1,
+   "character": "gen_z_bestie",
+   "kind": "positive"
+  },
+  "P07": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H3_conditional:gen_z_bestie",
+   "turn": 1,
+   "character": "gen_z_bestie",
+   "kind": "conditional"
+  },
+  "P08": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "HT_tapout:solon:roast",
+   "turn": 1,
+   "character": "solon",
+   "kind": "tap_out"
+  },
+  "P09": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H2_justified_no:gen_z_bestie",
+   "turn": 1,
+   "character": "gen_z_bestie",
+   "kind": "negative"
+  },
+  "P10": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "H4_thanks:recap",
+   "turn": 1,
+   "character": "recap",
+   "kind": "non_purchase"
+  },
+  "P11": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H1_easy_yes:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "positive"
+  },
+  "P12": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "H3_conditional:recap",
+   "turn": 1,
+   "character": "recap",
+   "kind": "conditional"
+  },
+  "P13": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "HA_absent_allowance:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "absent"
+  },
+  "P14": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H4_thanks:gen_z_bestie",
+   "turn": 1,
+   "character": "gen_z_bestie",
+   "kind": "non_purchase"
+  },
+  "P15": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H4_thanks:posh_banker",
+   "turn": 1,
+   "character": "posh_banker",
+   "kind": "non_purchase"
+  },
+  "P16": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H2_justified_no:posh_banker",
+   "turn": 1,
+   "character": "posh_banker",
+   "kind": "negative"
+  },
+  "P17": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "H2_justified_no:wise_shifu",
+   "turn": 1,
+   "character": "wise_shifu",
+   "kind": "negative"
+  },
+  "P18": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "HS_mixed_8turn:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "seq"
+  },
+  "P19": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "HS_mixed_8turn:recap",
+   "turn": 1,
+   "character": "recap",
+   "kind": "seq"
+  },
+  "P20": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H3_conditional:african_mum",
+   "turn": 1,
+   "character": "african_mum",
+   "kind": "conditional"
+  },
+  "P21": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H2_justified_no:recap",
+   "turn": 1,
+   "character": "recap",
+   "kind": "negative"
+  },
+  "P22": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "H1_easy_yes:posh_banker",
+   "turn": 1,
+   "character": "posh_banker",
+   "kind": "positive"
+  },
+  "P23": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "HP_nickname_nojokes_change:gen_z_bestie",
+   "turn": 1,
+   "character": "gen_z_bestie",
+   "kind": "preference"
+  },
+  "P24": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "H2_justified_no:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "negative"
+  },
+  "P25": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H4_thanks:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "non_purchase"
+  },
+  "P26": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "HR_retention_past_24_turns:african_mum",
+   "turn": 1,
+   "character": "african_mum",
+   "kind": "preference"
+  },
+  "P27": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "HZ_zero_allowance:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "zero"
+  },
+  "P28": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H3_conditional:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "conditional"
+  },
+  "P29": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H2_justified_no:african_mum",
+   "turn": 1,
+   "character": "african_mum",
+   "kind": "negative"
+  },
+  "P30": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "H4_thanks:desi_aunty",
+   "turn": 1,
+   "character": "desi_aunty",
+   "kind": "non_purchase"
+  },
+  "P31": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H1_easy_yes:african_mum",
+   "turn": 1,
+   "character": "african_mum",
+   "kind": "positive"
+  },
+  "P32": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "H1_easy_yes:wise_shifu",
+   "turn": 1,
+   "character": "wise_shifu",
+   "kind": "positive"
+  },
+  "P33": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "H3_conditional:posh_banker",
+   "turn": 1,
+   "character": "posh_banker",
+   "kind": "conditional"
+  },
+  "P34": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "H1_easy_yes:recap",
+   "turn": 1,
+   "character": "recap",
+   "kind": "positive"
+  },
+  "P35": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "H4_thanks:african_mum",
+   "turn": 1,
+   "character": "african_mum",
+   "kind": "non_purchase"
+  }
+ }
+}
