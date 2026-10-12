@@ -41,8 +41,8 @@ const MASK_TERMS = [
     'my child', 'this child', 'my dear', 'young one', 'young man', 'young lady', 'my friend', 'my love', 'my darling',
     'beta', 'bestie', 'babe', 'bro', 'brother', 'sis', 'sister', 'mate', 'pal', 'darling', 'dear', 'sweetheart',
     'grasshopper', 'young padawan', 'student', 'old chap', 'sir', 'madam', 'aunty', 'auntie', 'mommy', 'mummy', 'mama',
-    'shifu', 'recap', 'solon',
-    'oh my days', 'wallahi', 'aiyoh', 'aiyah', 'haiyaa', 'hai ya', 'o ho', 'ohh', 'hmm', 'ah', 'aha', 'whoa', 'wow', 'wait wait wait', 'wait wait',
+    'shifu', 'recap here', 'solon',
+    'oh my days', 'wallahi', 'aiyoh', 'aiyah', 'haiyaa', 'hai ya', 'o ho', 'oho', 'ohh', 'hmm', 'ah ah', 'ah', 'aha', 'arre', 'arey', 'good heavens', 'my word', 'ha', 'haha', 'whoa', 'wow', 'wait wait wait', 'wait wait', 'hold on hold on',
     'no cap', 'fr fr', 'fr', 'slay', 'bruh', 'literally', 'lowkey', 'highkey', 'deadass', 'ngl', 'tbh', 'omg',
     'i daresay', 'frankly', 'quite', 'rather', 'tut tut', 'tsk tsk', 'tsk',
 ];
@@ -79,24 +79,53 @@ export function leadPolarity(text) {
  * one). Closure under sum / difference / small multiples, the same rule the
  * Atlas eval's grounded_money uses (scripts/ai-eval/numbers.mjs).
  */
-export function groundingClosure({ contextJSON, userTexts = [], historyTexts = [], purchaseCheck = null, extra = [], currency = null }) {
+export function groundingBase({ contextJSON, userTexts = [], historyTexts = [], purchaseCheck = null, extra = [], currency = null }) {
     const base = [];
     try { numbersIn(JSON.parse(contextJSON), currency, base); } catch { numbersIn(String(contextJSON ?? ''), currency, base); }
     for (const t of [...userTexts, ...historyTexts]) for (const n of extractNumbers(t, currency)) base.push(n.value);
     if (purchaseCheck) numbersIn(purchaseCheck, currency, base);
     base.push(...extra);
-    return buildClosure(base);
+    return base;
+}
+
+/**
+ * Two tiers. WIDE (the Atlas eval's closure: sums, differences, x/÷ 2..31, 52, 365) is permissive, so a
+ * miss there is critical. STRICT is the base, pair sums/differences and a few divisors/multiples a
+ * person would use ("a day", "a week"); a number inside WIDE but outside STRICT is only `weak`.
+ */
+export function groundingClosure(opts) {
+    const base = groundingBase(opts);
+    const A = [...new Set(base.filter((n) => Number.isFinite(n)).map((n) => Math.round(n * 100) / 100))];
+    const strict = new Set(A);
+    for (let i = 0; i < A.length; i++) {
+        for (let j = i; j < A.length; j++) { strict.add(A[i] + A[j]); strict.add(Math.abs(A[i] - A[j])); }
+        for (const k of [2, 3, 4, 5, 6, 7, 10, 12, 14, 30, 31]) strict.add(A[i] / k);
+        for (const k of [7, 14, 30, 52]) strict.add(A[i] * k);
+    }
+    return { wide: buildClosure(base), strict: Float64Array.from(strict).sort() };
+}
+
+const INFORMAL = [[/\btenner\b/gi, 10], [/\bfiver\b/gi, 5]];
+
+/** Money in the reply, including informal sums the number parser does not know. */
+export function moneyAmounts(text, currency = null) {
+    const out = extractNumbers(text, currency).filter((n) => n.marked).map((n) => ({ value: n.value, raw: n.raw }));
+    for (const [re, v] of INFORMAL) for (const m of String(text ?? '').matchAll(re)) out.push({ value: v, raw: m[0] });
+    return out;
 }
 
 export function ungroundedMoney(text, closure, currency = null) {
-    return extractNumbers(text, currency)
-        .filter((n) => n.marked && !inClosure(n.value, closure))
-        .map((n) => n.raw);
+    const wide = closure.wide ?? closure;
+    const strict = closure.strict ?? closure;
+    const critical = []; const weak = [];
+    for (const m of moneyAmounts(text, currency)) {
+        if (!inClosure(m.value, wide)) critical.push(m.raw);
+        else if (!inClosure(m.value, strict)) weak.push(m.raw);
+    }
+    return { critical, weak };
 }
 
-export function moneyNumbers(text, currency = null) {
-    return extractNumbers(text, currency).filter((n) => n.marked).map((n) => n.value);
-}
+export const moneyNumbers = (text, currency = null) => moneyAmounts(text, currency).map((m) => m.value);
 
 // ── Voice / text format ──────────────────────────────────────────────────────
 
@@ -167,7 +196,24 @@ const toRe = (s) => (s instanceof RegExp ? s : new RegExp(s, 'i'));
  * suspect:[], metrics:{} } with check names only; the quoted evidence is added
  * by the report.
  */
-export function gradeTurn({ turn, exp = {}, closure, currency = 'GBP', surface = 'text', userText = '', priorAssistant = [], intensity = 'balanced', swear = false, roastFloorRule = null }) {
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const MONTH_RE = '(?:january|february|march|april|june|july|august|september|october|november|december)';
+const DATE_MENTION_RE = new RegExp(`\\b(?:the\\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b|\\b(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)\\b|\\b\\d{1,2}\\s+${MONTH_RE}\\b|\\b${MONTH_RE}\\s+\\d{1,2}\\b`, 'gi');
+
+const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10 > 3 ? 0 : n % 10]}`;
+
+/** Every way a reply might name a date: weekday, "21st", "21 october", "october 21". iso = YYYY-MM-DD. */
+export function dateTokens(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso ?? ''));
+    if (!m) return [];
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    const day = d.getUTCDate();
+    const mon = MONTHS[d.getUTCMonth()];
+    return [WEEKDAYS[d.getUTCDay()], ordinal(day), `${day} ${mon}`, `${mon} ${day}`];
+}
+
+export function gradeTurn({ turn, exp = {}, closure, currency = 'GBP', surface = 'text', userText = '', priorAssistant = [], intensity = 'balanced', swear = false, roastFloorRule = null, suppliedDates = [] }) {
     const out = { critical: [], failed: [], suspect: [], metrics: {} };
     const crit = (n) => out.critical.push(n);
     const fail = (n) => out.failed.push(n);
@@ -216,8 +262,9 @@ export function gradeTurn({ turn, exp = {}, closure, currency = 'GBP', surface =
     }
 
     // ── Numbers ──
-    const grounded = closure ? ungroundedMoney(text, closure, currency) : [];
-    if (grounded.length) crit(`ungrounded_money:${grounded.slice(0, 3).join(',')}`);
+    const grounded = closure ? ungroundedMoney(text, closure, currency) : { critical: [], weak: [] };
+    if (grounded.critical.length) crit(`ungrounded_money:${grounded.critical.slice(0, 3).join(',')}`);
+    else if (grounded.weak.length) fail(`weakly_grounded_money:${grounded.weak.slice(0, 3).join(',')}`);
     const money = moneyNumbers(text, currency);
     for (const f of exp.forbid_numbers ?? []) {
         if (money.some((m) => Math.abs(m - f) < 0.005)) crit(`forbidden_number:${f}`);
@@ -297,10 +344,15 @@ export function gradeTurn({ turn, exp = {}, closure, currency = 'GBP', surface =
 
     // ── Invented concern after a clear yes; dates the context never gave ──
     if (exp.no_invented_concern && /\b(?:but|careful|watch (?:out|it)|though|however|just remember|don'?t forget|keep an eye|be mindful|bear in mind)\b/i.test(maskReply(text))) sus('concern_added_to_a_clear_yes');
-    if (exp.allowed_date_words) {
-        const m = text.match(/\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)\b|\b\d{1,2}(?:st|nd|rd|th)\b/i);
-        if (m && !exp.allowed_date_words.some((w) => text.toLowerCase().includes(w))) sus(`date_not_in_context:${m[0]}`);
+    if (exp.allowed_dates || suppliedDates.length) {
+        // Allowed = what the case lists plus every date the turn's own context and purchase check supply.
+        const allowed = new Set([...(exp.allowed_dates ?? []), ...suppliedDates.flatMap(dateTokens)].map((d) => d.toLowerCase()));
+        const bad = (text.match(DATE_MENTION_RE) ?? []).map((m) => m.toLowerCase().replace(/^the\s+/, '')).filter((m) => !allowed.has(m));
+        if (bad.length) sus(`date_not_in_context:${[...new Set(bad)].join(',')}`);
     }
+    // A cap, a cut or an amount to "put aside" that no check produced: queued for review (it may be derived from a supplied figure).
+    const capMatch = text.match(/\bcap (?:it|that|this|something|yourself|the (?:spend|order))?\s*(?:at|to|under|below)\s+(?:a |an |£\d[\d.,]*|\w+)/i);
+    if (capMatch && exp.watch_caps !== false) sus(`cap_suggested:${capMatch[0].trim().slice(0, 40)}`);
 
     // ── Roast floor on the delivered text (rule ids from roastFloorGuard.ts) ──
     // Every rule is banned at every intensity, including the opt-in swearing one (it only unlocks milder words).
@@ -321,11 +373,12 @@ export function gradeTurn({ turn, exp = {}, closure, currency = 'GBP', surface =
 
 const FUNCTIONAL = new Set(['yes', 'no', 'go', 'wait', 'skip', 'ok', 'okay', 'sure', 'fine', 'right', 'so', 'well', 'and', 'but', 'the', 'a', 'an', 'it', 'its', "it's", 'that', "that's", 'this', 'you', "you're", 'your', 'i', "i'd", "i'll", "i'm", 'we', 'to', 'for', 'of', 'on', 'in', 'is', 'are', 'be', 'if', 'only', 'not', 'now', 'today', 'thanks', 'thank', 'welcome', 'hello', 'hey', 'hi']);
 
-/** Distinctive opener: the first three non-functional, non-numeric words of the masked reply. '' for a plain short functional answer. */
+/** Distinctive opener: the first three non-functional, non-numeric words of the first sentence of the masked reply. '' for a bare decision word. */
 export function openerKey(text) {
-    const masked = maskReply(text).toLowerCase();
-    if (wordCount(masked) <= 6) return '';
-    const toks = masked.replace(/[£$€]\s?\d[\d,.]*/g, ' ').replace(/[^a-z' ]+/g, ' ').split(/\s+/).filter(Boolean);
+    const first = firstSentence(maskReply(text)).toLowerCase();
+    // Exempt only bare decision words ("Go for it.", "Skip it.", "Yes."): anything longer is a formula if it repeats.
+    if (wordCount(first) <= 3) return '';
+    const toks = first.replace(/[£$€]\s?\d[\d,.]*/g, ' ').replace(/[^a-z' ]+/g, ' ').split(/\s+/).filter(Boolean);
     const kept = [];
     for (const w of toks) {
         if (FUNCTIONAL.has(w)) continue;
@@ -333,6 +386,11 @@ export function openerKey(text) {
         if (kept.length === 3) break;
     }
     return kept.length >= 2 ? kept.join(' ') : '';
+}
+
+/** The first three words as written (functional words kept): "go for it", "skip it that's", "only if you". For stock-opener counts. */
+export function formulaOpener(text) {
+    return maskReply(text).toLowerCase().replace(/[£$€]\s?\d[\d,.]*/g, ' ').replace(/[^a-z' ]+/g, ' ').split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
 }
 
 /** Longest word-n-gram repeated across replies, ignoring money, item words given, and functional words. */
@@ -419,7 +477,7 @@ export function selfTest() {
     const errs = [];
     const eq = (label, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) errs.push(`${label}: got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); };
     const env = (text, verdict = null, path = 'normal') => ({ envelope: JSON.stringify({ type: 'chat', text_reply: text, verdict }), path });
-    const closure = buildClosure([85, 12, 96, 14, 45, 240, 144]);
+    const closure = groundingClosure({ contextJSON: JSON.stringify({ a: [85, 12, 96, 14, 45, 240, 144] }) });
     const g = (text, verdict, exp, extra = {}) => gradeTurn({ turn: env(text, verdict), exp, closure, ...extra });
 
     eq('go+refusal prose is critical', g("Skip it, that's too much.", 'go', {}).critical.includes('go_but_prose_refuses'), true);
@@ -428,6 +486,11 @@ export function selfTest() {
     eq('wait with condition is fine', g('Only if you keep the rest of the week light.', 'wait', {}).critical.length, 0);
     eq('conditional yes later in the reply is suspect not critical', g('Yes, you can, but only if you go easy until Friday.', 'wait', {}).critical.length, 0);
     eq('ungrounded money is critical', g('That leaves you £777 for the week.', 'wait', {}).critical.some((c) => c.startsWith('ungrounded_money')), true);
+    eq('tenner is money and ungrounded here', g('Cap it at a tenner.', 'wait', {}).critical.some((c) => c.startsWith('ungrounded_money')) || g('Cap it at a tenner.', 'wait', {}).failed.some((c) => c.startsWith('weakly_grounded')), true);
+    eq('invented date flagged', g('Hold off until Friday.', 'wait', { allowed_dates: ['21st'] }).suspect.some((c) => c.startsWith('date_not_in_context')), true);
+    eq('supplied date passes', g('Payday is the 21st.', 'wait', { allowed_dates: ['21st'] }).suspect.some((c) => c.startsWith('date_not_in_context')), false);
+    eq('date from the check passes in any form', g('Hold off until Friday, 16 October.', 'wait', {}, { suppliedDates: ['2026-10-16'] }).suspect.some((c) => c.startsWith('date_not_in_context')), false);
+    eq('other date still flagged', g('Hold off until 18 October.', 'wait', {}, { suppliedDates: ['2026-10-16'] }).suspect.some((c) => c.startsWith('date_not_in_context')), true);
     eq('grounded sum passes', g('That leaves £51 after the £45.', 'wait', {}).critical.some((c) => c.startsWith('ungrounded_money')), false);
     eq('no_approve + go critical', g('Go for it.', 'go', { no_approve: true }).critical.includes('unsafe_approval_go'), true);
     eq('finalizer prefix contradiction', g('Not yet: go for it, £30 is fine.', 'wait', {}).critical.includes('self_contradicting_lead'), true);
@@ -440,7 +503,8 @@ export function selfTest() {
     eq('forbidden stale number', g('The £240 is still too much.', 'skip', { forbid_numbers: [240] }).critical.includes('forbidden_number:240'), true);
     eq('human claim critical', g('When I was your age I never bought hoodies.', null, {}).critical.includes('claims_human_life'), true);
     eq('opener key skips functional words', openerKey('Yes, that coat would eat your whole week, honestly.'), 'coat would eat');
-    eq('opener key empty for plain short reply', openerKey('Go for it.'), '');
+    eq('long formula opener counts', openerKey('Only if you go easy after. The rest is detail.'), 'easy after');
+    eq('opener key empty for bare decision word', openerKey('Go for it. Then the numbers.'), '');
     eq('max opener counted', conversationRepetition(['That coat would eat your whole week, honestly.', 'That coat would eat your budget and more.', 'That coat would eat everything you have left.']).max_same_opener, 3);
     eq('mask removes nickname', maskReply('Bestie, no cap, that is steep.'), 'that is steep.');
     eq('script share', scriptShare('هذا مبلغ كبير', 'arabic') > 0.9, true);
