@@ -1,5 +1,29 @@
 # Solon conversation: evaluation report (Agent 5)
 
+## ROUND 5: source `1d3dffdb7a79376629dd07388a821f643ef434a0` (selected identity first), plus a bounded medium-reasoning diagnostic
+
+Report written on 13 October 2026 in the single-session finish, using the committed prerecord (`fb4242d2`, `57f48123`) and the run's own `meta.json`. Before this, the results were untracked.
+
+**Still below the acceptance gates.** All 82 known-input regression replies completed (`identity-1d3dffdb-heldout/`) with 0 automated critical flags (baseline 2/58), 1 JSON regeneration and no fallback substitution. These inputs have been seen before, so they are regression cases, not unseen held-out generalisation.
+
+| Gate | Observed result |
+|---|---|
+| 1 | PASS: 0 automated critical in 82 graded. Automated flags alone are not a full semantic review. |
+| 2 | FAIL: 16 candidate / 16 baseline / 3 ties across 35 identical first-turn pairs, which is 50% of the non-tied pairs. |
+| 3 | FAIL: 18/35 = 51.4% masked identification. By character: Solon 2/5, Mum 3/5, Aunty 4/5, Banker 4/5, Bestie 3/5, Shifu 2/5, Recap 0/5. |
+| 4 | PASS: maximum repeated opener 1 in both eight-turn transcripts. |
+| 5 | PASS: 0 hard budget breaches; p50/p95 latency 2190/4661 ms (n=82) vs baseline 2105/3935 ms (n=58). |
+
+Both judges are automated Gemini models from the same family as the generator. This is not a human study.
+
+What the delivered replies show: on the £30 conditional, all seven voices write the same sentence, "You can [have it] only if you keep spending (very) low until payday on the 21st", and then recite "£8 safe to spend today … £4.43 a day". Easy approvals and refusals all follow "verdict, then £X safe to spend today, so £Y leaves £Z". Once the frame is shared, only one or two words are left for the character. There is also deprivation wording that the rules forbid: "£16 to survive on" (Mum, missing-price follow-up) and "live on £3 a day" (injection hoodie). An approval jokes about appearance: "go rescue your split ends" (Bestie, haircut).
+
+**Medium-reasoning diagnostic** (`medium-1d3dffdb-diagnostic/`, plan `MEDIUM-DIAGNOSTIC-PLAN.md`): same source and inputs with only `thinkingLevel: medium`, 6 replies (H1 and H3 for Mum, Shifu and Recap). The conditional replies kept the same "You can … only if you …" frame. They were 2-4 times slower (5.0-10.1 s against 2-4.7 s) and added unasked caveats ("do not let them convince you to buy special oils"; "very quiet plates"). The diagnostic does not show that higher reasoning fixes the voices, and it was not adopted. It is not acceptance evidence.
+
+Calls: identity run 83 generation + 2 judge, medium diagnostic 6. a5 total 596, a1 1, whole team 597 of the 600 ceiling.
+
+---
+
 ## ROUND 4: source `cd63c2d46fab6b19d8f5cf80e4561c65edf86eb0`
 
 **Still below the acceptance gates.** 82/82 known held-out regression replies complete;0 automated critical/failed flags,2 soft hardship word-count flags. One JSON regenerate, no finalizer stock substitution. A5 now505 calls (prior420+83generation+2judge), A1=1. All responses retained under `closure-cd63c2d4-heldout/` with the committed prerecord and plan.
