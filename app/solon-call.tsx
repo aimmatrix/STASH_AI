@@ -33,6 +33,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accent, border, danger, radius, surface, text as textTok } from '../constants/designTokens';
 
 import { SolonOrb } from '../components/SolonOrb';
+import { SolonCharacterAvatar } from '../components/SolonCharacterAvatar';
+import { hasCharacterArt } from '../components/solonAvatar/art';
 import { ProPaywallModal } from '../components/ProPaywallModal';
 import { SolonCallRecoveryPanel } from '../components/solon/SolonCallRecoveryPanel';
 import { SolonCharacterPickerSheet } from '@/components/SolonCharacterPicker';
@@ -49,6 +51,7 @@ import { useSolonSwearing } from '../hooks/useSolonSwearing';
 import { CALL_CHARACTER_DEADLINE_MS, CALL_GREETING_IDENTITY_DEADLINE_MS, awaitWithDeadline, resolveCallIdentity } from '../lib/solonCallIdentity';
 import { markSolonCallMounted } from '../lib/solonCallRoute';
 import { SOLON_CHARACTER_CHIP_A11Y, type SolonCharacter } from '../lib/solonCharacter';
+import { avatarPoseForCall } from '../lib/solonAvatarPose';
 import {
     type CallState,
     type ChatTurn,
@@ -1546,12 +1549,23 @@ export default function SolonCall() {
                     accessibilityLabel={translateUiString('Interrupt Solon')}
                     accessibilityHint={translateUiString('Stops Solon talking so you can speak')}
                 >
-                    <SolonOrb
-                        state={muted && state !== 'speaking' ? 'idle' : state}
-                        energy={orbEnergy}
-                        size={orbSize}
-                        reduceMotion={reduceMotion}
-                    />
+                    {/* The character replaces the orb; Recap has no art yet, so it keeps the orb. */}
+                    {hasCharacterArt(character) ? (
+                        <SolonCharacterAvatar
+                            character={character}
+                            pose={avatarPoseForCall(state, muted)}
+                            energy={orbEnergy}
+                            size={orbSize}
+                            reduceMotion={reduceMotion}
+                        />
+                    ) : (
+                        <SolonOrb
+                            state={muted && state !== 'speaking' ? 'idle' : state}
+                            energy={orbEnergy}
+                            size={orbSize}
+                            reduceMotion={reduceMotion}
+                        />
+                    )}
                 </Pressable>
                 {/* The ribbon folds inward and turns while thinking. */}
             </View>
