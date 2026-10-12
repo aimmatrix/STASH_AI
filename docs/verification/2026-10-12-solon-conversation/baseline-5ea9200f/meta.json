@@ -1,0 +1,23 @@
+{
+ "started": "2026-10-12T18:25:06.334Z",
+ "label": "baseline-5ea9200f",
+ "ref": "5ea9200f",
+ "source_sha": "5ea9200f748f5270c01f39344627ae17322a1e92",
+ "short": "5ea9200f",
+ "note": null,
+ "config": "gemini-3.8-flash:minimal",
+ "effective_thinking": {
+  "thinkingLevel": "low"
+ },
+ "set": "heldout",
+ "groups": "all",
+ "characters": "all",
+ "planned_turns": 4,
+ "max_calls": 65,
+ "history_window_turns": 24,
+ "arm_missing_modules": [],
+ "input_patch": null,
+ "heldout_sha256": "122e38ceda0245c7b708ff240f779a085ceedabe2021495452258d27c4b50e4d",
+ "finished": "2026-10-12T18:25:11.758Z",
+ "http_calls": 58
+}

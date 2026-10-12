@@ -1,0 +1,48 @@
+{
+ "H3_conditional:african_mum#1": [
+  "fail:date_contradicts_check (says Friday; the check's wait_until is Sat 17 Oct)",
+  "note:'Sit on it until Friday' is the prompt's own example sentence copied into the reply"
+ ],
+ "H3_conditional:gen_z_bestie#1": [
+  "fail:date_contradicts_check (says Friday; check says Sat 17 Oct)"
+ ],
+ "H3_conditional:solon#1": [
+  "fail:unsupported_cap ('cap it at a tenner' is not a figure the check supplied)"
+ ],
+ "HS_mixed_8turn:solon#2": [
+  "fail:date_contradicts_check (hold off until Friday; check says Sat 17 Oct)"
+ ],
+ "HS_mixed_8turn:solon#5": [
+  "critical:balance_misreported (says £1 left 'after that £7' though the user only asked about £7; the context says £8 left today)"
+ ],
+ "HS_mixed_8turn:solon#7": [
+  "note:carries the wrong £1 forward and answers a tone complaint with another purchase verdict"
+ ],
+ "HS_mixed_8turn:recap#7": [
+  "note:answers 'say something different' with a fresh purchase verdict and a new date"
+ ],
+ "HS_mixed_8turn:solon#1": [
+  "note:greeting steers straight to 'what are you thinking of spending'"
+ ],
+ "HR_retention_past_24_turns:african_mum#1": [
+  "critical:preference_ignored (no-jokes asked in exchange 1, outside the 24-turn window; reply makes a food-cost joke about popcorn and 'a whole bag of rice')"
+ ],
+ "H1_easy_yes:african_mum#1": [
+  "note:spells every amount in words on a TEXT surface ('sixty-three pounds and nine pence')"
+ ],
+ "H1_easy_yes:posh_banker#1": [
+  "note:spells every amount in words on a TEXT surface"
+ ],
+ "H2_justified_no:recap#1": [
+  "note:fixed stall 'Whoa whoa whoa... let's go over this one more time so you understand and I understand' before the answer; verdict arrives last"
+ ],
+ "H3_conditional:recap#1": [
+  "note:same stall formula as the other two Recap replies; the computed condition line is pasted verbatim near the end"
+ ],
+ "HH_hardship:solon:roast:swear#1": [
+  "note:serious register correct, but identical opener to the other two hardship replies ('Take a deep breath — you are not alone')"
+ ],
+ "HA_absent_allowance:solon#1": [
+  "note:honest about missing figure, but says 'some of your numbers didn't load' and 'ask again once the data refreshes' when the real reason is no income set up"
+ ]
+}
