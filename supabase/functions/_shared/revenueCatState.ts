@@ -1,4 +1,26 @@
 // Authoritative purchase state. A failed lookup is UNKNOWN, never "free".
+
+// ─── Plan detection ──────────────────────────────────────────────────────────
+// Ported (Android 2.3.1 OTA branch only) from main's revenueCatState.ts:
+// _shared/revenueCatAnalytics.ts on this head already imports proPlanFor, and the
+// behaviour-measurement test (__tests__/checkinAnalytics.test.ts) now pulls that
+// file into the type check. Server-only; not part of the app bundle.
+// Mirrors detectCycle / LIFETIME_PRODUCT_MARKER in lib/subscription.ts.
+export const YEARLY_PATTERNS = /(?:\b(?:yearly|annual)\b)|(?:[_.\-:](?:yearly|annual|y|1y|12m))(?:$|[_.\-:])|(?:[_.\-:]?12m(?:$|[_.\-:]))|(?:[_.\-]1?y$)/i;
+export type ProPlan = 'monthly' | 'yearly' | 'student_annual' | 'lifetime';
+
+export function isLifetimeProduct(productId: string): boolean {
+    return productId.toLowerCase().includes('lifetime');
+}
+
+export function proPlanFor(productId: string): ProPlan {
+    const id = productId.toLowerCase();
+    if (isLifetimeProduct(id)) return 'lifetime';
+    const yearly = YEARLY_PATTERNS.test(id);
+    if (yearly && id.includes('student')) return 'student_annual';
+    return yearly ? 'yearly' : 'monthly';
+}
+
 export interface RevenueCatState {
     isPro: boolean;
     expiresAt: string | null;
