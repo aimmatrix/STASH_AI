@@ -202,8 +202,9 @@ describe('block and fallback sentence follow the Solon tag', () => {
         const res = run(gbp(), 'Can I buy a £120 jacket today?');
         const block = renderPurchaseCheckBlock(res, 'GBP', { persona: 'solon' });
         expect(block).toMatch(/your verdict field: "wait" \(a conditional answer: the condition goes with the recommendation in the same sentence/);
+        expect(block).toContain('optional alternative, not a mandatory cap on the named purchase');
         expect(res.comfortable_up_to).toBe(50); // £40 left today + a quarter of a day
-        expect(block).toMatch(/spending cap for this purchase \(the only cap to offer; never invent another\): £50/);
+        expect(block).toMatch(/comfortable price limit \(optional cheaper option; the only limit to quote\): £50/);
         expect(purchaseVerdictSentence(res, 'GBP', { persona: 'solon' })).toMatch(/^Only if you go easy after/);
     });
 
@@ -211,7 +212,7 @@ describe('block and fallback sentence follow the Solon tag', () => {
         const res = run(gbp(), 'Can I afford a £600 monitor?');
         const block = renderPurchaseCheckBlock(res, 'GBP', { persona: 'solon' });
         expect(block).toMatch(/your verdict field: "skip"/);
-        expect(block).not.toMatch(/spending cap for this purchase/);
+        expect(block).not.toMatch(/comfortable price limit/);
         expect(block).toMatch(/short by: £40/);
         expect(block).toMatch(/can spend before next money: £560/);
     });
@@ -219,7 +220,7 @@ describe('block and fallback sentence follow the Solon tag', () => {
     it('the cap is never offered for a repeating cost or a plain yes', () => {
         for (const msg of ['Can I afford a £15 a day coffee habit?', 'Can I buy a £12 burrito today?']) {
             const block = renderPurchaseCheckBlock(run(gbp(), msg), 'GBP', { persona: 'solon' });
-            expect(block).not.toMatch(/spending cap for this purchase/);
+            expect(block).not.toMatch(/comfortable price limit/);
         }
     });
 
@@ -636,7 +637,7 @@ describe('Solon block: facts and tag, no reusable summary sentence', () => {
         const block = solon(run(gbp(), 'Can I buy a £120 jacket today?'));
         expect(block).toMatch(/^reason: more than is left today; requires spending to stay low on the days until next money$/m);
         expect(block).toMatch(/over what is left today by: £80/);
-        expect(block).toMatch(/spending cap for this purchase \(the only cap to offer; never invent another\): £50/);
+        expect(block).toMatch(/comfortable price limit \(optional cheaper option; the only limit to quote\): £50/);
         expect(block).not.toMatch(/Only if|never open with|first sentence|start with|open with/i);
     });
 

@@ -844,9 +844,9 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
 
         it('the single tail gets a short delivery reminder for mum, Shifu and Recap only, and no extra last-rule block', () => {
             const reminders: Record<string, string> = {
-                african_mum: 'Mum: a ruling in short plain sentences, the reason once, care as a plan.',
-                wise_shifu: 'Shifu: a sideways turn of thought, a counterweight, then the plain facts.',
-                recap: 'Recap: thinking out loud, a reaction that carries the figure, a quick landing.',
+                african_mum: 'Mum: firm care, a practical instruction or ruling, never a friendly budget readout.',
+                wise_shifu: 'Shifu: expose the real trade in a sideways question or reframe; warmth without a lecture.',
+                recap: 'Recap: let a thought form, pivot, and click into clarity; that pace survives a short reply.',
             };
             for (const c of CHARACTERS) {
                 for (const level of ['gentle', 'balanced', 'direct', 'roast'] as const) {

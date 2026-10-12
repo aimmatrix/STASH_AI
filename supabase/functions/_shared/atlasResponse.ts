@@ -17,6 +17,8 @@ import { V2_KINDS } from './clientCaps.ts';
 import { amountsInText, parseSpendList, purchaseVerdictSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
 import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
+import { isToneOnlyComplaint } from './solonTurnKind.ts';
+export { isToneOnlyComplaint } from './solonTurnKind.ts';
 
 // The 10 canonical app categories. Shared by categorize_transactions, the
 // vision scans and the action_proposal validator.
@@ -951,19 +953,6 @@ export function isNonDecisionTurn(message: string, intent: string): boolean {
     return intent === 'greeting' || ALREADY_BOUGHT_RE.test(message) || isToneOnlyComplaint(message);
 }
 
-const TONE_COMPLAINT_RE = /\b(?:you(?:'re|\s+are)\s+(?:repeating|repetitive|boring|saying\s+the\s+same)|you\s+(?:keep\s+(?:saying|repeating)|already\s+(?:said|told)|said\s+that)|(?:said|told\s+me)\s+that\s+already|say\s+something\s+(?:different|else|new)|something\s+(?:different|else)\b|same\s+(?:thing|answer|line|joke)\s+again|stop\s+(?:repeating|saying\s+that|the\s+same)|change\s+it\s+up|mix\s+it\s+up|that'?s\s+(?:boring|repetitive)|so\s+repetitive)/i;
-/** A new price, a number, or a "what about / instead" correction means the message is also a decision, not only a complaint. */
-const CORRECTION_CUE_RE = /\d|[£$€₦]|\b(?:instead|what\s+about|how\s+about|what\s+if|actually|cheaper|cost[s]?|price)\b/i;
-
-/**
- * An explicit complaint about HOW Solon answers ("you're repeating yourself, say
- * something different") with no price, number or correction in the same message.
- * Lexical and English only: a miss leaves the model's own tag, never a wrong one.
- */
-export function isToneOnlyComplaint(message: string): boolean {
-    return TONE_COMPLAINT_RE.test(message) && !CORRECTION_CUE_RE.test(message);
-}
-
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 function shortDay(iso: string): string {
     return `${Number(iso.slice(8, 10))} ${SHORT_MONTHS[Number(iso.slice(5, 7)) - 1] ?? ''}`.trim();
@@ -1250,7 +1239,7 @@ export function finalizeAtlasResponse(
 
     // Solon's verdict tag; Atlas never carries one. With a purchase check the
     // tag comes from code (yes → go, yes_if → wait, not_yet → skip), whatever
-    // the message told the model to say, and the reply may not open with "Yes".
+    // the message told the model to say; qualified approvals keep their wording.
     if (d.persona === 'solon') {
         const forced = solonVerdictFor(d.purchaseCheck);
         env.verdict = forced ?? sanitizeSolonVerdict(env.verdict);

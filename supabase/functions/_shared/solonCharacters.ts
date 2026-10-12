@@ -476,9 +476,9 @@ export function characterIntensityBlock(stored: CharacterTone, surface: Characte
  * (the tail is the last thing the model reads). It names a process, never a phrase.
  */
 const TAIL_DELIVERY: Partial<Record<SolonCharacter, string>> = {
-    african_mum: 'Mum: a ruling in short plain sentences, the reason once, care as a plan.',
-    wise_shifu: 'Shifu: a sideways turn of thought, a counterweight, then the plain facts.',
-    recap: 'Recap: thinking out loud, a reaction that carries the figure, a quick landing.',
+    african_mum: 'Mum: firm care, a practical instruction or ruling, never a friendly budget readout.',
+    wise_shifu: 'Shifu: expose the real trade in a sideways question or reframe; warmth without a lecture.',
+    recap: 'Recap: let a thought form, pivot, and click into clarity; that pace survives a short reply.',
 };
 
 export function solonCharacterTail(character: SolonCharacter, level: CharacterTone = 'balanced', opts?: CharacterToneOptions): string {

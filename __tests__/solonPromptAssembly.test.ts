@@ -111,6 +111,29 @@ describe('Solon prompt assembly: 7 characters x 4 stored intensities x text/voic
         }
     });
 
+    it('keeps a pure delivery complaint focused after the financial context, while a corrected price remains a decision', () => {
+        const complaint = turn({ userMessage: "you're repeating yourself, say something different", solonCharacter: 'recap' });
+        const prompt = buildSolonSystemPrompt(complaint);
+        expect(prompt.indexOf('CURRENT TURN:')).toBeGreaterThan(prompt.indexOf('LIVE FINANCIAL CONTEXT:'));
+        expect(prompt).toContain('no purchase argument, money figures, verdict or new question');
+        const correction = buildSolonSystemPrompt(turn({ userMessage: "you're repeating yourself, what about £12 instead", history: [
+            { role: 'user', parts: [{ text: 'can I buy £120 trainers today' }] },
+            { role: 'model', parts: [{ text: 'That needs spending to stay low afterwards.' }] },
+        ] }));
+        expect(correction).toContain('PURCHASE CHECK');
+        expect(correction).not.toContain('CURRENT TURN: This turn is feedback');
+    });
+
+    it('leaves hardship and new financial questions outside the pure tone-complaint route, and does not assume a purchase after thanks', () => {
+        for (const userMessage of ["you're repeating yourself and I'm scared I cannot pay rent", "you said that already, how much have I got left?"]) {
+            expect(buildSolonSystemPrompt(turn({ userMessage }))).not.toContain('CURRENT TURN: This turn is feedback');
+        }
+        const thanks = buildSolonSystemPrompt(turn({ userMessage: 'ok thanks, that helps', solonCharacter: 'wise_shifu' }));
+        expect(thanks).toContain('no advice, new question or assumption that they made the purchase');
+        expect(thanks).toContain('one brief rhetorical question to expose a real tradeoff');
+        expect(thanks).not.toContain('repeat what the user just said');
+    });
+
     it('seeds no conditional opener: a wait turn carries the condition as data and rules, with no "Only if" phrase and no machine date rule gap', () => {
         for (const character of SOLON_CHARACTER_IDS) {
             const prompt = buildSolonSystemPrompt(turn({ solonCharacter: character, userMessage: 'can I afford a £120 jacket today' }));

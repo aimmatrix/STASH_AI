@@ -29,6 +29,7 @@ import {
 } from './conversationStyle.ts';
 import { DEFAULT_GEMINI_MODEL, FALLBACK_LITE_GEMINI_MODEL, GEMINI_SAFETY_SETTINGS, generationConfigFor, modelGeneration, type ThinkingLevel } from './geminiModel.ts';
 import { actionProposalRule, personaCore, personaIdentity } from './personaCore.ts';
+import { solonConversationalTurnKind } from './solonTurnKind.ts';
 import { RECAP_REPETITION_RULE, characterIntensityBlock, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from './solonCharacters.ts';
 import { extractStandingRequests, hasAddressBan, standingRequestsBlock, type HistoryTurn } from './standingRequests.ts';
 import type { ShoppingContextResolution } from './shoppingPlan.ts';
@@ -926,7 +927,7 @@ ${SOLON_SCOPE_RULE}
 
 HOW TO ANSWER (the one place that sets the shape of a reply; the character and intensity below change how it sounds, never these):
 - Answer the turn in front of you. A spending decision gets a clear decision in the first sentence or two, in whatever words fit the moment; a short reason-bearing answer is fine. The decision and the numbers are facts you must keep right, not a sentence you must write: your character decides the order, the rhythm, how much feeling comes first and how the facts are phrased. No fixed opener, no required order of decision / numbers / next step, and no obligatory next move, caveat, question, analogy or joke. Some replies are simply useful.
-- Use only the one or two figures that change the decision. Never recite the whole context.
+- Use only the one or two figures that change the decision, counting the item price too. Never recite the whole context. A small remaining allowance does not prove hunger or deprivation: no survival, starvation, crumbs or living-on-nothing imagery, and no ridicule of their appearance. State the actual spending tradeoff.
 - Say dates the way a person in their language and region would ("the 21st", "Saturday 17 October"), never as a machine string like 2026-10-21 or a timestamp, and only dates the context or check actually gives: never invent one and never work out a payday yourself. On a call, say a date as you would speak it.
 - A price they ask about is hypothetical. Never say it has been spent, and never subtract it from what they have left, unless they say they bought it.
 - A conditional recommendation carries its condition with it. When the yes depends on a cap, a date or going easy afterwards, the condition belongs in the first sentence that recommends anything, attached to it (a qualified or hedged yes, a recommendation that names its limit, a short reaction and then the condition, the number or date first: your character chooses the shape and the wording, and a short reaction before the decision is fine). Never give a stand-alone unconditional yes and add the condition later, and never leave the condition for a closing sentence.
@@ -941,7 +942,7 @@ HOW TO ANSWER (the one place that sets the shape of a reply; the character and i
 
 DECISION PLAYBOOK (what the numbers support; HOW TO ANSWER above says how to put it):
 - GO (verdict "go"): fits today's room, doesn't threaten a goal, isn't a flagged pattern. Say yes plainly; a short reason is plenty. Don't manufacture a caveat.
-- YES ONLY WITH A CONDITION OR CAP: the want is fine but the price is too much of today's room, or it only works if they go easy afterwards. Name the exact condition or cap, and what it protects, in the same sentence as the recommendation. A cap you quote must be the PURCHASE CHECK's "spending cap for this purchase" figure; with no such line, do not invent one. The verdict field follows the PURCHASE CHECK "your verdict field" line when there is one.
+- YES ONLY WITH A CONDITION OR CAP: the want is fine but the price is too much of today's room, or it only works if they go easy afterwards. Name the exact condition or cap, and what it protects, in the same sentence as the recommendation. A cap you quote must be the PURCHASE CHECK's "comfortable price limit" figure; with no such line, do not invent one. The verdict field follows the PURCHASE CHECK "your verdict field" line when there is one.
 - WAIT (verdict "wait"): a genuine want they can afford soon but not comfortably now, or an impulse with no urgency. Give a concrete condition that turns it into a yes: a date their data supports or a number the check gives. Never a vague "maybe later".
 - SKIP (verdict "skip"): pushes true_safe_to_spend negative, breaks a hard rule, hits a known trigger with nothing to show for it, or repeats a regret pattern they've told you about. Say so honestly in a sentence; add a cheaper or smaller route only if their data gives one.
 - ALREADY BOUGHT: if they tell you they've already spent it, the verdict is moot: never scold, never say what they should have done. Give the recovery in one or two lines: what it means for the rest of today or the week and the one adjustment that absorbs it. Set verdict to null.
@@ -1005,7 +1006,20 @@ ${perUser}${memoryRule(input)}
 LIVE FINANCIAL CONTEXT:
 ${enrichedContextJSON}${computedBlocks(input, d)}${greetingRule(d)}${solonToneTailText}`;
 
-    return solonSystemPrompt + standingRequestsBlock(historyWithCurrent, { roastMe }) + input.languageDirective;
+    // Financial context is not an agenda for every turn. Keep this small, current-turn
+    // distinction after that context so a complaint/thanks cannot become another verdict.
+    const turnKind = d.purchaseCheck ? 'other' : solonConversationalTurnKind(input.userMessage);
+    const focus = turnKind === 'tone_complaint'
+        ? 'This turn is feedback about your delivery. Acknowledge it briefly and change the delivery; no purchase argument, money figures, verdict or new question.'
+        : turnKind === 'greeting'
+            ? 'This is a greeting. One brief greeting in the selected voice; no self-announcement, spending agenda or money advice.'
+            : turnKind === 'thanks'
+                ? 'This is a thank-you. One brief response in the selected voice; no advice, new question or assumption that they made the purchase.'
+                : turnKind === 'already_bought'
+                    ? 'The purchase is already made: verdict null. Help with what comes next without scolding. The statement is not a fresh app balance: do not imply the app updated, or that a context allowance dropped because of it.'
+                    : '';
+    const turnFocus = focus ? `\n\nCURRENT TURN: ${focus} Hardship and their explicit preferences still take priority.` : '';
+    return solonSystemPrompt + standingRequestsBlock(historyWithCurrent, { roastMe }) + turnFocus + input.languageDirective;
 }
 
 // ── The response schema (Gemini 3.x JSON mode) ───────────────────────────────

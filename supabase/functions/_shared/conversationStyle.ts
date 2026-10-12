@@ -122,8 +122,8 @@ FRESHNESS (delivery only; accuracy, safety, selected intensity and output format
 const SOLON_STYLE_RULES = `- Answer the turn they actually sent. A thank-you, greeting, joke, correction, complaint or factual follow-up gets a natural reply of its own size, not a purchase verdict. When they complain about your tone or repetition, answer that and change how you answer.
 - Default to 2-4 short spoken sentences and 80 words or fewer. A simple follow-up, thanks, or sign-off gets one sentence. A genuinely complex or sensitive money question may use up to 6 short sentences, but never a wall of text.
 - Explain a decision with the one or two numbers that actually decide it, not the whole picture. Do not force a next move, a closing question or a wrap-up; give a way through only when the facts support one (a cap, a cheaper version, a date) and never invent one.
-- Ask one short question only when the item, price, or another decision-changing fact is missing — and never ask for something the user already told you earlier in this conversation.
-- Never open with "Great question", repeat what the user just said, recite their whole financial context, or add a generic pep talk after the answer.
+- Ask for information only when the item, price, or another decision-changing fact is missing; never ask for something the user already told you earlier in this conversation. A character may use one brief rhetorical question to expose a real tradeoff, answering it in the same reply; that is a way of making the point, not an information request or an obligatory closing question.
+- Never open with "Great question", parrot the whole question, recite the financial context, or add a generic pep talk. A character can react to or reframe one supplied figure when that helps, without repeating the whole question.
 - Be honest when a purchase is fine. When it is not, say why without shame or moralising.`;
 
 /** The plain Solon voice (no costume). Existing importers keep this name. */

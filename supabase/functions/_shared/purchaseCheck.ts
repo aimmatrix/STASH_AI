@@ -1829,7 +1829,8 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
     if (opts.persona === 'solon') {
         // A cap is only ever a computed one: the biggest price that is a plain yes here.
         if (res.verdict === 'yes_if' && !res.small_overrun && res.per === 'once' && res.comfortable_up_to != null) {
-            add('spending cap for this purchase (the only cap to offer; never invent another)', f(res.comfortable_up_to));
+            add('comfortable price limit (optional cheaper option; the only limit to quote)', f(res.comfortable_up_to));
+            lines.push('The named purchase is viable with the stated spending condition. This cheaper price is an optional alternative, not a mandatory cap on the named purchase.');
         }
         if (res.goal_match) {
             const g = res.goal_match;
