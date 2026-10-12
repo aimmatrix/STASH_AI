@@ -23,7 +23,8 @@ import { posthog } from '../lib/posthog';
 import { registerDeviceMarket } from '../lib/analyticsTraits';
 import { runBeforeResetHooks } from '../lib/analyticsBus';
 import { noteIdentityResetCause, takeIdentityResetCause } from '../lib/analyticsContext';
-import { Analytics, trackSignUpIfNew } from '../lib/analytics';
+import { Analytics, trackSignUpIfNew, type SignOutSurface } from '../lib/analytics';
+import { signOutWithLocalFallback, type SignOutResult } from '../lib/signOutSession';
 import { resetCoachIntensityStore } from '../hooks/useCoachIntensity';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
@@ -138,13 +139,19 @@ type AuthContextType = {
     signUp: (email: string, password: string) => Promise<{ error: Error | null }>;
     signInWithGoogle: () => Promise<{ error: Error | null }>;
     signInWithApple: () => Promise<{ error: Error | null }>;
-    signOut: () => Promise<void>;
+    /**
+     * Ends the session. Defaults describe the username gate; Profile passes its
+     * own surface and `clearsLocalData` for the analytics event. `error` is set
+     * only when even the offline (local) sign-out failed: nothing was signed out.
+     */
+    signOut: (opts?: { surface?: SignOutSurface; clearsLocalData?: boolean }) => Promise<SignOutResult>;
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const AUTH_BOOTSTRAP_TIMEOUT = Symbol('AUTH_BOOTSTRAP_TIMEOUT');
 const INITIAL_SESSION_TIMEOUT_MS = 8000;
+const REVENUECAT_LOGOUT_WAIT_MS = 4000;
 const SESSION_RETRY_TIMEOUT_MS = 6000;
 const PROFILE_STATUS_TIMEOUT_MS = 6000;
 
@@ -828,8 +835,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
     }, []);
 
-    const signOut = useCallback(async () => {
-        try { Analytics.signOut({ surface: 'username_gate', clears_local_data: false }); } catch {}
+    const signOut = useCallback(async (opts?: { surface?: SignOutSurface; clearsLocalData?: boolean }): Promise<SignOutResult> => {
+        try {
+            Analytics.signOut({
+                surface: opts?.surface ?? 'username_gate',
+                clears_local_data: opts?.clearsLocalData ?? false,
+            });
+        } catch {}
         // The SIGNED_OUT this causes reads it: identity_reset{cause:'user_sign_out'}.
         noteIdentityResetCause('user_sign_out');
         // The next account must not inherit this one's Solon character or
@@ -851,8 +863,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearAllStatementScanData().catch(() => {});
         // The next account on this device must get its own referral attempt.
         resetReferralSessionState();
-        await logOutRevenueCat();
-        await supabase.auth.signOut();
+        // RevenueCat can stall offline; the sign-out must not wait on it.
+        let rcTimer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+            logOutRevenueCat().catch(() => {}),
+            new Promise<void>((resolve) => { rcTimer = setTimeout(resolve, REVENUECAT_LOGOUT_WAIT_MS); }),
+        ]);
+        if (rcTimer) clearTimeout(rcTimer);
+        return signOutWithLocalFallback();
     }, []);
 
     // Memoize the context value so an auth-state change (login, hourly token refresh,
