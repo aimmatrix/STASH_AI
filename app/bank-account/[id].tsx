@@ -213,7 +213,7 @@ export default function BankAccountDetailScreen() {
             // flushes (apply_transaction_to_account). Same rule as the main
             // account's check-in (lib/balanceCheckInSave.ts).
             if (editor === 'balance' && (await getPendingCount().catch(() => 0)) > 0) {
-                await flushQueueSafe(supabase).catch(() => undefined);
+                await flushQueueSafe(supabase, undefined, { trigger: 'bank_account_screen' }).catch(() => undefined);
                 if ((await getPendingCount().catch(() => 0)) > 0) {
                     setEditorError('Some spends are still saving. Try again in a moment.');
                     return;

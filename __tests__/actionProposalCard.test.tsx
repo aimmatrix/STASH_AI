@@ -115,12 +115,16 @@ jest.mock('../lib/roundupSweep', () => ({
     maybeSweepRoundup: (...a: unknown[]) => mockMaybeSweepRoundup(...a),
 }));
 
+// `track`: where the expense journey's events land (lib/analytics is required lazily by the tracker).
+const mockTrack = jest.fn();
 jest.mock('../lib/analytics', () => ({
     Analytics: {
         transactionLogged: (...a: unknown[]) => mockTransactionLogged(...a),
         potCreated: (...a: unknown[]) => mockPotCreated(...a),
     },
+    track: (...a: unknown[]) => mockTrack(...a),
 }));
+jest.mock('expo-crypto', () => ({ randomUUID: () => jest.requireActual('crypto').randomUUID() }));
 
 jest.mock('../lib/transactionEdit', () => ({
     ...jest.requireActual('../lib/transactionEdit'),
@@ -175,6 +179,24 @@ import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { pickedDateLabel } from '../lib/planCopy';
 import { dayKeyFromNumber, localDayNumber } from '../utils/calendarDays';
 import type { PlanDayCheck } from '../lib/planDayCard';
+import { __resetExpenseJourneysForTests } from '../lib/expenseJourney';
+import { getPolicyViolations, resetPolicyViolations } from '../lib/analyticsPolicy';
+import { validateCanonical } from '../lib/analyticsCatalogue';
+
+/** The journey events, each checked against the catalogue on its own (RULE 7). */
+function journeyEvents(): [string, Record<string, unknown>][] {
+    const events = mockTrack.mock.calls
+        .filter(([name]) => String(name).startsWith('expense_'))
+        .map(([name, props]) => [name as string, props as Record<string, unknown>] as [string, Record<string, unknown>]);
+    for (const [name, props] of events) {
+        const before = getPolicyViolations().filter((v) => v.rule.startsWith('canonical_')).length;
+        expect(validateCanonical(name, props).edits).toBe(0);
+        expect(getPolicyViolations().filter((v) => v.rule.startsWith('canonical_')).length).toBe(before);
+    }
+    return events;
+}
+const journeyNames = () => journeyEvents().map(([name]) => name);
+const lastJourneyEvent = (name: string) => journeyEvents().filter(([n]) => n === name).pop()?.[1];
 
 const GOALS = [{ id: 'goal-1', name: 'Holiday' }];
 
@@ -197,6 +219,8 @@ function setup(proposal: ActionProposal, extra?: { onCompleted?: jest.Mock; onDi
 
 beforeEach(async () => {
     jest.clearAllMocks();
+    __resetExpenseJourneysForTests();
+    resetPolicyViolations();
     __resetAppliedProposalsForTests();
     await AsyncStorage.clear();
     mockTxnReadEqs.length = 0;
@@ -247,8 +271,21 @@ describe('ActionProposalCard — log_transaction', () => {
         expect(mockInsert).not.toHaveBeenCalled();
         // Income is not "logging your spending": no streak / reminder effects.
         expect(mockAfterExpenseLogged).not.toHaveBeenCalled();
-        expect(mockTrackTransactionLogged).toHaveBeenCalledWith(expect.objectContaining({ surface: 'atlas_proposal' }));
+        expect(mockTrackTransactionLogged).toHaveBeenCalledWith(
+            expect.objectContaining({ surface: 'atlas_proposal' }),
+            { journey_id: expect.any(String), direction: 'income', currency_iso: 'GBP', persistence: 'server_confirmed' },
+        );
         expect(onCompleted).toHaveBeenCalled();
+        // Analytics: the confirm tap is one journey, saved; its id is the one on transaction_logged.
+        expect(journeyNames()).toEqual(['expense_journey_started', 'expense_journey_ended']);
+        const started = lastJourneyEvent('expense_journey_started')!;
+        expect(started).toMatchObject({ surface: 'atlas_proposal', entry_point: 'atlas_proposal_card', start_kind: 'commit_tap' });
+        expect(lastJourneyEvent('expense_journey_ended')).toMatchObject({
+            outcome: 'saved', persistence: 'server_confirmed', items_saved_band: '1', final_input_method: 'atlas_proposal',
+        });
+        expect(mockTrackTransactionLogged.mock.calls[0][1].journey_id).toBe(started.journey_id);
+        expect(JSON.stringify(journeyEvents())).not.toContain('Top up');
+        expect(JSON.stringify(journeyEvents())).not.toContain('msg-1');
     });
 
     it('an expense is signed negative and runs afterExpenseLogged under the atlas surface', async () => {
@@ -260,7 +297,7 @@ describe('ActionProposalCard — log_transaction', () => {
         expect(mockLogManual).toHaveBeenCalledWith(expect.objectContaining({ p_amount: -12.5, p_type: 'expense' }));
         expect(mockAfterExpenseLogged).toHaveBeenCalledWith('user-1', {
             id: 'txn-new', amount: 12.5, currency: 'GBP', merchant: 'Tesco', category: 'Food',
-        }, 'atlas_proposal');
+        }, 'atlas_proposal', { journeyId: lastJourneyEvent('expense_journey_started')!.journey_id });
         expect(mockDashboardInvalidate).toHaveBeenCalled();
     });
 
@@ -272,6 +309,9 @@ describe('ActionProposalCard — log_transaction', () => {
 
         await waitFor(() => expect(getByText('Logged to your spending.')).toBeTruthy());
         expect(mockAfterExpenseLogged).not.toHaveBeenCalled();
+        // Analytics: nothing new was written, everything was already there.
+        expect(lastJourneyEvent('expense_save_result')).toMatchObject({ outcome: 'duplicates_only', items_duplicate_band: '1' });
+        expect(lastJourneyEvent('expense_journey_ended')).toMatchObject({ outcome: 'duplicates_only', persistence: 'none' });
     });
 
     it('an RPC error shows the retry message, not done', async () => {
@@ -282,6 +322,49 @@ describe('ActionProposalCard — log_transaction', () => {
 
         await waitFor(() => expect(getByText("That didn't work. Try again.")).toBeTruthy());
         expect(onCompleted).not.toHaveBeenCalled();
+    });
+
+    it('a failed log keeps its journey open for "Try again"; leaving the card ends it failed', async () => {
+        mockLogManual.mockResolvedValue({ data: null, error: { message: 'boom' } });
+        const ui = setup(proposal);
+        fireEvent.press(ui.getByLabelText('Confirm'));
+        await waitFor(() => expect(ui.getByText("That didn't work. Try again.")).toBeTruthy());
+        expect(journeyNames()).toEqual(['expense_journey_started', 'expense_save_result']);
+        expect(lastJourneyEvent('expense_save_result')).toMatchObject({ outcome: 'failed', save_try: 1, items_not_saved_band: '1' });
+        ui.unmount();
+        expect(lastJourneyEvent('expense_journey_ended')).toMatchObject({ outcome: 'failed', exit_via: 'unmount', error_count: 1 });
+    });
+
+    it('leaving the card while the log is in flight waits for it: a log that lands ends saved, not abandoned', async () => {
+        let answer: (value: unknown) => void = () => {};
+        mockLogManual.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+        const ui = setup(proposal);
+        fireEvent.press(ui.getByLabelText('Confirm'));
+        await act(async () => {});
+        expect(mockLogManual).toHaveBeenCalledTimes(1);
+        ui.unmount();
+        // The unmount close waits: the save owns the journey's end.
+        expect(journeyNames()).toEqual(['expense_journey_started']);
+        await act(async () => answer({ data: { transaction_id: 'txn-new', inserted: true }, error: null }));
+        expect(journeyNames()).toEqual(['expense_journey_started', 'expense_journey_ended']);
+        const started = lastJourneyEvent('expense_journey_started')!;
+        expect(lastJourneyEvent('expense_journey_ended')).toMatchObject({ outcome: 'saved', persistence: 'server_confirmed' });
+        // The row's transaction_logged and the journey agree.
+        expect(mockTrackTransactionLogged.mock.calls[0][1].journey_id).toBe(started.journey_id);
+    });
+
+    it('leaving the card while the log is in flight, then the log fails: ended failed, exit unmount', async () => {
+        let answer: (value: unknown) => void = () => {};
+        mockLogManual.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+        const ui = setup(proposal);
+        fireEvent.press(ui.getByLabelText('Confirm'));
+        await act(async () => {});
+        ui.unmount();
+        await act(async () => answer({ data: null, error: { message: 'boom' } }));
+        expect(journeyNames()).toEqual(['expense_journey_started', 'expense_save_result', 'expense_journey_ended']);
+        expect(lastJourneyEvent('expense_journey_ended')).toMatchObject({
+            outcome: 'failed', exit_via: 'unmount', error_count: 1, last_stage: 'saving_server',
+        });
     });
 
     it('dismiss calls onDismiss and unmounts the card without writing', () => {
@@ -550,6 +633,10 @@ describe('ActionProposalCard — log_transactions (several at once)', () => {
         expect(mockLogManual.mock.calls.map((c) => (c[0] as { p_amount: number }).p_amount)).toEqual([-3.2, -2.5, 20]);
         expect(mockAfterExpenseLogged).toHaveBeenCalledTimes(2);
         expect(ui.onCompleted).toHaveBeenCalledTimes(1);
+        // F7b: three items, one journey, one task.
+        expect(journeyNames()).toEqual(['expense_journey_started', 'expense_journey_ended']);
+        expect(lastJourneyEvent('expense_journey_ended')).toMatchObject({ outcome: 'saved', items_saved_band: '2-5', save_try_count: 1 });
+        expect(mockTrackTransactionLogged.mock.calls[0][1]).toMatchObject({ direction: 'income' });
     });
 
     it('a partial failure says how many landed, and the retry sends the same keys', async () => {
@@ -575,6 +662,14 @@ describe('ActionProposalCard — log_transactions (several at once)', () => {
         expect(keys.slice(0, 3)).toEqual(keys.slice(3));
         // Coffee (first pass) + Bus (second pass): each expense counted exactly once.
         expect(mockAfterExpenseLogged).toHaveBeenCalledTimes(2);
+        // F8b: the retry is the same journey's second save try; the journey ends saved once.
+        expect(journeyNames()).toEqual(['expense_journey_started', 'expense_save_result', 'expense_journey_ended']);
+        expect(lastJourneyEvent('expense_save_result')).toMatchObject({
+            outcome: 'partial', save_try: 1, items_saved_band: '2-5', items_not_saved_band: '1',
+        });
+        expect(lastJourneyEvent('expense_journey_ended')).toMatchObject({
+            outcome: 'saved', save_try_count: 2, attempt_count: 1, items_not_saved_band: '0',
+        });
     });
 });
 
@@ -768,7 +863,7 @@ describe('ActionProposalCard — delete_transaction', () => {
 
         await waitFor(() => expect(ui.getByText('Deleted.')).toBeTruthy());
         expect(mockTxnReadEqs).toEqual([['id', 'txn-9'], ['user_id', 'user-1']]);
-        expect(mockDeleteTransaction).toHaveBeenCalledWith({ userId: 'user-1', id: 'txn-9' });
+        expect(mockDeleteTransaction).toHaveBeenCalledWith({ userId: 'user-1', id: 'txn-9', analytics: { surface: 'atlas_card' } });
         expect(ui.onCompleted).toHaveBeenCalled();
     });
 
@@ -810,7 +905,7 @@ describe('ActionProposalCard — edit_transaction', () => {
 
         await waitFor(() => expect(ui.getByText('Updated.')).toBeTruthy());
         expect(mockEditTransactionAmount).toHaveBeenCalledWith({
-            userId: 'user-1', id: 'txn-9', newSignedAmount: -12, category: 'Transport',
+            userId: 'user-1', id: 'txn-9', newSignedAmount: -12, category: 'Transport', analytics: { surface: 'atlas_card' },
         });
     });
 
@@ -828,7 +923,7 @@ describe('ActionProposalCard — edit_transaction', () => {
 
         await waitFor(() => expect(ui.getByText('Updated.')).toBeTruthy());
         expect(mockEditTransactionAmount).toHaveBeenCalledWith({
-            userId: 'user-1', id: 'txn-9', newSignedAmount: 2000, merchant: 'September salary',
+            userId: 'user-1', id: 'txn-9', newSignedAmount: 2000, merchant: 'September salary', analytics: { surface: 'atlas_card' },
         });
     });
 

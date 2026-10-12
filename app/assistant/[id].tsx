@@ -66,6 +66,7 @@ import { runCancellableRequest, throwIfRequestCancelled } from '../../lib/reques
 import { prepareAtlasSend } from '../../lib/atlasSendFlow';
 import { canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce, track } from '../../lib/analytics';
+import { amountBand, currencyIso, errorCode, safeEmit } from '../../lib/analyticsPolicy';
 import { markFirstReadDone } from '../../lib/firstWins';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges';
 import { claimReferrerRewardOnce } from '../../lib/referral';
@@ -2955,6 +2956,11 @@ export default function Chat() {
 
                         if (shouldFetchProducts) {
                             const query = affData?.item_query || affData?.item_label || 'gift';
+                            // Which fallback produced the query; the query itself
+                            // (AI text from the chat) never goes to analytics.
+                            const querySource = affData?.item_query
+                                ? 'item_query'
+                                : affData?.item_label ? 'item_label' : 'default';
                             // Never throws — reports failure via `failed`.
                             const sug = await getProductSuggestions(
                                 {
@@ -2967,7 +2973,7 @@ export default function Chat() {
                                 { isFreeTier: !isPro },
                             );
                             if (sug.products.length > 0) {
-                                Analytics.productDiscoveryView({ query, count: sug.products.length });
+                                Analytics.productDiscoveryView({ query_source: querySource, count: sug.products.length });
                             }
                             setAffordabilityById(prev => {
                                 const entry = prev[savedAssistantMsg.id];
@@ -3259,7 +3265,11 @@ export default function Chat() {
                     checkin_id: checkin.id,
                     verdict: advice.verdict,
                     alternatives: advice.alternatives.length,
-                    est_monthly_saving: advice.est_monthly_saving,
+                    // Banded, with its currency: the exact saving never leaves the device.
+                    est_monthly_saving_band: typeof advice.est_monthly_saving === 'number'
+                        ? amountBand(advice.est_monthly_saving)
+                        : undefined,
+                    currency_iso: currencyIso(checkin.currency_code),
                 });
             } catch { /* best-effort */ }
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
@@ -3276,7 +3286,8 @@ export default function Chat() {
             try {
                 track('checkin_error', {
                     checkin_id: checkin.id,
-                    reason: msg || 'unknown',
+                    // The closed code, never the error text.
+                    ...errorCode(error),
                     attempt: failures,
                 });
             } catch { /* best-effort */ }
@@ -3445,7 +3456,6 @@ export default function Chat() {
                     try {
                         track('checkin_opened', {
                             checkin_id: row.id,
-                            merchant: row.merchant,
                             cadence: row.cadence,
                         });
                     } catch { /* best-effort */ }
@@ -4041,6 +4051,9 @@ export default function Chat() {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
         // The scanner screen keeps its own <ProGate featureKey="scanReceipts">;
         // nothing extra is gated here and the roast itself stays free.
+        // Lazy require: this screen still loads (jest) before lib/expenseJourney.ts exists.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        safeEmit(() => require('../../lib/expenseJourney').noteExpenseEntryPoint('atlas_roast_cta'));
         router.push('/scan-expenses' as never);
     }, []);
 

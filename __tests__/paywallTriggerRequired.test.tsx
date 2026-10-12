@@ -56,7 +56,7 @@ describe('the wire', () => {
         render(<ProPaywallModal visible onClose={() => {}} trigger="pot_limit" />);
         await waitFor(() => expect(Analytics.paywallViewed).toHaveBeenCalledTimes(1));
         expect(Analytics.paywallViewed).toHaveBeenCalledWith(expect.objectContaining({
-            trigger: 'pot_limit', arm: 'monthly_only', offering: 'monthly_only', offering_status: 'loaded', route: '/spending',
+            trigger: 'pot_limit', arm: 'monthly_only', offering: 'monthly_only', offering_status: 'loaded', route_pattern: '/spending',
         }));
     });
 

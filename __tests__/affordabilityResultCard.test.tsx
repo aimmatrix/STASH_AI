@@ -54,8 +54,28 @@ jest.mock('expo-calendar', () => ({
     EntityTypes: { EVENT: 'event' },
 }));
 jest.mock('../lib/spendPlanStore', () => ({ planBigDay: jest.fn() }));
+// Analytics: the expense journey's events land here (lib/analytics is required lazily by the tracker).
+const mockTrack = jest.fn();
+jest.mock('../lib/analytics', () => ({ track: (...a: unknown[]) => mockTrack(...a) }));
+jest.mock('expo-crypto', () => ({ randomUUID: () => jest.requireActual('crypto').randomUUID() }));
 
 import { AffordabilityResultCard } from '../components/chat/AffordabilityResultCard';
+import { __resetExpenseJourneysForTests } from '../lib/expenseJourney';
+import { getPolicyViolations, resetPolicyViolations } from '../lib/analyticsPolicy';
+import { validateCanonical } from '../lib/analyticsCatalogue';
+
+/** The journey events, each checked against the catalogue on its own (RULE 7). */
+function journeyEvents(): [string, Record<string, unknown>][] {
+    const events = mockTrack.mock.calls
+        .filter(([name]) => String(name).startsWith('expense_'))
+        .map(([name, props]) => [name as string, props as Record<string, unknown>] as [string, Record<string, unknown>]);
+    for (const [name, props] of events) {
+        const before = getPolicyViolations().filter((v) => v.rule.startsWith('canonical_')).length;
+        expect(validateCanonical(name, props).edits).toBe(0);
+        expect(getPolicyViolations().filter((v) => v.rule.startsWith('canonical_')).length).toBe(before);
+    }
+    return events;
+}
 import { parseAffordabilityResult, type AffordabilityResultV1 } from '../lib/affordabilityResult';
 
 const result = (over: Record<string, unknown> = {}) => parseAffordabilityResult({
@@ -81,6 +101,8 @@ function setup(r: AffordabilityResultV1, opts: { canLog?: boolean; userId?: stri
 
 beforeEach(() => {
     jest.clearAllMocks();
+    __resetExpenseJourneysForTests();
+    resetPolicyViolations();
     mockGetCachedCategory.mockResolvedValue(null);
     mockLogManual.mockResolvedValue({ data: { transaction_id: 'txn-1', inserted: true }, error: null });
 });
@@ -112,8 +134,20 @@ it('"Log £60" logs the purchase once, as an expense, under the affordability su
         p_category: 'Shopping',
         p_external_id: 'local:msg-7:afford',
     }));
-    expect(mockAfterExpenseLogged).toHaveBeenCalledWith('user-1', expect.objectContaining({ amount: 60, category: 'Shopping' }), 'atlas_affordability');
+    expect(mockAfterExpenseLogged).toHaveBeenCalledWith(
+        'user-1', expect.objectContaining({ amount: 60, category: 'Shopping' }), 'atlas_affordability', { journeyId: expect.any(String) },
+    );
     expect(ui.onLogged).toHaveBeenCalledTimes(1);
+    // Analytics: one journey, started at the tap, ended saved; no save_result for a durable save.
+    const events = journeyEvents();
+    expect(events.map(([name]) => name)).toEqual(['expense_journey_started', 'expense_journey_ended']);
+    expect(events[0][1]).toMatchObject({ surface: 'atlas_affordability', entry_point: 'atlas_affordability_card', start_kind: 'commit_tap' });
+    expect(events[1][1]).toMatchObject({
+        outcome: 'saved', persistence: 'server_confirmed', items_saved_band: '1', final_input_method: 'atlas_affordability', save_try_count: 1,
+    });
+    expect(mockAfterExpenseLogged.mock.calls[0][3]).toEqual({ journeyId: events[0][1].journey_id });
+    expect(JSON.stringify(events)).not.toContain('Nike');
+    expect(JSON.stringify(events)).not.toContain('msg-7');
 });
 
 it('a failed log says so and can be retried', async () => {
@@ -126,6 +160,47 @@ it('a failed log says so and can be retried', async () => {
 
     fireEvent.press(ui.getByLabelText(/^Log .*60/));
     await waitFor(() => expect(ui.getByText('Logged to your spending.')).toBeTruthy());
+    // Analytics: the retry is the same journey's second save try.
+    const events = journeyEvents();
+    expect(events.map(([name]) => name)).toEqual(['expense_journey_started', 'expense_save_result', 'expense_journey_ended']);
+    expect(events[1][1]).toMatchObject({ outcome: 'failed', save_try: 1, items_not_saved_band: '1' });
+    expect(events[2][1]).toMatchObject({ outcome: 'saved', save_try_count: 2, error_count: 1 });
+});
+
+it('leaving the card after a failed log ends its journey failed', async () => {
+    mockLogManual.mockResolvedValueOnce({ data: null, error: { message: 'offline' } });
+    const ui = setup(result());
+    fireEvent.press(ui.getByLabelText(/^Log .*60/));
+    await waitFor(() => expect(ui.getByText("That didn't work. Try again.")).toBeTruthy());
+    ui.unmount();
+    const ended = journeyEvents().find(([name]) => name === 'expense_journey_ended')?.[1];
+    expect(ended).toMatchObject({ outcome: 'failed', exit_via: 'unmount' });
+});
+
+it('leaving the card while the log is in flight waits for it: a log that lands ends saved, not abandoned', async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockLogManual.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const ui = setup(result());
+    fireEvent.press(ui.getByLabelText(/^Log .*60/));
+    await act(async () => {});
+    expect(mockLogManual).toHaveBeenCalledTimes(1);
+    ui.unmount();
+    expect(journeyEvents().map(([name]) => name)).toEqual(['expense_journey_started']);
+    await act(async () => answer({ data: { transaction_id: 'txn-1', inserted: true }, error: null }));
+    expect(journeyEvents().map(([name]) => name)).toEqual(['expense_journey_started', 'expense_journey_ended']);
+    expect(journeyEvents()[1][1]).toMatchObject({ outcome: 'saved', persistence: 'server_confirmed' });
+});
+
+it('leaving the card while the log is in flight, then the log throws: ended failed, exit unmount', async () => {
+    let fail: (error: unknown) => void = () => {};
+    mockLogManual.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const ui = setup(result());
+    fireEvent.press(ui.getByLabelText(/^Log .*60/));
+    await act(async () => {});
+    ui.unmount();
+    await act(async () => fail(new Error('Network request failed')));
+    const ended = journeyEvents().find(([name]) => name === 'expense_journey_ended')?.[1];
+    expect(ended).toMatchObject({ outcome: 'failed', exit_via: 'unmount' });
 });
 
 it('offers no button on a reloaded reply, without a user, or when logging would not help', () => {

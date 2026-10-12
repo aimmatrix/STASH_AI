@@ -8,17 +8,35 @@
 // sheet to open, for callers (a shake, a notification tap) that don't already
 // have a mounted sheet to flip a `visible` prop on.
 
+import React from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { render } from '@testing-library/react-native';
 import {
     clearQuickExpenseOpenRequest,
     noteQuickExpenseOpen,
+    noteQuickExpenseRouteEntryPoint,
     requestQuickExpenseOpen,
     subscribeToQuickExpenseRequests,
     takeQuickExpenseOpenOptions,
+    takeQuickExpenseRouteEntryPoint,
 } from '../lib/quickExpenseEvents';
+import QuickExpenseShortcutRoute from '../app/quick-expense';
+
+// The /quick-expense route (Siri, the widget, and the voice screen's "Type an expense").
+// It reads no search params: the voice fallback's entry point travels in memory,
+// so the route string and its params stay exactly what they were.
+const mockReplace = jest.fn();
+const mockRouter = { replace: mockReplace };
+const mockUseLocalSearchParams = jest.fn(() => ({ from: 'voice' }));
+jest.mock('expo-router', () => ({
+    useRouter: () => mockRouter,
+    useLocalSearchParams: () => mockUseLocalSearchParams(),
+}));
 
 afterEach(() => {
     clearQuickExpenseOpenRequest();
     takeQuickExpenseOpenOptions();
+    takeQuickExpenseRouteEntryPoint();
     jest.useRealTimers();
 });
 
@@ -40,6 +58,13 @@ describe('quickExpenseEvents: taking options', () => {
 
         noteQuickExpenseOpen({ entry: 'plan_card' }, t0);
         expect(takeQuickExpenseOpenOptions(t0 + 15_001)).toEqual({});
+    });
+
+    it('carries the analytics entry point (schema 2) alongside the legacy entry, unchanged', () => {
+        noteQuickExpenseOpen({ entry: 'check_in', entryPoint: 'check_in_redirect' });
+        expect(takeQuickExpenseOpenOptions()).toEqual({ entry: 'check_in', entryPoint: 'check_in_redirect' });
+        requestQuickExpenseOpen({ entry: 'siri_widget', entryPoint: 'voice_fallback' });
+        expect(takeQuickExpenseOpenOptions()).toEqual({ entry: 'siri_widget', entryPoint: 'voice_fallback' });
     });
 
     it('a later note replaces an earlier, untaken one', () => {
@@ -104,6 +129,75 @@ describe('quickExpenseEvents: requesting an open', () => {
         try {
             jest.runOnlyPendingTimers();
             expect(lateListener).not.toHaveBeenCalled();
+        } finally {
+            unsubscribe();
+        }
+    });
+});
+
+describe('quickExpenseEvents: the route entry point (analytics only)', () => {
+    it('is taken once, and only while fresh (15 s)', () => {
+        const t0 = 2_000_000;
+        expect(takeQuickExpenseRouteEntryPoint(t0)).toBeUndefined();
+        noteQuickExpenseRouteEntryPoint('voice_fallback', t0);
+        expect(takeQuickExpenseRouteEntryPoint(t0 + 15_000)).toBe('voice_fallback');
+        expect(takeQuickExpenseRouteEntryPoint(t0 + 15_000)).toBeUndefined();
+        noteQuickExpenseRouteEntryPoint('voice_fallback', t0);
+        expect(takeQuickExpenseRouteEntryPoint(t0 + 15_001)).toBeUndefined();
+    });
+
+    it('is separate from the open options: a request never consumes or overwrites it', () => {
+        noteQuickExpenseRouteEntryPoint('voice_fallback');
+        requestQuickExpenseOpen({ entry: 'home' });
+        expect(takeQuickExpenseOpenOptions()).toEqual({ entry: 'home' });
+        expect(takeQuickExpenseRouteEntryPoint()).toBe('voice_fallback');
+    });
+});
+
+describe('/quick-expense route: where the open came from', () => {
+    beforeEach(() => {
+        mockReplace.mockClear();
+        mockUseLocalSearchParams.mockClear();
+    });
+
+    it('a Siri or widget open is siri_widget, with no entry point of its own', () => {
+        render(React.createElement(QuickExpenseShortcutRoute));
+        expect(takeQuickExpenseOpenOptions()).toEqual({ entry: 'siri_widget' });
+        expect(AsyncStorage.setItem).toHaveBeenCalledWith('pending_quick_expense_open', '1');
+        expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
+    });
+
+    it('never reads the URL params (analytics adds nothing to the route)', () => {
+        render(React.createElement(QuickExpenseShortcutRoute));
+        expect(mockUseLocalSearchParams).not.toHaveBeenCalled();
+        // Even a stray `?from=voice` is the plain Siri or widget open.
+        expect(takeQuickExpenseOpenOptions()).toEqual({ entry: 'siri_widget' });
+    });
+
+    it('a voice_fallback noted right before navigating keeps the legacy entry and adds the entry point, once', () => {
+        noteQuickExpenseRouteEntryPoint('voice_fallback');
+        render(React.createElement(QuickExpenseShortcutRoute));
+        expect(takeQuickExpenseOpenOptions()).toEqual({ entry: 'siri_widget', entryPoint: 'voice_fallback' });
+        expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
+        // Consumed: the next Siri or widget open is plain again.
+        render(React.createElement(QuickExpenseShortcutRoute));
+        expect(takeQuickExpenseOpenOptions()).toEqual({ entry: 'siri_widget' });
+    });
+
+    it('a stale note (over 15 s) is ignored', () => {
+        noteQuickExpenseRouteEntryPoint('voice_fallback', Date.now() - 15_001);
+        render(React.createElement(QuickExpenseShortcutRoute));
+        expect(takeQuickExpenseOpenOptions()).toEqual({ entry: 'siri_widget' });
+    });
+
+    it('opens once per mount: a re-render with the same router does not open again', () => {
+        const listener = jest.fn();
+        const unsubscribe = subscribeToQuickExpenseRequests(listener);
+        try {
+            const view = render(React.createElement(QuickExpenseShortcutRoute));
+            view.rerender(React.createElement(QuickExpenseShortcutRoute));
+            expect(listener).toHaveBeenCalledTimes(1);
+            expect(mockReplace).toHaveBeenCalledTimes(1);
         } finally {
             unsubscribe();
         }

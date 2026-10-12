@@ -48,6 +48,7 @@ import { roundMoney } from '../../constants/Currencies';
 import SplitReceiptCard from '../../components/SplitReceiptCard';
 import SplitParticipantItems from '../../components/SplitParticipantItems';
 import { Analytics, track } from '../../lib/analytics';
+import { amountBand, currencyIso, safeEmit } from '../../lib/analyticsPolicy';
 import { translateUiString, fillTokens } from '../../lib/i18n/translationStore';
 import { buildShareMessage } from '../../lib/inviteLinks';
 import { buildReminderMessage, canSendReminder, isChaseDue } from '../../lib/splitReminders';
@@ -743,7 +744,12 @@ export default function SplitBillDetailScreen() {
         setFinalizing(true);
         try {
             const r = await finalizeSplitBill(bill.id);
-            track('selfclaim_finalized', { unclaimed: r.unclaimedAmount, unclaimed_total: r.unclaimedTotal });
+            // Bands with their currency: the exact unclaimed amounts never leave the device.
+            safeEmit(() => track('selfclaim_finalized', {
+                unclaimed_band: typeof r.unclaimedAmount === 'number' ? amountBand(r.unclaimedAmount) : undefined,
+                unclaimed_total_band: typeof r.unclaimedTotal === 'number' ? amountBand(r.unclaimedTotal) : undefined,
+                currency_iso: currencyIso(bill.currency),
+            }));
             await refresh();
             Alert.alert(
                 translateUiString('Split finalized'),
