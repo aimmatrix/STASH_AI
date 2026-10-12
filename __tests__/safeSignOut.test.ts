@@ -24,8 +24,9 @@ const mockParked = jest.fn();
 const mockMeasure = jest.fn();
 jest.mock('../lib/offlineQueue', () => ({
     flushQueueSafe: (...a: unknown[]) => mockFlush(...a),
-    getPendingCount: () => mockPending(),
-    getDeadLetterCount: () => mockParked(),
+    countUnsyncedForUser: async () => (await mockPending()) + (await mockParked()),
+    waitForLiveSaves: async () => true,
+    beginSignOut: () => {},
     measureOfflineDiscard: (...a: unknown[]) => mockMeasure(...a),
 }));
 jest.mock('../lib/supabase', () => ({ supabase: { __client: true } }));

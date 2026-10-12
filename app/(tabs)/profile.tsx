@@ -427,6 +427,7 @@ export default function Profile() {
             // the reset cause, and handles RevenueCat and notifications.
             const outcome = await guardedSignOut({
                 signOut: () => signOut({ surface, clearsLocalData: true }),
+                userId: user?.id ?? null,
             });
             if (outcome === 'failed') {
                 Alert.alert('Something went wrong', 'Sign out failed. Please try again.');
