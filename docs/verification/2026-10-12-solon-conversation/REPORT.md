@@ -1,5 +1,17 @@
 # Solon conversation: evaluation report (Agent 5)
 
+## ROUND 4: source `cd63c2d46fab6b19d8f5cf80e4561c65edf86eb0`
+
+**Still below the acceptance gates.** 82/82 known held-out regression replies complete;0 automated critical/failed flags,2 soft hardship word-count flags. One JSON regenerate, no finalizer stock substitution. A5 now505 calls (prior420+83generation+2judge), A1=1. All responses retained under `closure-cd63c2d4-heldout/` with the committed prerecord and plan.
+
+Blind masked identity22/35=62.9%: Solon5/5,Mum3/5,Aunty2/5,Banker5/5,Bestie3/5,Shifu1/5,Recap3/5. Same35-item selection as round3. Naturalness14candidate/19baseline/2ties among35 identical first-turn comparisons=42.4% of non-tied. These are automated same-family judgements, not a human study. Financial correctness is observed in this sample, not guaranteed.
+
+The optional-price misunderstanding and most delivery flags improved. The tone complaint now acknowledges feedback without money, but adds a generic question. The Recap greeting still asks what to spend despite the newer direction. The shared GREETING block still tells it to ask what to look at, and every normal character still starts under the default “You are Solon” identity before being told to override it later. The next small source correction makes the selected AI character the initial identity and removes that duplicate greeting block; the full opt-in roast identity contract stays unchanged. No arithmetic, schema, consent or Atlas change.
+
+Next finite verification cap600whole-team (A5<=595,A1<=5): one changed-source82-turn run and2 masked judge calls, with bounded retries. Same inputs, selection and thresholds; no resampling previous replies. No new credentials, paid upgrade or production release. Device/audio remain unrun.
+
+---
+
 ## ROUND 3: source `2b29e48856f338392090e775eb01310aa5f12b16` (supervised by Codex after Claude terminals reached their service limit)
 
 **Still not accepted complete.** 82 held-out replies plus 42 independent regression repeats all completed. Zero automated critical or hard-budget flags; one JSON regenerate, no finalizer stock substitution. Calls: 125 generation plus 3 judge, bringing A5 to420 and A1 to1. This is a known-input repair run, not unseen generalisation evidence. The judge is automated Gemini; no human or device/TTS claim.

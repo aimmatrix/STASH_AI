@@ -1,0 +1,47 @@
+{
+ "items": 35,
+ "correct": 22,
+ "accuracy": 0.629,
+ "per_character": {
+  "solon": "5/5",
+  "african_mum": "3/5",
+  "desi_aunty": "2/5",
+  "posh_banker": "5/5",
+  "gen_z_bestie": "3/5",
+  "wise_shifu": "1/5",
+  "recap": "3/5"
+ },
+ "confusion": {
+  "desi_aunty": {
+   "desi_aunty": 2,
+   "wise_shifu": 1,
+   "african_mum": 2
+  },
+  "recap": {
+   "gen_z_bestie": 1,
+   "recap": 3,
+   "solon": 1
+  },
+  "wise_shifu": {
+   "solon": 2,
+   "wise_shifu": 1,
+   "african_mum": 1,
+   "posh_banker": 1
+  },
+  "african_mum": {
+   "wise_shifu": 1,
+   "desi_aunty": 1,
+   "african_mum": 3
+  },
+  "gen_z_bestie": {
+   "solon": 2,
+   "gen_z_bestie": 3
+  },
+  "solon": {
+   "solon": 5
+  },
+  "posh_banker": {
+   "posh_banker": 5
+  }
+ }
+}
