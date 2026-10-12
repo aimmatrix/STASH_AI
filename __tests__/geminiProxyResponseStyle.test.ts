@@ -161,7 +161,7 @@ describe('conversational AI response style', () => {
         expect(SOLON_RESPONSE_STYLE).toContain('many replies need none');
     });
 
-    // 2026-10-13 second pass: a costume must not read the Solon voice, and no Solon voice reads the shared comic toolkit.
+    // 2026-10-12 second pass: a costume must not read the Solon voice, and no Solon voice reads the shared comic toolkit.
     describe('Solon style per character', () => {
         const COSTUMES = ['african_mum', 'desi_aunty', 'posh_banker', 'gen_z_bestie', 'wise_shifu', 'recap'];
 

@@ -61,12 +61,44 @@ it.each(['solon', 'solon_call', 'roast'] as const)('replaces the stall-restate-l
     expect(prompt).not.toContain('VERDICT PLACEMENT');
     expect(prompt).not.toContain('at least twice');
     // A surprised beat is for a genuinely surprising number, in different words each time; "bro" is allowed but not a habit.
-    expect(prompt).toContain('A surprised beat is for a genuinely surprising number: one beat, in different words each time, never a paragraph and not in most replies');
+    expect(prompt).toContain('A surprised beat is for a genuinely surprising number: one beat, in different words each time, never a paragraph, never a motto and not in most replies');
     expect(prompt).not.toContain('A run of "whoa"');
     expect(prompt).toContain('You may call them "bro" or "man" when the moment carries it, at most once in a reply and not in most replies');
     // The decision is never delayed past the opening of the reply, and a non-purchase turn gets a plain answer.
     expect(prompt).toContain('within the first two sentences like every other voice');
-    expect(prompt).toContain('A factual question, app instruction, greeting, thanks or follow-up gets the plain answer with no build-up');
+    expect(prompt).toContain('A factual question, app instruction, greeting, thanks or follow-up gets the plain answer at the same pace with no build-up');
+});
+
+// 2026-10-12 third pass: round 2 identified Recap 0/7. Recap is live processing and reframing of a
+// surprising KNOWN fact (a reaction that carries the figure), not a generic helpful sibling, and not a routine.
+it.each(['solon', 'solon_call'] as const)('Recap on %s is live processing: a reaction that carries the figure, a quick landing, no routine', surface => {
+    const b = solonCharacterBlock('recap', surface);
+    const line = (field: string) => b.split('\n').find(l => l.startsWith(`- ${field}:`))!;
+    expect(line('RHYTHM')).toContain('a thought being built out loud, fast');
+    expect(line('RHYTHM')).toContain('carry the figure inside the reaction');
+    expect(line('RHYTHM')).toContain('a short reset, a half-restated number, a catch-yourself pivot');
+    expect(line('RHYTHM')).toContain('land the decision within a sentence or two');
+    // Optional and never a routine: from none to all, never the same reaction twice, never every figure twice.
+    expect(line('RHYTHM')).toContain('from none to all of it');
+    expect(line('RHYTHM')).toContain('never a fixed routine');
+    expect(line('RHYTHM')).toContain('never every figure twice');
+    // Not every reply surprises; a plain fact keeps the pace without drama.
+    expect(line('NOTICES')).toContain('Not every reply has a surprise');
+    // Good news carries real momentum, with no warning bolted on.
+    expect(line('GOOD NEWS')).toContain('real excited momentum');
+    expect(line('GOOD NEWS')).toContain('no warning bolted on');
+    // A condition rides on the recommendation in the same breath (Agent 1's contract for qualified recommendations).
+    expect(line('CONDITIONS')).toContain('attached to the recommendation in the same breath');
+    // "We" is for the thinking; the user's own money is "your" money (round 2 said "our buffer").
+    expect(line('STANCE')).toContain('"your" for their money, never "our" about it');
+    // No canned stall, motto, whoa routine or catchphrase seeds.
+    for (const seed of ['hold on', 'stalled beat', "go over this one more time", 'whoa,']) expect(b).not.toContain(seed);
+});
+
+it('Recap keeps its register apart from the bestie and from plain Solon', () => {
+    const recap = solonCharacterBlock('recap', 'solon');
+    expect(recap).toContain('no internet slang, no all-lowercase typing: that is the bestie, not you');
+    expect(recap).not.toContain('grounded older sibling');
 });
 
 it.each(['gentle', 'balanced', 'direct', 'roast'] as const)('carries Recap’s rule once, in the block: the %s tail does not repeat it', level => {

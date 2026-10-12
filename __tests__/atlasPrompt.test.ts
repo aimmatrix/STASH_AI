@@ -607,7 +607,9 @@ describe('Roast me — the assembled Solon and Atlas prompts', () => {
             for (const build of [solonText, solonVoice]) {
                 const prompt = buildSolonSystemPrompt(build({ coachIntensity: 'direct', solonCharacter: character }));
                 expect(prompt).toContain('CHARACTER INTENSITY — MAXIMUM');
-                expect(prompt).toContain(LEGACY_PERSON_VERDICT);
+                // Ordinary tones carry the compact common contract (2026-10-12): the same protections in plain statements.
+                expect(prompt).toContain('HARD LIMITS: the joke lands on the SPENDING');
+                expect(prompt).not.toContain(LEGACY_PERSON_VERDICT);
                 expect(prompt).toContain('Go as hard as the CHARACTER INTENSITY block says — at the spending, never at them.');
                 for (const text of ROAST_ONLY_CHARACTER_TEXT) expect(prompt).not.toContain(text);
                 expect(prompt).not.toContain(ROAST_HEADER);
@@ -620,7 +622,8 @@ describe('Roast me — the assembled Solon and Atlas prompts', () => {
             for (const level of ['gentle', 'balanced'] as const) {
                 const prompt = buildSolonSystemPrompt(solonText({ coachIntensity: level, solonCharacter: character }));
                 for (const text of ROAST_ONLY_CHARACTER_TEXT) expect(prompt).not.toContain(text);
-                expect(prompt).toContain(LEGACY_PERSON_VERDICT);
+                expect(prompt).toContain('HARD LIMITS: the joke lands on the SPENDING');
+                expect(prompt).not.toContain(LEGACY_PERSON_VERDICT);
                 if (level === 'balanced') expect(prompt).not.toContain('CHARACTER INTENSITY');
             }
         }
