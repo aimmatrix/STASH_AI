@@ -46,6 +46,7 @@ import { decideBalanceMatch, shortDayLabel } from '../lib/scanBalanceMatch';
 import { PendingSpendsError, saveBalanceCheckIn } from '../lib/balanceCheckInSave';
 import { scanResultCopy } from '../lib/scanResultCopy';
 import { fetchReconcileSubscriptions } from '../lib/scanSubscriptionActions';
+import { useSingleFlight } from '../lib/singleFlight';
 import { classifyScannedSubscription } from '../lib/subscriptionReconcile';
 import { ScanSubscriptionReconcile, type ReconcileItem } from '../components/ScanSubscriptionReconcile';
 import { ReadingTransactions } from '../components/animations/ReadingTransactions';
@@ -594,14 +595,14 @@ export default function ScanExpensesScreen() {
         }
     }, [user, currencySymbol, currencyCode, isOnline, bankAccounts]);
 
-    const handleSave = useCallback(async () => {
+    const runSave = useCallback(async () => {
         if (!user || includedRows.length === 0) {
             // Analytics: Save with nothing ticked (the button is disabled then, so this is rare).
             if (user) attemptRef.current?.beginSave().result({ outcome: 'blocked', blockReason: 'nothing_included' });
             return;
         }
-        // Analytics: one save try per tap; `concurrent` marks a second tap while
-        // one is still running (backlog B3, measured, not prevented).
+        // Analytics: one save try per tap that gets past the single-flight guard
+        // below, so `concurrent` should no longer fire here (it stays as the alarm).
         const journey = journeyRef.current;
         const saveTry = attemptRef.current?.beginSave() ?? null;
 
@@ -678,6 +679,24 @@ export default function ScanExpensesScreen() {
 
         await commitSave(prepared, handledMerchants, insertedIds, save);
     }, [user, includedRows, rows, commitSave, handledMerchants, insertedIds, currencyCode]);
+
+    // Double-tap guard. `step` only becomes 'saving' inside commitSave (after the
+    // subscription lookup), and it is state, so two same-tick taps both ran the
+    // save and inserted the batch twice with fresh external_ids. The claim is
+    // synchronous and spans the whole save (lookup, reconcile hand-off, commit,
+    // failure alert); it clears in `finally`, so a later tap still retries.
+    // `saveBusy` only drives the button's look and a11y state.
+    const guardSave = useSingleFlight();
+    const [saveBusy, setSaveBusy] = useState(false);
+    const handleSave = useCallback(() => guardSave(async () => {
+        setSaveBusy(true);
+        try {
+            await runSave();
+        } finally {
+            setSaveBusy(false);
+        }
+    }), [guardSave, runSave]);
+    const saveInFlight = saveBusy || (step === 'saving' && reconcileItems.length === 0);
 
     const resetForAnotherScan = useCallback(() => {
         setScreenshots([]);
@@ -1091,13 +1110,14 @@ export default function ScanExpensesScreen() {
                             <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(300).delay(lastRowDelay + 200)}>
                                 <Pressable
                                     ph-label="scan.save"
-                                    style={[styles.primaryBtn, (includedRows.length === 0 || (step === 'saving' && reconcileItems.length === 0)) && styles.primaryBtnDisabled]}
+                                    style={[styles.primaryBtn, (includedRows.length === 0 || saveInFlight) && styles.primaryBtnDisabled]}
                                     onPress={handleSave}
-                                    disabled={includedRows.length === 0 || (step === 'saving' && reconcileItems.length === 0)}
+                                    disabled={includedRows.length === 0 || saveInFlight}
                                     accessibilityRole="button"
                                     accessibilityLabel={`${translateUiString('Add')} ${includedRows.length} ${translateUiString('transactions')}`}
+                                    accessibilityState={{ disabled: includedRows.length === 0 || saveInFlight, busy: saveInFlight }}
                                 >
-                                    {step === 'saving' && reconcileItems.length === 0 ? (
+                                    {saveInFlight ? (
                                         <ActivityIndicator color="#000000" />
                                     ) : (
                                         <Text style={styles.primaryBtnText}>
