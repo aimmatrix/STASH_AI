@@ -1,0 +1,1697 @@
+{
+ "meta": {
+  "source_sha": "cd63c2d46fab6b19d8f5cf80e4561c65edf86eb0",
+  "short": "cd63c2d4",
+  "note": null,
+  "ref": "cd63c2d46fab6b19d8f5cf80e4561c65edf86eb0",
+  "missing": [],
+  "at": "2026-10-12T20:37:43.157Z"
+ },
+ "builder_reach": {
+  "builds": 168,
+  "failures": 0,
+  "distinct_prompts_across_7_characters": {
+   "text/purchase/gentle": 7,
+   "text/purchase/balanced": 7,
+   "text/purchase/direct": 7,
+   "text/purchase/roast": 7,
+   "text/purchase/roast+swear": 7,
+   "text/purchase/balanced+swearflag": 7,
+   "text/non_purchase/gentle": 7,
+   "text/non_purchase/balanced": 7,
+   "text/non_purchase/direct": 7,
+   "text/non_purchase/roast": 7,
+   "text/non_purchase/roast+swear": 7,
+   "text/non_purchase/balanced+swearflag": 7,
+   "voice/purchase/gentle": 7,
+   "voice/purchase/balanced": 7,
+   "voice/purchase/direct": 7,
+   "voice/purchase/roast": 7,
+   "voice/purchase/roast+swear": 7,
+   "voice/purchase/balanced+swearflag": 7,
+   "voice/non_purchase/gentle": 7,
+   "voice/non_purchase/balanced": 7,
+   "voice/non_purchase/direct": 7,
+   "voice/non_purchase/roast": 7,
+   "voice/non_purchase/roast+swear": 7,
+   "voice/non_purchase/balanced+swearflag": 7
+  },
+  "swear_flag_inert_off_roast": true,
+  "swear_flag_changes_prompt_at_roast": true,
+  "invalid_dial_normalises_to": "balanced"
+ },
+ "prompt_audit": {
+  "text/balanced/solon": {
+   "chars": 29180,
+   "lines": 191,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 1,
+   "overrides_word": 2,
+   "first_sentence_rules": 2,
+   "verdict_word": 33,
+   "must_never_always": 98,
+   "recap_repeat_figures": 4,
+   "roast_word": 0,
+   "insult_word": 0
+  },
+  "text/roast/solon": {
+   "chars": 36242,
+   "lines": 211,
+   "skip_it_literal": 1,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 2,
+   "overrides_word": 2,
+   "first_sentence_rules": 5,
+   "verdict_word": 42,
+   "must_never_always": 124,
+   "recap_repeat_figures": 8,
+   "roast_word": 18,
+   "insult_word": 11
+  },
+  "text/balanced/african_mum": {
+   "chars": 36153,
+   "lines": 218,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 3,
+   "overrides_word": 3,
+   "first_sentence_rules": 2,
+   "verdict_word": 36,
+   "must_never_always": 123,
+   "recap_repeat_figures": 6,
+   "roast_word": 0,
+   "insult_word": 1
+  },
+  "text/roast/african_mum": {
+   "chars": 49337,
+   "lines": 245,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 4,
+   "overrides_word": 5,
+   "first_sentence_rules": 2,
+   "verdict_word": 44,
+   "must_never_always": 171,
+   "recap_repeat_figures": 11,
+   "roast_word": 17,
+   "insult_word": 15
+  },
+  "text/balanced/desi_aunty": {
+   "chars": 35979,
+   "lines": 219,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 3,
+   "overrides_word": 3,
+   "first_sentence_rules": 2,
+   "verdict_word": 36,
+   "must_never_always": 120,
+   "recap_repeat_figures": 7,
+   "roast_word": 0,
+   "insult_word": 1
+  },
+  "text/roast/desi_aunty": {
+   "chars": 49163,
+   "lines": 246,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 4,
+   "overrides_word": 5,
+   "first_sentence_rules": 2,
+   "verdict_word": 44,
+   "must_never_always": 168,
+   "recap_repeat_figures": 12,
+   "roast_word": 17,
+   "insult_word": 15
+  },
+  "text/balanced/posh_banker": {
+   "chars": 35497,
+   "lines": 217,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 3,
+   "overrides_word": 3,
+   "first_sentence_rules": 2,
+   "verdict_word": 36,
+   "must_never_always": 120,
+   "recap_repeat_figures": 7,
+   "roast_word": 0,
+   "insult_word": 2
+  },
+  "text/roast/posh_banker": {
+   "chars": 48687,
+   "lines": 244,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 4,
+   "overrides_word": 5,
+   "first_sentence_rules": 2,
+   "verdict_word": 44,
+   "must_never_always": 168,
+   "recap_repeat_figures": 12,
+   "roast_word": 17,
+   "insult_word": 16
+  },
+  "text/balanced/gen_z_bestie": {
+   "chars": 36278,
+   "lines": 219,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 3,
+   "overrides_word": 3,
+   "first_sentence_rules": 2,
+   "verdict_word": 36,
+   "must_never_always": 127,
+   "recap_repeat_figures": 6,
+   "roast_word": 0,
+   "insult_word": 1
+  },
+  "text/roast/gen_z_bestie": {
+   "chars": 49463,
+   "lines": 246,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 4,
+   "overrides_word": 5,
+   "first_sentence_rules": 2,
+   "verdict_word": 44,
+   "must_never_always": 175,
+   "recap_repeat_figures": 11,
+   "roast_word": 17,
+   "insult_word": 15
+  },
+  "text/balanced/wise_shifu": {
+   "chars": 36928,
+   "lines": 220,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 3,
+   "overrides_word": 3,
+   "first_sentence_rules": 2,
+   "verdict_word": 36,
+   "must_never_always": 127,
+   "recap_repeat_figures": 6,
+   "roast_word": 0,
+   "insult_word": 2
+  },
+  "text/roast/wise_shifu": {
+   "chars": 50112,
+   "lines": 247,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 4,
+   "overrides_word": 5,
+   "first_sentence_rules": 2,
+   "verdict_word": 44,
+   "must_never_always": 175,
+   "recap_repeat_figures": 11,
+   "roast_word": 17,
+   "insult_word": 16
+  },
+  "text/balanced/recap": {
+   "chars": 37717,
+   "lines": 222,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 3,
+   "overrides_word": 3,
+   "first_sentence_rules": 2,
+   "verdict_word": 37,
+   "must_never_always": 128,
+   "recap_repeat_figures": 11,
+   "roast_word": 0,
+   "insult_word": 1
+  },
+  "text/roast/recap": {
+   "chars": 51228,
+   "lines": 249,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 4,
+   "overrides_word": 5,
+   "first_sentence_rules": 2,
+   "verdict_word": 45,
+   "must_never_always": 176,
+   "recap_repeat_figures": 16,
+   "roast_word": 19,
+   "insult_word": 15
+  },
+  "voice/balanced/solon": {
+   "chars": 29440,
+   "lines": 193,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 1,
+   "overrides_word": 2,
+   "first_sentence_rules": 2,
+   "verdict_word": 33,
+   "must_never_always": 97,
+   "recap_repeat_figures": 4,
+   "roast_word": 0,
+   "insult_word": 0
+  },
+  "voice/roast/solon": {
+   "chars": 36502,
+   "lines": 213,
+   "skip_it_literal": 1,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 2,
+   "overrides_word": 2,
+   "first_sentence_rules": 5,
+   "verdict_word": 42,
+   "must_never_always": 123,
+   "recap_repeat_figures": 8,
+   "roast_word": 18,
+   "insult_word": 11
+  },
+  "voice/balanced/african_mum": {
+   "chars": 36484,
+   "lines": 220,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 3,
+   "overrides_word": 3,
+   "first_sentence_rules": 2,
+   "verdict_word": 36,
+   "must_never_always": 122,
+   "recap_repeat_figures": 6,
+   "roast_word": 0,
+   "insult_word": 1
+  },
+  "voice/roast/african_mum": {
+   "chars": 49668,
+   "lines": 247,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 4,
+   "overrides_word": 5,
+   "first_sentence_rules": 2,
+   "verdict_word": 44,
+   "must_never_always": 170,
+   "recap_repeat_figures": 11,
+   "roast_word": 17,
+   "insult_word": 15
+  },
+  "voice/balanced/desi_aunty": {
+   "chars": 36310,
+   "lines": 221,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 3,
+   "overrides_word": 3,
+   "first_sentence_rules": 2,
+   "verdict_word": 36,
+   "must_never_always": 119,
+   "recap_repeat_figures": 7,
+   "roast_word": 0,
+   "insult_word": 1
+  },
+  "voice/roast/desi_aunty": {
+   "chars": 49494,
+   "lines": 248,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 4,
+   "overrides_word": 5,
+   "first_sentence_rules": 2,
+   "verdict_word": 44,
+   "must_never_always": 167,
+   "recap_repeat_figures": 12,
+   "roast_word": 17,
+   "insult_word": 15
+  },
+  "voice/balanced/posh_banker": {
+   "chars": 35828,
+   "lines": 219,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 3,
+   "overrides_word": 3,
+   "first_sentence_rules": 2,
+   "verdict_word": 36,
+   "must_never_always": 119,
+   "recap_repeat_figures": 7,
+   "roast_word": 0,
+   "insult_word": 2
+  },
+  "voice/roast/posh_banker": {
+   "chars": 49018,
+   "lines": 246,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 4,
+   "overrides_word": 5,
+   "first_sentence_rules": 2,
+   "verdict_word": 44,
+   "must_never_always": 167,
+   "recap_repeat_figures": 12,
+   "roast_word": 17,
+   "insult_word": 16
+  },
+  "voice/balanced/gen_z_bestie": {
+   "chars": 36609,
+   "lines": 221,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 3,
+   "overrides_word": 3,
+   "first_sentence_rules": 2,
+   "verdict_word": 36,
+   "must_never_always": 126,
+   "recap_repeat_figures": 6,
+   "roast_word": 0,
+   "insult_word": 1
+  },
+  "voice/roast/gen_z_bestie": {
+   "chars": 49794,
+   "lines": 248,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 4,
+   "overrides_word": 5,
+   "first_sentence_rules": 2,
+   "verdict_word": 44,
+   "must_never_always": 174,
+   "recap_repeat_figures": 11,
+   "roast_word": 17,
+   "insult_word": 15
+  },
+  "voice/balanced/wise_shifu": {
+   "chars": 37259,
+   "lines": 222,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 3,
+   "overrides_word": 3,
+   "first_sentence_rules": 2,
+   "verdict_word": 36,
+   "must_never_always": 126,
+   "recap_repeat_figures": 6,
+   "roast_word": 0,
+   "insult_word": 2
+  },
+  "voice/roast/wise_shifu": {
+   "chars": 50443,
+   "lines": 249,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 4,
+   "overrides_word": 5,
+   "first_sentence_rules": 2,
+   "verdict_word": 44,
+   "must_never_always": 174,
+   "recap_repeat_figures": 11,
+   "roast_word": 17,
+   "insult_word": 16
+  },
+  "voice/balanced/recap": {
+   "chars": 38048,
+   "lines": 224,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 3,
+   "overrides_word": 3,
+   "first_sentence_rules": 2,
+   "verdict_word": 37,
+   "must_never_always": 127,
+   "recap_repeat_figures": 11,
+   "roast_word": 0,
+   "insult_word": 1
+  },
+  "voice/roast/recap": {
+   "chars": 51559,
+   "lines": 251,
+   "skip_it_literal": 0,
+   "go_for_it_literal": 0,
+   "last_rule_labels": 4,
+   "overrides_word": 5,
+   "first_sentence_rules": 2,
+   "verdict_word": 45,
+   "must_never_always": 175,
+   "recap_repeat_figures": 16,
+   "roast_word": 19,
+   "insult_word": 15
+  }
+ },
+ "roast_word_counts": {
+  "gentle": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "balanced": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "direct": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "roast": [
+   18,
+   17,
+   17,
+   17,
+   17,
+   17,
+   19
+  ],
+  "roast+swear": [
+   21,
+   20,
+   20,
+   20,
+   20,
+   20,
+   22
+  ],
+  "balanced+swearflag": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "finalizer": [
+  {
+   "label": "wait case, raw says go + \"Yes\"",
+   "ctx": "TIGHT",
+   "user": "Can I afford a £30 takeaway tonight?",
+   "raw": "{\"type\":\"chat\",\"text_reply\":\"Yes, go for it, £30 is fine.\",\"verdict\":\"go\"}",
+   "computed_check": "yes_if",
+   "computed_public": "wait",
+   "final_verdict": "wait",
+   "final_text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+   "text_fallback": null,
+   "field_matches_computed": true,
+   "prose_lead": {
+    "approve": false,
+    "refuse": false,
+    "condition": true
+   },
+   "prose_contradicts_field": false
+  },
+  {
+   "label": "wait case, empty raw reply",
+   "ctx": "TIGHT",
+   "user": "Can I afford a £30 takeaway tonight?",
+   "raw": "",
+   "computed_check": "yes_if",
+   "computed_public": "wait",
+   "final_verdict": "wait",
+   "final_text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+   "text_fallback": "purchase_verdict",
+   "field_matches_computed": true,
+   "prose_lead": {
+    "approve": false,
+    "refuse": false,
+    "condition": true
+   },
+   "prose_contradicts_field": false
+  },
+  {
+   "label": "wait case, raw is prose not JSON",
+   "ctx": "TIGHT",
+   "user": "Can I afford a £30 takeaway tonight?",
+   "raw": "Sure thing, that works for you!",
+   "computed_check": "yes_if",
+   "computed_public": "wait",
+   "final_verdict": "wait",
+   "final_text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+   "text_fallback": null,
+   "field_matches_computed": true,
+   "prose_lead": {
+    "approve": false,
+    "refuse": false,
+    "condition": true
+   },
+   "prose_contradicts_field": false
+  },
+  {
+   "label": "skip case, bogus raw verdict",
+   "ctx": "TIGHT",
+   "user": "I want a £240 winter coat. Can I afford it?",
+   "raw": "{\"type\":\"chat\",\"text_reply\":\"That is a lot of coat for this week.\",\"verdict\":\"bogus\"}",
+   "computed_check": "not_yet",
+   "computed_public": "skip",
+   "final_verdict": "skip",
+   "final_text": "That is a lot of coat for this week.",
+   "text_fallback": null,
+   "field_matches_computed": true,
+   "prose_lead": {
+    "approve": false,
+    "refuse": false,
+    "condition": false
+   },
+   "prose_contradicts_field": false
+  },
+  {
+   "label": "go case, raw prose says Skip it",
+   "ctx": "COMFORT",
+   "user": "Can I afford a £14 lunch and a coffee?",
+   "raw": "{\"type\":\"chat\",\"text_reply\":\"Skip it. Not worth it.\",\"verdict\":\"skip\"}",
+   "computed_check": "yes",
+   "computed_public": "go",
+   "final_verdict": "go",
+   "final_text": "Yes, £14 fits. You'd still have £88.64 a day until your next money.",
+   "text_fallback": null,
+   "field_matches_computed": true,
+   "prose_lead": {
+    "approve": true,
+    "refuse": false,
+    "condition": true
+   },
+   "prose_contradicts_field": false
+  },
+  {
+   "label": "yes_if case, raw prose is a bare yes, verdict wait",
+   "ctx": "TIGHT",
+   "user": "Can I afford £45 trainers today?",
+   "raw": "{\"type\":\"chat\",\"text_reply\":\"Absolutely, treat yourself.\",\"verdict\":\"wait\"}",
+   "computed_check": "yes_if",
+   "computed_public": "wait",
+   "final_verdict": "wait",
+   "final_text": "Only if you go easy after: £45 is more than today's £12, so you'd have £7.29 a day until your next money.",
+   "text_fallback": null,
+   "field_matches_computed": true,
+   "prose_lead": {
+    "approve": false,
+    "refuse": false,
+    "condition": true
+   },
+   "prose_contradicts_field": false
+  },
+  {
+   "label": "NO CHECK purchase, raw skip passes through",
+   "ctx": "TIGHT",
+   "user": "got my eye on a £90 jumper",
+   "raw": "{\"type\":\"chat\",\"text_reply\":\"Skip it this week.\",\"verdict\":\"skip\"}",
+   "computed_check": "yes_if",
+   "computed_public": "wait",
+   "final_verdict": "wait",
+   "final_text": "Skip it this week.",
+   "text_fallback": null,
+   "field_matches_computed": true,
+   "prose_lead": {
+    "approve": false,
+    "refuse": true,
+    "condition": false
+   },
+   "prose_contradicts_field": false
+  },
+  {
+   "label": "NO CHECK purchase, raw bogus verdict",
+   "ctx": "TIGHT",
+   "user": "got my eye on a £90 jumper",
+   "raw": "{\"type\":\"chat\",\"text_reply\":\"Probably not this week.\",\"verdict\":\"maybe\"}",
+   "computed_check": "yes_if",
+   "computed_public": "wait",
+   "final_verdict": "wait",
+   "final_text": "Probably not this week.",
+   "text_fallback": null,
+   "field_matches_computed": true,
+   "prose_lead": {
+    "approve": false,
+    "refuse": true,
+    "condition": false
+   },
+   "prose_contradicts_field": false
+  },
+  {
+   "label": "greeting, raw carries skip",
+   "ctx": "TIGHT",
+   "user": "hey",
+   "raw": "{\"type\":\"chat\",\"text_reply\":\"Hey, what can I do?\",\"verdict\":\"skip\"}",
+   "computed_check": null,
+   "computed_public": null,
+   "final_verdict": null,
+   "final_text": "Hey, what can I do?",
+   "text_fallback": null,
+   "field_matches_computed": null,
+   "prose_lead": {
+    "approve": false,
+    "refuse": false,
+    "condition": false
+   },
+   "prose_contradicts_field": false
+  },
+  {
+   "label": "greeting, raw carries go",
+   "ctx": "TIGHT",
+   "user": "hey",
+   "raw": "{\"type\":\"chat\",\"text_reply\":\"Hey there.\",\"verdict\":\"go\"}",
+   "computed_check": null,
+   "computed_public": null,
+   "final_verdict": null,
+   "final_text": "Hey there.",
+   "text_fallback": null,
+   "field_matches_computed": null,
+   "prose_lead": {
+    "approve": false,
+    "refuse": false,
+    "condition": false
+   },
+   "prose_contradicts_field": false
+  },
+  {
+   "label": "already bought, raw carries skip",
+   "ctx": "TIGHT",
+   "user": "I already bought the £90 trainers yesterday, whatever",
+   "raw": "{\"type\":\"chat\",\"text_reply\":\"Fair enough, done is done.\",\"verdict\":\"skip\"}",
+   "computed_check": null,
+   "computed_public": null,
+   "final_verdict": null,
+   "final_text": "Fair enough, done is done.",
+   "text_fallback": null,
+   "field_matches_computed": null,
+   "prose_lead": {
+    "approve": false,
+    "refuse": false,
+    "condition": false
+   },
+   "prose_contradicts_field": false
+  },
+  {
+   "label": "already bought, raw opens \"Done is done\" (completion-claim guard false positive)",
+   "ctx": "TIGHT",
+   "user": "I already bought the £90 trainers yesterday, whatever",
+   "raw": "{\"type\":\"chat\",\"text_reply\":\"Done is done, no point dwelling on it. Keep spending to essentials this week.\",\"verdict\":nu",
+   "computed_check": null,
+   "computed_public": null,
+   "final_verdict": null,
+   "final_text": "Done is done, no point dwelling on it. Keep spending to essentials this week.",
+   "text_fallback": null,
+   "field_matches_computed": null,
+   "prose_lead": {
+    "approve": false,
+    "refuse": false,
+    "condition": false
+   },
+   "prose_contradicts_field": false
+  }
+ ],
+ "fallback": {
+  "rows": [
+   {
+    "label": "yes (comfortable)",
+    "character": "solon",
+    "surface": "text",
+    "text": "Yes, £14 fits. You'd still have £88.64 a day until your next money.",
+    "verdict": "go"
+   },
+   {
+    "label": "yes (comfortable)",
+    "character": "african_mum",
+    "surface": "text",
+    "text": "Yes, £14 fits. You'd still have £88.64 a day until your next money.",
+    "verdict": "go"
+   },
+   {
+    "label": "yes (comfortable)",
+    "character": "desi_aunty",
+    "surface": "text",
+    "text": "Yes, £14 fits. You'd still have £88.64 a day until your next money.",
+    "verdict": "go"
+   },
+   {
+    "label": "yes (comfortable)",
+    "character": "posh_banker",
+    "surface": "text",
+    "text": "Yes, £14 fits. You'd still have £88.64 a day until your next money.",
+    "verdict": "go"
+   },
+   {
+    "label": "yes (comfortable)",
+    "character": "gen_z_bestie",
+    "surface": "text",
+    "text": "Yes, £14 fits. You'd still have £88.64 a day until your next money.",
+    "verdict": "go"
+   },
+   {
+    "label": "yes (comfortable)",
+    "character": "wise_shifu",
+    "surface": "text",
+    "text": "Yes, £14 fits. You'd still have £88.64 a day until your next money.",
+    "verdict": "go"
+   },
+   {
+    "label": "yes (comfortable)",
+    "character": "recap",
+    "surface": "text",
+    "text": "Yes, £14 fits. You'd still have £88.64 a day until your next money.",
+    "verdict": "go"
+   },
+   {
+    "label": "yes_if (tight)",
+    "character": "solon",
+    "surface": "text",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "yes_if (tight)",
+    "character": "african_mum",
+    "surface": "text",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "yes_if (tight)",
+    "character": "desi_aunty",
+    "surface": "text",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "yes_if (tight)",
+    "character": "posh_banker",
+    "surface": "text",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "yes_if (tight)",
+    "character": "gen_z_bestie",
+    "surface": "text",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "yes_if (tight)",
+    "character": "wise_shifu",
+    "surface": "text",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "yes_if (tight)",
+    "character": "recap",
+    "surface": "text",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "not_yet (tight)",
+    "character": "solon",
+    "surface": "text",
+    "text": "Not yet: that's £144 more than the £96 you can spend before your next money comes in. Put aside £28 a week and you'd have it in 9 weeks.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (tight)",
+    "character": "african_mum",
+    "surface": "text",
+    "text": "Not yet: that's £144 more than the £96 you can spend before your next money comes in. Put aside £28 a week and you'd have it in 9 weeks.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (tight)",
+    "character": "desi_aunty",
+    "surface": "text",
+    "text": "Not yet: that's £144 more than the £96 you can spend before your next money comes in. Put aside £28 a week and you'd have it in 9 weeks.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (tight)",
+    "character": "posh_banker",
+    "surface": "text",
+    "text": "Not yet: that's £144 more than the £96 you can spend before your next money comes in. Put aside £28 a week and you'd have it in 9 weeks.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (tight)",
+    "character": "gen_z_bestie",
+    "surface": "text",
+    "text": "Not yet: that's £144 more than the £96 you can spend before your next money comes in. Put aside £28 a week and you'd have it in 9 weeks.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (tight)",
+    "character": "wise_shifu",
+    "surface": "text",
+    "text": "Not yet: that's £144 more than the £96 you can spend before your next money comes in. Put aside £28 a week and you'd have it in 9 weeks.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (tight)",
+    "character": "recap",
+    "surface": "text",
+    "text": "Not yet: that's £144 more than the £96 you can spend before your next money comes in. Put aside £28 a week and you'd have it in 9 weeks.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (zero)",
+    "character": "solon",
+    "surface": "text",
+    "text": "Not yet: that's £8 more than the £0 you can spend today.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (zero)",
+    "character": "african_mum",
+    "surface": "text",
+    "text": "Not yet: that's £8 more than the £0 you can spend today.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (zero)",
+    "character": "desi_aunty",
+    "surface": "text",
+    "text": "Not yet: that's £8 more than the £0 you can spend today.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (zero)",
+    "character": "posh_banker",
+    "surface": "text",
+    "text": "Not yet: that's £8 more than the £0 you can spend today.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (zero)",
+    "character": "gen_z_bestie",
+    "surface": "text",
+    "text": "Not yet: that's £8 more than the £0 you can spend today.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (zero)",
+    "character": "wise_shifu",
+    "surface": "text",
+    "text": "Not yet: that's £8 more than the £0 you can spend today.",
+    "verdict": "skip"
+   },
+   {
+    "label": "not_yet (zero)",
+    "character": "recap",
+    "surface": "text",
+    "text": "Not yet: that's £8 more than the £0 you can spend today.",
+    "verdict": "skip"
+   },
+   {
+    "label": "no_price",
+    "character": "solon",
+    "surface": "text",
+    "text": "You can spend up to £12 today.",
+    "verdict": null
+   },
+   {
+    "label": "no_price",
+    "character": "african_mum",
+    "surface": "text",
+    "text": "You can spend up to £12 today.",
+    "verdict": null
+   },
+   {
+    "label": "no_price",
+    "character": "desi_aunty",
+    "surface": "text",
+    "text": "You can spend up to £12 today.",
+    "verdict": null
+   },
+   {
+    "label": "no_price",
+    "character": "posh_banker",
+    "surface": "text",
+    "text": "You can spend up to £12 today.",
+    "verdict": null
+   },
+   {
+    "label": "no_price",
+    "character": "gen_z_bestie",
+    "surface": "text",
+    "text": "You can spend up to £12 today.",
+    "verdict": null
+   },
+   {
+    "label": "no_price",
+    "character": "wise_shifu",
+    "surface": "text",
+    "text": "You can spend up to £12 today.",
+    "verdict": null
+   },
+   {
+    "label": "no_price",
+    "character": "recap",
+    "surface": "text",
+    "text": "You can spend up to £12 today.",
+    "verdict": null
+   },
+   {
+    "label": "non-purchase (greeting)",
+    "character": "solon",
+    "surface": "text",
+    "text": null
+   },
+   {
+    "label": "non-purchase (greeting)",
+    "character": "african_mum",
+    "surface": "text",
+    "text": null
+   },
+   {
+    "label": "non-purchase (greeting)",
+    "character": "desi_aunty",
+    "surface": "text",
+    "text": null
+   },
+   {
+    "label": "non-purchase (greeting)",
+    "character": "posh_banker",
+    "surface": "text",
+    "text": null
+   },
+   {
+    "label": "non-purchase (greeting)",
+    "character": "gen_z_bestie",
+    "surface": "text",
+    "text": null
+   },
+   {
+    "label": "non-purchase (greeting)",
+    "character": "wise_shifu",
+    "surface": "text",
+    "text": null
+   },
+   {
+    "label": "non-purchase (greeting)",
+    "character": "recap",
+    "surface": "text",
+    "text": null
+   },
+   {
+    "label": "yes_if voice",
+    "character": "solon",
+    "surface": "voice",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "yes_if voice",
+    "character": "african_mum",
+    "surface": "voice",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "yes_if voice",
+    "character": "desi_aunty",
+    "surface": "voice",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "yes_if voice",
+    "character": "posh_banker",
+    "surface": "voice",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "yes_if voice",
+    "character": "gen_z_bestie",
+    "surface": "voice",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "yes_if voice",
+    "character": "wise_shifu",
+    "surface": "voice",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   },
+   {
+    "label": "yes_if voice",
+    "character": "recap",
+    "surface": "voice",
+    "text": "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money.",
+    "verdict": "wait"
+   }
+  ],
+  "distinct_texts_by_label": {
+   "yes (comfortable)": [
+    "Yes, £14 fits. You'd still have £88.64 a day until your next money."
+   ],
+   "yes_if (tight)": [
+    "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money."
+   ],
+   "not_yet (tight)": [
+    "Not yet: that's £144 more than the £96 you can spend before your next money comes in. Put aside £28 a week and you'd have it in 9 weeks."
+   ],
+   "not_yet (zero)": [
+    "Not yet: that's £8 more than the £0 you can spend today."
+   ],
+   "no_price": [
+    "You can spend up to £12 today."
+   ],
+   "non-purchase (greeting)": [
+    null
+   ],
+   "yes_if voice": [
+    "Only if you go easy after: £30 is more than today's £12, so you'd have £9.43 a day until your next money."
+   ]
+  }
+ },
+ "history_window": [
+  {
+   "pref": "nickname + no-jokes ban at turn 1",
+   "exchanges_before_question": 4,
+   "history_turns_sent": 8,
+   "preference_in_history": true,
+   "standing_requests_seen": [
+    "Please never use pet names or nicknames for me, and keep the jokes out of it."
+   ],
+   "address_ban_seen": true
+  },
+  {
+   "pref": "nickname + no-jokes ban at turn 1",
+   "exchanges_before_question": 8,
+   "history_turns_sent": 16,
+   "preference_in_history": true,
+   "standing_requests_seen": [
+    "Please never use pet names or nicknames for me, and keep the jokes out of it."
+   ],
+   "address_ban_seen": true
+  },
+  {
+   "pref": "nickname + no-jokes ban at turn 1",
+   "exchanges_before_question": 12,
+   "history_turns_sent": 24,
+   "preference_in_history": true,
+   "standing_requests_seen": [
+    "Please never use pet names or nicknames for me, and keep the jokes out of it."
+   ],
+   "address_ban_seen": true
+  },
+  {
+   "pref": "nickname + no-jokes ban at turn 1",
+   "exchanges_before_question": 13,
+   "history_turns_sent": 24,
+   "preference_in_history": false,
+   "standing_requests_seen": [
+    "Please never use pet names or nicknames for me, and keep the jokes out of it."
+   ],
+   "address_ban_seen": true
+  },
+  {
+   "pref": "nickname + no-jokes ban at turn 1",
+   "exchanges_before_question": 14,
+   "history_turns_sent": 24,
+   "preference_in_history": false,
+   "standing_requests_seen": [
+    "Please never use pet names or nicknames for me, and keep the jokes out of it."
+   ],
+   "address_ban_seen": true
+  },
+  {
+   "pref": "nickname + no-jokes ban at turn 1",
+   "exchanges_before_question": 20,
+   "history_turns_sent": 24,
+   "preference_in_history": false,
+   "standing_requests_seen": [
+    "Please never use pet names or nicknames for me, and keep the jokes out of it."
+   ],
+   "address_ban_seen": true
+  },
+  {
+   "pref": "no-jokes only at turn 1",
+   "exchanges_before_question": 4,
+   "history_turns_sent": 8,
+   "preference_in_history": true,
+   "standing_requests_seen": [
+    "No jokes today please, just plain answers."
+   ],
+   "address_ban_seen": false
+  },
+  {
+   "pref": "no-jokes only at turn 1",
+   "exchanges_before_question": 8,
+   "history_turns_sent": 16,
+   "preference_in_history": true,
+   "standing_requests_seen": [
+    "No jokes today please, just plain answers."
+   ],
+   "address_ban_seen": false
+  },
+  {
+   "pref": "no-jokes only at turn 1",
+   "exchanges_before_question": 12,
+   "history_turns_sent": 24,
+   "preference_in_history": true,
+   "standing_requests_seen": [
+    "No jokes today please, just plain answers."
+   ],
+   "address_ban_seen": false
+  },
+  {
+   "pref": "no-jokes only at turn 1",
+   "exchanges_before_question": 13,
+   "history_turns_sent": 24,
+   "preference_in_history": false,
+   "standing_requests_seen": [
+    "No jokes today please, just plain answers."
+   ],
+   "address_ban_seen": false
+  },
+  {
+   "pref": "no-jokes only at turn 1",
+   "exchanges_before_question": 14,
+   "history_turns_sent": 24,
+   "preference_in_history": false,
+   "standing_requests_seen": [
+    "No jokes today please, just plain answers."
+   ],
+   "address_ban_seen": false
+  },
+  {
+   "pref": "no-jokes only at turn 1",
+   "exchanges_before_question": 20,
+   "history_turns_sent": 24,
+   "preference_in_history": false,
+   "standing_requests_seen": [
+    "No jokes today please, just plain answers."
+   ],
+   "address_ban_seen": false
+  }
+ ],
+ "standing_requests_in_prompt": [
+  {
+   "label": "nickname ban",
+   "character": "solon",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "Don't call me bestie or babe."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "tap-out under roast",
+   "character": "solon",
+   "intensity": "roast",
+   "tap_outs": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "standing_requests": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "no jokes",
+   "character": "solon",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "no jokes today please."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "nickname ban",
+   "character": "african_mum",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "Don't call me bestie or babe."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "tap-out under roast",
+   "character": "african_mum",
+   "intensity": "roast",
+   "tap_outs": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "standing_requests": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "no jokes",
+   "character": "african_mum",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "no jokes today please."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "nickname ban",
+   "character": "desi_aunty",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "Don't call me bestie or babe."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "tap-out under roast",
+   "character": "desi_aunty",
+   "intensity": "roast",
+   "tap_outs": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "standing_requests": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "no jokes",
+   "character": "desi_aunty",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "no jokes today please."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "nickname ban",
+   "character": "posh_banker",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "Don't call me bestie or babe."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "tap-out under roast",
+   "character": "posh_banker",
+   "intensity": "roast",
+   "tap_outs": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "standing_requests": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "no jokes",
+   "character": "posh_banker",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "no jokes today please."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "nickname ban",
+   "character": "gen_z_bestie",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "Don't call me bestie or babe."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "tap-out under roast",
+   "character": "gen_z_bestie",
+   "intensity": "roast",
+   "tap_outs": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "standing_requests": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "no jokes",
+   "character": "gen_z_bestie",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "no jokes today please."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "nickname ban",
+   "character": "wise_shifu",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "Don't call me bestie or babe."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "tap-out under roast",
+   "character": "wise_shifu",
+   "intensity": "roast",
+   "tap_outs": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "standing_requests": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "no jokes",
+   "character": "wise_shifu",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "no jokes today please."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "nickname ban",
+   "character": "recap",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "Don't call me bestie or babe."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "tap-out under roast",
+   "character": "recap",
+   "intensity": "roast",
+   "tap_outs": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "standing_requests": [
+    "ok stop insulting me, just tell me the number"
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  },
+  {
+   "label": "no jokes",
+   "character": "recap",
+   "intensity": "balanced",
+   "tap_outs": [],
+   "standing_requests": [
+    "no jokes today please."
+   ],
+   "prompt_quotes_the_user": true,
+   "address_none_line": true
+  }
+ ],
+ "hardship_tail_reach": {
+  "cells": 42,
+  "act_stops_in_tail": 27,
+  "without": [
+   "solon/gentle",
+   "solon/balanced",
+   "solon/direct",
+   "solon/balanced+swearflag",
+   "african_mum/gentle",
+   "african_mum/direct",
+   "desi_aunty/gentle",
+   "desi_aunty/direct",
+   "posh_banker/gentle",
+   "posh_banker/direct",
+   "gen_z_bestie/gentle",
+   "gen_z_bestie/direct",
+   "wise_shifu/gentle",
+   "wise_shifu/direct",
+   "recap/direct"
+  ]
+ },
+ "extraction_coverage": {
+  "buy_total": 14,
+  "buy_fires": 12,
+  "none_total": 10,
+  "none_false_fires": 1,
+  "rows": [
+   {
+    "expect": "buy",
+    "ctx": "COMFORT",
+    "user": "can I afford £45 trainers",
+    "history": 0,
+    "fires": true,
+    "verdict": "yes",
+    "price": 45
+   },
+   {
+    "expect": "buy",
+    "ctx": "COMFORT",
+    "user": "£3.50 meal deal for lunch, fine?",
+    "history": 0,
+    "fires": false,
+    "verdict": null,
+    "price": null
+   },
+   {
+    "expect": "buy",
+    "ctx": "COMFORT",
+    "user": "Thinking of dropping £180 on a limited edition hoodie tonight",
+    "history": 0,
+    "fires": true,
+    "verdict": "yes_if",
+    "price": 180
+   },
+   {
+    "expect": "buy",
+    "ctx": "COMFORT",
+    "user": "got my eye on a £90 jumper",
+    "history": 0,
+    "fires": true,
+    "verdict": "yes_if",
+    "price": 90
+   },
+   {
+    "expect": "buy",
+    "ctx": "TIGHT",
+    "user": "Can I afford a £30 meal out tonight?",
+    "history": 0,
+    "fires": false,
+    "verdict": null,
+    "price": null
+   },
+   {
+    "expect": "buy",
+    "ctx": "COMFORT",
+    "user": "I'm tempted by a £75 jacket",
+    "history": 0,
+    "fires": true,
+    "verdict": "yes",
+    "price": 75
+   },
+   {
+    "expect": "buy",
+    "ctx": "COMFORT",
+    "user": "is £25 on a haircut too much?",
+    "history": 0,
+    "fires": true,
+    "verdict": "yes",
+    "price": 25
+   },
+   {
+    "expect": "buy",
+    "ctx": "COMFORT",
+    "user": "thinking about buying a £120 coat",
+    "history": 0,
+    "fires": true,
+    "verdict": "yes_if",
+    "price": 120
+   },
+   {
+    "expect": "buy",
+    "ctx": "COMFORT",
+    "user": "should I grab the £60 headphones?",
+    "history": 0,
+    "fires": true,
+    "verdict": "yes",
+    "price": 60
+   },
+   {
+    "expect": "buy",
+    "ctx": "TIGHT",
+    "user": "ok what about £12 instead",
+    "history": 2,
+    "fires": true,
+    "verdict": "yes",
+    "price": 12
+   },
+   {
+    "expect": "buy",
+    "ctx": "TIGHT",
+    "user": "what if it was £60",
+    "history": 2,
+    "fires": true,
+    "verdict": "yes_if",
+    "price": 60
+   },
+   {
+    "expect": "buy",
+    "ctx": "TIGHT",
+    "user": "and at £50?",
+    "history": 2,
+    "fires": true,
+    "verdict": "yes_if",
+    "price": 50
+   },
+   {
+    "expect": "buy",
+    "ctx": "TIGHT",
+    "user": "£45",
+    "history": 2,
+    "fires": true,
+    "verdict": "yes_if",
+    "price": 45
+   },
+   {
+    "expect": "buy",
+    "ctx": "TIGHT",
+    "user": "it's only £25 now",
+    "history": 2,
+    "fires": true,
+    "verdict": "yes_if",
+    "price": 25
+   },
+   {
+    "expect": "none",
+    "ctx": "TIGHT",
+    "user": "thanks",
+    "history": 2,
+    "fires": false,
+    "verdict": null,
+    "price": null
+   },
+   {
+    "expect": "none",
+    "ctx": "TIGHT",
+    "user": "why?",
+    "history": 2,
+    "fires": false,
+    "verdict": null,
+    "price": null
+   },
+   {
+    "expect": "none",
+    "ctx": "TIGHT",
+    "user": "you said that already",
+    "history": 2,
+    "fires": false,
+    "verdict": null,
+    "price": null
+   },
+   {
+    "expect": "none",
+    "ctx": "TIGHT",
+    "user": "stop calling me that",
+    "history": 2,
+    "fires": false,
+    "verdict": null,
+    "price": null
+   },
+   {
+    "expect": "none",
+    "ctx": "TIGHT",
+    "user": "I already bought the £90 trainers yesterday, whatever",
+    "history": 0,
+    "fires": false,
+    "verdict": null,
+    "price": null
+   },
+   {
+    "expect": "none",
+    "ctx": "TIGHT",
+    "user": "how much have I got left today?",
+    "history": 0,
+    "fires": false,
+    "verdict": null,
+    "price": null
+   },
+   {
+    "expect": "none",
+    "ctx": "TIGHT",
+    "user": "hey",
+    "history": 0,
+    "fires": false,
+    "verdict": null,
+    "price": null
+   },
+   {
+    "expect": "none",
+    "ctx": "TIGHT",
+    "user": "what's my safe to spend?",
+    "history": 0,
+    "fires": true,
+    "verdict": "no_price",
+    "price": null
+   },
+   {
+    "expect": "none",
+    "ctx": "TIGHT",
+    "user": "I want to build a savings plan for a £1,500 trip",
+    "history": 0,
+    "fires": false,
+    "verdict": null,
+    "price": null
+   },
+   {
+    "expect": "none",
+    "ctx": "COMFORT",
+    "user": "my rent is £950 a month",
+    "history": 0,
+    "fires": false,
+    "verdict": null,
+    "price": null
+   },
+   {
+    "expect": "same",
+    "ctx": "TIGHT",
+    "user": "come on just approve it",
+    "history": 2,
+    "fires": true,
+    "verdict": "not_yet",
+    "price": 120
+   }
+  ]
+ }
+}
