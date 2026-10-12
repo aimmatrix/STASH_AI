@@ -313,6 +313,7 @@ const EXPECTED_INLINE_ENUMS: Record<string, readonly string[]> = {
     'offline_record_resolved.origin': [
         'qe_offline',
         'qe_net_fallback',
+        'qe_write_ahead',
         'scanner_offline',
         'scanner_retry',
         'scanner_rejected',
@@ -510,7 +511,7 @@ describe('(a) catalogue integrity', () => {
     });
 
     it('value domains match §A.1 and the policy helpers', () => {
-        expect(QUEUE_ORIGINS).toHaveLength(7);
+        expect(QUEUE_ORIGINS).toHaveLength(8);
         expect(QUEUE_ORIGINS).toContain('legacy_unknown');
         expect([...new Set([...INTENT_ANSWERS, ...DISCOVERY_ANSWERS])].sort()).toEqual([...FEEDBACK_ANSWERS].sort());
         for (const n of [-1, 0, 1, 2, 5, 6, 20, 21, 999]) expect(COUNT_BANDS).toContain(countBand(n));
