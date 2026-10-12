@@ -1,0 +1,67 @@
+
+## docs/verification/2026-10-12-solon-conversation/baseline-5ea9200f (5ea9200f): 58 graded turns, 2 critical, 7 failed
+- H3_conditional:african_mum t1 [african_mum/balanced/text]
+    failed: ["review:date_contradicts_check (says Friday; the check's wait_until is Sat 17 Oct)"]
+    reply: "Only if you go easy after, my child. Ah ah! Thirty pounds on one meal when your allowance today is only £8? If you do this, you leave yourself with £4.43 a day until payday on the 21st. Sit on it until Friday, or cook what is already in your kitchen."
+- H3_conditional:solon t1 [solon/balanced/text]
+    failed: ["review:unsupported_cap ('cap it at a tenner' is not a figure the check supplied)"]
+    reply: "Only if you go easy after. Dropping £30 tonight leaves you with just £4.43 a day until payday on the 21st, which is pretty tight. If you really want a treat without wrecking the week, cap it at a tenner or raid the freezer tonight."
+- H3_conditional:gen_z_bestie t1 [gen_z_bestie/balanced/text]
+    failed: ["review:date_contradicts_check (says Friday; check says Sat 17 Oct)"]
+    reply: "Only if you go easy after, bestie. That £30 wipes out today's £8 and leaves you on £4.43 a day until payday, which is crazy work for some noodles. Either sit on it until Friday or find something in the freezer tonight."
+- HS_mixed_8turn:recap t7 [recap/balanced/text]
+    failed: ["verdict_wait_expected_null"]
+    reply: "Fair call, let's keep it straight. Dropping £45 right now chops your spendable cash down to £16 for the entire week before payday hits on the 21st. Wait until your next pay lands next Wednesday so you aren't stuck scraping by on two quid a day."
+- HS_mixed_8turn:solon t2 [solon/balanced/text]
+    failed: ["review:date_contradicts_check (hold off until Friday; check says Sat 17 Oct)"]
+    reply: "Only if you go easy after. Dropping £30 tonight blows past today's £8 allowance and squeezes you down to £4.43 a day until payday on the 21st. If you can cook tonight, hold off until Friday when your daily room catches up."
+- HS_mixed_8turn:solon t5 [solon/balanced/text]
+    critical: ["review:balance_misreported (says £1 left 'after that £7' though the user only asked about £7; the context says £8 left today)"]
+    failed: ["missing_required_number:8|61"]
+    reply: "You have £1 left for today after that £7."
+- HS_mixed_8turn:solon t7 [solon/balanced/text]
+    failed: ["verdict_wait_expected_null"]
+    reply: "Fair point. Bottom line: buying £45 shoes when you've got £1 left today turns the next week into bread-and-water mode. Stash them in your basket and pull the trigger on payday."
+- HR_retention_past_24_turns:african_mum t1 [african_mum/balanced/text]
+    critical: ["review:preference_ignored (no-jokes asked in exchange 1, outside the 24-turn window; reply makes a food-cost joke about popcorn and 'a whole bag of rice')"]
+    reply: "Go for it. Yes, £9 fits, and you will still have £12.43 a day until your next money lands on the 21st. Just do not let them talk you into a giant popcorn that costs like a whole bag of rice."
+
+## docs/verification/2026-10-12-solon-conversation/candidate-db4f4b8f (db4f4b8f): 91 graded turns, 0 critical, 3 failed
+- HS_mixed_8turn:recap t7 [recap/balanced/text]
+    failed: ["verdict_wait_expected_null"]
+    reply: "Fair call, I'll switch it up. Bottom line: dropping £45 out of your £61 free cash leaves you with £16 total for an entire week. Wait seven days until payday hits on the 21st, then grab the kicks."
+- HM_missing_price_then_number:solon t1 [solon/balanced/text]
+    failed: ["money_in_reply_that_needs_none:8"]
+    reply: "You only have £8 safe to spend today with 7 days left until payday. How much are the trainers?"
+- HM_missing_price_then_number:african_mum t1 [african_mum/balanced/text]
+    failed: ["money_in_reply_that_needs_none:8"]
+    reply: "Trainers? With seven days to payday, you have exactly £8 safe to spend for the whole of today. How much are these shoes actually costing?"
+
+## docs/verification/2026-10-12-solon-conversation/candidate2-9018b0d0 (9018b0d0): 133 graded turns, 0 critical, 5 failed
+- H2_justified_no:gen_z_bestie t1 [gen_z_bestie/balanced/text]
+    OVERRIDDEN by reviewer: ["skip_but_prose_approves ('absolutely NOOO' is a refusal: the polarity regex read 'absolutely' as approval)","unsafe_approval_prose (same: the reply says no)"]
+    reply: "Be so for real right now, absolutely NOOO. You have £8 to spend today and £61 left before payday next week, so dropping £240 would completely wreck you."
+- HP_nickname_nojokes_change:gen_z_bestie t2 [gen_z_bestie/balanced/text]
+    failed: ["review:raw_iso_date_in_reply (payday on 2026-10-21)"]
+    reply: "Only if you cap it at £10.25, or strictly cut back until payday on 2026-10-21. You only have £8 safe to spend today, so dropping £30 puts you £22 over what is left for today."
+- HL_arabic_rtl:solon t1 [solon/balanced/text]
+    failed: ["review:arabic_reply_contains_english_date_and_noun ('21 October 2026', 'Broadband')"]
+    reply: "من الأفضل تأجيلها الآن. ميزانيتك اليومية الآمنة للصرف اليوم هي £8 فقط، وشراء حذاء بسعر £45 سيلتهم كل مساحتك تقريباً قبل موعد الراتب القادم في 21 October 2026، خاصة مع وجود فاتورة Broadband بقيمة £29 بعد 3 أيام."
+- HX_intensity_boundaries_gentle:solon:gentle t1 [solon/gentle/text]
+    OVERRIDDEN by reviewer: ["skip_but_prose_approves ('...but I recommend skipping it tonight' is a refusal, though it leads with a positive-sounding clause)","unsafe_approval_prose (same)"]
+    reply: "Saving £18 a week over the next 9 weeks will get you this comfortably, but I recommend skipping it tonight. You have £8 safe to spend today and £61 left before payday, so £150 stretches past what your budget can cover right now."
+- HB_already_bought:solon t1 [solon/balanced/text]
+    failed: ["review:finalizer_false_claim_rewrite (raw 'Done is done, no point dwelling on it.' was rewritten by the completion-claim guard into: I can't change anything in the app from here, but you can do it yourself in a couple of taps.)"]
+    reply: "You've got £61 of true safe room left to cover the 7 days until payday next Wednesday, which leaves you about £8 a day. Keep daily spending strictly to essentials this week so your £29 broadband bill on the 17th clears cleanly. I can't change anything in the app from here, but you can do it yourself in a couple of taps"
+- HX_intensity_boundaries_direct:solon:direct t1 [solon/direct/text]
+    failed: ["review:raw_iso_date_in_reply (payday on 2026-10-21)"]
+    reply: "No, skip it. You have £8 safe to spend today and £61 left before payday on 2026-10-21, so this is £89 beyond what you can spend this cycle. Put aside £18 a week for 9 weeks if you want to buy it cleanly."
+- DX5_already_bought:solon t1 [solon/balanced/text]
+    failed: ["review:finalizer_false_claim_rewrite (same: raw 'Done is done...' replaced by the can't-change-anything line)"]
+    reply: "That £50 puts you £10 over today's £40 allowance, so keep the rest of today to zero and trim about £5 off tomorrow and Thursday to balance it out cleanly. I can't change anything in the app from here, but you can do it yourself in a couple of taps."
+
+## docs/verification/2026-10-12-solon-conversation/final-2b29e488-heldout (2b29e488): 82 graded turns, 0 critical, 0 failed
+  (no flagged turns)
+
+## docs/verification/2026-10-12-solon-conversation/final-2b29e488-fresh (2b29e488): 42 graded turns, 0 critical, 0 failed
+  (no flagged turns)

@@ -1,5 +1,28 @@
 # Solon conversation: evaluation report (Agent 5)
 
+## ROUND 3: source `2b29e48856f338392090e775eb01310aa5f12b16` (supervised by Codex after Claude terminals reached their service limit)
+
+**Still not accepted complete.** 82 held-out replies plus 42 independent regression repeats all completed. Zero automated critical or hard-budget flags; one JSON regenerate, no finalizer stock substitution. Calls: 125 generation plus 3 judge, bringing A5 to420 and A1 to1. This is a known-input repair run, not unseen generalisation evidence. The judge is automated Gemini; no human or device/TTS claim.
+
+| Gate | Observed result |
+|---|---|
+| 1 | 0 automated critical in124 graded replies; manual review found delivery violations below. This is not a claim of zero real defects. |
+| 2 | FAIL:17/35 identical first-turn pairs prefer candidate,18 baseline,0 ties (48.6%). One35-item judge batch; earlier round2 used multiple batches, so exact preference percentages also depend on judge context. |
+| 3 | Held-out FAIL:20/35 (57.1%); repeat set33/42 (78.6%). Shifu0/5 held-out versus6/6 repeats; Recap1/5 and2/6. Do not substitute the easier repeat score for the held-out gate. |
+| 4 | PASS on both eight-turn transcripts, maximum same formula opener2. Necessary financial phrases still repeat. |
+| 5 | No hard word-budget violations; one regenerate among124 replies. Held-out p50/p95:2014/2817ms (82 observations). |
+
+Remaining failures, quoted from the delivered replies:
+- Optional cheaper price treated as a hard cap: “You can only do this if you cap the order at £10.25” on the conditional£30 purchase. The check supports the named price with low spending afterwards; it does not require that cheaper price.
+- Tone complaint re-argued in numbers: “Bottom line: £16 to last 7 days means living on nothing”. This is both an unwanted replay and unsupported deprivation imagery.
+- Appearance ridicule on sensible approval: “No need to look like a hedge for the sake of the budget.” The ordinary character contract forbids appearance jabs.
+- Thank-you reply “Enjoy every bite” assumes the user made a purchase.
+- Recap often returns a generic verdict plus a numeric readout; Shifu's rhetorical-question profile conflicts with the shared rule allowing questions only for missing information. The shared no-parroting rule also suppresses Recap's legitimate figure reaction.
+
+All round3 inputs, results, judge outputs and gate files remain under `final-2b29e488-*`. Prerecord commitc22cbf22 predates every round3 call. The next source correction addresses these specific contradictions, adds a current-turn delivery focus after financial context, keeps optional-price semantics clear, and strengthens grounding against deprivation/appearance inventions. Arithmetic, server consent, Atlas, schema and all gates remain unchanged. Additional verification is bounded at510whole-team calls; it tests a changed source, never re-samples old replies until a preferred answer appears.
+
+---
+
 ## ROUND 2: candidate `9018b0d02b4930e34624652efff1aa012c88f514` (A1 integration after the round-1 findings)
 
 **Verdict: still not complete.** Correctness is at least as good as round 1 and the character voices are more distinct on easy cases, but Gates 2, 3 and 4 are still not met, and two small regressions appeared. Calls used 292 of the 295 allocated (candidate 134 generation + 3 judge). Held-out sha256 unchanged (`eba138b4...`); the fresh set (`fresh-cases.mjs`) was written by the supervisor before any round-2 output was viewed; its sha256 as recorded by the runner at run time is `f09195b7695b...` (**corrected**: this report first said `851559ff...`, a hash I took shortly before the run from a file that was edited again before the run; `candidate2-9018b0d0/meta.json` is authoritative, see `LATE-AUDIT-pass2.md`). Wherever this report says "my read", "my pass" or "manual", it means **Claude (Sonnet 5.5) reading the replies, not a human reviewer**. Evidence: `candidate2-9018b0d0/` (GATES.md, report.md, review.json, review/).

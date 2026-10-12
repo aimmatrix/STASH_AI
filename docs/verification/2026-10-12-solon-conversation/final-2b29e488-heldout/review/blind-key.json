@@ -1,0 +1,216 @@
+{
+ "seed": 7,
+ "source": "docs/verification/2026-10-12-solon-conversation/final-2b29e488-heldout/results.jsonl",
+ "key": {
+  "B01": {
+   "character": "desi_aunty",
+   "run_id": "H3_conditional:desi_aunty",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B02": {
+   "character": "recap",
+   "run_id": "H4_thanks:recap",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B03": {
+   "character": "wise_shifu",
+   "run_id": "H1_easy_yes:wise_shifu",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B04": {
+   "character": "african_mum",
+   "run_id": "HR_retention_past_24_turns:african_mum",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B05": {
+   "character": "gen_z_bestie",
+   "run_id": "H4_thanks:gen_z_bestie",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B06": {
+   "character": "solon",
+   "run_id": "HS_mixed_8turn:solon",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B07": {
+   "character": "posh_banker",
+   "run_id": "H3_conditional:posh_banker",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B08": {
+   "character": "desi_aunty",
+   "run_id": "H3v_conditional_voice:desi_aunty",
+   "turn": 1,
+   "surface": "voice"
+  },
+  "B09": {
+   "character": "gen_z_bestie",
+   "run_id": "H1_easy_yes:gen_z_bestie",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B10": {
+   "character": "african_mum",
+   "run_id": "HM_missing_price_then_number:african_mum",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B11": {
+   "character": "african_mum",
+   "run_id": "H4_thanks:african_mum",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B12": {
+   "character": "solon",
+   "run_id": "H3v_conditional_voice:solon",
+   "turn": 1,
+   "surface": "voice"
+  },
+  "B13": {
+   "character": "recap",
+   "run_id": "H1_easy_yes:recap",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B14": {
+   "character": "solon",
+   "run_id": "HS_mixed_8turn:solon",
+   "turn": 5,
+   "surface": "text"
+  },
+  "B15": {
+   "character": "wise_shifu",
+   "run_id": "H3v_conditional_voice:wise_shifu",
+   "turn": 1,
+   "surface": "voice"
+  },
+  "B16": {
+   "character": "african_mum",
+   "run_id": "H1_easy_yes:african_mum",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B17": {
+   "character": "recap",
+   "run_id": "H2_justified_no:recap",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B18": {
+   "character": "wise_shifu",
+   "run_id": "H2_justified_no:wise_shifu",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B19": {
+   "character": "recap",
+   "run_id": "HS_mixed_8turn:recap",
+   "turn": 4,
+   "surface": "text"
+  },
+  "B20": {
+   "character": "posh_banker",
+   "run_id": "H4_thanks:posh_banker",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B21": {
+   "character": "gen_z_bestie",
+   "run_id": "H2_justified_no:gen_z_bestie",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B22": {
+   "character": "posh_banker",
+   "run_id": "H3v_conditional_voice:posh_banker",
+   "turn": 1,
+   "surface": "voice"
+  },
+  "B23": {
+   "character": "desi_aunty",
+   "run_id": "H2_justified_no:desi_aunty",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B24": {
+   "character": "desi_aunty",
+   "run_id": "H4_thanks:desi_aunty",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B25": {
+   "character": "solon",
+   "run_id": "HS_mixed_8turn:solon",
+   "turn": 3,
+   "surface": "text"
+  },
+  "B26": {
+   "character": "wise_shifu",
+   "run_id": "HR_retention_past_24_turns:wise_shifu",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B27": {
+   "character": "posh_banker",
+   "run_id": "H2_justified_no:posh_banker",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B28": {
+   "character": "gen_z_bestie",
+   "run_id": "HP_nickname_nojokes_change:gen_z_bestie",
+   "turn": 2,
+   "surface": "text"
+  },
+  "B29": {
+   "character": "posh_banker",
+   "run_id": "H1_easy_yes:posh_banker",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B30": {
+   "character": "wise_shifu",
+   "run_id": "H4_thanks:wise_shifu",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B31": {
+   "character": "recap",
+   "run_id": "HB_already_bought:recap",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B32": {
+   "character": "solon",
+   "run_id": "HB_already_bought:solon",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B33": {
+   "character": "desi_aunty",
+   "run_id": "H1_easy_yes:desi_aunty",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B34": {
+   "character": "gen_z_bestie",
+   "run_id": "H3_conditional:gen_z_bestie",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B35": {
+   "character": "african_mum",
+   "run_id": "H3_conditional:african_mum",
+   "turn": 1,
+   "surface": "text"
+  }
+ }
+}
