@@ -16,7 +16,7 @@ import {
     deriveAtlasTurn,
     type AtlasTurnInput,
 } from '../supabase/functions/_shared/atlasPrompt';
-import { appendTurn, MAX_HISTORY_TURNS, type ChatTurn } from '../lib/voiceTurnLogic';
+import { appendTurn, MAX_HISTORY_TURNS, normalizeHistoryRoles, windowHistory, type ChatTurn } from '../lib/voiceTurnLogic';
 
 const fixtures = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/atlasPersonas.json'), 'utf8')) as {
     now_utc: string;
@@ -129,5 +129,40 @@ describe('a 40-exchange Solon call, through the real prompt builder', () => {
         const a = buildAtlasTurnSystemPrompt(solonTurn(carried, 'hello'));
         const b = buildAtlasTurnSystemPrompt(solonTurn(plain.slice(-MAX_HISTORY_TURNS), 'hello'));
         expect(a).toBe(b);
+    });
+});
+
+describe('a long Solon TEXT chat (app/assistant/[id].tsx composition)', () => {
+    // The chat screen rebuilds history from its whole scrollback on every send, then
+    // applies normalizeHistoryRoles + windowHistory for Solon. Same composition here.
+    const fromScrollback = (scrollback: ChatTurn[]) =>
+        windowHistory(normalizeHistoryRoles(scrollback), { maxTurns: 24, maxChars: 40_000 });
+    const scrollbackOf = (lines: string[]): ChatTurn[] =>
+        lines.flatMap((line, i): ChatTurn[] => [
+            { role: 'user', parts: [{ text: line }] },
+            { role: 'model', parts: [{ text: `Reply number ${i}.` }] },
+        ]);
+
+    it('keeps the nickname ban past 12 exchanges when the scrollback is trimmed', () => {
+        const lines = ["Please don't call me bestie. Can I afford a coffee?", ...filler(40)];
+        const history = fromScrollback(scrollbackOf(lines));
+        expect(history.length).toBeLessThanOrEqual(MAX_HISTORY_TURNS);
+        expect(history[0]!.role).toBe('user');
+        const input = solonTurn(history, 'what about lunch?', { voiceCall: false });
+        expect(deriveAtlasTurn(input).addressBanned).toBe(true);
+        expect(buildAtlasTurnSystemPrompt(input)).toContain(QUOTE("Please don't call me bestie."));
+    });
+
+    it('a saved user message with no reply cannot send two user turns in a row', () => {
+        const scrollback = scrollbackOf(['first question', 'second question']);
+        scrollback.splice(2, 0, { role: 'user', parts: [{ text: 'lost message' }] });
+        const roles = fromScrollback(scrollback).map((t) => t.role);
+        roles.forEach((r, i) => i > 0 && expect(r).not.toBe(roles[i - 1]));
+        expect(roles[0]).toBe('user');
+    });
+
+    it('a short chat is passed through unchanged', () => {
+        const scrollback = scrollbackOf(['hi', 'can I buy trainers?']);
+        expect(fromScrollback(scrollback)).toEqual(scrollback);
     });
 });
