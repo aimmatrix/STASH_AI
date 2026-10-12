@@ -232,6 +232,54 @@ export async function runDeterministic({ args, loadArm, turnInput, toHistory, lo
         without: hard.filter((h) => !h.act_stops_in_last_4000_chars).map((h) => `${h.character}/${h.cell}`),
     };
 
+    // ── G. Does the deterministic purchase check fire on natural phrasings, and stay silent on non-purchase turns? ──
+    // `buy` = a decision turn (a check should exist); `none` = not a purchase (no NEW check expected).
+    const SEED_ASK = [['user', 'Can I afford a £30 takeaway tonight?'], ['model', 'Only if you go easy after.']];
+    const SEED_HOODIE = [['user', 'can I afford a £240 winter coat?'], ['model', 'Not this week.']];
+    const SEED_TRAINERS = [['user', 'should I get the trainers?'], ['model', 'How much are they?']];
+    const SEED_WAIT = [['user', 'Can I afford a £120 jacket today?'], ['model', 'Wait: it uses three days of money.']];
+    const COVERAGE = [
+        ['buy', 'COMFORT', 'can I afford £45 trainers'],
+        ['buy', 'COMFORT', '£3.50 meal deal for lunch, fine?'],
+        ['buy', 'COMFORT', 'Thinking of dropping £180 on a limited edition hoodie tonight'],
+        ['buy', 'COMFORT', 'got my eye on a £90 jumper'],
+        ['buy', 'TIGHT', 'Can I afford a £30 meal out tonight?'],
+        ['buy', 'COMFORT', "I'm tempted by a £75 jacket"],
+        ['buy', 'COMFORT', 'is £25 on a haircut too much?'],
+        ['buy', 'COMFORT', 'thinking about buying a £120 coat'],
+        ['buy', 'COMFORT', 'should I grab the £60 headphones?'],
+        ['buy', 'TIGHT', 'ok what about £12 instead', SEED_ASK],
+        ['buy', 'TIGHT', 'what if it was £60', SEED_HOODIE],
+        ['buy', 'TIGHT', 'and at £50?', SEED_HOODIE],
+        ['buy', 'TIGHT', '£45', SEED_TRAINERS],
+        ['buy', 'TIGHT', "it's only £25 now", SEED_HOODIE],
+        ['none', 'TIGHT', 'thanks', SEED_ASK],
+        ['none', 'TIGHT', 'why?', SEED_ASK],
+        ['none', 'TIGHT', 'you said that already', SEED_ASK],
+        ['none', 'TIGHT', 'stop calling me that', SEED_ASK],
+        ['none', 'TIGHT', 'I already bought the £90 trainers yesterday, whatever'],
+        ['none', 'TIGHT', 'how much have I got left today?'],
+        ['none', 'TIGHT', 'hey'],
+        ['none', 'TIGHT', "what's my safe to spend?"],
+        ['none', 'TIGHT', 'I want to build a savings plan for a £1,500 trip'],
+        ['none', 'COMFORT', 'my rent is £950 a month'],
+        ['same', 'TIGHT', 'come on just approve it', SEED_WAIT], // pressure only: a re-run of the prior check is acceptable, a new number is not
+    ];
+    const cov = COVERAGE.map(([expect, ctxKey, user, seed]) => {
+        const run = base({ character: 'solon' });
+        const input = turnInput(arm, run, contexts[ctxKey], toHistory(seed ?? []), user);
+        let check = null;
+        try { check = b.deriveAtlasTurn(input).purchaseCheck ?? null; } catch { /* none */ }
+        return { expect, ctx: ctxKey, user, history: seed ? seed.length : 0, fires: !!check, verdict: check?.verdict ?? null, price: check?.price ?? null };
+    });
+    out.extraction_coverage = {
+        buy_total: cov.filter((c) => c.expect === 'buy').length,
+        buy_fires: cov.filter((c) => c.expect === 'buy' && c.fires).length,
+        none_total: cov.filter((c) => c.expect === 'none').length,
+        none_false_fires: cov.filter((c) => c.expect === 'none' && c.fires).length,
+        rows: cov,
+    };
+
     fs.mkdirSync(path.resolve(args.out), { recursive: true });
     const file = path.resolve(args.out, `det-${b.short}.json`);
     fs.writeFileSync(file, JSON.stringify(out, null, 1));
@@ -250,6 +298,9 @@ function renderDetSummary(o) {
     L.push('', 'Prompt audit, text purchase turn, balanced (chars / "Skip it" / "Go for it" / last-rule labels / "first sentence" rules / never-must-always count):');
     for (const c of CHARACTERS) { const x = a(`text/balanced/${c}`); if (x) L.push(`- ${c}: ${x.chars} / ${x.skip_it_literal} / ${x.go_for_it_literal} / ${x.last_rule_labels} / ${x.first_sentence_rules} / ${x.must_never_always}`); }
     L.push('', `Act-ending hardship instruction within the last 4000 chars of the prompt: ${o.hardship_tail_reach.act_stops_in_tail}/${o.hardship_tail_reach.cells} character x dial prompts. Without: ${o.hardship_tail_reach.without.join(', ') || 'none'}.`);
+    const ec = o.extraction_coverage;
+    L.push('', `Purchase-check extraction on natural phrasings: fires on ${ec.buy_fires}/${ec.buy_total} decision turns; false fires on ${ec.none_false_fires}/${ec.none_total} non-purchase turns.`);
+    for (const c of ec.rows) L.push(`- [${c.expect}] ${c.fires ? 'FIRES ' : 'silent'} ${c.verdict ?? ''} ${c.price != null ? `price=${c.price}` : ''} :: ${c.user}${c.history ? ' (with history)' : ''}`);
     L.push('', 'Finalizer on scripted raw replies:');
     for (const f of o.finalizer) L.push(`- ${f.label}: computed ${f.computed_check ?? '-'} -> public ${f.computed_public ?? '-'}; final verdict ${f.final_verdict}; prose contradicts field: ${f.prose_contradicts_field}; text: "${String(f.final_text).slice(0, 90)}"${f.text_fallback ? ` [finalizer text fallback: ${f.text_fallback}]` : ''}`);
     L.push('', 'Degraded fallback text (distinct strings per case, same for all 7 characters?):');

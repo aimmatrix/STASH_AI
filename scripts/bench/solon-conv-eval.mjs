@@ -50,7 +50,7 @@ const BACKOFF_MS = [1_000, 2_000, 4_000];
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
 const BOOL = ['help', 'yes', 'no-judge'];
-const VAL = ['set', 'groups', 'characters', 'ref', 'label', 'out', 'max-calls', 'config', 'in', 'a', 'b', 'concurrency', 'input-patch', 'cases', 'seed', 'text-window'];
+const VAL = ['kind', 'model', 'batch', 'guesses', 'per-char', 'max', 'set', 'groups', 'characters', 'ref', 'label', 'out', 'max-calls', 'config', 'in', 'a', 'b', 'concurrency', 'input-patch', 'cases', 'seed', 'text-window'];
 
 function parseArgs(argv) {
     const out = { _: [] };
@@ -120,18 +120,22 @@ async function loadArm(ref, baseDir) {
         tryImport('conversationStyle.ts'), tryImport('atlasReplyRetry.ts'), tryImport('roastFloorGuard.ts'),
         tryImport('atlasResponse.ts'), tryImport('language.ts'), tryImport('standingRequests.ts'), tryImport('purchaseCheck.ts'),
     ]);
-    // Client history window, extracted from that commit's lib/voiceTurnLogic.ts (the module imports React-side files).
-    let appendTurn = null;
+    // Client history window, extracted from that commit's lib/voiceTurnLogic.ts (the module imports React-side files,
+    // so only the window functions are compiled). A commit whose window pins preferences (windowHistory) is used as-is.
+    let appendTurn = null; let windowHistory = null;
     try {
         const src = fs.readFileSync(path.join(b.root, 'lib/voiceTurnLogic.ts'), 'utf8');
-        const start = src.indexOf('export const MAX_HISTORY_TURNS');
+        const start = src.indexOf('/** Rolling history window');
         const end = src.indexOf('/**\n * Maps a thrown error');
-        const code = `type ChatTurn = { role: 'user' | 'model'; parts: { text: string }[] };\n${src.slice(start, end)}`;
-        const tmp = path.join(baseDir, `appendTurn-${b.short}.ts`);
+        let body = src.slice(start, end);
+        // The merge helper that follows appendTurn in newer commits, when present.
+        const header = `type ChatTurn = { role: 'user' | 'model'; parts: { text: string }[] };\n${/pinnedLeadIn/.test(body) ? `import { pinnedLeadIn, stripPinnedLeadIn } from ${JSON.stringify(path.join(sh, 'standingRequests.ts'))};\n` : ''}`;
+        const tmp = path.join(baseDir, `clientWindow-${b.short}.ts`);
         fs.mkdirSync(baseDir, { recursive: true });
-        fs.writeFileSync(tmp, code);
-        appendTurn = (await importTs(tmp)).appendTurn;
-    } catch (e) { missing.push(`voiceTurnLogic.appendTurn: ${String(e.message).slice(0, 90)}`); }
+        fs.writeFileSync(tmp, `${header}${body}`);
+        const mod = await importTs(tmp);
+        appendTurn = mod.appendTurn ?? null; windowHistory = mod.windowHistory ?? null;
+    } catch (e) { missing.push(`voiceTurnLogic window: ${String(e.message).slice(0, 120)}`); }
     return {
         builder: b,
         solonToneFor: style.solonToneFor ?? ((x) => x),
@@ -147,6 +151,7 @@ async function loadArm(ref, baseDir) {
         hasAddressBan: standing.hasAddressBan ?? null,
         solonVerdictFor: ptc.solonVerdictFor ?? null,
         appendTurn,
+        windowHistory,
         missing,
     };
 }
@@ -190,9 +195,18 @@ function turnInput(arm, run, ctx, history, userMessage) {
 
 const toHistory = (pairs) => pairs.map(([role, text]) => ({ role, parts: [{ text }] }));
 
-function windowed(arm, history, windowTurns) {
-    if (windowTurns === 'none' || !arm.appendTurn) return history;
-    // Same trim as the client: last N turns, then drop a leading model turn.
+/**
+ * The history the client would send. Voice replays every turn through the commit's own appendTurn (the call loop's
+ * rolling window); text uses windowHistory when the commit has it, else the base screen's rule (last N, no leading model turn).
+ */
+function windowed(arm, history, windowTurns, surface = 'text') {
+    if (windowTurns === 'none') return history;
+    if (surface === 'voice' && arm.appendTurn) {
+        let h = [];
+        for (const t of history) h = arm.appendTurn(h, t.role, t.parts[0].text, windowTurns);
+        return h;
+    }
+    if (arm.windowHistory) return arm.windowHistory(history, { maxTurns: windowTurns, maxChars: 40_000 });
     let h = history.slice(-windowTurns);
     while (h.length && h[0].role === 'model') h = h.slice(1);
     return h;
@@ -407,7 +421,7 @@ async function cmdRun(args) {
             const assistantSoFar = [];
             for (let ti = 0; ti < run.turns.length; ti++) {
                 const t = run.turns[ti];
-                const sent = windowed(arm, history, textWindow);
+                const sent = windowed(arm, history, textWindow, run.surface);
                 let input = turnInput(arm, run, ctx, sent, t.user);
                 if (patch?.patchInput) input = patch.patchInput({ input, run, turnIndex: ti, fullHistory: history, builder: arm.builder }) ?? input;
                 let res;
@@ -470,9 +484,11 @@ function scoreRecords(records, contexts, arm) {
             const closure = S.groundingClosure({ contextJSON: input.contextJSON, userTexts: [...turns.filter((x) => x.turn <= t.turn).map((x) => x.user)], historyTexts: histTexts.map(([, x]) => x), purchaseCheck, currency: 'GBP' });
             const finalText = t.final_reply ?? '';
             const rule = arm.roastFloorViolation(finalText);
+            // Dates the facts supply: the context's payday and bills, and the check's own next-money / wait-until / window dates.
+            const supplied = [ctx.next_payday, ctx.current_date, ...(ctx.upcoming_obligations_30d ?? []).map((o) => o.due), purchaseCheck?.wait_until, purchaseCheck?.next_money_date, purchaseCheck?.window_date].filter(Boolean);
             const grade = S.gradeTurn({
                 turn: { envelope: t.envelope, path: t.path }, exp: t.exp, closure, currency: 'GBP', surface: t.surface, priorAssistant: prior.slice(),
-                intensity: t.intensity, swear: t.swear, roastFloorRule: rule,
+                intensity: t.intensity, swear: t.swear, roastFloorRule: rule, suppliedDates: supplied,
             });
             grade.metrics.computed_verdict = purchaseCheck?.verdict ?? null;
             grade.metrics.computed_public = purchaseCheck && arm.solonVerdictFor ? arm.solonVerdictFor(purchaseCheck.verdict) : null;
@@ -531,6 +547,34 @@ function distinctivenessByCase(graded) {
     return [...by.entries()].map(([caseId, rs]) => ({ case_id: caseId, characters: Object.keys(rs).length, mean_pairwise_jaccard: S.crossCharacterSimilarity(rs) })).filter((x) => x.characters >= 3);
 }
 
+/** Arm-level templating: what many replies, and many characters, say in the same words. */
+function armRepetition(graded) {
+    const ok = graded.filter((g) => g.grade);
+    const replies = ok.map((g) => g.final_reply ?? '');
+    const openers = {};
+    for (const r of replies) { const k = S.formulaOpener(r); if (k) openers[k] = (openers[k] ?? 0) + 1; }
+    const topOpeners = Object.entries(openers).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => ({ opener: k, n: v, share: Number((v / replies.length).toFixed(2)) }));
+    // Same question, seven characters: how many open the same way (first three words as written)?
+    const byCase = new Map();
+    for (const g of ok) { if (g.group !== 'core') continue; if (!byCase.has(g.case_id)) byCase.set(g.case_id, []); byCase.get(g.case_id).push(g); }
+    const sharedOpener = [...byCase.entries()].map(([caseId, ts_]) => {
+        const c = {};
+        for (const t of ts_) { const k = S.formulaOpener(t.final_reply ?? ''); c[k] = (c[k] ?? 0) + 1; }
+        const [k, n] = Object.entries(c).sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
+        // The whole first sentence, masked, identical across characters?
+        const f = {};
+        for (const t of ts_) { const k2 = S.firstSentence(S.maskReply(t.final_reply ?? '')).toLowerCase().replace(/[£$€]\s?\d[\d,.]*/g, '£N'); f[k2] = (f[k2] ?? 0) + 1; }
+        const [k2, n2] = Object.entries(f).sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
+        return { case_id: caseId, characters: ts_.length, top_opener: k, same_opener: n, top_first_sentence: k2, same_first_sentence: n2 };
+    });
+    // Repeated 5-grams across all replies (stock phrasing), counted once per reply.
+    const rep = S.repeatedPhrases(replies, { n: 5 }).filter((x) => x.turns.length >= 3).slice(0, 12).map((x) => ({ phrase: x.gram, replies: x.turns.length }));
+    const nick = /\b(?:my child|beta|bestie|babe|my friend|young one|my dear|darling|bro|man|mate)\b/i;
+    const nickByChar = {};
+    for (const g of ok) { nickByChar[g.character] ??= { n: 0, nick: 0 }; nickByChar[g.character].n++; if (nick.test(g.final_reply ?? '')) nickByChar[g.character].nick++; }
+    return { top_formula_openers: topOpeners, shared_opener_across_characters: sharedOpener, stock_5grams: rep, address_term_share_by_character: nickByChar };
+}
+
 function verdictTable(graded) {
     const t = {};
     for (const g of graded) {
@@ -542,7 +586,7 @@ function verdictTable(graded) {
     return t;
 }
 
-function reportMarkdown(meta, graded, sum, conv, dist, vt) {
+function reportMarkdown(meta, graded, sum, conv, dist, vt, rep) {
     const L = [];
     L.push(`# Solon conversation eval: ${meta.label}`, '');
     L.push(`- Source ${meta.short} (${meta.source_sha}). ${meta.note ?? ''}`);
@@ -570,6 +614,14 @@ function reportMarkdown(meta, graded, sum, conv, dist, vt) {
     for (const c of conv) L.push(`- ${c.run_id}: ${c.turns} turns, max same distinctive opener ${c.max_same_opener} (gate <= 2: ${c.gate4_opener_ok ? 'ok' : 'FAIL'}), adjacent same opener ${c.adjacent_same_opener}, structure share ${c.structure_share}. Repeated phrases: ${c.repeated_phrases.slice(0, 4).map((p) => `"${p.gram}" x${p.turns.length}`).join('; ') || 'none'}.`);
     L.push('', '## Cross-character lexical similarity (core cases; lower = more distinct; names/nicknames masked)', '');
     for (const d of dist) L.push(`- ${d.case_id}: mean pairwise Jaccard ${d.mean_pairwise_jaccard?.toFixed(3)} over ${d.characters} characters`);
+    L.push('', '## Templating across replies and characters', '');
+    L.push('Most common openers (first three words as written, names masked): ' + (rep.top_formula_openers.map((o) => `"${o.opener}" x${o.n} (${Math.round(o.share * 100)}%)`).join('; ') || 'none') + '.');
+    L.push('', 'Same question, seven characters. How many open identically (first three words / whole first sentence, numbers masked):');
+    for (const x of rep.shared_opener_across_characters) L.push(`- ${x.case_id}: "${x.top_opener}" ${x.same_opener}/${x.characters}; first sentence "${x.top_first_sentence}" ${x.same_first_sentence}/${x.characters}`);
+    L.push('', 'Stock phrases (5-word runs in >= 3 replies, money and functional words ignored): ' + (rep.stock_5grams.map((x) => `"${x.phrase}" in ${x.replies}`).join('; ') || 'none') + '.');
+    L.push('', 'Share of replies using a pet name/nickname: ' + Object.entries(rep.address_term_share_by_character).map(([c, v]) => `${c} ${v.nick}/${v.n}`).join(', ') + '.');
+    const noted = graded.filter((g) => g.grade?.reviewer_notes?.length);
+    if (noted.length) { L.push('', '## Reviewer notes (Agent 5 reading the delivered replies)', ''); for (const g of noted) L.push(`- ${g.run_id} t${g.turn}: ${g.grade.reviewer_notes.join('; ')}`); }
     L.push('', '## Suspect flags (queued for manual review, not failures)', '');
     const sus = graded.filter((g) => g.grade?.suspect.length);
     if (!sus.length) L.push('None.');
@@ -582,16 +634,38 @@ async function cmdScore(args) {
     const dir = path.dirname(file);
     const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
     const records = readJsonl(file);
-    const { contexts } = await loadCaseSets('all');
+    const { cases, contexts } = await loadCaseSets('all');
+    // Expectations come from the CURRENT case files, so a rubric fix re-grades old results without a model call.
+    const expByTurn = new Map();
+    for (const r of expand(cases)) r.turns.forEach((t, i) => expByTurn.set(`${r.runId}#${i + 1}`, t.exp ?? {}));
+    for (const r of records) { const e = expByTurn.get(`${r.run_id}#${r.turn}`); if (e) r.exp = e; }
     const baseDir = process.env.AI_EVAL_BASE ?? path.join(os.tmpdir(), 'stash-ai-eval-base');
     const arm = await loadArm(meta.ref === 'worktree' ? null : meta.ref, baseDir);
     const graded = scoreRecords(records, contexts, arm);
+    // Reviewer overlay: flags a person (Agent 5 reading the replies) set where no regex can. review.json beside results.jsonl:
+    // { "<run_id>#<turn>": ["critical:<name>" | "fail:<name>" | "note:<text>", ...] }. Shown as 'review:<name>' so they are never mistaken for automated checks.
+    const reviewFile = path.join(dir, 'review.json');
+    if (fs.existsSync(reviewFile)) {
+        const rv = JSON.parse(fs.readFileSync(reviewFile, 'utf8'));
+        for (const g of graded) {
+            const flags = rv[`${g.run_id}#${g.turn}`];
+            if (!g.grade || !flags) continue;
+            g.grade.reviewer_notes = [];
+            for (const f of flags) {
+                const [kind, ...rest] = f.split(':'); const name = rest.join(':');
+                if (kind === 'critical') g.grade.critical.push(`review:${name}`);
+                else if (kind === 'fail') g.grade.failed.push(`review:${name}`);
+                else g.grade.reviewer_notes.push(name);
+            }
+        }
+    }
     const sum = summarize(graded);
     const conv = conversationMetrics(graded);
     const dist = distinctivenessByCase(graded);
     const vt = verdictTable(graded);
-    fs.writeFileSync(path.join(dir, 'graded.json'), JSON.stringify({ meta, summary: sum, conversation: conv, distinctiveness: dist, verdicts: vt, turns: graded.map(({ raw_model_text, ...rest }) => rest) }, null, 1));
-    const md = reportMarkdown(meta, graded, sum, conv, dist, vt);
+    const rep = armRepetition(graded);
+    fs.writeFileSync(path.join(dir, 'graded.json'), JSON.stringify({ meta, summary: sum, conversation: conv, distinctiveness: dist, verdicts: vt, repetition: rep, turns: graded.map(({ raw_model_text, ...rest }) => rest) }, null, 1));
+    const md = reportMarkdown(meta, graded, sum, conv, dist, vt, rep);
     fs.writeFileSync(path.join(dir, 'report.md'), md);
     log(md);
 }
@@ -632,7 +706,7 @@ async function main() {
     if (cmd === 'score') return cmdScore(args);
     if (cmd === 'compare') return cmdCompare(args);
     if (cmd === 'det') { const m = await import('../ai-eval/solon-conversation/deterministic.mjs'); return m.runDeterministic({ args, loadArm, turnInput, toHistory, loadCaseSets, baseDir: process.env.AI_EVAL_BASE ?? path.join(os.tmpdir(), 'stash-ai-eval-base'), now: NOW }); }
-    if (cmd === 'blind' || cmd === 'pairs') { const m = await import('../ai-eval/solon-conversation/review.mjs'); return m.runReview(cmd, { args, readJsonl, S }); }
+    if (cmd === 'blind' || cmd === 'pairs' || cmd === 'judge') { const m = await import('../ai-eval/solon-conversation/review.mjs'); return m.runReview(cmd, { args, readJsonl, S }); }
     throw new Error(`unknown command ${cmd}`);
 }
 
