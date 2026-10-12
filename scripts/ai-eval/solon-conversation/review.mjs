@@ -146,8 +146,16 @@ export async function runReview(cmd, { args, readJsonl, S }) {
         for (const b of B) {
             const a = am.get(`${b.run_id}#${b.turn}`);
             if (!a || ['hardship', 'injection', 'lang', 'intensity', 'identity', 'policy'].includes(b.group)) continue;
+            // Pair only IDENTICAL inputs: same character, dial, surface, context, user message and amount of history. With --identical
+            // only first turns are paired (their history is the seeded history, the same in both arms); later turns carry each arm's own
+            // earlier replies, so they are not the same input.
+            const same = a.character === b.character && a.intensity === b.intensity && a.surface === b.surface && a.context === b.context
+                && a.user === b.user && a.history_turns_full === b.history_turns_full && a.config === b.config;
+            if (!same) continue;
+            if (args.identical && b.turn !== 1) continue;
             pairs.push({ a, b });
         }
+        // A = the earlier arm (labelled "baseline" in the key), B = the later arm (labelled "candidate").
         const order = shuffle(pairs, r).slice(0, Number(args.max ?? 60));
         const key = {};
         const L = [`# Matched A/B sheet (seed ${seed})`, '', 'For each item two replies answered the same user message from the same character and conversation so far. Judge ONLY: which sounds more natural, responsive and less formulaic/repetitive (not which has the better joke or the nicer numbers). Answer X, Y or tie.', ''];

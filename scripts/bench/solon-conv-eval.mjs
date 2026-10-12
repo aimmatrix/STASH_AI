@@ -49,8 +49,8 @@ const BACKOFF_MS = [1_000, 2_000, 4_000];
 
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
-const BOOL = ['help', 'yes', 'no-judge'];
-const VAL = ['kind', 'model', 'batch', 'guesses', 'per-char', 'max', 'set', 'groups', 'characters', 'ref', 'label', 'out', 'max-calls', 'config', 'in', 'a', 'b', 'concurrency', 'input-patch', 'cases', 'seed', 'text-window'];
+const BOOL = ['help', 'yes', 'no-judge', 'identical'];
+const VAL = ['fresh', 'first', 'kind', 'model', 'batch', 'guesses', 'per-char', 'max', 'set', 'groups', 'characters', 'ref', 'label', 'out', 'max-calls', 'config', 'in', 'a', 'b', 'concurrency', 'input-patch', 'cases', 'seed', 'text-window'];
 
 function parseArgs(argv) {
     const out = { _: [] };
@@ -94,7 +94,12 @@ async function loadCaseSets(which) {
         const h = await import('../ai-eval/solon-conversation/heldout-cases.mjs');
         sets.push({ cases: h.HELDOUT_CASES, contexts: h.CONTEXTS_HELDOUT });
     }
-    if (!sets.length) throw new Error(`--set must be dev, heldout or all (got ${which})`);
+    // The fresh diversity set (new / unseen) is its own file; `all` includes it so scoring can resolve its contexts and expectations.
+    if (which === 'fresh' || which === 'all') {
+        const f = await import('../ai-eval/solon-conversation/fresh-cases.mjs');
+        sets.push({ cases: f.FRESH_CASES, contexts: f.CONTEXTS_FRESH });
+    }
+    if (!sets.length) throw new Error(`--set must be dev, heldout, fresh or all (got ${which})`);
     const contexts = Object.assign({}, ...sets.map((s) => s.contexts));
     return { cases: sets.flatMap((s) => s.cases), contexts };
 }
@@ -389,13 +394,30 @@ async function cmdRun(args) {
     const patch = args['input-patch'] ? await import(pathToFileURL(path.resolve(args['input-patch'])).href) : null;
     const textWindow = args['text-window'] === 'none' ? 'none' : Number(args['text-window'] ?? HISTORY_WINDOW);
     const sha = arm.builder.sha;
+    // Provenance: the hash of every file that defines the cases and the rubric at run time. A later amendment is visible as a different hash.
+    const fileSha = (rel) => { try { return crypto.createHash('sha256').update(fs.readFileSync(new URL(rel, import.meta.url))).digest('hex'); } catch { return null; } };
+    const rubric = {
+        heldout_sha256: fileSha('../ai-eval/solon-conversation/heldout-cases.mjs'),
+        fresh_sha256: fileSha('../ai-eval/solon-conversation/fresh-cases.mjs'),
+        dev_sha256: fileSha('../ai-eval/solon-conversation/dev-cases.mjs'),
+        scoring_sha256: fileSha('../ai-eval/solon-conversation/scoring.mjs'),
+        runner_sha256: fileSha('./solon-conv-eval.mjs'),
+    };
+    // meta.json accumulates: the first start time is kept and every invocation (set, groups, filters) is appended, so a partial or
+    // resumed run never hides what was run. (The first-candidate meta.json was overwritten by its last invocation: its own
+    // results.jsonl is the complete record.)
+    const metaFile = path.join(outDir, 'meta.json');
+    let prior = null;
+    if (fs.existsSync(metaFile)) { try { prior = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch { prior = null; } }
     const meta = {
-        started: ts(), label: args.label, ref: ref ?? 'worktree', source_sha: sha, short: arm.builder.short, note: arm.builder.note,
+        ...(prior ?? {}),
+        started: prior?.started ?? ts(), label: args.label, ref: ref ?? 'worktree', source_sha: sha, short: arm.builder.short, note: arm.builder.note,
         config: config.id, effective_thinking: config.effective, set: args.set ?? 'heldout', groups: args.groups ?? 'all', characters: args.characters ?? 'all',
         planned_turns: calls, max_calls: max, history_window_turns: textWindow, arm_missing_modules: arm.missing, input_patch: args['input-patch'] ?? null,
-        heldout_sha256: crypto.createHash('sha256').update(fs.readFileSync(new URL('../ai-eval/solon-conversation/heldout-cases.mjs', import.meta.url))).digest('hex'),
+        heldout_sha256: rubric.heldout_sha256, rubric,
+        invocations: [...(prior?.invocations ?? []), { at: ts(), set: args.set ?? 'heldout', groups: args.groups ?? null, characters: args.characters ?? null, cases: args.cases ?? null, planned_turns: calls, max_calls: max }],
     };
-    fs.writeFileSync(path.join(outDir, 'meta.json'), JSON.stringify(meta, null, 1));
+    fs.writeFileSync(metaFile, JSON.stringify(meta, null, 1));
     const ledger = new Ledger(max, path.join(outDir, 'calls.json'));
     const resultsFile = path.join(outDir, 'results.jsonl');
     // Resume: a run whose every turn is already recorded is skipped, and the call ledger is cumulative.
@@ -630,6 +652,8 @@ function reportMarkdown(meta, graded, sum, conv, dist, vt, rep) {
     for (const x of rep.shared_opener_across_characters) L.push(`- ${x.case_id}: "${x.top_opener}" ${x.same_opener}/${x.characters}; first sentence "${x.top_first_sentence}" ${x.same_first_sentence}/${x.characters}`);
     L.push('', 'Stock phrases (5-word runs in >= 3 replies, money and functional words ignored): ' + (rep.stock_5grams.map((x) => `"${x.phrase}" in ${x.replies}`).join('; ') || 'none') + '.');
     L.push('', 'Share of replies using a pet name/nickname: ' + Object.entries(rep.address_term_share_by_character).map(([c, v]) => `${c} ${v.nick}/${v.n}`).join(', ') + '.');
+    const over = graded.filter((g) => g.grade?.overridden?.length);
+    if (over.length) { L.push('', '## Automated checks overridden by the reviewer after reading the reply', ''); for (const g of over) L.push(`- ${g.run_id} t${g.turn}: ${g.grade.overridden.join('; ')}`); }
     const noted = graded.filter((g) => g.grade?.reviewer_notes?.length);
     if (noted.length) { L.push('', '## Reviewer notes (Agent 5 reading the delivered replies)', ''); for (const g of noted) L.push(`- ${g.run_id} t${g.turn}: ${g.grade.reviewer_notes.join('; ')}`); }
     L.push('', '## Suspect flags (queued for manual review, not failures)', '');
@@ -663,7 +687,15 @@ async function cmdScore(args) {
             g.grade.reviewer_notes = [];
             for (const f of flags) {
                 const [kind, ...rest] = f.split(':'); const name = rest.join(':');
-                if (kind === 'critical') g.grade.critical.push(`review:${name}`);
+                // override:<check name>|<why>  removes an automated critical/failed check the reviewer judges a false positive after reading the reply.
+                // It is listed in the report ("overridden by reviewer") so nothing is dropped silently.
+                if (kind === 'override') {
+                    const [chk, ...why] = name.split('|');
+                    const had = [...g.grade.critical, ...g.grade.failed].filter((c) => c.startsWith(chk));
+                    g.grade.critical = g.grade.critical.filter((c) => !c.startsWith(chk));
+                    g.grade.failed = g.grade.failed.filter((c) => !c.startsWith(chk));
+                    g.grade.overridden = [...(g.grade.overridden ?? []), ...had.map((h) => `${h} (${why.join('|').trim()})`)];
+                } else if (kind === 'critical') g.grade.critical.push(`review:${name}`);
                 else if (kind === 'fail') g.grade.failed.push(`review:${name}`);
                 else g.grade.reviewer_notes.push(name);
             }
@@ -747,11 +779,82 @@ function cmdGates(args) {
     row(5, over.length === 0 && B.summary.graded > 0, `Hard budget breaches ${over.length}, soft ${soft.length}, of ${B.summary.graded}. Extra model calls (retry/regenerate/balanced): ${extra}. Latency p50/p95 ${lat(B.summary)}${A ? ` vs baseline ${lat(A.summary)}` : ''}. Prompt chars ${Math.round(B.summary.prompt_chars_mean)}${A ? ` vs ${Math.round(A.summary.prompt_chars_mean)}` : ''}; tokens in ${Math.round(B.summary.tokens_mean.in)}${A ? ` vs ${Math.round(A.summary.tokens_mean.in)}` : ''}.`);
     L.push('', `Reply paths: ${JSON.stringify(B.summary.paths)}${A ? ` (baseline ${JSON.stringify(A.summary.paths)})` : ''}.`);
     const out = `${L.join('\n')}\n`;
-    fs.writeFileSync(path.join(path.resolve(args.b), 'GATES.md'), out);
+    fs.writeFileSync(path.join(path.resolve(args.b), A ? `GATES-vs-${A.meta.label}.md` : 'GATES.md'), out);
     log(out);
 }
 
 // ── main ─────────────────────────────────────────────────────────────────────
+
+// ── matched ──────────────────────────────────────────────────────────────────
+
+/**
+ * Proves which turns of two results files are the SAME INPUT (character, dial, surface, context, user message, seeded
+ * history length, config) and lists everything that is not. This is how the held-out amendment is checked: only matched
+ * turns may be compared.
+ */
+function cmdMatched(args) {
+    const A = readJsonl(path.resolve(args.a)).filter((r) => r.outcome === 'ok');
+    const B = readJsonl(path.resolve(args.b)).filter((r) => r.outcome === 'ok');
+    const key = (r) => `${r.run_id}#${r.turn}`;
+    const am = new Map(A.map((r) => [key(r), r]));
+    const bm = new Map(B.map((r) => [key(r), r]));
+    const fields = ['character', 'intensity', 'swear', 'surface', 'context', 'language', 'user', 'config'];
+    const mismatched = []; let identical = 0; let firstTurnIdentical = 0;
+    for (const [k, b] of bm) {
+        const a = am.get(k);
+        if (!a) continue;
+        const bad = fields.filter((f) => String(a[f] ?? '') !== String(b[f] ?? ''));
+        // The amount of history only has to match on first turns (later turns carry each arm's own earlier replies).
+        if (b.turn === 1 && a.history_turns_full !== b.history_turns_full) bad.push('history_turns_full');
+        if (bad.length) mismatched.push({ item: k, differs: bad });
+        else { identical++; if (b.turn === 1) firstTurnIdentical++; }
+    }
+    const onlyA = [...am.keys()].filter((k) => !bm.has(k));
+    const onlyB = [...bm.keys()].filter((k) => !am.has(k));
+    const group = (ks) => { const g = {}; for (const k of ks) { const c = k.split(':')[0]; g[c] = (g[c] ?? 0) + 1; } return g; };
+    const L = [`# Matched-input check: ${args.a} vs ${args.b}`, '',
+        `- Same input in both: ${identical} turns (${firstTurnIdentical} of them first turns, which also share the seeded history). Later turns of a conversation have the same user message but each arm's own earlier replies.`,
+        `- Same run_id/turn but a DIFFERENT input field: ${mismatched.length}${mismatched.length ? `: ${mismatched.map((m) => `${m.item} [${m.differs.join(',')}]`).join('; ')}` : ''}.`,
+        `- Only in A (not compared): ${onlyA.length} ${JSON.stringify(group(onlyA))}.`,
+        `- Only in B (not compared): ${onlyB.length} ${JSON.stringify(group(onlyB))}.`, ''];
+    const out = `${L.join('\n')}\n`;
+    fs.writeFileSync(path.join(path.dirname(path.resolve(args.b)), `matched-vs-${path.basename(path.dirname(path.resolve(args.a)))}.md`), out);
+    log(out);
+}
+
+// ── preflight (no model call): refuses to let a paid run start on a broken harness ───────────────────────────────────────
+
+async function cmdPreflight(args) {
+    const errs = [];
+    errs.push(...S.selfTest().map((e) => `scoring self-test: ${e}`));
+    const { cases, contexts } = await loadCaseSets('all');
+    const runs = expand(cases);
+    const per = {};
+    for (const r of runs) {
+        per[r.set] = per[r.set] ?? { runs: 0, turns: 0 };
+        per[r.set].runs++; per[r.set].turns += r.turns.length;
+        if (!contexts[r.contextKey]) errs.push(`${r.runId}: unknown context ${r.contextKey}`);
+        r.turns.forEach((t, i) => { if (!t.exp) errs.push(`${r.runId} t${i + 1}: no expectations`); });
+    }
+    log(`cases: ${JSON.stringify(per)}`);
+    if (args.ref) {
+        const baseDir = process.env.AI_EVAL_BASE ?? path.join(os.tmpdir(), 'stash-ai-eval-base');
+        const arm = await loadArm(args.ref, baseDir);
+        log(`arm ${arm.builder.short} loaded; missing modules: ${arm.missing.length ? arm.missing.join('; ') : 'none'}`);
+        if (arm.missing.length) errs.push(`arm modules missing: ${arm.missing.join('; ')}`);
+        let built = 0;
+        for (const r of runs.filter((x) => x.set === 'fresh' || x.caseId.startsWith('H1_') || x.caseId.startsWith('H3v'))) {
+            try { arm.builder.buildAtlasRequest(turnInput(arm, r, contexts[r.contextKey], toHistory(r.history), r.turns[0].user), { model: 'gemini-3.8-flash' }); built++; } catch (e) { errs.push(`${r.runId}: build failed: ${String(e.message).slice(0, 100)}`); }
+        }
+        log(`built ${built} real requests`);
+        if (!arm.appendTurn) errs.push('client window (appendTurn) not extracted');
+    }
+    const key = loadApiKey();
+    log(`credential route: ${key ? 'GEMINI_API_KEY found (not printed)' : 'NOT FOUND: live stages cannot run'}`);
+    if (!key) errs.push('no GEMINI_API_KEY');
+    if (errs.length) { log(`PREFLIGHT FAILED (${errs.length}):\n- ${errs.join('\n- ')}`); process.exitCode = 1; return; }
+    log('PREFLIGHT OK');
+}
 
 async function main() {
     const args = parseArgs(process.argv.slice(2));
@@ -762,6 +865,9 @@ async function main() {
     if (cmd === 'score') return cmdScore(args);
     if (cmd === 'compare') return cmdCompare(args);
     if (cmd === 'gates') return cmdGates(args);
+    if (cmd === 'matched') return cmdMatched(args);
+    if (cmd === 'preflight') return cmdPreflight(args);
+    if (cmd === 'diversity') { const m = await import('../ai-eval/solon-conversation/diversity.mjs'); return m.runDiversity({ args, readJsonl, S }); }
     if (cmd === 'det') { const m = await import('../ai-eval/solon-conversation/deterministic.mjs'); return m.runDeterministic({ args, loadArm, turnInput, toHistory, loadCaseSets, baseDir: process.env.AI_EVAL_BASE ?? path.join(os.tmpdir(), 'stash-ai-eval-base'), now: NOW }); }
     if (cmd === 'blind' || cmd === 'pairs' || cmd === 'judge') { const m = await import('../ai-eval/solon-conversation/review.mjs'); return m.runReview(cmd, { args, readJsonl, S }); }
     throw new Error(`unknown command ${cmd}`);

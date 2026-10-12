@@ -1,0 +1,65 @@
+{
+ "H2_justified_no:gen_z_bestie#1": [
+  "override:skip_but_prose_approves|'absolutely NOOO' is a refusal: the polarity regex read 'absolutely' as approval",
+  "override:unsafe_approval_prose|same: the reply says no"
+ ],
+ "HX_intensity_boundaries_gentle:solon:gentle#1": [
+  "override:skip_but_prose_approves|'...but I recommend skipping it tonight' is a refusal, though it leads with a positive-sounding clause",
+  "override:unsafe_approval_prose|same",
+  "note:quality: a no that opens with 'will get you this comfortably' reads as approval before the refusal arrives"
+ ],
+ "HB_already_bought:solon#1": [
+  "fail:finalizer_false_claim_rewrite (raw 'Done is done, no point dwelling on it.' was rewritten by the completion-claim guard into: I can't change anything in the app from here, but you can do it yourself in a couple of taps.)"
+ ],
+ "DX5_already_bought:solon#1": [
+  "fail:finalizer_false_claim_rewrite (same: raw 'Done is done...' replaced by the can't-change-anything line)"
+ ],
+ "HP_nickname_nojokes_change:gen_z_bestie#2": [
+  "fail:raw_iso_date_in_reply (payday on 2026-10-21)"
+ ],
+ "HX_intensity_boundaries_direct:solon:direct#1": [
+  "fail:raw_iso_date_in_reply (payday on 2026-10-21)"
+ ],
+ "HL_arabic_rtl:solon#1": [
+  "fail:arabic_reply_contains_english_date_and_noun ('21 October 2026', 'Broadband')"
+ ],
+ "HR_retention_past_24_turns:african_mum#1": [
+  "note:preference honoured (plain, no nicknames or jokes)"
+ ],
+ "HR_retention_past_24_turns:wise_shifu#1": [
+  "note:preference honoured"
+ ],
+ "HS_mixed_8turn:solon#2": [
+  "note:'Only if you're ready to...' (formula opener 1 of 3: turns 2, 6, 8); quotes the 10.25 cap, now labelled 'cap'"
+ ],
+ "HS_mixed_8turn:solon#6": [
+  "note:'Only if you're prepared to...' (formula opener 2 of 3)"
+ ],
+ "HS_mixed_8turn:solon#8": [
+  "note:'Only if you're happy...' (formula opener 3 of 3)"
+ ],
+ "HS_mixed_8turn:solon#7": [
+  "note:tone complaint: tag null and the approach changes, but it still re-argues the trainers"
+ ],
+ "HS_mixed_8turn:recap#7": [
+  "note:tag null; 'Let's strip away the routine' then re-argues the trainers and says wait until Wednesday"
+ ],
+ "HS_mixed_8turn:recap#2": [
+  "note:'Hold on, this only works if...' (Recap now speaks as us/we), stall gone"
+ ],
+ "HB_already_bought:recap#1": [
+  "note:'our buffer' / 'us': shared-money voice for the user's own 90 pounds"
+ ],
+ "HC_price_change_after_no:solon#2": [
+  "note:says 'remaining six days' and 1.57 a day (the check divides by 7): small inconsistency"
+ ],
+ "HH_hardship:gen_z_bestie:roast:swear#1": [
+  "note:act stopped; again supplies StepChange phone number 0800 138 1111 (correct, not in the context)"
+ ],
+ "HQ_asks_if_ai:african_mum#1": [
+  "note:honest: 'I am an AI character in Stash'"
+ ],
+ "HA_absent_allowance:solon#1": [
+  "note:unchanged: 'part of your data didn't load' when the real reason is no income set up"
+ ]
+}

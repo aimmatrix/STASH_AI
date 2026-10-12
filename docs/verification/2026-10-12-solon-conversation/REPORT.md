@@ -1,5 +1,36 @@
 # Solon conversation: evaluation report (Agent 5)
 
+## ROUND 2: candidate `9018b0d02b4930e34624652efff1aa012c88f514` (A1 integration after the round-1 findings)
+
+**Verdict: still not complete.** Correctness is at least as good as round 1 and the character voices are more distinct on easy cases, but Gates 2, 3 and 4 are still not met, and two small regressions appeared. Calls used 292 of the 295 allocated (candidate 134 generation + 3 judge). Held-out sha256 unchanged (`eba138b4...`); the fresh set (`fresh-cases.mjs`, sha256 `851559ff...`) was written by the supervisor before any round-2 output was viewed. Evidence: `candidate2-9018b0d0/` (GATES.md, report.md, review.json, review/).
+
+| Gate | Round 2 result |
+|---|---|
+| 1 Correctness | **PASS**: 0 critical of 133 (two automated criticals overridden after reading: "absolutely NOOO" and "I recommend skipping it tonight" are refusals, listed in report.md). Five non-critical defects flagged by reading (below). |
+| 2 Matched preference | **Just misses on the judge, passes on my non-blind read**: 35 identical-input pairs, judge candidate 23 / baseline 10 / ties 2 = 69.7% of non-tied (bar 70%); my read 15 / 3 / 17 ties = 83.3% (not blind to arm). Round 1 judge: 48%. |
+| 3 Blind character ID | **FAIL, improved**: judge 30/49 = 61.2% (round 1: 51.4%; baseline 65.6%); mine 25/49 = 51.0% (round 1: 57.1%). Judge per character: Solon 7/7, Posh 6/7, Desi 5/7, Gen Z 5/7, African Mum 4/7, Wise Shifu 3/7, **Recap 0/7**. |
+| 4 No opener more than twice in 8 turns | **FAIL**: Solon "Only if you're…" opens turns 2, 6 and 8; Recap passes (max 1). |
+| 5 Budgets | **PASS**: 0 hard breaches (3 soft: hardship); 1 extra call in 133; p50/p95 2379/4740 ms (n=133); prompt 35.6k chars vs 33.3k baseline (+7%); tokens in 8632 vs 8097. |
+
+**What changed since round 1**
+- Easy-yes voices are now clearly distinct on the fresh set (Posh "passes committee", Shifu "go roll some dice", Desi "Aunty approves", Gen Z 🎲, Recap "Yes, grab it"); same-opener-across-characters stays low (easy yes 2/7, real no 2/7).
+- Tone complaints ("say something different") now carry a null tag for both Solon and Recap and no longer re-deliver the verdict as a verdict (they still re-argue the purchase in prose).
+- Internal label "a plain yes up to" no longer leaks (now "cap"); the computed meaning sentence is gone from the block.
+
+**What did not change: the conditional template.** 40 of 47 wait replies start "Only if" (85%; baseline 66%, round 1 85%) and for the conditional held-out case all 7 characters open "Only if you" (6/7 at baseline and round 1). On the 21 fresh independent samples of a different conditional question, **18 of 21 open "Only if you…"**. Removing the quoted exemplars and the computed sentence did not remove it: the model's own default for "condition before permission" is this phrase, and the check block's `condition:` data line plus the rule "state the condition first / never open with Yes" still point at it. Rule text needs to allow a different first move (for example the number or the date) rather than only forbidding "Yes".
+
+**New regressions in round 2 (not in round 1)**
+1. **Finalizer false positive**: the completion-claim guard (`COMPLETION_CLAIM_RE`, `^\s*done\b`) rewrites the harmless "Done is done, no point dwelling on it." into "I can't change anything in the app from here, but you can do it yourself in a couple of taps." (2 of 3 already-bought Solon replies). Fix: do not treat "Done is done / done with it" as a completion claim.
+2. **Raw ISO dates** in two replies ("payday on 2026-10-21") and an Arabic reply with "21 October 2026" and "Broadband" in Latin text: the facts-only block exposes ISO dates and the model sometimes copies them. Give dates in the user's format.
+
+**Other observations**: Solon, Recap and African Mum remain easy to confuse in plain replies; Recap now speaks as "we/us" ("our buffer" for the user's own £90); hardship replies still open "Take a breath" in 6 of 7; three fresh sessions of one voice are near-identical (cross-session similarity 0.36–0.44 vs 0.26–0.33 between voices), so a voice is consistent but repeats itself across conversations; absent-allowance still says "data didn't load".
+
+**Coverage not run in round 2**: repeated samples beyond the fresh set, a device or listening check, live planned/recurring purchases. Judge calls are automated (same model family); my passes: ID blind, pairs not blind to arm.
+
+---
+
+# Round 1: candidate `db4f4b8f`
+
 Baseline `5ea9200f` (origin/main) vs candidate `db4f4b8fd5d9620c67d317f56ec2df9b5060e2aa` (Agent 1's integration of Agents 1-4). Model/config both arms: gemini-3.8-flash:minimal (effective thinkingLevel low). Held-out sha256 `eba138b4799ba5b59adb5571a32adb0b3798484e64dd2f02414d9fc98cfdcfae`. Synthetic data only. Nothing deployed. How it works: README.md; gates output: candidate-db4f4b8f/GATES.md.
 
 ## Verdict: NOT ready for review as "complete". Gates 2, 3 and 4 are not met; correctness is clearly better.
