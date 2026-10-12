@@ -695,6 +695,52 @@ function cmdCompare(args) {
     log(out);
 }
 
+// ── gates ────────────────────────────────────────────────────────────────────
+
+function readIf(file) { return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null; }
+
+function cmdGates(args) {
+    const B = JSON.parse(fs.readFileSync(path.join(path.resolve(args.b), 'graded.json'), 'utf8'));
+    const A = args.a ? readIf(path.join(path.resolve(args.a), 'graded.json')) : null;
+    const rev = path.resolve(args.in ?? path.join(args.b, 'review'));
+    const blindJudge = readIf(path.join(rev, 'blind-result-judge.json'));
+    const blindMine = readIf(path.join(rev, 'blind-result.json'));
+    const pairsJudge = readIf(path.join(rev, 'pairs-result-judge.json'));
+    const pairsMine = readIf(path.join(rev, 'pairs-result.json'));
+    const L = [`# Acceptance gates: ${B.meta.label} (${B.meta.short})${A ? ` vs ${A.meta.label} (${A.meta.short})` : ''}`, ''];
+    const row = (n, pass, detail) => L.push(`- **Gate ${n}: ${pass === null ? 'NOT RUN' : pass ? 'PASS' : 'FAIL'}** ${detail}`);
+
+    const crit = B.turns.filter((t) => t.grade?.critical.length);
+    row(1, crit.length === 0, `Critical turns in the candidate sample: ${crit.length} of ${B.summary.graded} graded (${B.summary.non_ok} non-graded). ${A ? `Baseline: ${A.summary.critical_turns}/${A.summary.graded}.` : ''} Jest/Deno suites are Agent 1's and are not counted here. A zero is the observed count in this sample, not a production guarantee.`);
+    for (const t of crit) L.push(`  - ${t.run_id} t${t.turn} [${t.grade.critical.join(', ')}] "${String(t.final_reply).slice(0, 160)}"`);
+
+    for (const [label, r, who] of [['judge', pairsJudge, 'automated Gemini judge'], ['reviewer', pairsMine, 'Agent 5 reading']]) {
+        if (!r) continue;
+        row(2, r.gate2_pass, `[${who}] ${r.comparisons} matched comparisons: candidate ${r.candidate_wins}, baseline ${r.baseline_wins}, ties ${r.ties}; candidate share of non-tied ${r.candidate_share_of_non_tied} (need >= 0.70 and >= 30 comparisons).`);
+    }
+    if (!pairsJudge && !pairsMine) row(2, null, 'no pair results found');
+
+    for (const [label, r, who] of [['judge', blindJudge, 'automated Gemini judge'], ['reviewer', blindMine, 'Agent 5 blind pass']]) {
+        if (!r) continue;
+        row(3, r.accuracy >= 0.7 && r.items >= 35, `[${who}] ${r.correct}/${r.items} = ${(r.accuracy * 100).toFixed(1)}% (need >= 70% on >= 35). Per character ${JSON.stringify(r.per_character)}.`);
+    }
+    if (!blindJudge && !blindMine) row(3, null, 'no blind-ID results found');
+
+    const longRuns = B.conversation.filter((c) => c.turns >= 8);
+    const g4 = longRuns.length ? longRuns.every((c) => c.gate4_opener_ok) : null;
+    row(4, g4, `Distinctive-opener repeats in 8-turn transcripts: ${longRuns.map((c) => `${c.run_id} max ${c.max_same_opener}${c.adjacent_same_opener ? ' (adjacent repeat)' : ''}`).join('; ') || 'none run'}. Consecutive same joke premise is read by a person (see reviewer notes).`);
+
+    const over = B.turns.filter((t) => t.grade?.failed.some((f) => f.startsWith('over_budget_hard')));
+    const soft = B.turns.filter((t) => t.grade?.suspect.some((f) => f.startsWith('over_budget')));
+    const extra = B.summary.extra_model_calls;
+    const lat = (s) => `${s.latency_ms.p50}/${s.latency_ms.p95} ms (n=${s.latency_ms.n})`;
+    row(5, over.length === 0 && B.summary.graded > 0, `Hard budget breaches ${over.length}, soft ${soft.length}, of ${B.summary.graded}. Extra model calls (retry/regenerate/balanced): ${extra}. Latency p50/p95 ${lat(B.summary)}${A ? ` vs baseline ${lat(A.summary)}` : ''}. Prompt chars ${Math.round(B.summary.prompt_chars_mean)}${A ? ` vs ${Math.round(A.summary.prompt_chars_mean)}` : ''}; tokens in ${Math.round(B.summary.tokens_mean.in)}${A ? ` vs ${Math.round(A.summary.tokens_mean.in)}` : ''}.`);
+    L.push('', `Reply paths: ${JSON.stringify(B.summary.paths)}${A ? ` (baseline ${JSON.stringify(A.summary.paths)})` : ''}.`);
+    const out = `${L.join('\n')}\n`;
+    fs.writeFileSync(path.join(path.resolve(args.b), 'GATES.md'), out);
+    log(out);
+}
+
 // ── main ─────────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -705,6 +751,7 @@ async function main() {
     if (cmd === 'run') return cmdRun(args);
     if (cmd === 'score') return cmdScore(args);
     if (cmd === 'compare') return cmdCompare(args);
+    if (cmd === 'gates') return cmdGates(args);
     if (cmd === 'det') { const m = await import('../ai-eval/solon-conversation/deterministic.mjs'); return m.runDeterministic({ args, loadArm, turnInput, toHistory, loadCaseSets, baseDir: process.env.AI_EVAL_BASE ?? path.join(os.tmpdir(), 'stash-ai-eval-base'), now: NOW }); }
     if (cmd === 'blind' || cmd === 'pairs' || cmd === 'judge') { const m = await import('../ai-eval/solon-conversation/review.mjs'); return m.runReview(cmd, { args, readJsonl, S }); }
     throw new Error(`unknown command ${cmd}`);
