@@ -274,8 +274,32 @@ describe('Quick Expense online save is write-ahead', () => {
         expect(typeof row.queued_at).toBe('string');
     });
 
-    it('insert fails with a non-network error: the row stays queued, and the alert is unchanged', async () => {
+    it('insert fails with a transient error: the row stays queued and the user is told NOT to add it again', async () => {
         server.insertError = { code: 'XX000', message: 'internal error' };
+        await openAndFill();
+        await pressSave();
+        await waitFor(() => expect(alertSpy).toHaveBeenCalled());
+
+        expect(alertSpy).toHaveBeenCalledWith(
+            'Saved on your phone',
+            'Greggs will finish saving when the connection is back. No need to add it again.',
+        );
+        expect(alertSpy.mock.calls.flat().join(' ')).not.toMatch(/retry/i);
+        expect(await queuedIds()).toEqual(['op-1']);
+        expect(server.rows.size).toBe(0);
+        expect(server.walletDeltas).toEqual([]);
+
+        // The existing flush completes it later: one row, one debit, queue empty.
+        server.insertError = null;
+        const result = await flushQueue(supabase, undefined, { ignoreBackoff: true, trigger: 'banner_retry' });
+        expect(result).toMatchObject({ synced: 1, failed: 0 });
+        expect(server.rows.size).toBe(1);
+        expect(server.walletDeltas).toEqual([-4.5]);
+        expect(await queuedIds()).toEqual([]);
+    });
+
+    it('a permanent refusal takes the queued copy off and asks for a retry (nothing to sync, no duplicate later)', async () => {
+        server.insertError = { code: '23514', message: 'check constraint' };
         await openAndFill();
         await pressSave();
         await waitFor(() => expect(alertSpy).toHaveBeenCalled());
@@ -284,12 +308,21 @@ describe('Quick Expense online save is write-ahead', () => {
             "Couldn't save expense",
             expect.stringMatching(/^Greggs \(£4\.50?\) failed to save\. Tap Quick Expense to retry\.$/),
         );
-        expect(await queuedIds()).toEqual(['op-1']);
-        expect(server.rows.size).toBe(0);
-        expect(server.walletDeltas).toEqual([]);
+        expect(await queuedIds()).toEqual([]);
+    });
 
-        // The existing flush completes it later: one row, one debit, queue empty.
-        server.insertError = null;
+    it('a failed dequeue after a successful save cannot debit twice: the replay only dequeues', async () => {
+        const offlineQueue = require('../lib/offlineQueue');
+        const spy = jest.spyOn(offlineQueue, 'dequeue').mockRejectedValueOnce(new Error('disk full'));
+        await openAndFill();
+        await pressSave();
+        await waitFor(() => expect(server.rows.size).toBe(1));
+        await waitFor(() => expect(spy).toHaveBeenCalled());
+        spy.mockRestore();
+        expect(await queuedIds()).toEqual(['op-1']);
+        const [row] = await getQueue();
+        expect(row.skipWalletAdjust).toBe(true);
+
         const result = await flushQueue(supabase, undefined, { ignoreBackoff: true, trigger: 'banner_retry' });
         expect(result).toMatchObject({ synced: 1, failed: 0 });
         expect(server.rows.size).toBe(1);
