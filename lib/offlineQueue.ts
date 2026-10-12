@@ -516,6 +516,26 @@ async function markSettled(localId: string): Promise<void> {
     });
 }
 
+/**
+ * A live save moved this queued row's balance itself (wallet debit or account
+ * RPC). Persist that BEFORE the row leaves the queue, so a replay after a
+ * crash or a failed dequeue (the flush's 23505 dedup path) never moves the
+ * balance a second time: card rows become `settled`, wallet rows skip the
+ * wallet adjust. Never throws; a failed write leaves the row as it was.
+ */
+export async function markBalanceApplied(localId: string): Promise<void> {
+    try {
+        await withQueueLock(async () => {
+            const queue = await getQueue();
+            const next = queue.map(t => (t.localId !== localId ? t
+                : t.bank_account_id ? { ...t, settled: true } : { ...t, skipWalletAdjust: true }));
+            await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+        });
+    } catch {
+        // best effort: the dedup path's conservative behaviour still applies
+    }
+}
+
 /** Persist an attempt against a still-retryable row. */
 async function recordAttempt(
     localId: string,
