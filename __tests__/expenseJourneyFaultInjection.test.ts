@@ -92,7 +92,10 @@ jest.mock('../lib/notificationService', () => ({ cancelDailyCheckInReminder: jes
 jest.mock('../lib/loggingReminder', () => ({ cancelTodaysLoggingReminder: jest.fn(async () => {}) }));
 jest.mock('../lib/subscriptionDetector', () => ({ confirmSubscription: jest.fn(async () => true) }));
 jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn(async () => {}) }));
-jest.mock('../lib/offlineQueue', () => ({ enqueue: jest.fn(async () => {}), dequeue: jest.fn(async () => {}), holdForLiveSave: jest.fn(() => jest.fn()) }));
+jest.mock('../lib/offlineQueue', () => ({
+    enqueue: jest.fn(async () => {}), dequeue: jest.fn(async () => {}), holdForLiveSave: jest.fn(() => jest.fn()),
+    markBalanceApplied: jest.fn(async () => {}), isPermanentFailure: () => false,
+}));
 jest.mock('../lib/solonTrigger', () => ({ evaluateTransactionForSolon: jest.fn(async () => {}) }));
 jest.mock('../lib/cache/persistentCache', () => ({ invalidate: jest.fn(async () => {}), buildKey: (...p: string[]) => p.join(':') }));
 jest.mock('../hooks/useProOffer', () => ({ useProOffer: () => null }));
