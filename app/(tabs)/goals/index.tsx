@@ -126,6 +126,9 @@ export default function GoalsScreen() {
     const { openInvites: openInvitesParam } = useLocalSearchParams<{ openInvites?: string }>();
     const [walletBalance, setWalletBalance] = useState<number | undefined>(undefined);
     const [paywallVisible, setPaywallVisible] = useState(false);
+    // What opened the paywall (goal limit vs. converting / joining a shared goal), for the paywall funnel.
+    const [paywallTrigger, setPaywallTrigger] = useState('goal_limit');
+    const openPaywallFor = (trigger: string) => { setPaywallTrigger(trigger); setPaywallVisible(true); };
     const [firstName, setFirstName] = useState<string>('');
 
     useEffect(() => {
@@ -232,7 +235,7 @@ export default function GoalsScreen() {
                 `Free users can have up to ${FREE_LIMITS.goals} goals in progress. Reached goals don't count. Upgrade to Pro for unlimited goals.`,
                 [
                     { text: 'Not Now', style: 'cancel' },
-                    { text: 'Upgrade to Pro', onPress: () => setPaywallVisible(true) },
+                    { text: 'Upgrade to Pro', onPress: () => openPaywallFor('goal_limit') },
                 ]
             );
             return;
@@ -252,7 +255,7 @@ export default function GoalsScreen() {
         promptConvertToShared({
             goal,
             userId: user.id,
-            onUpgradeNeeded: () => setPaywallVisible(true),
+            onUpgradeNeeded: () => openPaywallFor('shared_goal'),
             onConverted: async () => {
                 await refetch();
                 router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id } });
@@ -536,10 +539,10 @@ export default function GoalsScreen() {
                     <JoinGoalSheet
                         ref={joinGoalSheetRef}
                         onJoined={refetch}
-                        onUpgradeNeeded={() => setPaywallVisible(true)}
+                        onUpgradeNeeded={() => openPaywallFor('shared_goal_join')}
                     />
             </View>
-            <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
+            <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} trigger={paywallTrigger} />
         </BottomSheetModalProvider>
     );
 }

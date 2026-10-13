@@ -101,6 +101,8 @@ export default function NewGoalScreen() {
     const [dateError, setDateError] = useState(false);
     const [loading, setLoading] = useState(false);
     const [paywallVisible, setPaywallVisible] = useState(false);
+    // What opened the paywall (shared goals are Pro; free users are capped on goals), for the paywall funnel.
+    const [paywallTrigger, setPaywallTrigger] = useState('goal_limit');
     const [targetDate, setTargetDate] = useState<string>('');
     const [showDatePicker, setShowDatePicker] = useState(false);
     /** The single fork in this form: does this goal happen on a day? */
@@ -191,6 +193,7 @@ export default function NewGoalScreen() {
         if (value) {
             const { isPro } = await getSubscriptionStatus();
             if (!isPro) {
+                setPaywallTrigger('shared_goal');
                 setPaywallVisible(true);
                 return;
             }
@@ -280,6 +283,7 @@ export default function NewGoalScreen() {
             const allowed = await canCreateGoal(user.id);
             if (!allowed) {
                 setLoading(false);
+                setPaywallTrigger('goal_limit');
                 setPaywallVisible(true);
                 return;
             }
@@ -480,6 +484,8 @@ export default function NewGoalScreen() {
                     reserved_per_day: notice.appliedPerDay,
                     required_per_day: notice.line.requiredPerDay,
                     days_left: notice.line.daysLeft,
+                    // Banded inside the builder; this only names the currency.
+                    currency: currencyCode,
                 });
                 pendingAfterNotice.current = finish;
                 setReserveNotice(notice);
@@ -558,7 +564,7 @@ export default function NewGoalScreen() {
                         style={styles.shareCodeButton}
                         onPress={() => {
                             const shareUrl = buildInviteUrl('goal', createdInviteCode);
-                            Analytics.goalInviteShared({ invite_code: createdInviteCode });
+                            Analytics.goalInviteShared();
                             Share.share({
                                 message: `Join my "${goalName}" savings goal on Stash! 🎯\n\nUse invite code: ${createdInviteCode}\n\nOr tap to join directly: ${shareUrl}`,
                                 url: shareUrl,
@@ -969,6 +975,7 @@ export default function NewGoalScreen() {
             <ProPaywallModal
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}
+                trigger={paywallTrigger}
             />
             <TargetReserveNoticeModal
                 visible={reserveNotice !== null}

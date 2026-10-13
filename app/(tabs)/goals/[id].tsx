@@ -911,11 +911,6 @@ function SharedGoalDetailScreen() {
                 contributionRequestIdRef.current = null;
             }
 
-            Analytics.sharedPlanContributionConfirmed({
-                from_plan: contributionFromPlan,
-                duplicate,
-                amount_bucket: amountBucket(sourceAmt),
-            });
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             Analytics.goalSavingsAdded({
                 is_shared: true,
@@ -2700,7 +2695,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 />
 
                 {/* Shared goals are Pro — "Make shared" above opens this. */}
-                <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
+                <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} trigger="shared_goal" />
 
 
                 {/* ── Withdraw modal (free-amount + per-row undo) ── */}

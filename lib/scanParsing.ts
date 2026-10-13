@@ -205,6 +205,53 @@ export function parseScanResult(raw: string, todayISO: string): ScannedTransacti
     return rows;
 }
 
+/**
+ * Analytics only: parseScanResult's row cap. Past it the rest of the list is
+ * never read, so the screen cannot count invalid rows there.
+ */
+export const SCAN_MAX_ROWS = MAX_ROWS;
+
+/** What the raw `scan_transactions` reply looked like (analytics `response_shape`). */
+export type ScanResponseShape = 'empty_text' | 'unparseable' | 'no_list' | 'list';
+
+/**
+ * Analytics only: the shape of a raw `scan_transactions` reply, so an empty
+ * read can be told apart from one the parser could not understand (both give
+ * parseScanResult's `[]`). A separate pass over the same text that never
+ * touches parseScanResult: the same fence stripping and prose salvage, and the
+ * list found the same way (a bare array, or `transactions`). `listLength` is
+ * that list's raw length, before any row was dropped. Never throws.
+ */
+export function scanResponseShape(raw: string): { shape: ScanResponseShape; listLength: number } {
+    try {
+        const text = (typeof raw === 'string' ? raw : '').replace(/```json?\s*/g, '').replace(/```/g, '').trim();
+        if (!text) return { shape: 'empty_text', listLength: 0 };
+
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(text);
+        } catch {
+            const first = text.search(/[{[]/);
+            const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+            if (first === -1 || last <= first) return { shape: 'unparseable', listLength: 0 };
+            try {
+                parsed = JSON.parse(text.slice(first, last + 1));
+            } catch {
+                return { shape: 'unparseable', listLength: 0 };
+            }
+        }
+
+        const list = Array.isArray(parsed)
+            ? parsed
+            : Array.isArray((parsed as { transactions?: unknown[] } | null)?.transactions)
+                ? (parsed as { transactions: unknown[] }).transactions
+                : null;
+        return list ? { shape: 'list', listLength: list.length } : { shape: 'no_list', listLength: 0 };
+    } catch {
+        return { shape: 'unparseable', listLength: 0 };
+    }
+}
+
 function merchantsLookAlike(a: string, b: string): boolean {
     if (!a || !b) return false;
     if (a === b) return true;

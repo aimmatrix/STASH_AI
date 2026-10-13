@@ -458,6 +458,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.BUILD_CONFIDENCE_LABELS = exports.BUILD_FROM_SPENDING_NOTES = void 0;
 exports.bucketForCategory = bucketForCategory;
 exports.committedMonthlyByCategory = committedMonthlyByCategory;
+exports.budgetObligationFloors = budgetObligationFloors;
 exports.auditSpending = auditSpending;
 exports.fillBuildNote = fillBuildNote;
 exports.buildBudgetFromAudit = buildBudgetFromAudit;
@@ -469,7 +470,6 @@ const budgetCategories_1 = require("./budgetCategories");
 const transactionFilters_1 = require("./transactionFilters");
 const subscriptionMath_1 = require("./subscriptionMath");
 const NEEDS_CATEGORIES = ['Housing', 'Bills', 'Transport', 'Health', 'Food'];
-const WANTS_CATEGORIES = ['Shopping', 'Entertainment', 'Subscriptions', 'Other'];
 const SAVINGS_CATEGORIES = ['Savings'];
 function bucketForCategory(category) {
     if (SAVINGS_CATEGORIES.includes(category))
@@ -504,6 +504,17 @@ function committedMonthlyByCategory(subs, homeCurrency) {
     return out;
 }
 const ESSENTIAL_FIXED_CATEGORIES = new Set(['Housing', 'Bills', 'Health']);
+function budgetObligationFloors(rows) {
+    var _a;
+    const floors = { Housing: 0, Bills: 0 };
+    for (const row of rows) {
+        if (!Number.isFinite(row.amount) || row.amount < 0)
+            throw new Error('Invalid obligation amount');
+        const category = (0, budgetCategories_1.canonicalizeBudgetCategory)((_a = row.name) !== null && _a !== void 0 ? _a : '') === 'Housing' ? 'Housing' : 'Bills';
+        floors[category] += row.amount;
+    }
+    return floors;
+}
 const INCOME_CATEGORY_RE = /\b(income|salary|wage|payroll|pay cheque|paycheck|benefit|pension income)\b/i;
 const isExpense = (t) => t.type !== 'transfer' && t.type !== 'income' &&
     (0, transactionFilters_1.isCountableSpend)(t);
@@ -563,6 +574,9 @@ const daysInUtcMonth = (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMont
 function auditSpending(transactions, opts = {}) {
     var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x, _y, _z;
     const txns = (Array.isArray(transactions) ? transactions : []).filter((t) => {
+        if (!Number.isFinite(Number(t.amount)) || t.exclude_from_budget === true ||
+            (0, transactionFilters_1.isForeignLinkedTxn)(t, opts.currencyCode))
+            return false;
         const when = new Date(t.created_at).getTime();
         if (!Number.isFinite(when))
             return false;
@@ -1032,6 +1046,7 @@ exports.BUILD_FROM_SPENDING_NOTES = {
     raisedByPayments: "{category} goes up from {from} to {to} to cover the payments you're signed up for.",
     raisedToMatchSpend: '{category} goes up from {from} to {to} to match what you actually spend.',
     keptLimits: 'Kept the limits you set.',
+    goalGap: 'Your dated goals need {amount} a month more than this savings allocation; review their amounts or dates.',
 };
 exports.BUILD_CONFIDENCE_LABELS = {
     high: 'high confidence',
@@ -1290,6 +1305,11 @@ function buildBudgetFromAudit(audit, opts = {}) {
             if (leftOver >= 1)
                 parts.push({ text: N.spare, tokens: { '{amount}': fmt(leftOver) } });
         }
+    }
+    if (income > 0 && needsTotal <= income) {
+        const goalGap = money(Math.max(0, Number(opts.monthlyGoalsNeed) || 0) - savingsTotal);
+        if (goalGap > 0.5)
+            parts.push({ text: N.goalGap, tokens: { '{amount}': fmt(goalGap) } });
     }
     return {
         needs: { amount: needsTotal, percentage: pct(needsTotal), breakdown: needsBreakdown },

@@ -14,13 +14,12 @@
 import type { StashBudgetResponse } from './aiService';
 import { currencyMinorUnitFactor, roundMoney } from '../constants/Currencies';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory } from './budgetCategories';
-import { isCountableIncome, isCountableSpend, isInternalTransfer } from './transactionFilters';
+import { isCountableIncome, isCountableSpend, isForeignLinkedTxn, isInternalTransfer } from './transactionFilters';
 import { isForeignCurrencyRow, monthlyAmountOf, type SubscriptionLike } from './subscriptionMath';
 
 // ─── Category buckets ─────────────────────────────────────────────────────────
 // Maps the canonical categories (constants/Categories.ts) into 50/30/20 buckets.
 const NEEDS_CATEGORIES = ['Housing', 'Bills', 'Transport', 'Health', 'Food'];
-const WANTS_CATEGORIES = ['Shopping', 'Entertainment', 'Subscriptions', 'Other'];
 const SAVINGS_CATEGORIES = ['Savings'];
 
 export type Bucket = 'needs' | 'wants' | 'savings';
@@ -40,6 +39,7 @@ const SAVINGS_FLOOR_PCT = 0.15; // aim to save at least ~15% of income
 const SINGLE_CATEGORY_FLAG_PCT = 0.12; // one discretionary category >12% of income = worth a look
 
 export interface AuditTransaction {
+  exclude_from_budget?: boolean | null;
   id?: string;
   /** Signed amount — negative is an expense, positive is income. */
   amount: number | string;
@@ -172,6 +172,19 @@ export function committedMonthlyByCategory(
 }
 
 const ESSENTIAL_FIXED_CATEGORIES = new Set(['Housing', 'Bills', 'Health']);
+
+/** Inputs must already be converted to the budget's currency. Housing has its
+ * own floor: also putting rent in Bills reserves the same cost twice. */
+export function budgetObligationFloors(rows: { name?: string | null; amount: number }[]): Record<'Housing' | 'Bills', number> {
+  const floors = { Housing: 0, Bills: 0 };
+  for (const row of rows) {
+    if (!Number.isFinite(row.amount) || row.amount < 0) throw new Error('Invalid obligation amount');
+    const category = canonicalizeBudgetCategory(row.name ?? '') === 'Housing' ? 'Housing' : 'Bills';
+    floors[category] += row.amount;
+  }
+  return floors;
+}
+
 const INCOME_CATEGORY_RE = /\b(income|salary|wage|payroll|pay cheque|paycheck|benefit|pension income)\b/i;
 
 const isExpense = (t: AuditTransaction): boolean =>
@@ -260,6 +273,8 @@ export function auditSpending(
   opts: SpendingAuditOptions = {},
 ): SpendingAudit {
   const txns = (Array.isArray(transactions) ? transactions : []).filter((t) => {
+    if (!Number.isFinite(Number(t.amount)) || t.exclude_from_budget === true ||
+        isForeignLinkedTxn(t, opts.currencyCode)) return false;
     const when = new Date(t.created_at).getTime();
     if (!Number.isFinite(when)) return false;
     const start = opts.analysisStart ? new Date(opts.analysisStart).getTime() : null;
@@ -786,6 +801,7 @@ export const BUILD_FROM_SPENDING_NOTES = {
   raisedByPayments: "{category} goes up from {from} to {to} to cover the payments you're signed up for.",
   raisedToMatchSpend: '{category} goes up from {from} to {to} to match what you actually spend.',
   keptLimits: 'Kept the limits you set.',
+  goalGap: 'Your dated goals need {amount} a month more than this savings allocation; review their amounts or dates.',
 } as const;
 
 /** The audit's confidence, as the first note sentence names it. */
@@ -1102,6 +1118,13 @@ export function buildBudgetFromAudit(
       parts.push({ text: N.fits, tokens: { '{amount}': fmt(savingsTotal), '{pct}': String(pct(savingsTotal)) } });
       if (leftOver >= 1) parts.push({ text: N.spare, tokens: { '{amount}': fmt(leftOver) } });
     }
+  }
+
+  // Dated goals can need more per month than the plan sets aside; say so
+  // rather than implying the savings line covers them.
+  if (income > 0 && needsTotal <= income) {
+    const goalGap = money(Math.max(0, Number(opts.monthlyGoalsNeed) || 0) - savingsTotal);
+    if (goalGap > 0.5) parts.push({ text: N.goalGap, tokens: { '{amount}': fmt(goalGap) } });
   }
 
   return {

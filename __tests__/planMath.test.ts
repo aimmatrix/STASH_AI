@@ -186,3 +186,29 @@ describe('daily number', () => {
         expect(r.daily).toBe(30);
     });
 });
+
+
+test.each([1, 2, 6, 7])('with %i days left the headline never exceeds available cash', days => {
+    const result = computePlan(base({ balance: 100, endDate: addDaysIso(TODAY, days), payments: [], paymentsMode: 'none' }));
+    expect(result.weekly).toBe(100);
+});
+
+test('weekly allowance conserves the whole plan after bills and reserves', () => {
+    for (let days = 1; days <= 365; days++) {
+        const result = computePlan(base({ balance: 1000.29, protectedAmount: 200.13,
+            endDate: addDaysIso(TODAY, days), payments: [payment('bill', 'Phone', 100.01, TODAY)] }));
+        expect(result.left).toBe(700.15);
+        expect(result.weekly).toBeGreaterThanOrEqual(0);
+        expect(result.weekly! * Math.max(1, days / 7)).toBeLessThanOrEqual(result.left!);
+    }
+});
+
+test.each([
+    { endDate: '2026-02-31' }, { endDate: 'bad date' }, { protectedAmount: NaN },
+    { protectedAmount: -1 }, { payments: [payment('bad', 'Bill', -100, TODAY)] },
+    { payments: [payment('bad', 'Bill', Infinity, TODAY)] },
+])('invalid plan inputs never produce a spendable estimate: %o', invalid => {
+    const result = computePlan(base(invalid));
+    expect(result.kind).toBe('missing');
+    expect(result.weekly).toBeNull();
+});

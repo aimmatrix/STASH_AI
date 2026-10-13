@@ -27,6 +27,12 @@
  *   - a website money check waiting in memory for Money Scan is dropped when
  *     the signed-in account changes or signs out, never on a token refresh
  *     (lib/webAudit.resetWebAuditSessionState)
+ *   - analytics identity (final_design.md §D.1): exactly one reset per person
+ *     boundary (sign-out, or an account switch with no sign-out), none for a
+ *     transient null session or an anonymous -> real upgrade; before-reset
+ *     hooks, then identity_reset{cause}, then reset(); no identify when PostHog
+ *     already holds that user; a SIGNED_OUT with nobody identified still resets
+ *     but sends no identity_reset (it is not a forced sign-out)
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -43,6 +49,9 @@ import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { resetWebAuditSessionState } from '../lib/webAudit';
 import { clearUnseenReferralGrant } from '../lib/referral';
 import { posthog } from '../lib/posthog';
+import { Analytics } from '../lib/analytics';
+import { registerBeforeResetHook } from '../lib/analyticsBus';
+import { noteIdentityResetCause, takeIdentityResetCause } from '../lib/analyticsContext';
 import { isPasswordRecoveryInProgress } from '../lib/recoveryFlow';
 import { cancelAllPendingReviewAsks } from '../lib/reviewMoments';
 import { clearPlanChangedMarkers } from '../lib/planChangedMarker';
@@ -139,10 +148,35 @@ jest.mock('../lib/notificationService', () => ({
     refreshPushTokenIfGranted: jest.fn(async () => undefined),
 }));
 jest.mock('../lib/lastActive', () => ({ touchLastActive: jest.fn(async () => undefined) }));
-jest.mock('../lib/posthog', () => ({ posthog: { identify: jest.fn(), reset: jest.fn() } }));
+/**
+ * PostHog's identity, simulated as the SDK does it: identify() moves the
+ * current id aside as the anonymous id and makes the user the distinct id;
+ * reset() mints a fresh device id that is both (nobody identified).
+ */
+const mockPostHogState = { distinctId: 'device-0', anonymousId: 'device-0', resets: 0 };
+jest.mock('../lib/posthog', () => ({
+    posthog: {
+        identify: jest.fn((id: string) => {
+            if (id === mockPostHogState.distinctId) return;
+            mockPostHogState.anonymousId = mockPostHogState.distinctId;
+            mockPostHogState.distinctId = id;
+        }),
+        reset: jest.fn(() => {
+            mockPostHogState.distinctId = `device-${++mockPostHogState.resets}`;
+            mockPostHogState.anonymousId = mockPostHogState.distinctId;
+        }),
+        getDistinctId: jest.fn(() => mockPostHogState.distinctId),
+        getAnonymousId: jest.fn(() => mockPostHogState.anonymousId),
+        register: jest.fn(),
+        capture: jest.fn(),
+    },
+}));
+/** One stable mock per builder, so calls (and their order) can be asserted. */
+const mockAnalyticsFns: Record<string, jest.Mock> = {};
 jest.mock('../lib/analytics', () => ({
-    Analytics: new Proxy({}, { get: () => jest.fn() }),
+    Analytics: new Proxy({}, { get: (_t, key: string) => (mockAnalyticsFns[key] ??= jest.fn()) }),
     trackSignUpIfNew: jest.fn(async () => undefined),
+    setPersonProps: jest.fn(),
 }));
 jest.mock('../hooks/useSolonCharacter', () => ({ resetSolonCharacterStore: jest.fn() }));
 jest.mock('../hooks/useCoachIntensity', () => ({ resetCoachIntensityStore: jest.fn() }));
@@ -222,6 +256,10 @@ async function renderSignedIn(userId: string, opts: { anonymous?: boolean } = {}
 
 beforeEach(async () => {
     jest.clearAllMocks();
+    mockPostHogState.distinctId = 'device-0';
+    mockPostHogState.anonymousId = 'device-0';
+    mockPostHogState.resets = 0;
+    takeIdentityResetCause(); // no cause note may leak between tests
     jest.mocked(isPasswordRecoveryInProgress).mockReturnValue(false);
     mockAuthHandlers.length = 0;
     mockProfileReads.length = 0;
@@ -493,6 +531,16 @@ describe('AuthContext and a claimed website money check waiting in memory', () =
 
         await emit('SIGNED_IN', sessionFor('user-b', 'token-b'));
         expect(resetWebAuditSessionState).toHaveBeenCalledTimes(1);
+        // The same switch is an analytics person boundary: one reset, announced
+        // as an account switch BEFORE it, then B is identified on a fresh id.
+        expect(posthog.reset).toHaveBeenCalledTimes(1);
+        expect(Analytics.identityReset).toHaveBeenCalledTimes(1);
+        expect(Analytics.identityReset).toHaveBeenCalledWith('account_switch');
+        expect(jest.mocked(Analytics.identityReset).mock.invocationCallOrder[0])
+            .toBeLessThan(jest.mocked(posthog.reset).mock.invocationCallOrder[0]);
+        expect(posthog.identify).toHaveBeenLastCalledWith('user-b', expect.anything());
+        expect(jest.mocked(posthog.reset).mock.invocationCallOrder[0])
+            .toBeLessThan(jest.mocked(posthog.identify).mock.invocationCallOrder.at(-1)!);
     });
 
     it('keeps it through token refreshes and repeat sign-in events for the same account (new user object each time)', async () => {
@@ -635,5 +683,197 @@ describe('AuthContext and the saved Money Scan on the device', () => {
         await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
         await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
         expect(await AsyncStorage.getItem(scanKeys[0])).toBe('{}');
+    });
+});
+
+describe('AuthContext analytics identity (one reset per person boundary)', () => {
+    it('A -> SIGNED_OUT -> B resets exactly once, as server_or_expired when nothing noted a cause', async () => {
+        mockOnboarded['user-a'] = true;
+        mockOnboarded['user-b'] = true;
+        await renderSignedIn('user-a');
+
+        await emit('SIGNED_OUT', null);
+        await emit('SIGNED_IN', sessionFor('user-b', 'token-b'));
+
+        expect(posthog.reset).toHaveBeenCalledTimes(1);
+        expect(Analytics.identityReset).toHaveBeenCalledTimes(1);
+        expect(Analytics.identityReset).toHaveBeenCalledWith('server_or_expired');
+        expect(posthog.identify).toHaveBeenLastCalledWith('user-b', expect.anything());
+    });
+
+    it('A -> SIGNED_OUT -> anonymous -> B resets exactly once', async () => {
+        mockOnboarded['user-a'] = true;
+        mockOnboarded['anon-1'] = false;
+        mockOnboarded['user-b'] = true;
+        await renderSignedIn('user-a');
+
+        await emit('SIGNED_OUT', null);
+        await emit('SIGNED_IN', anonymousSessionFor('anon-1', 'token-anon'));
+        await emit('SIGNED_IN', sessionFor('user-b', 'token-b'));
+
+        expect(posthog.reset).toHaveBeenCalledTimes(1);
+        expect(Analytics.identityReset).toHaveBeenCalledTimes(1);
+    });
+
+    it('A -> transient null session -> A does not reset, and does not identify again', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        expect(posthog.identify).toHaveBeenCalledTimes(1);
+
+        await emit('INITIAL_SESSION', null);
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-a2'));
+
+        expect(posthog.reset).not.toHaveBeenCalled();
+        expect(Analytics.identityReset).not.toHaveBeenCalled();
+        expect(posthog.identify).toHaveBeenCalledTimes(1);
+    });
+
+    it('an anonymous session upgraded in place to a real account does not reset (the device id merges)', async () => {
+        mockOnboarded['anon-1'] = false;
+        await renderSignedIn('anon-1', { anonymous: true });
+
+        await emit('USER_UPDATED', sessionFor('anon-1', 'token-2'));
+        expect(posthog.reset).not.toHaveBeenCalled();
+        expect(Analytics.identityReset).not.toHaveBeenCalled();
+        expect(posthog.identify).toHaveBeenCalledWith('anon-1', expect.anything());
+    });
+
+    it('an anonymous session followed by a different real account does not reset either', async () => {
+        mockOnboarded['anon-2'] = false;
+        mockOnboarded['user-b'] = true;
+        const { result } = await renderSignedIn('anon-2', { anonymous: true });
+
+        await emit('SIGNED_IN', sessionFor('user-b', 'token-b'));
+        expect(result.current.user?.id).toBe('user-b');
+        expect(posthog.reset).not.toHaveBeenCalled();
+        expect(Analytics.identityReset).not.toHaveBeenCalled();
+        expect(posthog.identify).toHaveBeenCalledWith('user-b', expect.anything());
+    });
+
+    it('does not identify again when PostHog already holds the user (token refresh, repeat sign-in)', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        expect(posthog.identify).toHaveBeenCalledTimes(1);
+        expect(posthog.identify).toHaveBeenCalledWith('user-a', { $set_once: { first_seen_at: '2026-01-01T00:00:00Z' } });
+
+        await emit('TOKEN_REFRESHED', sessionFor('user-a', 'token-2'));
+        await emit('SIGNED_IN', sessionFor('user-a', 'token-3'));
+        await emit('USER_UPDATED', sessionFor('user-a', 'token-4'));
+        expect(posthog.identify).toHaveBeenCalledTimes(1);
+    });
+
+    it('still identifies when the SDK already holds that id but cannot be read', async () => {
+        jest.mocked(posthog.getDistinctId).mockImplementation(() => { throw new Error('storage not loaded'); });
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        expect(posthog.identify).toHaveBeenCalledWith('user-a', expect.anything());
+        jest.mocked(posthog.getDistinctId).mockImplementation(() => mockPostHogState.distinctId);
+    });
+
+    it('before-reset hooks run before identity_reset, which runs before reset()', async () => {
+        const hook = jest.fn();
+        const unregister = registerBeforeResetHook(hook);
+        try {
+            mockOnboarded['user-a'] = true;
+            await renderSignedIn('user-a');
+            await emit('SIGNED_OUT', null);
+
+            expect(hook).toHaveBeenCalledTimes(1);
+            const hookAt = hook.mock.invocationCallOrder[0];
+            const eventAt = jest.mocked(Analytics.identityReset).mock.invocationCallOrder[0];
+            const resetAt = jest.mocked(posthog.reset).mock.invocationCallOrder[0];
+            expect(hookAt).toBeLessThan(eventAt);
+            expect(eventAt).toBeLessThan(resetAt);
+            // reset() cleared the super properties: the device market is registered again.
+            expect(posthog.register).toHaveBeenCalledWith({ market_device: expect.any(String) });
+        } finally {
+            unregister();
+        }
+    });
+
+    it('a failing hook or identity_reset never blocks the reset or the sign-out cleanup', async () => {
+        const unregister = registerBeforeResetHook(() => { throw new Error('hook boom'); });
+        try {
+            mockOnboarded['user-a'] = true;
+            const { result } = await renderSignedIn('user-a');
+            jest.mocked(Analytics.identityReset).mockImplementationOnce(() => { throw new Error('boom'); });
+            await emit('SIGNED_OUT', null);
+            expect(posthog.reset).toHaveBeenCalledTimes(1);
+            await waitFor(() => expect(result.current.user).toBeNull());
+            expect(resetSolonCharacterStore).toHaveBeenCalledTimes(1);
+        } finally {
+            unregister();
+        }
+    });
+
+    it('signOut() (the username gate) is sign_out{username_gate} and the reset it causes is user_sign_out', async () => {
+        mockOnboarded['user-a'] = true;
+        const { result } = await renderSignedIn('user-a');
+
+        await act(async () => { await result.current.signOut(); });
+        expect(Analytics.signOut).toHaveBeenCalledWith({ surface: 'username_gate', clears_local_data: false });
+
+        // supabase-js delivers SIGNED_OUT after signOut() resolves.
+        await emit('SIGNED_OUT', null);
+        expect(Analytics.identityReset).toHaveBeenCalledWith('user_sign_out');
+        expect(posthog.reset).toHaveBeenCalledTimes(1);
+    });
+
+    it('signing out of an anonymous session sends no identity_reset either', async () => {
+        mockOnboarded['anon-1'] = false;
+        await renderSignedIn('anon-1', { anonymous: true });
+        await emit('SIGNED_OUT', null);
+        expect(Analytics.identityReset).not.toHaveBeenCalled();
+        expect(posthog.reset).not.toHaveBeenCalled();
+    });
+
+    it('a SIGNED_OUT with nobody identified (dropped recovery session, repeat) resets as before but is no identity_reset', async () => {
+        mockOnboarded['user-a'] = true;
+        await renderSignedIn('user-a');
+        await emit('SIGNED_OUT', null);
+        expect(posthog.reset).toHaveBeenCalledTimes(1);
+        expect(Analytics.identityReset).toHaveBeenCalledTimes(1);
+
+        // Forgot password: the verified code's recovery session is never
+        // adopted, and the screen signs it out again (app/(auth)/forgot-password.tsx).
+        jest.mocked(isPasswordRecoveryInProgress).mockReturnValue(true);
+        await emit('SIGNED_IN', sessionFor('user-a', 'recovery-token'));
+        await emit('SIGNED_OUT', null);
+        jest.mocked(isPasswordRecoveryInProgress).mockReturnValue(false);
+        await emit('SIGNED_OUT', null);
+
+        // PostHog itself still resets exactly as before; only the event is held back.
+        expect(posthog.reset).toHaveBeenCalledTimes(3);
+        expect(Analytics.identityReset).toHaveBeenCalledTimes(1);
+        expect(posthog.register).toHaveBeenLastCalledWith({ market_device: expect.any(String) });
+    });
+
+    it('a stale note is consumed by a reset that sends no event, never leaking into a later one', async () => {
+        mockOnboarded['user-a'] = true;
+        mockOnboarded['user-b'] = true;
+        await renderSignedIn('user-a');
+        await emit('SIGNED_OUT', null);
+        noteIdentityResetCause('account_deleted');
+        await emit('SIGNED_OUT', null); // nobody identified: consumes the note silently
+        await emit('SIGNED_IN', sessionFor('user-b', 'token-b'));
+        await emit('SIGNED_OUT', null);
+        expect(jest.mocked(Analytics.identityReset).mock.calls).toEqual([['server_or_expired'], ['server_or_expired']]);
+    });
+
+    it('a session that expired before launch still announces the reset when PostHog holds the old person', async () => {
+        // A previous run identified user-a; the stored session no longer refreshes.
+        mockPostHogState.distinctId = 'user-a';
+        mockPostHogState.anonymousId = 'device-0';
+        mockBoot.session = null;
+        const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+        await waitFor(() => {
+            expect(mockAuthHandlers).toHaveLength(1);
+            expect(result.current.isLoading).toBe(false);
+        });
+
+        await emit('SIGNED_OUT', null);
+        expect(Analytics.identityReset).toHaveBeenCalledTimes(1);
+        expect(Analytics.identityReset).toHaveBeenCalledWith('server_or_expired');
+        expect(posthog.reset).toHaveBeenCalledTimes(1);
     });
 });

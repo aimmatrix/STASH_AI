@@ -1,0 +1,5 @@
+app_user_id,store,product_id,status,is_sandbox,expires_date,price,currency
+rc-a4fc,app_store,stash_ai_pro_monthly,active,false,2026-11-03T00:00:00Z,6.99,GBP
+rc-3a3f,app_store,stash_ai_pro_monthly,active,false,2026-10-20T00:00:00Z,5.55,GBP
+rc-04ba,app_store,stash_ai_pro_monthly,active,false,2026-10-18T00:00:00Z,6.99,GBP
+rc-0f8d,app_store,stash_ai_pro_monthly,expired,false,2026-07-28T00:00:00Z,6.99,GBP

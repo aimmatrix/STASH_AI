@@ -33,6 +33,12 @@ export const V2_KINDS = ['log_transactions', 'delete_transaction', 'edit_transac
  * `memory` field on the reply (_shared/atlasMemory.ts isMemoryEligibleTurn).
  */
 export const MEMORY_CAP = 'memory.v1';
+/**
+ * Atlas memory V2 (docs/atlas-memory/DESIGN-V2.md): the build can show the V2
+ * kinds (intention, pattern) and outcomes (fulfilled, cancelled, retracted).
+ * A build with only `memory.v1` still gets memory, restricted to what it can show.
+ */
+export const MEMORY_V2_CAP = 'memory.v2';
 
 export const PROPOSAL_KINDS = [...V1_FLOOR_KINDS, ...V1_G3_KINDS, ...V2_KINDS] as const;
 export type ProposalKind = typeof PROPOSAL_KINDS[number];

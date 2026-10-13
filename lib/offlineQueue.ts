@@ -12,6 +12,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import { toAccountMinor } from '../constants/Currencies';
+import { countBand, errorCode, isUuid, queueAgeBucket, safeEmit } from './analyticsPolicy';
+import type { FlushTrigger, InputMethod, QueueOrigin, Resolution } from './analyticsCatalogue';
 import {
     emitDashboardInvalidate,
     emitOfflineQueueChanged,
@@ -82,6 +84,19 @@ export interface OfflineTransaction {
     lastAttemptAt?: string;
     /** Message from the last rejection, carried into the dead letter. */
     lastError?: string;
+    /**
+     * Analytics only (schema 2): the row's local key, journey and origin for
+     * `offline_record_resolved`. Never part of the insert (the payload below is
+     * built field by field), and carried through park/restore by the row spreads,
+     * so `res_n` keeps counting a row's resolutions. Rows queued before it lack it.
+     */
+    analytics?: {
+        qk: string;
+        jid?: string;
+        origin: Exclude<QueueOrigin, 'legacy_unknown'>;
+        input_method?: InputMethod;
+        res_n?: number;
+    };
 }
 
 /** A row we have stopped retrying. Kept, never dropped — it is money history. */
@@ -115,7 +130,212 @@ const MAX_BACKOFF_MS = 30 * 60 * 1000;
 /** True while a flush owns the queue (flushQueue via startAutoSync / flushQueueSafe). */
 let syncInProgress = false;
 
+// ─── Analytics (schema 2; never on the sync path) ────────────────────────────
+
+type TrackFn = (event: string, properties?: Record<string, unknown>) => void;
+
+/**
+ * Send one queue event. lib/analytics is required here, not imported: it loads
+ * posthog-react-native (a native module) at module load, which this queue's
+ * own suites deliberately run without. Never throws.
+ */
+function sendQueueEvent(event: string, props: Record<string, unknown>): void {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    safeEmit(() => (require('./analytics') as { track: TrackFn }).track(event, props));
+}
+
+/** The type the flush writes for this row (the same derivation as flushQueue). */
+function recordKind(txn: OfflineTransaction): 'income' | 'expense' | 'transfer' {
+    return txn.type ?? (Number(txn.amount) < 0 ? 'expense' : 'income');
+}
+
+/** The row's next resolution number: each resolution of the same row counts on. */
+function nextResN(txn: OfflineTransaction): number {
+    const current = Number(txn.analytics?.res_n ?? 0);
+    return Math.min(20, (Number.isFinite(current) && current > 0 ? Math.floor(current) : 0) + 1);
+}
+
+/**
+ * `offline_record_resolved`: a queued row left the active queue. Only the
+ * row's enums, counts and local uuids leave the device: never its amount,
+ * merchant, date, localId or external_id.
+ */
+function noteResolved(
+    txn: OfflineTransaction,
+    resolution: Resolution,
+    trigger: FlushTrigger,
+    detail: { attempts: number; resN: number; parkReason?: 'rejected_permanent' | 'max_attempts'; error?: unknown },
+): void {
+    safeEmit(() => {
+        const meta = txn.analytics;
+        const queuedAt = Date.parse(txn.queued_at);
+        sendQueueEvent('offline_record_resolved', {
+            origin: meta?.origin ?? 'legacy_unknown',
+            record_kind: recordKind(txn),
+            resolution,
+            res_n: detail.resN,
+            attempts: Math.min(50, Math.max(0, Math.floor(detail.attempts) || 0)),
+            queue_age: queueAgeBucket(Number.isFinite(queuedAt) ? Date.now() - queuedAt : null),
+            trigger,
+            ...(detail.parkReason ? { park_reason: detail.parkReason, error_code: errorCode(detail.error).error_code } : {}),
+            ...(isUuid(meta?.qk) ? { qk: meta.qk } : {}),
+            ...(isUuid(meta?.jid) ? { journey_id: meta.jid } : {}),
+            ...(meta?.input_method ? { input_method: meta.input_method } : {}),
+        });
+    });
+}
+
+/** Read one queue key, rejecting (not defaulting to []) when it cannot be read. */
+function readRowsStrict(key: string): Promise<unknown[]> {
+    return AsyncStorage.getItem(key).then((raw) => {
+        const rows: unknown = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(rows)) throw new Error('not a list');
+        return rows;
+    });
+}
+
+/**
+ * Profile sign-out and account deletion wipe the queue and the dead letter with
+ * `AsyncStorage.clear()` (backlog B1). Called on the line right BEFORE that
+ * clear, never awaited: both `getItem` reads are dispatched synchronously here,
+ * and native AsyncStorage runs requests in order, so they read the rows the
+ * clear is about to destroy. `multiGet` is never used: it is batched onto a
+ * later tick and would run after the clear. Emits `offline_queue_discarded`
+ * only when something was lost (or the read failed). Never throws.
+ */
+export function measureOfflineDiscard(reason: 'sign_out' | 'account_delete'): void {
+    try {
+        let reads: Promise<unknown[][]>;
+        try {
+            reads = Promise.all([readRowsStrict(QUEUE_KEY), readRowsStrict(DEAD_LETTER_KEY)]);
+        } catch (err) {
+            reads = Promise.reject(err);
+        }
+        const now = Date.now();
+        reads.then(([pending, parked]) => {
+            if (pending.length + parked.length <= 0) return;
+            const queuedTimes = pending
+                .map((row) => Date.parse(String((row as { queued_at?: unknown } | null)?.queued_at ?? '')))
+                .filter((t) => Number.isFinite(t));
+            const oldest = queuedTimes.length > 0 ? Math.min(...queuedTimes) : null;
+            sendQueueEvent('offline_queue_discarded', {
+                reason,
+                pending_band: countBand(pending.length),
+                parked_band: countBand(parked.length),
+                read_ok: true,
+                ...(oldest !== null ? { oldest_pending_age: queueAgeBucket(now - oldest) } : {}),
+            });
+        }, () => {
+            sendQueueEvent('offline_queue_discarded', { reason, pending_band: '0', parked_band: '0', read_ok: false });
+        }).catch(() => {});
+    } catch {
+        // Measuring must never get in the way of signing out.
+    }
+}
+
 // ─── Queue Operations ────────────────────────────────────────────────────────
+
+/**
+ * Every queue write below is a read-modify-write of one JSON array, so two that
+ * overlap lose an update: a write-ahead enqueue (components/QuickExpenseModal)
+ * landing while another save's dequeue is mid-flight could drop a row that is
+ * the only durable copy of an expense, or bring a finished one back. They run
+ * one at a time, in call order. Only the single-row writers take it (none calls
+ * another), so it cannot deadlock; restore/clear stay as they were.
+ */
+let queueLock: Promise<unknown> = Promise.resolve();
+function withQueueLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = queueLock.then(fn, fn);
+    queueLock = run.catch(() => undefined);
+    return run;
+}
+
+/**
+ * Rows whose live save is still running in THIS process. A write-ahead row sits
+ * in the queue while its own insert is in flight; a flush that picked it up
+ * then would insert it a second time (a 23505) and run the wallet debit its
+ * dedup path owns, on top of the one the live save is about to make. The set is
+ * memory only on purpose: after the app is killed it is empty, so the row is
+ * an orphan and the next flush completes it.
+ */
+const liveSaves = new Set<string>();
+/** Woken whenever a live-save hold is released (see waitForLiveSaves). */
+const liveSaveWaiters = new Set<() => void>();
+
+/**
+ * Keep flushQueue's hands off `localId` until the returned release runs (call it
+ * when the live save has finished, whatever its result). Take it BEFORE the
+ * enqueue, so no flush can see the row unprotected.
+ */
+export function holdForLiveSave(localId: string): () => void {
+    liveSaves.add(localId);
+    return () => {
+        liveSaves.delete(localId);
+        if (liveSaves.size === 0) {
+            for (const wake of Array.from(liveSaveWaiters)) wake();
+        }
+    };
+}
+
+/**
+ * Resolve once no live save holds a row, or after `timeoutMs`. Resolves true
+ * when every hold was released, false when one was still active at the
+ * deadline. Never throws.
+ */
+export function waitForLiveSaves(timeoutMs: number): Promise<boolean> {
+    if (liveSaves.size === 0) return Promise.resolve(true);
+    if (!(timeoutMs > 0)) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const done = (released: boolean) => {
+            liveSaveWaiters.delete(wake);
+            if (timer) clearTimeout(timer);
+            resolve(released);
+        };
+        const wake = () => done(true);
+        liveSaveWaiters.add(wake);
+        timer = setTimeout(() => done(liveSaves.size === 0), timeoutMs);
+    });
+}
+
+/**
+ * Rows sign-out would destroy for `userId`: still queued (a row whose live save
+ * still holds it included, since it is not on the server yet) or parked. Rows
+ * that belong to another account are not this user's to lose and are never
+ * counted. A null `userId` (identity unknown) counts every row, so the user is
+ * warned rather than silently losing one.
+ */
+export async function countUnsyncedForUser(userId: string | null): Promise<number> {
+    const [queue, parked] = await Promise.all([getQueue(), getDeadLetter()]);
+    const mine = (row: OfflineTransaction) => userId === null || row.user_id === userId;
+    return queue.filter(mine).length + parked.filter(mine).length;
+}
+
+// ─── Sign-out fence ──────────────────────────────────────────────────────────
+//
+// A flush that is still running when the user signs out must not write the
+// previous account's rows back after AsyncStorage.clear(): a park landing then
+// would show them in the next account's "Needs attention". Each flush captures
+// the generation at its start and re-checks it synchronously right before every
+// queue / dead-letter write, so nothing it writes can be dispatched after
+// beginSignOut() (native AsyncStorage keeps request order, so a write already
+// dispatched lands before the clear and is wiped by it).
+
+let authGeneration = 0;
+
+/** Call before signing out (and before clearing storage): stops every running flush writing. */
+export function beginSignOut(): void {
+    authGeneration++;
+}
+
+/** Thrown inside a guarded write when the flush no longer owns the queue. */
+class FlushFenced extends Error {}
+
+type WriteGuard = () => boolean;
+
+function assertOwner(guard?: WriteGuard): void {
+    if (guard && !guard()) throw new FlushFenced('flush fenced by sign-out');
+}
 
 /** Read the current offline queue */
 export async function getQueue(): Promise<OfflineTransaction[]> {
@@ -130,13 +350,21 @@ export async function getQueue(): Promise<OfflineTransaction[]> {
 /**
  * Add a transaction to the offline queue. A row without a currency_code takes
  * the remembered wallet currency now, while it still matches what was typed.
+ * Pass `{ silent: true }` to skip the queue-changed event: a write-ahead row
+ * that is expected to be dequeued within moments must not flash the pending
+ * banner (the caller emits the event itself if the row ends up staying).
  */
-export async function enqueue(txn: OfflineTransaction): Promise<void> {
-    const queue = await getQueue();
-    const currency = normalizeCurrencyCode(txn.currency_code) ?? knownWalletCurrency(txn.user_id);
-    queue.push(currency ? { ...txn, currency_code: currency } : txn);
-    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-    emitOfflineQueueChanged();
+export async function enqueue(
+    txn: OfflineTransaction,
+    opts?: { silent?: boolean },
+): Promise<void> {
+    await withQueueLock(async () => {
+        const queue = await getQueue();
+        const currency = normalizeCurrencyCode(txn.currency_code) ?? knownWalletCurrency(txn.user_id);
+        queue.push(currency ? { ...txn, currency_code: currency } : txn);
+        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    });
+    if (!opts?.silent) emitOfflineQueueChanged();
 }
 
 /** Remove a single item from the queue by localId.
@@ -145,11 +373,14 @@ export async function enqueue(txn: OfflineTransaction): Promise<void> {
  */
 export async function dequeue(
     localId: string,
-    opts?: { silent?: boolean },
+    opts?: { silent?: boolean; guard?: WriteGuard },
 ): Promise<void> {
-    const queue = await getQueue();
-    const filtered = queue.filter(t => t.localId !== localId);
-    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(filtered));
+    await withQueueLock(async () => {
+        const queue = await getQueue();
+        const filtered = queue.filter(t => t.localId !== localId);
+        assertOwner(opts?.guard);
+        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(filtered));
+    });
     if (!opts?.silent) emitOfflineQueueChanged();
 }
 
@@ -193,15 +424,16 @@ export async function getDeadLetterCount(): Promise<number> {
 async function park(
     txn: OfflineTransaction,
     reason: string,
-    opts?: { silent?: boolean },
+    opts?: { silent?: boolean; guard?: WriteGuard },
 ): Promise<void> {
     const parked = await getDeadLetter();
     parked.unshift({ ...txn, parkedAt: new Date().toISOString(), parkedReason: reason });
+    assertOwner(opts?.guard);
     await AsyncStorage.setItem(
         DEAD_LETTER_KEY,
         JSON.stringify(parked.slice(0, MAX_PARKED_ROWS)),
     );
-    await dequeue(txn.localId, { silent: true });
+    await dequeue(txn.localId, { silent: true, guard: opts?.guard });
     if (!opts?.silent) emitOfflineQueueChanged();
 }
 
@@ -260,8 +492,20 @@ export async function restoreDeadLetterOnNewBuild(buildId: string): Promise<numb
 
 /** Drop the dead letter. Destructive — only for an explicit user action. */
 export async function clearDeadLetter(): Promise<void> {
+    // Count what is about to go (analytics): the read is dispatched before the
+    // remove and native AsyncStorage keeps that order, so it is never awaited here.
+    const before = getDeadLetter();
     await AsyncStorage.removeItem(DEAD_LETTER_KEY);
     emitOfflineQueueChanged();
+    void before.then((parked) => {
+        if (parked.length <= 0) return;
+        sendQueueEvent('offline_queue_discarded', {
+            reason: 'user_cleared_dead_letter',
+            pending_band: '0',
+            parked_band: countBand(parked.length),
+            read_ok: true,
+        });
+    }).catch(() => {});
 }
 
 /**
@@ -280,6 +524,10 @@ export async function removeParked(localId: string): Promise<boolean> {
         await AsyncStorage.setItem(DEAD_LETTER_KEY, JSON.stringify(next));
     }
     emitOfflineQueueChanged();
+    for (const removed of parked) {
+        if (removed.localId !== localId) continue;
+        noteResolved(removed, 'removed_by_user', 'user', { attempts: removed.attempts ?? 0, resN: nextResN(removed) });
+    }
     return true;
 }
 
@@ -327,10 +575,33 @@ export function isDueForRetry(txn: OfflineTransaction, now: number): boolean {
 }
 
 /** Persist that a queued bank row's balance RPC has run (see `settled`). */
-async function markSettled(localId: string): Promise<void> {
-    const queue = await getQueue();
-    const next = queue.map(t => (t.localId === localId ? { ...t, settled: true } : t));
-    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+async function markSettled(localId: string, guard?: WriteGuard): Promise<void> {
+    await withQueueLock(async () => {
+        const queue = await getQueue();
+        const next = queue.map(t => (t.localId === localId ? { ...t, settled: true } : t));
+        assertOwner(guard);
+        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+    });
+}
+
+/**
+ * A live save moved this queued row's balance itself (wallet debit or account
+ * RPC). Persist that BEFORE the row leaves the queue, so a replay after a
+ * crash or a failed dequeue (the flush's 23505 dedup path) never moves the
+ * balance a second time: card rows become `settled`, wallet rows skip the
+ * wallet adjust. Never throws; a failed write leaves the row as it was.
+ */
+export async function markBalanceApplied(localId: string): Promise<void> {
+    try {
+        await withQueueLock(async () => {
+            const queue = await getQueue();
+            const next = queue.map(t => (t.localId !== localId ? t
+                : t.bank_account_id ? { ...t, settled: true } : { ...t, skipWalletAdjust: true }));
+            await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+        });
+    } catch {
+        // best effort: the dedup path's conservative behaviour still applies
+    }
 }
 
 /** Persist an attempt against a still-retryable row. */
@@ -338,14 +609,18 @@ async function recordAttempt(
     localId: string,
     attempts: number,
     message: string,
+    guard?: WriteGuard,
 ): Promise<void> {
-    const queue = await getQueue();
-    const next = queue.map(t =>
-        t.localId === localId
-            ? { ...t, attempts, lastAttemptAt: new Date().toISOString(), lastError: message }
-            : t,
-    );
-    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+    await withQueueLock(async () => {
+        const queue = await getQueue();
+        const next = queue.map(t =>
+            t.localId === localId
+                ? { ...t, attempts, lastAttemptAt: new Date().toISOString(), lastError: message }
+                : t,
+        );
+        assertOwner(guard);
+        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+    });
 }
 
 /**
@@ -387,6 +662,7 @@ async function settleBankAccount(
     txn: OfflineTransaction,
     type: 'income' | 'expense' | 'transfer',
     where: string,
+    guard?: WriteGuard,
 ): Promise<{ code?: string; message: string } | null> {
     if (!txn.bank_account_id || type === 'transfer' || txn.settled) return null;
     const major = Math.abs(Number(txn.amount));
@@ -420,7 +696,7 @@ async function settleBankAccount(
         console.warn(`[OfflineQueue] ${rpc} failed (${where}):`, txn.localId, error.message);
         return { code: error.code, message: error.message ?? `${rpc} failed` };
     }
-    await markSettled(txn.localId);
+    await markSettled(txn.localId, guard);
     return null;
 }
 
@@ -445,8 +721,11 @@ export type FlushQueueResult = OfflineSyncResult;
 export async function flushQueue(
     supabase: any,
     onComplete?: SyncCallback,
-    opts?: { ignoreBackoff?: boolean },
+    opts?: { ignoreBackoff?: boolean; trigger?: FlushTrigger },
 ): Promise<FlushQueueResult> {
+    // Sign-out fence (see beginSignOut): every write below re-checks this.
+    const startGeneration = authGeneration;
+    const owns: WriteGuard = () => authGeneration === startGeneration;
     const queue = await getQueue();
     if (queue.length === 0) {
         emitOfflineSyncStatus({ phase: 'idle' });
@@ -457,6 +736,7 @@ export async function flushQueue(
     let failed = 0;
     let parked = 0;
     const now = Date.now();
+    const trigger: FlushTrigger = opts?.trigger ?? 'unknown';
 
     emitOfflineSyncStatus({ phase: 'syncing', pending: queue.length });
 
@@ -468,17 +748,24 @@ export async function flushQueue(
         emitOfflineSyncStatus({ phase: 'idle' });
         return { synced: 0, failed: 0, parked: 0 };
     }
+    let fenced = false;
 
     /** Shared by the rejected-insert and thrown-error paths. */
     const handleFailure = async (
         txn: OfflineTransaction,
         message: string,
         permanent: boolean,
+        /** The rejection itself: only its closed error_code is ever sent. */
+        error?: unknown,
     ): Promise<void> => {
         const attempts = (txn.attempts ?? 0) + 1;
+        // The parked row keeps its resolution count, so a restore + sync is the next one.
+        const resN = nextResN(txn);
+        const parkable = txn.analytics ? { ...txn, analytics: { ...txn.analytics, res_n: resN } } : txn;
         if (permanent) {
-            await park(txn, message, { silent: true });
+            await park(parkable, message, { silent: true, guard: owns });
             parked++;
+            noteResolved(txn, 'parked', trigger, { attempts, resN, parkReason: 'rejected_permanent', error });
             console.warn(
                 '[OfflineQueue] Server rejected the row itself — parked, not retrying:',
                 txn.localId, message,
@@ -486,15 +773,16 @@ export async function flushQueue(
             return;
         }
         if (attempts >= MAX_FLUSH_ATTEMPTS) {
-            await park(txn, `Gave up after ${attempts} attempts: ${message}`, { silent: true });
+            await park(parkable, `Gave up after ${attempts} attempts: ${message}`, { silent: true, guard: owns });
             parked++;
+            noteResolved(txn, 'parked', trigger, { attempts, resN, parkReason: 'max_attempts', error });
             console.warn(
                 `[OfflineQueue] Parked after ${attempts} failed attempts:`,
                 txn.localId, message,
             );
             return;
         }
-        await recordAttempt(txn.localId, attempts, message);
+        await recordAttempt(txn.localId, attempts, message, owns);
         failed++;
     };
 
@@ -506,10 +794,22 @@ export async function flushQueue(
     const walletCurrency = needsWalletCurrency ? await resolveWalletCurrency(supabase, user.id) : null;
 
     for (const txn of queue) {
+        // Signed out (or signing out) since this flush began: stop before
+        // touching the server or storage for the previous account.
+        if (!owns()) {
+            fenced = true;
+            break;
+        }
         // Skip transactions that don't belong to the current user (e.g. account switch while offline).
         // Leave them queued for the correct user — not a sync failure for this session.
         if (txn.user_id !== user.id) {
             console.warn('[OfflineQueue] Skipping transaction for different user:', txn.localId);
+            continue;
+        }
+
+        // Its own live save is still running in this process (see liveSaves).
+        // Not a failure and not synced: the row is simply not the flush's yet.
+        if (liveSaves.has(txn.localId)) {
             continue;
         }
 
@@ -576,9 +876,9 @@ export async function flushQueue(
                 } else if (txn.bank_account_id && !txn.skipWalletAdjust) {
                     // Card rows: `settled` says whether a prior pass already
                     // moved the account, so this cannot double-debit/credit.
-                    const settleError = await settleBankAccount(supabase, txn, derivedType, 'dedup path');
+                    const settleError = await settleBankAccount(supabase, txn, derivedType, 'dedup path', owns);
                     if (settleError) {
-                        await handleFailure(txn, settleError.message, isPermanentFailure(settleError));
+                        await handleFailure(txn, settleError.message, isPermanentFailure(settleError), settleError);
                         continue;
                     }
                 }
@@ -586,10 +886,11 @@ export async function flushQueue(
                 // Must be checked before handleFailure: isPermanentFailure()
                 // classifies every 23xxx as permanent, so a bare 23505 would
                 // otherwise park a row that in fact synced.
-                await dequeue(txn.localId, { silent: true });
+                await dequeue(txn.localId, { silent: true, guard: owns });
                 synced++;
+                noteResolved(txn, 'already_on_server', trigger, { attempts: txn.attempts ?? 0, resN: nextResN(txn) });
             } else if (error) {
-                await handleFailure(txn, error.message, isPermanentFailure(error));
+                await handleFailure(txn, error.message, isPermanentFailure(error), error);
             } else {
                 // Wallet-funded rows (no bank account) must debit/credit the
                 // manual wallet balance: the insert alone never moves it. Atomic
@@ -610,14 +911,15 @@ export async function flushQueue(
                     // the account RPC, so the flush must too. On failure the
                     // row stays queued: the next attempt hits 23505 (row is on
                     // the server) and settles on the dedup path above.
-                    const settleError = await settleBankAccount(supabase, txn, derivedType, 'flush');
+                    const settleError = await settleBankAccount(supabase, txn, derivedType, 'flush', owns);
                     if (settleError) {
-                        await handleFailure(txn, settleError.message, isPermanentFailure(settleError));
+                        await handleFailure(txn, settleError.message, isPermanentFailure(settleError), settleError);
                         continue;
                     }
                 }
-                await dequeue(txn.localId, { silent: true });
+                await dequeue(txn.localId, { silent: true, guard: owns });
                 synced++;
+                noteResolved(txn, 'synced', trigger, { attempts: txn.attempts ?? 0, resN: nextResN(txn) });
                 // Round-up the expense now that it has synced online (the offline
                 // log path can't move money into a pot, so it's applied here).
                 // Skip for audit-only rows (e.g. pot transfer trails) — they
@@ -627,12 +929,31 @@ export async function flushQueue(
                 }
             }
         } catch (err) {
+            if (err instanceof FlushFenced) {
+                fenced = true;
+                break;
+            }
             // A thrown error is transport-level (fetch failure, timeout), never
             // a verdict on the payload — always transient.
             const message = err instanceof Error ? err.message : String(err);
             console.warn('[OfflineQueue] Sync error for:', txn.localId, err);
-            await handleFailure(txn, message, false);
+            try {
+                await handleFailure(txn, message, false, err);
+            } catch (failureErr) {
+                if (failureErr instanceof FlushFenced) {
+                    fenced = true;
+                    break;
+                }
+                throw failureErr;
+            }
         }
+    }
+
+    if (fenced) {
+        // The account this flush ran for is signing out: report what happened
+        // so far, but refresh nothing for whoever comes next.
+        emitOfflineSyncStatus({ phase: 'idle' });
+        return { synced, failed, parked };
     }
 
     const result: FlushQueueResult = { synced, failed, parked };
@@ -685,7 +1006,7 @@ export function startAutoSync(
         if (isOnline && !syncInProgress) {
             syncInProgress = true;
             try {
-                const result = await flushQueue(supabase);
+                const result = await flushQueue(supabase, undefined, { trigger: 'netinfo' });
                 if (result.synced > 0 || result.failed > 0) {
                     invokeAutoSyncCallback(onSynced, result);
                 }
@@ -715,7 +1036,8 @@ export type FlushQueueSafeResult = FlushQueueResult & {
 export async function flushQueueSafe(
     supabase: any,
     onComplete?: SyncCallback,
-    opts?: { ignoreBackoff?: boolean },
+    /** `trigger` (analytics only) names who asked for this flush. */
+    opts?: { ignoreBackoff?: boolean; trigger?: FlushTrigger },
 ): Promise<FlushQueueSafeResult> {
     if (syncInProgress) return { synced: 0, failed: 0, parked: 0, started: false };
     syncInProgress = true;

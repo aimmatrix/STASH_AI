@@ -1,0 +1,254 @@
+sign_up	signUp	
+sign_in	signIn	context/AuthContext.tsx:628 context/AuthContext.tsx:702 context/AuthContext.tsx:728 
+sign_out	signOut	context/AuthContext.tsx:741 
+email_change_requested	emailChangeRequested	components/ChangeEmailSheet.tsx:163 
+	setOnboardingFlowVariant	components/onboarding/plan/PlanOnboardingFlow.tsx:240 components/onboarding/plan/PlanOnboardingFlow.tsx:268 
+onboarding_started	onboardingStarted	components/onboarding/plan/PlanOnboardingFlow.tsx:243 
+onboarding_completed	onboardingCompleted	components/onboarding/plan/PlanOnboardingFlow.tsx:920 
+onboarding_step_completed	onboardingStepCompleted	components/onboarding/plan/PlanOnboardingFlow.tsx:366 
+onboarding_drop_off	onboardingDropOff	components/onboarding/plan/PlanOnboardingFlow.tsx:373 
+onboarding_swipe_answered	onboardingSwipeAnswered	components/onboarding/plan/PlanOnboardingFlow.tsx:1073 
+onboarding_money_sources_selected	onboardingMoneySourcesSelected	
+onboarding_step_viewed	onboardingStepViewed	components/onboarding/plan/PlanOnboardingFlow.tsx:352 
+onboarding_reveal_viewed	onboardingRevealViewed	components/onboarding/plan/PlanOnboardingFlow.tsx:353 
+signup_prompt_viewed	signupPromptViewed	components/onboarding/plan/PlanOnboardingFlow.tsx:354 
+signup_method_selected	signupMethodSelected	components/onboarding/plan/screens/SavePlanScreen.tsx:249 components/onboarding/plan/screens/SavePlanScreen.tsx:274 
+onboarding_login_exit	onboardingLoginExit	
+onboarding_spend_scan_started	onboardingSpendScanStarted	components/onboarding/plan/PlanOnboardingFlow.tsx:812 
+onboarding_spend_scan_finished	onboardingSpendScanFinished	components/onboarding/plan/PlanOnboardingFlow.tsx:768 
+onboarding_spend_typed	onboardingSpendTyped	components/onboarding/plan/PlanOnboardingFlow.tsx:1479 
+onboarding_spend_skipped	onboardingSpendSkipped	components/onboarding/plan/PlanOnboardingFlow.tsx:1199 
+onboarding_spends_saved	onboardingSpendsSaved	components/onboarding/plan/PlanOnboardingFlow.tsx:915 
+onboarding_reminder_step	onboardingReminderStep	components/onboarding/ReminderStep.tsx:82 
+onboarding_offer	onboardingOffer	components/onboarding/OfferStep.tsx:71 components/onboarding/OfferStep.tsx:74 
+income_mode_changed	incomeModeChanged	hooks/useIncomeMode.ts:245 
+copy_mode_active	copyModeActive	hooks/useIncomeMode.ts:156 
+activated	activated	
+transaction_logged	transactionLogged	app/assistant/[id].tsx:1841 components/QuickExpenseModal.tsx:437 components/QuickExpenseModal.tsx:545 components/QuickExpenseModal.tsx:635 lib/afterExpenseLogged.ts:29 lib/scanTransactions.ts:500 
+log_sheet_opened	logSheetOpened	components/QuickExpenseModal.tsx:245 
+transaction_log_undone	transactionLogUndone	components/ExpenseLoggedToast.tsx:188 
+pot_created	potCreated	components/PotBottomSheet.tsx:132 
+shake_to_log_toggled	shakeToLogToggled	app/profile/app-security.tsx:121 
+shake_to_log_triggered	shakeToLogTriggered	app/_layout.tsx:861 
+private_widgets_toggled	privateWidgetsToggled	app/profile/app-security.tsx:147 
+quick_expense_recent_chip_tapped	quickExpenseRecentChipTapped	components/QuickExpenseModal.tsx:353 
+quick_expense_category_suggested	quickExpenseCategorySuggested	components/QuickExpenseModal.tsx:339 
+pot_deposited	potDeposited	app/(tabs)/spending.tsx:569 
+pot_withdrawn	potWithdrawn	app/(tabs)/spending.tsx:487 app/(tabs)/spending.tsx:501 
+goal_created	goalCreated	app/(tabs)/goals/new.tsx:391 
+goal_priority_set	goalPrioritySet	app/(tabs)/goals/[id].tsx:607 app/(tabs)/goals/[id].tsx:1742 
+goal_priority_changed	goalPriorityChanged	app/(tabs)/goals/[id].tsx:608 app/(tabs)/goals/[id].tsx:1743 
+goal_reserve_notice	goalReserveNotice	app/(tabs)/goals/new.tsx:481 
+goal_reserve_atlas_handoff	goalReserveAtlasHandoff	app/(tabs)/goals/new.tsx:239 
+goal_invite_shared	goalInviteShared	app/(tabs)/goals/new.tsx:565 
+event_created	eventCreated	app/(tabs)/goals/new.tsx:402 
+event_completed	eventCompleted	components/EventRecapCard.tsx:110 
+runway_created	runwayCreated	app/runway.tsx:164 components/RunwayWidget.tsx:145 
+runway_topup	runwayTopup	hooks/useRunway.ts:248 
+runway_completed	runwayCompleted	hooks/useRunway.ts:179 
+runway_abandoned	runwayAbandoned	hooks/useRunway.ts:271 
+runway_widget_viewed	runwayWidgetViewed	components/RunwayWidget.tsx:129 
+subscription_detected	subscriptionDetected	lib/subscriptionDetector.ts:323 
+sts_why_atlas_opened	stsWhyAtlasOpened	components/SafeToSpendWhySheet.tsx:187 
+plan_day_created	planDayCreated	lib/spendPlanStore.ts:224 
+plan_day_cancelled	planDayCancelled	lib/spendPlanStore.ts:311 
+plan_day_checkin_opened	planDayCheckinOpened	app/(tabs)/index.tsx:2356 
+comeback_offered	comebackOffered	components/ComebackSheet.tsx:213 
+comeback_started	comebackStarted	lib/spendPlanStore.ts:402 
+comeback_finished	comebackFinished	lib/spendPlanStore.ts:432 
+challenge_created	challengeCreated	app/challenges/new.tsx:209 
+challenge_joined	challengeJoined	app/join-challenge/[code].tsx:127 app/challenges/index.tsx:83 
+challenge_day_result	challengeDayResult	hooks/useChallenges.ts:202 
+challenge_completed	challengeCompleted	hooks/useChallenges.ts:228 
+challenge_left	challengeLeft	hooks/useChallenges.ts:217 
+challenge_invite_shared	challengeInviteShared	app/challenges/new.tsx:218 components/InviteFriendsToChallengeSheet.tsx:95 components/InviteFriendsToChallengeSheet.tsx:112 
+get_money_opened	getMoneyOpened	app/get-money.tsx:122 
+get_money_idea_tapped	getMoneyIdeaTapped	app/get-money.tsx:148 components/FindMoneyCard.tsx:41 
+atlas_find_money_used	atlasFindMoneyUsed	app/assistant/[id].tsx:3754 
+atlas_chat_opened	atlasChatOpened	app/assistant/[id].tsx:1864 
+atlas_message_sent	atlasMessageSent	app/assistant/[id].tsx:3019 
+atlas_reply_received	atlasReplyReceived	app/assistant/[id].tsx:2720 
+atlas_limit_reached	atlasLimitReached	app/assistant/[id].tsx:2253 app/assistant/[id].tsx:3545 app/assistant/[id].tsx:3926 
+scan_gift_shown	scanGiftShown	app/(tabs)/index.tsx:1609 
+scan_gift_used	scanGiftUsed	app/(tabs)/index.tsx:1636 
+scan_gift_dismissed	scanGiftDismissed	app/(tabs)/index.tsx:1630 
+roast_prompt_shown	roastPromptShown	app/(tabs)/index.tsx:1517 
+roast_prompt_dismissed	roastPromptDismissed	app/(tabs)/index.tsx:1717 
+roast_opened	roastOpened	app/assistant/[id].tsx:3880 app/(tabs)/index.tsx:1724 
+roast_too_thin	roastTooThin	app/assistant/[id].tsx:3887 
+roast_level_chosen	roastLevelChosen	app/assistant/[id].tsx:3967 
+roast_completed	roastCompleted	app/assistant/[id].tsx:2810 
+roast_scan_cta_tapped	roastScanCtaTapped	app/assistant/[id].tsx:4040 
+roast_budget_cta_tapped	roastBudgetCtaTapped	app/assistant/[id].tsx:4022 
+roast_swaps_cta_tapped	roastSwapsCtaTapped	app/assistant/[id].tsx:4032 
+solon_character_picker_opened	solonCharacterPickerOpened	components/SolonCharacterPicker.tsx:250 
+solon_character_set	solonCharacterSet	hooks/useSolonCharacter.ts:115 
+solon_reply_shared	solonReplyShared	app/assistant/[id].tsx:5398 
+character_voice_played	characterVoicePlayed	app/solon-call.tsx:711 components/VoicePlaybackButton.tsx:74 
+solon_call_started	solonCallStarted	app/solon-call.tsx:1022 
+solon_call_ended	solonCallEnded	app/solon-call.tsx:1106 
+solon_call_blocked	solonCallBlocked	app/_layout.tsx:272 app/_layout.tsx:280 app/(tabs)/index.tsx:2409 
+solon_free_call_offered	solonFreeCallOffered	app/assistant/[id].tsx:1140 
+solon_free_call_taken	solonFreeCallTaken	app/assistant/[id].tsx:1887 app/(tabs)/index.tsx:2414 app/(tabs)/chat.tsx:378 
+solon_free_call_badge_shown	solonFreeCallBadgeShown	app/(tabs)/chat.tsx:345 
+solon_free_call_started	solonFreeCallStarted	app/(tabs)/chat.tsx:377 
+atlas_memory_prompt_shown	atlasMemoryPromptShown	hooks/useAtlasMemoryPrompt.ts:91 
+atlas_memory_prompt_answered	atlasMemoryPromptAnswered	hooks/useAtlasMemoryPrompt.ts:116 hooks/useAtlasMemoryPrompt.ts:130 hooks/useAtlasMemoryPrompt.ts:138 
+first_home_visit	firstHomeVisit	app/(tabs)/index.tsx:769 
+first_wins_card_shown	firstWinsCardShown	components/FirstWinsCard.tsx:207 
+first_wins_row_tapped	firstWinsRowTapped	components/FirstWinsCard.tsx:248 components/FirstWinsCard.tsx:255 components/FirstWinsCard.tsx:262 components/FirstWinsCard.tsx:269 
+first_wins_row_completed	firstWinsRowCompleted	components/FirstWinsCard.tsx:208 components/FirstWinsCard.tsx:217 components/FirstWinsCard.tsx:221 components/FirstWinsCard.tsx:225 components/FirstWinsCard.tsx:229 
+first_wins_completed	firstWinsCompleted	components/FirstWinsCard.tsx:237 
+feature_tour_shown	featureTourShown	app/(tabs)/index.tsx:1068 
+feature_tour_closed	featureTourClosed	app/(tabs)/index.tsx:1306 
+whats_new_shown	whatsNewShown	app/(tabs)/index.tsx:1091 
+whats_new_closed	whatsNewClosed	app/(tabs)/index.tsx:1336 
+weekly_sts_intro_shown	weeklyStsIntroShown	app/(tabs)/index.tsx:2311 
+weekly_sts_intro_closed	weeklyStsIntroClosed	app/(tabs)/index.tsx:1324 
+coach_empty_prompt_tapped	coachEmptyPromptTapped	app/assistant/[id].tsx:3677 app/assistant/[id].tsx:3685 app/assistant/[id].tsx:3727 
+chat_retry_tapped	chatRetryTapped	app/assistant/[id].tsx:3700 
+log_sheet_scan_tapped	logSheetScanTapped	components/QuickExpenseModal.tsx:792 
+scan_upsell_tapped	scanUpsellTapped	components/QuickExpenseModal.tsx:787 
+coach_message_tapped	coachMessageTapped	app/(tabs)/chat.tsx:360 
+coach_call_tapped	coachCallTapped	app/(tabs)/index.tsx:2406 app/(tabs)/chat.tsx:370 
+paywall_viewed	paywallViewed	components/ProPaywallModal.tsx:197 
+pro_gate_viewed	proGateViewed	components/ProUpsellSheet.tsx:116 components/ProGate.tsx:60 components/score/BreakdownLocked.tsx:366 
+uk_tax_card_hidden	ukTaxCardHidden	app/(tabs)/index.tsx:901 
+purchases_restored	purchasesRestored	app/customer-center.tsx:274 app/customer-center.tsx:295 app/upgrade.tsx:63 components/ProPaywallModal.tsx:471 components/ProPaywallModal.tsx:486 
+subscription_started	subscriptionStarted	components/ProPaywallModal.tsx:422 components/onboarding/OfferStep.tsx:158 
+subscription_cancelled	subscriptionCancelled	
+free_trial_started	freeTrialStarted	components/ProPaywallModal.tsx:438 components/onboarding/OfferStep.tsx:169 lib/referralOfferRedeem.ts:60 
+pro_welcome_shown	proWelcomeShown	components/pro/ProWelcomeHost.tsx:170 
+pro_welcome_dismissed	proWelcomeDismissed	components/pro/ProWelcomeHost.tsx:180 
+subscription_cancelled_survey	subscriptionCancelledSurvey	lib/exitSurvey.ts:48 
+account_deletion_survey	accountDeletionSurvey	lib/exitSurvey.ts:54 
+subscription_cancel_intent	subscriptionCancelIntent	app/customer-center.tsx:101 app/customer-center.tsx:133 
+retention_save_shown	retentionSaveShown	app/customer-center.tsx:194 app/(tabs)/profile.tsx:460 
+retention_save_action	retentionSaveAction	app/customer-center.tsx:208 app/(tabs)/profile.tsx:473 
+retention_grant_result	retentionGrantResult	app/customer-center.tsx:232 
+pmf_survey_shown	pmfSurveyShown	app/(tabs)/index.tsx:1231 
+pmf_survey_answered	pmfSurveyAnswered	lib/pmfSurvey.ts:102 
+pmf_survey_dismissed	pmfSurveyDismissed	lib/pmfSurvey.ts:147 
+aha_cta_shown	ahaCtaShown	components/AIWhisper.tsx:288 
+aha_cta_tapped	ahaCtaTapped	components/AIWhisper.tsx:295 
+onboarding_ask_atlas	onboardingAskAtlas	
+onboarding_atlas_autostart	onboardingAtlasAutostart	
+onboarding_affordability_autostart	onboardingAffordabilityAutostart	
+insight_streak_milestone	insightStreakMilestone	components/AIWhisper.tsx:254 
+logging_streak_milestone	loggingStreakMilestone	lib/loggingStreak.ts:103 
+dashboard_viewed	dashboardViewed	app/(tabs)/index.tsx:1749 
+budget_viewed	budgetViewed	
+audit_viewed	auditViewed	
+statement_exported	statementExported	components/ExportModal.tsx:305 
+dashboard_layout_changed	dashboardLayoutChanged	hooks/useDashboardLayout.ts:260 hooks/useDashboardLayout.ts:287 hooks/useDashboardLayout.ts:302 hooks/useDashboardLayout.ts:322 hooks/useDashboardLayout.ts:365 hooks/useDashboardLayout.ts:391 lib/dashboardLayout.ts:479 
+dashboard_layout_mode_applied	dashboardLayoutModeApplied	hooks/useDashboardLayout.ts:116 hooks/useDashboardLayout.ts:387 
+money_personality_viewed	moneyPersonalityViewed	app/money-personality.tsx:345 
+money_form_score_viewed	moneyFormScoreViewed	app/money-personality.tsx:351 
+money_form_recomputed	moneyFormRecomputed	app/money-personality.tsx:280 
+money_form_atlas_deep_dive	moneyFormAtlasDeepDive	app/money-personality.tsx:171 app/money-personality.tsx:866 
+money_form_metric_explained	moneyFormMetricExplained	app/money-personality.tsx:473 
+smart_import_started	smartImportStarted	lib/plan/statementScan.ts:182 
+smart_import_completed	smartImportCompleted	
+giveaway_entry_shown	giveawayEntryShown	app/(tabs)/index.tsx:1202 
+giveaway_entry_dismissed	giveawayEntryDismissed	app/(tabs)/index.tsx:1153 
+giveaway_entered	giveawayEntered	components/giveaway/GiveawayEntryCard.tsx:101 
+giveaway_hub_opened	giveawayHubOpened	app/(tabs)/index.tsx:1174 app/giveaway/index.tsx:181 
+giveaway_invite_tapped	giveawayInviteTapped	app/(tabs)/index.tsx:1169 app/giveaway/index.tsx:215 
+giveaway_leaderboard_viewed	giveawayLeaderboardViewed	app/giveaway/leaderboard.tsx:87 app/giveaway/index.tsx:187 
+giveaway_quest_tapped	giveawayQuestTapped	app/giveaway/index.tsx:222 
+referral_link_shared	referralLinkShared	lib/referral.ts:521 lib/referral.ts:570 lib/referral.ts:615 
+referral_link_opened	referralLinkOpened	app/add-friend/[username].tsx:57 
+referral_redeemed	referralRedeemed	lib/referral.ts:368 lib/referral.ts:381 
+referral_offer_trial_detected	referralOfferTrialDetected	lib/referralOfferRedeem.ts:58 
+referral_redeem_failed	referralRedeemFailed	lib/referral.ts:343 lib/referral.ts:361 
+referral_referrer_rewarded	referrerRewardClaimed	lib/referral.ts:439 
+referral_code_entered	referralCodeEntered	lib/referral.ts:257 
+web_audit_handoff	webAudit	app/_layout.tsx:1277 components/onboarding/plan/PlanOnboardingFlow.tsx:609 components/onboarding/plan/PlanOnboardingFlow.tsx:677 components/onboarding/plan/PlanOnboardingFlow.tsx:687 components/onboarding/plan/screens/SavePlanScreen.tsx:215 lib/webAudit.ts:576 lib/webAudit.ts:610 
+creator_code_redeemed	creatorCodeRedeemed	components/CreatorPromoCard.tsx:99 
+lifecycle_push_tapped	lifecyclePushTapped	app/_layout.tsx:452 
+logging_reminder_set	loggingReminderSet	lib/loggingReminder.ts:211 
+balance_checkin_opened	balanceCheckInOpened	components/BalanceCheckInModal.tsx:169 
+balance_checkin_saved	balanceCheckInSaved	lib/balanceCheckInSave.ts:117 
+balance_checkin_labelled	balanceCheckInLabelled	lib/balanceCheckInSave.ts:145 
+friend_request_card_shown	friendRequestCardShown	components/dashboard/FriendRequestHomeCard.tsx:123 
+friend_request_responded	friendRequestResponded	hooks/useFriends.ts:280 
+friends_opened	friendsOpened	
+friend_request_sent	friendRequestSent	
+friends_used	friendsUsed	
+notification_opened	notificationOpened	app/_layout.tsx:923 
+screen_time	screenTime	app/_layout.tsx:1160 lib/screenTimer.ts:4 
+deep_link_opened	deepLinkOpened	app/_layout.tsx:1224 
+attribution_recorded	attributionRecorded	lib/installAttributionCapture.ts:119 
+reminders_off_banner_shown	remindersOffBannerShown	components/dashboard/RemindersOffBanner.tsx:161 
+reminders_off_banner_tapped	remindersOffBannerTapped	components/dashboard/RemindersOffBanner.tsx:165 components/dashboard/RemindersOffBanner.tsx:170 
+affordability_check	affordabilityCheck	app/assistant/[id].tsx:2918 
+product_discovery_view	productDiscoveryView	app/assistant/[id].tsx:2970 
+product_card_tap	productCardTap	app/assistant/[id].tsx:4474 
+affiliate_link_click	affiliateLinkClick	app/assistant/[id].tsx:4276 app/assistant/[id].tsx:4479 
+save_plan_created	savePlanCreated	app/assistant/[id].tsx:4485 
+merchant_nudge_shown	merchantNudgeShown	components/MerchantNudgeCard.tsx:49 
+merchant_nudge_clicked	merchantNudgeClicked	components/MerchantNudgeCard.tsx:79 
+merchant_nudge_dismissed	merchantNudgeDismissed	components/MerchantNudgeCard.tsx:69 components/MerchantNudgeCard.tsx:74 
+habit_change_shown	habitChangeShown	components/HabitChangeCard.tsx:77 
+habit_change_explored	habitChangeExplored	components/HabitChangeCard.tsx:102 
+habit_change_dismissed	habitChangeDismissed	components/HabitChangeCard.tsx:107 
+budget_rebalance_shown	budgetRebalanceShown	components/BudgetRebalanceCard.tsx:184 
+budget_rebalance_reviewed	budgetRebalanceReviewed	components/BudgetRebalanceCard.tsx:214 
+split_bill_created	splitBillCreated	app/split-bill/create.tsx:323 
+receipt_scanned	receiptScanned	app/split-bill/scan.tsx:312 
+expense_receipt_scanned	expenseReceiptScanned	hooks/useReceiptExpense.ts:103 
+receipt_tax_heuristic	receiptTaxHeuristic	app/split-bill/scan.tsx:316 
+receipt_tax_corrected	receiptTaxCorrected	app/split-bill/scan.tsx:412 
+split_items_created	splitItemsCreated	app/split-bill/scan.tsx:991 
+split_claim_made	splitClaimMade	app/split-bill/scan.tsx:1296 app/split-bill/scan.tsx:1350 
+split_finalized	splitFinalized	app/split-bill/scan.tsx:578 
+roundup_swept	roundupSwept	lib/roundupSweep.ts:79 
+roundup_rule_saved	roundupRuleSaved	app/auto-save.tsx:216 
+payday_sweep_rule_saved	paydaySweepRuleSaved	app/auto-save.tsx:217 
+pot_locked	potLocked	app/auto-save.tsx:249 
+pot_unlocked	potUnlocked	app/auto-save.tsx:284 
+pot_early_withdraw	potEarlyWithdraw	app/(tabs)/spending.tsx:488 app/(tabs)/spending.tsx:630 
+auto_save_opened	autoSaveOpened	app/auto-save.tsx:351 
+complaint_draft_requested	complaintDraftRequested	app/complaints/new.tsx:131 
+complaint_drafted	complaintDrafted	app/complaints/new.tsx:167 
+complaint_copied	complaintCopied	app/complaints/new.tsx:522 
+complaint_emailed	complaintEmailed	app/complaints/new.tsx:199 
+complaint_saved	complaintSaved	app/complaints/new.tsx:224 
+complaint_status_changed	complaintStatusChanged	app/complaints/index.tsx:111 
+complaint_paywall_hit	complaintPaywallHit	app/complaints/new.tsx:175 
+insight_action_tapped	insightActionTapped	
+compare_viewed	compareViewed	app/compare.tsx:43 
+compare_invite_tapped	compareInviteTapped	app/compare.tsx:64 
+sub_audit_action_tapped	subAuditActionTapped	components/SubscriptionAuditCard.tsx:77 
+bnpl_marked	bnplMarked	components/QuickSubscriptionModal.tsx:229 components/SubscriptionCarousel.tsx:531 
+debt_advice_shown	debtAdviceShown	components/DebtAdviceCard.tsx:34 
+debt_advice_opened	debtAdviceOpened	app/debts.tsx:101 app/credit-health.tsx:379 app/(tabs)/profile.tsx:793 
+debt_added	debtAdded	components/DebtBottomSheet.tsx:124 
+debt_payment_logged	debtPaymentLogged	lib/debtPayments.ts:109 
+debt_strategy_changed	debtStrategyChanged	components/DebtsList.tsx:114 
+faq_opened	faqOpened	app/profile/faq.tsx:38 
+faq_question_opened	faqQuestionOpened	app/profile/faq.tsx:49 
+credit_health_opened	creditHealthOpened	app/credit-health.tsx:117 
+credit_health_action_toggled	creditHealthActionToggled	app/credit-health.tsx:188 
+credit_health_score_logged	creditHealthScoreLogged	app/credit-health.tsx:208 
+credit_health_atlas_opened	creditHealthAtlasOpened	app/credit-health.tsx:215 
+credit_health_resource_tapped	creditHealthResourceTapped	app/credit-health.tsx:397 
+settle_sheet_opened	settleSheetOpened	components/SettleUpSheet.tsx:100 
+settle_rail_opened	settleRailOpened	components/SettleUpSheet.tsx:157 
+settle_submitted	settleSubmitted	app/split-bill/[id].tsx:461 components/SettleUpSheet.tsx:176 
+settle_confirmed	settleConfirmed	app/split-bill/proof/[participantId].tsx:118 app/split-bill/[id].tsx:667 app/split-bill/person/[participantId].tsx:183 
+settle_rejected	settleRejected	app/split-bill/[id].tsx:643 app/split-bill/person/[participantId].tsx:211 app/split-bill/proof/[participantId].tsx:146 
+scan_subscription_prompt_shown	scanSubscriptionPromptShown	components/ScanSubscriptionReconcile.tsx:184 
+scan_subscription_added	scanSubscriptionAdded	components/ScanSubscriptionReconcile.tsx:247 
+scan_subscription_date_fixed	scanSubscriptionDateFixed	components/ScanSubscriptionReconcile.tsx:284 
+scan_subscription_declined	scanSubscriptionDeclined	components/ScanSubscriptionReconcile.tsx:205 
+goal_savings_added	goalSavingsAdded	app/(tabs)/goals/[id].tsx:840 hooks/useGoals.tsx:521 hooks/useGoalWithdrawals.ts:351 hooks/useGoalWithdrawals.ts:462 
+goal_withdrawn	goalWithdrawn	hooks/useGoalWithdrawals.ts:557 hooks/useGoalWithdrawals.ts:643 hooks/useGoalWithdrawals.ts:727 hooks/useGoalWithdrawals.ts:815 
+goal_coach_shown	goalCoachShown	app/(tabs)/goals/[id].tsx:1977 
+goal_plan_accepted	goalPlanAccepted	components/goalCoach/GoalPlanSheet.tsx:253 
+goal_plan_revised	goalPlanRevised	components/goalCoach/GoalPlanSheet.tsx:246 
+goal_plan_cleared	goalPlanCleared	components/goalCoach/GoalPlanSheet.tsx:285 
+goal_plan_snoozed	goalPlanSnoozed	app/(tabs)/goals/[id].tsx:2013 components/goalCoach/GoalPlanSheet.tsx:299 
+goal_coach_contribution_confirmed	goalCoachContributionConfirmed	app/(tabs)/goals/[id].tsx:1820 
+goal_coach_fallback	goalCoachFallback	hooks/useGoalCoachNote.ts:57 hooks/useGoalCoachNote.ts:64 hooks/useGoalCoachNote.ts:69 hooks/useGoalCoachNote.ts:75 
+goal_coach_feedback	goalCoachFeedback	

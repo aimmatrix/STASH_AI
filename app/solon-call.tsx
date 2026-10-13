@@ -32,7 +32,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { accent, border, danger, radius, surface, text as textTok } from '../constants/designTokens';
 
-import { SolonOrb } from '../components/SolonOrb';
+import { isFinanceLookupLine } from '../lib/solonFinanceAction';
+import { SolonCallVisual } from '../components/SolonCallVisual';
 import { ProPaywallModal } from '../components/ProPaywallModal';
 import { SolonCallRecoveryPanel } from '../components/solon/SolonCallRecoveryPanel';
 import { SolonCharacterPickerSheet } from '@/components/SolonCharacterPicker';
@@ -49,6 +50,9 @@ import { useSolonSwearing } from '../hooks/useSolonSwearing';
 import { CALL_CHARACTER_DEADLINE_MS, CALL_GREETING_IDENTITY_DEADLINE_MS, awaitWithDeadline, resolveCallIdentity } from '../lib/solonCallIdentity';
 import { markSolonCallMounted } from '../lib/solonCallRoute';
 import { SOLON_CHARACTER_CHIP_A11Y, type SolonCharacter } from '../lib/solonCharacter';
+import { moodForReply, type AvatarMood, type AvatarReaction } from '../lib/solonAvatarMood';
+import { createCallFingerGate } from '../lib/solonCallFinger';
+import { readNativeAppVersion, solonSwearingActive } from '../lib/solonSwearing';
 import {
     type CallState,
     type ChatTurn,
@@ -66,6 +70,7 @@ import {
     startListening,
     transcribeTurnDetailed,
     THINKING_FILLER_DELAY_MS,
+    FINANCE_PROP_DELAY_MS,
 } from '../lib/solonCall';
 import { resolveLanguage } from '../lib/languageService';
 import { DEFAULT_LANGUAGE, type LanguageCode } from '../constants/i18n/languages';
@@ -104,6 +109,9 @@ const RETRY_BACKOFF_MS = 800;
 // still gets the whole hold. false restores the full hold for every turn.
 const EARLY_ENDPOINT_ENABLED = true;
 const BACKGROUND_END_MS = 3 * 60 * 1000;
+// The installed binary (not app.json, which an OTA carries): swearing, and the
+// middle finger with it, needs a store version rated for it.
+const NATIVE_APP_VERSION = readNativeAppVersion();
 
 /** Merchant names only (see buildVocabularyHint): where they shop first, then subscriptions. */
 function buildMerchantVocabulary(ctx: AtlasFinancialContext | null): string[] {
@@ -127,6 +135,19 @@ export default function SolonCall() {
     const [gatePaywallVisible, setGatePaywallVisible] = useState(false);
     const [state, setState] = useState<CallState>('connecting');
     const [lastTurn, setLastTurn] = useState<VoiceTurnResult | null>(null);
+    // The character's feelings: the mood of the reply being spoken, and
+    // one-shot beats (a double-take at a big spend, being cut off).
+    const [checkingFinances, setCheckingFinances] = useState(false);
+    useEffect(() => {
+        if (state !== 'speaking' && state !== 'processing') setCheckingFinances(false);
+    }, [state]);
+    const [avatarMood, setAvatarMood] = useState<AvatarMood>('neutral');
+    const [avatarCue, setAvatarCue] = useState<{ reaction: AvatarReaction; id: number } | null>(null);
+    const avatarCueSeqRef = useRef(0);
+    const cueAvatar = useCallback((reaction: AvatarReaction) => {
+        avatarCueSeqRef.current += 1;
+        setAvatarCue({ reaction, id: avatarCueSeqRef.current });
+    }, []);
     // Full on-screen conversation. `lastTurn` still drives the live turn tally /
     // karaoke fallback, but the transcript itself is now the whole call so the
     // user can scroll back through it (previously only the last turn rendered,
@@ -168,6 +189,23 @@ export default function SolonCall() {
     // on every turn, so a change takes effect on the next thing Solon says.
     const { level: coachLevel, setLevel: setCoachLevel } = useCoachIntensity(userId);
     const { on: solonSwearing, saving: solonSwearingSaving, setOn: setSolonSwearing } = useSolonSwearing(userId);
+    // Only while Solon is really swearing does a user fighting him get the
+    // middle finger. The server's word on each reply wins (it knows the test
+    // allowlist); this is the app's own reading for before it has said. A
+    // ref, because the turn loop reads it mid-call.
+    const swearingLiveRef = useRef(false);
+    swearingLiveRef.current = solonSwearingActive({ confirmed: solonSwearing, style: coachLevel, nativeVersion: NATIVE_APP_VERSION });
+    // One gate per call (lib/solonCallFinger.ts): the server's swearing state,
+    // and the roast ending for the rest of the call once the user asks Solon
+    // to stop, talks about a struggle, or Solon answers gently.
+    const fingerGateRef = useRef(createCallFingerGate());
+    // A style or switch change mid-call makes the server's last word stale
+    // until the next reply; skip the first run (the values loading).
+    const fingerSettingsSeenRef = useRef(false);
+    useEffect(() => {
+        if (fingerSettingsSeenRef.current) fingerGateRef.current.settingsChanged();
+        fingerSettingsSeenRef.current = true;
+    }, [coachLevel, solonSwearing]);
     const [characterPickerVisible, setCharacterPickerVisible] = useState(false);
 
     const activeRef = useRef(true);                       // false once the user ends the call
@@ -217,6 +255,7 @@ export default function SolonCall() {
     // character when the chat screen loaded it before the call opened.
     const characterRef = useRef<SolonCharacter>(currentSolonCharacter());
     const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const financePropTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const fillerSpokenThisTurnRef = useRef(false);
     const fillerPromiseRef = useRef<Promise<void> | null>(null);
     // Set the moment the real reply (or an error) is ready: a filler that has not
@@ -265,9 +304,12 @@ export default function SolonCall() {
         isGreeting?: boolean;
         /** Filler / still-there prompts — no turn tally or caption card. */
         isPrompt?: boolean;
+        checkingFinances?: boolean;
         resumeListeningOnEnd?: boolean;
         /** Filler only: true once the reply is ready, so a late filler never starts. */
         skipIf?: () => boolean;
+        /** How the character feels saying it. Default: happy for the greeting, neutral otherwise. */
+        mood?: AvatarMood;
     };
 
     // Tear down whatever playback-end subscription is currently armed.
@@ -524,6 +566,7 @@ export default function SolonCall() {
                     keepRecordingMode: true,
                     persona: 'solon',
                     character: characterRef.current,
+                    language: languageRef.current,
                 },
             );
         } catch {
@@ -599,6 +642,10 @@ export default function SolonCall() {
             clearTimeout(fillerTimerRef.current);
             fillerTimerRef.current = null;
         }
+        if (financePropTimerRef.current) {
+            clearTimeout(financePropTimerRef.current);
+            financePropTimerRef.current = null;
+        }
     }, []);
 
     const waitForPlaybackEnd = useCallback((): Promise<void> => {
@@ -620,6 +667,7 @@ export default function SolonCall() {
     // subscription after the reply has armed its own.
     const cutThinkingFiller = useCallback(async (): Promise<void> => {
         fillerCancelledRef.current = true;
+        setCheckingFinances(false);
         const filler = fillerPromiseRef.current;
         if (filler) {
             await stopVoicePlayback().catch(() => {});
@@ -663,6 +711,7 @@ export default function SolonCall() {
         // the reply is about to take over.
         if (opts.skipIf?.()) return;
         chunkPulseRef.current = 0;
+        setAvatarMood(opts.mood ?? (isGreeting ? 'happy' : 'neutral'));
         setState('speaking');
 
         await setSpeakingAudioSession(speakerRef.current).catch(() => {});
@@ -676,6 +725,7 @@ export default function SolonCall() {
         const onEnd = () => {
             if (ended) return;
             ended = true;
+            if (!opts.checkingFinances) setCheckingFinances(false);
             clearPlaybackEndSub();
             void cancelListening()
                 .catch(() => {})
@@ -704,14 +754,16 @@ export default function SolonCall() {
         // default voice is just Solon and isn't interesting to count here.
         // Fired from the FIRST audible chunk, so failed synthesis never counts.
         const characterForTurn = characterRef.current;
-        const onChunkStartTracked = characterForTurn === 'solon'
-            ? onChunkStart
-            : (index: number, sentence: string) => {
-                if (index === 0) {
-                    try { Analytics.characterVoicePlayed({ character: characterForTurn, surface: 'call' }); } catch { /* best-effort */ }
-                }
-                onChunkStart?.(index, sentence);
-            };
+        const onChunkStartTracked = (index: number, sentence: string) => {
+            if (!activeRef.current || opts.skipIf?.()) return;
+            // The visual starts on audible speech, never during TTS network setup.
+            // The explicit filler flag also works for every localized filler line.
+            setCheckingFinances(opts.checkingFinances === true || isFinanceLookupLine(sentence));
+            if (index === 0 && characterForTurn !== 'solon') {
+                try { Analytics.characterVoicePlayed({ character: characterForTurn, surface: 'call' }); } catch { /* best-effort */ }
+            }
+            onChunkStart?.(index, sentence);
+        };
 
         try {
             await playVoiceTtsChunked(
@@ -723,6 +775,7 @@ export default function SolonCall() {
                     keepRecordingMode: true,
                     persona: 'solon',
                     character: characterRef.current,
+                    language: languageRef.current,
                     cacheGreeting: isGreeting,
                     skipIf: opts.skipIf,
                     onChunkStart: onChunkStartTracked,
@@ -740,6 +793,7 @@ export default function SolonCall() {
                 },
             );
         } catch (err) {
+            setCheckingFinances(false);
             clearPlaybackEndSub();
             await cancelListening().catch(() => {});
             // Muted: we won't retry/re-listen now (unmute recovers), so drop to a
@@ -798,8 +852,12 @@ export default function SolonCall() {
             turnCountRef.current += 1;
             setTurnCount((n) => n + 1);
         }
-        await speakText(turn.transcript_out, { isGreeting, resumeListeningOnEnd: true });
-    }, [appendUserEntry, attachSolonReply, speakText]);
+        // The verdict (or the words) decide how the character delivers it.
+        const feeling = isGreeting ? null : moodForReply({ text: turn.transcript_out, verdict: turn.verdict });
+        if (!isGreeting) fingerGateRef.current.reply({ serverSwearing: turn.swearing, mood: feeling?.mood });
+        if (feeling?.cue) cueAvatar(feeling.cue);
+        await speakText(turn.transcript_out, { isGreeting, resumeListeningOnEnd: true, mood: feeling?.mood });
+    }, [appendUserEntry, attachSolonReply, cueAvatar, speakText]);
 
     // Run one turn: STT (once) → context-aware Solon → reply, then speak it. A
     // transient BRAIN failure retries the brain with the SAME transcript (no
@@ -867,6 +925,10 @@ export default function SolonCall() {
         pendingTranscriptRef.current = transcript;
         pendingUserEntryIdRef.current = appendUserEntry(transcript);
         noSpeechCountRef.current = 0;
+        // "I spent £300 on…" earns a double-take while Solon thinks; with
+        // swearing on, "f*** off, Solon" earns the middle finger.
+        const userCue = fingerGateRef.current.userTurn(transcript, { swearing: swearingLiveRef.current, nativeVersion: NATIVE_APP_VERSION });
+        if (userCue) cueAvatar(userCue);
 
         // ── Brain phase (retryable with the cached transcript) ──────────────
         const runBrain = async () => {
@@ -877,6 +939,14 @@ export default function SolonCall() {
             fillerCancelledRef.current = false;
             fillerPromiseRef.current = null;
             clearFillerTimer();
+            // The lookup IS this wait, so the prop comes out as soon as it has
+            // lasted long enough to matter, not only once the spoken filler is
+            // audible 2.5 s+ later. cutThinkingFiller lowers it when the reply lands.
+            financePropTimerRef.current = setTimeout(() => {
+                financePropTimerRef.current = null;
+                if (!activeRef.current || stateRef.current !== 'processing' || pendingTranscriptRef.current == null) return;
+                setCheckingFinances(true);
+            }, FINANCE_PROP_DELAY_MS);
             fillerTimerRef.current = setTimeout(() => {
                 fillerTimerRef.current = null;
                 if (!activeRef.current || fillerSpokenThisTurnRef.current || pendingTranscriptRef.current == null) return;
@@ -888,7 +958,7 @@ export default function SolonCall() {
                 // real reply, parking the call in 'speaking').
                 fillerPromiseRef.current = speakTextRef.current(
                     getVoiceString('thinkingFiller', languageRef.current),
-                    { isPrompt: true, resumeListeningOnEnd: false, skipIf: () => fillerCancelledRef.current },
+                    { isPrompt: true, checkingFinances: true, resumeListeningOnEnd: false, skipIf: () => fillerCancelledRef.current },
                 ).catch(() => {}).finally(() => { fillerPromiseRef.current = null; });
             }, THINKING_FILLER_DELAY_MS);
             try {
@@ -911,7 +981,7 @@ export default function SolonCall() {
             }
         };
         await runBrain();
-    }, [appendUserEntry, clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, cutThinkingFiller, speakTurn, handleTurnError]);
+    }, [appendUserEntry, clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, cueAvatar, cutThinkingFiller, speakTurn, handleTurnError]);
 
     // Completion check: clip A ended after ENDPOINT_EARLY_CHECK_MS of silence.
     // Transcribe it while the mic reopens for the rest of the original hold
@@ -1382,10 +1452,21 @@ export default function SolonCall() {
     // starts a fresh foreground listen — giving the user a clean turn to speak.
     const handleTapInterrupt = useCallback(async () => {
         if (state !== 'speaking' || mutedRef.current || !activeRef.current) return;
+        // Cut off mid-sentence: the character freezes, then looks offended.
+        setCheckingFinances(false);
+        cueAvatar('interrupted');
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         await cancelListening().catch(() => {});
         await stopVoicePlayback().catch(() => {});
-    }, [state]);
+    }, [state, cueAvatar]);
+
+    // Poking or tickling the character buzzes harder as it loses patience.
+    const handleAvatarPoked = useCallback((strength: 'light' | 'medium' | 'heavy') => {
+        const style = strength === 'heavy'
+            ? Haptics.ImpactFeedbackStyle.Heavy
+            : strength === 'medium' ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light;
+        void Haptics.impactAsync(style).catch(() => {});
+    }, []);
 
     // ── Visual mapping ───────────────────────────────────────────────────────
     // `speaking` takes precedence over `muted`: mute is mic-only, so while Solon
@@ -1397,7 +1478,7 @@ export default function SolonCall() {
                 subtitle: callPrompt
                     ?? (muted
                         ? translateUiString('Mic muted — tap the mic to reply')
-                        : translateUiString('Tap the orb to cut in')),
+                        : translateUiString('Tap to cut in')),
             };
         }
         if (muted) {
@@ -1546,14 +1627,19 @@ export default function SolonCall() {
                     accessibilityLabel={translateUiString('Interrupt Solon')}
                     accessibilityHint={translateUiString('Stops Solon talking so you can speak')}
                 >
-                    <SolonOrb
-                        state={muted && state !== 'speaking' ? 'idle' : state}
+                    <SolonCallVisual
+                        character={character}
+                        state={state}
+                        muted={muted}
                         energy={orbEnergy}
                         size={orbSize}
                         reduceMotion={reduceMotion}
+                        mood={avatarMood}
+                        checkingFinances={checkingFinances}
+                        cue={avatarCue}
+                        onPoked={handleAvatarPoked}
                     />
                 </Pressable>
-                {/* The ribbon folds inward and turns while thinking. */}
             </View>
 
             {/* Keyed on the label so each state change gently fades the new label

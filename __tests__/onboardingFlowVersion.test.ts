@@ -7,12 +7,6 @@
 jest.mock('../lib/posthog', () => ({
     posthog: { capture: jest.fn(), identify: jest.fn(), reset: jest.fn() },
 }));
-jest.mock('../lib/appsflyer', () => ({
-    isAppsFlyerConfigured: () => false,
-    logAppsFlyerEvent: jest.fn(),
-    setAppsFlyerCustomerUserId: jest.fn(),
-    initAppsFlyer: jest.fn(),
-}));
 
 import { Analytics, ONBOARDING_FLOW_VERSION, ONBOARDING_SWIPE_FLOW_VERSION } from '../lib/analytics';
 

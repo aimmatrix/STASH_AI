@@ -5,6 +5,7 @@ import { completeSpendingBreakdown, selectSpendingReview, type SpendingReview } 
 
 import * as Sentry from '@sentry/react-native';
 import { FunctionsHttpError } from '@supabase/supabase-js';
+import { errorCode } from './analyticsPolicy';
 import { Platform } from 'react-native';
 import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
@@ -27,6 +28,7 @@ import type { RoastLevel } from './roastMode';
 import { memoryPayloadFields, parseMemoryEnvelope, type MemoryEnvelope, type MemoryTurnOptions } from './atlasMemoryParse';
 import type { ShoppingListSnapshot } from './shoppingAtlasContext';
 import { parseSolonVerdict, type SolonVerdictSignal } from './solon/verdictSignal';
+import { parseSolonSwearing } from './solonSwearing';
 import {
     parseActionProposal,
     sanitizeReplyText,
@@ -226,7 +228,7 @@ function isNonReportableAiError(msg: string): boolean {
  */
 function reportAiError(
     error: unknown,
-    ctx: { action: string; persona?: string; code?: string },
+    ctx: { action: string; persona?: string },
 ): void {
     const msg = error instanceof Error ? error.message : String(error ?? '');
     if (isNonReportableAiError(msg)) return;
@@ -235,7 +237,9 @@ function reportAiError(
             tags: {
                 ai_action: ctx.action,
                 ...(ctx.persona ? { ai_persona: ctx.persona } : {}),
-                ...(ctx.code ? { ai_error_code: ctx.code } : {}),
+                // The closed code (lib/analyticsPolicy errorCode): tags are not
+                // scrubbed by beforeSend, so the raw message never goes here.
+                ai_error_code: errorCode(error).error_code,
             },
         });
     } catch {
@@ -248,7 +252,7 @@ function mapGeminiClientError(error: unknown, personaLabel = 'Atlas'): string {
     if (__DEV__) console.log(`[${personaLabel}] Error: ${msg}`);
     // Telemetry first: everything below returns a friendly sentence, which is
     // exactly what makes these failures invisible without this call.
-    reportAiError(error, { action: 'chat', persona: personaLabel, code: msg || 'UNKNOWN' });
+    reportAiError(error, { action: 'chat', persona: personaLabel });
     if (msg === 'RATE_LIMIT' || msg.includes('429')) {
         return CLIENT_ERROR_TEXT.rateLimit;
     }
@@ -294,6 +298,8 @@ export const getFinancialAdvice = async (
 
 /** Sent on every atlas_chat TEXT turn (Atlas and Solon). Voice turns send none. */
 const ATLAS_MEMORY_CAP = 'memory.v1';
+/** Atlas memory V2 (2026-10-10): this build renders intentions, patterns and non-paid outcomes. Filtered exactly like memory.v1. */
+const ATLAS_MEMORY_V2_CAP = 'memory.v2';
 export const ATLAS_CLIENT_CAPS: readonly string[] = [
     'envelope.v1',
     'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint',
@@ -310,17 +316,19 @@ export const ATLAS_CLIENT_CAPS: readonly string[] = [
     // clientCapsFor): never Solon, a voice call or a roast.
     'proposal.add_planned_bill',
     ATLAS_MEMORY_CAP,
+    ATLAS_MEMORY_V2_CAP,
     'affordability_result.v1',
 ];
 
 /**
- * The caps one turn declares. Everything but the memory cap rides on every text
- * turn; memory.v1 is dropped for Solon and for a roast (voice declares no caps
- * at all), so a turn that must never read or write memory never says it can.
+ * The caps one turn declares. Everything but the memory caps rides on every text
+ * turn; memory.v1 and memory.v2 are dropped for Solon and for a roast (voice
+ * declares no caps at all), so a turn that must never read or write memory never
+ * says it can.
  */
 export function clientCapsFor(turn: { persona: AssistantPersona; roastMode?: boolean }): string[] {
     const memoryEligible = turn.persona === 'atlas' && turn.roastMode !== true;
-    return ATLAS_CLIENT_CAPS.filter((cap) => cap !== ATLAS_MEMORY_CAP || memoryEligible);
+    return ATLAS_CLIENT_CAPS.filter((cap) => (cap !== ATLAS_MEMORY_CAP && cap !== ATLAS_MEMORY_V2_CAP) || memoryEligible);
 }
 
 /** Sent by the AI Whisper on `chat`: it reads a {text, action} JSON reply. */
@@ -747,11 +755,11 @@ export const generateAIInsights = async (input: GenerateAuditInput): Promise<Aud
             // The audit was written but never stored, so the server handed the try back
             // and saved nothing. Nothing spent, nothing saved: "Try again". A real
             // failure worth seeing in Sentry (the store failed twice), so it IS reported.
-            reportAiError(error, { action: 'ai_insights', code: msg });
+            reportAiError(error, { action: 'ai_insights' });
             return { ok: false, error: 'not_saved', message: "We couldn't save your audit. Try again." };
         }
         if (__DEV__) console.error('[Atlas] Failed to generate/parse strategic audit:', msg);
-        reportAiError(error, { action: 'ai_insights', code: msg || 'UNKNOWN' });
+        reportAiError(error, { action: 'ai_insights' });
         return { ok: false, error: 'failed', message: auditErrorMessage(error) };
     }
 };
@@ -1158,6 +1166,13 @@ export interface AtlasResponse {
      * untrusted until lib/affordabilityResult.ts parses it. null when absent.
      */
     affordability_result?: unknown;
+    /**
+     * Solon only: the server's word on whether this call is swearing (stored
+     * Roast me + the 18+ switch or the owner's test allowlist). The call's
+     * middle finger keys off it. null when the server did not say (Atlas, an
+     * older server, an error reply): the caller falls back to its own reading.
+     */
+    solon_swearing?: boolean | null;
 }
 
 export interface AtlasFinancialContext {
@@ -2153,6 +2168,7 @@ export const getAtlasResponse = async (
                 action_proposal: null,
                 places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
                 nearby_free_try: atlasChatData?.nearby_free_try === 'spent' ? 'spent' : null,
+                solon_swearing: persona === 'solon' ? parseSolonSwearing(atlasChatData?.solon_swearing) : null,
             };
         }
 
@@ -2264,6 +2280,8 @@ export const getAtlasResponse = async (
             // the render site. Only a client declaring affordability_result.v1
             // is ever sent one.
             affordability_result: parsed.affordability_result ?? null,
+            // A sibling of the envelope, set by the server (never the model).
+            solon_swearing: persona === 'solon' ? parseSolonSwearing(atlasChatData?.solon_swearing) : null,
         };
     } catch (error: any) {
         // A stopped wait is the caller's decision, not a failure: no friendly
@@ -2278,7 +2296,7 @@ export const getAtlasResponse = async (
 
         // Report the UNDERLYING error before it is swapped for friendly copy —
         // expected states (rate limit / Pro gate / offline) are filtered inside.
-        reportAiError(error, { action: 'atlas_chat', persona, code: errorReply.code });
+        reportAiError(error, { action: 'atlas_chat', persona });
 
         // Voice has no bubble to put a friendly sentence in, and the call loop
         // must not have to string-match one to know the turn failed. Throw a

@@ -11,13 +11,15 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { roundMoney, toAccountMinor } from '../constants/Currencies';
 import { Analytics, markActivatedOnce } from './analytics';
+import { safeEmit } from './analyticsPolicy';
+import { newLocalId } from './expenseJourney';
 import { bumpLoggingStreak } from './loggingStreak';
 import { claimReferrerRewardOnce } from './referral';
 import { buildKey, invalidate } from './cache/persistentCache';
 import { invokeGeminiProxy } from './gemini_v2';
 import { enqueue, flushQueueSafe, isPermanentFailure, type OfflineTransaction } from './offlineQueue';
 import { emitDashboardInvalidate } from './offlineEvents';
-import { flagDuplicates, parseScanResult, parseScanBalance, duplicateFetchSinceISO, type ScanBalance, type ScanDirection, type ScannedTransaction } from './scanParsing';
+import { flagDuplicates, parseScanResult, parseScanBalance, scanResponseShape, duplicateFetchSinceISO, SCAN_MAX_ROWS, type ScanBalance, type ScanDirection, type ScannedTransaction } from './scanParsing';
 import { advanceSubscriptionIfMatch } from './subscriptionBilling';
 import { maybeSweepRoundupBatch } from './roundupSweep';
 import { deletePickerCacheCopies } from './pickerCache';
@@ -32,6 +34,14 @@ export type { ScanBalance };
 export const MAX_SCAN_SCREENSHOTS = 6;
 // gemini-proxy rejects images over ~5MB binary (7M base64 chars).
 const MAX_IMAGE_B64_CHARS = 7_000_000;
+
+// The read errors the pickers below throw. Exported so the screen can name
+// them for analytics (`image_unreadable` / `image_too_large`); the text is
+// what the user sees and is unchanged.
+export const SCREENSHOT_UNREADABLE_MSG = 'Could not read a selected screenshot.';
+export const SCREENSHOT_TOO_LARGE_MSG = 'One of the screenshots is too large (max ~5MB each).';
+export const CAPTURED_UNREADABLE_MSG = 'Could not read a captured photo.';
+export const CAPTURED_TOO_LARGE_MSG = 'One of the photos is too large (max ~5MB each).';
 
 export interface PickedScreenshot {
     uri: string;
@@ -98,9 +108,9 @@ export async function pickTransactionScreenshotsWithStatus(): Promise<PickScreen
     try {
         for (const asset of kept) {
             const base64 = asset.base64 ?? await readBase64(asset.uri);
-            if (!base64) throw new Error('Could not read a selected screenshot.');
+            if (!base64) throw new Error(SCREENSHOT_UNREADABLE_MSG);
             if (base64.length > MAX_IMAGE_B64_CHARS) {
-                throw new Error('One of the screenshots is too large (max ~5MB each).');
+                throw new Error(SCREENSHOT_TOO_LARGE_MSG);
             }
             picked.push({
                 uri: asset.uri,
@@ -136,9 +146,9 @@ export async function readCapturedScreenshots(
     const picked: PickedScreenshot[] = [];
     for (const shot of shots.slice(0, MAX_SCAN_SCREENSHOTS)) {
         const base64 = await readBase64(shot.uri);
-        if (!base64) throw new Error('Could not read a captured photo.');
+        if (!base64) throw new Error(CAPTURED_UNREADABLE_MSG);
         if (base64.length > MAX_IMAGE_B64_CHARS) {
-            throw new Error('One of the photos is too large (max ~5MB each).');
+            throw new Error(CAPTURED_TOO_LARGE_MSG);
         }
         picked.push({ uri: shot.uri, base64, mimeType: 'image/jpeg' });
     }
@@ -157,6 +167,17 @@ export interface ScanOutcome {
     rows: ScannedTransaction[];
     /** The balance the screenshot showed, when the model reported one. */
     balance: ScanBalance | null;
+    /**
+     * Analytics only: how the model's reply looked (lib/scanParsing.ts
+     * scanResponseShape), so "nothing found" and "couldn't understand the
+     * reply" can be told apart; 'unknown' when that pass failed.
+     */
+    responseShape?: 'empty_text' | 'unparseable' | 'no_list' | 'list' | 'unknown';
+    /**
+     * Analytics only: rows in the reply's list that the parser dropped as
+     * invalid. Left out when the parser's row cap cut the list short.
+     */
+    droppedInvalid?: number;
 }
 
 /**
@@ -183,7 +204,20 @@ export async function scanTransactionScreenshotsWithBalance(
 
     const balance = parseScanBalance(raw);
     const rows = parseScanResult(raw, todayISO);
-    if (rows.length === 0) return { rows, balance };
+    // Analytics only: a separate pure pass over the same reply; never changes `rows`.
+    let shape: Pick<ScanOutcome, 'responseShape' | 'droppedInvalid'> = { responseShape: 'unknown' };
+    try {
+        const read = scanResponseShape(raw);
+        // At the parser's row cap the rest of the list was never read: how many
+        // of those were invalid is unknown, so the count is left out.
+        const capped = rows.length >= SCAN_MAX_ROWS && read.listLength > rows.length;
+        shape = read.shape === 'list'
+            ? { responseShape: 'list', ...(capped ? {} : { droppedInvalid: Math.max(0, read.listLength - rows.length) }) }
+            : { responseShape: read.shape };
+    } catch {
+        // stays 'unknown'
+    }
+    if (rows.length === 0) return { rows, balance, ...shape };
 
     // Best-effort duplicate check against recent history — a fetch failure
     // should never block the scan, it just means no history flags.
@@ -196,9 +230,9 @@ export async function scanTransactionScreenshotsWithBalance(
             .gte('created_at', since)
             .order('created_at', { ascending: false })
             .limit(200);
-        return { rows: flagDuplicates(rows, data ?? []), balance };
+        return { rows: flagDuplicates(rows, data ?? []), balance, ...shape };
     } catch {
-        return { rows, balance };
+        return { rows, balance, ...shape };
     }
 }
 
@@ -276,6 +310,22 @@ export interface ApplyOptions {
      * account missing from the map (or with no currency) scales x100.
      */
     accountCurrencies?: Readonly<Record<string, string | null | undefined>>;
+    /**
+     * Analytics only (schema 2): the scanner journey these rows belong to. Rides
+     * on each `transaction_logged` and on queued rows' `analytics` meta, never
+     * on anything written to the server. `progress`, when given, is kept level
+     * with this call's own counts row by row, so a save that throws part-way
+     * can still say how many rows it inserted, queued or lost.
+     */
+    analytics?: { journeyId: string; inputMethod: 'screenshot_scan'; progress?: ApplyProgress };
+}
+
+/** Analytics only: this call's running row counts (see ApplyOptions.analytics). */
+export interface ApplyProgress {
+    inserted: number;
+    queued: number;
+    rejected: number;
+    failed: number;
 }
 
 interface RowFailure {
@@ -344,6 +394,18 @@ export async function applyScannedTransactions(
     options: ApplyOptions = {},
 ): Promise<ApplyResult> {
     const { skipAdvanceMerchants, handledIds, offline, accountCurrencies } = options;
+    // '' is the tracker's no-op journey: nothing to link to.
+    const journeyId = options.analytics?.journeyId || undefined;
+    // Analytics only: mirrors each count below into the caller's record. Never throws.
+    const progress = options.analytics?.progress;
+    const noteProgress = (key: keyof ApplyProgress) => {
+        if (!progress) return;
+        try {
+            progress[key] += 1;
+        } catch {
+            // a record that cannot be written to only loses the count
+        }
+    };
     let inserted = 0;
     let queued = 0;
     let rejected = 0;
@@ -387,12 +449,26 @@ export async function applyScannedTransactions(
             ...(failure ? { lastError: failure.message } : {}),
         };
         const permanent = failure ? isPermanentFailure(failure) : false;
+        // Analytics only: the queued row's local key, journey and origin for
+        // `offline_record_resolved` (never part of the insert). Omitted when no
+        // uuid can be minted.
+        const qk = newLocalId();
+        if (qk) {
+            txn.analytics = {
+                qk,
+                ...(journeyId ? { jid: journeyId } : {}),
+                origin: offline ? 'scanner_offline' : permanent ? 'scanner_rejected' : 'scanner_retry',
+                input_method: 'screenshot_scan',
+            };
+        }
         try {
             await enqueue(txn);
             if (permanent) rejected += 1; else queued += 1;
+            noteProgress(permanent ? 'rejected' : 'queued');
             handledIds?.add(row.id);
         } catch (e) {
             failed += 1;
+            noteProgress('failed');
             if (__DEV__) console.warn('[scan] could not queue row locally:', e);
         }
         if (failure) {
@@ -493,11 +569,17 @@ export async function applyScannedTransactions(
         }
 
         inserted += 1;
+        noteProgress('inserted');
         handledIds?.add(row.id);
         savedRows.push({ merchant: row.merchant, amount: row.amount, direction: row.direction });
         advancedRows.push({ merchant: row.merchant, dateISO: row.dateISO });
         if (isExpense) sweptExpenses.push({ amount: row.amount, category: row.category });
-        Analytics.transactionLogged({ category: row.category, amount: row.amount, currency: currencySymbol });
+        // Durable on the server now (the balance effect is reported apart, by
+        // the journey's balance_update_failed); still before the wallet move.
+        safeEmit(() => Analytics.transactionLogged(
+            { category: row.category, amount: row.amount, currency: currencySymbol },
+            { journey_id: journeyId, direction: row.direction, currency_iso: currencyCode, persistence: 'server_confirmed' },
+        ));
     }
 
     walletDelta = roundMoney(walletDelta, currencyCode);
@@ -552,7 +634,7 @@ export async function applyScannedTransactions(
         // a permanently rejected row is parked by it with its reason (rather
         // than sitting in the active queue as "pending" until the next
         // reconnect re-parks it anyway).
-        void flushQueueSafe(supabase).catch(() => {});
+        void flushQueueSafe(supabase, undefined, { trigger: 'scanner_post_save' }).catch(() => {});
     }
 
     // The home ring and balance move from this; realtime alone is not guaranteed.

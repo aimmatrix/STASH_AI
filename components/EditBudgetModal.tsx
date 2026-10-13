@@ -9,7 +9,7 @@ import { formatMoney, roundMoney, type CurrencyCode } from '../constants/Currenc
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { loadCommittedMonthly } from '../lib/budgetCommitments';
-import { auditSpending, bucketForCategory, buildBudgetFromAudit, budgetToCategoryLimits, BUILD_FROM_SPENDING_NOTES, fillBuildNote, type AuditTransaction, type Bucket, type BuildNotePart } from '../lib/spendingAudit';
+import { auditSpending, bucketForCategory, budgetObligationFloors, buildBudgetFromAudit, budgetToCategoryLimits, BUILD_FROM_SPENDING_NOTES, fillBuildNote, type AuditTransaction, type Bucket, type BuildNotePart } from '../lib/spendingAudit';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isCanonicalBudgetCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
 import { weeklyFromMonthly } from '../lib/budgetPeriod';
 import { computeMonthlyGoalContribution, type GoalLite } from '../lib/budgetRestructure';
@@ -214,7 +214,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             for (let from = 0; ; from += pageSize) {
                 const { data, error } = await supabase
                     .from('transactions')
-                    .select('id, amount, category, merchant, description, bank_account_id, is_verified, currency_code, type')
+                    .select('id, amount, category, merchant, description, bank_account_id, is_verified, currency_code, type, exclude_from_budget')
                     .eq('user_id', user.id)
                     .gte('created_at', start.toISOString())
                     .lt('created_at', end.toISOString())
@@ -274,7 +274,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             for (let from = 0; ; from += pageSize) {
                 const { data, error } = await supabase
                     .from('transactions')
-                    .select('id, amount, category, merchant, description, created_at, type, is_one_off, is_verified, bank_account_id, currency_code')
+                    .select('id, amount, category, merchant, description, created_at, type, is_one_off, is_verified, bank_account_id, currency_code, exclude_from_budget')
                     .eq('user_id', user.id)
                     .gte('created_at', windowStart.toISOString())
                     .lte('created_at', now.toISOString())
@@ -301,21 +301,23 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                 total_monthly_needed?: number;
                 currency_code?: string | null;
                 obligations?: {
+                    name?: string | null;
                     monthly_needed?: number;
                     currency_code?: string | null;
                 }[];
             } | null;
             let monthlyBillsNeed = 0;
+            let monthlyObligationFloors: Record<'Housing' | 'Bills', number> | undefined;
             if (Array.isArray(obligation?.obligations)) {
                 const convertedBills = await Promise.all(obligation.obligations.map(async (row) => {
                     const amount = Math.max(0, Number(row.monthly_needed) || 0);
                     const from = String(row.currency_code ?? currencyCode).toUpperCase();
-                    if (amount <= 0 || from === currencyCode.toUpperCase()) return amount;
+                    if (amount <= 0 || from === currencyCode.toUpperCase()) return { name: row.name, amount };
                     const converted = await convertMajorDebt(amount, from, currencyCode);
                     if (!converted) throw new Error(`Could not convert obligation from ${from}`);
-                    return converted.converted;
+                    return { name: row.name, amount: converted.converted };
                 }));
-                monthlyBillsNeed = convertedBills.reduce((sum, amount) => sum + amount, 0);
+                monthlyObligationFloors = budgetObligationFloors(convertedBills);
             } else {
                 monthlyBillsNeed = Number(obligation?.total_monthly_needed ?? 0) || 0;
                 const from = String(obligation?.currency_code ?? currencyCode).toUpperCase();
@@ -364,6 +366,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                 monthlyBillsNeed,
                 // Subscriptions already signed up for are a floor, never a cut.
                 committedMonthly: await loadCommittedMonthly(user.id, currencyCode),
+                monthlyObligationFloors,
                 // Shared goals expose the group's full target but not this
                 // member's promised share, so only personal requirements can be
                 // protected without inventing an allocation.

@@ -19,6 +19,7 @@
 import { Audio } from 'expo-av';
 
 import { getAtlasResponse, isAtlasErrorReply, type AtlasFinancialContext } from './gemini_v2';
+import type { SolonVerdictSignal } from './solon/verdictSignal';
 import {
     transcribeAudioDetailed,
     type TranscribeOptions,
@@ -83,6 +84,14 @@ const ATLAS_TIMEOUT_MS = 20_000;
 /** Delay before speaking a thinking filler during a slow brain turn. */
 export const THINKING_FILLER_DELAY_MS = 2_500;
 
+/**
+ * Delay before the character brings out their finance prop (scroll, ledger,
+ * calculator...) while the brain turn runs. Short enough that every real lookup
+ * shows it, long enough that an instant answer doesn't flash a prop in and out
+ * (the lift-in animation takes ~480 ms).
+ */
+export const FINANCE_PROP_DELAY_MS = 700;
+
 
 export type CallState = VoiceCallState;
 
@@ -91,6 +100,10 @@ export interface VoiceTurnResult {
     transcript_in: string;
     transcript_out: string;
     history: ChatTurn[];
+    /** Solon's go / wait / skip on a spend; null on every other reply. Drives the character's mood. */
+    verdict?: SolonVerdictSignal | null;
+    /** The server's word on whether this call is swearing; null when it did not say. Gates the middle finger. */
+    swearing?: boolean | null;
 }
 
 // Single shared recorder. The screen guarantees only one listen (foreground or
@@ -462,7 +475,7 @@ export async function brainTurn(
 
     const nextHistory = appendTurn(appendTurn(history, 'user', transcript_in), 'model', reply);
 
-    return { empty: false, transcript_in, transcript_out: reply, history: nextHistory };
+    return { empty: false, transcript_in, transcript_out: reply, history: nextHistory, verdict: resp.verdict ?? null, swearing: resp.solon_swearing ?? null };
 }
 
 /**

@@ -4,7 +4,8 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import LottieView from 'lottie-react-native';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Lightbulb, Sparkles } from 'lucide-react-native';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { NavigationContext } from '@react-navigation/native';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -26,6 +27,8 @@ import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency'
 import { uint8ArrayToBase64 } from '../lib/base64';
 import { deletePickerCacheCopies, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, readCapturedScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
 import { track } from '../lib/analytics';
+import { logDelayBucket, safeEmit } from '../lib/analyticsPolicy';
+import { beginExpenseJourney, classifyExpenseError, type JourneyHandle } from '../lib/expenseJourney';
 import {
     acknowledgeWebAuditLoaded,
     createAnalysisRunTracker,
@@ -275,6 +278,12 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
     const [itemizedLines, setItemizedLines] = useState<ItemizedLine[]>([]);
     const [backfillStatus, setBackfillStatus] = useState<BackfillStatus>('none');
     const [backfillResult, setBackfillResult] = useState<{ inserted: number; skipped: number } | null>(null);
+    // Analytics (schema 2): the backfill offer is an expense journey (surface
+    // statement_backfill), tied to the analysis result whose lines it offers.
+    const backfillJourneyRef = useRef<{ journey: JourneyHandle; lines: ItemizedLine[] } | null>(null);
+    const backfillJourneyEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    /** The route copy is out of focus (left for another screen, still mounted). */
+    const backfillBlurredRef = useRef(false);
     // Spending Score — computed from the SAME analysis payload the custom
     // budget is built from, so the score, the breakdown and the plan below
     // always tell one consistent story (lib/statementAnalysis).
@@ -359,6 +368,20 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
             analysisRuns.begin();
         };
     }, [analysisRuns]);
+    // Analytics: leaving ends an open backfill journey a tick later (StrictMode's
+    // dev re-run of this effect cancels that, so only a real unmount ends it).
+    useEffect(() => {
+        if (backfillJourneyEndTimerRef.current) {
+            clearTimeout(backfillJourneyEndTimerRef.current);
+            backfillJourneyEndTimerRef.current = null;
+        }
+        return () => {
+            backfillJourneyEndTimerRef.current = setTimeout(() => {
+                backfillJourneyEndTimerRef.current = null;
+                backfillJourneyRef.current?.journey.end({ exitVia: 'unmount' });
+            }, 0);
+        };
+    }, []);
     /** The live "look for a handed-over audit" function, present while the handoff effect is subscribed. */
     const takeWebAuditRef = useRef<(() => void) | null>(null);
     /**
@@ -1351,6 +1374,10 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
     const handleBackfillActivity = async () => {
         if (!user || itemizedLines.length === 0) return;
         setBackfillStatus('saving');
+        // Analytics: one attempt and one save try per tap on "Add to Recent Activity".
+        const journey = backfillJourneyRef.current?.journey ?? null;
+        const saveTry = journey?.beginAttempt('statement_import').beginSave() ?? null;
+        journey?.stage('saving_server');
         // Counted outside the try: a later chunk can fail after earlier ones
         // landed, and the dashboard must still hear about those.
         let inserted = 0;
@@ -1426,11 +1453,38 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
 
             setBackfillResult({ inserted, skipped });
             setBackfillStatus('done');
-            track('statement_backfill_accepted', { inserted, skipped });
+            safeEmit(() => track('statement_backfill_accepted', {
+                inserted, skipped, ...(journey?.id ? { journey_id: journey.id } : {}),
+            }));
+            // Analytics: the save try (the statement's span as day buckets only), then the journey's end.
+            safeEmit(() => {
+                const days = itemizedLines.map((line) => line.date).sort();
+                saveTry?.result({
+                    outcome: inserted === 0 && skipped > 0 ? 'duplicates_only' : 'server_confirmed',
+                    items: { saved: inserted, duplicate: skipped },
+                    ...(days.length > 0 ? { logDelayNewest: logDelayBucket(days[days.length - 1]) } : {}),
+                    ...(days.length > 1 ? { logDelayOldest: logDelayBucket(days[0]) } : {}),
+                });
+                journey?.end();
+            });
         } catch (e: any) {
             if (__DEV__) console.warn('[Import] activity backfill failed:', e?.message ?? e);
             setBackfillStatus('offer');
             Alert.alert('Could not add history', 'We could not add those transactions. Please try again.');
+            // Analytics: the offer comes back, so the journey stays open, also
+            // on the route copy left for another tab (the offer is still there
+            // when it is back). Only an unmounted screen ends it here: its
+            // unmount end was held back while the save ran.
+            safeEmit(() => {
+                const code = classifyExpenseError(e);
+                saveTry?.result({
+                    outcome: 'failed',
+                    errorCode: code.error_code,
+                    errorStatus: code.error_status,
+                    ...(inserted > 0 ? { items: { saved: inserted } } : {}),
+                });
+                if (!mountedRef.current) journey?.end({ exitVia: 'unmount' });
+            });
         } finally {
             if (inserted > 0) emitDashboardInvalidate('statement-backfill');
         }
@@ -1781,6 +1835,72 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
     // A v2 result with no number: the sheet offers one thing (upload another
     // statement), so the v1 plan, bills and Apply below are not shown.
     const v2Ineligible = scoreV2View != null && !scoreV2View.eligible;
+
+    // Analytics: the backfill journey starts when its offer card shows, once per
+    // analysis result (the same result's offer back after a failed save, or on
+    // the route copy's return from another tab, goes on with it), and ends
+    // unmount-style when the screen resets for a new run.
+    const backfillOfferShown = !v2Ineligible && backfillStatus === 'offer';
+    const syncBackfillJourney = () => {
+        const open = backfillJourneyRef.current;
+        if (backfillOfferShown) {
+            if (open && open.lines === itemizedLines && !open.journey.isEnded()) return;
+            open?.journey.end({ exitVia: 'unmount' });
+            // The route copy out of focus: nobody sees the offer until it is back.
+            if (backfillBlurredRef.current) return;
+            backfillJourneyRef.current = {
+                journey: beginExpenseJourney({
+                    surface: 'statement_backfill',
+                    startKind: 'system_offer',
+                    entryPoint: 'statement_import_offer',
+                    host: acceptWebAudit ? 'route' : 'dashboard_modal',
+                    userId: user?.id ?? null,
+                }),
+                lines: itemizedLines,
+            };
+        } else if (backfillStatus === 'none' && open) {
+            open.journey.end({ exitVia: 'unmount' });
+            backfillJourneyRef.current = null;
+        }
+    };
+    const syncBackfillJourneyRef = useRef(syncBackfillJourney);
+    syncBackfillJourneyRef.current = syncBackfillJourney;
+    useEffect(() => {
+        syncBackfillJourneyRef.current();
+    }, [backfillOfferShown, backfillStatus, itemizedLines, acceptWebAudit, user?.id]);
+    // The route copy (/import) is a tab screen, so leaving it does not unmount
+    // it, and the offer is still there when it is back: one analysis result is
+    // one journey (expense_contract.md §5.7), so losing focus never ends it and
+    // coming back never starts a second one. Focus only starts a journey the
+    // blurred screen held back (a new result while away, or the open one ended
+    // elsewhere). A route copy never closed is ended by launch reconstruction.
+    // The dashboard modal copy has no focus events. useContext never throws;
+    // with no navigator, no events.
+    const navigation = useContext(NavigationContext);
+    useEffect(() => {
+        if (!acceptWebAudit || !navigation) return undefined;
+        const unsubscribe: (() => void)[] = [];
+        try {
+            unsubscribe.push(navigation.addListener('blur', () => safeEmit(() => {
+                backfillBlurredRef.current = true;
+            })));
+            unsubscribe.push(navigation.addListener('focus', () => safeEmit(() => {
+                backfillBlurredRef.current = false;
+                syncBackfillJourneyRef.current();
+            })));
+        } catch {
+            // no focus events: the journey ends on unmount, as for the modal copy
+        }
+        return () => {
+            for (const off of unsubscribe) {
+                try {
+                    off();
+                } catch {
+                    // never reaches the screen
+                }
+            }
+        };
+    }, [acceptWebAudit, navigation]);
     const shownScore = scoreV2View ? scoreV2View.score : (statementScore?.score ?? null);
     const shownBaseline = scoreV2View ? firstStatementScoreV2 : firstStatementScore;
     const scoreDelta =
@@ -2173,7 +2293,10 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                                 </Pressable>
                                 <Pressable
                                     style={importStyles.backfillSecondaryBtn}
-                                    onPress={() => setBackfillStatus('dismissed')}
+                                    onPress={() => {
+                                        setBackfillStatus('dismissed');
+                                        backfillJourneyRef.current?.journey.end({ exitVia: 'not_now' });
+                                    }}
                                     accessibilityRole="button"
                                 >
                                     <Text style={importStyles.backfillSecondaryText}>Not now</Text>
@@ -2467,7 +2590,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
             {proSheet.element}
             <ProPaywallModal
                 visible={paywallTrigger !== null}
-                trigger={paywallTrigger ?? undefined}
+                trigger={paywallTrigger ?? 'bank_import'}
                 onClose={() => setPaywallTrigger(null)}
                 onSubscribe={async () => {
                     const { isPro: refreshedIsPro } = await getSubscriptionStatus({ forceSync: true });

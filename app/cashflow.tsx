@@ -453,6 +453,7 @@ export default function CashflowScreen() {
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}
                 onSubscribe={handleSubscribed}
+                trigger="cashflow"
             />
         </SafeAreaView>
     );

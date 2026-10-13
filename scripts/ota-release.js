@@ -9,7 +9,7 @@ const { deriveRequiredPublicNames, findMissingInlinedVars, OPTIONAL_NAMES } = re
 
 const ROOT = path.resolve(__dirname, '..');
 const RECEIPT = 'ota-verified.json';
-const CONFIG_NAMES = ['POSTHOG_PROJECT_TOKEN', 'POSTHOG_HOST', 'APPSFLYER_DEV_KEY', 'APPSFLYER_APP_ID'];
+const CONFIG_NAMES = ['POSTHOG_PROJECT_TOKEN', 'POSTHOG_HOST'];
 // Optional config values still affect the resolved manifest and must be sealed.
 const OPTIONAL_CONFIG_NAMES = ['STASH_SWIPE_ONBOARDING'];
 const hash = (value) => createHash('sha256').update(value).digest('hex');

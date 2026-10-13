@@ -45,7 +45,32 @@ it('saves through one atomic RPC with a stable request ID, then announces succes
     expect(result.reply).toBe("Logged £15 at Sainsbury's, under Food.");
     expect(result.saved).toMatchObject({ id: 'transaction-id', amount: 15, merchant: "Sainsbury's", category: 'Food' });
     expect(emitDashboardInvalidate).toHaveBeenCalledTimes(1);
-    expect(afterVoiceExpenseLogged).toHaveBeenCalledWith('user-1', expect.objectContaining({ id: 'transaction-id', amount: 15 }), 'siri');
+    // No journey context from a caller that gives none (analytics only).
+    expect(afterVoiceExpenseLogged).toHaveBeenCalledWith('user-1', expect.objectContaining({ id: 'transaction-id', amount: 15 }), 'siri', undefined);
+});
+
+it('passes the caller\'s expense journey on to the logged-expense effects', async () => {
+    const ctx = { journeyId: '4d3c2b1a-0f9e-4d8c-b7a6-a5f4e3d2c1b0' };
+    await performSiriAction(request(), 'user-1', () => true, 'dictation', ctx);
+    expect(afterVoiceExpenseLogged).toHaveBeenCalledWith('user-1', expect.objectContaining({ id: 'transaction-id' }), 'dictation', ctx);
+});
+
+it('reports how far the save got (analytics only): parsing, parsed, then save_sent right before the RPC', async () => {
+    const stages: string[] = [];
+    (supabase.rpc as jest.Mock).mockImplementation(async () => { stages.push('rpc'); return { data: 'transaction-id', error: null }; });
+    await performSiriAction(request(), 'user-1', () => true, 'dictation', { onStage: (s) => stages.push(s) });
+    expect(stages).toEqual(['parsing', 'parsed', 'save_sent', 'rpc']);
+});
+
+it('stops at parsing when the words are not one purchase, and a throwing stage callback never changes the save', async () => {
+    const stages: string[] = [];
+    const req = { ...request(), text: 'hello there' };
+    await expect(performSiriAction(req, 'user-1', () => true, 'dictation', { onStage: (s) => stages.push(s) })).rejects.toThrow();
+    expect(stages).toEqual(['parsing']);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    const result = await performSiriAction(request(), 'user-1', () => true, 'dictation', { onStage: () => { throw new Error('analytics'); } });
+    expect(result.saved?.id).toBe('transaction-id');
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
 });
 
 it('files the expense where this user files that shop, not where a keyword rule would', async () => {
@@ -53,7 +78,7 @@ it('files the expense where this user files that shop, not where a keyword rule 
     const result = await performSiriAction(request(), 'user-1', () => true, 'dictation');
     expect(supabase.rpc).toHaveBeenCalledWith('log_siri_expense', expect.objectContaining({ p_category: 'Shopping' }));
     expect(result.reply).toBe("Logged £15 at Sainsbury's, under Shopping.");
-    expect(afterVoiceExpenseLogged).toHaveBeenCalledWith('user-1', expect.anything(), 'dictation');
+    expect(afterVoiceExpenseLogged).toHaveBeenCalledWith('user-1', expect.anything(), 'dictation', undefined);
 });
 
 it('uses a learned category but never a transfer-only one', async () => {

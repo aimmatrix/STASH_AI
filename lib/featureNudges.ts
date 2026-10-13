@@ -84,6 +84,19 @@ export const NUDGE_KEYS = {
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];
 
+// The optional feedback prompt's two rows (lib/feedbackPrompt.ts,
+// components/FeedbackPromptCard.tsx). Deliberately OUTSIDE NUDGE_KEYS, so
+// resetAllNudges ("Reset tips" in Profile → App & security) never touches them:
+// resetting tips must not re-enable a prompt the user stopped, or re-ask the
+// once-per-account "How did you first hear about Stash?" question.
+/** Written after the 3rd lifetime "Not now": the prompt never shows again. */
+export const FEEDBACK_PROMPT_STOP_KEY = 'feedback_prompt_stop_v1';
+/** Written when the discovery question is answered or waved away with "Not now". */
+export const FEEDBACK_DISCOVERY_DONE_KEY = 'feedback_discovery_done_v1';
+
+/** Every key hasSeenNudge / markNudgeSeen accept: the tips plus the two feedback rows. */
+export type NudgeStateKey = NudgeKey | typeof FEEDBACK_PROMPT_STOP_KEY | typeof FEEDBACK_DISCOVERY_DONE_KEY;
+
 export type NudgeReason = 'dismissed' | 'acted';
 
 const ALL_NUDGE_KEYS: NudgeKey[] = Object.values(NUDGE_KEYS);
@@ -98,7 +111,7 @@ const TABLE = 'user_nudge_state';
  * about always inspecting `{ error }` from supabase — on error we fail
  * closed so we don't show a tip we shouldn't.
  */
-export async function hasSeenNudge(userId: string, key: NudgeKey): Promise<boolean> {
+export async function hasSeenNudge(userId: string, key: NudgeStateKey): Promise<boolean> {
     if (!userId) return true;
     try {
         const { data, error } = await supabase
@@ -125,7 +138,7 @@ export async function hasSeenNudge(userId: string, key: NudgeKey): Promise<boole
  */
 export async function markNudgeSeen(
     userId: string,
-    key: NudgeKey,
+    key: NudgeStateKey,
     reason: NudgeReason,
 ): Promise<void> {
     if (!userId) return;
@@ -148,7 +161,8 @@ export async function markNudgeSeen(
 
 /**
  * QA / "Reset feature tips" helper — removes every nudge row for a user so
- * every tip is eligible to show again on the next mount.
+ * every tip is eligible to show again on the next mount. Only NUDGE_KEYS: the
+ * feedback prompt's stop and discovery rows are never reset.
  */
 export async function resetAllNudges(userId: string): Promise<void> {
     if (!userId) return;

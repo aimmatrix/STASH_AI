@@ -42,6 +42,7 @@ import { Text } from '../components/Text';
 import { moneyFont } from '../constants/designTokens';
 import { useProStatus } from '../context/ProStatusContext';
 import { track } from '../lib/analytics';
+import { noteBusySurface } from '../lib/analyticsBus';
 import { getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { getSubscriptionStatus } from '../lib/subscription';
 import { subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
@@ -112,6 +113,15 @@ export const PromoBanner = React.memo(function PromoBanner() {
     const dismissedThisMount = useRef(new Set<DismissKey>());
 
     useEffect(() => subscribeToSubscriptionChanges(() => setRecheck(n => n + 1)), []);
+
+    // The countdown, expired and offer cards are a Pro conversion moment: while one
+    // is up, the optional feedback prompt (components/FeedbackPromptCard.tsx) stays
+    // away instead of talking over it. Only a flag; nothing here changes the banner.
+    const shownPhase = shown ? shown.phase : null;
+    useEffect(() => {
+        noteBusySurface('promo_banner', shownPhase != null && shownPhase !== 'quiet');
+    }, [shownPhase]);
+    useEffect(() => () => noteBusySurface('promo_banner', false), []);
 
     useEffect(() => {
         let cancelled = false;

@@ -1164,7 +1164,7 @@ describe('review 8: the user\'s local day', () => {
     it('the proxy reads the profile zone when user signals are missing', () => {
         const proxy = fs.readFileSync(path.join(__dirname, '../supabase/functions/gemini-proxy/index.ts'), 'utf8');
         expect(proxy).toMatch(/from\('profiles'\)\.select\('timezone'\)\.eq\('id', authContext\.user\.id\)/);
-        expect(proxy).toMatch(/memoryTodayIso = localDateIso\(Date\.now\(\), profileZone\)/);
+        expect(proxy).toMatch(/memoryTodayIso \?\?= localDateIso\(Date\.now\(\), profileZone\)/);
     });
 });
 
@@ -1441,6 +1441,7 @@ describe('B6: a forget confirmation is pending, not done', () => {
         const proxy = fs.readFileSync(path.join(__dirname, '../supabase/functions/gemini-proxy/index.ts'), 'utf8');
         const post = proxy.slice(proxy.indexOf("if (action === 'atlas_chat' && atlasTurnInput) {"));
         expect(post.indexOf('sanitizeMemoryOps(')).toBeLessThan(post.indexOf('finalizeAtlasResponse('));
-        expect(post).toMatch(/forgetPending: sanitizedMemory\?\.forget\?\.scope \?\? null/);
+        expect(post.indexOf('sanitizeMemoryOpsV2(')).toBeLessThan(post.indexOf('finalizeAtlasResponse('));
+        expect(post).toMatch(/forgetPending: \(sanitizedMemoryV2\?\.forget \?\? sanitizedMemory\?\.forget\)\?\.scope \?\? null/);
     });
 });

@@ -35,6 +35,7 @@ import {
     SOLON_SWEAR_ROW_TITLE,
     SOLON_SWEARING_MIN_NATIVE_VERSION,
     SOLON_SWEARING_UI_STRINGS,
+    solonSwearingActive,
     solonSwearingAvailable,
 } from '../lib/solonSwearing';
 
@@ -58,6 +59,22 @@ describe('isSwearingOn', () => {
         expect(isSwearingOn('2026-10-06T18:00:00.000Z')).toBe(true);
         expect(isSwearingOn('2026-10-06 18:00:00+00')).toBe(true);
         for (const v of [null, undefined, '', ' ', 'true', true, 1, {}]) expect(isSwearingOn(v)).toBe(false);
+    });
+});
+
+describe('solonSwearingActive (what the middle finger asks)', () => {
+    const on = { confirmed: true, style: 'roast', nativeVersion: '2.3.3' };
+
+    it('is on only with the 18+ answer, Roast me, and a binary rated for it', () => {
+        expect(solonSwearingActive(on)).toBe(true);
+        expect(solonSwearingActive({ ...on, confirmed: false })).toBe(false);
+        // The server only swears at the roast tone.
+        for (const style of ['gentle', 'balanced', 'direct', null, undefined]) {
+            expect(solonSwearingActive({ ...on, style })).toBe(false);
+        }
+        for (const nativeVersion of ['2.3.1', null, 'abc']) {
+            expect(solonSwearingActive({ ...on, nativeVersion })).toBe(false);
+        }
     });
 });
 

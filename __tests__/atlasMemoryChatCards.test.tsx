@@ -75,7 +75,7 @@ describe('MemoryOptInCard', () => {
 
     it('explains what, why and where to review, shows the fact, and offers one primary action', () => {
         const ui = setup();
-        expect(ui.getByText(/Atlas can remember things you tell it, like upcoming payments/)).toBeTruthy();
+        expect(ui.getByText(/Atlas automatically keeps useful things you tell it: plans you're considering, bills coming up, and preferences or habits you mention/)).toBeTruthy();
         expect(ui.getByText(/Profile → Atlas memory/)).toBeTruthy();
         expect(ui.getByText('Tuition payment due')).toBeTruthy();
         expect(ui.getByText('Turn on memory')).toBeTruthy();
@@ -287,5 +287,90 @@ describe('MemoryFocusChip', () => {
         expect(ui.getByText('About: Tuition payment due')).toBeTruthy();
         fireEvent.press(ui.getByTestId('memory-focus-clear'));
         expect(onClear).toHaveBeenCalled();
+    });
+});
+
+// ── Atlas memory V2 ─────────────────────────────────────────────────────────
+
+describe('MemoryNotice (V2)', () => {
+    it('several things saved in one reply is ONE line with the count', () => {
+        const ui = render(<MemoryNotice kind="saved" count={3} onPress={jest.fn()} />);
+        expect(ui.getByText('Saved 3 things to Atlas memory')).toBeTruthy();
+        expect(ui.getByTestId('memory-notice-saved').props.accessibilityLabel).toBe('Saved 3 things to Atlas memory');
+        expect(ui.queryByText('Saved to Atlas memory')).toBeNull();
+    });
+
+    it('one saved (count 1, 0 or missing) is the single-save line', () => {
+        for (const count of [1, 0, undefined]) {
+            const ui = render(<MemoryNotice kind="saved" count={count} onPress={jest.fn()} />);
+            expect(ui.getByText('Saved to Atlas memory')).toBeTruthy();
+            ui.unmount();
+        }
+    });
+
+    it.each([
+        ['changed', 'Updated in Atlas memory'],
+        ['full', 'Atlas memory is full'],
+    ] as const)('%s is a tappable line that opens Profile -> Atlas memory', (kind, text) => {
+        const onPress = jest.fn();
+        const ui = render(<MemoryNotice kind={kind} onPress={onPress} />);
+        fireEvent.press(ui.getByText(text));
+        expect(onPress).toHaveBeenCalledTimes(1);
+        expect(ui.getByTestId(`memory-notice-${kind}`).props.accessibilityHint).toBe('Opens Atlas memory in your profile');
+    });
+
+    it('stays quiet: a small muted line that wraps, never a button-sized block that competes with Send', () => {
+        const ui = render(<MemoryNotice kind="full" onPress={jest.fn()} />);
+        const style = StyleSheet.flatten(ui.getByTestId('memory-notice-full').props.style);
+        expect(style.minHeight).toBeLessThanOrEqual(28);
+        expect(style.flexWrap).toBe('wrap');
+        expect(style.backgroundColor).toBeUndefined();
+        expect(StyleSheet.flatten(ui.getByText('Atlas memory is full').props.style).fontSize).toBeLessThanOrEqual(12);
+    });
+});
+
+describe('MemoryOptInCard (V2)', () => {
+    const V2_CANDIDATE: MemoryCandidate = {
+        kind: 'intention', fact: 'Considering a console', subject: 'console', amount: 400, currency_code: 'GBP',
+        due_date: null, due_text: 'next month', due_precision: 'month', recurrence: null, certainty: 'tentative',
+        v: 2, entity_key: 'console', aliases: ['ps5'], occurrence_key: null, intent_strength: 'considering',
+        condition_text: null, reason_text: null, amount_basis: 'budget', review_after: '2026-12-01',
+        time: { precision: 'month', due_date: null, window_start: '2026-11-01', window_end: '2026-11-30', text: 'next month', anchor_date: '2026-10-10', time_zone: 'Europe/London' },
+    };
+
+    it('says Atlas keeps useful things on its own, in one card, and where to review or delete them', () => {
+        const ui = render(<MemoryOptInCard candidate={V2_CANDIDATE} turnRef="turn-ref-12345678" outcomeKey="offer:u:v2" />);
+        const body = ui.getByText(/Atlas automatically keeps useful things you tell it/);
+        const text = String(body.props.children).replace(/\s+/g, ' ');
+        expect(text).toContain("plans you're considering");
+        expect(text).toContain('bills coming up');
+        expect(text).toContain('preferences or habits you mention');
+        expect(text).toContain('review or delete them in Profile → Atlas memory');
+        // One card, one primary action, no per-fact approval, no extra modal.
+        expect(ui.getAllByRole('button').map((b) => b.props.testID)).toEqual(['memory-optin-turn-on', 'memory-optin-not-now']);
+    });
+
+    it('shows the V2 candidate as the same plain statement Profile will show', () => {
+        const ui = render(<MemoryOptInCard candidate={V2_CANDIDATE} turnRef="turn-ref-12345678" outcomeKey="offer:u:v2b" />);
+        expect(ui.getByText('Considering a console')).toBeTruthy();
+        expect(ui.getByText(/^about .?£400.? · November 2026$/)).toBeTruthy();
+    });
+
+    it('turning memory on saves a V2 candidate through the V2 RPC', async () => {
+        mockRpc.mockImplementation((name: string) => Promise.resolve(
+            name === 'atlas_memory_set_enabled'
+                ? { data: { enabled: true, generation: 0 }, error: null }
+                : { data: { saved: [{ id: ID_A, fact: 'Considering a console', revision: 1 }] }, error: null },
+        ));
+        const ui = render(<MemoryOptInCard candidate={V2_CANDIDATE} turnRef="turn-ref-12345678" outcomeKey="offer:u:v2c" conversationId="0b6f9f1e-3f0c-4a53-9d0a-0000000000c1" />);
+        await act(async () => { fireEvent.press(ui.getByTestId('memory-optin-turn-on')); });
+        await settle();
+        expect(mockRpc.mock.calls.map((c) => c[0])).toEqual(['atlas_memory_set_enabled', 'atlas_memory_save_from_offer_v2']);
+        expect(mockRpc.mock.calls[1][1]).toMatchObject({
+            p_turn_ref: 'turn-ref-12345678',
+            p_conversation_id: '0b6f9f1e-3f0c-4a53-9d0a-0000000000c1',
+            p_candidate: { v: 2, kind: 'intention', entity_key: 'console', intent_strength: 'considering', time: { precision: 'month' } },
+        });
+        expect(ui.queryByTestId('memory-optin-saved')).not.toBeNull();
     });
 });

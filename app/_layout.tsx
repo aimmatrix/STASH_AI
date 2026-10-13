@@ -45,6 +45,7 @@ import { PendingReferralRedemptionHost } from '../components/referral/PendingRef
 import { AnimatedSplashScreen, SPLASH_QUICK_MS, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { markFullSplashSeen, readSplashMode } from '../lib/splashPrefs';
 import { ExpenseLoggedToast } from '../components/ExpenseLoggedToast';
+import { FeedbackPromptHost } from '../components/FeedbackPromptCard';
 import { BiometricVault, useVaultUnlocked } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { PlanDaySheet } from '../components/PlanDaySheet';
@@ -54,7 +55,12 @@ import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
 import { RoundupToast } from '../components/RoundupToast';
 import { scheduleAppRatingNotification, scheduleWeeklySummaryNotification } from '../lib/notificationService';
 import { runEnvCheck } from '../lib/envCheck';
-import { initAppsFlyer } from '../lib/appsflyer';
+import {
+  initInstallAttribution,
+  recordCodeTouch,
+  recordDeepLinkTouch,
+  syncAttributionToProfile,
+} from '../lib/installAttributionCapture';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { UpdateAvailableBanner } from '../components/UpdateAvailableBanner';
@@ -74,6 +80,7 @@ import { GoalsProvider } from '../hooks/useGoals';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
 import { restoreDeadLetterOnNewBuild, startAutoSync } from '../lib/offlineQueue';
+import { recoverInterruptedExpenseJourneys } from '../lib/expenseJourney';
 import { currentAppVersion } from '../lib/whatsNew';
 import { maybeRequestReview, openReviewFlow } from '../lib/reviewPrompt';
 import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/referral';
@@ -564,6 +571,24 @@ try {
 }
 
 /**
+ * Analytics: end the expense journeys an earlier launch left open
+ * (lib/expenseJourney.ts), once per real (non-anonymous) account per launch.
+ * Never awaited, and never throws into the offline-sync effect that calls it.
+ */
+export function recoverExpenseJourneysOnce(
+  user: { id: string; is_anonymous?: boolean } | null | undefined,
+  recoveredFor: { current: string | null },
+): void {
+  try {
+    if (!user || user.is_anonymous === true || recoveredFor.current === user.id) return;
+    recoveredFor.current = user.id;
+    void recoverInterruptedExpenseJourneys(user.id);
+  } catch {
+    // analytics never reaches the offline sync
+  }
+}
+
+/**
  * Quick add and quick subscription, drawn only while the biometric vault is
  * unlocked. Both present through ScreenOverlay (zIndex 10000), which sits ABOVE
  * the vault's lock card, and the vault re-locks every time the app is
@@ -692,15 +717,13 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     setBalanceCheckInSource(null);
   }, [realUserId]);
 
-  // AppsFlyer: start the SDK once the app is actually interactive, not at
-  // module load, so nothing it does lands on the splash screen (whether it
-  // asks for tracking permission first is lib/appsflyer.ts's call). No user
-  // needed: the install is what's being attributed, and sign-in later attaches
-  // the customer user id via identifyUser(). No-ops entirely on Android, in
-  // Expo Go, and in any build without the AppsFlyer keys.
+  // Install attribution (lib/installAttribution.ts): once the app is actually interactive, not
+  // at module load, so nothing it does lands on the splash screen. The Play Install Referrer is
+  // read (Android) and the baseline source record is written. Nothing here may throw; the record
+  // stays 'unknown' if a source is missing.
   useEffect(() => {
     const timer = setTimeout(() => {
-      void initAppsFlyer();
+      void initInstallAttribution();
     }, SPLASH_TOTAL_MS);
     return () => clearTimeout(timer);
   }, []);
@@ -708,8 +731,12 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // Start auto-sync of offline queue when user is authenticated.
   // Banner + dashboard listen to offline events emitted by flushQueue;
   // keep this callback for dev visibility (synced/failed).
+  // Analytics: expense journeys a previous launch left open end here, once per
+  // real account per launch (lib/expenseJourney.ts; never awaited).
+  const journeysRecoveredForRef = useRef<string | null>(null);
   useEffect(() => {
     if (!user) return;
+    recoverExpenseJourneysOnce(user, journeysRecoveredForRef);
     let stopSync: (() => void) | null = null;
     let cancelled = false;
     // Rows the server rejected on an older build get one clean retry on a new
@@ -756,6 +783,9 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     realUserSyncedForRef.current = userId;
     refreshScanAllowance(userId).catch(() => {});
     syncAnalyticsTraits(userId).catch(() => {});
+    // The install's source record (lib/installAttributionCapture.ts) goes onto
+    // this real account's profile once per account.
+    syncAttributionToProfile().catch(() => {});
   }, [userId, userIsAnonymous]);
 
   // streak_7d App Store review trigger — fires once per launch IF the user
@@ -1085,6 +1115,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       />
       <RoundupToast />
       <ExpenseLoggedToast />
+      <FeedbackPromptHost />
       {/* An invite share with no username asks for one here (D17 moved the
           ask from sign-up to the first share; lib/usernamePrompt.ts). Real
           accounts only: the anonymous scan session never shares. */}
@@ -1214,7 +1245,12 @@ export default function RootLayout() {
       if (shouldAttribute(url)) {
         try {
           const attribution = parseDeepLinkAttribution(url);
-          if (attribution) Analytics.deepLinkOpened(attribution);
+          if (attribution) {
+            Analytics.deepLinkOpened(attribution);
+            // A campaign utm may claim acquisition (never email / push /
+            // lifecycle, which are re-engagement): installAttribution.ts.
+            recordDeepLinkTouch(attribution);
+          }
         } catch {
           // Analytics must never crash the app.
         }
@@ -1264,6 +1300,10 @@ export default function RootLayout() {
             const alreadyPending = await getPendingWebAuditCode() === webAuditCode;
             if (!(await setPendingWebAuditCode(webAuditCode)) || alreadyPending) return;
             Analytics.webAudit({ stage: 'captured', via: 'link' });
+            // Opening a web money-check hand-off is the visitor's own action:
+            // the strongest evidence of where this account came from. The code
+            // itself is never recorded.
+            recordCodeTouch('web_handoff');
           } catch {
             // A lost link is a missed handoff, never a crash.
           }

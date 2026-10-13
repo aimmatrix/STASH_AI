@@ -6,10 +6,7 @@
 jest.mock('expo-calendar', () => ({ requestCalendarPermissionsAsync: jest.fn(), getCalendarsAsync: jest.fn(), getEventsAsync: jest.fn() }));
 jest.mock('expo-haptics', () => ({ notificationAsync: jest.fn(), NotificationFeedbackType: { Success: 'success' } }));
 jest.mock('../lib/analytics', () => ({
-    Analytics: {
-        sharedPlanReviewed: jest.fn(), sharedCommitmentShared: jest.fn(), sharedCommitmentEnded: jest.fn(),
-        sharedCommitmentSnoozed: jest.fn(), sharedPlanFallback: jest.fn(),
-    },
+    Analytics: {},
 }));
 jest.mock('../lib/supabase', () => ({ supabase: { rpc: jest.fn(), from: jest.fn() } }));
 jest.mock('../lib/safeToSpendInputs', () => ({ loadSafeToSpendInputs: jest.fn(() => Promise.reject(new Error('offline'))) }));

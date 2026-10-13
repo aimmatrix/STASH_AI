@@ -55,6 +55,47 @@ export function isSwearingOn(confirmedAt: unknown): boolean {
     return typeof confirmedAt === 'string' && confirmedAt.trim().length > 0 && Number.isFinite(Date.parse(confirmedAt));
 }
 
+/**
+ * Is Solon really swearing right now? The server swears only with the 18+
+ * answer stored AND Roast me as the stored style, and the app allows it only
+ * on a binary whose age rating covers it. Anything the client adds on top of
+ * the swearing (the character's middle finger) asks this, so it never shows
+ * when Solon is not swearing.
+ */
+export function solonSwearingActive(opts: {
+    confirmed: boolean;
+    style: string | null | undefined;
+    nativeVersion: string | null | undefined;
+}): boolean {
+    return opts.confirmed === true && opts.style === 'roast' && solonSwearingAvailable(opts.nativeVersion);
+}
+
+/**
+ * The server's `solon_swearing` on a Solon reply: true or false as sent, null
+ * for anything else (absent on an older server, or malformed), which means
+ * "the server did not say".
+ */
+export function parseSolonSwearing(raw: unknown): boolean | null {
+    return typeof raw === 'boolean' ? raw : null;
+}
+
+/**
+ * Is the call swearing, for what the app adds on top (the middle finger)?
+ * The server's latest word wins: it knows about the owner's test allowlist and
+ * the stored style, which the app's own copies can miss. Until the server has
+ * said (the first turn of a call), or after the user changed the style or the
+ * switch mid-call, the app's own reading stands in. Either way the binary must
+ * be one whose age rating covers it.
+ */
+export function solonSwearingForFinger(opts: {
+    server: boolean | null;
+    local: boolean;
+    nativeVersion: string | null | undefined;
+}): boolean {
+    if (!solonSwearingAvailable(opts.nativeVersion)) return false;
+    return opts.server ?? opts.local;
+}
+
 export const SOLON_SWEAR_ROW_TITLE = 'Let Solon swear';
 export const SOLON_SWEAR_ROW_LINE = 'Strong language. 18+ only.';
 export const SOLON_SWEAR_CONFIRM_TITLE = 'Are you 18 or over?';

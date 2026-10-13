@@ -1,43 +1,5 @@
--- ═══════════════════════════════════════════════════════════════════════════
--- Shared goal planning: members' explicitly shared commitments + an
--- idempotent shared-goal contribution
--- 2026-10-09
---
--- APPLIED 2026-10-10 as version 20261009233341. Apply BY NAME through MCP apply_migration
--- (name: shared_goal_commitments), never `supabase db push`. Requires
--- 20261008220034_goal_plans (applied 2026-10-08). Rehearse first:
---   PGLITE_MODULE=<scratch>/node_modules/@electric-sql/pglite/dist/index.js \
---     node scripts/audit/shared-goal-commitments-smoke.mjs
--- Release order: this migration → app OTA (no edge-function dependency; the
--- gemini-proxy shared-plan rules are optional and the client degrades).
---
--- What a shared commitment is: a member's OWN goal_plans row on a shared goal
--- with shared_with_group = true. It REUSES goal_plans instead of adding a
--- parallel table, which gives three guarantees for free:
---   • one row per (member, goal) → a member can never hold both a private plan
---     and a shared commitment, so the dashboard can never reserve twice;
---   • the canonical reservation rule (lib/goalReserve.ts ReservableGoal.plan,
---     mirrored in cashflow-summary) already reads the VIEWER's own row only, so
---     a commitment holds back only that member's own amount, under the cap;
---   • revision + request-id idempotency, membership revocation and owner-only
---     row RLS are unchanged.
---
--- What other members can see: ONLY through get_shared_goal_plan below, and
--- only these columns: user_id, amount, currency_code, cadence, first_due_date,
--- revision, accepted_at, updated_at (+ a derived recorded total). Never the
--- private reason, constraint note, checkpoint, reminders, snooze or
--- assumptions. A plan that was never explicitly shared is never returned.
---
--- Accepting or revising a commitment records no money and moves no money.
---
--- Rollback (nothing else depends on these until the app ships):
---   drop function if exists public.record_shared_goal_contribution(uuid, numeric, numeric, text, numeric, numeric, text, uuid, uuid);
---   drop function if exists public.get_shared_goal_plan(uuid);
---   drop function if exists public.save_shared_goal_commitment(uuid, numeric, text, date, int, uuid);
---   -- then re-run the save_goal_plan / clear_goal_plan bodies from 20261008220034_goal_plans.sql
---   alter table public.goal_plans drop column if exists shared_at;
---   alter table public.goal_plans drop column if exists shared_with_group;
--- ═══════════════════════════════════════════════════════════════════════════
+-- recovered from production schema_migrations on 2026-10-10 UTC
+-- project inilmwnucqhxdnznlidt; version 20261009233341; name shared_goal_commitments; statements array length 1, joined with newlines
 
 ALTER TABLE public.goal_plans ADD COLUMN IF NOT EXISTS shared_with_group boolean NOT NULL DEFAULT false;
 ALTER TABLE public.goal_plans ADD COLUMN IF NOT EXISTS shared_at timestamptz;
@@ -45,16 +7,6 @@ ALTER TABLE public.goal_plans ADD COLUMN IF NOT EXISTS shared_at timestamptz;
 CREATE INDEX IF NOT EXISTS goal_plans_shared_goal_idx
     ON public.goal_plans (goal_id) WHERE status = 'active' AND shared_with_group;
 
--- ── save_shared_goal_commitment ─────────────────────────────────────────────
--- Create, revise or share the CALLER's own commitment on a shared goal. The
--- owner cannot write another member's commitment: the row is always the
--- caller's (user_id = auth.uid()), there is no user parameter.
---   p_expected_revision: the revision the member reviewed (NULL = expects no
---     active plan). Mismatch → revision_conflict with the caller's own row.
---   p_request_id: one per "Share my commitment" tap; a replay returns the
---     stored row (duplicate = true) and changes nothing.
--- The caller's private fields (reason, constraint note, checkpoint,
--- reminders) are kept untouched and are never returned to anyone else.
 CREATE OR REPLACE FUNCTION public.save_shared_goal_commitment(
     p_goal_id            uuid,
     p_amount             numeric,
@@ -127,7 +79,6 @@ BEGIN
         currency_code     = EXCLUDED.currency_code,
         cadence           = EXCLUDED.cadence,
         first_due_date    = EXCLUDED.first_due_date,
-        -- A checkpoint above a changed target would be invalid; keep it only if it still fits.
         checkpoint_amount = CASE WHEN gp.checkpoint_amount IS NOT NULL
                                   AND gp.checkpoint_amount <= GREATEST(COALESCE(v_goal.target_amount, 0), 0)
                                  THEN gp.checkpoint_amount ELSE NULL END,
@@ -145,7 +96,6 @@ BEGIN
 END;
 $function$;
 
--- The ONLY projection of a goal_plans row other members may see.
 CREATE OR REPLACE FUNCTION public.shared_commitment_json(p goal_plans)
 RETURNS jsonb
 LANGUAGE sql
@@ -164,13 +114,6 @@ AS $function$
     );
 $function$;
 
--- ── get_shared_goal_plan ────────────────────────────────────────────────────
--- Everything a member needs to see the same persisted group plan, without an
--- AI call: verified roster (owner once, then members), explicitly shared
--- commitments of CURRENT members only, each with the member's net recorded
--- amount since that commitment was accepted (contributions − withdrawals, goal
--- currency), and a group-level 30-day activity summary that keeps additions
--- and withdrawals apart. Read-only; the caller must be a member right now.
 CREATE OR REPLACE FUNCTION public.get_shared_goal_plan(p_goal_id uuid)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -250,10 +193,6 @@ BEGIN
 END;
 $function$;
 
--- ── save_goal_plan (replaces 20261008220034) ────────────────────────────────
--- Unchanged except: a SHARED commitment cannot be edited through the private
--- path (that would change what the group sees without the "what members will
--- see" review), and a private save always leaves shared_with_group off.
 CREATE OR REPLACE FUNCTION public.save_goal_plan(
     p_goal_id            uuid,
     p_amount             numeric,
@@ -359,9 +298,6 @@ BEGIN
 END;
 $function$;
 
--- ── clear_goal_plan (replaces 20261008220034) ───────────────────────────────
--- Ending a plan also stops sharing it: a later private plan never reappears
--- in the group plan by accident. Recorded savings and history are untouched.
 CREATE OR REPLACE FUNCTION public.clear_goal_plan(p_goal_id uuid, p_expected_revision int)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -384,18 +320,6 @@ BEGIN
 END;
 $function$;
 
--- ── record_shared_goal_contribution ─────────────────────────────────────────
--- Atomic, idempotent "Add contribution" for a SHARED goal. Replaces the
--- client's add_shared_goal_contribution → sub-goal follow-up UPDATE →
--- adjust_wallet_balance → transactions insert sequence, where a lost response
--- and a retry could record the contribution or debit the wallet twice, and a
--- failed wallet step left the money counted in both places. Here every step
--- happens in ONE transaction keyed by p_request_id: a replay returns the
--- stored contribution (duplicate = true) and touches nothing.
---
---   p_goal_amount   — what lands on the goal, in the GOAL currency
---   p_source_amount / p_source_currency / p_exchange_rate — what was typed
---   p_wallet_amount — the wallet debit, in the caller's PROFILE currency
 CREATE OR REPLACE FUNCTION public.record_shared_goal_contribution(
     p_goal_id         uuid,
     p_goal_amount     numeric,
@@ -431,7 +355,6 @@ BEGIN
         RETURN jsonb_build_object('error', 'invalid_amount', 'message', 'Contribution amount must be greater than zero.');
     END IF;
 
-    -- Replay of a request that already landed: report it, change nothing.
     SELECT * INTO v_existing FROM goal_contributions WHERE contributor_id = v_uid AND request_id = p_request_id;
     IF FOUND THEN
         SELECT current_amount INTO v_new_total FROM goals WHERE id = v_existing.goal_id;
@@ -474,7 +397,6 @@ BEGIN
     RETURNING id INTO v_contribution_id;
 
     IF v_contribution_id IS NULL THEN
-        -- Lost a race with a concurrent replay of the same request.
         SELECT * INTO v_existing FROM goal_contributions WHERE contributor_id = v_uid AND request_id = p_request_id;
         RETURN jsonb_build_object('success', true, 'duplicate', true,
             'contribution_id', v_existing.id, 'recorded_amount', v_existing.amount, 'new_total', v_goal.current_amount);
@@ -484,14 +406,12 @@ BEGIN
     WHERE id = p_goal_id
     RETURNING current_amount INTO v_new_total;
 
-    -- Wallet debit in the caller's profile currency, with adjust_wallet_balance's locking.
     PERFORM 1 FROM profiles WHERE id = v_uid FOR UPDATE;
     UPDATE profiles
     SET manual_wallet_balance = COALESCE(manual_wallet_balance, 0) - p_wallet_amount,
         wallet_balance        = COALESCE(wallet_balance, 0)        - p_wallet_amount
     WHERE id = v_uid;
 
-    -- Audit mirror row (category 'Goal' is excluded from spend), deduped by external_id.
     INSERT INTO transactions (user_id, amount, merchant, category, type, created_at, external_id, currency_code)
     VALUES (v_uid, -p_wallet_amount, 'Contributed to ' || COALESCE(NULLIF(v_goal.name, ''), 'Goal'), 'Goal', 'expense',
             now(), 'goalsave:' || p_request_id::text, v_profile_currency)
@@ -511,7 +431,6 @@ BEGIN
 END;
 $function$;
 
--- PUBLIC execute leaks to anon (repo gotcha). Authenticated + service_role only.
 REVOKE ALL ON FUNCTION public.save_shared_goal_commitment(uuid, numeric, text, date, int, uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.shared_commitment_json(goal_plans) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.get_shared_goal_plan(uuid) FROM PUBLIC, anon;

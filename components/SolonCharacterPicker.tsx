@@ -68,6 +68,8 @@ import {
     solonSwearingAvailable,
 } from '../lib/solonSwearing';
 import { Pressable } from './Pressable';
+import { SolonCharacterAvatar } from './SolonCharacterAvatar';
+import { hasCharacterArt } from './solonAvatar/art';
 import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
 import { Text } from './Text';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -139,12 +141,16 @@ export function SolonCharacterStrip({
                             selected ? styles.cardSelected : styles.cardMuted,
                         ]}
                     >
-                        <Text
-                            style={[styles.emoji, compact ? styles.emojiCompact : null]}
-                            translate={false}
-                        >
-                            {meta.emoji}
-                        </Text>
+                        {hasCharacterArt(id) ? (
+                            <SolonCharacterAvatar character={id} pose="idle" size={compact ? 36 : 48} still />
+                        ) : (
+                            <Text
+                                style={[styles.emoji, compact ? styles.emojiCompact : null]}
+                                translate={false}
+                            >
+                                {meta.emoji}
+                            </Text>
+                        )}
                         <Text
                             style={[styles.name, selected ? styles.nameSelected : null]}
                             numberOfLines={compact ? 2 : 1}
@@ -381,9 +387,13 @@ export function SolonCharacterPickerSheet({
                                     style={[styles.row, isLast ? null : styles.rowDivider]}
                                 >
                                     <View style={[styles.avatar, selected ? styles.avatarSelected : null]}>
-                                        <Text style={styles.avatarEmoji} translate={false}>
-                                            {meta.emoji}
-                                        </Text>
+                                        {hasCharacterArt(id) ? (
+                                            <SolonCharacterAvatar character={id} pose="idle" size={44} still />
+                                        ) : (
+                                            <Text style={styles.avatarEmoji} translate={false}>
+                                                {meta.emoji}
+                                            </Text>
+                                        )}
                                     </View>
                                     <View style={styles.rowBody}>
                                         <Text style={styles.rowName} numberOfLines={1}>

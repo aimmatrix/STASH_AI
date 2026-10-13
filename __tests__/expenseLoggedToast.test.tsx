@@ -62,7 +62,14 @@ jest.mock('../hooks/usePlanWeek', () => ({ usePlanWeek: (...args: unknown[]) => 
 
 const { Analytics } = jest.requireMock('../lib/analytics');
 
-const EVENT = {
+const EVENT: {
+    id: string;
+    userId: string;
+    amount: number;
+    currencySymbol: string;
+    entry: 'home';
+    journeyId?: string;
+} = {
     id: 'txn-1',
     userId: 'u1',
     amount: 3.2,
@@ -148,9 +155,25 @@ describe('ExpenseLoggedToast', () => {
             fireEvent.press(screen.getByTestId('expense-logged-undo'));
             await Promise.resolve();
         });
-        await waitFor(() => expect(deleteTransaction).toHaveBeenCalledWith({ userId: 'u1', id: 'txn-1' }));
-        expect(Analytics.transactionLogUndone).toHaveBeenCalledWith({ entry: 'home' });
+        await waitFor(() => expect(deleteTransaction).toHaveBeenCalledWith({
+            userId: 'u1', id: 'txn-1', analytics: { surface: 'toast_undo', journeyId: undefined },
+        }));
+        expect(Analytics.transactionLogUndone).toHaveBeenCalledWith({ entry: 'home' }, { journey_id: undefined });
         expect(emitDashboardInvalidate).toHaveBeenCalledWith('quick-expense-undo');
+    });
+
+    it('Undo carries the journey that saved the expense (analytics only)', async () => {
+        const journeyId = '3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d';
+        render(<ExpenseLoggedToast />);
+        emit({ journeyId });
+        await act(async () => {
+            fireEvent.press(screen.getByTestId('expense-logged-undo'));
+            await Promise.resolve();
+        });
+        await waitFor(() => expect(deleteTransaction).toHaveBeenCalledWith({
+            userId: 'u1', id: 'txn-1', analytics: { surface: 'toast_undo', journeyId },
+        }));
+        expect(Analytics.transactionLogUndone).toHaveBeenCalledWith({ entry: 'home' }, { journey_id: journeyId });
     });
 
     it('an Undo failure alerts instead of logging the undo', async () => {
@@ -399,7 +422,7 @@ describe('ExpenseLoggedToast: over today', () => {
         emit();
         await settle();
         await act(async () => { fireEvent.press(screen.getByTestId('expense-logged-undo')); await Promise.resolve(); });
-        await waitFor(() => expect(deleteTransaction).toHaveBeenCalledWith({ userId: 'u1', id: 'txn-1' }));
+        await waitFor(() => expect(deleteTransaction).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u1', id: 'txn-1' })));
         expect(opened).not.toHaveBeenCalled();
         unsubscribe();
     });

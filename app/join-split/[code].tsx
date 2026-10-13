@@ -85,8 +85,17 @@ const C = {
     text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981', rose: '#EF4444',
 };
 
-/** The preview RPC returns claim_mode; the base SplitBill type doesn't carry it. */
-type PreviewBill = SplitBill & { claim_mode?: 'creator' | 'self' };
+/**
+ * The preview RPC returns claim_mode; the base SplitBill type doesn't carry it. It also fills
+ * creator_id, payee_contact_name and payee_bank_account_id only for the bill's own creator and
+ * returns NULL for everyone else (access matrix 2026-10), so those three are nullable here.
+ */
+type PreviewBill = Omit<SplitBill, 'creator_id' | 'payee_contact_name' | 'payee_bank_account_id'> & {
+    creator_id: string | null;
+    payee_contact_name: string | null;
+    payee_bank_account_id: string | null;
+    claim_mode?: 'creator' | 'self';
+};
 
 /** UI phases for a self-claim bill. */
 type SelfPhase = 'pick' | 'claim' | 'done';

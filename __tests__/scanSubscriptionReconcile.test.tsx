@@ -43,9 +43,9 @@ jest.mock('../components/Pressable', () => ({ Pressable: jest.requireActual('rea
 jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
 jest.mock('../components/TextInput', () => ({ TextInput: jest.requireActual('react-native').TextInput }));
 
+// No merchantHash: scan_subscription_* carry no merchant fingerprint (schema 2).
 jest.mock('../lib/analytics', () => ({
     Analytics: {
-        merchantHash: (m: string) => `hash:${m}`,
         scanSubscriptionPromptShown: jest.fn(),
         scanSubscriptionAdded: jest.fn(),
         scanSubscriptionDateFixed: jest.fn(),
@@ -61,6 +61,7 @@ jest.mock('../lib/scanSubscriptionActions', () => ({
 }));
 
 import { ScanSubscriptionReconcile, type ReconcileItem } from '../components/ScanSubscriptionReconcile';
+import { Analytics } from '../lib/analytics';
 
 const addItem = (over: Partial<ReconcileItem> = {}): ReconcileItem => ({
     key: 'r1',
@@ -182,6 +183,26 @@ describe('ScanSubscriptionReconcile', () => {
         await settle();
         expect(mockFix).toHaveBeenCalledWith(expect.objectContaining({ id: 's1' }), '2026-06-09');
         expect(onComplete).toHaveBeenCalledWith(['spotify']);
+    });
+
+    it('sends only the cycle and source on every scan_subscription_* event: no merchant, no hash', async () => {
+        renderSheet([addItem(), mismatchItem()]);
+        fireEvent.press(screen.getByText('Add as subscription'));
+        await settle();
+        fireEvent.press(screen.getByText('Wrong date — fix it to 9 Jun'));
+        await settle();
+        const calls = [
+            ...jest.mocked(Analytics.scanSubscriptionPromptShown).mock.calls,
+            ...jest.mocked(Analytics.scanSubscriptionAdded).mock.calls,
+            ...jest.mocked(Analytics.scanSubscriptionDateFixed).mock.calls,
+        ];
+        expect(jest.mocked(Analytics.scanSubscriptionAdded)).toHaveBeenCalledWith({ cycle: 'monthly', source: 'scan' });
+        expect(jest.mocked(Analytics.scanSubscriptionDateFixed)).toHaveBeenCalledTimes(1);
+        expect(calls.length).toBeGreaterThanOrEqual(4);
+        for (const [props] of calls) {
+            expect(Object.keys(props as object).sort()).toEqual(['cycle', 'source']);
+        }
+        expect(JSON.stringify(calls)).not.toMatch(/Netflix|Spotify|hash/i);
     });
 
     it('adds a differently-named subscription when the charge is a different one', async () => {

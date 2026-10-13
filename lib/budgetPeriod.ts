@@ -6,12 +6,11 @@
 // and a Sunday-based week, which drifted and reset budgets mid-thought).
 
 /**
- * How many weeks we treat a month as for the monthly→weekly split. Kept at a
- * round 4 (not 4.345) on purpose: "your weekly = your monthly ÷ 4" is the
- * mental model users expect, and it's the value the app already shipped — so
- * existing budgets don't silently tighten. Centralised so every surface agrees.
+ * Annualised monthly→weekly conversion: twelve monthly budgets fund 52 weeks.
+ * Dividing by four funds only 48 weeks and overstates the weekly allowance.
+ * Saved monthly limits remain unchanged; only their weekly pace is converted.
  */
-export const WEEKS_PER_MONTH = 4;
+export const WEEKS_PER_MONTH = 52 / 12;
 
 /** Convert a monthly category limit to its weekly allowance. */
 export function weeklyFromMonthly(monthly: number): number {

@@ -16,8 +16,10 @@
  * Realtime channel pattern mirrors `hooks/useGoals.ts`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { useInstanceTopic } from '../lib/realtimeTopic';
 import type { NearbyPlacesData } from '../lib/nearbyTypes';
 
 // reply_to_message_id is a UUID column — guard against sentinel ids
@@ -88,6 +90,29 @@ export interface ChatMessage {
 export interface SendReplyContext {
     messageId: string;
     snapshot: ReplySnapshot;
+}
+
+// Safety-net poll while the chat is open. Realtime is the fast path; this
+// catches anything it drops (socket asleep after backgrounding, a failed
+// channel join) so a new message never waits for leave-and-come-back.
+export const CATCH_UP_INTERVAL_MS = 4000;
+const CATCH_UP_LIMIT = 50;
+
+/** Insert `incoming` rows not already present (by id), newest first; drops a
+ *  matching optimistic bubble of our own. Pure — exported for tests. */
+export function mergeIncomingMessages(prev: ChatMessage[], incoming: ChatMessage[], userId: string | null): ChatMessage[] {
+    const ids = new Set(prev.map((m) => m.id));
+    const additions = incoming.filter((m) => m && m.id && !ids.has(m.id));
+    if (additions.length === 0) return prev;
+    let base = prev;
+    for (const row of additions) {
+        if (userId && row.sender_id === userId) {
+            base = base.filter((m) => !(m.pending && m.body === row.body));
+        }
+    }
+    const next = [...additions, ...base];
+    next.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return next;
 }
 
 // Matches server v_limit for Pro callers in goal_chat_fetch.
@@ -319,9 +344,13 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
                 }
                 insertRow.reply_to_snapshot = replyTo.snapshot;
             }
-            let { error: insErr } = await supabase
+            // .select().single() so the reply shows for the person who asked
+            // straight away, without waiting on the realtime echo.
+            let { data: inserted, error: insErr } = await supabase
                 .from('goal_chat_messages')
-                .insert(insertRow);
+                .insert(insertRow)
+                .select()
+                .single();
 
             // Pre-migration databases have no places_data column (42703 /
             // PGRST204). The venue card is a bonus on top of the reply — losing
@@ -329,15 +358,20 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
             // column and re-insert the text.
             if (insErr && placesData && isUndefinedColumnError(insErr, 'places_data')) {
                 delete insertRow.places_data;
-                ({ error: insErr } = await supabase
+                ({ data: inserted, error: insErr } = await supabase
                     .from('goal_chat_messages')
-                    .insert(insertRow));
+                    .insert(insertRow)
+                    .select()
+                    .single());
             }
 
             if (!mountedRef.current) return;
             if (insErr) {
                 setError(insErr.message);
                 throw insErr;
+            }
+            if (inserted) {
+                setMessages((prev) => mergeIncomingMessages(prev, [inserted as ChatMessage], userId));
             }
         },
         [goalId, userId],
@@ -348,32 +382,59 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
         refetch();
     }, [refetch]);
 
-    // Realtime subscription — mounted lifecycle only (D-11).
+    // Newest server-confirmed message time — where catch-up resumes from.
+    const newestConfirmedRef = useRef<string | null>(null);
+    useEffect(() => {
+        newestConfirmedRef.current = messages.find((m) => !m.pending)?.created_at ?? null;
+    }, [messages]);
+
+    // Fetch anything newer than what we hold and merge it in. Never replaces
+    // the list, so it can't drop optimistic rows or paged-in history.
+    const catchUpInFlight = useRef(false);
+    const catchUp = useCallback(async () => {
+        if (!goalId || catchUpInFlight.current) return;
+        const since = newestConfirmedRef.current;
+        catchUpInFlight.current = true;
+        try {
+            // Empty chat so far: take the newest page; otherwise everything
+            // from our newest row on (gte + id dedupe handles equal stamps).
+            let query = supabase
+                .from('goal_chat_messages')
+                .select('*')
+                .eq('goal_id', goalId);
+            query = since
+                ? query.gte('created_at', since).order('created_at', { ascending: true })
+                : query.order('created_at', { ascending: false });
+            const { data, error: selErr } = await query.limit(CATCH_UP_LIMIT);
+            if (!mountedRef.current || selErr || !Array.isArray(data) || data.length === 0) return;
+            setMessages((prev) => mergeIncomingMessages(prev, data as ChatMessage[], userId));
+        } finally {
+            catchUpInFlight.current = false;
+        }
+    }, [goalId, userId]);
+
+    // Realtime subscription — mounted lifecycle only (D-11). Per-mount topic:
+    // reopening the chat quickly used to get handed the previous mount's
+    // still-closing channel (supabase.channel() dedupes by topic), leaving
+    // the screen with no live updates until it was left and reopened.
+    const topic = useInstanceTopic(`goal-chat-${goalId ?? 'none'}`);
+    const [channelEpoch, setChannelEpoch] = useState(0);
     useEffect(() => {
         if (!goalId) return;
+        let retryTimer: ReturnType<typeof setTimeout> | null = null;
+        let active = true;
         const channel = supabase
-            .channel(`goal-chat-${goalId}`)
+            .channel(topic)
             .on(
                 'postgres_changes',
                 { event: 'INSERT', schema: 'public', table: 'goal_chat_messages', filter: `goal_id=eq.${goalId}` },
                 (payload) => {
                     const row = (((payload as unknown) as { new?: ChatMessage } | null)?.new ?? null) as ChatMessage | null;
                     if (!row) return;
-                    setMessages((prev) => {
-                        if (prev.some((m) => m.id === row.id)) return prev;
-                        // D4 — a realtime INSERT for our OWN message can land
-                        // before send()'s own insert response resolves and
-                        // clears the optimistic row. Drop any matching pending
-                        // optimistic bubble in this same update so the two
-                        // never render together, even for one frame.
-                        let base = prev;
-                        if (row.sender_id === userId) {
-                            base = prev.filter((m) => !(m.pending && m.body === row.body));
-                        }
-                        const next = [row, ...base];
-                        next.sort((a, b) => b.created_at.localeCompare(a.created_at));
-                        return next;
-                    });
+                    // D4 — mergeIncomingMessages drops our own matching
+                    // optimistic bubble in the same update, so a realtime echo
+                    // that beats send()'s insert response never renders twice.
+                    setMessages((prev) => mergeIncomingMessages(prev, [row], userId));
                 },
             )
             .on(
@@ -385,12 +446,57 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
                     setMessages((prev) => prev.filter((m) => m.id !== oldId));
                 },
             )
-            .subscribe();
+            .subscribe((status) => {
+                if (!active) return;
+                if (status === 'SUBSCRIBED') {
+                    // Anything sent while we were joining arrives here.
+                    void catchUp();
+                } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+                    // Rejoin on a fresh channel; the poll covers the gap.
+                    if (!retryTimer) {
+                        retryTimer = setTimeout(() => {
+                            if (active) setChannelEpoch((n) => n + 1);
+                        }, 3000);
+                    }
+                }
+            });
         return () => {
+            active = false;
+            if (retryTimer) clearTimeout(retryTimer);
             supabase.removeChannel(channel);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [goalId, userId]);
+    }, [goalId, userId, topic, channelEpoch]);
+
+    // Safety net: poll while the app is in the foreground, and catch up the
+    // moment it returns from the background (the socket is often asleep).
+    useEffect(() => {
+        if (!goalId) return;
+        let timer: ReturnType<typeof setInterval> | null = null;
+        const start = () => {
+            if (timer) return;
+            timer = setInterval(() => { void catchUp(); }, CATCH_UP_INTERVAL_MS);
+        };
+        const stop = () => {
+            if (timer) clearInterval(timer);
+            timer = null;
+        };
+        // currentState can be 'unknown' right after a cold start — only a
+        // known background state should hold the poll back.
+        if (AppState.currentState !== 'background') start();
+        const sub = AppState.addEventListener('change', (next) => {
+            if (next === 'active') {
+                void catchUp();
+                start();
+            } else {
+                stop();
+            }
+        });
+        return () => {
+            stop();
+            sub.remove();
+        };
+    }, [goalId, catchUp]);
 
     return useMemo(
         () => ({

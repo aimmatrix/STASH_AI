@@ -24,7 +24,6 @@ import { BottomSheetTextInput } from '../BottomSheetTextInput';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { SUPPORTED_CURRENCIES, formatMoneyAnyCurrency, type CurrencyCode } from '../../constants/Currencies';
-import { Analytics } from '../../lib/analytics';
 import { fillTokens, translateUiString as t } from '../../lib/i18n/translationStore';
 import { parseMoneyInput } from '../../lib/parseMoneyInput';
 import { pickedDateLabel } from '../../lib/planCopy';
@@ -77,13 +76,6 @@ const CADENCE_CHOICES: { value: PlanCadence; label: string }[] = [
     { value: 'monthly', label: 'Monthly' },
     { value: 'when_paid', label: 'I’ll decide when money comes in' },
 ];
-
-function bucket(n: number): string {
-    if (n <= 1) return String(n);
-    if (n <= 3) return '2-3';
-    if (n <= 6) return '4-6';
-    return '7+';
-}
 
 export const SharedPlanSheet = forwardRef<SharedPlanSheetRef, SharedPlanSheetProps>(function SharedPlanSheet(props, ref) {
     const { goal, viewerId, plan, planInput, names, todayKey } = props;
@@ -148,14 +140,6 @@ export const SharedPlanSheet = forwardRef<SharedPlanSheetRef, SharedPlanSheetPro
             seed();
             setStep(next);
             if (next !== 'view') void loadMoney();
-            if (plan) {
-                Analytics.sharedPlanReviewed({
-                    state: plan.status,
-                    has_own: !!myCommitment,
-                    committed_bucket: bucket(plan.committedCount),
-                    member_bucket: bucket(plan.memberCount),
-                });
-            }
             sheetRef.current?.expand();
         },
         close: () => sheetRef.current?.close(),
@@ -257,12 +241,6 @@ export const SharedPlanSheet = forwardRef<SharedPlanSheetRef, SharedPlanSheetPro
             requestIdRef.current = null;
             seededRevision.current = null;
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            Analytics.sharedCommitmentShared({
-                cadence,
-                fits,
-                revision: previous ? 'revised' : 'first',
-                direction: !previous ? 'new' : amount < previous.amount ? 'smaller' : amount > previous.amount ? 'larger' : 'same',
-            });
             setStep('view');
             return;
         }
@@ -274,7 +252,6 @@ export const SharedPlanSheet = forwardRef<SharedPlanSheetRef, SharedPlanSheetPro
             return;
         }
         if (res.status === 'unavailable') {
-            Analytics.sharedPlanFallback({ cause: 'backend_unavailable', surface: 'detail' });
             setMessage(t('Group plans aren’t switched on yet. Nothing was saved.'));
             return;
         }
@@ -296,7 +273,6 @@ export const SharedPlanSheet = forwardRef<SharedPlanSheetRef, SharedPlanSheetPro
                     onPress: async () => {
                         const r = await props.end();
                         if (r === 'ended') {
-                            Analytics.sharedCommitmentEnded();
                             seededRevision.current = null;
                             setStep('view');
                         } else {
@@ -313,7 +289,6 @@ export const SharedPlanSheet = forwardRef<SharedPlanSheetRef, SharedPlanSheetPro
     const handleSnooze = async () => {
         const ok = await props.snooze();
         if (ok) {
-            Analytics.sharedCommitmentSnoozed();
             sheetRef.current?.close();
         } else {
             setMessage(t('Couldn’t update the reminder. Try again.'));

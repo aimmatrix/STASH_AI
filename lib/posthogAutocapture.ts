@@ -7,7 +7,10 @@ export const POSTHOG_AUTOCAPTURE_OPTIONS = {
   captureTouches: true,
   // 'ph-label' names a tap target (static strings only). Never add
   // children / accessibilityLabel / style: they ship merchants and amounts.
-  propsToCapture: ['testID', 'ph-label'],
+  // Never `testID` either: those are test hooks, and dozens are built from ids
+  // (`family-add-friend-${user_id}`). Nothing reads attr__testID; ph-label is
+  // the analytics vocabulary.
+  propsToCapture: ['ph-label'],
   // The provider's own root View carries ph-label='PostHogProvider'; the SDK
   // copies the nearest outer ph-label onto every unlabelled element's tag_name,
   // so on shallow chains every tap would be named 'PostHogProvider'.

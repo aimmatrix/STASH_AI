@@ -7,6 +7,7 @@
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
+import { getNetworkState, noteNetworkState } from '../lib/analyticsBus';
 import { getPendingCount } from '../lib/offlineQueue';
 import { getSupabaseProbeUrl } from '../lib/networkProbeUrl';
 
@@ -34,6 +35,32 @@ const OFFLINE_DEBOUNCE_MS = 3500;
 // How long to suppress offline events after the app returns to foreground.
 // The OS briefly drops the radio while re-waking, causing a false-offline blip.
 const RESUME_GRACE_MS = 3000;
+
+/**
+ * The `net` analytics context (lib/analyticsBus): 'online' / 'offline' as the
+ * banner settles them, 'unknown' while NetInfo has not answered (null/null).
+ * In memory only; events read it synchronously, never NetInfo. Never throws
+ * into the connectivity handling.
+ */
+function noteNet(isOnline: boolean | undefined): void {
+    try {
+        noteNetworkState(isOnline);
+    } catch {
+        // Analytics only.
+    }
+}
+
+/**
+ * An offline signal not trusted yet (inside the debounce or the resume grace):
+ * a settled 'online' becomes 'unknown'; a settled 'offline' stays offline.
+ */
+function noteNetUnconfirmedOffline(): void {
+    try {
+        if (getNetworkState() !== 'offline') noteNetworkState(undefined);
+    } catch {
+        // Analytics only.
+    }
+}
 
 // Returns true for confirmed-offline only. Unknown (null) states are treated
 // as online so we don't flash the banner during cold-start network probing.
@@ -64,17 +91,24 @@ export function NetworkProvider({ children }: { children: React.ReactNode }) {
             const online = deriveOnline(state);
             if (online) {
                 clearOfflineTimer();
+                // A null/null probe is "online" for the banner only.
+                noteNet(state.isConnected == null && state.isInternetReachable == null ? undefined : true);
                 setIsOnline(true);
                 return;
             }
             // During foreground-resume grace period, suppress offline events.
             // The OS briefly drops the radio while re-waking; ignore the blip.
-            if (inResumeGraceRef.current) return;
+            if (inResumeGraceRef.current) {
+                noteNetUnconfirmedOffline();
+                return;
+            }
             // Debounce the transition to offline so transient cold-start /
             // handoff blips don't flash the banner.
             if (offlineTimerRef.current) return;
+            noteNetUnconfirmedOffline();
             offlineTimerRef.current = setTimeout(() => {
                 offlineTimerRef.current = null;
+                noteNet(false);
                 setIsOnline(false);
             }, OFFLINE_DEBOUNCE_MS);
         };
@@ -103,6 +137,7 @@ export function NetworkProvider({ children }: { children: React.ReactNode }) {
                 // 401 is fine — it means we reached the server
                 if (r.ok || r.status === 401) {
                     inResumeGraceRef.current = false;
+                    noteNet(true);
                     setIsOnline(true);
                 }
             } catch {

@@ -160,7 +160,7 @@ async function synthesizeToFile(
   model: string,
   voiceCall: boolean,
   character?: string,
-  opts: { abortOnStop?: boolean } = {},
+  opts: { abortOnStop?: boolean; language?: string } = {},
 ): Promise<string> {
   // One deadline covering the request AND the body read. Without it a socket
   // that connects and then stalls mid-body hangs forever: fetch's promise has
@@ -189,6 +189,9 @@ async function synthesizeToFile(
         model,
         voice_call: voiceCall,
         ...(character && character !== 'solon' ? { character } : {}),
+        // Pins the voice to the reply language; the server falls back to the
+        // profile when this is absent (older builds), so it only sharpens things.
+        ...(opts.language ? { language: opts.language } : {}),
       }),
       signal: controller.signal,
     });
@@ -338,6 +341,12 @@ export type PlayVoiceTtsOptions = {
    * plain voice. Only Solon turns and Roast Me replies pass it.
    */
   character?: string;
+  /**
+   * The reply language (a UI language code). Sent with every chunk so the voice
+   * is pinned to it instead of guessing from a short chunk like "Ha!". Optional:
+   * without it the server uses the profile language.
+   */
+  language?: string;
   /** Who is speaking — resolves to a voice via PERSONA_VOICES. Default 'atlas'. */
   persona?: VoicePersona;
   model?: string;
@@ -557,6 +566,7 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
       if (!budget.allowed) throw new Error(budget.reason);
       const synthesize = () => synthesizeToFile(sentence, auth, voice, model, voiceCall, options.character, {
         abortOnStop: true,
+        language: options.language,
       });
       const path = options.cacheGreeting
         ? await cachedGreetingAudio({ text: sentence, voice, model, character: options.character ?? 'solon' }, synthesize)

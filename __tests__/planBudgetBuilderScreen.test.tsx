@@ -38,3 +38,30 @@ test('blank category is incomplete, but explicit zero can be accepted', () => {
     fireEvent.press(ui.getByText('Use this budget'));
     expect(input.onAccept).toHaveBeenCalledWith(expect.objectContaining({ Transport: 0 }));
 });
+
+
+test('changing a reserve preserves manually edited category amounts', () => {
+    const input = props();
+    const ui = render(<BuildBudgetScreen {...input} />);
+    fireEvent.changeText(ui.getByLabelText('Food & groceries'), '100');
+    fireEvent.changeText(ui.getByLabelText('Money to keep aside'), '50');
+    expect(ui.getByLabelText('Food & groceries').props.value).toBe('100');
+    fireEvent.press(ui.getByText('Use this budget'));
+    expect(input.onAccept).toHaveBeenCalledWith(expect.objectContaining({ Food: 100 }));
+});
+
+test('a reserve that conflicts with custom amounts blocks acceptance without erasing the draft', () => {
+    const input = props();
+    const ui = render(<BuildBudgetScreen {...input} />);
+    fireEvent.changeText(ui.getByLabelText('Food & groceries'), '100');
+    fireEvent.changeText(ui.getByLabelText('Money to keep aside'), '900');
+    fireEvent.press(ui.getByText('Use this budget'));
+    expect(input.onAccept).not.toHaveBeenCalled();
+    expect(ui.getByLabelText('Food & groceries').props.value).toBe('100');
+});
+
+test('short-period preview labels the remaining days instead of a fictitious full week', () => {
+    const ui = render(<BuildBudgetScreen {...props()} balance={100} budget={100} bills={0} days={2} />);
+    expect(ui.getByText(/for the remaining days after the bills above/)).toBeTruthy();
+    expect(ui.queryByText(/each week after/)).toBeNull();
+});

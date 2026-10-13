@@ -10,6 +10,7 @@
 
 import {
   auditSpending,
+  budgetObligationFloors,
   auditFromCategoryAverages,
   buildBudgetFromAudit,
   budgetToCategoryLimits,
@@ -407,4 +408,41 @@ describe('import budget transform (auditFromCategoryAverages → buildBudgetFrom
     // Essentials were 2000/mo and fit under income, so they should be preserved.
     expect(budget.needs.amount).toBeGreaterThanOrEqual(1900);
   });
+});
+
+
+test('excluded purchases and refunds cannot train the budget, and foreign linked money is not mixed in', () => {
+    const audit = auditSpending([
+        { amount: -100, category: 'Food', merchant: 'Market', created_at: '2026-05-01' },
+        { amount: -900, category: 'Food', created_at: '2026-05-02', exclude_from_budget: true },
+        { amount: 100, category: 'Food', merchant: 'Market', description: 'Refund', created_at: '2026-05-03', exclude_from_budget: true },
+        { amount: -500, category: 'Food', created_at: '2026-05-04', bank_account_id: 'eur', currency_code: 'EUR' },
+        { amount: Infinity, category: 'Food', description: 'Refund', created_at: '2026-05-05' },
+    ], { currencyCode: 'GBP' });
+    expect(audit.totalMonthlySpend).toBe(100);
+    expect(audit.transactionCount).toBe(1);
+});
+
+test('advice states the real savings figure and never claims the cuts were routed to savings', () => {
+    const budget = buildBudgetFromAudit(auditSpending(TXNS, { monthlyIncome: 3000 }), { currencySymbol: '£' });
+    expect(budget.advice).toContain('To save £425 a month');
+    expect(budget.advice).not.toContain('routed it to savings');
+});
+
+test('advice reveals the funding gap when dated goals do not fit after essentials', () => {
+    const audit = auditFromCategoryAverages([{ category: 'Housing', monthly_average: 900 }], { income: 1000 });
+    const budget = buildBudgetFromAudit(audit, { monthlyGoalsNeed: 200, currencySymbol: '£' });
+    expect(budget.savings.amount).toBe(100);
+    expect(budget.advice).toContain('goals need £100 a month more');
+});
+
+
+test('a rent obligation protects Housing without duplicating the same rent in Bills', () => {
+    const floors = budgetObligationFloors([{ name: 'Rent', amount: 1000 }, { name: 'Phone', amount: 50 }]);
+    const audit = auditFromCategoryAverages([
+        { category: 'Housing', monthly_average: 1000 }, { category: 'Bills', monthly_average: 50 },
+    ], { income: 2000 });
+    const limits = budgetToCategoryLimits(buildBudgetFromAudit(audit, { monthlyObligationFloors: floors }));
+    expect(limits.Housing).toBe(1000);
+    expect(limits.Bills).toBe(50);
 });

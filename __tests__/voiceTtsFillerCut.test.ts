@@ -175,3 +175,25 @@ it('the TTS request shape old servers and new servers both accept is unchanged',
     mockFetchCalls[0]!.release();
     await reply;
 });
+
+it('sends the reply language with every chunk, so the voice is pinned instead of guessing', async () => {
+    const reply = playVoiceTtsChunked('Ha! No no no. Put it back, my friend.', {
+        keepRecordingMode: true,
+        persona: 'solon',
+        character: 'wise_shifu',
+        language: 'en',
+    });
+    await flush();
+    expect(mockFetchCalls).toHaveLength(1);
+    expect(mockFetchCalls[0]!.body).toMatchObject({ character: 'wise_shifu', voice_call: true, language: 'en' });
+    mockFetchCalls[0]!.release();
+    await reply;
+});
+
+it('omits language when the caller has none (the server then uses the profile)', async () => {
+    const reply = playVoiceTtsChunked(REPLY, { keepRecordingMode: true, persona: 'solon' });
+    await flush();
+    expect('language' in mockFetchCalls[0]!.body).toBe(false);
+    mockFetchCalls[0]!.release();
+    await reply;
+});

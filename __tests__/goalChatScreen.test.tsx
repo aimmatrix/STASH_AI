@@ -180,7 +180,7 @@ jest.mock('../lib/halalPreference', () => ({
 }));
 jest.mock('../lib/analytics', () => ({
     track: jest.fn(),
-    Analytics: { sharedPlanFallback: jest.fn() },
+    Analytics: {},
 }));
 
 // ---------- reanimated-backed bubble chrome ----------

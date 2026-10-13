@@ -50,6 +50,7 @@ import {
     fetchMemoryById,
     isMemoryUuid,
     memoryEnvelopeHasUi,
+    memoryNoticeCount,
     memoryNoticeKind,
     memoryOfferToShow,
     subscribeMemoriesChanged,
@@ -65,6 +66,7 @@ import { runCancellableRequest, throwIfRequestCancelled } from '../../lib/reques
 import { prepareAtlasSend } from '../../lib/atlasSendFlow';
 import { canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce, track } from '../../lib/analytics';
+import { amountBand, currencyIso, errorCode, safeEmit } from '../../lib/analyticsPolicy';
 import { markFirstReadDone } from '../../lib/firstWins';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges';
 import { claimReferrerRewardOnce } from '../../lib/referral';
@@ -133,6 +135,8 @@ import {
 } from '../../lib/roastMode';
 import { RoastHeatSheet } from '../../components/RoastHeatSheet';
 import { SolonCharacterPickerSheet } from '../../components/SolonCharacterPicker';
+import { SolonCharacterAvatar } from '../../components/SolonCharacterAvatar';
+import { hasCharacterArt } from '../../components/solonAvatar/art';
 import { ShareSolonSheet, type SolonShareTarget } from '../../components/share/ShareCardSolon';
 import { useCoachIntensity } from '../../hooks/useCoachIntensity';
 import { useAtlasMemoryPrompt } from '../../hooks/useAtlasMemoryPrompt';
@@ -165,6 +169,8 @@ const ATLAS_ANSWER_COUNT_KEY = '@stashai:atlas_answer_count_v1';
 // preference, not user data, so surviving a sign-out into another account on
 // the same device is an acceptable trade-off here).
 const ATLAS_NEARBY_ENABLED_KEY = 'atlasNearbyEnabled';
+/** The character badge in the chat header chip (the old emoji glyph was 11pt). */
+const CHARACTER_CHIP_AVATAR = 20;
 // B3 — shared colors for the failed-send retry bubble (no shared error-color
 // constants exist elsewhere in the app to reuse).
 const ERROR_BORDER = '#EF4444';
@@ -2954,6 +2960,11 @@ export default function Chat() {
 
                         if (shouldFetchProducts) {
                             const query = affData?.item_query || affData?.item_label || 'gift';
+                            // Which fallback produced the query; the query itself
+                            // (AI text from the chat) never goes to analytics.
+                            const querySource = affData?.item_query
+                                ? 'item_query'
+                                : affData?.item_label ? 'item_label' : 'default';
                             // Never throws — reports failure via `failed`.
                             const sug = await getProductSuggestions(
                                 {
@@ -2966,7 +2977,7 @@ export default function Chat() {
                                 { isFreeTier: !isPro },
                             );
                             if (sug.products.length > 0) {
-                                Analytics.productDiscoveryView({ query, count: sug.products.length });
+                                Analytics.productDiscoveryView({ query_source: querySource, count: sug.products.length });
                             }
                             setAffordabilityById(prev => {
                                 const entry = prev[savedAssistantMsg.id];
@@ -3258,7 +3269,11 @@ export default function Chat() {
                     checkin_id: checkin.id,
                     verdict: advice.verdict,
                     alternatives: advice.alternatives.length,
-                    est_monthly_saving: advice.est_monthly_saving,
+                    // Banded, with its currency: the exact saving never leaves the device.
+                    est_monthly_saving_band: typeof advice.est_monthly_saving === 'number'
+                        ? amountBand(advice.est_monthly_saving)
+                        : undefined,
+                    currency_iso: currencyIso(checkin.currency_code),
                 });
             } catch { /* best-effort */ }
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
@@ -3275,7 +3290,8 @@ export default function Chat() {
             try {
                 track('checkin_error', {
                     checkin_id: checkin.id,
-                    reason: msg || 'unknown',
+                    // The closed code, never the error text.
+                    ...errorCode(error),
                     attempt: failures,
                 });
             } catch { /* best-effort */ }
@@ -3444,7 +3460,6 @@ export default function Chat() {
                     try {
                         track('checkin_opened', {
                             checkin_id: row.id,
-                            merchant: row.merchant,
                             cadence: row.cadence,
                         });
                     } catch { /* best-effort */ }
@@ -4040,6 +4055,9 @@ export default function Chat() {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
         // The scanner screen keeps its own <ProGate featureKey="scanReceipts">;
         // nothing extra is gated here and the roast itself stays free.
+        // Lazy require: this screen still loads (jest) before lib/expenseJourney.ts exists.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        safeEmit(() => require('../../lib/expenseJourney').noteExpenseEntryPoint('atlas_roast_cta'));
         router.push('/scan-expenses' as never);
     }, []);
 
@@ -4304,7 +4322,7 @@ export default function Chat() {
         const outcomeKey = `${user.id}:${item.id}`;
         return (
             <View style={[styles.bubbleWrapper, styles.atlasWrapper]} testID={`memory-extras-${item.id}`}>
-                {notice ? <MemoryNotice kind={notice} onPress={notice === 'failed' ? undefined : openAtlasMemory} /> : null}
+                {notice ? <MemoryNotice kind={notice} count={memoryNoticeCount(memory)} onPress={notice === 'failed' ? undefined : openAtlasMemory} /> : null}
                 {showOffer ? (
                     <MemoryOptInCard
                         candidate={offer.candidate}
@@ -4852,9 +4870,13 @@ export default function Chat() {
                             testID="solon-character-chip"
                             style={styles.characterChip}
                         >
-                            <Text style={styles.characterChipEmoji} translate={false}>
-                                {SOLON_CHARACTER_META[solonCharacter].emoji}
-                            </Text>
+                            {hasCharacterArt(solonCharacter) ? (
+                                <SolonCharacterAvatar character={solonCharacter} pose="idle" size={CHARACTER_CHIP_AVATAR} still />
+                            ) : (
+                                <Text style={styles.characterChipEmoji} translate={false}>
+                                    {SOLON_CHARACTER_META[solonCharacter].emoji}
+                                </Text>
+                            )}
                             {solonCharacter === 'solon' ? null : (
                                 <Text style={styles.characterChipText} numberOfLines={1}>
                                     {SOLON_CHARACTER_META[solonCharacter].name}
@@ -5434,7 +5456,7 @@ export default function Chat() {
                 warm "Want this every day?" copy variant. */}
             <ProPaywallModal
                 visible={paywallVisible}
-                trigger={paywallTrigger}
+                trigger={paywallTrigger ?? 'atlas_chat'}
                 variant={paywallTrigger === 'value_moment' ? 'warm' : 'default'}
                 onClose={() => {
                     setPaywallVisible(false);
