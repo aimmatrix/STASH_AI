@@ -24,7 +24,7 @@ import type { SolonCharacter } from '../lib/solonCharacter';
 const CHARACTERS = Object.keys(CHARACTER_ART) as SolonCharacter[];
 const POSES: AvatarPose[] = ['idle', 'listening', 'thinking', 'talking', 'offline'];
 const MOODS: AvatarMood[] = ['neutral', 'happy', 'angry', 'shocked', 'suspicious', 'concerned', 'laughing'];
-const CUES: AvatarReaction[] = ['boing', 'giggle', 'side-eye', 'fume', 'dizzy', 'double-take', 'interrupted', 'glance', 'quirk'];
+const CUES: AvatarReaction[] = ['boing', 'giggle', 'side-eye', 'fume', 'dizzy', 'double-take', 'interrupted', 'flip-off', 'glance', 'quirk'];
 
 function Chip({ label, on, onPress }: { label: string; on?: boolean; onPress: () => void }) {
     return (

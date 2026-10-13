@@ -51,6 +51,7 @@ import { CALL_CHARACTER_DEADLINE_MS, CALL_GREETING_IDENTITY_DEADLINE_MS, awaitWi
 import { markSolonCallMounted } from '../lib/solonCallRoute';
 import { SOLON_CHARACTER_CHIP_A11Y, type SolonCharacter } from '../lib/solonCharacter';
 import { cueForUserTurn, moodForReply, type AvatarMood, type AvatarReaction } from '../lib/solonAvatarMood';
+import { readNativeAppVersion, solonSwearingActive } from '../lib/solonSwearing';
 import {
     type CallState,
     type ChatTurn,
@@ -107,6 +108,9 @@ const RETRY_BACKOFF_MS = 800;
 // still gets the whole hold. false restores the full hold for every turn.
 const EARLY_ENDPOINT_ENABLED = true;
 const BACKGROUND_END_MS = 3 * 60 * 1000;
+// The installed binary (not app.json, which an OTA carries): swearing, and the
+// middle finger with it, needs a store version rated for it.
+const NATIVE_APP_VERSION = readNativeAppVersion();
 
 /** Merchant names only (see buildVocabularyHint): where they shop first, then subscriptions. */
 function buildMerchantVocabulary(ctx: AtlasFinancialContext | null): string[] {
@@ -184,6 +188,10 @@ export default function SolonCall() {
     // on every turn, so a change takes effect on the next thing Solon says.
     const { level: coachLevel, setLevel: setCoachLevel } = useCoachIntensity(userId);
     const { on: solonSwearing, saving: solonSwearingSaving, setOn: setSolonSwearing } = useSolonSwearing(userId);
+    // Only while Solon is really swearing does a user fighting him get the
+    // middle finger. A ref, because the turn loop reads it mid-call.
+    const swearingLiveRef = useRef(false);
+    swearingLiveRef.current = solonSwearingActive({ confirmed: solonSwearing, style: coachLevel, nativeVersion: NATIVE_APP_VERSION });
     const [characterPickerVisible, setCharacterPickerVisible] = useState(false);
 
     const activeRef = useRef(true);                       // false once the user ends the call
@@ -900,8 +908,9 @@ export default function SolonCall() {
         pendingTranscriptRef.current = transcript;
         pendingUserEntryIdRef.current = appendUserEntry(transcript);
         noSpeechCountRef.current = 0;
-        // "I spent £300 on…" earns a double-take while Solon thinks.
-        const userCue = cueForUserTurn(transcript);
+        // "I spent £300 on…" earns a double-take while Solon thinks; with
+        // swearing on, "f*** off, Solon" earns the middle finger.
+        const userCue = cueForUserTurn(transcript, { swearing: swearingLiveRef.current });
         if (userCue) cueAvatar(userCue);
 
         // ── Brain phase (retryable with the cached transcript) ──────────────

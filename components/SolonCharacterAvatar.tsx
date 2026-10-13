@@ -13,8 +13,9 @@
 // What it reacts to (rules in lib/solonAvatarMood.ts):
 //   mood      the reply it is delivering — happy, angry, shocked, suspicious,
 //             laughing, or a gentle concerned face for hardship
-//   cue       a beat from the call: a double-take at "I spent £300…", or
-//             being cut off mid-sentence
+//   cue       a beat from the call: a double-take at "I spent £300…", being
+//             cut off mid-sentence, or (swearing on) the middle finger for a
+//             user fighting Solon
 //   touch     (interactive) eyes and head follow your finger; a tap pokes —
 //             boing, then side-eye, then steam, then poked silly; the body
 //             is ticklish
@@ -110,6 +111,8 @@ const OFFLINE_DISC = '#2a3448';
 const MOUTH_FRAME_MS = 140;
 const BLINK_MS = 130;
 const HEAD_ORIGIN = '50% 66.67%';
+/** The elbow the raised middle finger swings up from (every character's flip arm is drawn alike). */
+const FLIP_ORIGIN = '25% 98%';
 const AT_YOU: Gaze = { x: 0, y: 0 };
 const ease = Easing.inOut(Easing.sin);
 const BOUNCY = { damping: 7, stiffness: 240, mass: 0.7 };
@@ -159,6 +162,7 @@ interface LitArt {
     armThink: Shaded;
     armTalk: Shaded;
     armListen: Shaded;
+    armFlip: Shaded;
 }
 
 // The static parts are lit once per character, not per render.
@@ -175,6 +179,7 @@ function litArt(art: CharacterArt): LitArt {
             armThink: shade(art.armThink),
             armTalk: shade(art.armTalk),
             armListen: shade(art.armListen),
+            armFlip: shade(art.armFlip),
         };
         litCache.set(art, lit);
     }
@@ -666,6 +671,20 @@ function SolonCharacterAvatarInner({
         return () => cancelAnimation(orbit);
     }, [calm, showStars, orbit]);
 
+    // ── The middle finger: a user fighting Solon, with swearing on ────────
+    // Mounted for the whole reaction so the hand can drop in its last beat;
+    // only the phase marked `hand` holds it up.
+    const flipping = reaction?.kind === 'flip-off' && !offline;
+    const fingerUp = flipping && reactionSpec('flip-off', character).phases[reaction.phase]?.hand === 'middle-finger';
+    const flipLift = useSharedValue(0);
+    useEffect(() => {
+        cancelAnimation(flipLift);
+        if (calm) { flipLift.value = fingerUp ? 1 : 0; return; }
+        // Up with a jab (the spring overshoots), down quicker than it came.
+        flipLift.value = fingerUp ? withSpring(1, BOUNCY) : withTiming(0, { duration: 260, easing: Easing.in(Easing.quad) });
+        return () => cancelAnimation(flipLift);
+    }, [fingerUp, calm, flipLift]);
+
     // ── Animated styles ───────────────────────────────────────────────────
     const stageStyle = useAnimatedStyle(() => ({
         transform: [{ translateX: -lookX.value * 2 * k }, { translateY: -lookY.value * 2 * k }],
@@ -711,6 +730,14 @@ function SolonCharacterAvatarInner({
             { translateX: lookX.value * 5 * k },
             { translateY: (1 - gestureLift.value) * 70 * k + armY.value - speech.value * (gentle ? 0.5 : 2.5) * k },
             { rotate: `${armRot.value * motionScale}deg` },
+        ],
+    }));
+    const flipStyle = useAnimatedStyle(() => ({
+        opacity: Math.min(1, flipLift.value * 1.6),
+        transform: [
+            { translateX: lookX.value * 5 * k },
+            { translateY: (1 - flipLift.value) * 70 * k },
+            { rotate: `${(1 - flipLift.value) * -14}deg` },
         ],
     }));
     const fxStyle = useAnimatedStyle(() => ({
@@ -866,12 +893,17 @@ function SolonCharacterAvatarInner({
     }, [art, flush, size, character, callPortrait]);
 
     const arm = useMemo(() => {
-        if (!lit || checkingFinances) return null;
+        if (!lit || checkingFinances || flipping) return null;
         if (gesture === 'thinking') return <FramedLit size={size} part={lit.armThink} frame={frame} />;
         if (gesture === 'talking') return <FramedLit size={size} part={lit.armTalk} frame={frame} />;
         if (gesture === 'listening') return <FramedLit size={size} part={lit.armListen} frame={frame} />;
         return null;
-    }, [lit, size, gesture, checkingFinances, frame]);
+    }, [lit, size, gesture, checkingFinances, flipping, frame]);
+
+    const finger = useMemo(
+        () => (lit && flipping ? <FramedLit size={size} part={lit.armFlip} frame={frame} /> : null),
+        [lit, size, flipping, frame],
+    );
 
     const effects = useMemo(() => {
         const node = art ? poseFx(pose, art.fx) : null;
@@ -929,10 +961,15 @@ function SolonCharacterAvatarInner({
                         </Animated.View>
                     ) : null}
                 </Animated.View>
-                <FinanceProp character={character} active={checkingFinances && !still && pose !== 'offline'} size={size} calm={calm}/>
+                <FinanceProp character={character} active={checkingFinances && !flipping && !still && pose !== 'offline'} size={size} calm={calm}/>
                 {arm ? (
                     <Animated.View testID={`solon-gesture-${gesture}`} style={[StyleSheet.absoluteFill, { transformOrigin: art.talkOrigin }, armStyle]}>
                         {arm}
+                    </Animated.View>
+                ) : null}
+                {finger ? (
+                    <Animated.View testID={`solon-flip-off-${fingerUp ? 'up' : 'down'}`} style={[StyleSheet.absoluteFill, { transformOrigin: FLIP_ORIGIN }, flipStyle]}>
+                        {finger}
                     </Animated.View>
                 ) : null}
             </Animated.View>

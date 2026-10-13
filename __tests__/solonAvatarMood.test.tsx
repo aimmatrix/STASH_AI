@@ -6,6 +6,7 @@ import {
     MOOD_FACE,
     MOOD_MOVE,
     cueForUserTurn,
+    isFightingSolon,
     moodForReply,
     pokeReaction,
     reactionDurationMs,
@@ -68,6 +69,67 @@ describe('cueForUserTurn', () => {
         expect(cueForUserTurn('')).toBeNull();
         expect(cueForUserTurn(undefined as unknown as string)).toBeNull();
     });
+
+    it('flips off a user fighting Solon, only with swearing on', () => {
+        expect(cueForUserTurn('Fuck off, Solon', { swearing: true })).toBe('flip-off');
+        expect(cueForUserTurn('Fuck off, Solon', { swearing: false })).toBeNull();
+        expect(cueForUserTurn('Fuck off, Solon')).toBeNull();
+        // The fight beats the double-take…
+        expect(cueForUserTurn('I spent £300, now piss off', { swearing: true })).toBe('flip-off');
+        // …and swearing on changes nothing for an ordinary spend.
+        expect(cueForUserTurn('I spent £300 on trainers', { swearing: true })).toBe('double-take');
+    });
+});
+
+describe('isFightingSolon', () => {
+    it.each([
+        'fuck you',
+        'Oh f*** off',
+        'Shut up, Solon.',
+        'shut the fuck up',
+        'shut your mouth',
+        'stfu',
+        "you're an idiot",
+        'You absolute muppet',
+        'you are so useless',
+        "you're the worst",
+        'stupid app',
+        'this fucking bot',
+        'I hate you',
+        'up yours',
+        'bite me',
+        'kiss my arse',
+        'go to hell',
+        'Who asked you?',
+        'mind your own business',
+        "don't tell me what to do",
+        "screw you, I'm buying it",
+        'I’m buying it, you’re a joke',
+    ])('"%s" is a fight', (text) => {
+        expect(isFightingSolon(text)).toBe(true);
+    });
+
+    it.each([
+        "I'm an idiot with money",
+        'Your advice was good',
+        'Thank you, Solon',
+        'Can you tell me if this is a joke?',
+        'This will piss off my landlord',
+        "I'm going to hell's kitchen tonight",
+        'I spent £40 on a jacket',
+        '',
+    ])('"%s" is not', (text) => {
+        expect(isFightingSolon(text)).toBe(false);
+    });
+
+    it('never fights someone who is struggling or asks Solon to stop, however hard they swear', () => {
+        expect(isFightingSolon("Fuck off, I can't even pay my rent")).toBe(false);
+        expect(isFightingSolon("Shut up, I'm in debt")).toBe(false);
+        expect(isFightingSolon('Stop it, you idiot')).toBe(false);
+        expect(isFightingSolon("Enough, that's not funny, fuck you")).toBe(false);
+        expect(isFightingSolon("I'm crying, shut up")).toBe(false);
+        expect(isFightingSolon(undefined as unknown as string)).toBe(false);
+    });
 });
 
 describe('pokeReaction', () => {
@@ -90,7 +152,7 @@ describe('pokeReaction', () => {
 });
 
 describe('reactions', () => {
-    const kinds: AvatarReaction[] = ['boing', 'giggle', 'side-eye', 'fume', 'dizzy', 'double-take', 'interrupted', 'glance', 'quirk'];
+    const kinds: AvatarReaction[] = ['boing', 'giggle', 'side-eye', 'fume', 'dizzy', 'double-take', 'interrupted', 'flip-off', 'glance', 'quirk'];
 
     it('every reaction, and every character habit, has at least one timed phase', () => {
         for (const character of SOLON_CHARACTER_ORDER) {
@@ -117,9 +179,22 @@ describe('reactions', () => {
         expect(reactionPhaseAt(spec, Number.NaN)).toBeNull();
     });
 
+    it('the middle finger: a gasp, the finger up (the only phase with a hand), then it drops', () => {
+        const spec = reactionSpec('flip-off', 'solon');
+        expect(spec.phases.map(p => p.hand ?? null)).toEqual([null, 'middle-finger', null]);
+        expect(spec.phases[1].face).toMatchObject({ eyes: 'squint', brows: 'skeptic', mouth: 'smirk' });
+        // No steam or anger marks: it is unbothered, not furious.
+        expect(spec.phases.every(p => p.face.marks.length === 0 && !p.face.flush)).toBe(true);
+        expect(reactionPhaseAt(spec, 1000)?.hand).toBe('middle-finger');
+        for (const kind of kinds.filter(k => k !== 'flip-off')) {
+            expect(reactionSpec(kind, 'solon').phases.some(p => p.hand)).toBe(false);
+        }
+    });
+
     it('only pokes buzz: reactions from the call never fire haptics', () => {
         expect(reactionSpec('double-take', 'solon').haptic).toBeNull();
         expect(reactionSpec('interrupted', 'solon').haptic).toBeNull();
+        expect(reactionSpec('flip-off', 'solon').haptic).toBeNull();
         expect(reactionSpec('fume', 'solon').haptic).toBe('medium');
         expect(reactionSpec('dizzy', 'solon').haptic).toBe('heavy');
     });
