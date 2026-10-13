@@ -23,6 +23,7 @@ import {
   SOLON_ELEVEN_TTS,
   SOLON_OPENAI_VOICE,
 } from '../_shared/characterVoices.ts';
+import { elevenLanguageCode } from '../_shared/language.ts';
 
 // The OpenAI TTS voice list. An unrecognised voice is NOT an error — it falls
 // back to OPENAI_DEFAULT_VOICE, so a client shipping a new persona ahead of a
@@ -53,6 +54,13 @@ export interface ElevenTtsTarget {
   model: string;
   outputFormat: string;
   settings: CharacterTts['settings'];
+  /**
+   * ISO 639-1 language to enforce. Only Turbo/Flash v2.5 accept it (multilingual_v2
+   * answers any `language_code` with a 4xx), so it is set for call turns only.
+   * Without it Turbo guesses the language from each chunk, and a short English
+   * chunk read by an accented character voice can come out in Mandarin.
+   */
+  languageCode?: string;
 }
 
 export interface TtsRoute {
@@ -82,7 +90,7 @@ function hasOwn(obj: object, key: string): boolean {
  * - No ElevenLabs key → OpenAI for everyone, exactly as before.
  */
 export function resolveTtsRoute(
-  body: { voice?: unknown; model?: unknown; character?: unknown; voice_call?: unknown },
+  body: { voice?: unknown; model?: unknown; character?: unknown; voice_call?: unknown; language?: unknown },
   env: { solonDefaultTts: SolonDefaultTts; hasElevenKey: boolean },
 ): TtsRoute {
   const openai: OpenAiTtsTarget = {
@@ -92,6 +100,10 @@ export function resolveTtsRoute(
   };
   const isCall = body.voice_call === true;
   const elevenModel = isCall ? ELEVEN_MODEL_CALL : ELEVEN_MODEL_READALOUD;
+  const languageCode = isCall && typeof body.language === 'string'
+    ? elevenLanguageCode(body.language)
+    : undefined;
+  const pin = languageCode ? { languageCode } : {};
 
   const characterId = typeof body.character === 'string' && hasOwn(CHARACTER_TTS, body.character)
     ? body.character
@@ -109,6 +121,7 @@ export function resolveTtsRoute(
           model: elevenModel,
           outputFormat: ELEVEN_OUTPUT_FORMAT,
           settings: tts.settings,
+          ...pin,
         },
         openai,
       ],
@@ -128,6 +141,7 @@ export function resolveTtsRoute(
           model: elevenModel,
           outputFormat: isCall ? ELEVEN_OUTPUT_FORMAT_CALL_LEAN : ELEVEN_OUTPUT_FORMAT,
           settings: SOLON_ELEVEN_TTS.settings,
+          ...pin,
         },
         openai,
       ],

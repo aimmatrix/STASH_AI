@@ -23,6 +23,7 @@ import {
     isSupportedLanguage,
     type LanguageCode,
 } from '../../constants/i18n/languages';
+import { stripCjk } from '../../supabase/functions/_shared/language';
 
 /** [singular, plural] word pairs + how many digits the minor unit has. */
 interface CurrencyUnits {
@@ -449,5 +450,7 @@ export function makeSpeakable(text: string, opts?: MakeSpeakableOptions | null):
   out = expandCurrencyRanges(out, language);
   out = expandCurrencyAmounts(out, language);
   out = expandPercentages(out, language);
-  return stripMarkdown(out);
+  // Last, on finished prose. The client ships no CJK language, so Han/kana/hangul
+  // here is a stray reply, and the speech engine would read it as Mandarin.
+  return stripCjk(stripMarkdown(out));
 }

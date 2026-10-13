@@ -70,7 +70,7 @@ import { jsonTextReply, roastFloorDecision, shouldRetryBlockedRoast, strictReply
 import { GeminiRestClient } from '../_shared/geminiRest.ts';
 import { clientBuildMeta, geminiResponseText, mergeMeta, type AiCallOutcome } from '../_shared/aiTelemetry.ts';
 import { fetchUserSignals, renderWhisperFacts, summarizeSignalsForTelemetry, type UserSignals, type UserSignalsDb } from '../_shared/userSignals.ts';
-import { languageDirective, makeProfileLanguageGetter } from '../_shared/language.ts';
+import { languageDirective, languageDirectiveOrEnglishLock, makeProfileLanguageGetter } from '../_shared/language.ts';
 import { withTimeout } from '../_shared/withTimeout.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { personaCore, personaIdentity } from '../_shared/personaCore.ts';
@@ -1138,9 +1138,12 @@ Deno.serve(async (req: Request) => {
          * tax terms (HMRC/PAYE for GB, IRS/W-2 for US, …) named explicitly
          * instead of the old UK-only hardcoded list.
          */
-        const languageDirectiveForUser = async (): Promise<string> => {
+        const languageDirectiveForUser = async (opts: { lockEnglish?: boolean } = {}): Promise<string> => {
             const [language, region] = await Promise.all([getProfileLanguage(), getProfileRegionCode()]);
-            return languageDirective(language, regionAdviceFor(region).taxTerms);
+            const terms = regionAdviceFor(region).taxTerms;
+            // `lockEnglish` is for the surfaces that get SPOKEN (Atlas/Solon):
+            // English users otherwise get no directive at all.
+            return opts.lockEnglish ? languageDirectiveOrEnglishLock(language, terms) : languageDirective(language, terms);
         };
 
         // Lazy one-time fetch of the user's currency (profiles.currency_code /
@@ -1915,7 +1918,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     ? await getProfileSolonCharacter()
                     : 'solon';
                 const coachIntensity = await getProfileCoachIntensity();
-                const atlasLanguageDirective = await languageDirectiveForUser();
+                const atlasLanguageDirective = await languageDirectiveForUser({ lockEnglish: true });
                 // Started right after auth; by now it has usually settled.
                 const userSignals = userSignalsPromise ? await userSignalsPromise : null;
                 const memoryLoaded = memoryLoad ? await memoryLoad : null;

@@ -10,6 +10,7 @@ import { releaseVoiceUsage, reserveVoiceUsage } from '../_shared/voiceUsage.ts';
 import { parseJsonBody, ttsStreamBody } from '../_shared/validation.ts';
 import { classifyAiError, recordAiCall } from '../_shared/aiTelemetry.ts';
 import { TimeoutError } from '../_shared/withTimeout.ts';
+import { makeProfileLanguageGetter, normalizeLanguageCode, stripCjk, usesCjkScript } from '../_shared/language.ts';
 import {
   type ElevenTtsTarget,
   type OpenAiTtsTarget,
@@ -111,7 +112,12 @@ async function openUpstream(
         {
           method: 'POST',
           headers: { 'xi-api-key': keys.eleven ?? '', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, model_id: target.model, voice_settings: target.settings }),
+          body: JSON.stringify({
+            text,
+            model_id: target.model,
+            voice_settings: target.settings,
+            ...(target.languageCode ? { language_code: target.languageCode } : {}),
+          }),
           signal: controller.signal,
         },
       )
@@ -171,14 +177,24 @@ Deno.serve(async (req: Request) => {
       authCtx = await requireProUser(req);
     }
 
-    const text = body.text.slice(0, MAX_INPUT_CHARS);
+    // The reply language: what the client says, else the profile (builds before
+    // this change send none), else English. It pins ElevenLabs Turbo's language
+    // and decides whether CJK text is speakable at all.
+    const language = body.language
+      ?? (normalizeLanguageCode(await makeProfileLanguageGetter(authCtx.serviceClient, authCtx.user.id)()) || 'en');
+
+    // None of the app's languages is CJK, so Han/kana/hangul reaching the speech
+    // engine is a stray reply (or a mis-heard turn) and would be read as Mandarin.
+    // Drop it; a chunk that was only that has nothing to say.
+    const text = (usesCjkScript(language) ? body.text : stripCjk(body.text)).slice(0, MAX_INPUT_CHARS);
+    if (text.length === 0) return jsonErr('Nothing speakable in text', 422, req);
     const usageDelta = { ttsChars: text.length };
     await reserveVoiceUsage(authCtx.serviceClient, authCtx.user.id, usageDelta);
     let keepReservation = false;
 
     try {
     const elevenKey = Deno.env.get('ELEVENLABS_API_KEY') || undefined;
-    const route = resolveTtsRoute(body, {
+    const route = resolveTtsRoute({ ...body, language }, {
       solonDefaultTts: parseSolonDefaultTts(Deno.env.get('SOLON_DEFAULT_TTS')),
       hasElevenKey: !!elevenKey,
     });
@@ -218,6 +234,7 @@ Deno.serve(async (req: Request) => {
           character: route.character,
           route: route.kind,
           ...(target.provider === 'elevenlabs' ? { output_format: target.outputFormat } : {}),
+          ...(target.provider === 'elevenlabs' && target.languageCode ? { language_code: target.languageCode } : {}),
           ...(i > 0 ? { fallback: true } : {}),
           ...(!result.ok && result.status ? { status: result.status } : {}),
         },
