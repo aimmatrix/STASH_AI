@@ -50,7 +50,7 @@ import { useSolonSwearing } from '../hooks/useSolonSwearing';
 import { CALL_CHARACTER_DEADLINE_MS, CALL_GREETING_IDENTITY_DEADLINE_MS, awaitWithDeadline, resolveCallIdentity } from '../lib/solonCallIdentity';
 import { markSolonCallMounted } from '../lib/solonCallRoute';
 import { SOLON_CHARACTER_CHIP_A11Y, type SolonCharacter } from '../lib/solonCharacter';
-import { cueForUserTurn, moodForReply, type AvatarMood, type AvatarReaction } from '../lib/solonAvatarMood';
+import { cueForUserTurn, endsTheRoast, moodForReply, type AvatarMood, type AvatarReaction } from '../lib/solonAvatarMood';
 import { readNativeAppVersion, solonSwearingActive } from '../lib/solonSwearing';
 import {
     type CallState,
@@ -192,6 +192,10 @@ export default function SolonCall() {
     // middle finger. A ref, because the turn loop reads it mid-call.
     const swearingLiveRef = useRef(false);
     swearingLiveRef.current = solonSwearingActive({ confirmed: solonSwearing, style: coachLevel, nativeVersion: NATIVE_APP_VERSION });
+    // Once the user asks Solon to stop or talks about a struggle, or Solon
+    // answers gently (hardship he saw in the numbers), the server has ended
+    // the roast for the rest of the call, and the finger goes with it.
+    const roastEndedRef = useRef(false);
     const [characterPickerVisible, setCharacterPickerVisible] = useState(false);
 
     const activeRef = useRef(true);                       // false once the user ends the call
@@ -838,6 +842,7 @@ export default function SolonCall() {
         }
         // The verdict (or the words) decide how the character delivers it.
         const feeling = isGreeting ? null : moodForReply({ text: turn.transcript_out, verdict: turn.verdict });
+        if (feeling?.mood === 'concerned') roastEndedRef.current = true;
         if (feeling?.cue) cueAvatar(feeling.cue);
         await speakText(turn.transcript_out, { isGreeting, resumeListeningOnEnd: true, mood: feeling?.mood });
     }, [appendUserEntry, attachSolonReply, cueAvatar, speakText]);
@@ -910,7 +915,8 @@ export default function SolonCall() {
         noSpeechCountRef.current = 0;
         // "I spent £300 on…" earns a double-take while Solon thinks; with
         // swearing on, "f*** off, Solon" earns the middle finger.
-        const userCue = cueForUserTurn(transcript, { swearing: swearingLiveRef.current });
+        if (endsTheRoast(transcript)) roastEndedRef.current = true;
+        const userCue = cueForUserTurn(transcript, { swearing: swearingLiveRef.current && !roastEndedRef.current });
         if (userCue) cueAvatar(userCue);
 
         // ── Brain phase (retryable with the cached transcript) ──────────────

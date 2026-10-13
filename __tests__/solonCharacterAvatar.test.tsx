@@ -185,9 +185,34 @@ describe('SolonCharacterAvatar', () => {
         expect(gestures(q)).toBe(0);
         act(() => { jest.advanceTimersByTime(1700); });
         expect(finger(q)).toBe('solon-flip-off-down'); // dropping, pleased with itself
+        // No conversational hand started underneath, so none pops back as it drops.
+        expect(gestures(q)).toBe(0);
         act(() => { jest.advanceTimersByTime(400); });
         expect(finger(q)).toBeNull();
         expect(face(q)).toBe('solon-avatar-face-up-hmm');
+    });
+
+    it('no thinking hand pops up the moment the finger is gone', () => {
+        // On a call the finger arrives as listening turns into thinking.
+        const q = render(<SolonCharacterAvatar character="solon" pose="listening" energy={0.2} presentation="call" />);
+        q.rerender(<SolonCharacterAvatar character="solon" pose="thinking" energy={0.2} presentation="call" cue={{ reaction: 'flip-off', id: 1 }} />);
+        act(() => { jest.advanceTimersByTime(2500); });
+        expect(finger(q)).toBeNull();
+        expect(gestures(q)).toBe(0);
+    });
+
+    it('still drops the finger when a poke cuts the gesture short', () => {
+        const props = { character: 'solon', pose: 'thinking', size: 240, interactive: true } as const;
+        const q = render(<SolonCharacterAvatar {...props} cue={{ reaction: 'flip-off', id: 1 }} />);
+        act(() => { jest.advanceTimersByTime(600); });
+        expect(finger(q)).toBe('solon-flip-off-up');
+        const root = q.getByTestId('solon-avatar-solon-thinking', { includeHiddenElements: true });
+        fireEvent(root, 'touchStart', { nativeEvent: { locationX: 120, locationY: 80 } });
+        fireEvent(root, 'touchEnd', { nativeEvent: { locationX: 120, locationY: 80 } });
+        expect(face(q)).toBe('solon-avatar-face-wide-o'); // the boing took over…
+        expect(finger(q)).toBe('solon-flip-off-down');    // …and the hand is on its way down
+        act(() => { jest.advanceTimersByTime(300); });
+        expect(finger(q)).toBeNull();
     });
 
     it('never flips the finger asleep (offline) or on a still thumbnail', () => {

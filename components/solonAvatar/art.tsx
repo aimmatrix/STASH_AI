@@ -413,19 +413,12 @@ function talkingArm(o: HandPalette, gesture: HandGesture, jewellery = false) {
     return <G>
         {sleeve(o)}
         <Path d="M48 188 L49 174 Q59 169 69 174 L70 188 Z" fill={o.skin}/>
-        {hand(o, gesture, `translate(59 165) rotate(${gesture === 'pinch' ? 9 : -5}) scale(.76)`)}
+        {hand(o, gesture, gesture === 'flip'
+            // The middle finger: raised higher and bigger, beside the face.
+            ? 'translate(60 160) rotate(4) scale(.9)'
+            : `translate(59 165) rotate(${gesture === 'pinch' ? 9 : -5}) scale(.76)`)}
         <Path d="M45 184 Q59 188 74 184 L75 191 Q59 195 44 191 Z" fill={o.cuff}/>
         {jewellery ? <Path d="M44 197 Q60 201 76 197" stroke={o.cuff} strokeWidth={3} fill="none"/> : null}
-    </G>;
-}
-
-/** The talking arm's place, the hand raised beside the face: the middle finger. */
-function flipArm(o: HandPalette) {
-    return <G>
-        {sleeve(o)}
-        <Path d="M48 188 L49 174 Q59 169 69 174 L70 188 Z" fill={o.skin}/>
-        {hand(o, 'flip', 'translate(60 160) rotate(4) scale(.9)')}
-        <Path d="M45 184 Q59 188 74 184 L75 191 Q59 195 44 191 Z" fill={o.cuff}/>
     </G>;
 }
 
@@ -480,7 +473,7 @@ const solon: CharacterArt = {
     talkOrigin: '25% 98%',
     talkMotion: 'gesture',
     armListen: listenArm({ skin: '#D8A47A', crease: '#BF8A5F', sleeve: '#1D2B4F', cuff: '#2B3E6B' }),
-    armFlip: flipArm({ skin: '#D8A47A', crease: '#BF8A5F', sleeve: '#1D2B4F', cuff: '#2B3E6B' }),
+    armFlip: talkingArm({ skin: '#D8A47A', crease: '#BF8A5F', sleeve: '#1D2B4F', cuff: '#2B3E6B' }, 'flip'),
     face: { cx: 120, cy: 104, rx: 46, ry: 52 },
     body: (
         <G>
@@ -542,7 +535,7 @@ const africanMum: CharacterArt = {
     talkOrigin: '25% 83%',
     talkMotion: 'shake',
     armListen: listenArm({ skin: '#8A5431', crease: '#6E3F22', sleeve: '#2350C8', cuff: '#FFCE4F' }),
-    armFlip: flipArm({ skin: '#8A5431', crease: '#6E3F22', sleeve: '#2350C8', cuff: '#FFCE4F' }),
+    armFlip: talkingArm({ skin: '#8A5431', crease: '#6E3F22', sleeve: '#2350C8', cuff: '#FFCE4F' }, 'flip'),
     face: { cx: 120, cy: 106, rx: 47, ry: 51 },
     body: (
         <G>
@@ -616,7 +609,7 @@ const desiAunty: CharacterArt = {
     talkOrigin: '25% 77%',
     talkMotion: 'twist',
     armListen: listenArm({ skin: '#C48A5E', crease: '#9A6440', sleeve: '#7E1E45', cuff: '#F2BE4A' }),
-    armFlip: flipArm({ skin: '#C48A5E', crease: '#9A6440', sleeve: '#7E1E45', cuff: '#F2BE4A' }),
+    armFlip: talkingArm({ skin: '#C48A5E', crease: '#9A6440', sleeve: '#7E1E45', cuff: '#F2BE4A' }, 'flip'),
     face: { cx: 120, cy: 105, rx: 45, ry: 51 },
     body: (
         <G>
@@ -675,7 +668,7 @@ const poshBanker: CharacterArt = {
     talkOrigin: '25% 98%',
     talkMotion: 'pen',
     armListen: listenArm({ skin: '#F1C6A8', crease: '#D9A385', sleeve: '#1E2A48', cuff: '#F4F4F2' }),
-    armFlip: flipArm({ skin: '#F1C6A8', crease: '#D9A385', sleeve: '#1E2A48', cuff: '#F4F4F2' }),
+    armFlip: talkingArm({ skin: '#F1C6A8', crease: '#D9A385', sleeve: '#1E2A48', cuff: '#F4F4F2' }, 'flip'),
     face: { cx: 120, cy: 104, rx: 43, ry: 54 },
     body: (
         <G>
@@ -755,7 +748,7 @@ const genZBestie: CharacterArt = {
     talkOrigin: '25% 98%',
     talkMotion: 'bounce',
     armListen: listenArm({ skin: '#E6B18A', crease: '#C2845B', sleeve: '#7FC1FF', cuff: '#5BA4EA' }),
-    armFlip: flipArm({ skin: '#E6B18A', crease: '#C2845B', sleeve: '#7FC1FF', cuff: '#5BA4EA' }),
+    armFlip: talkingArm({ skin: '#E6B18A', crease: '#C2845B', sleeve: '#7FC1FF', cuff: '#5BA4EA' }, 'flip'),
     face: { cx: 120, cy: 105, rx: 45, ry: 50 },
     body: (
         <G>
@@ -833,7 +826,7 @@ const wiseShifu: CharacterArt = {
     talkOrigin: '25% 98%',
     talkMotion: 'teach',
     armListen: listenArm({ skin: '#EFC8A0', crease: '#D6A57A', sleeve: '#B5523B', cuff: '#8E3A28' }),
-    armFlip: flipArm({ skin: '#EFC8A0', crease: '#D6A57A', sleeve: '#B5523B', cuff: '#8E3A28' }),
+    armFlip: talkingArm({ skin: '#EFC8A0', crease: '#D6A57A', sleeve: '#B5523B', cuff: '#8E3A28' }, 'flip'),
     thinkStroke: true,
     face: { cx: 120, cy: 106, rx: 45, ry: 50 },
     body: (

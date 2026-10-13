@@ -6,6 +6,7 @@ import {
     MOOD_FACE,
     MOOD_MOVE,
     cueForUserTurn,
+    endsTheRoast,
     isFightingSolon,
     moodForReply,
     pokeReaction,
@@ -86,6 +87,8 @@ describe('isFightingSolon', () => {
         'fuck you',
         'Oh f*** off',
         'Shut up, Solon.',
+        'oh shut up',
+        'Shut up!',
         'shut the fuck up',
         'shut your mouth',
         'stfu',
@@ -93,8 +96,8 @@ describe('isFightingSolon', () => {
         'You absolute muppet',
         'you are so useless',
         "you're the worst",
-        'stupid app',
-        'this fucking bot',
+        'stupid bot',
+        'this fucking AI',
         'I hate you',
         'up yours',
         'bite me',
@@ -116,6 +119,10 @@ describe('isFightingSolon', () => {
         'Can you tell me if this is a joke?',
         'This will piss off my landlord',
         "I'm going to hell's kitchen tonight",
+        // Delight, not a brush-off.
+        'Shut up, it was half price!',
+        // A bug report, not a fight.
+        'this stupid app keeps crashing',
         'I spent £40 on a jacket',
         '',
     ])('"%s" is not', (text) => {
@@ -129,6 +136,13 @@ describe('isFightingSolon', () => {
         expect(isFightingSolon("Enough, that's not funny, fuck you")).toBe(false);
         expect(isFightingSolon("I'm crying, shut up")).toBe(false);
         expect(isFightingSolon(undefined as unknown as string)).toBe(false);
+    });
+
+    it('endsTheRoast spots the turns that end the roast for the rest of the call', () => {
+        expect(endsTheRoast('please stop, that is too far')).toBe(true);
+        expect(endsTheRoast('I can’t afford my rent this month')).toBe(true);
+        expect(endsTheRoast('fuck off, Solon')).toBe(false);
+        expect(endsTheRoast(undefined as unknown as string)).toBe(false);
     });
 });
 

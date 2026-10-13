@@ -153,15 +153,21 @@ const AMOUNT = /([£$€₹₦]\s?\d|\b\d[\d,.]*\s?(pounds?|quid|dollars?|euros?
 // Fighting Solon: insults and brush-offs aimed AT Solon, as speech-to-text
 // writes them (sometimes starred: "f***"). English only, whole words. Precision
 // over recall: a missed finger costs nothing, a finger at the wrong moment is
-// rude for real. "I'm an idiot" and "your advice" are not a fight.
+// rude for real. "I'm an idiot", "your advice" and "this stupid app keeps
+// crashing" (a bug report, not a fight) are not a fight.
 const F = String.raw`f[u*][c*][k*]`;
 const FIGHTING_SOLON = new RegExp([
     String.raw`\b(?:${F}|screw|sod|bugger|piss)\s+(?:you|u|off)\b(?!\s+(?:my|the|his|her|their|our|him|them|everyone)\b)`,
-    String.raw`\bshut\s+(?:the\s+(?:${F}|hell|heck)\s+)?up\b`,
+    // Bare "shut up" is also delight ("shut up, it was half price!"), so it
+    // counts only as a brush-off: "oh shut up", "shut up, Solon", or on its own.
+    String.raw`\bshut\s+the\s+(?:${F}|hell|heck)\s+up\b`,
+    String.raw`\b(?:oh|just|ugh|please|will\s+you|can\s+you|would\s+you)\s+shut\s+up\b`,
+    String.raw`\bshut\s+up,?\s+(?:solon|already|mate|man|bro)\b`,
+    String.raw`^\W*shut\s+up\W*$`,
     String.raw`\bshut\s+your\s+(?:${F}\w*\s+|bloody\s+)?(?:mouth|face|trap|gob)\b`,
     String.raw`\bstfu\b`,
     String.raw`\byou(?:'re|\s+are)?\s+(?:(?:such|so|a|an|the|absolute|complete|total|utter|real|little|bloody|${F}\w*|stupid|useless|dumb)\s+){0,3}(?:idiot|moron|muppet|clown|joke|loser|prick|dick|dickhead|knob|knobhead|twat|wanker|tosser|bellend|arsehole|asshole|bastard|bitch|cunt|dumbass|jackass|pillock|plonker|useless|stupid|dumb|worst)\b`,
-    String.raw`\b(?:stupid|useless|dumb|shit|shitty|crap|crappy|rubbish|bloody|${F}\w*)\s+(?:app|bot|robot|ai|solon|machine)\b`,
+    String.raw`\b(?:stupid|useless|dumb|shit|shitty|crap|crappy|rubbish|bloody|${F}\w*)\s+(?:bot|robot|ai|solon|machine)\b`,
     String.raw`\bi\s+hate\s+you\b`,
     String.raw`\bup\s+yours\b`,
     String.raw`\bbite\s+me\b`,
@@ -176,10 +182,21 @@ const FIGHTING_SOLON = new RegExp([
 // stops fighting too, however hard they swore.
 const NOT_A_FIGHT = /\b(stop|enough|too far|not funny|that hurt|hurts? my feelings|be (nice|kind)|rent|bills?|debts?|overdra(ft|wn)|can'?t (afford|pay)|cannot (afford|pay)|struggling|evict\w*|bailiffs?|debt collectors?|payday loans?|food ?bank|lost my job|laid off|redundan\w+|kill myself|suicid\w*|end it all|self[- ]harm|want to die|depress\w*|anxiety|anxious|panic\w*|crying|cried|in tears|grief|funeral|passed away|died)\b/i;
 
+const normalise = (text: string) => text.replace(/[‘’]/g, "'");
+
+/**
+ * The user is struggling or asks Solon to stop. The server ends the roast for
+ * the REST of the call on this (and on hardship it sees in the numbers), so a
+ * call that ever hears it never shows the finger again.
+ */
+export function endsTheRoast(transcript: string): boolean {
+    return typeof transcript === 'string' && NOT_A_FIGHT.test(normalise(transcript));
+}
+
 /** The user is having a go at Solon (and is not struggling or asking to stop). */
 export function isFightingSolon(transcript: string): boolean {
     if (typeof transcript !== 'string') return false;
-    const text = transcript.replace(/[‘’]/g, "'");
+    const text = normalise(transcript);
     return FIGHTING_SOLON.test(text) && !NOT_A_FIGHT.test(text);
 }
 
