@@ -10,11 +10,13 @@
  *             verdict or the words decide it — a "skip it" is angry, a "go for
  *             it" is happy, a reply that comforts someone is concerned.
  *   reaction  a short beat that overrides the mood for a second or two: poked,
- *             tickled, cut off mid-sentence, hearing "I spent £300…", or an
- *             idle habit (Shifu nodding off, the banker sniffing).
+ *             tickled, cut off mid-sentence, hearing "I spent £300…", being
+ *             told to f*** off with "Let Solon swear" on (the middle finger),
+ *             or an idle habit (Shifu nodding off, the banker sniffing).
  *
  * Comedy never lands on hardship: a reply that comforts the user is always
- * 'concerned' — no steam, no sparkles — whatever the verdict says.
+ * 'concerned' — no steam, no sparkles — whatever the verdict says, and a user
+ * who is struggling or asks Solon to stop never gets the finger.
  */
 
 import type { SolonCharacter } from './solonCharacter';
@@ -31,6 +33,7 @@ export type AvatarReaction =
     | 'dizzy'        // poked silly: spiral eyes, stars
     | 'double-take'  // the user mentions a spend: eyes pop, jump back
     | 'interrupted'  // cut off mid-sentence: frozen, then offended
+    | 'flip-off'     // the user is fighting Solon (swearing on only): the middle finger
     | 'glance'       // idle: looks around the room
     | 'quirk';       // idle: the character's own habit
 
@@ -147,12 +150,65 @@ export function moodForReply(reply: { text: string; verdict?: SolonVerdictSignal
 const SPEND_VERB = /\b(spent|spend|spending|bought|buy|buying|ordered|splurged|treated myself|paid|blew)\b/i;
 const AMOUNT = /([£$€₹₦]\s?\d|\b\d[\d,.]*\s?(pounds?|quid|dollars?|euros?|grand|k)\b)/i;
 
+// Fighting Solon: insults and brush-offs aimed AT Solon, as speech-to-text
+// writes them (sometimes starred: "f***"). English only, whole words. Precision
+// over recall: a missed finger costs nothing, a finger at the wrong moment is
+// rude for real. "I'm an idiot", "your advice" and "this stupid app keeps
+// crashing" (a bug report, not a fight) are not a fight.
+const F = String.raw`f[u*][c*][k*]`;
+const FIGHTING_SOLON = new RegExp([
+    String.raw`\b(?:${F}|screw|sod|bugger|piss)\s+(?:you|u|off)\b(?!\s+(?:my|the|his|her|their|our|him|them|everyone)\b)`,
+    // Bare "shut up" is also delight ("shut up, it was half price!"), so it
+    // counts only as a brush-off: "oh shut up", "shut up, Solon", or on its own.
+    String.raw`\bshut\s+the\s+(?:${F}|hell|heck)\s+up\b`,
+    String.raw`\b(?:oh|just|ugh|please|will\s+you|can\s+you|would\s+you)\s+shut\s+up\b`,
+    String.raw`\bshut\s+up,?\s+(?:solon|already|mate|man|bro)\b`,
+    String.raw`^\W*shut\s+up\W*$`,
+    String.raw`\bshut\s+your\s+(?:${F}\w*\s+|bloody\s+)?(?:mouth|face|trap|gob)\b`,
+    String.raw`\bstfu\b`,
+    String.raw`\byou(?:'re|\s+are)?\s+(?:(?:such|so|a|an|the|absolute|complete|total|utter|real|little|bloody|${F}\w*|stupid|useless|dumb)\s+){0,3}(?:idiot|moron|muppet|clown|joke|loser|prick|dick|dickhead|knob|knobhead|twat|wanker|tosser|bellend|arsehole|asshole|bastard|bitch|cunt|dumbass|jackass|pillock|plonker|useless|stupid|dumb|worst)\b`,
+    String.raw`\b(?:stupid|useless|dumb|shit|shitty|crap|crappy|rubbish|bloody|${F}\w*)\s+(?:bot|robot|ai|solon|machine)\b`,
+    String.raw`\bi\s+hate\s+you\b`,
+    String.raw`\bup\s+yours\b`,
+    String.raw`\bbite\s+me\b`,
+    String.raw`\bkiss\s+my\s+(?:ass|arse)\b`,
+    String.raw`\bgo\s+to\s+hell\b(?!')`,
+    String.raw`\b(?:nobody|no\s+one|who)\s+asked\s+you\b`,
+    String.raw`\bmind\s+your\s+own\s+(?:${F}\w*\s+)?business\b`,
+    String.raw`\bdon'?t\s+tell\s+me\s+what\s+to\s+do\b`,
+].join('|'), 'i');
+// Never flip off someone who is struggling or asking Solon to stop: both end
+// the roast on the server (the ROAST prompt and roastFloorGuard), so the face
+// stops fighting too, however hard they swore.
+const NOT_A_FIGHT = /\b(stop|enough|too far|not funny|that hurt|hurts? my feelings|be (nice|kind)|rent|bills?|debts?|overdra(ft|wn)|can'?t (afford|pay)|cannot (afford|pay)|struggling|evict\w*|bailiffs?|debt collectors?|payday loans?|food ?bank|lost my job|laid off|redundan\w+|kill myself|suicid\w*|end it all|self[- ]harm|want to die|depress\w*|anxiety|anxious|panic\w*|crying|cried|in tears|grief|funeral|passed away|died)\b/i;
+
+const normalise = (text: string) => text.replace(/[‘’]/g, "'");
+
+/**
+ * The user is struggling or asks Solon to stop. The server ends the roast for
+ * the REST of the call on this (and on hardship it sees in the numbers), so a
+ * call that ever hears it never shows the finger again.
+ */
+export function endsTheRoast(transcript: string): boolean {
+    return typeof transcript === 'string' && NOT_A_FIGHT.test(normalise(transcript));
+}
+
+/** The user is having a go at Solon (and is not struggling or asking to stop). */
+export function isFightingSolon(transcript: string): boolean {
+    if (typeof transcript !== 'string') return false;
+    const text = normalise(transcript);
+    return FIGHTING_SOLON.test(text) && !NOT_A_FIGHT.test(text);
+}
+
 /**
  * What the user just said → a reaction while Solon thinks. "I spent £300 on
- * trainers" earns a double-take before the answer arrives.
+ * trainers" earns a double-take before the answer arrives. With "Let Solon
+ * swear" on, a user fighting Solon gets the middle finger instead; with it off
+ * (and on every older binary) the finger never shows.
  */
-export function cueForUserTurn(transcript: string): AvatarReaction | null {
+export function cueForUserTurn(transcript: string, opts?: { swearing?: boolean }): AvatarReaction | null {
     if (typeof transcript !== 'string') return null;
+    if (opts?.swearing === true && isFightingSolon(transcript)) return 'flip-off';
     return SPEND_VERB.test(transcript) && AMOUNT.test(transcript) ? 'double-take' : null;
 }
 
@@ -182,6 +238,8 @@ export function pokeReaction(count: number, zone: PokeZone): AvatarReaction {
 export interface ReactionPhase {
     ms: number;
     face: Expression;
+    /** A hand held up for this phase (it drops again in the next one). */
+    hand?: 'middle-finger';
 }
 
 export interface ReactionSpec {
@@ -230,6 +288,16 @@ const REACTIONS: Record<Exclude<AvatarReaction, 'quirk'>, ReactionSpec> = {
             { ms: 900, face: face({ eyes: 'side', brows: 'skeptic', mouth: 'frown', gaze: { x: -0.8, y: 0 } }) },
         ],
         move: 'jump-back',
+        haptic: null,
+    },
+    // "Excuse me?" — then the finger, unbothered — then pleased with itself as it drops.
+    'flip-off': {
+        phases: [
+            { ms: 350, face: face({ eyes: 'wide', brows: 'up', mouth: 'o' }) },
+            { ms: 1700, face: face({ eyes: 'squint', brows: 'skeptic', mouth: 'smirk' }), hand: 'middle-finger' },
+            { ms: 350, face: face({ eyes: 'happy', brows: 'up', mouth: 'smirk' }) },
+        ],
+        move: 'lean-in',
         haptic: null,
     },
     glance: {

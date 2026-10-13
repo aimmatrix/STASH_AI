@@ -55,6 +55,21 @@ export function isSwearingOn(confirmedAt: unknown): boolean {
     return typeof confirmedAt === 'string' && confirmedAt.trim().length > 0 && Number.isFinite(Date.parse(confirmedAt));
 }
 
+/**
+ * Is Solon really swearing right now? The server swears only with the 18+
+ * answer stored AND Roast me as the stored style, and the app allows it only
+ * on a binary whose age rating covers it. Anything the client adds on top of
+ * the swearing (the character's middle finger) asks this, so it never shows
+ * when Solon is not swearing.
+ */
+export function solonSwearingActive(opts: {
+    confirmed: boolean;
+    style: string | null | undefined;
+    nativeVersion: string | null | undefined;
+}): boolean {
+    return opts.confirmed === true && opts.style === 'roast' && solonSwearingAvailable(opts.nativeVersion);
+}
+
 export const SOLON_SWEAR_ROW_TITLE = 'Let Solon swear';
 export const SOLON_SWEAR_ROW_LINE = 'Strong language. 18+ only.';
 export const SOLON_SWEAR_CONFIRM_TITLE = 'Are you 18 or over?';
