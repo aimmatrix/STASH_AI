@@ -1,0 +1,101 @@
+# Next EAS build plan — created 13 Oct 2026
+
+Branch `release/next-eas-2026-10-13`, worktree `/Users/ammad/Downloads/Projects/STASH_AI-next-eas`,
+built on `origin/main` `4b6ba0cf` (PR #104). Nothing here has been built, pushed, published,
+deployed or submitted. A search of the repo, release memory and open worktrees on 13 Oct found no
+earlier "next EAS build" plan, so this file is the plan; add other features to the table below.
+
+## Build identity
+
+| Item | Value |
+|---|---|
+| App version | **TBD** (`app.json` on this base still says 2.3.3) |
+| iOS build number | **TBD** (base `app.json` = 146; must exceed what App Store Connect already holds) |
+| Android versionCode | **TBD** (base `app.json` = 22; must exceed Play's highest) |
+| Platforms | **TBD** (owner decision) |
+| Live store version (iTunes lookup, GB, 13 Oct) | 2.3.3, released 10 Oct 14:40 UTC |
+| Rules | `check-env` guard must pass, never skipped; ASC release type "Automatically release"; owner device-tests before Submit for Review |
+
+A version bump is not needed for the Solon code itself, only for the store build. Decide it before
+building; ASC needs a version above the last approved one.
+
+## Features in this build
+
+| Feature | Status | Notes |
+|---|---|---|
+| **Solon conversation improvements** | queued for next build, not deployed | Entry below |
+| Animated Solon character avatars (#103) and flip-off reaction (#104) | on the base, not re-verified here | JS-only; not in any served OTA at last check (memory, 13 Oct) |
+| Behaviour measurement v1, quick-expense write-ahead save, safe sign-out (#102 and earlier) | on the base, not re-verified here | Already live in iOS 2.3.3 OTA lineage per memory |
+| `fix/solon-voice-language` d9e93678 (Shifu spoke Chinese) | **not in base, TBD** | Server half is already deployed (see Server rollout); client half and `tts-stream`/`whisper-stt` source are unmerged. Merges cleanly with this branch (`git merge-tree`, 13 Oct) |
+| `feat/group-goal-plan` a9f92e57 (shared goal planning) | **not in base, TBD** | Its `gemini-proxy` guard is already deployed; the client is not merged. Merging it conflicts with this branch in `lib/analytics.ts` and in `supabase/migrations/20261009233341_shared_goal_commitments.sql` (main already holds a different, drift-recording version of that file); resolve deliberately and check live migration state first |
+
+## Solon conversation improvements
+
+**Status: queued for next build, not deployed.**
+
+What users should notice: Solon answers the actual question in the selected character's own voice;
+a corrected price or a changed split changes the verdict; text chat now remembers requests such as
+"no nicknames, no jokes" past the history window; thanks and greetings get a short answer instead of
+a purchase review.
+
+### Source
+- Integration commit: `92a5c295` on `release/next-eas-2026-10-13` (merge of the Solon branch into `origin/main` `4b6ba0cf`, full history kept).
+- Source branch: `codex/solon-conv-a1-integration`, evidence head `bc987cb3`, final production source `1bc1d3de`, sampled conversation source `d9bf399e`. 53 commits past merge-base `5ea9200f`.
+- Only conflict: `lib/solonCall.ts` return value of `brainTurn`. Resolved by keeping both sides: `transcript_out` is the cleaned spoken reply (this feature) and `verdict` is still returned for the avatar mood (#103).
+- Verified: `supabase/functions` in `92a5c295` is byte-identical to the evaluated `bc987cb3`, so the server prompts and response code the evidence measured are exactly what this build and the server rollout carry. No package, `app.json`, `app.config.js` or `eas.json` change in the merged branch.
+
+### Client inclusion (must be in the binary or OTA)
+- `c3d5be5f` Solon text chat uses the call's history window and preference carry (`app/assistant/[id].tsx`, `windowHistory`, `normalizeHistoryRoles`).
+- `a16fea9b` preferences kept across a long call; lifts on request; cleaned spoken replies (`lib/voiceTurnLogic.ts`, `lib/voice/spokenReply.ts`, `lib/solonCall.ts`).
+- Both are JavaScript only, so this is OTA-compatible with runtime 2.3.3 as well as EAS-buildable. Publishing an OTA is **not** authorised by this plan.
+
+### Server prerequisites (not shipped by EAS)
+The prompt, purchase-state parser and finalizer run in Supabase. See "Server rollout".
+
+### Verification done (13 Oct, integrated checkout)
+- 91 Solon-related Jest suites: 4,242 passed, 27 skipped, 17 snapshots (a wider set than the source report's 24 suites; `simulatePrompt`, `whisperPrompt`, `ttsStreamRoute` also pass, 94 tests).
+- Types: only the two pre-existing `groupChatLive.test.ts:62-63` errors; full type check is not green.
+- Lint on changed non-server TS/TSX: 0 errors, 14 warnings. `git diff --check` clean outside recorded evidence files.
+- Deno-style shared tests were **not re-run** here (no `deno` installed). The source report records 29/29 under Node.
+
+### Evidence, kept as reported (source branch)
+2,077 tests passed / 3 skipped / 17 snapshots; targeted lint 0 errors / 23 warnings. Automated preference 91.4% on the known set (35 pairs) and 100% of non-ties on the fresh set; character identification 80% on both; Recap fresh identity 3/6 (its three conditionals read as Solon); two provider timeouts recorded; scorer false positives and the post-hoc corrections are kept in `docs/verification/2026-10-13-solon-finish/`. No device, audio, simulator or production check was done. These are comparative automated results, not human acceptance.
+Because the integrated server code is identical to the evaluated source, the evidence applies directly to the server. It does **not** cover the merged client (avatar mood, windowing in the real UI) or any server bundle that also carries the two deployed-only changes below; re-run the deterministic suite and a short sampled check after assembling that bundle.
+
+## Server rollout (required, in this order)
+
+Deployment targets: **`gemini-proxy` only.** Consumers of the changed `_shared` modules:
+`atlasPrompt`, `atlasResponse`, `conversationStyle`, `personaCore`, `purchaseCheck`,
+`solonCharacters`, `solonTurnKind`, `standingRequests` all bundle into `gemini-proxy`
+(via `simulatePrompt` and `whisperPrompt` too). Not required: `tts-stream` (only imports
+`SOLON_CHARACTER_IDS`, unchanged), the four `solon-bench-*` functions (deployed mid-September,
+only pick up changes if redeployed). No migration. No new secret.
+
+Deployed vs candidate (read-only, 13 Oct): `gemini-proxy` is v184, updated 13 Oct 01:48 UTC,
+ezbr `0619e034…`. Of its 53 files, 50 are byte-identical to `origin/main` `4b6ba0cf`. The three that are not:
+1. `_shared/groupPlanReply.ts` and the group-plan hunks in `index.ts` (from `feat/group-goal-plan`, unmerged).
+2. `_shared/language.ts` and the English-lock hunks in `index.ts` (from `fix/solon-voice-language`, unmerged).
+
+**A deploy built from this branch alone would silently remove both.** Order:
+1. Build the deploy bundle from `92a5c295` **plus** the server parts of both deployed-only branches, then diff it against the deployed snapshot: the only differences must be the Solon files listed above and the 16-line `index.ts` telemetry change. Candidate + voice-language merges cleanly; candidate + group-plan auto-merges the `supabase/functions` files (its conflicts are `lib/analytics.ts` and the migration file noted above).
+2. Run the Solon suites and `solonCharacters_test.ts` under Deno on that bundle.
+3. Owner approval, then deploy `gemini-proxy` (never `supabase db push`).
+4. Smoke-test live as a Pro and a free user: text and voice price correction, "why?", split cancel, the group chat plan reply, a Shifu voice turn (English only). Watch the `[gemini-proxy] solon reply path` log line and error rate for the first hour.
+5. Only then publish the client (build or OTA).
+
+Backward compatibility: no schema or response-shape change; `purchase_total_clarification` is a log/telemetry path only. Old clients work against the new server, and the new client works against the old server (history windowing is client-side) with the old behaviour, so server-first is safe and a client-first release would simply show no improvement.
+
+Rollback reference: current deployed source is saved outside git at
+`/Users/ammad/Downloads/Projects/STASH_AI-deployed-snapshots/gemini-proxy-v184-2026-10-13/`
+(53 files, README holds the hash). Roll back by redeploying that bundle. The previous
+`gemini-proxy` before this change is v184 itself. Do not roll back to `origin/main` source:
+it lacks the two deployed-only changes.
+
+## Remaining gates before building
+
+- Choose version, build number and platforms (TBD above); resolve the two unmerged branches (include or leave deployed-only).
+- Full release gate on the final branch: `npm run test:release`, full `npx jest`, `npx tsc --noEmit` (expect only the two known errors), `npm run lint`, `check-env` guard, EAS production env vars mirror `.env`.
+- Server rollout steps 1-4 complete before the client reaches users.
+- Device and voice smoke test on a real iPhone (and Android if shipped), on a release-profile build or a compatible release device. Cover, in text and voice: price correction after "why?", split cancellation, an unresolved payer change ("my friend only covers half"), quantity change then new total, a preference ("no nicknames") surviving long history trimming, greetings and thanks, all seven voices (Solon, Mum, Aunty, Banker, Bestie, Shifu, Recap), intensity and consent controls (including swearing off for under-18 or unconfirmed users), the avatar mood and flip-off with the merged client, a provider failure (airplane mode and a slow reply) and Atlas arithmetic and plan answers unchanged.
+- Atlas regression: run the Atlas suites and an Atlas spot check against the final deployed bundle.
+- Mark "live" only after the server is deployed and verified and the client build is released; an EAS binary alone does not make this feature live.
