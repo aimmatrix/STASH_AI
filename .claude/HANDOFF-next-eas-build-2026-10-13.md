@@ -5,7 +5,7 @@ Active release checkout: `/Users/ammad/Downloads/Projects/STASH_AI-next-eas`, br
 `.claude/HANDOFF.md` is an old August handoff and is not the release state.
 
 **Build plan:** [`docs/deploy/next-eas-build-plan-2026-10-13.md`](../docs/deploy/next-eas-build-plan-2026-10-13.md)
-(version, build numbers and platforms are TBD there).
+(version **2.3.4**; build numbers are assigned by EAS autoIncrement; platforms TBD).
 
 In the plan so far:
 - Solon conversation improvements — merged as `92a5c295`, queued for next build, not deployed. Needs a
