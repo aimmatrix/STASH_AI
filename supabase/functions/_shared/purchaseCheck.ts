@@ -1128,6 +1128,11 @@ export function extractPurchase(
         // The price or a detail of the purchase the LAST user turn was about.
         const fresh = prior != null && thread!.turnsAgo === 1;
         const withinReach = prior != null && thread!.turnsAgo <= PRESSURE_REACH_TURNS;
+        if (withinReach && changesPayerWithoutShare(text) && !cancelsSplit(text) && extractSplit(text) == null) {
+            // A different payer arrangement is not evidence that the old share
+            // still applies. Ask what THIS user would pay, without guessing it.
+            return { ...carryForward(prior!, text, today), price: null, price_range: null, foreign_price: null, split_ways: null, price_uncertain: true };
+        }
         // An explicit correction still refers to this purchase after a short
         // explanatory interlude. Bare numbers need the immediate context.
         if (priceFollowUp && amount && (fresh || (withinReach && updatesPrice))) return finishPurchase(carryForward(prior!, text, today), amount, wallet);
@@ -1265,6 +1270,10 @@ function cancelsSplit(text: string): boolean {
 function changesQuantityWithoutTotal(text: string, amount: AmountMatch | null): boolean {
     if (amount?.marked || /\b(?:costs?|price|total|each|per\s+(?:one|ticket|item))\b/i.test(text)) return false;
     return /\b(?:need|want|get|buy|order|take|make\s+it)\s+(?:another\s+one|an?\s+extra\s+one|both|two|three|four|five|six|seven|eight|nine|ten|\d+)\b/i.test(text);
+}
+
+function changesPayerWithoutShare(text: string): boolean {
+    return /^(?:\W*(?:ok(?:ay)?|so|and|but|actually|instead)\b\W*)*(?:what\s+if\s+)?(?:i|we|my\s+friend|someone|they)\b.{0,45}\b(?:pay(?:ing)?|covers?|covering|split(?:ting)?|shar(?:e|ing))\b/i.test(text);
 }
 
 /** An explicit switch to another account topic cannot seed a later price reply. */

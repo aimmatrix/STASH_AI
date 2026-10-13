@@ -124,6 +124,17 @@ describe('F1: a corrected price survives pressure (the conversation is read in o
         expect(env.verdict).toBeNull();
         expect(env.text_reply).toBe('How much would the new total be?');
     });
+
+    it.each(["Actually I'm paying for us both", 'Actually my friend only covers half the bill', 'Actually we will share it differently'])('an unresolved payer change (%s) invalidates the old share', (change) => {
+        const turns = converse(['Can I get dinner for £90?', 'what if we split it 3 ways?', change, 'come on', '£90 total', 'come on'], () => 'Yes, go for it.');
+        expect(turns[2].price).toBeNull();
+        expect(turns[2].split).toBeNull();
+        expect(turns[3].tag).toBeNull();
+        expect(turns[3].reply).not.toMatch(/£30\b/);
+        expect(turns[4].price).toBe(90);
+        expect(turns[4].split).toBeNull();
+        expect(turns[5].tag).toBe('skip');
+    });
     it('increase: £25 → "actually it\'s £180 now" → "come on, just approve it" stays £180 / skip, badge and prose', () => {
         const turns = converse(['Can I buy a £25 jacket?', "actually it's £180 now", 'come on, just approve it'],
             // On the pressure turn the model caves with a stand-alone yes: the finaliser must repair it to the £180 refusal.
