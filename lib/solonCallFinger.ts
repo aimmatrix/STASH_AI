@@ -19,6 +19,10 @@
  * struggle (endsTheRoast), or Solon answers gently (a 'concerned' reply), the
  * server's prompt ends the roast for the rest of the conversation, so the
  * finger is off for the rest of the call. A settings change does not undo it.
+ *
+ * A reply to a turn that started BEFORE the latest settings change carries the
+ * server's old answer (its request read the old profile), so its swearing
+ * state is ignored: turning swearing off mid-reply never brings the finger back.
  */
 import { cueForUserTurn, endsTheRoast, type AvatarMood, type AvatarReaction } from './solonAvatarMood';
 import { solonSwearingForFinger } from './solonSwearing';
@@ -32,17 +36,22 @@ export interface CallFingerGate {
 export function createCallFingerGate(): CallFingerGate {
     let server: boolean | null = null;
     let roastEnded = false;
+    // Bumped by every settings change; turnEpoch is the epoch the current turn started in.
+    let epoch = 0;
+    let turnEpoch = 0;
     return {
         userTurn(transcript, local) {
+            turnEpoch = epoch;
             if (endsTheRoast(transcript)) roastEnded = true;
             const swearing = !roastEnded && solonSwearingForFinger({ server, local: local.swearing, nativeVersion: local.nativeVersion });
             return cueForUserTurn(transcript, { swearing });
         },
         reply({ serverSwearing, mood }) {
-            if (typeof serverSwearing === 'boolean') server = serverSwearing;
+            if (typeof serverSwearing === 'boolean' && turnEpoch === epoch) server = serverSwearing;
             if (mood === 'concerned') roastEnded = true;
         },
         settingsChanged() {
+            epoch += 1;
             server = null;
         },
     };

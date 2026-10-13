@@ -90,6 +90,18 @@ describe('solonCallFinger gate', () => {
         expect(gate.userTurn(FIGHT, { swearing: false, nativeVersion: NEW })).toBe('flip-off');
     });
 
+    it('a reply to a turn sent before a mid-call opt-out cannot bring the finger back', () => {
+        const gate = createCallFingerGate();
+        gate.reply({ serverSwearing: true, mood: 'neutral' });
+        gate.userTurn('should I get a coffee', { swearing: true, nativeVersion: NEW });
+        gate.settingsChanged(); // swearing switched off while that turn is in flight
+        gate.reply({ serverSwearing: true, mood: 'neutral' }); // computed from the old profile
+        expect(gate.userTurn(FIGHT, { swearing: false, nativeVersion: NEW })).toBeNull();
+        // The next turn's reply (sent after the change) is trusted again.
+        gate.reply({ serverSwearing: true, mood: 'neutral' });
+        expect(gate.userTurn(FIGHT, { swearing: false, nativeVersion: NEW })).toBe('flip-off');
+    });
+
     it('never on a binary below the age-rated version, whatever the server says', () => {
         const gate = createCallFingerGate();
         gate.reply({ serverSwearing: true, mood: 'neutral' });
