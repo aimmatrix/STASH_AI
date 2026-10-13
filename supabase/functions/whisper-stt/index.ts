@@ -6,9 +6,11 @@ import { releaseVoiceUsage, reserveVoiceUsage } from '../_shared/voiceUsage.ts';
 import {
   minimumPlausibleAudioDurationMs,
   parseJsonBody,
+  WHISPER_LANGUAGE_CODES,
   WHISPER_PROMPT_MAX_CHARS,
   whisperSttBody,
 } from '../_shared/validation.ts';
+import { makeProfileLanguageGetter, normalizeLanguageCode, stripCjk, usesCjkScript } from '../_shared/language.ts';
 import { classifyAiError, recordAiCall } from '../_shared/aiTelemetry.ts';
 import { fetchWithTimeout, TimeoutError } from '../_shared/withTimeout.ts';
 
@@ -149,6 +151,20 @@ Deno.serve(async (req: Request) => {
       : VOCAB_PREFIX
     ).slice(0, VOCAB_PREFIX.length + 1 + WHISPER_PROMPT_MAX_CHARS);
 
+    // Always pin the language when we can. Left to auto-detect, Whisper decodes
+    // a short or noisy English clip as Mandarin often enough to notice, and the
+    // brain then answers in it. The client's language wins; builds that send none
+    // (push-to-talk dictation before first language resolve) get the profile
+    // language, and an unset profile means English like every other AI action.
+    // A profile language Whisper doesn't know stays undefined → auto-detect.
+    let sttLanguage = body.language;
+    if (!sttLanguage) {
+      const profileLanguage = normalizeLanguageCode(
+        await makeProfileLanguageGetter(authCtx.serviceClient, authCtx.user.id)(),
+      );
+      sttLanguage = !profileLanguage ? 'en' : WHISPER_LANGUAGE_CODES.has(profileLanguage) ? profileLanguage : undefined;
+    }
+
     const buildForm = (model: string) => {
       const fd = new FormData();
       fd.append('file', new Blob([bytes], { type: mime }), 'clip.m4a');
@@ -157,7 +173,7 @@ Deno.serve(async (req: Request) => {
       fd.append('temperature', '0');
       // Skips Whisper's language-ID pass (faster) and stops a short turn in a
       // non-English language being decoded as English-sounding nonsense.
-      if (body.language) fd.append('language', body.language);
+      if (sttLanguage) fd.append('language', sttLanguage);
       fd.append('prompt', sttPrompt);
       return fd;
     };
@@ -184,7 +200,8 @@ Deno.serve(async (req: Request) => {
         meta: {
           bytes: bytes.byteLength,
           duration_ms: durationMs,
-          language: body.language ?? null,
+          language: sttLanguage ?? null,
+          language_from_client: !!body.language,
           voice_call: body.voice_call === true,
           ...(meta ?? {}),
         },
@@ -318,6 +335,12 @@ Deno.serve(async (req: Request) => {
       // transcript still works, just without the confidence signals.
       text = trText.trim();
     }
+
+    // A non-CJK user's turn that still came back as Han/kana/hangul is a
+    // mis-heard clip, not something they said. Dropping it leaves an empty
+    // transcript, which the call treats as "didn't catch that" and re-listens,
+    // instead of sending Chinese to the brain.
+    if (sttLanguage && !usesCjkScript(sttLanguage) && text) text = stripCjk(text);
 
     keepReservation = true;
     return json({ text, no_speech_prob: noSpeechProb, avg_logprob: avgLogprob }, 200, req);
