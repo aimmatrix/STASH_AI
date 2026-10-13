@@ -36,7 +36,7 @@ Version gates in code (`>= 2.3.3` for Home Focused, `>= 2.3.2` for swearing) are
 
 ## Solon conversation improvements
 
-**Status: queued for next build, not deployed.**
+**Status: server deployed (`gemini-proxy` v186, 13 Oct 12:19 UTC); client in the 2.3.4 builds; not submitted to either store; not device-tested.** (Owner decision 13 Oct: skip the sampled model check, ship on offline checks.)
 
 What users should notice: Solon answers the actual question in the selected character's own voice;
 a corrected price or a changed split changes the verdict; text chat now remembers requests such as
@@ -67,7 +67,20 @@ The prompt, purchase-state parser and finalizer run in Supabase. See "Server rol
 2,077 tests passed / 3 skipped / 17 snapshots; targeted lint 0 errors / 23 warnings. Automated preference 91.4% on the known set (35 pairs) and 100% of non-ties on the fresh set; character identification 80% on both; Recap fresh identity 3/6 (its three conditionals read as Solon); two provider timeouts recorded; scorer false positives and the post-hoc corrections are kept in `docs/verification/2026-10-13-solon-finish/`. No device, audio, simulator or production check was done. These are comparative automated results, not human acceptance.
 **The evidence no longer applies directly to the final branch.** The voice-language fix makes `gemini-proxy` append an English-only directive to every Atlas/Solon system prompt for English (or unset-language) users, text and voice (`languageDirectiveForUser({ lockEnglish: true })`, `_shared/language.ts`). The evaluated prompts did not contain it. Revalidation required before the claims in this section are repeated for 2.3.4: re-run the offline deterministic suite and prompt snapshots on the final bundle, then a short sampled model check (character identification, preference, naturalness) against the same frozen inputs. The model check needs a **new request allocation**; the previous one is spent (192 of 200). The evidence also does not cover the merged client (avatar mood, finger gate, history windowing in the real UI).
 
-## Server rollout (required, in this order)
+## Server rollout — DONE 13 Oct 12:19 UTC (`gemini-proxy` v186)
+
+Deployed from a staged bundle (CLI `supabase functions deploy gemini-proxy --use-api`), built as `6217d2c5`
+server files + the deployed-only group-plan guard. Verified after deploy: live source pulled back and
+byte-identical to the bundle (53 files, 0 mismatches), `verify_jwt` still false, action list live-minus-bundle empty.
+Just before, another session had deployed v185 (PR #105's `solon_swearing` flag); the bundle was re-compared against
+v185, so that change is kept. **Rollback target: v185**, saved outside git at
+`/Users/ammad/Downloads/Projects/STASH_AI-deployed-snapshots/gemini-proxy-v185-pre-solon-2026-10-13/`
+(v184 is also saved). No live traffic had hit v186 when checked, so no live behaviour is verified yet.
+Pre-deploy offline checks: full Jest 925 suites / 26,243 tests passed; `test:release` 25 passed; deterministic suite
+output identical to the evidenced run in every section; `check:env production` OK.
+The steps below are what was followed; the live smoke test (step 4) is still owed.
+
+### Original plan (kept for the record)
 
 Deployment targets: **`gemini-proxy` is the only function that must be deployed.** The changed Solon
 `_shared` modules (`atlasPrompt`, `atlasResponse`, `conversationStyle`, `personaCore`, `purchaseCheck`,
