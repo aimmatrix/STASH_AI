@@ -33,7 +33,7 @@ import { getGroupChatAdvice, type AssistantPersona } from '../../lib/gemini_v2';
 import { getNearbyCoords, hasLocationPermission, type NearbyCoords } from '../../lib/locationService';
 import { normalizeNearbyPlacesData } from '../../lib/nearbyTypes';
 import { fetchHalalPreference, maybeOfferHalalPreference } from '../../lib/halalPreference';
-import { Analytics, track } from '../../lib/analytics';
+import { track } from '../../lib/analytics';
 import { PlacesCard } from '../../components/PlacesCard';
 import { GroupTypingIndicator } from '../../components/GroupTypingIndicator';
 import { AiThinkingDots } from '../../components/animations/AiThinkingDots';

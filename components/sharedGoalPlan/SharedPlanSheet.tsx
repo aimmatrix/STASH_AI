@@ -143,7 +143,7 @@ export const SharedPlanSheet = forwardRef<SharedPlanSheetRef, SharedPlanSheetPro
             sheetRef.current?.expand();
         },
         close: () => sheetRef.current?.close(),
-    }), [seed, loadMoney, plan, myCommitment]);
+    }), [seed, loadMoney]);
 
     // ── Draft ────────────────────────────────────────────────────────────────
     const amount = parseMoneyInput(amountText, cur);
@@ -234,7 +234,6 @@ export const SharedPlanSheet = forwardRef<SharedPlanSheetRef, SharedPlanSheetPro
         setMessage(null);
         // One request id per review; every retry of this tap reuses it.
         const requestId = requestIdRef.current ?? (requestIdRef.current = props.newRequestId());
-        const previous = myCommitment;
         const res = await props.share({ amount, cadence, firstDueDate: firstDue }, requestId);
         setSaving(false);
         if (res.status === 'saved') {

@@ -69,6 +69,7 @@ import { GoalNewDateSheet } from '../../../components/GoalNewDateSheet';
 import type { Goal } from '../../../hooks/useGoals';
 import { deriveSharedPlanView, type SharedPlanActionId } from '../../../lib/sharedGoalPlan/view';
 import { recordSharedContribution } from '../../../lib/sharedGoalPlan/client';
+import { contributionFingerprint, requestFor } from '../../../lib/sharedGoalPlan/contributionRequest';
 import { newRequestId } from '../../../lib/goalPlans';
 import { privateSharedContributionAsk, sharedGoalChatDraftRoute, sharedGoalPlanReviewAsk } from '../../../lib/goalPlanRoute';
 
@@ -323,9 +324,10 @@ function SharedGoalDetailScreen() {
     // (no answer) so a retry, even after closing and reopening the sheet, can
     // never record the same contribution twice; cleared after a confirmed one.
     const contributionRequestIdRef = useRef<string | null>(null);
+    // What the kept request id was minted for: a retry of a different contribution needs a new id.
+    const contributionFingerprintRef = useRef<string | null>(null);
     const contributionUncertainRef = useRef(false);
     // True when the add sheet was opened from a planned date ("Review contribution").
-    const [contributionFromPlan, setContributionFromPlan] = useState(false);
 
     const [goal, setGoal] = useState<GoalDetail | null>(null);
     const [contributors, setContributors] = useState<Contributor[]>([]);
@@ -810,7 +812,17 @@ function SharedGoalDetailScreen() {
             // (migration 20261009233341). The request id is reused for every
             // retry of this attempt, so a lost response or double tap can never
             // record it twice.
-            const requestId = contributionRequestIdRef.current ?? (contributionRequestIdRef.current = newRequestId());
+            const request = requestFor(
+                { id: contributionRequestIdRef.current, fingerprint: contributionFingerprintRef.current },
+                contributionFingerprint({
+                    goalId: goal.id, goalAmount: goalAmt, sourceAmount: sourceAmt,
+                    sourceCurrency: entryCurrency, note: note.trim() || null, subGoalId: selectedSubGoalId,
+                }),
+                newRequestId,
+            );
+            contributionRequestIdRef.current = request.id;
+            contributionFingerprintRef.current = request.fingerprint;
+            const requestId = request.id as string;
             const atomic = await recordSharedContribution({
                 goalId: goal.id,
                 goalAmount: goalAmt,
@@ -940,7 +952,6 @@ function SharedGoalDetailScreen() {
             setAmount('');
             setNote('');
             setSelectedSubGoalId(null);
-            setContributionFromPlan(false);
             addSheetRef.current?.close();
 
             if (goalJustReached) {
@@ -1091,7 +1102,7 @@ function SharedGoalDetailScreen() {
 
     // Open the existing add-contribution sheet. A planned date prefills its
     // amount in the GOAL currency; the member still reviews and confirms it.
-    const openAddSheet = useCallback((prefill: number | null, fromPlan: boolean) => {
+    const openAddSheet = useCallback((prefill: number | null) => {
         if (!contributionUncertainRef.current) {
             // A fresh attempt. (After an uncertain one, keep its amount AND its
             // request id so confirming again can never record it twice.)
@@ -1101,14 +1112,13 @@ function SharedGoalDetailScreen() {
             setSelectedSubGoalId(null);
             if (prefill && prefill > 0) setEntryCurrency(goalCurrency);
         }
-        setContributionFromPlan(fromPlan);
         addSheetRef.current?.expand();
     }, [goalCurrency]);
 
     const handlePlanAction = useCallback((actionId: SharedPlanActionId) => {
         if (actionId === 'choose_contribution') planSheetRef.current?.open('edit');
-        else if (actionId === 'review_contribution') openAddSheet(planView.prefillAmount, true);
-        else openAddSheet(null, false);
+        else if (actionId === 'review_contribution') openAddSheet(planView.prefillAmount);
+        else openAddSheet(null);
     }, [openAddSheet, planView.prefillAmount]);
 
     // ── Loading state ──────────────────────────────────────────────────────
