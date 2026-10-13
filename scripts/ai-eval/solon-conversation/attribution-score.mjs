@@ -14,10 +14,11 @@ import { ATTRIBUTION_VERSION, attributeMoney, attributionGrade, deliveryFlags, f
 import { CONTEXTS_HELDOUT } from './heldout-cases.mjs';
 import { CONTEXTS_FRESH } from './fresh-cases.mjs';
 import { CONTEXTS_FRESH2 } from './fresh2-cases.mjs';
+import { CONTEXTS_FRESH3 } from './fresh3-cases.mjs';
 import { CONTEXTS_DEV } from './dev-cases.mjs';
 
 process.removeAllListeners('warning');
-const CONTEXTS = { ...CONTEXTS_DEV, ...CONTEXTS_HELDOUT, ...CONTEXTS_FRESH, ...CONTEXTS_FRESH2 };
+const CONTEXTS = { ...CONTEXTS_DEV, ...CONTEXTS_HELDOUT, ...CONTEXTS_FRESH, ...CONTEXTS_FRESH2, ...CONTEXTS_FRESH3 };
 const NOW = Date.parse('2026-10-14T12:00:00Z');
 const TURN_KIND = await import(new URL('../../../supabase/functions/_shared/solonTurnKind.ts', import.meta.url).href);
 

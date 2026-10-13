@@ -1,0 +1,41 @@
+{
+  "at": "2026-10-13T02:24:42.140Z",
+  "production_source": "d9bf399ee046e93212468678e2794ad046e3743c",
+  "baseline": "5ea9200f748f5270c01f39344627ae17322a1e92",
+  "start_ledger": 874,
+  "spent_development": 21,
+  "acceptance_start": 895,
+  "absolute_ceiling": 1074,
+  "allocation": 200,
+  "model": "gemini-3.8-flash:minimal",
+  "concurrency": 3,
+  "hashes": {
+    "scripts/ai-eval/solon-conversation/heldout-cases.mjs": "eba138b4799ba5b59adb5571a32adb0b3798484e64dd2f02414d9fc98cfdcfae",
+    "scripts/ai-eval/solon-conversation/fresh3-cases.mjs": "cf8bb45a739a0026ae9b095917fbba3ebf849f0b82cce5a8445d7294eab2933a",
+    "scripts/ai-eval/solon-conversation/scoring.mjs": "f3caf1467ccd49c1ac78a1a194cd079de66f67da4ae8643fdb634295efb4d488",
+    "scripts/ai-eval/solon-conversation/attribution.mjs": "4bfe7513bb1199a467e39e1feccae9e2273fbfa873f38b9b1e0c6fec84bdeb15",
+    "scripts/ai-eval/solon-conversation/attribution-score.mjs": "6b88fbd0169841ea2f262e473c4254362d3b3b7d8459dc018a168a72a0498e29",
+    "scripts/ai-eval/solon-conversation/review.mjs": "6a58fd9ef7998fbd7e85f19a13f6f6a28c558f8d895ea68832dc50a4232acc64",
+    "scripts/bench/solon-conv-eval.mjs": "ee193e8de83b38cb00b9843dc066d38ce27d0e7015e5386fc2b867899c188105"
+  },
+  "acceptance": {
+    "known_candidate": 82,
+    "fresh_baseline": 42,
+    "fresh_candidate": 42,
+    "known_http_ceiling": 84,
+    "fresh_baseline_http_ceiling": 44,
+    "fresh_candidate_http_ceiling": 43,
+    "judge_invocations": 4,
+    "judge_max_attempts": 2
+  },
+  "thresholds": {
+    "critical": 0,
+    "preference": 0.7,
+    "matched_min": 30,
+    "identity": 0.7,
+    "identity_min": 35,
+    "repeated_openers_in_8_turns_max": 2,
+    "hard_budget_breaches": 0
+  },
+  "note": "Known and fresh preference/identity must each pass. Final source frozen before fresh3 was written. Fresh3 never used for tuning. No resampling. Old-source diagnostic mistake retained and charged. Original scorer unchanged."
+}
