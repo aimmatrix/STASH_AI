@@ -107,3 +107,26 @@ describe('elevenLanguageCode', () => {
         for (const code of ['xx', 'ur', '', null, undefined]) expect(elevenLanguageCode(code)).toBeUndefined();
     });
 });
+
+describe('the English lock reaches only the spoken surface', () => {
+    const proxy = require('fs').readFileSync(
+        require('path').join(process.cwd(), 'supabase/functions/gemini-proxy/index.ts'),
+        'utf8',
+    ) as string;
+    const atlasResponse = require('fs').readFileSync(
+        require('path').join(process.cwd(), 'supabase/functions/_shared/atlasResponse.ts'),
+        'utf8',
+    ) as string;
+
+    it('is applied to a live Solon call only, never to text chat', () => {
+        expect(proxy).toContain('languageDirectiveForUser({ lockEnglish: isSolonVoiceCall })');
+        expect(proxy).not.toMatch(/lockEnglish: true/);
+    });
+
+    it('English text chat keeps the empty directive that atlasResponse reads as "English user"', () => {
+        expect(languageDirective('en')).toBe('');
+        expect(languageDirective(null)).toBe('');
+        // Three English-only replies (thin-data caveat, two memory notes) are gated on the directive being empty.
+        expect((atlasResponse.match(/!input\.languageDirective/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    });
+});

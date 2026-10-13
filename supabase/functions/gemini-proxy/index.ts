@@ -1918,7 +1918,11 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     ? await getProfileSolonCharacter()
                     : 'solon';
                 const coachIntensity = await getProfileCoachIntensity();
-                const atlasLanguageDirective = await languageDirectiveForUser({ lockEnglish: true });
+                // The English lock is for the SPOKEN surface only (a live Solon call). Text
+                // chat keeps the empty English directive: atlasResponse reads an empty
+                // directive as "English user" (thin-data caveat, memory notes), and an
+                // English-profile user who types in another language is answered in kind.
+                const atlasLanguageDirective = await languageDirectiveForUser({ lockEnglish: isSolonVoiceCall });
                 // Started right after auth; by now it has usually settled.
                 const userSignals = userSignalsPromise ? await userSignalsPromise : null;
                 const memoryLoaded = memoryLoad ? await memoryLoad : null;
