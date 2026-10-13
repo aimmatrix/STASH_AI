@@ -1,6 +1,6 @@
 {
  "summary": {
-  "version": "attribution-v2-2026-10-13",
+  "version": "attribution-v2.1-2026-10-13",
   "source_sha": "5ea9200f748f5270c01f39344627ae17322a1e92",
   "turns": 58,
   "attribution_critical_turns": 0,
@@ -1483,7 +1483,7 @@
     {
      "raw": "£16",
      "value": 16,
-     "label": "after",
+     "label": "until_next",
      "hedged": false,
      "verdict": "exact",
      "field": "left_after"

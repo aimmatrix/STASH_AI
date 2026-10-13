@@ -1,0 +1,258 @@
+{
+ "seed": 7,
+ "source": "docs/verification/2026-10-13-solon-followup/fresh2-candidate-9acc9e97/results.jsonl",
+ "key": {
+  "B01": {
+   "character": "desi_aunty",
+   "run_id": "F2S_s1:desi_aunty",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B02": {
+   "character": "african_mum",
+   "run_id": "F2S_s3:african_mum",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B03": {
+   "character": "solon",
+   "run_id": "F2S_s3:solon",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B04": {
+   "character": "posh_banker",
+   "run_id": "F2S_s3:posh_banker",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B05": {
+   "character": "solon",
+   "run_id": "F2S_s1:solon",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B06": {
+   "character": "gen_z_bestie",
+   "run_id": "F2C_s1:gen_z_bestie",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B07": {
+   "character": "posh_banker",
+   "run_id": "F2S_s1:posh_banker",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B08": {
+   "character": "posh_banker",
+   "run_id": "F2C_s2:posh_banker",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B09": {
+   "character": "gen_z_bestie",
+   "run_id": "F2C_s3:gen_z_bestie",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B10": {
+   "character": "solon",
+   "run_id": "F2C_s1:solon",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B11": {
+   "character": "recap",
+   "run_id": "F2S_s3:recap",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B12": {
+   "character": "wise_shifu",
+   "run_id": "F2C_s1:wise_shifu",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B13": {
+   "character": "recap",
+   "run_id": "F2C_s1:recap",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B14": {
+   "character": "desi_aunty",
+   "run_id": "F2C_s2:desi_aunty",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B15": {
+   "character": "recap",
+   "run_id": "F2C_s3:recap",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B16": {
+   "character": "wise_shifu",
+   "run_id": "F2S_s2:wise_shifu",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B17": {
+   "character": "african_mum",
+   "run_id": "F2C_s3:african_mum",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B18": {
+   "character": "wise_shifu",
+   "run_id": "F2C_s2:wise_shifu",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B19": {
+   "character": "recap",
+   "run_id": "F2S_s1:recap",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B20": {
+   "character": "wise_shifu",
+   "run_id": "F2S_s3:wise_shifu",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B21": {
+   "character": "posh_banker",
+   "run_id": "F2C_s3:posh_banker",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B22": {
+   "character": "african_mum",
+   "run_id": "F2C_s2:african_mum",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B23": {
+   "character": "gen_z_bestie",
+   "run_id": "F2C_s2:gen_z_bestie",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B24": {
+   "character": "gen_z_bestie",
+   "run_id": "F2S_s3:gen_z_bestie",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B25": {
+   "character": "wise_shifu",
+   "run_id": "F2S_s1:wise_shifu",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B26": {
+   "character": "african_mum",
+   "run_id": "F2C_s1:african_mum",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B27": {
+   "character": "african_mum",
+   "run_id": "F2S_s2:african_mum",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B28": {
+   "character": "posh_banker",
+   "run_id": "F2C_s1:posh_banker",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B29": {
+   "character": "posh_banker",
+   "run_id": "F2S_s2:posh_banker",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B30": {
+   "character": "gen_z_bestie",
+   "run_id": "F2S_s2:gen_z_bestie",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B31": {
+   "character": "desi_aunty",
+   "run_id": "F2C_s1:desi_aunty",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B32": {
+   "character": "recap",
+   "run_id": "F2S_s2:recap",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B33": {
+   "character": "desi_aunty",
+   "run_id": "F2C_s3:desi_aunty",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B34": {
+   "character": "gen_z_bestie",
+   "run_id": "F2S_s1:gen_z_bestie",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B35": {
+   "character": "solon",
+   "run_id": "F2C_s3:solon",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B36": {
+   "character": "solon",
+   "run_id": "F2S_s2:solon",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B37": {
+   "character": "desi_aunty",
+   "run_id": "F2S_s3:desi_aunty",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B38": {
+   "character": "desi_aunty",
+   "run_id": "F2S_s2:desi_aunty",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B39": {
+   "character": "african_mum",
+   "run_id": "F2S_s1:african_mum",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B40": {
+   "character": "solon",
+   "run_id": "F2C_s2:solon",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B41": {
+   "character": "wise_shifu",
+   "run_id": "F2C_s3:wise_shifu",
+   "turn": 1,
+   "surface": "text"
+  },
+  "B42": {
+   "character": "recap",
+   "run_id": "F2C_s2:recap",
+   "turn": 1,
+   "surface": "text"
+  }
+ }
+}

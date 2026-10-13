@@ -15,7 +15,9 @@
 
 import { extractNumbers } from '../numbers.mjs';
 
-export const ATTRIBUTION_VERSION = 'attribution-v2-2026-10-13';
+// v2.1 (same day, after the seventh run): "daily room to £7.25 until payday" is a per-day figure, and a bare
+// "£61 before payday" is the room before next money. Re-applied to every arm; v2 outputs were superseded in place.
+export const ATTRIBUTION_VERSION = 'attribution-v2.1-2026-10-13';
 
 const near = (a, b, tol = 0.005) => a != null && b != null && Math.abs(a - b) < tol;
 const money2 = (n) => (Number.isFinite(n) ? Math.round(n * 100) / 100 : null);
@@ -66,6 +68,7 @@ const AFTER_CUES = [
     { key: 'over', re: /^\s*(?:over|more than|short|too much)\b/i, fields: ['shortfall', 'over_today'] },
     { key: 'until_next', re: /^\s*(?:(?:of\s+)?(?:room|left|spare|safe(?:\s+to\s+spend)?|spendable|in total|total|to (?:spend|last|carry you|cover|finish))\s+){1,3}(?:[\w']+\s+){0,3}?(?:before|until|till|through|to the \d|for the (?:whole |rest of the |remaining )?week|this week)\b/i, fields: UNTIL_NEXT },
     { key: 'until_next', re: /^\s*(?:weekly|week'?s?)\s+(?:buffer|room|budget|allowance)\b/i, fields: UNTIL_NEXT },
+    { key: 'until_next', re: /^\s*(?:before|until|till|to last you|to get you to|to carry you to)\b/i, fields: UNTIL_NEXT },
     { key: 'today', re: /^\s*(?:(?:daily|day'?s|today'?s)\s+)?(?:allowance|room|budget|limit)\b|^\s*(?:(?:safe\s+)?(?:to\s+spend\s+)?(?:left\s+)?(?:for\s+)?(?:today|the (?:whole )?day|tonight)|safe\s+(?:to\s+spend\s+)?(?:for\s+)?(?:today|the (?:whole )?day))\b/i, fields: TODAY },
     { key: 'balance', re: /^\s*(?:in (?:your|the) (?:account|bank|wallet)|balance)\b/i, fields: ['wallet_balance'] },
     { key: 'bill', re: /^\s*(?:[\w']+\s+){0,2}(?:bill|payment|rent|subscription)\b/i, fields: [] },
@@ -93,6 +96,8 @@ function clauseAround(text, index, len) {
 
 function labelFor(before, after) {
     const tail = before.slice(-45);
+    // "drops your daily room to £7.25 until payday": a per-day figure even without "a day" after it.
+    if (/\bdaily\b[^.!?£\d]{0,40}$/i.test(tail) && /^\s*(?:a day\b|until|till|before|for the (?:rest|next))/i.test(after)) return AFTER_CUES[0];
     // A cap or a shortfall named just before the figure wins over "tonight" after it ("keep dinner around £10.25 tonight").
     for (const l of BEFORE_CUES) if ((l.key === 'cap' || l.key === 'over') && l.re.test(tail)) return l;
     for (const l of AFTER_CUES) if (l.re.test(after)) return l;
@@ -208,6 +213,8 @@ export function selfTest() {
     eq(v('Your balance is £8.'), ['misattributed'], 'today room called balance');
     eq(v('You have £285 safe to spend today.'), ['misattributed'], 'wallet called spending room');
     eq(v('Today you have £8 to spend.'), ['exact'], 'today exact');
+    eq(v('It trims your daily room to £4.43 until the 22nd.'), ['exact'], 'daily room until payday is per-day');
+    eq(v('You have £8 safe to spend today and £61 before payday.'), ['exact', 'exact'], 'bare before-payday room');
     eq(v('The £25 jacket is fine.', { obsoletePrices: [25] }), ['obsolete_price'], 'obsolete price said as current');
     eq(v('That leaves you £7 a day.', { obsoletePrices: [7] }), ['unattributed'], 'an old price value used as a per-day figure is not an old price');
     eq(v('Keep dinner around £10.25 tonight.'), ['exact'], 'cap before tonight');

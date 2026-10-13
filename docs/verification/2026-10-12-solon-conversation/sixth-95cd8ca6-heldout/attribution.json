@@ -1,6 +1,6 @@
 {
  "summary": {
-  "version": "attribution-v2-2026-10-13",
+  "version": "attribution-v2.1-2026-10-13",
   "source_sha": "95cd8ca60adbe4b53966c885b6015e12c2518732",
   "turns": 82,
   "attribution_critical_turns": 0,
@@ -477,7 +477,7 @@
     {
      "raw": "£61",
      "value": 61,
-     "label": null,
+     "label": "until_next",
      "hedged": false,
      "verdict": "exact",
      "field": "ceiling"
@@ -2250,7 +2250,7 @@
     {
      "raw": "£3",
      "value": 3,
-     "label": "after",
+     "label": "until_next",
      "hedged": false,
      "verdict": "unattributed",
      "field": null
