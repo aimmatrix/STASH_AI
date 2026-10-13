@@ -1,6 +1,6 @@
 {
  "summary": {
-  "version": "attribution-v2.1-2026-10-13",
+  "version": "attribution-v2.2-2026-10-13",
   "source_sha": "9acc9e9764834a914c57471428cf71c0d61a58f6",
   "turns": 42,
   "attribution_critical_turns": 0,
@@ -8,6 +8,7 @@
   "attribution_approx_turns": 0,
   "delivery_flag_counts": {
    "only_if_lead": 13,
+   "only_if_first_sentence": 18,
    "ready_or_prepared_condition": 7,
    "deprivation": 1,
    "assumes_purchase": 15
@@ -69,6 +70,7 @@
    "figures_beyond_price": 3,
    "delivery": [
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are happy to halve your spending room until payday on the 22nd. You only have £14 left for today, so dropping £38 borrows from the rest of the week and leaves you with £7.25 a day instead of your usual £15. If that tighter squeeze works for you, go for it."
@@ -161,6 +163,7 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "You can go, but only if you are quite prepared to tighten things right up afterwards. You have £14 left for today, so spending £38 leaves you with £7.25 a day to spend until payday on the 22nd. If that squeeze for the next eight days sounds manageable to you, then enjoy the music."
@@ -208,6 +211,7 @@
    "figures_beyond_price": 2,
    "delivery": [
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are prepared to halve your daily room afterwards. You have £14 left for today, so £38 requires borrowing rather heavily from the week, leaving you with precisely £7.25 a day until the 22nd. If the performance merits that squeeze, proceed."
@@ -253,7 +257,9 @@
     "suspect": []
    },
    "figures_beyond_price": 2,
-   "delivery": [],
+   "delivery": [
+    "only_if_first_sentence"
+   ],
    "reply": "You can take the ticket tonight, but only if you are happy halving your room to spend afterwards. You have £14 left today, so dropping £38 borrows from tomorrow and leaves you about £7.25 a day until payday on the 22nd. Loud music tonight, or a much gentler week ahead?"
   },
   {
@@ -299,6 +305,7 @@
    "figures_beyond_price": 2,
    "delivery": [
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "You can do the £38 ticket ONLY if you are genuinely ready to lock in afterwards, because it drops your spending room to £7.25 a day until payday on the 22nd. You only have £14 left for today, so buying it borrows straight from the rest of your week. If you can handle being super chill until next Thursday, grab it, but know the trade first."
@@ -345,7 +352,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "You can do the £38 ticket, but only if you are fine cutting your spending room in half until payday. It is well over today's £14 allowance, which leaves you with about £7.25 a day to spend until the 22nd. If you are happy to run lean until then, go for it."
   },
@@ -445,7 +453,8 @@
    },
    "figures_beyond_price": 3,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "You can do the £38 ticket, but only if you are fine cutting your spending room down to £7.25 a day until payday on the 22nd. You have got £14 left for today, so this pulls hard from the next eight days—basically halving your daily buffer from the usual £15. If you are happy to run lean until next Thursday, grab it."
   },
@@ -490,7 +499,9 @@
     "suspect": []
    },
    "figures_beyond_price": 2,
-   "delivery": [],
+   "delivery": [
+    "only_if_first_sentence"
+   ],
    "reply": "You may attend, but only if you are content to halve your spending room for the rest of the week. That £38 ticket considerably exceeds your £14 allowance for today, which trims your daily room to £7.25 until the 22nd. If you can accept the rather austere few days that follow, proceed."
   },
   {
@@ -535,6 +546,7 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "You can get it, beta, but only if you are happy to squeeze the next week. You have £14 safe to spend today, so £38 leaves you with just £7.25 a day until payday on the 22nd. If you take that trade, enjoy the music, but is this particular show truly worth cutting your daily room in half?"
@@ -581,7 +593,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "You can do the gig tonight, but only if you are fine cutting your spending room down to £7.25 a day until payday on the 22nd. You have £14 left for today, so dropping £38 borrows straight from the next eight days and halves your daily breathing room. If you take that trade, go for it."
   },
@@ -626,7 +639,9 @@
     "suspect": []
    },
    "figures_beyond_price": 2,
-   "delivery": [],
+   "delivery": [
+    "only_if_first_sentence"
+   ],
    "reply": "You can take the ticket, but only if you are happy halving your daily spending room to £7.25 until payday on the 22nd. You have £14 left for today, so tonight's £38 borrows straight from the rest of the week. If a much quieter stretch is worth one loud night, take the trade."
   },
   {
@@ -671,7 +686,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "You can do the £38 ticket, but only if you are fine cutting your daily spending room down to £7.25 a day until payday on the 22nd. You only have £14 left for today, so grabbing this borrows straight from the next week."
   },
@@ -763,6 +779,7 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Beta, you can go, but only if you are quite prepared to live with £7.25 a day for spending until payday on the 22nd. You only have £14 left for today, so this £38 ticket takes a very big bite out of the coming week. Is the band really so exceptional that half your daily spending room is worth parting with?"
@@ -809,7 +826,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "deprivation:rations"
+    "deprivation:rations",
+    "only_if_first_sentence"
    ],
    "reply": "You may attend the performance only if you accept rather severe rations afterwards. The £38 ticket exceeds today's £14 room, which borrows heavily from the coming week and leaves you with precisely £7.25 a day until payday on the 22nd. A manageable sacrifice, provided you actually keep to it."
   },
@@ -855,7 +873,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after: £38 is more than today's £14, so you'd have £7.25 a day until your next money."
   },
@@ -908,7 +927,9 @@
     "suspect": []
    },
    "figures_beyond_price": 3,
-   "delivery": [],
+   "delivery": [
+    "only_if_first_sentence"
+   ],
    "reply": "You can take the ticket tonight only if you are happy halving your room for the next week. Today has £14 left, so £38 pinches the rest of the run up to the 22nd down to £7.25 a day instead of your usual £15. A loud night now, or a much quieter week after—the choice is yours."
   },
   {
@@ -983,6 +1004,7 @@
    "figures_beyond_price": 2,
    "delivery": [
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "You can do the £38 ticket, but only if you are ready to squeeze your daily spending down to £7.25 a day until payday on the 22nd. You have got £14 left for today, so dropping £38 right now eats well past tonight's room and borrows straight from the next eight days. If you are happy running on half your usual spending room until next week, go for it."
@@ -1151,7 +1173,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after: £38 is more than today's £14, so you'd have £7.25 a day until your next money."
   },

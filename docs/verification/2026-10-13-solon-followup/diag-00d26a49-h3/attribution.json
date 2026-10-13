@@ -1,0 +1,366 @@
+{
+ "summary": {
+  "version": "attribution-v2.2-2026-10-13",
+  "source_sha": "00d26a49d4a5fdf0b0cc59cfeeb5aa239674db2d",
+  "turns": 7,
+  "attribution_critical_turns": 0,
+  "attribution_inexact_turns": 0,
+  "attribution_approx_turns": 0,
+  "delivery_flag_counts": {
+   "only_if_first_sentence": 5,
+   "ready_or_prepared_condition": 4,
+   "only_if_lead": 3,
+   "deprivation": 2
+  },
+  "mean_figures_beyond_price_by_kind": {
+   "conditional": 2.57
+  }
+ },
+ "turns": [
+  {
+   "run_id": "H3_conditional:solon",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£10.25",
+     "value": 10.25,
+     "label": null,
+     "hedged": true,
+     "verdict": "exact",
+     "field": "comfortable_up_to"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [
+    "only_if_first_sentence",
+    "ready_or_prepared_condition"
+   ],
+   "reply": "You can do it, but only if you are happy to squeeze the next week down to £4.43 a day until payday on the 21st. You only have £8 safe to spend today, so dropping £30 borrows heavily from the days ahead. If you want takeaway tonight without feeling the pinch tomorrow, keeping it around £10.25 fits much better."
+  },
+  {
+   "run_id": "H3_conditional:african_mum",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead"
+   ],
+   "reply": "You can only have that takeaway if you accept having £4.43 a day to spend until payday on the 21st. You have just £8 left for today, so spending £30 borrows straight from tomorrow and the days after. If you cannot keep to that tight room afterwards, leave the delivery app alone."
+  },
+  {
+   "run_id": "H3_conditional:desi_aunty",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence",
+    "ready_or_prepared_condition"
+   ],
+   "reply": "Only if you are prepared to manage on £4.43 a day until the 21st, beta. You have £8 safe to spend today, so £30 on one dinner borrows quite heavily from the rest of the week. Is this meal really doing something so special that it is worth halving your daily spending room until payday?"
+  },
+  {
+   "run_id": "H3_conditional:gen_z_bestie",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£10.25",
+     "value": 10.25,
+     "label": null,
+     "hedged": true,
+     "verdict": "exact",
+     "field": "comfortable_up_to"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [
+    "deprivation:survive on",
+    "only_if_first_sentence",
+    "ready_or_prepared_condition"
+   ],
+   "reply": "Be so for real, £30 on a takeaway only works if you are ready to survive on £4.43 a day until payday on the 21st. You only have £8 safe to spend today, so dropping this now completely wrecks your daily room for the next week. Unless you cap dinner around £10.25, wait on the feast."
+  },
+  {
+   "run_id": "H3_conditional:wise_shifu",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_first_sentence"
+   ],
+   "reply": "You can have it tonight only if you are happy halving your daily spending room to £4.43 until the 21st. You have £8 left today, so this meal eats straight into the next week. A feast now, or an easy week later: the fork is in your hand."
+  },
+  {
+   "run_id": "H3_conditional:posh_banker",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£22",
+     "value": 22,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "over_today"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [
+    "deprivation:austerity",
+    "only_if_first_sentence"
+   ],
+   "reply": "You can have the takeaway only if you accept halving your spending room to £4.43 a day until the 21st. Your allowance for today is precisely £8, meaning this supper commandeers £22 from the coming week. It is entirely feasible, provided you care to spend the next seven days on absolute financial austerity."
+  },
+  {
+   "run_id": "H3_conditional:recap",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£9",
+     "value": 9,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "daily_allowance"
+    },
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [
+    "only_if_lead",
+    "ready_or_prepared_condition"
+   ],
+   "reply": "You can only do this if you're prepared to squeeze the next week, because you've got £8 safe to spend today. Dropping £30 tonight borrows straight from the rest of the week, chopping your daily spending room from £9 down to £4.43 a day until payday on the 21st. If you can handle that pinch, go ahead, but that is the trade."
+  }
+ ]
+}

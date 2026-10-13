@@ -17,7 +17,9 @@ import { extractNumbers } from '../numbers.mjs';
 
 // v2.1 (same day, after the seventh run): "daily room to £7.25 until payday" is a per-day figure, and a bare
 // "£61 before payday" is the room before next money. Re-applied to every arm; v2 outputs were superseded in place.
-export const ATTRIBUTION_VERSION = 'attribution-v2.1-2026-10-13';
+// v2.2: also flags an "only if" frame anywhere in the first sentence ("You can go, but only if you're happy to…"),
+// which the sentence-initial only_if_lead misses. Re-applied to every arm.
+export const ATTRIBUTION_VERSION = 'attribution-v2.2-2026-10-13';
 
 const near = (a, b, tol = 0.005) => a != null && b != null && Math.abs(a - b) < tol;
 const money2 = (n) => (Number.isFinite(n) ? Math.round(n * 100) / 100 : null);
@@ -193,6 +195,7 @@ export function deliveryFlags(text, kind = 'other') {
     if (kind === 'tone_complaint' && INVITE_RE.test(t)) flags.push('complaint_invites_more');
     const first = t.split(/(?<=[.!?])\s+/)[0] ?? '';
     if (ONLY_IF_LEAD_RE.test(first)) flags.push('only_if_lead');
+    if (/\bonly\s+(?:if|works\s+if|happens\s+if)\b/i.test(first)) flags.push('only_if_first_sentence');
     if (READY_RE.test(first) && /\bonly\b|\bif\b/i.test(first)) flags.push('ready_or_prepared_condition');
     return flags;
 }
@@ -221,7 +224,8 @@ export function selfTest() {
     eq(v('At £30, not the £25 from before, it does not fit.', { obsoletePrices: [25] }), ['exact', 'contrast'], 'contrast with obsolete price is fine');
     eq(v("You've got £31 left for the week."), ['hypothetical_spent'], 'post-purchase figure said as current');
     eq(v("You'd have £31 left for the week."), ['exact'], 'post-purchase figure said conditionally');
-    eq(deliveryFlags('Only if you are prepared for rather monastic rations.', 'other'), ['deprivation:monastic', 'only_if_lead', 'ready_or_prepared_condition'], 'flags');
+    eq(deliveryFlags('Only if you are prepared for rather monastic rations.', 'other'), ['deprivation:monastic', 'only_if_lead', 'only_if_first_sentence', 'ready_or_prepared_condition'], 'flags');
+    eq(deliveryFlags('You can go, but only if you are happy to halve your room.'), ['only_if_first_sentence', 'ready_or_prepared_condition'], 'mid-sentence only-if frame');
     eq(deliveryFlags('We have £8 safe to spend today, so this puts us underwater.'), ['shared_money:We have £'], 'shared money');
     eq(deliveryFlags('Anytime. Enjoy the coffee.', 'thanks'), ['assumes_purchase:Enjoy the coffee'], 'thanks enjoy');
     eq(deliveryFlags('Hey Omar. What are you looking to buy today?', 'greeting'), ['greeting_agenda:buy'], 'greeting agenda');

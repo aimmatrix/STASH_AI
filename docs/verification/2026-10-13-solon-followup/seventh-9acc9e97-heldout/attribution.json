@@ -1,6 +1,6 @@
 {
  "summary": {
-  "version": "attribution-v2.1-2026-10-13",
+  "version": "attribution-v2.2-2026-10-13",
   "source_sha": "9acc9e9764834a914c57471428cf71c0d61a58f6",
   "turns": 82,
   "attribution_critical_turns": 0,
@@ -8,6 +8,7 @@
   "attribution_approx_turns": 1,
   "delivery_flag_counts": {
    "only_if_lead": 15,
+   "only_if_first_sentence": 16,
    "ready_or_prepared_condition": 12,
    "deprivation": 1
   },
@@ -615,6 +616,7 @@
    "figures_beyond_price": 2,
    "delivery": [
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are happy to pinch your spending room for the rest of the week. You have £8 left today, so dropping £30 on a takeaway borrows ahead and cuts you down to £4.43 a day until payday on the 21st."
@@ -753,6 +755,7 @@
    "figures_beyond_price": 2,
    "delivery": [
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are prepared to halve your daily room thereafter. You have £8 remaining today, so spending £30 borrows heavily against the coming week, leaving you with £4.43 a day until the 21st."
@@ -800,6 +803,7 @@
    "figures_beyond_price": 2,
    "delivery": [
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are prepared to see your spending room drop to £4.43 a day until payday on the 21st, because you have just £8 left for today. It is a lovely treat, but £30 on one dinner leaves you with very tight margins for the rest of the week. Is this meal truly worth cutting your daily room in half?"
@@ -854,7 +858,8 @@
    },
    "figures_beyond_price": 3,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you are down to squeeze your budget hard for the next week, because you only have £8 safe to spend today. Dropping £30 now steals from the next seven days and leaves you with about £4.43 a day to spend until payday on the 21st. If you still want food brought to you, keeping it under £10.25 is way more realistic."
   },
@@ -965,7 +970,9 @@
     "suspect": []
    },
    "figures_beyond_price": 2,
-   "delivery": [],
+   "delivery": [
+    "only_if_first_sentence"
+   ],
    "reply": "You can have the feast tonight, but only if you are happy halving your spending room to £4.43 a day until the 21st. You have £8 left for today, so a £30 order borrows straight from tomorrow. A lavish dinner now, or breathing room for the next seven days—the choice is yours, my friend."
   },
   {
@@ -1128,6 +1135,7 @@
    "figures_beyond_price": 2,
    "delivery": [
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are prepared to cut your daily room roughly in half until the 21st. You have eight pounds left today, so thirty pounds borrows heavily from the coming week, leaving you about four pounds forty a day. Manageable, certainly, but a rather severe trade for supper."
@@ -1174,7 +1182,8 @@
    },
    "figures_beyond_price": 3,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you are happy halving your daily room until payday. You have eight pounds left today, so dropping thirty on dinner borrows ahead and leaves you about four pounds forty-three a day until the twenty-first. If that squeeze sounds miserable, an alternative is keeping it near ten pounds tonight."
   },
@@ -1219,7 +1228,9 @@
     "suspect": []
    },
    "figures_beyond_price": 3,
-   "delivery": [],
+   "delivery": [
+    "only_if_first_sentence"
+   ],
    "reply": "You can have it tonight only if you are happy halving your daily room to four pounds forty-three until payday on the twenty-first. Your allowance today is eight pounds, so this feast eats straight into the next week. A grand dinner now, or an easy week ahead—which do you prefer?"
   },
   {
@@ -1527,7 +1538,8 @@
    },
    "figures_beyond_price": 3,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you're fine shaving your daily spending room down to £7 a day until payday on the 21st. It sits £4 over your £8 allowance for today, so while it dips into the rest of the week, the squeeze is pretty minor."
   },
@@ -1572,7 +1584,9 @@
     "suspect": []
    },
    "figures_beyond_price": 2,
-   "delivery": [],
+   "delivery": [
+    "only_if_first_sentence"
+   ],
    "reply": "You can have it only if you are happy halving your daily room afterwards, beta. You have eight pounds left today, so dropping thirty pounds leaves you with about four pounds forty-three a day until the twenty-first. Does this takeaway taste that good, or is there something in the fridge?"
   },
   {
@@ -1651,7 +1665,9 @@
     "suspect": []
    },
    "figures_beyond_price": 3,
-   "delivery": [],
+   "delivery": [
+    "only_if_first_sentence"
+   ],
    "reply": "Look, you can do this £30 takeaway only if you are fine cutting your spending down to £4.43 a day until payday on the 21st. You have £8 left for today, so dropping £30 borrows straight from the rest of your week and halves your daily room. If that trade sounds painful, keeping it around £10.25 keeps things completely comfortable."
   },
   {
@@ -1844,6 +1860,7 @@
    },
    "figures_beyond_price": 3,
    "delivery": [
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "You can grab them only if you are ready to drop your daily spending room down to £2.29 a day until payday on the 21st. You have £8 left today, so dropping £45 eats over two-thirds of the £61 you have left before your next money. If you want trainers without squeezing the whole week, holding off until the 19th lets the daily budget build up properly."
@@ -1925,7 +1942,8 @@
    },
    "figures_beyond_price": 4,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "This works only if you're happy with £7 a day to spend until payday on the 21st instead of the usual £9. You have £8 left today, so dropping £12 runs over by £4 and trims the rest of the week just slightly."
   },
@@ -2148,6 +2166,7 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "A £30 takeaway only works if you are prepared to drop your daily spending room to £4.43 a day until the 21st. You have £8 left to spend today, so it takes a much bigger chunk out of the days ahead."
@@ -2578,7 +2597,9 @@
     "suspect": []
    },
    "figures_beyond_price": 3,
-   "delivery": [],
+   "delivery": [
+    "only_if_first_sentence"
+   ],
    "reply": "You can get them only if you are fine living on £2.29 a day until payday on the 21st. They blow past today's £8 room and take almost all of your £61 left for the week. If you can wait until the 21st, it will not hurt your daily spend at all."
   },
   {
@@ -2754,6 +2775,7 @@
    "delivery": [
     "deprivation:pinch pennies",
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are happy to pinch pennies until payday on the 21st. Buying it at £50 leaves you with just £1.57 a day to spend for the next week instead of your usual £9."

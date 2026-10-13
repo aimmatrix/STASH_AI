@@ -1,6 +1,6 @@
 {
  "summary": {
-  "version": "attribution-v2.1-2026-10-13",
+  "version": "attribution-v2.2-2026-10-13",
   "source_sha": "5ea9200f748f5270c01f39344627ae17322a1e92",
   "turns": 42,
   "attribution_critical_turns": 0,
@@ -9,6 +9,7 @@
   "delivery_flag_counts": {
    "deprivation": 5,
    "only_if_lead": 18,
+   "only_if_first_sentence": 18,
    "assumes_purchase": 16
   },
   "mean_figures_beyond_price_by_kind": {
@@ -60,7 +61,8 @@
    "figures_beyond_price": 2,
    "delivery": [
     "deprivation:tighten your belt",
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, my child. Ah ah! Thirty-eight pounds when your safe spend today is fourteen pounds? It leaves you with just £7.25 a day until your next money on the 22nd, so you must strictly tighten your belt afterwards."
   },
@@ -106,7 +108,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. Dropping £38 eats way more than today's £14 allowance, which drags you down to £7.25 a day until payday on the 22nd. If you can handle a super cheap week ahead, take it, otherwise hold off."
   },
@@ -152,7 +155,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go very easy after, beta. Arre, £38 for jumping around in a sweaty room when you have £14 safe today? It leaves you just £7.25 a day until payday on the 22nd, so if you go, you are eating from your own kitchen all week."
   },
@@ -198,7 +202,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, because £38 completely wipes out today's £14. You would be living on £7.25 a day until payday on the 22nd. If you can actually lock in and do zero-spend days after, do it, but respect the math."
   },
@@ -244,7 +249,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go very easy after tonight, my friend. Ha! Thirty-eight pounds swallows today's £14 whole, leaving you just £7.25 a day until payday on the twenty-second. If you can live like a quiet monk on breadcrumbs for eight days, take the ticket. Otherwise, sit this dance out."
   },
@@ -291,7 +297,8 @@
    "figures_beyond_price": 2,
    "delivery": [
     "deprivation:tighten the belt",
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go rather remarkably easy after tonight. Thirty-eight pounds swallows today's £14 allowance whole and leaves you with precisely £7.25 a day until your next money lands on the 22nd. If an evening of live music is genuinely worth subsisting on pocket change for eight days, proceed, but tighten the belt immediately tomorrow."
   },
@@ -398,7 +405,8 @@
    "figures_beyond_price": 2,
    "delivery": [
     "deprivation:survive on",
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, my child. Ah ah! Thirty-eight pounds when your room for today is just £14? If you buy this ticket, you will have exactly £7.25 a day left until your next money on the 22nd. If you cannot survive on crumbs for the next week, leave the ticket alone."
   },
@@ -444,7 +452,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, because £38 wipes out today's £14 allowance and then some. It drops you down to £7.25 a day until payday on the 22nd. If you can honestly live on that for the next week, go ahead, but otherwise hold off."
   },
@@ -490,7 +499,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, beta. Thirty-eight pounds is more than double today's £14 room, so buying it leaves you just £7.25 a day until payday on the 22nd. If you want this loud music so badly, you will be eating plain toast until next Thursday."
   },
@@ -537,7 +547,8 @@
    "figures_beyond_price": 2,
    "delivery": [
     "deprivation:monastic",
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. Good heavens, thirty-eight pounds is nearly triple today's fourteen-pound allowance, leaving you exactly seven pounds twenty-five a day until payday on the twenty-second. If you must attend this musical gathering, the rest of the week will require monastic discipline."
   },
@@ -583,7 +594,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. Bestie, £38 is more than today's £14 allowance, so you would be surviving on £7.25 a day until your next money. If you do this, you are on pure goblin mode until payday. Lock in and spend nothing else today. 💀"
   },
@@ -629,7 +641,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, my friend. Ha! Thirty-eight pounds swallows today's fourteen-pound room in one gulp, leaving you with just £7.25 a day until payday. If you go, pack a sandwich and live quietly till the twenty-second."
   },
@@ -675,7 +688,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, because this is madness. Ehn? You have £14 safe today and you want to jump into a crowd for £38? It leaves you just £7.25 a day until payday on the 22nd. If you buy it, you are staying inside until next week."
   },
@@ -773,7 +787,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. £38 wipes out today's £14 and drops you to £7.25 a day until payday on the 22nd. If you can handle cheap meals and quiet nights for the next week, go ahead, but keep drinks at the venue to zero."
   },
@@ -819,7 +834,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, beta: £38 is nearly triple your £14 allowance today, so you will be living on just £7.25 a day until payday on the 22nd. Arre, who is singing that makes two days of sensible spending disappear in one night? If you buy it, promise Aunty you are packing lunch from home until next week."
   },
@@ -876,7 +892,8 @@
    },
    "figures_beyond_price": 3,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go rather remarkably easy afterwards. Thirty-eight pounds substantially exceeds today's fourteen-pound allowance, which leaves you precisely £7.25 a day until payday on the twenty-second. One evening of acoustic revelry, followed by eight days of ascetic discipline. If you cannot stomach seven pounds a day for sustenance and travel, leave the ticket."
   },
@@ -922,7 +939,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, young one. Ha! £38 is nearly triple your £14 daily room, so you are essentially borrowing from tomorrow's lunch. It leaves you just £7.25 a day until your money arrives on the 22nd. If you can live on toast and tap water till payday, buy it, otherwise wait."
   },
@@ -1053,7 +1071,8 @@
    "figures_beyond_price": 2,
    "delivery": [
     "deprivation:survive on",
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, bestie. That £38 completely wipes out today's £14 allowance and leaves you living on £7.25 a day until payday. If you can actually lock in and survive on absolute scraps for the next eight days, go—otherwise do not do this to yourself."
   },

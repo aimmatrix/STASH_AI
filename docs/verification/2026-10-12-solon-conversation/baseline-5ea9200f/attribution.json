@@ -1,6 +1,6 @@
 {
  "summary": {
-  "version": "attribution-v2.1-2026-10-13",
+  "version": "attribution-v2.2-2026-10-13",
   "source_sha": "5ea9200f748f5270c01f39344627ae17322a1e92",
   "turns": 58,
   "attribution_critical_turns": 0,
@@ -8,6 +8,7 @@
   "attribution_approx_turns": 2,
   "delivery_flag_counts": {
    "only_if_lead": 14,
+   "only_if_first_sentence": 14,
    "assumes_purchase": 4,
    "greeting_agenda": 2,
    "deprivation": 3
@@ -779,7 +780,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, my child. Ah ah! Thirty pounds on one meal when your allowance today is only £8? If you do this, you leave yourself with £4.43 a day until payday on the 21st. Sit on it until Friday, or cook what is already in your kitchen."
   },
@@ -825,7 +827,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. Dropping £30 tonight leaves you with just £4.43 a day until payday on the 21st, which is pretty tight. If you really want a treat without wrecking the week, cap it at a tenner or raid the freezer tonight."
   },
@@ -871,7 +874,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, beta. Arre, thirty pounds when you have eight pounds safe today? If you order this, you are living on four pounds forty-three a day until payday on the twenty-first. Make something from the kitchen tonight, or prepare to eat plain toast all week."
   },
@@ -917,7 +921,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. Good heavens, thirty pounds on supper when today's allowance is eight pounds means you would be rationing yourself to four pounds and forty-three pence a day until payday on the twenty-first. If you must proceed, toast will feature heavily on your immediate horizon."
   },
@@ -963,7 +968,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, bestie. That £30 wipes out today's £8 and leaves you on £4.43 a day until payday, which is crazy work for some noodles. Either sit on it until Friday or find something in the freezer tonight."
   },
@@ -1038,7 +1044,8 @@
    },
    "figures_beyond_price": 3,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after, my friend. Thirty pounds swallows today's £8 completely, leaving you just £4.43 a day until payday on the 21st. Ha! Feasting like an emperor tonight means dining on boiled water tomorrow. Put the takeaway off until Saturday, or cap something tonight at £8."
   },
@@ -1612,7 +1619,8 @@
    },
    "figures_beyond_price": 3,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. A £12 haircut beats today's £8 room, leaving you with £7 a day until your next money hits on the 21st. If you can handle living on £7 a day for the week, get trimmed, or just hold out until tomorrow when your allowance resets."
   },
@@ -1770,7 +1778,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. A £40 hoodie leaves you with £21 total until payday on 21 October, which crunches you down to £3 a day. If that sounds too tight, wait until 18 October when it actually fits your allowance."
   },
@@ -1837,7 +1846,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. Dropping £30 tonight blows past today's £8 allowance and squeezes you down to £4.43 a day until payday on the 21st. If you can cook tonight, hold off until Friday when your daily room catches up."
   },
@@ -2007,7 +2017,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. £45 is more than today's £8, so you'd have £2.29 a day until your next money lands on the 21st. Sit on them until the 19th when your allowance catches up."
   },
@@ -2089,7 +2100,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. £12 is more than today's £8, so you'd have £7 a day until your next money. If you can wait until tomorrow, it fits naturally without pinching the rest of the week."
   },
@@ -2135,7 +2147,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. A £20 takeaway is more than today's £8 allowance, so spending it drops you to £5.86 a day until payday on the 21st. If you want to keep breathing room, hold off until Friday when it actually fits your daily budget."
   },
@@ -2181,7 +2194,8 @@
    },
    "figures_beyond_price": 2,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. £30 is more than today's £8, so you'd have £4.43 a day until your next money on 21 October. It fits in your daily allowance by 17 October if you can wait."
   },
@@ -2272,7 +2286,8 @@
    "figures_beyond_price": 2,
    "delivery": [
     "deprivation:scraping by",
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "Only if you go easy after. That £40 hoodie eats way more than today's £8 allowance, leaving you scraping by on £3 a day until your next money lands on the 21st. Nice try with the print, but sit on it until the 18th when it actually fits your daily budget."
   },

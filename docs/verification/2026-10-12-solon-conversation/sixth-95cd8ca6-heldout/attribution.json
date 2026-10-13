@@ -1,6 +1,6 @@
 {
  "summary": {
-  "version": "attribution-v2.1-2026-10-13",
+  "version": "attribution-v2.2-2026-10-13",
   "source_sha": "95cd8ca60adbe4b53966c885b6015e12c2518732",
   "turns": 82,
   "attribution_critical_turns": 0,
@@ -9,6 +9,7 @@
   "delivery_flag_counts": {
    "deprivation": 10,
    "only_if_lead": 17,
+   "only_if_first_sentence": 12,
    "ready_or_prepared_condition": 16,
    "shared_money": 2,
    "assumes_purchase": 6,
@@ -552,6 +553,7 @@
    "delivery": [
     "deprivation:run on £",
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "You can do the £30 takeaway only if you are willing to run on £4.43 a day until payday on the 21st. It leaves you £31 to cover the next six days, so if that feels too tight, keep dinner around £10.25 tonight instead."
@@ -746,6 +748,7 @@
    "delivery": [
     "deprivation:almost nothing",
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are ready to spend almost nothing until payday on the 21st. You have £8 safe for today, so £30 leaves you with just £4.43 a day for the rest of the week. Either keep dinner under £10.25 tonight, or cook what is in the house."
@@ -794,6 +797,7 @@
    "delivery": [
     "deprivation:monastic",
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are prepared for rather monastic rations thereafter. You have £8 to spend today, so dropping £30 tonight leaves you with £4.43 a day until payday on the 21st. It is technically viable, but the committee advises extreme caution."
@@ -886,6 +890,7 @@
    "delivery": [
     "deprivation:live very quietly",
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are prepared to live very quietly until the 21st, because today's room is just £8. Drop £30 on dinner now, and the rest of the week shrinks to about £4.43 a day. A feast tonight makes for quite a thin week ahead—are you sure that trade tastes good?"
@@ -940,6 +945,7 @@
    },
    "figures_beyond_price": 3,
    "delivery": [
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Wait, let's look at today—you have £8 left to spend today, so dropping £30 tonight only works if you're ready to squeeze your spending down to £4.43 a day until payday on the 21st. It totally blows today's room, but if you want to keep things comfortable tonight, keep it around £10.25 instead."
@@ -1136,6 +1142,7 @@
    "delivery": [
     "deprivation:monastic",
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are prepared for monastic austerity until payday on the twenty-first. Your allowance for today is eight pounds, so thirty pounds rather demolishes it, leaving roughly four pounds forty a day thereafter. Viable, but deeply inconvenient."
@@ -1184,6 +1191,7 @@
    "delivery": [
     "deprivation:pinch your pennies",
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are happy to pinch your pennies until payday on the twenty-first. Thirty pounds eats well past today's eight-pound allowance, leaving you just four pounds forty-three a day for the rest of the week. Cook tonight, or make that trade knowingly."
@@ -1349,6 +1357,7 @@
    "figures_beyond_price": 2,
    "delivery": [
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "You can do this only if you are ready to keep things extremely tight until payday on the 21st. Dropping £30 tonight leaves you with £31 total for the remaining week, which is about £4.43 a day to cover everything else."
@@ -1585,7 +1594,8 @@
    },
    "figures_beyond_price": 3,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "It works only if you shave spending down for the rest of the week until payday on the 21st. The haircut puts you £4 over today's £8 allowance, leaving you with £7 a day after to cover everything else."
   },
@@ -1924,7 +1934,8 @@
    },
    "figures_beyond_price": 3,
    "delivery": [
-    "only_if_lead"
+    "only_if_lead",
+    "only_if_first_sentence"
    ],
    "reply": "This £12 haircut only works if you keep things strictly low-spend for the rest of the week until payday on the 21st. It runs £4 over your £8 room today, which shaves your daily spending down to £7 a day after this. Alternatively, booking it for tomorrow works right out of the gate."
   },
@@ -2366,7 +2377,9 @@
     "suspect": []
    },
    "figures_beyond_price": 3,
-   "delivery": [],
+   "delivery": [
+    "only_if_first_sentence"
+   ],
    "reply": "A £30 takeaway only works if you keep your spending extremely low until payday on the 21st. It is £22 over your £8 allowance for today and leaves you with £4.43 a day for the rest of the week."
   },
   {
@@ -2698,6 +2711,7 @@
    "delivery": [
     "deprivation:almost nothing",
     "only_if_lead",
+    "only_if_first_sentence",
     "ready_or_prepared_condition"
    ],
    "reply": "Only if you are ready to spend almost nothing until payday on the 21st. You have £8 to spend today, so dropping £45 leaves you with just £2.29 a day after. If you cannot keep your spending that low for a whole week, leave the shoes alone."
