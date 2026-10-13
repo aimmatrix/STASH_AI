@@ -383,6 +383,24 @@ export function roastSwearingFor(
     return id.length > 0 && parseRoastSwearUserIds(allowlistRaw).has(id);
 }
 
+/**
+ * Was this Solon turn's prompt built with swearing? The same rule the prompt
+ * builder applies (the 'roast' tone AND roastSwearingFor), so the app can key
+ * what it adds on top of the swearing (the call character's middle finger) off
+ * the server's own state: an allowlisted account swears without the switch,
+ * and a style change the app has not loaded yet still counts. Sent to the
+ * client as `solon_swearing` on every Solon atlas_chat response. A turn
+ * re-answered in the balanced voice (a blocked roast) still reports the
+ * setting: it is the call's state, not this one reply's wording.
+ */
+export function solonSwearingLive(turn: {
+    persona: 'atlas' | 'solon';
+    coachIntensity: CoachIntensity;
+    roastSwearing?: boolean;
+}): boolean {
+    return turn.persona === 'solon' && solonToneFor(turn.coachIntensity) === 'roast' && turn.roastSwearing === true;
+}
+
 /** Options for the Solon tone functions. `swearing` only ever matters for the 'roast' tone. */
 export interface SolonToneOptions {
     swearing?: boolean;

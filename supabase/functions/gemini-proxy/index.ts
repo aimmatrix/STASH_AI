@@ -50,6 +50,7 @@ import {
     normalizeCoachIntensity,
     roastSwearingFor,
     SENSITIVE_TOPICS_RULE,
+    solonSwearingLive,
     solonToneFor,
     TAX_RESPONSE_STYLE,
 } from '../_shared/conversationStyle.ts';
@@ -4457,6 +4458,11 @@ RULES
         if (nearbySettle.refund && freeNearby.refund) await freeNearby.refund();
         const body: Record<string, unknown> = atlasPlacesData ? { result, places_data: atlasPlacesData } : { result };
         if (nearbySettle.reportSpent) body.nearby_free_try = 'spent';
+        // Solon only: is this call swearing (stored Roast me + the 18+ switch
+        // or the test allowlist)? The app keys the middle finger off it.
+        if (action === 'atlas_chat' && atlasTurnInput?.persona === 'solon') {
+            body.solon_swearing = solonSwearingLive(atlasTurnInput);
+        }
         return json(body, 200, req);
 
     } catch (e: any) {
