@@ -135,6 +135,8 @@ import {
 } from '../../lib/roastMode';
 import { RoastHeatSheet } from '../../components/RoastHeatSheet';
 import { SolonCharacterPickerSheet } from '../../components/SolonCharacterPicker';
+import { SolonCharacterAvatar } from '../../components/SolonCharacterAvatar';
+import { hasCharacterArt } from '../../components/solonAvatar/art';
 import { ShareSolonSheet, type SolonShareTarget } from '../../components/share/ShareCardSolon';
 import { useCoachIntensity } from '../../hooks/useCoachIntensity';
 import { useAtlasMemoryPrompt } from '../../hooks/useAtlasMemoryPrompt';
@@ -167,6 +169,8 @@ const ATLAS_ANSWER_COUNT_KEY = '@stashai:atlas_answer_count_v1';
 // preference, not user data, so surviving a sign-out into another account on
 // the same device is an acceptable trade-off here).
 const ATLAS_NEARBY_ENABLED_KEY = 'atlasNearbyEnabled';
+/** The character badge in the chat header chip (the old emoji glyph was 11pt). */
+const CHARACTER_CHIP_AVATAR = 20;
 // B3 — shared colors for the failed-send retry bubble (no shared error-color
 // constants exist elsewhere in the app to reuse).
 const ERROR_BORDER = '#EF4444';
@@ -4866,9 +4870,13 @@ export default function Chat() {
                             testID="solon-character-chip"
                             style={styles.characterChip}
                         >
-                            <Text style={styles.characterChipEmoji} translate={false}>
-                                {SOLON_CHARACTER_META[solonCharacter].emoji}
-                            </Text>
+                            {hasCharacterArt(solonCharacter) ? (
+                                <SolonCharacterAvatar character={solonCharacter} pose="idle" size={CHARACTER_CHIP_AVATAR} still />
+                            ) : (
+                                <Text style={styles.characterChipEmoji} translate={false}>
+                                    {SOLON_CHARACTER_META[solonCharacter].emoji}
+                                </Text>
+                            )}
                             {solonCharacter === 'solon' ? null : (
                                 <Text style={styles.characterChipText} numberOfLines={1}>
                                     {SOLON_CHARACTER_META[solonCharacter].name}

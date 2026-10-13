@@ -6,7 +6,7 @@
  * gets. Kept free of React so they are unit-tested directly.
  */
 
-export type AvatarPose = 'idle' | 'thinking' | 'talking' | 'offline';
+export type AvatarPose = 'idle' | 'listening' | 'thinking' | 'talking' | 'offline';
 export type Viseme = 'rest' | 'a' | 'e' | 'o' | 'm' | 'f';
 
 /** The voice-call states (lib/solonSculpture SolonVisualState). */
@@ -16,16 +16,19 @@ export type CallVisualState = 'connecting' | 'listening' | 'processing' | 'speak
  * Call state → avatar pose.
  *   speaking              → talking
  *   connecting/processing → thinking (working out the answer)
- *   listening/idle        → idle (attentive, breathing, blinking)
+ *   listening             → listening (hand cupped to the ear)
+ *   idle                  → idle (breathing, blinking)
  *   error                 → offline (no connection / the call failed)
  * Mute is mic-only: Solon still talks while muted, so muted only quiets the
- * non-speaking states, exactly like the orb did.
+ * non-speaking states, exactly like the orb did: a muted mic isn't heard, so
+ * the character stops cupping its ear.
  */
 export function avatarPoseForCall(state: CallVisualState, muted = false): AvatarPose {
     if (state === 'speaking') return 'talking';
     if (state === 'error') return 'offline';
     if (muted) return 'idle';
     if (state === 'connecting' || state === 'processing') return 'thinking';
+    if (state === 'listening') return 'listening';
     return 'idle';
 }
 

@@ -36,6 +36,8 @@ import {
 } from '../../lib/storyShare';
 import { Pressable } from '../Pressable';
 import { ScreenOverlay, useScreenOverlaySafeInsets } from '../ScreenOverlay';
+import { SolonCharacterAvatar } from '../SolonCharacterAvatar';
+import { hasCharacterArt } from '../solonAvatar/art';
 import { Text } from '../Text';
 
 export const SOLON_CARD_WIDTH = 360;
@@ -84,6 +86,9 @@ export interface ShareCardSolonProps {
     verdict?: SolonShareVerdict | null;
 }
 
+/** The character badge on the card; the old emoji circle was 108. */
+const AVATAR_ART_SIZE = 112;
+
 /** The card itself — fixed 360x640, no responsiveness by design. */
 export function ShareCardSolon({ text, character, verdict }: ShareCardSolonProps): React.JSX.Element {
     const meta = SOLON_CHARACTER_META[character];
@@ -96,9 +101,16 @@ export function ShareCardSolon({ text, character, verdict }: ShareCardSolonProps
             style={styles.card}
         >
             <View style={styles.cardInner}>
-                <View style={styles.avatar}>
-                    <Text style={styles.avatarEmoji} translate={false}>{meta.emoji}</Text>
-                </View>
+                {hasCharacterArt(character) ? (
+                    // The same character the user sees on the call, as a still badge.
+                    <View style={styles.avatarArt}>
+                        <SolonCharacterAvatar character={character} pose="idle" size={AVATAR_ART_SIZE} still />
+                    </View>
+                ) : (
+                    <View style={styles.avatar}>
+                        <Text style={styles.avatarEmoji} translate={false}>{meta.emoji}</Text>
+                    </View>
+                )}
                 <Text style={styles.cardName}>{meta.name}</Text>
 
                 {verdict ? (
@@ -405,6 +417,10 @@ const styles = StyleSheet.create({
     avatarEmoji: {
         fontSize: 62,
         lineHeight: 74,
+    },
+    avatarArt: {
+        width: AVATAR_ART_SIZE,
+        height: AVATAR_ART_SIZE,
     },
     cardName: {
         marginTop: 18,
