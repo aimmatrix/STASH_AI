@@ -1,5 +1,8 @@
 # Solon conversation: single-session finish progress (13 Oct 2026)
 
+> Superseded: this records the round-six session only. The 13 Oct follow-up (review fixes F1–F5, round seven) is in
+> `FOLLOWUP-2026-10-13-PROGRESS.md`, and the current status is at the top of `2026-10-12-solon-conversation/REPORT.md`.
+
 Sole operator: one Claude Code session (Opus 5.5). No subagents, no team, no monitor resume.
 Integration worktree: this checkout, branch `codex/solon-conv-a1-integration`.
 Baseline for comparisons: 5ea9200f. Start HEAD: 1d3dffdb (+5 uncommitted sixth-pass files).

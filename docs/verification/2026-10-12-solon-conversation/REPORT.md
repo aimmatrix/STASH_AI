@@ -1,6 +1,64 @@
 # Solon conversation: evaluation report
 
-## CURRENT STATE (13 Oct 2026): final source `95cd8ca60adbe4b53966c885b6015e12c2518732`
+## CURRENT STATE (13 Oct 2026, follow-up session): branch head over source `00d26a49` — NOT acceptance-passing
+
+**The five reviewed defects (F1–F5) are fixed, tested and committed. The conversational outcome is still not complete:** on the last source that had a full evaluation (`9acc9e97`), naturalness preference (Gate 2) failed on both the known regression set (55.9%) and a new unseen set (61.0%), and masked identification (Gate 3) failed on the unseen set (69.0%, Recap 0/6). The later source `00d26a49` fixes two problems found in that run, but only a 21-call diagnostic was affordable; no gate has been measured on it. Synthetic data, automated Gemini judges (same family as the generator), no human, device, TTS or production check. Nothing was pushed, deployed or published.
+
+Full detail: `docs/verification/2026-10-13-solon-followup/` (plan `SEVENTH-PASS-PLAN.md`, diagnostic plan `DIAGNOSTIC-00d26a49-PLAN.md`, all raw results, judge keys/guesses, `attribution.json` per arm) and the progress note `docs/verification/FOLLOWUP-2026-10-13-PROGRESS.md`.
+
+## ROUND 7: review fixes (`e9c9ab07`), quality source `9acc9e97`, corrections `00d26a49`
+
+**Review findings, all reproduced first with the reviewer's script (exit 0 on `95cd8ca6`; it now fails at its first old-bug assertion):**
+
+| | Root cause | Fix | Regression evidence |
+|---|---|---|---|
+| F1 | The pressure path re-read old turns without the price-correction logic, and a second correction had no base | `resolvePurchaseThread`: one ordered, bounded (12 messages) read of the conversation, no recursion; corrections, a new item, split and window update it, pressure re-checks it, "I bought it" clears it; Atlas unchanged | `solonReviewFindings.test.ts` F1 (finalizer tag and prose for increase, decrease, several corrections, bare numbers, "actually/only/what if it was", split, window, new item, bound) |
+| F2 | "done and done"/"done is done" exemptions baked into the shared claim regexes for every context | Idioms exempt only when no action is in play (no log/edit/delete/balance/goal ask, no kept or dropped proposal, no hint); "done and done" always a claim; state claims ("your lunch is in there", "balance is now £500") dropped on action turns, with or without a card | F2 tests for Atlas and Solon: no card, rejected proposal, confirm card, idioms after "I already bought it" |
+| F3 | `ESSENTIAL_RE` accepted "is working" and let "not" sit inside its gap | `isEssentialNeed`: affirmed breakage only; negation, "no longer", repaired, if/in-case are not a need; health items unchanged | F3 tests through the finalizer tag |
+| F4 | A lift removed a whole stored sentence if any of its kinds matched; permission matching ignored the nickname and the time | Stored requests split into restriction clauses with kind and banned nickname; a lift retires only what it names; future, conditional, reported, quoted, negated and question permissions lift nothing; public API unchanged | F4 tests incl. voice successive trims and text windowing past 24 turns, roast tap-outs untouched |
+| F5 | The generic greeting intent (which calls "thanks" a greeting) was checked first | The specific turn kind first; thanks with a new question or fact stays an ordinary turn; broadened after round 7 (`00d26a49`) to longer forms | F5 tests incl. seeded purchase history and badge nulling |
+
+54 of the 83 initial regression tests fail on `95cd8ca6` (`2026-10-13-solon-followup/regressions-on-95cd8ca6.txt`); the rest are preservation checks.
+
+**Quality changes in `9acc9e97`, traced from the round-six replies:** the Solon purchase block now gives a conditional its computed trade ("£4.43 a day to spend until next money instead of the usual £9 (about half of usual). Spending room, not what they live on"); the conditional rule no longer spells out the generic shape; default Solon no longer shares Shifu's "tradeoff" lens; Shifu's lens is timing and the counterweight; Recap's "we" is for the working-out only; current-turn lines for thanks, greetings and repetition complaints say what to do.
+
+**Seventh run (`9acc9e97`, plan committed first as `0b133bdc`):**
+
+| Gate | Regression, 82 known cases (vs recorded baseline, 40 first turns verified byte-identical) | Fresh2, 42 unseen turns per arm (identical inputs both arms) |
+|---|---|---|
+| 1 critical turns | **automated FAIL 1/82**: a Shifu skip opening with a rhetorical "A fine jacket today, or…?" (lexical false positive; the reply says "Skip it… £179 short"); kept as recorded | PASS 0/42 (baseline 0/42) |
+| 2 preference ≥70% | **FAIL 19/15/1 = 55.9%** (round 6: 61.8%). By kind: easy yes 6–1, no 4–3, small talk 6–0–1, conditional 2–5 | **FAIL 25/16/1 = 61.0%**. Thank-you 17–4; conditional 8–12–1 |
+| 3 masked ID ≥70% on ≥35 | PASS 26/35 = 74.3%: Solon 4/5, Mum 3/5, Aunty 5/5, Banker 5/5, Bestie 4/5, **Shifu 3/5 (was 2/5)**, **Recap 2/5 (was 4/5)** | **FAIL 29/42 = 69.0%**: Solon 4/6, Mum 6/6, Aunty 5/6, Banker 5/6, Bestie 4/6, **Shifu 5/6**, **Recap 0/6** (read as Bestie 3, Solon 3) |
+| 4 openers in 8-turn chats | PASS (max 2, "you can only" twice in Solon's chat) | not run |
+| 5 length / latency | PASS: 0 budget breaches; p50/p95 2185/4077 ms vs baseline 2105/3935 (round 6: 2547/4802); prompt 35,790 chars (round 6: 35,584; baseline 33,265) | PASS: 0 breaches; 2339/4391 vs 2099/4608 ms; prompt 36,226 vs 34,027 |
+
+Reply paths: regression 81 normal + 1 JSON regenerate; fresh2 candidate 40 normal + **2 provider timeouts (12 s text budget) answered by the server's plain verdict sentence** (kept, not resampled). One claim rewrite in the regression run (see the card-pointer finding below).
+
+**Delivery and number checks (attribution/delivery scorer v2.2, applied to every arm; counts are turns):**
+
+| Arm | attribution critical / inexact / approx | first sentence of a conditional uses "only if" | deprivation | "we have"/"us" money | thank-you assumes a purchase |
+|---|---|---|---|---|---|
+| baseline 5ea9200f (regression) | 0 / 1 / 2 | 6 of 7 | 3 | 0 | 4 |
+| round 6 95cd8ca6 | 0 / 0 / 3 | 7 of 11 | 10 | 2 | 6 |
+| round 7 9acc9e97 (regression) | 0 / 0 / 1 | 9 of 11 | 1 | 0 | 0 |
+| fresh2 baseline | 0 / 1 / 0 | 18 of 21 | 5 | 0 | 16 |
+| fresh2 9acc9e97 | 0 / 0 / 0 | 18 of 21 | 1 | 0 | 15 |
+| diagnostic 00d26a49 (21 turns) | 0 / 0 / 0 | 11 of 14 | 2 | 0 | 0 |
+
+Reading the replies: deprivation imagery, shared-money wording, greeting agendas and repetition-complaint invitations are largely gone where the turn is routed; routed thank-yous no longer assume a purchase. **The conditional is still the weak point:** almost every voice says "You can X, but only if you're happy/ready to halve your daily room…", and the judge preferred the baseline's conditionals. Recap lost identity on conditionals (it now sounds like Solon), while Shifu improved.
+
+**Found in round 7 and fixed in `00d26a49` (unit-tested; not gate-measured):**
+- A pre-existing false positive in the shared card-pointer guard (Atlas too): "tap/hit/press … below" read "taking a £179 hit below the line" as an instruction to press a missing card, deleted the sentence from a Recap refusal and appended "I can't change anything in the app from here". "hit" now counts only with a control as its object.
+- "cheers, really appreciate it 🙏" was not routed as a thank-you, and all seven voices said "Enjoy it". The classifier now accepts intensifiers and "that's really helpful" forms.
+- The line telling every voice to "say what the yes costs (the trade line)" was replaced with permission to lead with the trade and a hand-off to each character's CONDITIONS line. The diagnostic shows this did **not** reduce the only-if frame.
+
+**Numeric evaluator:** scoring.mjs (frozen) grades money against a wide arithmetic closure. The new `attribution.mjs` checks, per spoken figure, the field the sentence assigns it and the exact value: "four pounds forty" for £4.43 is `inexact` unhedged and `approx` with "about"; a real figure under another figure's label is `misattributed`; a corrected price spoken as current is `obsolete_price`; a hypothetical price spoken of as spent is `hypothetical_spent`. Self-tests cover each case. v2 → v2.1 → v2.2 were revised the same day after reading flagged replies (label proximity, per-day "daily room … until payday", bare "£61 before payday", mid-sentence only-if); each version was re-applied to every arm, and the table above is v2.2. It is lexical and English only: a figure it cannot label is not judged.
+
+**Calls:** reconciled start 682 (raw records 680 + two documented calls without a raw record). This follow-up: 83 + 42 + 42 generation and 4 judges for the seventh run, plus 21 diagnostic = **192 of the 200 allocated** (ledger 874 of 882). 8 unspent. No call was resampled; no threshold changed.
+
+**Verification limits:** module tests and the eval's handler mirror only. The live replies went through the real prompt builder, REST body and finalizer, but not through auth, entitlement, profile reads, the deployed proxy, the model fallback chain, client rendering, TTS or a device. No simulator check was made: the server changes are not deployed, so a simulator would exercise production's proxy rather than this source, and the shared simulator belongs to another session.
+
+## STATE AFTER ROUND 6 (historical; superseded by the two sections above): final source `95cd8ca60adbe4b53966c885b6015e12c2518732`
 
 **Implementation is complete and tested. Acceptance is not fully proven:** gates 1, 3, 4 and 5 pass, and gate 2 (naturalness preference) still fails at 61.8% against the 70% bar. This evidence is synthetic and known-input, judged by automated Gemini. There was no human, device, TTS or production check. Nothing was pushed, deployed or published.
 
