@@ -161,6 +161,70 @@ describe('SolonCharacterAvatar', () => {
         expect(face(q)).toBe('solon-avatar-face-up-hmm');
     });
 
+    // The finger layer: solon-flip-off-up while held up, -down while it waits or drops.
+    const finger = (q: ReturnType<typeof render>) =>
+        (q.queryAllByTestId(/^solon-flip-off-/, { includeHiddenElements: true })[0]?.props.testID as string | undefined) ?? null;
+    const gestures = (q: ReturnType<typeof render>) =>
+        q.queryAllByTestId(/^solon-gesture-/, { includeHiddenElements: true }).length;
+
+    it.each(Object.keys(CHARACTER_ART))('%s flips the middle finger in place of its other hand, then drops it', (id) => {
+        const character = id as keyof typeof CHARACTER_ART;
+        const props = { character, pose: 'thinking', presentation: 'call', energy: 0.2 } as const;
+        const q = render(<SolonCharacterAvatar {...props} />);
+        // Thinking raises its own hand after a beat.
+        act(() => { jest.advanceTimersByTime(1000); });
+        expect(gestures(q)).toBe(1);
+        expect(finger(q)).toBeNull();
+
+        q.rerender(<SolonCharacterAvatar {...props} cue={{ reaction: 'flip-off', id: 1 }} />);
+        expect(face(q)).toBe('solon-avatar-face-wide-o'); // "excuse me?"
+        expect(finger(q)).toBe('solon-flip-off-down');
+        act(() => { jest.advanceTimersByTime(400); });
+        expect(face(q)).toBe('solon-avatar-face-squint-smirk');
+        expect(finger(q)).toBe('solon-flip-off-up');
+        expect(gestures(q)).toBe(0);
+        act(() => { jest.advanceTimersByTime(1700); });
+        expect(finger(q)).toBe('solon-flip-off-down'); // dropping, pleased with itself
+        // No conversational hand started underneath, so none pops back as it drops.
+        expect(gestures(q)).toBe(0);
+        act(() => { jest.advanceTimersByTime(400); });
+        expect(finger(q)).toBeNull();
+        expect(face(q)).toBe('solon-avatar-face-up-hmm');
+    });
+
+    it('no thinking hand pops up the moment the finger is gone', () => {
+        // On a call the finger arrives as listening turns into thinking.
+        const q = render(<SolonCharacterAvatar character="solon" pose="listening" energy={0.2} presentation="call" />);
+        q.rerender(<SolonCharacterAvatar character="solon" pose="thinking" energy={0.2} presentation="call" cue={{ reaction: 'flip-off', id: 1 }} />);
+        act(() => { jest.advanceTimersByTime(2500); });
+        expect(finger(q)).toBeNull();
+        expect(gestures(q)).toBe(0);
+    });
+
+    it('still drops the finger when a poke cuts the gesture short', () => {
+        const props = { character: 'solon', pose: 'thinking', size: 240, interactive: true } as const;
+        const q = render(<SolonCharacterAvatar {...props} cue={{ reaction: 'flip-off', id: 1 }} />);
+        act(() => { jest.advanceTimersByTime(600); });
+        expect(finger(q)).toBe('solon-flip-off-up');
+        const root = q.getByTestId('solon-avatar-solon-thinking', { includeHiddenElements: true });
+        fireEvent(root, 'touchStart', { nativeEvent: { locationX: 120, locationY: 80 } });
+        fireEvent(root, 'touchEnd', { nativeEvent: { locationX: 120, locationY: 80 } });
+        expect(face(q)).toBe('solon-avatar-face-wide-o'); // the boing took over…
+        expect(finger(q)).toBe('solon-flip-off-down');    // …and the hand is on its way down
+        act(() => { jest.advanceTimersByTime(300); });
+        expect(finger(q)).toBeNull();
+    });
+
+    it('never flips the finger asleep (offline) or on a still thumbnail', () => {
+        const offline = render(<SolonCharacterAvatar character="solon" pose="offline" cue={{ reaction: 'flip-off', id: 1 }} />);
+        act(() => { jest.advanceTimersByTime(400); });
+        expect(finger(offline)).toBeNull();
+        offline.unmount();
+        const still = render(<SolonCharacterAvatar character="solon" pose="idle" still cue={{ reaction: 'flip-off', id: 1 }} />);
+        act(() => { jest.advanceTimersByTime(400); });
+        expect(finger(still)).toBeNull();
+    });
+
     it('a poke on the head boings and buzzes; it does nothing while talking', () => {
         const onPoked = jest.fn();
         const q = render(<SolonCharacterAvatar character="solon" pose="idle" size={240} interactive onPoked={onPoked} />);

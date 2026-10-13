@@ -15,6 +15,8 @@
 //   crown           in front of everything on the head (Shifu's hat)
 //   armThink        the thinking gesture (hand to chin, steepled fingers…)
 //   armTalk         the talking gesture (open palm, pen, phone…)
+//   armFlip         the middle finger, for a user fighting Solon with
+//                   "Let Solon swear" on (lib/solonAvatarMood 'flip-off')
 //
 // Colours are plain hex here; components/solonAvatar/volume.tsx lights every
 // solid shape so the flat art reads as a soft 3D figure.
@@ -54,6 +56,7 @@ export interface CharacterArt {
     armThink: ReactNode;
     armTalk: ReactNode;
     armListen: ReactNode;
+    armFlip: ReactNode;
     /** Pivot of the talking arm, as % of the box. */
     talkOrigin: string;
     talkMotion: TalkMotion;
@@ -363,7 +366,7 @@ function brows(shape: BrowShape, left: ReactNode, right: ReactNode) {
 }
 
 interface HandPalette { skin: string; crease: string; sleeve: string; cuff: string }
-type HandGesture = 'open' | 'point' | 'pinch' | 'grip' | 'listen';
+type HandGesture = 'open' | 'point' | 'pinch' | 'grip' | 'listen' | 'flip';
 
 /** One continuous silhouette: fingers share a palm and a tapered wrist. */
 function hand(o: HandPalette, gesture: HandGesture, transform: string) {
@@ -373,6 +376,8 @@ function hand(o: HandPalette, gesture: HandGesture, transform: string) {
         pinch: 'M-10 26 L-11 19 C-15 12 -17 4 -16 -3 C-15 -14 -8 -27 -1 -31 Q3 -33 6 -29 Q9 -26 5 -21 L-3 -11 C1 -9 5 -13 9 -19 Q13 -24 17 -20 Q20 -16 16 -9 L12 0 C21 -4 24 4 20 12 Q17 20 10 25 L10 28 Z',
         grip: 'M-10 26 L-11 19 C-16 14 -19 3 -16 -5 Q-13 -11 -8 -8 Q-5 -17 1 -14 Q6 -18 11 -12 Q17 -14 21 -7 C25 4 20 17 11 24 L10 28 Z',
         listen: 'M-9 26 L-10 19 C-16 9 -18 -4 -15 -17 C-14 -27 -9 -37 -4 -39 Q1 -41 3 -37 Q4 -33 1 -27 L-2 -16 Q0 -27 5 -34 Q8 -38 12 -35 Q15 -32 11 -26 L7 -14 Q12 -24 16 -25 Q21 -25 21 -21 Q21 -17 15 -10 L12 -3 Q18 -8 21 -3 Q24 1 19 7 C18 15 15 21 9 26 Z',
+        // A fist, back of the hand to you, the middle finger up.
+        flip: 'M-10 26 L-11 19 C-17 14 -20 4 -18 -5 Q-16 -13 -9 -12 Q-5 -14 -3.5 -11 L-3.5 -38 Q-3.5 -45 1.5 -45 Q6.5 -45 6.5 -38 L6.5 -12 Q10 -16 15 -11 Q20 -13 22 -6 C26 5 21 17 11 24 L10 28 Z',
     };
     const creases: Record<HandGesture, string> = {
         open: 'M-10 -11 Q-3 -8 -2 2 M-9 7 Q0 1 10 4 M-3 -19 L-2 -8 M6 -20 L5 -8 M12 -15 L10 -6',
@@ -380,6 +385,7 @@ function hand(o: HandPalette, gesture: HandGesture, transform: string) {
         pinch: 'M-3 -11 Q2 -6 7 -8 M12 0 Q7 3 3 8 M-10 8 Q-4 9 -1 15',
         grip: 'M-15 -2 Q-7 -8 0 -1 Q4 3 0 8 M-7 -8 L-5 -2 M2 -12 L4 -4 M11 -10 L13 -3 M-7 12 Q1 8 9 10',
         listen: 'M-2 -16 L-4 -5 M7 -14 L4 -4 M12 -3 Q7 0 6 6 M-8 6 Q-3 3 1 6',
+        flip: 'M-17 -1 Q-8 -7 -1 0 Q3 4 -1 9 M-8 -12 L-6 -4 M6.5 -12 L7.5 -4 M15 -11 L16 -4 M-2.5 -22 Q1.5 -20.5 5.5 -22 M-2.5 -31 Q1.5 -29.5 5.5 -31 M-1 -40.5 Q1.5 -43.5 4 -40.5',
     };
     return <G transform={transform}>
         <Path d={outlines[gesture]} fill={o.skin}/>
@@ -407,7 +413,10 @@ function talkingArm(o: HandPalette, gesture: HandGesture, jewellery = false) {
     return <G>
         {sleeve(o)}
         <Path d="M48 188 L49 174 Q59 169 69 174 L70 188 Z" fill={o.skin}/>
-        {hand(o, gesture, `translate(59 165) rotate(${gesture === 'pinch' ? 9 : -5}) scale(.76)`)}
+        {hand(o, gesture, gesture === 'flip'
+            // The middle finger: raised higher and bigger, beside the face.
+            ? 'translate(60 160) rotate(4) scale(.9)'
+            : `translate(59 165) rotate(${gesture === 'pinch' ? 9 : -5}) scale(.76)`)}
         <Path d="M45 184 Q59 188 74 184 L75 191 Q59 195 44 191 Z" fill={o.cuff}/>
         {jewellery ? <Path d="M44 197 Q60 201 76 197" stroke={o.cuff} strokeWidth={3} fill="none"/> : null}
     </G>;
@@ -458,12 +467,14 @@ function leaf(cx: number, cy: number, deg: number): string {
     return `M${pt(-8, 0)} Q${pt(-2, -4.4)} ${pt(8, 0)} Q${pt(-2, 4.4)} ${pt(-8, 0)} Z`;
 }
 
+const SOLON_HANDS: HandPalette = { skin: '#D8A47A', crease: '#BF8A5F', sleeve: '#1D2B4F', cuff: '#2B3E6B' };
 const solon: CharacterArt = {
     disc: '#10b981',
     fx: '#ffffff',
     talkOrigin: '25% 98%',
     talkMotion: 'gesture',
-    armListen: listenArm({ skin: '#D8A47A', crease: '#BF8A5F', sleeve: '#1D2B4F', cuff: '#2B3E6B' }),
+    armListen: listenArm(SOLON_HANDS),
+    armFlip: talkingArm(SOLON_HANDS, 'flip'),
     face: { cx: 120, cy: 104, rx: 46, ry: 52 },
     body: (
         <G>
@@ -513,18 +524,20 @@ const solon: CharacterArt = {
             <Path d="M102 129 Q111 123 120 127 Q129 123 138 129 Q130 132 120 130 Q110 132 102 129 Z" fill="#2B211C" />
         </G>
     ),
-    armThink: thinkingArm({ skin: '#D8A47A', crease: '#BF8A5F', sleeve: '#1D2B4F', cuff: '#2B3E6B' }),
-    armTalk: talkingArm({ skin: '#D8A47A', crease: '#BF8A5F', sleeve: '#1D2B4F', cuff: '#2B3E6B' }, 'open'),
+    armThink: thinkingArm(SOLON_HANDS),
+    armTalk: talkingArm(SOLON_HANDS, 'open'),
 };
 
 // ─── African Mum ──────────────────────────────────────────────────────────
 
+const AFRICAN_MUM_HANDS: HandPalette = { skin: '#8A5431', crease: '#6E3F22', sleeve: '#2350C8', cuff: '#FFCE4F' };
 const africanMum: CharacterArt = {
     disc: '#F5A524',
     fx: '#ffffff',
     talkOrigin: '25% 83%',
     talkMotion: 'shake',
-    armListen: listenArm({ skin: '#8A5431', crease: '#6E3F22', sleeve: '#2350C8', cuff: '#FFCE4F' }),
+    armListen: listenArm(AFRICAN_MUM_HANDS),
+    armFlip: talkingArm(AFRICAN_MUM_HANDS, 'flip'),
     face: { cx: 120, cy: 106, rx: 47, ry: 51 },
     body: (
         <G>
@@ -586,18 +599,20 @@ const africanMum: CharacterArt = {
             {mouth(f.mouth, { angry: f.brows === 'angry', lip: '#5A2014', outline: true, width: 4 })}
         </G>
     ),
-    armThink: thinkingArm({ skin: '#8A5431', crease: '#6E3F22', sleeve: '#2350C8', cuff: '#FFCE4F' }),
-    armTalk: talkingArm({ skin: '#8A5431', crease: '#6E3F22', sleeve: '#2350C8', cuff: '#FFCE4F' }, 'open', true),
+    armThink: thinkingArm(AFRICAN_MUM_HANDS),
+    armTalk: talkingArm(AFRICAN_MUM_HANDS, 'open', true),
 };
 
 // ─── Desi Aunty ───────────────────────────────────────────────────────────
 
+const DESI_AUNTY_HANDS: HandPalette = { skin: '#C48A5E', crease: '#9A6440', sleeve: '#7E1E45', cuff: '#F2BE4A' };
 const desiAunty: CharacterArt = {
     disc: '#17A398',
     fx: '#ffffff',
     talkOrigin: '25% 77%',
     talkMotion: 'twist',
-    armListen: listenArm({ skin: '#C48A5E', crease: '#9A6440', sleeve: '#7E1E45', cuff: '#F2BE4A' }),
+    armListen: listenArm(DESI_AUNTY_HANDS),
+    armFlip: talkingArm(DESI_AUNTY_HANDS, 'flip'),
     face: { cx: 120, cy: 105, rx: 45, ry: 51 },
     body: (
         <G>
@@ -644,18 +659,20 @@ const desiAunty: CharacterArt = {
             {mouth(f.mouth, { angry: f.brows === 'angry', lip: '#9C2B4E', outline: true, width: 4 })}
         </G>
     ),
-    armThink: relaxedThinkingArm({ skin: '#C48A5E', crease: '#9A6440', sleeve: '#7E1E45', cuff: '#F2BE4A' }),
-    armTalk: relaxedTalkingArm({ skin: '#C48A5E', crease: '#9A6440', sleeve: '#7E1E45', cuff: '#F2BE4A' }, true),
+    armThink: relaxedThinkingArm(DESI_AUNTY_HANDS),
+    armTalk: relaxedTalkingArm(DESI_AUNTY_HANDS, true),
 };
 
 // ─── Posh Banker ──────────────────────────────────────────────────────────
 
+const POSH_BANKER_HANDS: HandPalette = { skin: '#F1C6A8', crease: '#D9A385', sleeve: '#1E2A48', cuff: '#F4F4F2' };
 const poshBanker: CharacterArt = {
     disc: '#8C2F45',
     fx: '#ffffff',
     talkOrigin: '25% 98%',
     talkMotion: 'pen',
-    armListen: listenArm({ skin: '#F1C6A8', crease: '#D9A385', sleeve: '#1E2A48', cuff: '#F4F4F2' }),
+    armListen: listenArm(POSH_BANKER_HANDS),
+    armFlip: talkingArm(POSH_BANKER_HANDS, 'flip'),
     face: { cx: 120, cy: 104, rx: 43, ry: 54 },
     body: (
         <G>
@@ -723,18 +740,20 @@ const poshBanker: CharacterArt = {
             {mouth(f.mouth, { angry: f.brows === 'angry', lip: '#9A4B44', smile: 'M111 136 Q122 138 130 131', hmm: 'M112 135 L128 135', rest: 'M111 134 Q120 137 129 134' })}
         </G>
     ),
-    armThink: relaxedThinkingArm({ skin: '#F1C6A8', crease: '#D9A385', sleeve: '#1E2A48', cuff: '#F4F4F2' }),
-    armTalk: relaxedTalkingArm({ skin: '#F1C6A8', crease: '#D9A385', sleeve: '#1E2A48', cuff: '#F4F4F2' }),
+    armThink: relaxedThinkingArm(POSH_BANKER_HANDS),
+    armTalk: relaxedTalkingArm(POSH_BANKER_HANDS),
 };
 
 // ─── Gen Z Bestie ─────────────────────────────────────────────────────────
 
+const GEN_Z_BESTIE_HANDS: HandPalette = { skin: '#E6B18A', crease: '#C2845B', sleeve: '#7FC1FF', cuff: '#5BA4EA' };
 const genZBestie: CharacterArt = {
     disc: '#C5EE4F',
     fx: '#1F2A12',
     talkOrigin: '25% 98%',
     talkMotion: 'bounce',
-    armListen: listenArm({ skin: '#E6B18A', crease: '#C2845B', sleeve: '#7FC1FF', cuff: '#5BA4EA' }),
+    armListen: listenArm(GEN_Z_BESTIE_HANDS),
+    armFlip: talkingArm(GEN_Z_BESTIE_HANDS, 'flip'),
     face: { cx: 120, cy: 105, rx: 45, ry: 50 },
     body: (
         <G>
@@ -800,18 +819,20 @@ const genZBestie: CharacterArt = {
             {mouth(f.mouth, { angry: f.brows === 'angry', lip: '#C24E6B', outline: true, width: 4, smile: 'M108 132 Q120 144 132 132' })}
         </G>
     ),
-    armThink: relaxedThinkingArm({ skin: '#E6B18A', crease: '#C2845B', sleeve: '#7FC1FF', cuff: '#5BA4EA' }),
-    armTalk: relaxedTalkingArm({ skin: '#E6B18A', crease: '#C2845B', sleeve: '#7FC1FF', cuff: '#5BA4EA' }),
+    armThink: relaxedThinkingArm(GEN_Z_BESTIE_HANDS),
+    armTalk: relaxedTalkingArm(GEN_Z_BESTIE_HANDS),
 };
 
 // ─── Wise Shifu ───────────────────────────────────────────────────────────
 
+const WISE_SHIFU_HANDS: HandPalette = { skin: '#EFC8A0', crease: '#D6A57A', sleeve: '#B5523B', cuff: '#8E3A28' };
 const wiseShifu: CharacterArt = {
     disc: '#4D5FB0',
     fx: '#ffffff',
     talkOrigin: '25% 98%',
     talkMotion: 'teach',
-    armListen: listenArm({ skin: '#EFC8A0', crease: '#D6A57A', sleeve: '#B5523B', cuff: '#8E3A28' }),
+    armListen: listenArm(WISE_SHIFU_HANDS),
+    armFlip: talkingArm(WISE_SHIFU_HANDS, 'flip'),
     thinkStroke: true,
     face: { cx: 120, cy: 106, rx: 45, ry: 50 },
     body: (
@@ -907,8 +928,8 @@ const wiseShifu: CharacterArt = {
             <Circle cx={120} cy={10} r={4} fill="#8A5A2B" />
         </G>
     ),
-    armThink: thinkingArm({ skin: '#EFC8A0', crease: '#D6A57A', sleeve: '#B5523B', cuff: '#8E3A28' }, true),
-    armTalk: talkingArm({ skin: '#EFC8A0', crease: '#D6A57A', sleeve: '#B5523B', cuff: '#8E3A28' }, 'point'),
+    armThink: thinkingArm(WISE_SHIFU_HANDS, true),
+    armTalk: talkingArm(WISE_SHIFU_HANDS, 'point'),
 };
 
 /**
