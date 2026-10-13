@@ -79,7 +79,10 @@ jest.mock('react-native-reanimated', () => {
         Extrapolation: { CLAMP: 'clamp' },
         interpolate: () => 0,
         interpolateColor: () => '#000000',
+        useAnimatedProps: () => ({}),
         useAnimatedStyle: () => ({}),
+        // The character strip now renders the drawn Solon characters, which spring their scarf and beard.
+        useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
         useSharedValue: (v: number) => ({ value: v }),
         withDelay: (_d: number, v: unknown) => v,
         withRepeat: (v: unknown) => v,
