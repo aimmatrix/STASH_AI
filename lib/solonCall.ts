@@ -102,6 +102,8 @@ export interface VoiceTurnResult {
     history: ChatTurn[];
     /** Solon's go / wait / skip on a spend; null on every other reply. Drives the character's mood. */
     verdict?: SolonVerdictSignal | null;
+    /** The server's word on whether this call is swearing; null when it did not say. Gates the middle finger. */
+    swearing?: boolean | null;
 }
 
 // Single shared recorder. The screen guarantees only one listen (foreground or
@@ -473,7 +475,7 @@ export async function brainTurn(
 
     const nextHistory = appendTurn(appendTurn(history, 'user', transcript_in), 'model', reply);
 
-    return { empty: false, transcript_in, transcript_out: reply, history: nextHistory, verdict: resp.verdict ?? null };
+    return { empty: false, transcript_in, transcript_out: reply, history: nextHistory, verdict: resp.verdict ?? null, swearing: resp.solon_swearing ?? null };
 }
 
 /**

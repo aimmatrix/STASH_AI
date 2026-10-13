@@ -28,6 +28,7 @@ import type { RoastLevel } from './roastMode';
 import { memoryPayloadFields, parseMemoryEnvelope, type MemoryEnvelope, type MemoryTurnOptions } from './atlasMemoryParse';
 import type { ShoppingListSnapshot } from './shoppingAtlasContext';
 import { parseSolonVerdict, type SolonVerdictSignal } from './solon/verdictSignal';
+import { parseSolonSwearing } from './solonSwearing';
 import {
     parseActionProposal,
     sanitizeReplyText,
@@ -1151,6 +1152,13 @@ export interface AtlasResponse {
      * untrusted until lib/affordabilityResult.ts parses it. null when absent.
      */
     affordability_result?: unknown;
+    /**
+     * Solon only: the server's word on whether this call is swearing (stored
+     * Roast me + the 18+ switch or the owner's test allowlist). The call's
+     * middle finger keys off it. null when the server did not say (Atlas, an
+     * older server, an error reply): the caller falls back to its own reading.
+     */
+    solon_swearing?: boolean | null;
 }
 
 export interface AtlasFinancialContext {
@@ -2146,6 +2154,7 @@ export const getAtlasResponse = async (
                 action_proposal: null,
                 places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
                 nearby_free_try: atlasChatData?.nearby_free_try === 'spent' ? 'spent' : null,
+                solon_swearing: persona === 'solon' ? parseSolonSwearing(atlasChatData?.solon_swearing) : null,
             };
         }
 
@@ -2257,6 +2266,8 @@ export const getAtlasResponse = async (
             // the render site. Only a client declaring affordability_result.v1
             // is ever sent one.
             affordability_result: parsed.affordability_result ?? null,
+            // A sibling of the envelope, set by the server (never the model).
+            solon_swearing: persona === 'solon' ? parseSolonSwearing(atlasChatData?.solon_swearing) : null,
         };
     } catch (error: any) {
         // A stopped wait is the caller's decision, not a failure: no friendly
