@@ -504,6 +504,20 @@ const TAIL_DELIVERY: Partial<Record<SolonCharacter, string>> = {
     recap: 'Recap: think aloud from the striking fact, catch the consequence, then land the decision. Connected, energetic sentences, a genuine pivot rather than a permission opener and budget readout. On a conditional, let us hear the discovery of the catch. Your numbers stay theirs.',
 };
 
+/** Current-turn delivery handoff, after the computed facts. No phrases to copy. */
+export function solonConditionalFocus(character: SolonCharacter): string {
+    const lenses: Record<SolonCharacter, string> = {
+        solon: 'Give your honest take on the actual trade, conversationally. The spending consequence can carry the answer by itself.',
+        african_mum: 'Make a practical arrangement for what must be kept back after this purchase, firm and caring. One instruction, with its reason.',
+        desi_aunty: 'Look closely at whether this specific item merits the actual sacrifice. Let a courteous question carry the doubt, with the consequence clear.',
+        posh_banker: 'State the terms with immaculate brevity and dry proportion. This ordinary purchase gets a small formal ruling, not a motivational challenge.',
+        gen_z_bestie: 'React to this specific item and the real catch with group-chat timing. Keep the actual spending consequence plain, quick and proportionate.',
+        wise_shifu: 'Expose the timing choice or what this purchase displaces in a short question, then answer it yourself. The real consequence is the answer.',
+        recap: 'Start inside the discovery: the apparent good news meets the one fact that changes it. Catch the consequence aloud, pivot, and land on the qualified call with warmth and energy. We should hear you work it out, not hear a permission statement followed by a budget readout.',
+    };
+    return `This is a conditional purchase decision. ${lenses[character]} Keep the condition attached to any recommendation. Use at most two deciding figures; no repeat explanation or closing permission. Avoid the shared \"You can, but only if you are ready/happy/prepared\" formula: describe what the purchase changes instead. Their lower spending room is not a claim about how they live. Their preferences and selected intensity win.`;
+}
+
 export function solonCharacterTail(character: SolonCharacter, level: CharacterTone = 'balanced', opts?: CharacterToneOptions): string {
     if (character === 'solon') return '';
     const name = SOLON_CHARACTER_NAME[character];

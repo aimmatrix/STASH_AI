@@ -30,7 +30,7 @@ import {
 import { DEFAULT_GEMINI_MODEL, FALLBACK_LITE_GEMINI_MODEL, GEMINI_SAFETY_SETTINGS, generationConfigFor, modelGeneration, type ThinkingLevel } from './geminiModel.ts';
 import { actionProposalRule, personaCore, personaIdentity } from './personaCore.ts';
 import { solonConversationalTurnKind } from './solonTurnKind.ts';
-import { RECAP_REPETITION_RULE, characterIntensityBlock, normalizeSolonCharacter, solonCharacterIdentity, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from './solonCharacters.ts';
+import { RECAP_REPETITION_RULE, characterIntensityBlock, normalizeSolonCharacter, solonCharacterIdentity, solonCharacterBlock, solonCharacterTail, solonConditionalFocus, type SolonCharacter } from './solonCharacters.ts';
 import { extractStandingRequests, hasAddressBan, standingRequestsBlock, type HistoryTurn } from './standingRequests.ts';
 import type { ShoppingContextResolution } from './shoppingPlan.ts';
 import { BUDGET_MEALS_TOOL, isBudgetMealsRequest } from '../gemini-proxy/budgetMeals.ts';
@@ -39,7 +39,7 @@ import { inferLegacyCaps, proposalKindsFor, sanitizeCaps, type ProposalKind } fr
 import { classifyAtlasIntent, hasCurrencyIntent, isBudgetSettingRequest, type AtlasIntent } from './atlasIntent.ts';
 import {
     checkPurchase, checkStretch, extractPurchase, extractSavingPlan, extractStretch, readPlansContext, readPurchaseContext,
-    renderNextMoneyLine, renderPlansBlock, renderPurchaseCheckBlock, renderSavingPlanBlock, renderStretchBlock,
+    renderNextMoneyLine, renderPlansBlock, renderPurchaseCheckBlock, renderSavingPlanBlock, renderStretchBlock, solonVerdictFor,
     type CheckResult, type Purchase, type SavingPlanResult, type StretchResult,
 } from './purchaseCheck.ts';
 import { isThinData, renderUserSignalsBlock, type UserSignals } from './userSignals.ts';
@@ -1026,7 +1026,9 @@ ${enrichedContextJSON}${computedBlocks(input, d)}${solonToneTailText}`;
                 : turnKind === 'already_bought'
                     ? 'The purchase is already made: verdict null. Help with what comes next without scolding. The statement is not a fresh app balance: do not imply the app updated, or that a context allowance dropped because of it.'
                     : '';
-    const turnFocus = focus ? `\n\nCURRENT TURN: ${focus} Hardship and their explicit preferences still take priority.` : '';
+    const decisionFocus = !roastMe && tone !== 'direct' && d.purchaseCheck?.verdict === 'yes_if' && solonVerdictFor(d.purchaseCheck) === 'wait'
+        ? solonConditionalFocus(solonCharacter) : '';
+    const turnFocus = focus || decisionFocus ? `\n\nCURRENT TURN: ${focus || decisionFocus} Hardship and their explicit preferences still take priority.` : '';
     return solonSystemPrompt + standingRequestsBlock(historyWithCurrent, { roastMe }) + turnFocus + input.languageDirective;
 }
 

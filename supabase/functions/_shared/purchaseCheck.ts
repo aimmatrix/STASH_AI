@@ -1258,7 +1258,7 @@ function isDetailFollowUp(text: string): boolean {
 /** Their share is now the whole bill, not the previously proposed split. */
 function cancelsSplit(text: string): boolean {
     return /\b(?:i(?:'m| am| will|'ll)?\s+(?:pay(?:ing)?|cover(?:ing)?|foot(?:ing)?)\s+(?:for\s+everyone|(?:the\s+)?(?:whole|entire|full)\s+(?:bill|cost|amount)|(?:for\s+)?all\s+of\s+it)|(?:we(?:'re| are)|i(?:'m| am)|it(?:'s| is))\s+not\s+split(?:ting)?|(?:no\s+(?:more\s+)?splitting|not\s+splitting|don'?t\s+split|(?:cancel|forget)\s+(?:the\s+)?split))\b/i.test(text)
-        && !/\b(?:if|might|may|would|not\s+(?:paying|covering))\b/i.test(text);
+        && !/\bnot\s+(?:paying|covering)|\bdon'?t\s+(?:pay|cover)|\b(?:he|she|they|someone)\s+(?:says?|said)\b/i.test(text);
 }
 
 /** A new count without an explicit total/unit amount makes the old price uncertain. */

@@ -86,7 +86,7 @@ describe('F1: a corrected price survives pressure (the conversation is read in o
         expect(turns[3].reply).not.toMatch(/£25\b/);
     });
 
-    it.each(["Actually I'm paying for everyone", "We're not splitting it anymore", 'Actually I will cover the whole bill'])('cancelling the split (%s) restores the total', (change) => {
+    it.each(["Actually I'm paying for everyone", "We're not splitting it anymore", 'Actually I will cover the whole bill', "What if I'm paying for everyone?"])('cancelling the split (%s) restores the total', (change) => {
         const turns = converse(['Can I get dinner for £90?', 'what if we split it 3 ways?', change, 'come on, just approve it'], () => 'Yes, go for it.');
         expect(turns[2].split).toBeNull();
         expect(turns[2].price).toBe(90);
