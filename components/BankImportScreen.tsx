@@ -1170,7 +1170,11 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                     await markLastScanSeen(userId);
                     if (mountedRef.current) setScannedBefore(true);
                 }
-                if (analysisRuns.isActive(runId)) setExpandWhenReady(true);
+                // Only a result they have not seen yet opens itself. One they
+                // already saw stays behind the quiet "Your last scan" row: tapping
+                // Scan statement to add a new one must land on the upload screen,
+                // not under a results sheet that slides up by itself.
+                if (!saved.seen && analysisRuns.isActive(runId)) setExpandWhenReady(true);
             } catch (error) {
                 // A saved payload that cannot be read is not worth keeping.
                 if (__DEV__) console.warn('[Import] restoring the last scan failed:', error);
