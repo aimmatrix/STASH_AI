@@ -10,8 +10,8 @@ earlier "next EAS build" plan, so this file is the plan; add other features to t
 | Item | Value |
 |---|---|
 | App version | **2.3.4** (owner decision 13 Oct; `app.json` `version` bumped from 2.3.3 in this branch) |
-| iOS build number | Assigned by EAS (`production` has `autoIncrement` with `appVersionSource: local`). `app.json` holds 146 now, so expect 147 if nothing else builds first. Verify against ASC's own Build Uploads list before building; do not hand-edit |
-| Android versionCode | Assigned by EAS the same way. `app.json` holds 22, so expect 23. Verify against Play before building |
+| iOS build number | **147** (EAS build `f2648bba-4dde-47ab-91ff-16460707ca69`, started by the owner 13 Oct from commit `cb18122c`; `autoIncrement` bumped 146 to 147) |
+| Android versionCode | **23** (EAS build `54063f69-f958-4cd1-8358-86a3083bef2a`, same commit; bumped 22 to 23) |
 | Platforms | **iOS and Android** (owner decision 13 Oct). Two EAS production builds from the same commit; Play submit profile currently targets the `alpha` track, confirm the track at submit time |
 | Live store version (iTunes lookup, GB, 13 Oct) | 2.3.3, released 10 Oct 14:40 UTC |
 | Rules | `check-env` guard must pass, never skipped; ASC release type "Automatically release"; owner device-tests before Submit for Review |
@@ -36,7 +36,7 @@ Version gates in code (`>= 2.3.3` for Home Focused, `>= 2.3.2` for swearing) are
 
 ## Solon conversation improvements
 
-**Status: server deployed (`gemini-proxy` v186, 13 Oct 12:19 UTC); client in the 2.3.4 builds; not submitted to either store; not device-tested.** (Owner decision 13 Oct: skip the sampled model check, ship on offline checks.)
+**Status: server deployed (`gemini-proxy` v186, 13 Oct 12:19 UTC); client building as 2.3.4 (iOS 147, Android 23); not submitted to either store; not device-tested.** (Owner decision 13 Oct: skip the sampled model check, ship on offline checks.)
 
 What users should notice: Solon answers the actual question in the selected character's own voice;
 a corrected price or a changed split changes the verdict; text chat now remembers requests such as
