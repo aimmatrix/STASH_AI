@@ -68,6 +68,7 @@ import {
     startListening,
     transcribeTurnDetailed,
     THINKING_FILLER_DELAY_MS,
+    FINANCE_PROP_DELAY_MS,
 } from '../lib/solonCall';
 import { resolveLanguage } from '../lib/languageService';
 import { DEFAULT_LANGUAGE, type LanguageCode } from '../constants/i18n/languages';
@@ -232,6 +233,7 @@ export default function SolonCall() {
     // character when the chat screen loaded it before the call opened.
     const characterRef = useRef<SolonCharacter>(currentSolonCharacter());
     const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const financePropTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const fillerSpokenThisTurnRef = useRef(false);
     const fillerPromiseRef = useRef<Promise<void> | null>(null);
     // Set the moment the real reply (or an error) is ready: a filler that has not
@@ -617,6 +619,10 @@ export default function SolonCall() {
             clearTimeout(fillerTimerRef.current);
             fillerTimerRef.current = null;
         }
+        if (financePropTimerRef.current) {
+            clearTimeout(financePropTimerRef.current);
+            financePropTimerRef.current = null;
+        }
     }, []);
 
     const waitForPlaybackEnd = useCallback((): Promise<void> => {
@@ -907,6 +913,14 @@ export default function SolonCall() {
             fillerCancelledRef.current = false;
             fillerPromiseRef.current = null;
             clearFillerTimer();
+            // The lookup IS this wait, so the prop comes out as soon as it has
+            // lasted long enough to matter, not only once the spoken filler is
+            // audible 2.5 s+ later. cutThinkingFiller lowers it when the reply lands.
+            financePropTimerRef.current = setTimeout(() => {
+                financePropTimerRef.current = null;
+                if (!activeRef.current || stateRef.current !== 'processing' || pendingTranscriptRef.current == null) return;
+                setCheckingFinances(true);
+            }, FINANCE_PROP_DELAY_MS);
             fillerTimerRef.current = setTimeout(() => {
                 fillerTimerRef.current = null;
                 if (!activeRef.current || fillerSpokenThisTurnRef.current || pendingTranscriptRef.current == null) return;

@@ -84,6 +84,14 @@ const ATLAS_TIMEOUT_MS = 20_000;
 /** Delay before speaking a thinking filler during a slow brain turn. */
 export const THINKING_FILLER_DELAY_MS = 2_500;
 
+/**
+ * Delay before the character brings out their finance prop (scroll, ledger,
+ * calculator...) while the brain turn runs. Short enough that every real lookup
+ * shows it, long enough that an instant answer doesn't flash a prop in and out
+ * (the lift-in animation takes ~480 ms).
+ */
+export const FINANCE_PROP_DELAY_MS = 700;
+
 
 export type CallState = VoiceCallState;
 
