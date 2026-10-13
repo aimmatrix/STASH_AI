@@ -5,7 +5,10 @@ import * as Crypto from 'expo-crypto';
 // version when server voice mappings change. Text includes the language.
 // v2 (2026-09-23): tts-stream speaks plain Solon ('onyx') through ElevenLabs,
 // so a v1 greeting would open the call in the old OpenAI voice.
-const VERSION = 'v2';
+// v3 (2026-10-13): tts-stream pins the language. A greeting that an accented
+// character voice once read in Mandarin was cached on-device for good, so v2
+// entries are dropped rather than replayed.
+const VERSION = 'v3';
 let sequence = 0;
 
 export async function cachedGreetingAudio(

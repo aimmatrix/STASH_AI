@@ -92,6 +92,19 @@ export const ttsStreamBody = z.object({
     // server-side allow-list in tts-stream; unknown values fall back to the
     // plain voice rather than failing a turn mid-call.
     character: z.string().max(32).optional(),
+    // Optional reply language ("en", "fr-FR"), reduced to its primary subtag. The
+    // route pins ElevenLabs Turbo to it so a short chunk ("Ha!") can't be guessed
+    // as another language. Garbage is dropped, never a 400 mid-call; when absent
+    // the function falls back to the user's profile language.
+    language: z
+        .string()
+        .max(35)
+        .optional()
+        .transform((raw) => {
+            if (typeof raw !== 'string') return undefined;
+            const primary = raw.trim().toLowerCase().split(/[-_]/)[0] ?? '';
+            return /^[a-z]{2,3}$/.test(primary) ? primary : undefined;
+        }),
 });
 
 export const invitePreviewQuery = z.object({
