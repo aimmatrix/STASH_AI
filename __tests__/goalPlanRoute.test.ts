@@ -11,7 +11,7 @@ jest.mock('expo-calendar', () => ({
     getEventsAsync: jest.fn(),
 }));
 
-import { goalPlanRoute, personalGoalPlanAsk, sharedGoalPlanAsk } from '../lib/goalPlanRoute';
+import { goalPlanRoute, personalGoalPlanAsk, sharedGoalChatDraftRoute, sharedGoalPlanAsk } from '../lib/goalPlanRoute';
 
 const base = {
     id: 'goal-1',
@@ -25,19 +25,26 @@ describe('goalPlanRoute', () => {
     it('sends a personal goal to the 1:1 Atlas chat with a first-person ask', () => {
         const route = goalPlanRoute({ goal: { ...base, is_shared: false }, currency: 'GBP', perWeek: 150 });
         expect(route.pathname).toBe('/assistant/atlas');
+        if (route.pathname !== '/assistant/atlas') throw new Error('unreachable');
         expect(route.params.ask).toContain('my goal Trip to Tokyo');
         expect(route.params.ask).toContain('£150.00 per week');
         expect('id' in route.params).toBe(false);
     });
 
-    it('sends a shared goal to its group chat as an @atlas summon for everyone', () => {
+    it('opens a shared goal\'s own group plan — navigation never posts to the group', () => {
         const route = goalPlanRoute({ goal: { ...base, is_shared: true }, currency: 'GBP', perWeek: 150 });
-        expect(route.pathname).toBe('/goal-chat/[id]');
-        if (route.pathname !== '/goal-chat/[id]') throw new Error('unreachable');
-        expect(route.params.id).toBe('goal-1');
-        expect(route.params.ask.startsWith('@atlas ')).toBe(true);
-        expect(route.params.ask).toContain('each of us');
-        expect(route.params.ask).toContain('£1,200.00 of £3,000.00');
+        expect(route).toEqual({ pathname: '/(tabs)/goals/[id]', params: { id: 'goal-1', plan: '1' } });
+        expect(JSON.stringify(route)).not.toContain('@atlas');
+    });
+
+    it('the group-chat ask is only ever a draft param, written in "we" with the split as an example', () => {
+        const ask = sharedGoalPlanAsk({ goal: { ...base, is_shared: true }, currency: 'GBP', perWeek: 150 });
+        const route = sharedGoalChatDraftRoute('goal-1', ask);
+        expect(route).toEqual({ pathname: '/goal-chat/[id]', params: { id: 'goal-1', draft: ask } });
+        expect('ask' in route.params).toBe(false);
+        expect(ask.startsWith('@atlas ')).toBe(true);
+        expect(ask).toContain('each of us');
+        expect(ask).toContain('£1,200.00 of £3,000.00');
     });
 
     it('treats a missing is_shared as personal', () => {

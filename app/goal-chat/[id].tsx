@@ -53,6 +53,11 @@ import { C, GROUP_WINDOW_MS, MONO, RADIUS, dayDividerLabel, formatMoney, sameDay
 import { pickHeadlineAmount } from '../../lib/chatAmounts';
 import { deleteChatAttachment, pickChatFile, pickChatImage, uploadChatAttachment } from '../../lib/chatAttachments';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { fetchSharedGoalPlan } from '../../lib/sharedGoalPlan/client';
+import { buildGroupPlan, dedupeRoster, type GroupPlan } from '../../lib/sharedGoalPlan/planning';
+import { buildGroupPlanFacts, checkGroupPlanReply, deterministicGroupReply } from '../../lib/sharedGoalPlan/aiFacts';
+import { localDayKey } from '../../lib/goalCoach/schedule';
+import { isPlanQuestion } from '../../lib/sharedGoalPlan/intent';
 
 type ProfileLite = {
     id: string;
@@ -154,10 +159,12 @@ function detectMention(body: string): AssistantPersona | null {
 const GROUP_NEARBY_ENABLED_KEY = 'groupChatNearbyEnabled';
 
 export default function GoalChatScreen() {
-    // `ask` — a question handed in by a goal card ("Let's plan" on a SHARED
-    // goal). It is posted as the tapper's own message, so every member sees
-    // it, and it summons Atlas the same way a typed @atlas would.
-    const params = useLocalSearchParams<{ id: string; ask?: string }>();
+    // `draft` — text handed in by the group plan sheet ("Ask Atlas in group").
+    // It only PREFILLS the composer as a reviewable draft: nothing is posted to
+    // the group until the member taps "Send to group" (or the send button).
+    // `ask` is the pre-2026-10-09 name for the same param and is treated the
+    // same way, so an old link can never auto-post either.
+    const params = useLocalSearchParams<{ id: string; ask?: string; draft?: string }>();
     const goalId = (params?.id as string) || '';
     const router = useRouter();
     const { user, nickname: authNickname, username: authUsername } = useAuth();
@@ -202,9 +209,9 @@ export default function GoalChatScreen() {
     const [goalName, setGoalName] = useState<string>('');
     const [goalMeta, setGoalMeta] = useState<GoalMeta | null>(null);
     const [contributors, setContributors] = useState<Contributor[]>([]);
-    // True once get_shared_goal_detail has answered (or failed) — the auto-ask
-    // below waits for it so Atlas's per-member split uses the real headcount.
-    const [rosterReady, setRosterReady] = useState(false);
+    // True while the composer holds a draft handed in from the goal screen —
+    // drives the "not sent yet, everyone will see it" banner.
+    const [draftFromPlan, setDraftFromPlan] = useState(false);
     const [membersOpen, setMembersOpen] = useState(false);
     // Caller's friend graph, loaded lazily when the members sheet opens, so each
     // member row can show an "Add" button if they're not a friend yet.
@@ -345,20 +352,12 @@ export default function GoalChatScreen() {
                 setContributors(rows.filter((c) => c && c.user_id));
             } catch {
                 // Non-fatal: header just shows no member stack.
-            } finally {
-                if (alive) setRosterReady(true);
             }
         })();
         return () => {
             alive = false;
         };
     }, [goalId]);
-    // A roster RPC that never settles must not swallow a card-handed ask;
-    // after this long the auto-ask fires with whatever headcount we have.
-    useEffect(() => {
-        const t = setTimeout(() => setRosterReady(true), 4000);
-        return () => clearTimeout(t);
-    }, []);
 
     // Bump goal_chat_views.last_viewed_at on mount AND whenever a brand-new
     // message arrives via realtime while we're on this screen. Keeps the
@@ -609,11 +608,50 @@ export default function GoalChatScreen() {
         ]);
         // A failed sub-goal read used to vanish into `?? []` below, which is how
         // the dead `sub_goals` query went unnoticed: the prompt simply lost the
-        // sub-goal block with no signal anywhere.
+        // sub-goal block with no signal anywhere. Now the failure is carried
+        // into the context ("could not be loaded"), never shown as "none".
         if (subGoalsRes.error) {
             console.warn('[goal-chat] sub-goal context fetch failed:', subGoalsRes.error.message);
         }
+        // The persisted group plan: the same facts the goal screen shows, so
+        // Atlas summarises what was SAVED, not what the transcript happens to hold.
+        const planRead = user?.id ? await fetchSharedGoalPlan(goalId, user.id) : { status: 'error' as const };
+        const todayKey = localDayKey(new Date());
+        let sharedPlan: GroupPlan | null = null;
+        if (planRead.status === 'ok') {
+            sharedPlan = buildGroupPlan({
+                goal: {
+                    target_amount: planRead.data.goal.target_amount,
+                    current_amount: planRead.data.goal.current_amount,
+                    target_date: planRead.data.goal.target_date,
+                    currency: planRead.data.goal.currency,
+                },
+                roster: planRead.data.roster,
+                commitments: planRead.data.commitments,
+                activity: planRead.data.activity,
+                todayKey,
+            });
+        }
         return {
+            contributionsStatus: (contribsRes.error ? 'error' : 'ok') as 'ok' | 'error',
+            subGoalsStatus: (subGoalsRes.error ? 'error' : 'ok') as 'ok' | 'error',
+            sharedPlan: {
+                availability: planRead.status === 'ok' ? 'ready' as const : planRead.status === 'unavailable' ? 'unavailable' as const : 'error' as const,
+                plan: sharedPlan,
+                summary: planRead.status === 'ok' ? planRead.data.summary : null,
+                todayKey,
+            },
+            rosterCount: planRead.status === 'ok' ? planRead.data.roster.length : await (async () => {
+                // No plan read (older backend / failure): read the verified roster
+                // now rather than trusting whatever the header has loaded so far.
+                try {
+                    const { data } = await supabase.rpc('get_shared_goal_detail', { p_goal_id: goalId });
+                    const rows = (data as { contributors?: Contributor[] } | null)?.contributors ?? [];
+                    return dedupeRoster(rows).length || null;
+                } catch {
+                    return null;
+                }
+            })(),
             goal: (goalRes.data ?? null) as
                 | { id: string; name: string; target_amount: number | null; current_amount: number | null; target_date: string | null; emoji: string | null; is_shared: boolean | null; currency_code: string | null }
                 | null,
@@ -660,15 +698,26 @@ export default function GoalChatScreen() {
                     ? `You are the Time-Travel Simulator — a hypothetical what-if forecaster for this group. Always run a purchase, trip upgrade, or extra-spend scenario even when it exceeds money currently available. Lead with the money figure, give a clear verdict (yes / yes, but / no), quantify the cash shortfall, and say how it moves the shared goal's timeline or target. Make clear this is only a forecast and never imply real money moved. Be concrete and concise.`
                     : `You are Atlas — a smart, encouraging financial copilot helping this group reach their shared goal. You give clear, practical advice grounded in the group's actual progress.`;
 
+                // Verified headcount, each person once: the plan RPC's roster,
+                // else the detail RPC's roster deduped (it can list the owner
+                // twice). Never the people who happen to have spoken.
+                const rosterCount = groupCtx.rosterCount ?? (dedupeRoster(contributors).length || null);
                 const contextLines = await buildGroupChatAiContextLines({
                     goal: groupCtx.goal,
                     goalNameFallback: goalName,
                     profile: groupCtx.profile,
                     contributions: groupCtx.contributions,
+                    contributionsStatus: groupCtx.contributionsStatus,
                     subGoals: groupCtx.subGoals,
+                    subGoalsStatus: groupCtx.subGoalsStatus,
                     memberNames,
-                    memberCount: contributors.length > 0 ? contributors.length : null,
+                    memberCount: rosterCount,
+                    sharedPlan: groupCtx.sharedPlan,
                 });
+                // Atlas/Solon may only use figures and dates the app can stand
+                // behind (supabase/functions/_shared/groupPlanReply.ts).
+                const guarded = persona !== 'simulator';
+                const planFacts = guarded ? buildGroupPlanFacts(contextLines, groupCtx.sharedPlan.plan) : null;
 
                 const userContext = [
                     personaIdentity,
@@ -715,8 +764,7 @@ export default function GoalChatScreen() {
                 // goal_contributors with no DISTINCT, so if the creator ever also
                 // picked up their own contributor row, a raw .length would double
                 // -count them and understate everyone's per-week share.
-                const uniqueMemberIds = new Set(contributors.map((c) => c.user_id));
-                const memberCount = uniqueMemberIds.size > 0 ? uniqueMemberIds.size : null;
+                const memberCount = rosterCount;
 
                 const reply = await getGroupChatAdvice(
                     persona,
@@ -737,9 +785,39 @@ export default function GoalChatScreen() {
                             ?? goalMeta?.currency_code
                             ?? null,
                         halalOnly: halalOnlyRef.current,
+                        planFacts,
                     },
                 );
-                const replyText = reply.text?.trim() ?? '';
+                let replyText = reply.text?.trim() ?? '';
+
+                // Shared-plan contract. A venue card reply is about places, not
+                // the plan, so it is left alone. Otherwise a reply that states
+                // figures, dates or actions the app can't back is never posted:
+                // for a plan question the group gets the app's own summary; for
+                // anything else only the asker hears that it was held back.
+                if (planFacts && !reply.places_data) {
+                    const todayKey = groupCtx.sharedPlan.todayKey;
+                    const checked = reply.plan_guard
+                        ? (() => {
+                            const text = deterministicGroupReply(groupCtx.sharedPlan.plan, todayKey);
+                            return text
+                                ? { kind: 'fallback' as const, text, reason: reply.plan_guard }
+                                : { kind: 'none' as const, reason: reply.plan_guard };
+                        })()
+                        : checkGroupPlanReply({ reply: replyText, facts: planFacts, userMessage: stripped, plan: groupCtx.sharedPlan.plan, todayKey });
+                    if (checked.kind === 'model') {
+                        replyText = checked.text;
+                    } else {
+                        if (checked.kind === 'fallback' && isPlanQuestion(stripped)) {
+                            replyText = checked.text;
+                        } else {
+                            setAiSummonerBanner(
+                                translateUiString('Your coach’s reply had figures the app couldn’t check, so it wasn’t posted. Try asking again.'),
+                            );
+                            return;
+                        }
+                    }
+                }
 
                 if (reply.places_data?.halal_filter === true) {
                     track('halal_search_shown', { surface: 'group' });
@@ -795,7 +873,7 @@ export default function GoalChatScreen() {
             }
         },
         [
-            contributors.length, fetchGroupContext, goalMeta?.currency_code, goalName, messages,
+            contributors, fetchGroupContext, goalMeta?.currency_code, goalName, messages,
             proStatusLoading, profiles, sendAiReply, senderIds, user?.id, viewerIsPro,
         ],
     );
@@ -987,28 +1065,37 @@ export default function GoalChatScreen() {
         await submitText(v, replyContext, atts);
     }, [input, pendingAttachments, sending, replyTo, submitText]);
 
-    // Card-handed auto-ask (mirror of /assistant/[id].tsx's `ask` param).
-    // Captured once and cleared from the URL so navigating back doesn't
-    // re-post it; fired once the thread, the roster and the signed-in user
-    // are all ready, so the message lands in the right place with the right
-    // headcount. The composer stays empty throughout.
-    const autoAskRef = useRef<string | null>(null);
-    const autoAskArmedRef = useRef(false);
+    // A draft handed in by the goal screen: prefill the composer ONCE and
+    // clear the param so navigating back never re-applies it. Nothing is sent:
+    // posting to the whole group always takes the member's own tap.
+    const draftArmedRef = useRef(false);
     useEffect(() => {
-        const ask = typeof params.ask === 'string' ? params.ask.trim() : '';
-        if (ask && !autoAskArmedRef.current) {
-            autoAskArmedRef.current = true;
-            autoAskRef.current = ask;
-            try { router.setParams({ ask: '' } as never); } catch { /* non-fatal */ }
-        }
-    }, [params.ask, router]);
+        const handed = typeof params.draft === 'string' && params.draft.trim()
+            ? params.draft.trim()
+            : typeof params.ask === 'string' ? params.ask.trim() : '';
+        if (!handed || draftArmedRef.current) return;
+        draftArmedRef.current = true;
+        setInput(handed);
+        setSelection({ start: handed.length, end: handed.length });
+        setDraftFromPlan(true);
+        try { router.setParams({ ask: '', draft: '' } as never); } catch { /* non-fatal */ }
+    }, [params.draft, params.ask, router]);
+
+    // "Send to group" on a handed-in draft. An @atlas draft is gated on quota
+    // BEFORE posting, so the group never sees a question that can't be answered.
+    // The banner belongs to the handed-in draft: once the composer is emptied
+    // (sent, discarded or deleted by hand) it goes away. Only an actual
+    // non-empty → empty change counts, so the first render can't clear it.
+    const prevInputRef = useRef(input);
     useEffect(() => {
-        if (!autoAskRef.current || loading || !rosterReady || sending || !user?.id) return;
-        const firing = autoAskRef.current;
-        autoAskRef.current = null;
-        void (async () => {
-            // Gate BEFORE posting (as the 1:1 chat does): out of quota, the
-            // group must not see an @atlas question that never gets answered.
+        if (prevInputRef.current.trim() && !input.trim()) setDraftFromPlan(false);
+        prevInputRef.current = input;
+    }, [input]);
+
+    const sendDraftToGroup = useCallback(async () => {
+        const v = input.trim();
+        if (!v || sending) return;
+        if (detectMention(v)) {
             const quota = await canUseAtlas();
             if (!quota.allowed) {
                 setAiSummonerBanner(
@@ -1017,9 +1104,10 @@ export default function GoalChatScreen() {
                 openPaywall('atlasUnlimited');
                 return;
             }
-            await submitText(firing, null, []);
-        })();
-    }, [loading, rosterReady, sending, user?.id, submitText, openPaywall]);
+        }
+        setDraftFromPlan(false);
+        await handleSend();
+    }, [input, sending, handleSend, openPaywall]);
 
     // D5 — remembers a jump target that wasn't in the loaded page yet, so the
     // effect below can retry once loadOlder() brings more history in. Capped
@@ -1795,6 +1883,38 @@ export default function GoalChatScreen() {
                     </View>
                 ) : null}
 
+                {/* A draft handed in from the goal screen is NOT sent yet. Say so,
+                    say who will see it, and make sending its own explicit tap. */}
+                {draftFromPlan && input.trim() ? (
+                    <View style={styles.draftBanner} testID="plan-draft-banner">
+                        <Text style={styles.mapModeLabel}>{translateUiString('Draft, not sent yet')}</Text>
+                        <Text style={styles.replyChipPreview}>
+                            {translateUiString('Everyone in this goal will see this message. Edit it first if you like.')}
+                        </Text>
+                        <View style={styles.draftActions}>
+                            <Pressable
+                                onPress={() => { setInput(''); setDraftFromPlan(false); }}
+                                accessibilityRole="button"
+                                hitSlop={8}
+                                style={styles.draftDiscard}
+                                testID="plan-draft-discard"
+                            >
+                                <Text style={styles.draftDiscardText}>{translateUiString('Discard')}</Text>
+                            </Pressable>
+                            <Pressable
+                                onPress={() => { void sendDraftToGroup(); }}
+                                disabled={sending}
+                                accessibilityRole="button"
+                                accessibilityState={{ disabled: sending }}
+                                style={styles.draftSend}
+                                testID="plan-draft-send"
+                            >
+                                <Text style={styles.draftSendText}>{translateUiString('Send to group')}</Text>
+                            </Pressable>
+                        </View>
+                    </View>
+                ) : null}
+
                 {pendingAttachments.length > 0 || uploading ? (
                     <View style={styles.attachTray} testID="attachment-tray">
                         {pendingAttachments.map((a) => (
@@ -1916,6 +2036,22 @@ export default function GoalChatScreen() {
 
 const styles = StyleSheet.create({
     safe: { flex: 1, backgroundColor: C.bg },
+
+    draftBanner: {
+        marginHorizontal: 12,
+        marginBottom: 8,
+        padding: 12,
+        gap: 4,
+        borderRadius: RADIUS.card,
+        borderWidth: 1,
+        borderColor: C.mint,
+        backgroundColor: C.surfaceHigh,
+    },
+    draftActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 16, marginTop: 6 },
+    draftDiscard: { minHeight: 44, justifyContent: 'center' },
+    draftDiscardText: { color: C.muted, fontSize: 14 },
+    draftSend: { minHeight: 44, paddingHorizontal: 16, borderRadius: 22, justifyContent: 'center', backgroundColor: C.mint },
+    draftSendText: { color: C.bg, fontSize: 14, fontWeight: '700' },
 
     loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 

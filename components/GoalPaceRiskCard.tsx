@@ -157,10 +157,10 @@ export function GoalPaceRiskCard({ goals, currencyCode, excludeGoalIds }: Props)
                     void stampNudge();
                     setDismissed(true);
                     router.navigate(goalPlanRoute({
-                        // Shared goal → its group chat, so the plan is for
-                        // everyone; personal goal → the 1:1 Atlas chat. See
+                        // Shared goal → its own group plan (nothing is posted);
+                        // personal goal → the 1:1 Atlas chat. See
                         // lib/goalPlanRoute.ts. navigate dedupes a double tap
-                        // onto one screen (push would post the shared ask twice).
+                        // onto one screen.
                         goal,
                         currency,
                         perWeek: risk.requiredPerWeek,

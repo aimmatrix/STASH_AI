@@ -2,13 +2,15 @@
  * Where "Let's plan" / "Work out a plan with Atlas" on a goal card should go.
  *
  * A personal goal is a conversation between one person and Atlas, so it opens
- * the 1:1 chat with a first-person question. A SHARED goal is everybody's
- * problem: the question is posted into the goal's group chat as an @atlas
- * summon, so every member sees the ask and Atlas's answer lands once, for the
- * whole group, with the per-member split worked out from the real headcount
- * (see lib/groupChatAiContext.ts). Routing a shared goal to the 1:1 chat was
- * the bug: Atlas planned against the tapper's solo finances and nobody else
- * ever saw it.
+ * the 1:1 chat with a first-person question.
+ *
+ * A SHARED goal opens its own screen with the group plan sheet up
+ * (`plan=1`): the persisted group plan, each member's chosen contribution, and
+ * "Choose my contribution". Navigation never publishes anything. (Until
+ * 2026-10-09 this posted an @atlas message into the group chat on a single
+ * tap whose label didn't say so.) Asking Atlas in the group is now an explicit
+ * choice on the plan sheet, which opens the chat with sharedGoalPlanAsk as a
+ * DRAFT the member reviews and sends with "Send to group".
  *
  * Pure so both cards share one source of truth and the routing is testable.
  */
@@ -52,7 +54,15 @@ export interface GoalPlanSeed {
 
 export type GoalPlanRoute =
     | { pathname: '/assistant/atlas'; params: { ask: string } }
-    | { pathname: '/goal-chat/[id]'; params: { id: string; ask: string } };
+    | { pathname: '/(tabs)/goals/[id]'; params: { id: string; plan: '1' } };
+
+/** The group chat, with a reviewable draft in the composer. Never auto-sent. */
+export function sharedGoalChatDraftRoute(goalId: string, draft: string): {
+    pathname: '/goal-chat/[id]';
+    params: { id: string; draft: string };
+} {
+    return { pathname: '/goal-chat/[id]', params: { id: goalId, draft } };
+}
 
 export function isSharedGoalPlan(seed: Pick<GoalPlanSeed, 'goal'>): boolean {
     return seed.goal.is_shared === true;
@@ -100,10 +110,33 @@ export function sharedGoalPlanAsk(seed: GoalPlanSeed): string {
 
 export function goalPlanRoute(seed: GoalPlanSeed): GoalPlanRoute {
     if (isSharedGoalPlan(seed)) {
-        return {
-            pathname: '/goal-chat/[id]',
-            params: { id: seed.goal.id, ask: sharedGoalPlanAsk(seed) },
-        };
+        return { pathname: '/(tabs)/goals/[id]', params: { id: seed.goal.id, plan: '1' } };
     }
     return { pathname: '/assistant/atlas', params: { ask: personalGoalPlanAsk(seed) } };
+}
+
+/**
+ * The draft the group plan sheet hands to the chat ("Ask Atlas in group").
+ * No figures: Atlas reads the persisted plan itself, so a number frozen into
+ * the draft can never go stale before the member sends it.
+ */
+export function sharedGoalPlanReviewAsk(goalName: string): string {
+    return `@atlas Where does our plan for ${goalName} stand, and what's one useful next step for the group?`;
+}
+
+/**
+ * "Help me choose privately": the 1:1 Atlas chat, which may use the member's
+ * own private money context. Only shared goal facts go INTO this ask; nothing
+ * from the private conversation ever flows back into the group. Written in
+ * the first person because it is the member's own private question.
+ */
+export function privateSharedContributionAsk(input: {
+    goalName: string;
+    currency: CurrencyCode;
+    remaining: number;
+    targetDate?: string | null;
+}): string {
+    const due = formatDue(input.targetDate ?? null);
+    const by = due ? ` by ${due}` : '';
+    return `Help me choose, privately, what I could put into our shared goal ${input.goalName}. The group still needs ${formatMoney(input.remaining, input.currency)}${by}. Check it against my bills, income and other goals and suggest an amount and how often I could keep it up. Tell me plainly if you can't check whether it fits. This is just for me: don't share anything with the group.`;
 }

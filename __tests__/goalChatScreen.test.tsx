@@ -180,6 +180,7 @@ jest.mock('../lib/halalPreference', () => ({
 }));
 jest.mock('../lib/analytics', () => ({
     track: jest.fn(),
+    Analytics: {},
 }));
 
 // ---------- reanimated-backed bubble chrome ----------
@@ -1008,131 +1009,166 @@ describe('GoalChatScreen — map mode banner', () => {
     });
 });
 
-describe('GoalChatScreen — card-handed ask ("Let\'s plan" on a shared goal)', () => {
-    const ASK = "@atlas Let's make a plan for Trip to Tokyo. We have saved £1,200.00 of £3,000.00.";
+describe('GoalChatScreen — a draft handed in from the goal screen is never auto-posted', () => {
+    const ASK = "@atlas Where does our plan for Trip to Tokyo stand, and what's one useful next step for the group?";
 
     function rosterOf(n: number) {
         const ids = ['me', 'them', 'third', 'fourth'].slice(0, n);
         return ids.map((user_id, i) => ({ user_id, display_name: user_id, is_creator: i === 0 }));
     }
 
-    it('posts the ask as the member\'s own message and summons Atlas with the real headcount', async () => {
-        mockParams.current = { id: 'goal-1', ask: ASK };
+    function mockRpc(extra: Record<string, unknown> = {}) {
         const supabaseMock = require('../lib/supabase').supabase;
-        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => Promise.resolve({
-            data: fn === 'get_shared_goal_detail'
-                ? { contributors: rosterOf(3) }
-                : fn === 'get_member_profiles'
-                  ? [{ id: 'them', username: 'sarahj', avatar_url: null }]
-                  : null,
-            error: null,
-        }));
+        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => Promise.resolve(
+            fn in extra
+                ? (extra[fn] as object)
+                : {
+                    data: fn === 'get_shared_goal_detail'
+                        ? { contributors: rosterOf(3) }
+                        : fn === 'get_member_profiles'
+                          ? [{ id: 'them', username: 'sarahj', avatar_url: null }]
+                          : null,
+                    error: null,
+                },
+        ));
+    }
+
+    // A persisted plan: three members, £10 a week each from today, £240 left by 13 Nov.
+    const todayKey = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+    const planPayload = {
+        data: {
+            goal: { id: 'goal-1', user_id: 'me', target_amount: 600, current_amount: 360, target_date: null, currency_code: 'GBP', archived_at: null },
+            members: [{ user_id: 'me', is_owner: true }, { user_id: 'them', is_owner: false }, { user_id: 'third', is_owner: false }],
+            commitments: ['me', 'them', 'third'].map((u) => ({ user_id: u, amount: 10, currency_code: 'GBP', cadence: 'weekly', first_due_date: todayKey, revision: 1, accepted_at: '2026-01-01T00:00:00Z', recorded_net_since_accept: 0 })),
+            activity: null,
+            caller_id: 'me',
+        },
+        error: null,
+    };
+
+    it('prefills the composer and posts nothing until the member taps "Send to group"', async () => {
+        mockParams.current = { id: 'goal-1', draft: ASK };
+        mockRpc();
         const { getGroupChatAdvice } = require('../lib/gemini_v2');
-        (getGroupChatAdvice as jest.Mock).mockResolvedValue({ text: 'Put in £50 each a week.', places_data: null });
+        const { findByTestId } = render(<GoalChatScreen />);
 
-        render(<GoalChatScreen />);
+        const banner = await findByTestId('plan-draft-banner');
+        expect(banner).toBeTruthy();
+        expect((await findByTestId('chat-composer-input')).props.value).toBe(ASK);
+        await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+        expect(mockGoalChat.send).not.toHaveBeenCalled();
+        expect(getGroupChatAdvice).not.toHaveBeenCalled();
+    });
 
-        // The question goes into the thread for everyone — not into the composer.
+    it('treats the old `ask` param as a draft too — an old link cannot auto-post', async () => {
+        mockParams.current = { id: 'goal-1', ask: ASK };
+        mockRpc();
+        const { findByTestId } = render(<GoalChatScreen />);
+        expect((await findByTestId('chat-composer-input')).props.value).toBe(ASK);
+        await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+        expect(mockGoalChat.send).not.toHaveBeenCalled();
+    });
+
+    it('"Send to group" posts it once and summons Atlas with the deduped headcount and plan facts', async () => {
+        mockParams.current = { id: 'goal-1', draft: ASK };
+        mockRpc({
+            get_shared_goal_detail: { data: { contributors: [...rosterOf(3), { user_id: 'me', display_name: 'me', is_creator: false }] }, error: null },
+        });
+        const { getGroupChatAdvice } = require('../lib/gemini_v2');
+        (getGroupChatAdvice as jest.Mock).mockResolvedValue({ text: 'Nice progress so far.', places_data: null, plan_guard: null });
+
+        const { findByTestId } = render(<GoalChatScreen />);
+        await act(async () => { fireEvent.press(await findByTestId('plan-draft-send')); });
+
         await waitFor(() => expect(mockGoalChat.send).toHaveBeenCalledTimes(1));
         expect(mockGoalChat.send.mock.calls[0][0]).toBe(ASK);
-
-        // …and summons Atlas exactly like a typed @atlas, with the roster's headcount.
         await waitFor(() => expect(getGroupChatAdvice).toHaveBeenCalledTimes(1));
-        const [persona, , prompt, , opts] = (getGroupChatAdvice as jest.Mock).mock.calls[0];
+        const [persona, , , , opts] = (getGroupChatAdvice as jest.Mock).mock.calls[0];
         expect(persona).toBe('atlas');
-        expect(prompt).toContain("Let's make a plan for Trip to Tokyo");
-        expect(opts.memberCount).toBe(3);
-
-        // Atlas's answer is posted to the group, not shown on this device only.
+        expect(opts.memberCount).toBe(3); // the creator listed twice counts once
+        expect(opts.planFacts).toMatchObject({ version: 1 });
         await waitFor(() => expect(mockGoalChat.sendAiReply).toHaveBeenCalledTimes(1));
-        expect(mockGoalChat.sendAiReply.mock.calls[0][0]).toBe('Put in £50 each a week.');
+        expect(mockGoalChat.sendAiReply.mock.calls[0][0]).toBe('Nice progress so far.');
     });
 
-    it('dedupes the headcount by user_id — the roster RPC can UNION the creator in twice', async () => {
-        // get_shared_goal_detail is `creator UNION ALL goal_contributors` with no
-        // DISTINCT; if the creator ever also picked up a goal_contributors row,
-        // a raw array-length count would inflate the group and understate
-        // everyone's per-week share. This roster simulates exactly that.
-        mockParams.current = { id: 'goal-1', ask: ASK };
-        const supabaseMock = require('../lib/supabase').supabase;
-        const rosterWithDuplicateCreator = [
-            { user_id: 'me', display_name: 'me', is_creator: true },
-            { user_id: 'them', display_name: 'them', is_creator: false },
-            { user_id: 'third', display_name: 'third', is_creator: false },
-            { user_id: 'me', display_name: 'me', is_creator: false }, // stray dup row
-        ];
-        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => Promise.resolve({
-            data: fn === 'get_shared_goal_detail' ? { contributors: rosterWithDuplicateCreator } : null,
-            error: null,
-        }));
-        const { getGroupChatAdvice } = require('../lib/gemini_v2');
-        (getGroupChatAdvice as jest.Mock).mockResolvedValue({ text: 'ok', places_data: null });
-
-        render(<GoalChatScreen />);
-        await waitFor(() => expect(getGroupChatAdvice).toHaveBeenCalledTimes(1));
-        const opts = (getGroupChatAdvice as jest.Mock).mock.calls[0][4];
-        expect(opts.memberCount).toBe(3); // 3 unique members, not 4 raw rows
-    });
-
-    it('fires the ask once, not again on re-render', async () => {
-        mockParams.current = { id: 'goal-1', ask: ASK };
-        const supabaseMock = require('../lib/supabase').supabase;
-        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => Promise.resolve({
-            data: fn === 'get_shared_goal_detail' ? { contributors: rosterOf(2) } : null,
-            error: null,
-        }));
-        const screen = render(<GoalChatScreen />);
-        await waitFor(() => expect(mockGoalChat.send).toHaveBeenCalledTimes(1));
-        await act(async () => { screen.rerender(<GoalChatScreen />); });
-        expect(mockGoalChat.send).toHaveBeenCalledTimes(1);
-    });
-
-    it('checks quota BEFORE posting — an exhausted member never gets an unanswered @atlas in the group', async () => {
-        mockParams.current = { id: 'goal-1', ask: ASK };
-        const supabaseMock = require('../lib/supabase').supabase;
-        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => Promise.resolve({
-            data: fn === 'get_shared_goal_detail' ? { contributors: rosterOf(2) } : null,
-            error: null,
-        }));
+    it('checks quota BEFORE posting the draft', async () => {
+        mockParams.current = { id: 'goal-1', draft: ASK };
+        mockRpc();
         const { canUseAtlas } = require('../lib/subscription');
         (canUseAtlas as jest.Mock).mockResolvedValueOnce({ allowed: false });
         const { getGroupChatAdvice } = require('../lib/gemini_v2');
 
-        render(<GoalChatScreen />);
-        await waitFor(() => expect(canUseAtlas).toHaveBeenCalled());
-        // Give the gated branch a tick to run before asserting the negative.
+        const { findByTestId } = render(<GoalChatScreen />);
+        await act(async () => { fireEvent.press(await findByTestId('plan-draft-send')); });
         await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-
-        // Nothing was posted to the group, and Atlas was never summoned —
-        // an out-of-quota member must not leave an unanswered @atlas sitting
-        // in a chat everyone else can see.
         expect(mockGoalChat.send).not.toHaveBeenCalled();
         expect(getGroupChatAdvice).not.toHaveBeenCalled();
         expect(mockOpenPaywall).toHaveBeenCalledWith('atlasUnlimited');
     });
 
-    it('round-trips an emoji, apostrophe and currency symbol in the goal name without corrupting the post', async () => {
-        const spicyAsk = "@atlas Let's make a plan for Amara's Trip 🎉 (₦). We have saved ₦1,200.00 of ₦3,000.00.";
-        mockParams.current = { id: 'goal-1', ask: spicyAsk };
-        const supabaseMock = require('../lib/supabase').supabase;
-        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => Promise.resolve({
-            data: fn === 'get_shared_goal_detail' ? { contributors: rosterOf(2) } : null,
-            error: null,
-        }));
-        const { getGroupChatAdvice } = require('../lib/gemini_v2');
-        (getGroupChatAdvice as jest.Mock).mockResolvedValue({ text: 'ok', places_data: null });
+    it('"Discard" clears the draft without posting', async () => {
+        mockParams.current = { id: 'goal-1', draft: ASK };
+        mockRpc();
+        const { findByTestId, queryByTestId } = render(<GoalChatScreen />);
+        await act(async () => { fireEvent.press(await findByTestId('plan-draft-discard')); });
+        expect(queryByTestId('plan-draft-banner')).toBeNull();
+        expect((await findByTestId('chat-composer-input')).props.value).toBe('');
+        expect(mockGoalChat.send).not.toHaveBeenCalled();
+    });
 
-        render(<GoalChatScreen />);
+    it('round-trips an emoji, apostrophe and currency symbol in a draft', async () => {
+        const spicy = "@atlas Where does our plan for Amara's Trip 🎉 (₦) stand?";
+        mockParams.current = { id: 'goal-1', draft: spicy };
+        mockRpc();
+        const { findByTestId } = render(<GoalChatScreen />);
+        await act(async () => { fireEvent.press(await findByTestId('plan-draft-send')); });
         await waitFor(() => expect(mockGoalChat.send).toHaveBeenCalledTimes(1));
-        expect(mockGoalChat.send.mock.calls[0][0]).toBe(spicyAsk);
+        expect(mockGoalChat.send.mock.calls[0][0]).toBe(spicy);
+    });
+
+    it('a plan answer with figures the app never computed is replaced by the app\'s own summary', async () => {
+        mockParams.current = { id: 'goal-1', draft: '@atlas how much should each of us put in a week?' };
+        mockRpc({ get_shared_goal_plan: planPayload });
+        const ctx = require('../lib/groupChatAiContext');
+        (ctx.buildGroupChatAiContextLines as jest.Mock).mockResolvedValueOnce(['GROUP GOAL (amounts in GBP): Trip — target £600.00, saved £360.00, no date set']);
+        const { getGroupChatAdvice } = require('../lib/gemini_v2');
+        (getGroupChatAdvice as jest.Mock).mockResolvedValue({ text: 'Each of you can afford £27.50 a week.', places_data: null, plan_guard: null });
+
+        const { findByTestId } = render(<GoalChatScreen />);
+        await act(async () => { fireEvent.press(await findByTestId('plan-draft-send')); });
+        await waitFor(() => expect(mockGoalChat.sendAiReply).toHaveBeenCalledTimes(1));
+        const posted = mockGoalChat.sendAiReply.mock.calls[0][0] as string;
+        expect(posted).not.toContain('£27.50');
+        expect(posted).toContain('Everyone has chosen a contribution.');
+        expect(posted).toContain('£30.00 a week');
+    });
+
+    it('the server withholding a reply (plan_guard) also posts the app\'s summary, never the model text', async () => {
+        mockParams.current = { id: 'goal-1', draft: '@atlas are we on track with the plan?' };
+        mockRpc({ get_shared_goal_plan: planPayload });
+        const { getGroupChatAdvice } = require('../lib/gemini_v2');
+        (getGroupChatAdvice as jest.Mock).mockResolvedValue({ text: '', places_data: null, plan_guard: 'amount' });
+
+        const { findByTestId } = render(<GoalChatScreen />);
+        await act(async () => { fireEvent.press(await findByTestId('plan-draft-send')); });
+        await waitFor(() => expect(mockGoalChat.sendAiReply).toHaveBeenCalledTimes(1));
+        expect(mockGoalChat.sendAiReply.mock.calls[0][0]).toContain('Projections assume each planned contribution is recorded.');
+    });
+
+    it('an unverifiable reply to a non-plan question is not posted at all; only the asker is told', async () => {
+        mockParams.current = { id: 'goal-1', draft: '@atlas any dinner ideas tonight?' };
+        mockRpc({ get_shared_goal_plan: planPayload });
+        const { getGroupChatAdvice } = require('../lib/gemini_v2');
+        (getGroupChatAdvice as jest.Mock).mockResolvedValue({ text: 'Try somewhere for £12.99 a head.', places_data: null, plan_guard: null });
+
+        const { findByTestId, findByText } = render(<GoalChatScreen />);
+        await act(async () => { fireEvent.press(await findByTestId('plan-draft-send')); });
+        await findByText(/couldn’t check, so it wasn’t posted/);
+        expect(mockGoalChat.sendAiReply).not.toHaveBeenCalled();
     });
 
     it('sends nothing on a plain open', async () => {
-        const supabaseMock = require('../lib/supabase').supabase;
-        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => Promise.resolve({
-            data: fn === 'get_shared_goal_detail' ? { contributors: rosterOf(2) } : null,
-            error: null,
-        }));
+        mockRpc();
         render(<GoalChatScreen />);
         await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
         expect(mockGoalChat.send).not.toHaveBeenCalled();

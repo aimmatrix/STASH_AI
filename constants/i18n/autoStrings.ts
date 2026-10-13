@@ -81,6 +81,7 @@ import { WEEKLY_STS_INTRO_TRANSLATIONS } from './weeklyStsIntroStrings';
 import { FOCUSED_HOME_TRANSLATIONS } from './focusedHomeStrings';
 import { COMPLETED_GOALS_TRANSLATIONS } from './completedGoalsStrings';
 import { GOAL_COACH_TRANSLATIONS } from './goalCoachStrings';
+import { SHARED_GOAL_PLAN_TRANSLATIONS } from './sharedGoalPlanStrings';
 import { STATEMENT_UPLOAD_TRANSLATIONS } from './statementUploadStrings';
 import { WHISPER_TRANSLATIONS } from './whisperStrings';
 import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
@@ -314,6 +315,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, COMPLETED_GOALS_TRANSLATIONS[code]);
     // Goal coach: the Atlas plan card, the plan sheet and its "Why this amount?" lines.
     Object.assign(table, GOAL_COACH_TRANSLATIONS[code]);
+    // Shared goal planning: the group plan summary, the choose-my-contribution
+    // sheet, the goal-chat draft banner and the goal card's "Group plan" row.
+    Object.assign(table, SHARED_GOAL_PLAN_TRANSLATIONS[code]);
     // Unified Add statement flow on Money Scan: one door for PDF, CSV and photos.
     Object.assign(table, STATEMENT_UPLOAD_TRANSLATIONS[code]);
     // Payment-screenshot proof flow (2026-09-24): the full-screen viewer, the
