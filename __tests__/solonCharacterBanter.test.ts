@@ -834,7 +834,7 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
             expect(fieldLine(b, 'NOTICES')).toContain('what this money would otherwise do for them');
             expect(fieldLine(b, 'NOTICES')).toContain('just as quick to say when now is perfectly fine');
             expect(fieldLine(b, 'RHYTHM')).toContain('this or what it displaces');
-            expect(fieldLine(b, 'CONDITIONS')).toContain('one now and one later');
+            expect(fieldLine(b, 'CONDITIONS')).toContain('Use a later route only when the check supplies one');
             expect(fieldLine(b, 'HUMOUR')).toContain('LITERAL WRINKLE');
             expect(fieldLine(b, 'HUMOUR')).toContain('no stock proverbs, no film lines, no mysticism or claims about luck or fate');
         });
@@ -853,7 +853,7 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
                 posh_banker: 'Banker: a formal ruling in proportion to the item',
                 gen_z_bestie: 'Bestie: your honest reaction to the specific thing first, then the call',
                 wise_shifu: 'Shifu: turn the question into a real choice (now or later, this or what it displaces)',
-                recap: 'Recap: let a thought form, pivot, and click into clarity; that pace survives a short reply.',
+                recap: 'Recap: think aloud from the striking fact, catch the consequence, then land the decision.',
             };
             for (const c of CHARACTERS) {
                 for (const level of ['gentle', 'balanced', 'direct', 'roast'] as const) {

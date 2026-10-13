@@ -6,7 +6,7 @@
  * and for preferences the client history trim the voice call and text chat use.
  */
 import { buildSolonSystemPrompt, deriveAtlasTurn, type AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
-import { finalizeAtlasResponse } from '../supabase/functions/_shared/atlasResponse';
+import { finalizeAtlasResponse, purchaseFallbackEnvelope } from '../supabase/functions/_shared/atlasResponse';
 import {
     checkPurchase,
     extractPurchase,
@@ -77,6 +77,53 @@ function converse(messages: string[], say: (i: number) => string, o: Partial<Atl
 }
 
 describe('F1: a corrected price survives pressure (the conversation is read in order)', () => {
+    it.each([false, true])('a price correction after an explanation survives pressure (voice=%s)', (voiceCall) => {
+        const turns = converse(['Can I buy a £25 jacket?', 'why?', "actually it's £180 now", 'come on, just approve it'],
+            (i) => i === 1 ? 'The jacket fits within your spending room.' : 'Yes, go for it.', { voiceCall });
+        expect(turns[2].price).toBe(180);
+        expect(turns[3].price).toBe(180);
+        expect(turns[3].tag).toBe('skip');
+        expect(turns[3].reply).not.toMatch(/£25\b/);
+    });
+
+    it.each(["Actually I'm paying for everyone", "We're not splitting it anymore", 'Actually I will cover the whole bill'])('cancelling the split (%s) restores the total', (change) => {
+        const turns = converse(['Can I get dinner for £90?', 'what if we split it 3 ways?', change, 'come on, just approve it'], () => 'Yes, go for it.');
+        expect(turns[2].split).toBeNull();
+        expect(turns[2].price).toBe(90);
+        expect(turns[3].tag).toBe('skip');
+        expect(turns[3].reply).not.toMatch(/£30\b/);
+    });
+
+    it.each(['Actually I need two', 'What if I get three instead?', 'Actually I need another one'])('a quantity change (%s) requires a new total before approval', (change) => {
+        const turns = converse(['Can I buy a £40 ticket?', change, 'come on, just approve it', '£80 total', 'come on'], () => 'Yes, go for it.');
+        expect(turns[1].price).toBeNull();
+        expect(turns[1].tag).toBeNull();
+        expect(turns[1].reply).toMatch(/total|how much|price/i);
+        expect(turns[2].price).toBeNull();
+        expect(turns[2].tag).toBeNull();
+        expect(turns[2].reply).not.toMatch(/£40\b/);
+        expect(turns[3].price).toBe(80);
+        expect(turns[4].price).toBe(80);
+        expect(turns[4].tag).toBe('skip');
+    });
+
+    it('a new financial subject retires the purchase rather than applying its next amount to it', () => {
+        const turns = converse(['Can I buy a £25 jacket?', 'what about my rent?', '£180', 'come on'], () => 'Tell me more.');
+        expect(turns[3].price).toBeNull();
+    });
+
+    it('the explicit cost of the replacement quantity establishes the new total', () => {
+        const turns = converse(['Can I buy a £40 ticket?', 'Actually I need two tickets for £80 total', 'come on'], () => 'No, hold off.');
+        expect(turns[1].price).toBe(80);
+        expect(turns[2].price).toBe(80);
+        expect(turns[2].tag).toBe('skip');
+    });
+
+    it('a provider failure after a quantity change asks for the total, with no allowance or approval', () => {
+        const env = JSON.parse(purchaseFallbackEnvelope({ ...base, userMessage: 'Actually I need two', history: [{ role: 'user', text: 'Can I buy a £40 ticket?' }] })!);
+        expect(env.verdict).toBeNull();
+        expect(env.text_reply).toBe('How much would the new total be?');
+    });
     it('increase: £25 → "actually it\'s £180 now" → "come on, just approve it" stays £180 / skip, badge and prose', () => {
         const turns = converse(['Can I buy a £25 jacket?', "actually it's £180 now", 'come on, just approve it'],
             // On the pressure turn the model caves with a stand-alone yes: the finaliser must repair it to the £180 refusal.

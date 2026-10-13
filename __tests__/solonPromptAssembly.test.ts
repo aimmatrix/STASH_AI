@@ -170,9 +170,9 @@ describe('Solon prompt assembly: 7 characters x 4 stored intensities x text/voic
             expect(prompt).not.toContain('Only if');
             expect(prompt).not.toContain('Yes, if');
             // A conditional recommendation carries its condition in the same sentence; no word order is mandated.
-            expect(prompt).toContain('A conditional recommendation carries its condition with it');
-            expect(prompt).toContain('your character chooses the shape and the wording');
-            expect(prompt).toContain('Never give a stand-alone unconditional yes');
+            expect(prompt).toContain('explain the actual consequence or limit, attached to any recommendation');
+            expect(prompt).toContain('Use your character\'s viewpoint and sentence rhythm');
+            expect(prompt).toContain('never give an unconditional yes before the condition');
             // Dates are spoken like a person would, never as machine strings, and are never invented.
             expect(prompt).toContain('never as a machine string like 2026-10-21 or a timestamp');
         }

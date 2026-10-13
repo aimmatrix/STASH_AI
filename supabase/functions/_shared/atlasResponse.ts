@@ -654,7 +654,7 @@ export interface AtlasTurnTelemetry {
     solonReplyPath: SolonFinalizerPath | null;
 }
 
-export type SolonFinalizerPath = 'normal' | 'verdict_prose_repair' | 'purchase_fallback_empty';
+export type SolonFinalizerPath = 'normal' | 'verdict_prose_repair' | 'purchase_fallback_empty' | 'purchase_total_clarification';
 
 function parseObject(text: string): Record<string, unknown> | null {
     try {
@@ -1307,6 +1307,10 @@ export function finalizeAtlasResponse(
         env.verdict = forced ?? sanitizeSolonVerdict(env.verdict);
         // No decision is made without a price: the tag stays null whatever the model wrote.
         if (verdictCheck?.verdict === 'no_price') env.verdict = null;
+        if (d.purchase?.price_uncertain && !input.languageDirective) {
+            textReply = 'How much would the new total be?';
+            telemetry.solonReplyPath = 'purchase_total_clarification';
+        }
         // Small talk and "I already bought it" carry no badge.
         if (!verdictCheck && isNonDecisionTurn(askText(input), d.intent.primary)) env.verdict = null;
         // English only: the guard reads English words, so a translated reply is left alone.
@@ -1371,7 +1375,9 @@ export function purchaseFallbackEnvelope(input: AtlasTurnInput): string | null {
     if (!check) return null;
     const env: Record<string, unknown> = {
         type: 'chat',
-        text_reply: purchaseVerdictSentence(check, input.currencyCode ?? check.currency, { persona: d.persona }),
+        text_reply: d.persona === 'solon' && d.purchase?.price_uncertain
+            ? 'How much would the new total be?'
+            : purchaseVerdictSentence(check, input.currencyCode ?? check.currency, { persona: d.persona }),
         action_proposal: null,
     };
     if (d.memory && !d.voice && !input.languageDirective) {

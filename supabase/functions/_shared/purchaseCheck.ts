@@ -79,6 +79,8 @@ export interface Purchase {
     pressure?: boolean;
     /** Their words say something broke or it is a health item: a need, not a want. Their claim, never a number. */
     essential?: boolean;
+    /** A quantity/payer change made the earlier amount unusable; require a new total. */
+    price_uncertain?: boolean;
 }
 
 export type DateRef =
@@ -1125,14 +1127,25 @@ export function extractPurchase(
         const prior = thread?.purchase ?? null;
         // The price or a detail of the purchase the LAST user turn was about.
         const fresh = prior != null && thread!.turnsAgo === 1;
-        if (priceFollowUp && amount && fresh) return finishPurchase(carryForward(prior, text, today), amount, wallet);
+        const withinReach = prior != null && thread!.turnsAgo <= PRESSURE_REACH_TURNS;
+        // An explicit correction still refers to this purchase after a short
+        // explanatory interlude. Bare numbers need the immediate context.
+        if (priceFollowUp && amount && (fresh || (withinReach && updatesPrice))) return finishPurchase(carryForward(prior!, text, today), amount, wallet);
+        if (withinReach && changesQuantityWithoutTotal(text, amount)) {
+            // The earlier price may be a total, not a unit price. Never multiply
+            // it on a guess, and never leave it available to the pressure path.
+            return { ...carryForward(prior!, text, today), price: null, price_range: null, foreign_price: null, price_uncertain: true };
+        }
+        if (withinReach && !cueName && amount?.marked && /\b(?:need|want|get|buy|order|take)\s+(?:two|three|four|five|\d+)\b/i.test(text) && /\b(?:total|each)\b/i.test(text)) {
+            return finishPurchase(carryForward(prior!, text, today), amount, wallet);
+        }
         // "come on, just approve it": no new price, no new item. The verdict stands
         // (persuasion is not evidence), on the purchase as it now stands.
-        if (!cueName && !amount && isPressureOnly(text) && prior && (prior.price != null || prior.foreign_price) && thread!.turnsAgo <= PRESSURE_REACH_TURNS) {
+        if (!cueName && !amount && isPressureOnly(text) && withinReach && (prior!.price != null || prior!.foreign_price || prior!.price_uncertain)) {
             return { ...prior, cue: 'follow_up', pressure: true };
         }
         // "what if we split it 3 ways?", "and if I wait till payday?": same item, same price, one detail changed.
-        if (!cueName && !amount && fresh && (prior.price != null || prior.foreign_price) && isDetailFollowUp(text)) {
+        if (!cueName && !amount && withinReach && (prior!.price != null || prior!.foreign_price) && isDetailFollowUp(text)) {
             return carryForward(prior, text, today);
         }
     } else if (priceFollowUp && amount && opts.history && opts.history.length > 0) {
@@ -1237,8 +1250,26 @@ const DETAIL_FOLLOW_UP_LEAD_RE = /^(?:\W*(?:ok(?:ay)?|so|and|well|hmm|but|actual
 
 /** Changes only the split or the timing of the purchase on the table, with no item or price of its own. */
 function isDetailFollowUp(text: string): boolean {
+    if (cancelsSplit(text)) return true;
     if (!DETAIL_FOLLOW_UP_LEAD_RE.test(text) || isPressureOnly(text)) return false;
     return extractSplit(text) != null || extractWindow(text).window !== 'unspecified';
+}
+
+/** Their share is now the whole bill, not the previously proposed split. */
+function cancelsSplit(text: string): boolean {
+    return /\b(?:i(?:'m| am| will|'ll)?\s+(?:pay(?:ing)?|cover(?:ing)?|foot(?:ing)?)\s+(?:for\s+everyone|(?:the\s+)?(?:whole|entire|full)\s+(?:bill|cost|amount)|(?:for\s+)?all\s+of\s+it)|(?:we(?:'re| are)|i(?:'m| am)|it(?:'s| is))\s+not\s+split(?:ting)?|(?:no\s+(?:more\s+)?splitting|not\s+splitting|don'?t\s+split|(?:cancel|forget)\s+(?:the\s+)?split))\b/i.test(text)
+        && !/\b(?:if|might|may|would|not\s+(?:paying|covering))\b/i.test(text);
+}
+
+/** A new count without an explicit total/unit amount makes the old price uncertain. */
+function changesQuantityWithoutTotal(text: string, amount: AmountMatch | null): boolean {
+    if (amount?.marked || /\b(?:costs?|price|total|each|per\s+(?:one|ticket|item))\b/i.test(text)) return false;
+    return /\b(?:need|want|get|buy|order|take|make\s+it)\s+(?:another\s+one|an?\s+extra\s+one|both|two|three|four|five|six|seven|eight|nine|ten|\d+)\b/i.test(text);
+}
+
+/** An explicit switch to another account topic cannot seed a later price reply. */
+function changesFinancialSubject(text: string): boolean {
+    return /^(?:ok(?:ay)?[,\s]+)?(?:what\s+about|how\s+(?:about|much\s+is|is))\s+my\s+(?:rent|balance|income|salary|savings|bills?|payday)\b/i.test(text);
 }
 
 /**
@@ -1264,7 +1295,7 @@ function carryForward(prior: Purchase, text: string, today: string): Purchase {
                 date: win.window === 'date' && win.ref ? resolveDateRef(win.ref, today) : null,
             }
             : {}),
-        ...(split != null ? { split_ways: split } : {}),
+        ...(cancelsSplit(text) ? { split_ways: null } : split != null ? { split_ways: split } : {}),
         ...(per !== 'once' ? { per } : {}),
         ...(isEssentialNeed(text) ? { essential: true } : {}),
         ...(USER_CLAIM_RE.test(text) ? { user_claim: true } : {}),
@@ -1295,7 +1326,7 @@ export function resolvePurchaseThread(history: HistoryTurn[], currencyCode: stri
         if (found) {
             purchase = found;
             touched = i;
-        } else if (saysAlreadyBought(users[i])) {
+        } else if (saysAlreadyBought(users[i]) || changesFinancialSubject(users[i])) {
             purchase = null;
             touched = -1;
         }
@@ -1305,11 +1336,12 @@ export function resolvePurchaseThread(history: HistoryTurn[], currencyCode: stri
 }
 
 function finishPurchase(p: Purchase, amount: AmountMatch, wallet: string): Purchase {
+    const { price_uncertain: _uncertain, ...known } = p;
     if (amount.foreign) {
-        return { ...p, price: null, price_range: null, foreign_price: { amount: amount.amount, currency: amount.currency } };
+        return { ...known, price: null, price_range: null, foreign_price: { amount: amount.amount, currency: amount.currency } };
     }
     return {
-        ...p,
+        ...known,
         price: roundMoney(amount.amount, wallet),
         currency: wallet,
         foreign_price: null,
