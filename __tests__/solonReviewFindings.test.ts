@@ -443,7 +443,7 @@ describe('F5: a thank-you is routed as a thank-you, a hello as a hello', () => {
         '"%s" gets the thank-you line, never the greeting line',
         (msg) => {
             expect(focus(msg)).toMatch(/This is a thank-you/);
-            expect(focus(msg)).toMatch(/no advice, new question or assumption that they made the purchase/);
+            expect(focus(msg)).toMatch(/They have not said they bought anything, so no "enjoy it"/);
             expect(focus(msg)).not.toMatch(/This is a greeting/);
         },
     );
@@ -472,5 +472,30 @@ describe('F5: a thank-you is routed as a thank-you, a hello as a hello', () => {
             const env = JSON.parse(finalizeAtlasResponse(modelReply('Any time.', { verdict: 'go' }), { ...base, userMessage: msg, history: seeded }).envelope);
             expect(env.verdict).toBeNull();
         }
+    });
+});
+
+describe('conversation quality (13 Oct): a conditional names its real trade, sized by code', () => {
+    // The round-six tight context: £8 left today, £9 a whole day, £61 before payday on the 21st.
+    const HT = { currency: 'GBP', safe_to_spend_today: 8, true_safe_to_spend: 61, daily_allowance: 9, wallet_balance: 285, cashflow: { cycle_days_remaining: 7 }, next_payday: '2026-10-21', current_date: '2026-10-14' };
+    const block = (msg: string, persona: 'solon' | 'atlas' = 'solon') => {
+        const p = extractPurchase(msg, 'GBP', '2026-10-14', { conversational: persona === 'solon' });
+        return renderPurchaseCheckBlock(checkPurchase(readPurchaseContext(HT), p!, '2026-10-14'), 'GBP', { persona });
+    };
+
+    it('a £30 takeaway: £4.43 a day instead of the usual £9 (about half), as spending room', () => {
+        const b = block('Can I afford a £30 takeaway tonight?');
+        expect(b).toMatch(/^the trade \(if they buy it\): £4\.43 a day to spend until next money instead of the usual £9(?:\.00)? a day \(about half of usual\)\. Spending room, not what they live on$/m);
+        expect(b).not.toMatch(/requires spending to stay low/);
+    });
+
+    it('a £45 pair of trainers is sized smaller, and a plain yes or a no gets no trade line', () => {
+        expect(block('Can I afford £45 trainers today?')).toMatch(/the trade \(if they buy it\): £2\.29 a day .*\(about a third of usual\)/);
+        expect(block('Can I afford a £5 coffee today?')).not.toMatch(/the trade/);
+        expect(block('Can I afford a £240 jacket?')).not.toMatch(/the trade/);
+    });
+
+    it('Atlas never gets the trade line (its block is unchanged)', () => {
+        expect(block('Can I afford a £30 takeaway tonight?', 'atlas')).not.toMatch(/the trade|Spending room, not what they live on/);
     });
 });

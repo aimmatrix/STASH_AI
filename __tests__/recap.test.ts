@@ -89,8 +89,9 @@ it.each(['solon', 'solon_call'] as const)('Recap on %s is live processing: a rea
     expect(line('GOOD NEWS')).toContain('no warning bolted on');
     // A condition rides on the recommendation in the same breath (Agent 1's contract for qualified recommendations).
     expect(line('CONDITIONS')).toContain('attached to the recommendation in the same breath');
-    // "We" is for the thinking; the user's own money is "your" money (round 2 said "our buffer").
-    expect(line('STANCE')).toContain('"your" for their money, never "our" about it');
+    // "We" is for the thinking; the user's own money is theirs (round 2 said "our buffer"; round 6 said "We have £8" and "puts us underwater").
+    expect(line('STANCE')).toContain('"let\'s" and "we" only for the working-out');
+    expect(line('STANCE')).toContain('never "we have", "our" or "us"');
     // No canned stall, motto, whoa routine or catchphrase seeds.
     for (const seed of ['hold on', 'stalled beat', "go over this one more time", 'whoa,']) expect(b).not.toContain(seed);
 });

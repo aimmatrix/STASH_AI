@@ -637,7 +637,9 @@ describe('Solon block: facts and tag, no reusable summary sentence', () => {
 
     it('a wait states the condition as a fact and its supported cap; guidance forces no opener', () => {
         const block = solon(run(gbp(), 'Can I buy a £120 jacket today?'));
-        expect(block).toMatch(/^reason: more than is left today; requires spending to stay low on the days until next money$/m);
+        expect(block).toMatch(/^reason: more than is left today; it borrows from the days until next money \(see "the trade"\)$/m);
+        // The trade carries its computed size, so no voice has to guess how tight it is (round six: "monastic rations").
+        expect(block).toMatch(/^the trade \(if they buy it\): £[\d.,]+ a day to spend until next money (?:instead of the usual £[\d.,]+ a day \((?:almost the same as usual|a bit less than usual|about two-thirds of usual|about half of usual|about a third of usual|a small part of usual|very little room)\)\. )?(?:\. )?Spending room, not what they live on$/m);
         expect(block).toMatch(/over what is left today by: £80/);
         expect(block).toMatch(/comfortable price limit \(optional cheaper option; the only limit to quote\): £50/);
         expect(block).not.toMatch(/Only if|never open with|first sentence|start with|open with/i);

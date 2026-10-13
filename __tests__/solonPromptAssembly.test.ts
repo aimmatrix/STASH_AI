@@ -110,7 +110,7 @@ describe('Solon prompt assembly: 7 characters x 4 stored intensities x text/voic
         expect(legacy).not.toContain('You are undefined');
         const greeting = buildSolonSystemPrompt(turn({ userMessage: 'hey recap', solonCharacter: 'recap' }));
         expect(greeting).not.toContain('greet them back and ask what they want to look at');
-        expect(greeting).toContain('no self-announcement, spending agenda or money advice');
+        expect(greeting).toContain('with no self-announcement. Leave money out: no spending agenda, no figures, and no asking what they want to buy');
     });
 
     it('does not require a numeric receipt for an easy approval, but keeps exact figures and consent for material conditions', () => {
@@ -143,7 +143,7 @@ describe('Solon prompt assembly: 7 characters x 4 stored intensities x text/voic
         const complaint = turn({ userMessage: "you're repeating yourself, say something different", solonCharacter: 'recap' });
         const prompt = buildSolonSystemPrompt(complaint);
         expect(prompt.indexOf('CURRENT TURN:')).toBeGreaterThan(prompt.indexOf('LIVE FINANCIAL CONTEXT:'));
-        expect(prompt).toContain('no purchase argument, money figures, verdict or new question');
+        expect(prompt).toContain('then stop: no invitation to ask something else, no question, purchase argument, money figures or verdict');
         const correction = buildSolonSystemPrompt(turn({ userMessage: "you're repeating yourself, what about £12 instead", history: [
             { role: 'user', parts: [{ text: 'can I buy £120 trainers today' }] },
             { role: 'model', parts: [{ text: 'That needs spending to stay low afterwards.' }] },
@@ -157,7 +157,7 @@ describe('Solon prompt assembly: 7 characters x 4 stored intensities x text/voic
             expect(buildSolonSystemPrompt(turn({ userMessage }))).not.toContain('CURRENT TURN: This turn is feedback');
         }
         const thanks = buildSolonSystemPrompt(turn({ userMessage: 'ok thanks, that helps', solonCharacter: 'wise_shifu' }));
-        expect(thanks).toContain('no advice, new question or assumption that they made the purchase');
+        expect(thanks).toContain('They have not said they bought anything, so no "enjoy it" and nothing about the item; no advice, figures or new question.');
         expect(thanks).toContain('one brief rhetorical question to expose a real tradeoff');
         expect(thanks).not.toContain('repeat what the user just said');
     });

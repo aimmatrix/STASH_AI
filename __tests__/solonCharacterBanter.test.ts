@@ -767,7 +767,8 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
             const notices = (c: (typeof WEAK)[number]) => fieldLine(solonCharacterBlock(c, 'solon'), 'NOTICES')!;
             expect(notices('african_mum')).toContain('NEED and PURPOSE');
             expect(notices('desi_aunty')).toContain('VALUE and COMPARISON');
-            expect(notices('wise_shifu')).toContain('the trade underneath');
+            // Shifu's lens is timing and the counterweight (13 Oct): the plain "tradeoff" lens is no longer shared with default Solon.
+            expect(notices('wise_shifu')).toContain('TIMING and the counterweight');
             expect(notices('recap')).toContain('genuinely striking');
             const stance = (c: (typeof WEAK)[number]) => fieldLine(solonCharacterBlock(c, 'solon'), 'STANCE')!;
             // The mum decides and then explains; the aunty interviews and leaves the problem with them.
@@ -781,7 +782,8 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
             expect(rhythm('african_mum')).toContain('Short full-stop sentences');
             expect(rhythm('african_mum')).toContain('an imperative where a friend would hedge');
             expect(rhythm('desi_aunty')).toContain('the real question lands at the END of a gentle lead-in');
-            expect(rhythm('wise_shifu')).toContain('open with a twist of thought or a small sideways question');
+            expect(rhythm('wise_shifu')).toContain('turn their question into a choice between two real things of theirs');
+            expect(rhythm('wise_shifu')).toContain('then answer it yourself in the next breath');
             expect(rhythm('recap')).toContain('a thought being built out loud, fast');
             expect(rhythm('recap')).toContain('no internet slang');
         });
@@ -829,8 +831,10 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
         // 2026-10-12 third pass additions.
         it('Shifu has a counterweight and a literal wrinkle in correct English, with no mysticism, stock proverbs or film lines', () => {
             const b = solonCharacterBlock('wise_shifu', 'solon');
-            expect(fieldLine(b, 'NOTICES')).toContain('the small counterweight others miss');
-            expect(fieldLine(b, 'RHYTHM')).toContain('little COUNTERWEIGHT');
+            expect(fieldLine(b, 'NOTICES')).toContain('what this money would otherwise do for them');
+            expect(fieldLine(b, 'NOTICES')).toContain('just as quick to say when now is perfectly fine');
+            expect(fieldLine(b, 'RHYTHM')).toContain('this or what it displaces');
+            expect(fieldLine(b, 'CONDITIONS')).toContain('one now and one later');
             expect(fieldLine(b, 'HUMOUR')).toContain('LITERAL WRINKLE');
             expect(fieldLine(b, 'HUMOUR')).toContain('no stock proverbs, no film lines, no mysticism or claims about luck or fate');
         });
@@ -848,7 +852,7 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
                 desi_aunty: 'Aunty: the doubt travels as a courteous question about value or the real reason',
                 posh_banker: 'Banker: a formal ruling in proportion to the item',
                 gen_z_bestie: 'Bestie: your honest reaction to the specific thing first, then the call',
-                wise_shifu: 'Shifu: expose the real trade in a sideways question or reframe; warmth without a lecture.',
+                wise_shifu: 'Shifu: turn the question into a real choice (now or later, this or what it displaces)',
                 recap: 'Recap: let a thought form, pivot, and click into clarity; that pace survives a short reply.',
             };
             for (const c of CHARACTERS) {

@@ -1895,7 +1895,7 @@ function solonReasonFact(res: CheckResult): string | null {
         case 'uses_future_days':
             return res.small_overrun
                 ? "a little over what is left today; the next day's allowance absorbs it"
-                : 'more than is left today; requires spending to stay low on the days until next money';
+                : 'more than is left today; it borrows from the days until next money (see "the trade")';
         case 'tight_until_next_money':
             return 'fits, but leaves little until next money';
         case 'fits_if_spend_low_until_then':
@@ -1919,6 +1919,31 @@ function solonReasonFact(res: CheckResult): string | null {
     }
 }
 
+/**
+ * What a conditional yes costs, as one fact with its size: "£4.43 a day to spend
+ * until next money instead of the usual £9 a day (about half)". Round six (12 Oct)
+ * gave only "requires spending to stay low" plus a bare per-day figure, and every
+ * character paraphrased it into the same "only if you're ready to live on £4.43 a
+ * day" line, often as deprivation ("monastic rations", "live on basically
+ * nothing"). The size word is computed, so no voice has to guess how bad it is.
+ */
+function solonTradeFact(res: CheckResult, f: (n: number | null) => string | null): string | null {
+    if (res.verdict !== 'yes_if' || res.small_overrun || res.per_day_after == null) return null;
+    const after = f(res.per_day_after);
+    const usual = res.daily_allowance != null && res.daily_allowance > 0 ? res.daily_allowance : null;
+    // No usual figure, or one the per-day figure is not below: no comparison to make.
+    if (usual == null || res.per_day_after > usual * 1.05) return `${after} a day to spend until next money. Spending room, not what they live on`;
+    const share = res.per_day_after / usual;
+    const size = share >= 0.9 ? 'almost the same as usual'
+        : share >= 0.7 ? 'a bit less than usual'
+            : share >= 0.55 ? 'about two-thirds of usual'
+                : share >= 0.4 ? 'about half of usual'
+                    : share >= 0.25 ? 'about a third of usual'
+                        : share >= 0.1 ? 'a small part of usual'
+                            : 'very little room';
+    return `${after} a day to spend until next money instead of the usual ${f(usual)} a day (${size}). Spending room, not what they live on`;
+}
+
 /** The delimited prompt block. Numbers only; the item is user text, quoted and marked as data. */
 export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string, opts: VerdictTextOptions = {}): string {
     const cur = normalizeWallet(currencyCode ?? res.currency);
@@ -1940,6 +1965,7 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
                 : tag === 'go' && res.small_overrun ? " (a yes that uses a little of tomorrow's allowance: say so briefly, without making it sound like a warning)"
                     : '';
             if (tag) add('your verdict field', `"${tag}"${hint}`);
+            add('the trade (if they buy it)', solonTradeFact(res, f));
         } else {
             add('meaning', purchaseVerdictSentence(res, cur, opts));
         }
