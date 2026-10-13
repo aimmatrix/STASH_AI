@@ -344,7 +344,7 @@ const CAMPAIGNS: Record<string, Campaign> = {
             paragraphs: [
                 `${greeting(r)} your free Pro ended on 30 September. Everything you set up is still in Stash, and logging your spending, budgets and 5 Atlas messages a day stay free.`,
                 'If Pro was useful, we would like you to keep it: your first month is £3.99, the price we charge students. After that it is £6.99 a month, and you can cancel any time in your App Store settings.',
-                'The button opens the App Store with your offer filled in. It runs until 15 October. Prices are for the UK; other countries see their local price.',
+                'The button opens the App Store with your offer filled in. It runs until 31 October. Prices are for the UK; other countries see their local price.',
                 SIGNATURE,
             ],
             cta: 'Keep Pro for £3.99',

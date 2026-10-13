@@ -122,13 +122,25 @@ export function capWindowStartIso(nowMs: number): string {
 export const CAMPAIGN_CAP_WINDOW_DAYS = 30;
 
 /**
+ * One-off campaigns the owner chose to exempt from the 30-day campaign cap
+ * while keeping the 7-day cap (they count toward it and are blocked by it).
+ * `adhoc:pro_offer:2026-10`: the STAYWITHSTASH first-month offer, which has an
+ * end date and went to people who had `pro_ending` on 27 Sep (runbook
+ * docs/deploy/promo-end-offer-2026-09-28.md section 4, option A; approved 13 Oct).
+ */
+export const SEVEN_DAY_CAP_ONLY_TOUCH_KEYS: readonly string[] = ['adhoc:pro_offer:2026-10'];
+
+/**
  * A campaign is any counted marketing touch that is not the new-user drip
  * (lifecycle-push's email_d3_no_log, email_d3_trial, email_d7_invite,
  * email_d14_winback): tips, promos, review asks, win-backs and every adhoc
  * campaign.
  */
 export function isCampaignTouch(touchKey: string): boolean {
-    return classifyEmailTouch(touchKey) === 'marketing' && !isCapExempt(touchKey) && !touchKey.startsWith('email_d');
+    return classifyEmailTouch(touchKey) === 'marketing'
+        && !isCapExempt(touchKey)
+        && !touchKey.startsWith('email_d')
+        && !SEVEN_DAY_CAP_ONLY_TOUCH_KEYS.includes(touchKey);
 }
 
 /** How far back the cap lookup reads for a send of `touchKey`. */

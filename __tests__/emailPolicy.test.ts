@@ -137,6 +137,16 @@ describe('campaign cap (one mass email per person per 30 days, plan D1)', () => 
         }
     });
 
+    it('exempts the pro_offer campaign from the 30-day cap but keeps the 7-day cap', () => {
+        const key = 'adhoc:pro_offer:2026-10';
+        expect(isCampaignTouch(key)).toBe(false);
+        expect(capLookbackStartIso(key, now)).toBe(capWindowStartIso(now));
+        // pro_ending 27 Sep (4 days before the 1 Oct run) no longer blocks it ...
+        expect(capBlocksSend(key, [{ touch_key: 'adhoc:pro_ending:2026-09', sent_at: daysAgo(30) }], now)).toBe(false);
+        // ... but any marketing email in the last 7 days still does.
+        expect(capBlocksSend(key, [{ touch_key: 'tips:x', sent_at: daysAgo(2) }], now)).toBe(true);
+    });
+
     it('looks back 30 days for a campaign and 7 for the drip', () => {
         expect(capLookbackStartIso('winback_monthly:1', now)).toBe('2026-09-01T10:00:00.000Z');
         expect(capLookbackStartIso('email_d3_no_log', now)).toBe(capWindowStartIso(now));
