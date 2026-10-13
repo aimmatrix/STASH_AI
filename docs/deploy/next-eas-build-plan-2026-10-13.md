@@ -12,7 +12,7 @@ earlier "next EAS build" plan, so this file is the plan; add other features to t
 | App version | **2.3.4** (owner decision 13 Oct; `app.json` `version` bumped from 2.3.3 in this branch) |
 | iOS build number | Assigned by EAS (`production` has `autoIncrement` with `appVersionSource: local`). `app.json` holds 146 now, so expect 147 if nothing else builds first. Verify against ASC's own Build Uploads list before building; do not hand-edit |
 | Android versionCode | Assigned by EAS the same way. `app.json` holds 22, so expect 23. Verify against Play before building |
-| Platforms | **TBD** (owner decision) |
+| Platforms | **iOS and Android** (owner decision 13 Oct). Two EAS production builds from the same commit; Play submit profile currently targets the `alpha` track, confirm the track at submit time |
 | Live store version (iTunes lookup, GB, 13 Oct) | 2.3.3, released 10 Oct 14:40 UTC |
 | Rules | `check-env` guard must pass, never skipped; ASC release type "Automatically release"; owner device-tests before Submit for Review |
 
@@ -97,7 +97,7 @@ it lacks the two deployed-only changes.
 
 ## Remaining gates before building
 
-- Choose platforms (TBD above) and confirm the EAS-assigned build numbers against ASC/Play; resolve the two unmerged branches (include or leave deployed-only).
+- Confirm the EAS-assigned build numbers against ASC (iOS) and Play (Android); device-test both platforms; resolve the two unmerged branches (include or leave deployed-only).
 - Full release gate on the final branch: `npm run test:release`, full `npx jest`, `npx tsc --noEmit` (expect only the two known errors), `npm run lint`, `check-env` guard, EAS production env vars mirror `.env`.
 - Server rollout steps 1-4 complete before the client reaches users.
 - Device and voice smoke test on a real iPhone (and Android if shipped), on a release-profile build or a compatible release device. Cover, in text and voice: price correction after "why?", split cancellation, an unresolved payer change ("my friend only covers half"), quantity change then new total, a preference ("no nicknames") surviving long history trimming, greetings and thanks, all seven voices (Solon, Mum, Aunty, Banker, Bestie, Shifu, Recap), intensity and consent controls (including swearing off for under-18 or unconfirmed users), the avatar mood and flip-off with the merged client, a provider failure (airplane mode and a slow reply) and Atlas arithmetic and plan answers unchanged.
