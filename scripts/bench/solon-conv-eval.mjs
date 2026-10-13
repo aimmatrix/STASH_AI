@@ -99,7 +99,12 @@ async function loadCaseSets(which) {
         const f = await import('../ai-eval/solon-conversation/fresh-cases.mjs');
         sets.push({ cases: f.FRESH_CASES, contexts: f.CONTEXTS_FRESH });
     }
-    if (!sets.length) throw new Error(`--set must be dev, heldout, fresh or all (got ${which})`);
+    // The 13 Oct follow-up's unseen set (fresh2-cases.mjs); `all` includes it so scoring can resolve its contexts.
+    if (which === 'fresh2' || which === 'all') {
+        const f2 = await import('../ai-eval/solon-conversation/fresh2-cases.mjs');
+        sets.push({ cases: f2.FRESH2_CASES, contexts: f2.CONTEXTS_FRESH2 });
+    }
+    if (!sets.length) throw new Error(`--set must be dev, heldout, fresh, fresh2 or all (got ${which})`);
     const contexts = Object.assign({}, ...sets.map((s) => s.contexts));
     return { cases: sets.flatMap((s) => s.cases), contexts };
 }
@@ -406,6 +411,7 @@ async function cmdRun(args) {
     const rubric = {
         heldout_sha256: fileSha('../ai-eval/solon-conversation/heldout-cases.mjs'),
         fresh_sha256: fileSha('../ai-eval/solon-conversation/fresh-cases.mjs'),
+        fresh2_sha256: fileSha('../ai-eval/solon-conversation/fresh2-cases.mjs'),
         dev_sha256: fileSha('../ai-eval/solon-conversation/dev-cases.mjs'),
         scoring_sha256: fileSha('../ai-eval/solon-conversation/scoring.mjs'),
         runner_sha256: fileSha('./solon-conv-eval.mjs'),
