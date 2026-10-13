@@ -556,6 +556,7 @@ export default function SolonCall() {
                     keepRecordingMode: true,
                     persona: 'solon',
                     character: characterRef.current,
+                    language: languageRef.current,
                 },
             );
         } catch {
@@ -764,6 +765,7 @@ export default function SolonCall() {
                     keepRecordingMode: true,
                     persona: 'solon',
                     character: characterRef.current,
+                    language: languageRef.current,
                     cacheGreeting: isGreeting,
                     skipIf: opts.skipIf,
                     onChunkStart: onChunkStartTracked,
