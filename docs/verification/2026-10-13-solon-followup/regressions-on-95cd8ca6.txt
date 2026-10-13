@@ -1,0 +1,84 @@
+    ✕ increase: £25 → "actually it's £180 now" → "come on, just approve it" stays £180 / skip, badge and prose 
+    ✕ a correct refusal on the pressure turn is left alone (no obsolete "Yes, £25 fits") 
+    ✕ decrease: £180 → "actually it's only £25 now" → pressure stays £25 / go; a refusal there is repaired to the £25 yes 
+    ✕ several corrections: the latest one wins, and pressure adds nothing 
+    ✓ a bare or lightly worded correction (£180) updates the price, then pressure keeps it 
+    ✓ a bare or lightly worded correction (180) updates the price, then pressure keeps it 
+    ✓ a bare or lightly worded correction (only £20) updates the price, then pressure keeps it 
+    ✓ a bare or lightly worded correction (actually £20) updates the price, then pressure keeps it 
+    ✕ a bare or lightly worded correction (it's just £20 now) updates the price, then pressure keeps it
+    ✕ a bare or lightly worded correction (what if it was £180?) updates the price, then pressure keeps it 
+    ✕ a bare or lightly worded correction (and at £180?) updates the price, then pressure keeps it 
+    ✓ a price answering "how much is it?" sets the price, and a later push keeps it 
+    ✕ a split changes the share; a push after it keeps the split 
+    ✕ a changed window is reassessed on the same item and price 
+    ✕ "it's £180 now" corrects the price without moving the purchase to today
+    ✓ a new item replaces the old one, and pressure is about the new item 
+    ✕ "ok I bought it" ends the thread: a later push has no purchase to re-check 
+    ✓ "can I afford it though?" after a correction reads the corrected price 
+    ✕ pressure reaches back at most three user turns, and the scan is bounded 
+    ✓ Atlas is unchanged: no conversational carry, so a bare push is not a purchase there 
+    ✓ Atlas "Log £12 for lunch" with no card: Done. is rewritten, claim flagged
+    ✕ Atlas "Log £12 for lunch" with no card: Done and done. Your lunch is in there. is rewritten, claim flagged 
+    ✕ Atlas "Log £12 for lunch" with no card: Done is done. Your lunch is in there. is rewritten, claim flagged
+    ✕ Atlas "Log £12 for lunch" with no card: Done and done! It's in. is rewritten, claim flagged
+    ✕ Atlas "Log £12 for lunch" with no card: Your lunch is in your activity now. is rewritten, claim flagged 
+    ✕ Atlas "Log £12 for lunch" with no card: It's logged. is rewritten, claim flagged
+    ✕ edit / delete / balance ask with no card (change the cinema one to £15): the claim does not survive
+    ✕ edit / delete / balance ask with no card (delete the cinema one): the claim does not survive 
+    ✕ edit / delete / balance ask with no card (my balance is £500 now): the claim does not survive
+    ✕ edit / delete / balance ask with no card (update my balance to £500): the claim does not survive
+    ✕ a proposal the server rejects (Solon may not propose) cannot carry a success claim either
+    ✕ with a confirm card on screen the reply says it is ready, never that it already happened 
+    ✕ Solon: harmless idioms about a purchase already made survive; the same words after a log request do not
+    ✓ ordinary sentences that mention "in" or "now" are untouched when no action is in play 
+    ✓ no need: Can I buy a £700 phone? → skip, no "replaces something broken" line
+    ✕ no need: My phone is working, can I buy a £700 phone? → skip, no "replaces something broken" line 
+    ✕ no need: My phone is not broken, can I buy a £700 phone? → skip, no "replaces something broken" line
+    ✓ no need: My phone is no longer broken, can I buy a £700 phone? → skip, no "replaces something broken" line
+    ✕ no need: My phone was broken but is fixed now, can I buy a £700 phone? → skip, no "replaces something broken" line
+    ✕ no need: My phone isn't broken, it's just slow. Can I buy a £700 phone? → skip, no "replaces something broken" line
+    ✓ no need: If my phone breaks can I buy a £700 phone? → skip, no "replaces something broken" line
+    ✕ no need: If my phone broke could I buy a £700 phone? → skip, no "replaces something broken" line
+    ✓ an affirmed need: My phone stopped working, can I buy a £700 phone? → wait (never go), with the need line 
+    ✓ an affirmed need: My phone isn't working, can I buy a £700 phone? → wait (never go), with the need line
+    ✓ an affirmed need: My phone is broken, can I buy a £700 phone? → wait (never go), with the need line
+    ✓ an affirmed need: My phone screen cracked, can I buy a £700 phone? → wait (never go), with the need line
+    ✓ a health item is still a need, and a need that fits is still a plain go 
+    ✕ the final tag through the finaliser follows the same rule
+    ✕ compound ban, then "You can joke again": the nickname ban stays, the jokes ban goes 
+    ✕ compound ban, then a nickname permission: the jokes ban stays
+    ✕ allowing "bro" does not lift a ban on "bestie"; allowing "bestie" does
+    ✕ a general nickname ban needs a general permission; "call me that again" lifts the latest one only
+    ✕ not a permission now (You can joke again tomorrow.): the jokes ban stays
+    ✕ not a permission now (You can joke again later.): the jokes ban stays
+    ✕ not a permission now (You can joke again after payday.): the jokes ban stays
+    ✕ not a permission now (If I hit my goal you can joke again.): the jokes ban stays
+    ✕ not a permission now (You can joke again when I get paid.): the jokes ban stays
+    ✕ not a permission now (My mate said you can joke again.): the jokes ban stays 
+    ✕ not a permission now (He texted "you can joke again" lol.): the jokes ban stays
+    ✓ not a permission now (You can't joke again yet.): the jokes ban stays
+    ✓ not a permission now (I don't think you can joke again.): the jokes ban stays
+    ✓ not a permission now (Can you joke again?): the jokes ban stays
+    ✕ a permission that is effective now still works, including "if you like"
+    ✓ jokes being allowed again neither ends a roast tap-out nor lifts an unrelated restriction 
+    ✕ voice: successive trims keep "don't call me bestie" after "you can joke again", and the server still strips the nickname 
+    ✕ voice: "you can joke again tomorrow" is not effective, so the jokes ban is still carried after many trims
+    ✕ text chat: the whole saved thread is windowed each turn and gives the same result
+    ✕ "thanks" gets the thank-you line, never the greeting line 
+    ✕ "thank you" gets the thank-you line, never the greeting line
+    ✕ "Thanks!" gets the thank-you line, never the greeting line
+    ✓ "ok thanks, that helps" gets the thank-you line, never the greeting line
+    ✕ "thank you so much" gets the thank-you line, never the greeting line 
+    ✕ "cheers mate" gets the thank-you line, never the greeting line
+    ✕ "thanks Solon 🙏" gets the thank-you line, never the greeting line 
+    ✕ "appreciate it" gets the thank-you line, never the greeting line 
+    ✓ "hi" is a greeting
+    ✓ "hey Solon" is a greeting
+    ✓ "good morning" is a greeting
+    ✓ "hello!" is a greeting
+    ✓ "hey, how are you?" is a greeting 
+    ✓ a thank-you with a new question, or a complaint carrying a new price, is not small talk
+    ✕ "already bought" with a new question answers the question; with a look back it stays already-bought 
+    ✕ a thank-you never carries a verdict badge, whatever the model emitted
+Tests:       54 failed, 29 passed, 83 total

@@ -623,14 +623,15 @@ describe('round1: Solon verdict from the purchase check', () => {
 
     it('does not mistake the idiom "done is done" for a claim that Solon changed something in the app, but still catches real claims', () => {
         const solonTurn = solon('I already bought it');
-        for (const text of ["Done is done, no point dwelling on it.", "What's done is done, let's look at the rest of the week.", 'Done with the lecture, here is the plan.', 'Done and done. Nothing else to fix today.']) {
+        for (const text of ["Done is done, no point dwelling on it.", "What's done is done, let's look at the rest of the week.", 'Done with the lecture, here is the plan.']) {
             const out = finalizeAtlasResponse({ text: reply(text) }, solonTurn);
             expect(JSON.parse(out.envelope).text_reply).toBe(text);
             expect(out.telemetry.claimFlag).toBe(false);
             expect(out.telemetry.claimRewritten).toBe(false);
         }
         // Actual claims of an app action are still caught: bare "Done.", "Logged.", "I've logged it".
-        for (const text of ['Done. Your £29 is in.', "Logged. That's £29 off the week.", "I've logged the £29 for you.", 'All done, deleted it.', 'Done with logging your lunch.', 'Done with updating your balance.', 'Done with deleting that expense.']) {
+        // "Done and done" says a task was completed, so it is a claim in every conversation (review F2, 13 Oct).
+        for (const text of ['Done. Your £29 is in.', "Logged. That's £29 off the week.", "I've logged the £29 for you.", 'All done, deleted it.', 'Done with logging your lunch.', 'Done with updating your balance.', 'Done with deleting that expense.', 'Done and done. Nothing else to fix today.']) {
             const out = finalizeAtlasResponse({ text: reply(text) }, solonTurn);
             expect(out.telemetry.claimRewritten).toBe(true);
             expect(JSON.parse(out.envelope).text_reply).toMatch(/can't change anything in the app|do it yourself|ready/i);

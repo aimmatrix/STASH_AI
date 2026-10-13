@@ -139,13 +139,149 @@ const ADDRESS_LIFT: RegExp[] = [
     /\b(?:you\s+can|you\s+may|feel\s+free\s+to)\s+use\s+(?:the\s+)?(?:nicknames?|pet\s?names?)\b/i,
 ];
 
-function liftedKinds(sentence: string): Set<RequestKind> {
-    const lifted = new Set<RequestKind>();
+// ── One restriction at a time (review F4, 13 Oct 2026) ───────────────────────
+//
+// A stored request used to be one sentence, and a lift of ANY of its kinds
+// removed all of it: "Don't call me bestie and no jokes." then "You can joke
+// again." dropped the bestie ban too. "You can call me bro again" lifted a ban
+// on "bestie", and "You can joke again tomorrow" lifted the jokes ban today.
+//
+// Now a stored sentence is split into its restriction clauses, each with its
+// kind and, for a nickname ban, the words it bans. A lift retires only the
+// clauses it names; the rest of the sentence stays in force, quoted as the
+// user's own remaining words. A permission for later ("tomorrow", "after
+// payday", "if I hit my goal") or a reported one ("my mate said you can joke
+// again") is not effective now, so it retires nothing.
+
+type Lift = { kind: 'humour' } | { kind: 'address'; term: string | null; anaphoric: boolean };
+
+interface Clause {
+    text: string;
+    kinds: Set<RequestKind>;
+    /** Address clauses only: the nicknames banned, normalised; null = every nickname. */
+    terms: string[] | null;
+}
+
+interface StoredRequest {
+    text: string;
+    clauses: Clause[];
+}
+
+// Where a sentence divides into independent requests: "X and Y", "X, Y", "X but Y".
+const CLAUSE_SPLIT_RE = /\s*(?:[,;:]|\s(?:and|but|also|plus|then)\s)\s*/gi;
+// The permission is for later, or depends on something that has not happened.
+// "joke if you like / when you want" is a permission now.
+const NOT_YET_RE = /\b(?:tomorrow|tmrw|tonight|later|next\s+(?:time|week|month|call|chat)|another\s+time|some\s+other\s+time|soon|in\s+a\s+(?:bit|while|minute|sec|second|few)|this\s+(?:weekend|evening|afternoon)|at\s+the\s+weekend|on\s+(?:the\s+)?(?:weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|after(?:wards)?|once|until|till|unless|(?:if|when|whenever)(?!\s+you\s+(?:like|want|wish|fancy|feel\s+like)\b))\b/i;
+// Someone else's words, reported or quoted: not the user's permission.
+const REPORTED_RE = /\b(?:said|says|saying|told|tells|asked|asks|wrote|texted|messaged|quote|quoting)\b/i;
+const QUOTED_SPAN_RE = /"[^"]*"|(?:^|\s)'[^']*'(?=[\s.,!?]|$)/g;
+
+function normaliseTerm(term: string): string {
+    return term.toLowerCase()
+        .replace(/["'.,!?]/g, ' ')
+        .replace(/\b(?:again|anymore|any\s+more|ever|please|pls|thanks|now|either|too)\b/g, ' ')
+        .replace(/^\s*(?:my|a|an|the)\s+/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+/** The nicknames an address clause bans: "don't call me bestie or babe" → [bestie, babe]; "no nicknames" → null (all). */
+function bannedTerms(clause: string): string[] | null {
+    const m = clause.match(/\bcall(?:ing)?\s+me\s+(?!by\b)(.+)$/i) ?? clause.match(/\bbeing\s+called\s+(.+)$/i);
+    if (!m) return null;
+    const terms = m[1].split(/\s*(?:,|\bor\b|\/|\bnor\b)\s*/i).map(normaliseTerm).filter(Boolean);
+    return terms.length > 0 ? terms : null;
+}
+
+/** A clause that is itself a restriction (not a fragment of the one before it). */
+function isRestrictionPiece(piece: string): boolean {
+    return isAddressBan(piece) || RESTRICTIVE_PATTERNS.some((re) => re.test(piece)) || DISLIKE_PATTERN.test(piece);
+}
+
+function clausesOf(sentence: string): Clause[] {
+    const pieces = sentence.split(CLAUSE_SPLIT_RE).map((p) => p.trim()).filter(Boolean);
+    const groups: string[][] = [];
+    let leading: string[] = [];
+    for (const piece of pieces) {
+        if (isRestrictionPiece(piece)) {
+            groups.push([...leading, piece]);
+            leading = [];
+        } else if (groups.length > 0) {
+            // "don't call me bestie or babe" splits nowhere; "no jokes, I mean it" keeps "I mean it" with "no jokes".
+            groups[groups.length - 1].push(piece);
+        } else {
+            leading.push(piece);
+        }
+    }
+    // A sentence that is a standing request but has no restriction clause (a name, a promise): one clause, as before.
+    if (groups.length === 0) return [{ text: sentence, kinds: requestKinds(sentence), terms: isAddressBan(sentence) ? bannedTerms(sentence) : null }];
+    if (leading.length > 0) groups[groups.length - 1].push(...leading);
+    return groups.map((g) => {
+        const text = g.join(', ');
+        const kinds = requestKinds(text);
+        return { text, kinds, terms: kinds.has('address') ? bannedTerms(g.find((p) => isAddressBan(p)) ?? text) : null };
+    });
+}
+
+/** The permissions a sentence grants NOW. Anything hedged, later, reported, quoted or asked grants nothing. */
+function liftsIn(sentence: string): Lift[] {
     // "can you joke again?" asks; it does not allow.
-    if (NEGATION.test(sentence) || /\?\s*$/.test(sentence)) return lifted;
-    if (HUMOUR_LIFT.some((re) => re.test(sentence))) lifted.add('humour');
-    if (ADDRESS_LIFT.some((re) => re.test(sentence))) lifted.add('address');
-    return lifted;
+    if (/\?\s*$/.test(sentence) || NOT_YET_RE.test(sentence) || REPORTED_RE.test(sentence)) return [];
+    const own = sentence.replace(QUOTED_SPAN_RE, ' ');
+    const pieces = own.split(CLAUSE_SPLIT_RE).map((p) => p.trim()).filter(Boolean);
+    // A negation anywhere outside a restriction of its own ("don't think you can joke again", "you can't joke yet")
+    // means it is not a lift. "You can joke again, but don't call me bestie" keeps the lift: the negation is the new ban.
+    if (pieces.some((p) => NEGATION.test(p) && !isRestrictionPiece(p))) return [];
+    // The permission is read on the sentence with its own new restrictions taken out, so "go ahead and
+    // crack a joke" stays one phrase and "you can joke again, but no nicknames" lifts only the jokes.
+    let rest = own;
+    for (const p of pieces) if (isRestrictionPiece(p)) rest = rest.replace(p, ' ');
+    const lifts: Lift[] = [];
+    if (HUMOUR_LIFT.some((re) => re.test(rest))) lifts.push({ kind: 'humour' });
+    const named = rest.match(/\bcall\s+me\s+(?!by\b)(\S+(?:\s+\S+)?)\s+again\b/i);
+    if (ADDRESS_LIFT[0].test(rest)) {
+        lifts.push({ kind: 'address', term: null, anaphoric: true });
+    } else if (named) {
+        const term = normaliseTerm(named[1]);
+        lifts.push(/^(?:that|it|this|those)$/.test(term) ? { kind: 'address', term: null, anaphoric: true } : { kind: 'address', term, anaphoric: false });
+    } else if (ADDRESS_LIFT.slice(2).some((re) => re.test(rest))) {
+        lifts.push({ kind: 'address', term: null, anaphoric: false });
+    }
+    return lifts;
+}
+
+/** Retire what a lift names, clause by clause. Returns the requests still in force. */
+function applyLift(found: StoredRequest[], lift: Lift): StoredRequest[] {
+    // "call me that again": the nickname banned most recently.
+    let anaphoricTarget: Clause | null = null;
+    if (lift.kind === 'address' && lift.anaphoric) {
+        for (let i = found.length - 1; i >= 0 && !anaphoricTarget; i--) {
+            const c = [...found[i].clauses].reverse().find((x) => x.kinds.has('address'));
+            if (c) anaphoricTarget = c;
+        }
+    }
+    const retires = (c: Clause): boolean => {
+        if (lift.kind === 'humour') return c.kinds.has('humour') && !c.kinds.has('address');
+        if (!c.kinds.has('address')) return false;
+        if (lift.anaphoric) return c === anaphoricTarget;
+        // "nicknames are fine again": every nickname ban. "call me bro again": only a ban whose ONLY word is bro.
+        if (lift.term == null) return true;
+        return c.terms != null && c.terms.length > 0 && c.terms.every((t) => t === lift.term);
+    };
+    const next: StoredRequest[] = [];
+    for (const req of found) {
+        const kept = req.clauses.filter((c) => !retires(c));
+        if (kept.length === req.clauses.length) next.push(req);
+        else if (kept.length > 0) next.push({ text: remainingText(kept), clauses: kept });
+    }
+    return next;
+}
+
+/** What is left of a sentence after a lift, still in the user's own words. */
+function remainingText(clauses: Clause[]): string {
+    const joined = clauses.map((c) => c.text.replace(/[.!?]+$/, '')).join(', ').trim();
+    const capped = joined.charAt(0).toUpperCase() + joined.slice(1);
+    return /[.!?]$/.test(capped) ? capped : `${capped}.`;
 }
 
 function requestKinds(request: string): Set<RequestKind> {
@@ -158,29 +294,24 @@ function requestKinds(request: string): Set<RequestKind> {
 /** The user's standing requests from earlier turns, oldest first, deduped. */
 export function extractStandingRequests(history: HistoryTurn[] | null | undefined): string[] {
     if (!Array.isArray(history)) return [];
-    let found: string[] = [];
-    const seen = new Set<string>();
+    let found: StoredRequest[] = [];
     for (const turn of history) {
         if (turn?.role !== 'user') continue;
         const parts = sentences(turnText(turn));
         parts.forEach((sentence, i) => {
-            // A later "you can joke again" retires the earlier jokes ban; it is not itself quoted.
-            const lifted = liftedKinds(sentence);
-            if (lifted.size > 0) {
-                found = found.filter((request) => {
-                    const retired = [...requestKinds(request)].some((kind) => lifted.has(kind));
-                    if (retired) seen.delete(request.toLowerCase());
-                    return !retired;
-                });
-            }
+            // A later "you can joke again" retires the earlier jokes ban (only that); it is not itself quoted.
+            for (const lift of liftsIn(sentence)) found = applyLift(found, lift);
             if (!isStandingRequest(sentence, parts[i + 1])) return;
             const clipped = clip(sentence);
             const key = clipped.toLowerCase();
-            if (seen.has(key)) return;
-            seen.add(key);
-            found.push(clipped);
+            if (found.some((r) => r.text.toLowerCase() === key)) return;
+            found.push({ text: clipped, clauses: clausesOf(clipped) });
         });
     }
+    return capRequests(found.map((r) => r.text));
+}
+
+function capRequests(found: string[]): string[] {
     // Keep the most recent if there are too many: a later request is the one
     // still in force. The exception is an address ban ("don't call me
     // bestie"): it stays in force for the whole conversation, so the most

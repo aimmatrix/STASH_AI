@@ -107,8 +107,25 @@ export interface ExtractOptions {
      *    verdict and arithmetic stay the same: persuasion is not new evidence;
      *  - "it's only £25 now" with no item of its own updates the price of the
      *    purchase being discussed, so a real change is reassessed.
+     * Both read the purchase the conversation has settled on, corrections
+     * included (resolvePurchaseThread), never just the first turn that named it.
      */
     conversational?: boolean;
+    /**
+     * Internal: the purchase the earlier turns settled on, already resolved.
+     * resolvePurchaseThread passes it while it walks the history, so a step
+     * never re-reads the history itself (no recursion, a bounded scan).
+     */
+    thread?: PurchaseThread | null;
+}
+
+/** The purchase a conversation is currently about, after every correction. */
+export interface PurchaseThread {
+    purchase: Purchase | null;
+    /** User turns since a turn last set or changed it: 1 = the turn before this one. */
+    turnsAgo: number;
+    /** The previous user message, for "can I afford it?" after a priced statement. */
+    previousUserText: string | null;
 }
 
 export interface PurchaseContext {
@@ -653,7 +670,31 @@ function clauseAt(text: string, bounds: Array<[number, number]>, pos: number): s
 
 const INCOME_CUE = /\b(?:get|got|getting|gets|be|been|am|i'm)\s+paid\b|\bearn(?:s|ed|ing)?\b|\breceiv(?:e|ed|es|ing)\b|\b(?:salary|wages?|income|allowance|stipend|pay|loan)\s+(?:is|of|=|na|be|was)\b|(?<!(?:can|could|should|may|fit|to|would|will)\s)\bi\s+(?:only\s+|just\s+)?(?:have|got|get|dey\s+get|get\s+like)\s+(?:only\s+)?(?:like\s+|about\s+|around\s+)?(?=[₦£€$\d]|N\d)|\bi'?ve\s+(?:only\s+)?got\b|\bleft\s+with\b|\bbalance\b|\bin\s+my\s+(?:wallet|account|bank)\b|\bsaved\b|\bi\s+have\s+left\b|\bmy\s+(?:budget|allowance|salary|income)\s+(?:is|of)\b|\b(?:set|put)\s+aside\b|\bearmarked\b|\bbudgeted\b|\bmy\s+(?:fun|play|spending|treat)\s+(?:money|budget|pot|fund)\b/i;
 // Narrow on purpose: breakage/replacement wording or a health item. "I need trainers" is a want.
-const ESSENTIAL_RE = /\b(?:my|the|our)\s+(?:[a-z']+\s+){1,3}?(?:broke|broken|died|cracked|smashed|burst|leaking|stopped\s+working|(?:is|are|isn't|aren't)\s+(?:not\s+)?working)\b|\b(?:prescription|medication|medicine|inhaler|insulin|dentist|contact\s+lenses)\b/i;
+// Breakage must be AFFIRMED: "my phone is working", "my phone is not broken", "it was
+// broken but it's fixed" and "if my phone breaks" are not a need (isEssentialNeed).
+const HEALTH_ITEM_RE = /\b(?:prescription|medication|medicine|inhaler|insulin|dentist|contact\s+lenses)\b/i;
+const BREAKAGE_RE = /\b(?:my|the|our)\s+((?:[a-z']+\s+){0,4}?)(broke|broken|died|dead|cracked|smashed|burst|leaking|stopped\s+working|(?:isn't|aren't|is\s+not|are\s+not)\s+working|(?:won't|wont|will\s+not|doesn't|does\s+not)\s+(?:work|turn\s+on|charge|start))\b/gi;
+// A negation inside "my phone is NOT broken" / "my phone is NO LONGER broken" / "my phone NEVER broke".
+const BREAKAGE_NEGATION_RE = /\b(?:not|no|never|isn't|aren't|wasn't|weren't|hasn't|haven't|ain't|longer)\b/i;
+// "if my phone breaks", "in case my laptop dies": a what-if, not a need.
+const BREAKAGE_HYPOTHETICAL_RE = /\b(?:if|in\s+case|unless|whether|before)\s+$/i;
+// "it was broken but it's fixed now", "the screen cracked, but it works fine".
+const REPAIRED_RE = /\b(?:fixed|repaired|mended|sorted|replaced|works?\s+(?:again|fine|now|ok|okay|perfectly)|working\s+(?:again|fine|now|ok|okay|perfectly)|is\s+(?:fine|ok|okay)\s+now)\b/i;
+
+/** Their words affirm a replacement need (something broke) or name a health item. Their claim, never a number. */
+function isEssentialNeed(text: string): boolean {
+    if (HEALTH_ITEM_RE.test(text)) return true;
+    const t = String(text ?? '').replace(/[‘’ʼ]/g, "'");
+    for (const m of t.matchAll(BREAKAGE_RE)) {
+        const between = m[1] ?? '';
+        if (BREAKAGE_NEGATION_RE.test(between)) continue;
+        const index = m.index ?? 0;
+        if (BREAKAGE_HYPOTHETICAL_RE.test(t.slice(Math.max(0, index - 12), index))) continue;
+        if (REPAIRED_RE.test(t.slice(index + m[0].length))) continue;
+        return true;
+    }
+    return false;
+}
 // Money the user says is set aside for this: the check cannot see it (see user_claim).
 const USER_CLAIM_RE = /\b(?:set|put)\s+aside\b|\bearmarked\b|\bbudgeted\b|\bmy\s+(?:fun|play|spending|treat)\s+(?:money|budget|pot|fund)\b|\b(?:from|out\s+of|using)\s+my\s+savings\b|\bsaved\s+up\b/i;
 const HYPOTHETICAL = /\b(?:what\s+if|if\s+i|if\s+we|would|should|could|can|will|shall|fit|wan|want|wanna|make\s+i|afford|thinking|plan(?:ning)?)\b/i;
@@ -1072,7 +1113,29 @@ export function extractPurchase(
     const updateLead = PRICE_UPDATE_LEAD_RE.exec(text)?.[0].length ?? 0;
     const updatesPrice = !!opts.conversational && !!amount && PRICE_UPDATE_RE.test(text) && !INCOME_CUE.test(text)
         && extractItem(text.slice(updateLead), null, [[amount.index - updateLead, amount.index - updateLead + amount.raw.length]], []) == null;
-    if ((!cueName || (cueName === 'priced_question' && updatesPrice)) && amount && opts.history && opts.history.length > 0 && (isBareAmountReply(text, amount) || updatesPrice)) {
+    const priceFollowUp = (!cueName || (cueName === 'priced_question' && updatesPrice)) && !!amount && (isBareAmountReply(text, amount) || updatesPrice);
+    // Solon: every follow-up reads the purchase the conversation has settled on,
+    // corrections included. "£25 jacket" → "actually it's £180 now" → "come on,
+    // just approve it" is a £180 question; re-reading the first turn on its own
+    // used to answer the pressure turn about £25.
+    const thread = opts.conversational
+        ? (opts.thread !== undefined ? opts.thread : resolvePurchaseThread(opts.history ?? [], wallet, today))
+        : null;
+    if (opts.conversational) {
+        const prior = thread?.purchase ?? null;
+        // The price or a detail of the purchase the LAST user turn was about.
+        const fresh = prior != null && thread!.turnsAgo === 1;
+        if (priceFollowUp && amount && fresh) return finishPurchase(carryForward(prior, text, today), amount, wallet);
+        // "come on, just approve it": no new price, no new item. The verdict stands
+        // (persuasion is not evidence), on the purchase as it now stands.
+        if (!cueName && !amount && isPressureOnly(text) && prior && (prior.price != null || prior.foreign_price) && thread!.turnsAgo <= PRESSURE_REACH_TURNS) {
+            return { ...prior, cue: 'follow_up', pressure: true };
+        }
+        // "what if we split it 3 ways?", "and if I wait till payday?": same item, same price, one detail changed.
+        if (!cueName && !amount && fresh && (prior.price != null || prior.foreign_price) && isDetailFollowUp(text)) {
+            return carryForward(prior, text, today);
+        }
+    } else if (priceFollowUp && amount && opts.history && opts.history.length > 0) {
         const turns = opts.history.slice(-4);
         for (let i = turns.length - 1; i >= 0; i--) {
             const role = (turns[i].role ?? '').toLowerCase();
@@ -1082,16 +1145,6 @@ export function extractPurchase(
                 return finishPurchase({ ...prior, cue: 'follow_up' }, amount, wallet);
             }
             break;
-        }
-    }
-    // "come on, just approve it": no new price, no new item. The verdict stands,
-    // so carry the purchase from the last few turns (persuasion is not evidence).
-    if (!cueName && !amount && opts.conversational && opts.history && isPressureOnly(text)) {
-        const turns = opts.history.slice(-6);
-        for (let i = turns.length - 1; i >= 0; i--) {
-            if ((turns[i].role ?? '').toLowerCase() !== 'user') continue;
-            const prior = extractPurchase(turnText(turns[i]), wallet, today, { assumePurchase: false, history: turns.slice(0, i) });
-            if (prior && (prior.price != null || prior.foreign_price)) return { ...prior, cue: 'follow_up', pressure: true };
         }
     }
     if (!cueName) return null;
@@ -1121,35 +1174,134 @@ export function extractPurchase(
         item,
         cue: cueName,
         ...(USER_CLAIM_RE.test(text) ? { user_claim: true } : {}),
-        ...(ESSENTIAL_RE.test(text) ? { essential: true } : {}),
+        ...(isEssentialNeed(text) ? { essential: true } : {}),
     };
 
-    // "Can I afford it?" after naming the price in the turn before.
-    if (!amount && opts.history && /\b(?:it|that|this|them|those|one)\b/i.test(text)) {
-        const turns = opts.history.slice(-4);
-        for (let i = turns.length - 1; i >= 0; i--) {
-            if ((turns[i].role ?? '').toLowerCase() !== 'user') continue;
-            const priorText = turnText(turns[i]);
-            const priorLog = clauseBounds(priorText).some(([s, e]) => isLogClause(priorText.slice(s, e)));
-            if (priorLog) break;
-            const prior = extractPurchase(priorText, wallet, today, { assumePurchase: true });
-            if (prior && (prior.price != null || prior.foreign_price)) {
-                if (!item) item = prior.item;
-                purchase = {
-                    ...purchase,
-                    item,
-                    price: prior.price,
-                    foreign_price: prior.foreign_price,
-                    price_range: prior.price_range,
-                    per: purchase.per === 'once' ? prior.per : purchase.per,
-                    split_ways: purchase.split_ways ?? prior.split_ways,
-                };
-            }
-            break;
+    // "Can I afford it?" after naming the price in the turn before. On Solon the
+    // purchase the conversation settled on (a corrected price included) comes
+    // first; otherwise the previous message read as a priced statement.
+    if (!amount && (opts.history || thread) && /\b(?:it|that|this|them|those|one)\b/i.test(text)) {
+        const settled = thread?.purchase && thread.turnsAgo === 1 && (thread.purchase.price != null || thread.purchase.foreign_price)
+            ? thread.purchase
+            : null;
+        const priorText = thread ? thread.previousUserText : lastUserText((opts.history ?? []).slice(-4));
+        const prior = settled ?? (priorText != null ? pricedStatement(priorText, wallet, today) : null);
+        if (prior) {
+            if (!item) item = prior.item;
+            purchase = {
+                ...purchase,
+                item,
+                price: prior.price,
+                foreign_price: prior.foreign_price,
+                price_range: prior.price_range,
+                per: purchase.per === 'once' ? prior.per : purchase.per,
+                split_ways: purchase.split_ways ?? prior.split_ways,
+            };
         }
         return purchase;
     }
     return amount ? finishPurchase(purchase, amount, wallet) : purchase;
+}
+
+// ─── The conversation's current purchase ─────────────────────────────────────
+
+/** How many messages back a conversation is read for its current purchase (≈6 exchanges). Bounded on purpose. */
+const THREAD_WINDOW_MESSAGES = 12;
+/** A push for a different answer reaches back this many user turns to the purchase it is about. */
+const PRESSURE_REACH_TURNS = 3;
+
+function lastUserText(turns: HistoryTurn[]): string | null {
+    for (let i = turns.length - 1; i >= 0; i--) {
+        if ((turns[i].role ?? '').toLowerCase() === 'user') return turnText(turns[i]);
+    }
+    return null;
+}
+
+/** "I'm looking at a £60 jacket": a priced statement a later "can I afford it?" points back to. */
+function pricedStatement(text: string, wallet: string, today: string): Purchase | null {
+    if (clauseBounds(text).some(([s, e]) => isLogClause(text.slice(s, e)))) return null;
+    const p = extractPurchase(text, wallet, today, { assumePurchase: true });
+    return p && (p.price != null || p.foreign_price) ? p : null;
+}
+
+/** "ok I bought it", "just paid for it": nothing is pending any more. */
+function saysAlreadyBought(text: string): boolean {
+    return clauseBounds(text).some(([s, e]) => {
+        const clause = text.slice(s, e);
+        return isLogClause(clause) && !INCOME_CUE.test(clause);
+    });
+}
+
+// "what if we split it 3 ways?", "and if I wait till payday?", "actually I'd get it next week".
+const DETAIL_FOLLOW_UP_LEAD_RE = /^(?:\W*(?:ok(?:ay)?|so|and|well|hmm|but|actually|alright)\b\W*)*(?:what\s+if|what\s+about|how\s+about|and\s+if|if|suppose|actually|or)\b/i;
+
+/** Changes only the split or the timing of the purchase on the table, with no item or price of its own. */
+function isDetailFollowUp(text: string): boolean {
+    if (!DETAIL_FOLLOW_UP_LEAD_RE.test(text) || isPressureOnly(text)) return false;
+    return extractSplit(text) != null || extractWindow(text).window !== 'unspecified';
+}
+
+/**
+ * The purchase on the table, carried into a follow-up turn: same item, the
+ * follow-up's own split / timing / recurrence when it states one, no
+ * pressure flag (that belongs to the turn that pushed).
+ */
+function carryForward(prior: Purchase, text: string, today: string): Purchase {
+    const { pressure: _pressure, ...rest } = prior;
+    const win = extractWindow(text);
+    // "it's £180 now" says what it costs now, not that they are buying it today.
+    const newWindow = win.window !== 'unspecified'
+        && !(win.window === 'today' && !/\b(?:today|tonight|tonite|2day|2nite|this\s+(?:morning|afternoon|evening))\b/i.test(text));
+    const split = extractSplit(text);
+    const per = extractPer(text);
+    return {
+        ...rest,
+        cue: 'follow_up',
+        ...(newWindow
+            ? {
+                window: win.window,
+                date_ref: win.window === 'date' ? win.ref : null,
+                date: win.window === 'date' && win.ref ? resolveDateRef(win.ref, today) : null,
+            }
+            : {}),
+        ...(split != null ? { split_ways: split } : {}),
+        ...(per !== 'once' ? { per } : {}),
+        ...(isEssentialNeed(text) ? { essential: true } : {}),
+        ...(USER_CLAIM_RE.test(text) ? { user_claim: true } : {}),
+    };
+}
+
+/**
+ * The purchase the conversation has settled on, read IN ORDER over the last
+ * THREAD_WINDOW_MESSAGES messages: a new purchase question replaces it, a
+ * price correction ("actually it's £180 now", a bare "£60", "only £20") or a
+ * changed detail updates it, a push for a different answer leaves it as it is,
+ * and "I bought it" clears it. Each step reads one message with the result so
+ * far, never the history again, so the work is bounded and cannot loop.
+ */
+export function resolvePurchaseThread(history: HistoryTurn[], currencyCode: string, now: Date | string): PurchaseThread {
+    const wallet = normalizeWallet(currencyCode);
+    const today = todayOf(now);
+    const users = (Array.isArray(history) ? history.slice(-THREAD_WINDOW_MESSAGES) : [])
+        .filter(t => (t?.role ?? '').toLowerCase() === 'user')
+        .map(t => String(turnText(t) ?? '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+    let purchase: Purchase | null = null;
+    let touched = -1;
+    let previous: string | null = null;
+    for (let i = 0; i < users.length; i++) {
+        const step: PurchaseThread = { purchase, turnsAgo: purchase ? i - touched : Number.POSITIVE_INFINITY, previousUserText: previous };
+        const found = extractPurchase(users[i], wallet, today, { conversational: true, thread: step });
+        if (found) {
+            purchase = found;
+            touched = i;
+        } else if (saysAlreadyBought(users[i])) {
+            purchase = null;
+            touched = -1;
+        }
+        previous = users[i];
+    }
+    return { purchase, turnsAgo: purchase ? users.length - touched : Number.POSITIVE_INFINITY, previousUserText: previous };
 }
 
 function finishPurchase(p: Purchase, amount: AmountMatch, wallet: string): Purchase {

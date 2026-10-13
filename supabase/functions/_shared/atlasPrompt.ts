@@ -1009,7 +1009,12 @@ ${enrichedContextJSON}${computedBlocks(input, d)}${solonToneTailText}`;
 
     // Financial context is not an agenda for every turn. Keep this small, current-turn
     // distinction after that context so a complaint/thanks cannot become another verdict.
-    const turnKind = d.purchaseCheck ? 'other' : d.intent.primary === 'greeting' ? 'greeting' : solonConversationalTurnKind(input.userMessage);
+    // The specific shape first: the generic intent calls "thanks" and "ok" a greeting,
+    // and a short "thanks" used to get the greeting line instead of the thank-you one.
+    const specificKind = solonConversationalTurnKind(input.userMessage);
+    const turnKind = d.purchaseCheck ? 'other'
+        : specificKind !== 'other' ? specificKind
+            : d.intent.primary === 'greeting' ? 'greeting' : 'other';
     const focus = turnKind === 'tone_complaint'
         ? 'This turn is feedback about your delivery. Acknowledge it briefly and change the delivery; no purchase argument, money figures, verdict or new question.'
         : turnKind === 'greeting'

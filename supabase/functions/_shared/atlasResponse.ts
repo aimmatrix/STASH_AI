@@ -17,7 +17,7 @@ import { V2_KINDS } from './clientCaps.ts';
 import { amountsInText, parseSpendList, purchaseVerdictSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
 import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
-import { isToneOnlyComplaint } from './solonTurnKind.ts';
+import { isToneOnlyComplaint, solonConversationalTurnKind } from './solonTurnKind.ts';
 export { isToneOnlyComplaint } from './solonTurnKind.ts';
 
 // The 10 canonical app categories. Shared by categorize_transactions, the
@@ -388,7 +388,31 @@ export function sliceJsonEnvelope(text: string): string {
  * (design/eval-cases.json regex_library.false_claim) plus "fixed", "sorted"
  * and "amended", which it misses ("Got it, fixed that entry to ₦3,100").
  */
-export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'?ll go ahead and)\s+(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|transferred|topped up|cleared|fixed|sorted|amended|planned(?=\s+(?:[£$€₦]|\d|it\b|that\b|this\b|tonight\b|today\b|tomorrow\b))|set(?!\s+(?:out|aside))|put(?!\s+together))\b|\b(?:has|have|is|was|were)\s+(?:now\s+)?been\s+(?:deleted|removed|updated|changed|created|added|logged|saved|recorded|corrected|adjusted|edited|moved|set)\b|\b(?:all done|logged it|done and dusted)\b|^\s*done\b(?!\s+(?:is\s+done|and\s+done|with\s+(?:the\s+)?(?:lecture|jokes?|comedy|dwelling|worrying)\b|for\s+the\s+day\b))/im;
+export const COMPLETION_CLAIM_RE = /\b(?:i'?ve|i have|i just|i went ahead and|i'?ll go ahead and)\s+(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|transferred|topped up|cleared|fixed|sorted|amended|planned(?=\s+(?:[£$€₦]|\d|it\b|that\b|this\b|tonight\b|today\b|tomorrow\b))|set(?!\s+(?:out|aside))|put(?!\s+together))\b|\b(?:has|have|is|was|were)\s+(?:now\s+)?been\s+(?:deleted|removed|updated|changed|created|added|logged|saved|recorded|corrected|adjusted|edited|moved|set)\b|\b(?:all done|logged it|done and dusted|done and done)\b|^\s*done\b/im;
+
+/**
+ * "Done is done", "done with the lecture", "done for the day": idioms about a
+ * purchase already made or about the conversation, not claims that the app was
+ * changed. Exempt ONLY on a turn with no action in play (see isActionTurn): after
+ * "Log £12 for lunch" the same words are read as a success claim. "Done and done"
+ * is never exempt: it says a task was completed.
+ */
+const CONVERSATIONAL_DONE_RE = /^\s*(?:what'?s\s+)?done\s+(?:is\s+done|with\s+(?:the\s+)?(?:lecture|jokes?|comedy|dwelling|worrying)\b|for\s+the\s+day\b)/i;
+
+/**
+ * On a turn with an action in play only: "your lunch is in there", "it's on your
+ * list", "your balance is now £500". Saying the change already took effect when no
+ * tool ran is a false success claim whether or not a confirm card is on screen.
+ */
+const STATE_CLAIM_RE = /\b(?:it'?s|it\s+is|that'?s|that\s+is|they'?re|they\s+are|(?:your|the)\s+(?:[\w£$€₦.,'-]+\s+){1,4}?(?:is|are|'s))\s+(?:now\s+|all\s+|safely\s+)?(?:in\s+there|in\s+(?:your|the)\s+(?:activity|list|records?|history|log|books|app|system|expenses|spending)|on\s+(?:your|the)\s+(?:list|records?|activity|history|log|books)|in(?=\s*[.!]?\s*$)|logged|recorded|tracked|added|saved|updated|changed|corrected|sorted)\b|\b(?:is|are|'s)\s+now\s+(?:set\s+to\s+|at\s+|showing\s+)?(?:[£$€₦]\s?\d|\d)|\bnow\s+(?:shows?|reads?|says)\b/i;
+
+/**
+ * The user asked for a change in the app: log or add a spend, edit or delete an
+ * entry, set a balance, make a goal, pot or budget. Lexical and English only.
+ */
+const ACTION_ASK_RE = /\b(?:log|record|add|note\s+down|put\s+in)\b(?!\s+(?:up|on\s+weight|in\s+to|into\s+(?:the\s+)?app))|\b(?:edit|change|update|fix|correct|amend|adjust|rename)\s+(?:(?:the|my|that|this|it|an?)\s+)?(?:\w+\s+){0,2}?(?:entry|expense|transaction|spend|amount|balance|category|goal|budget|pot|one|to\s+[£$€₦]?\d)\b|\b(?:set|update|change|correct)\s+(?:my\s+)?(?:\w+\s+)?balance\b|\bmy\s+(?:current\s+|actual\s+|real\s+)?balance\s+(?:is|should\s+be|=)\b|\b(?:create|make|set\s+up|start|open)\b[^.?!]{0,25}\b(?:goal|pot|budget)\b|\btop\s+up\b|\b(?:delete|remove|erase|wipe|undo|comot|get\s+rid\s+of)\b/i;
+/** On Atlas a reported spend is a log ask too: Atlas offers to log it. Solon cannot log, so "I bought it" is talk. */
+const SPEND_REPORT_RE = /\b(?:i|we)\s+(?:just\s+|already\s+)?(?:spent|paid|bought|ordered|booked)\b/i;
 
 /**
  * A bare completion claim at the start of a sentence ("Got it, updated that
@@ -402,7 +426,10 @@ const COMPOUND_TAIL_CLAIM_RE = /(?:,|;|\band)\s+(?:i(?:'ve| have)\s+)?(?:added|c
  * cut back and saved £40" says nothing about memory and is never a claim.
  */
 const COMPOUND_MEMORY_CLAIM_RE = new RegExp(`^(?=[\\s\\S]*${MEMORY_WORDING_RE.source})(?=[\\s\\S]*${COMPOUND_TAIL_CLAIM_RE.source})`, 'i');
-const BARE_CLAIM_RE = /^\s*(?:(?:got it|ok(?:ay)?|sure|right|nice|perfect|all set|no wahala|sorted)[,!.:\s-]+)?(?:updated|logged|deleted|removed|changed|corrected|added|saved|recorded|fixed|amended|edited|done(?!\s+(?:is\s+done|and\s+done|with\s+(?:the\s+)?(?:lecture|jokes?|comedy|dwelling|worrying)\b|for\s+the\s+day\b)))\b/i;
+const BARE_CLAIM_RE = /^\s*(?:(?:got it|ok(?:ay)?|sure|right|nice|perfect|all set|no wahala|sorted)[,!.:\s-]+)?(?:updated|logged|deleted|removed|changed|corrected|added|saved|recorded|fixed|amended|edited|done)\b/i;
+
+/** What is left when every sentence of a card reply claimed the change already happened. */
+const CARD_CONFIRM_SENTENCE = "Check the details and confirm when you're ready.";
 
 /** They asked to delete something ("delete the cinema one", "comot am"). */
 const DELETE_ASK_RE = /\b(?:delete|remove|erase|wipe|comot|get rid of|take (?:it|that|this) off)\b/i;
@@ -522,14 +549,21 @@ export function rewriteClaimWithoutCard(text: string, hintKind: string | null, e
 /**
  * A card IS on screen, but nothing has happened until they tap it: turn "I've
  * logged / Done," into "I've prepared" so the reply never says it already
- * happened. Leaves every other word alone.
+ * happened. Leaves every other word alone, except that on an action turn
+ * (`dropStateClaims`) a sentence saying the change already took effect ("your
+ * lunch is in there") goes: it has not happened until they confirm.
  */
-export function softenClaimWithCard(text: string): { text: string; changed: boolean } {
-    const next = text
-        .replace(/^\s*(?:all done|done)\s*[,.!:—-]+\s*/i, '')
+export function softenClaimWithCard(text: string, dropStateClaims = false): { text: string; changed: boolean } {
+    let source = text;
+    if (dropStateClaims && STATE_CLAIM_RE.test(text)) {
+        const kept = sentencesOf(text).filter((s) => !STATE_CLAIM_RE.test(s)).join(' ').trim();
+        source = kept || CARD_CONFIRM_SENTENCE;
+    }
+    const next = source
+        .replace(/^\s*(?:all done|done and done|done)\s*[,.!:—-]+\s*/i, '')
         .replace(/\b(i'?ve|i have)\s+(?:just\s+)?(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|fixed|sorted|amended|planned|set up|set|queued|lined up|teed up)\b/gi, (_m, who: string) => `${who} prepared`)
         .replace(/\b(?:logged|added|saved|recorded|set)( for you)\b/gi, (_m, tail: string) => `ready${tail}`);
-    const trimmed = next.trim();
+    const trimmed = next.trim() || (source !== text ? CARD_CONFIRM_SENTENCE : '');
     return trimmed && trimmed !== text.trim() ? { text: capitalise(trimmed), changed: true } : { text, changed: false };
 }
 
@@ -852,6 +886,19 @@ function askText(input: AtlasTurnInput): string {
 }
 
 /**
+ * An app change is in play this turn: the user asked for one (log, edit, delete,
+ * a balance, a goal), the model proposed one (kept or dropped), or the server
+ * resolved a manual hint. Then no "done" wording is an idiom and a sentence
+ * saying the change took effect is a claim.
+ */
+function isActionTurn(input: AtlasTurnInput, d: AtlasTurnDerived, rawProposal: unknown, outcome: ProposalOutcome): boolean {
+    if (rawProposal != null || outcome.proposal != null || outcome.hintKind != null) return true;
+    const ask = askText(input);
+    if (ACTION_ASK_RE.test(ask)) return true;
+    return d.persona === 'atlas' && SPEND_REPORT_RE.test(ask);
+}
+
+/**
  * The user asked for something this client has no card for and the reply
  * never said where to do it: say where, once. Stash tells people how to do
  * by hand what it cannot put on a card (DECISIONS: Option A).
@@ -950,7 +997,8 @@ const ALREADY_BOUGHT_RE = /\b(?:already|just) (?:bought|spent|got|paid|ordered|b
  * without a purchase check keeps whatever tag the model gave it.
  */
 export function isNonDecisionTurn(message: string, intent: string): boolean {
-    return intent === 'greeting' || ALREADY_BOUGHT_RE.test(message) || isToneOnlyComplaint(message);
+    const kind = solonConversationalTurnKind(message);
+    return intent === 'greeting' || kind === 'greeting' || kind === 'thanks' || ALREADY_BOUGHT_RE.test(message) || isToneOnlyComplaint(message);
 }
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -1136,7 +1184,8 @@ export function finalizeAtlasResponse(
         inventedKinds: telemetryTokens(rawKinds.filter((k) => !KNOWN_PROPOSAL_KINDS.includes(k))),
         functionCallNames,
         proposalDropped: false,
-        claimFlag: COMPLETION_CLAIM_RE.test(rawText),
+        // Set with the text guards below, once the turn's action state is known.
+        claimFlag: false,
         claimRewritten: false,
         downgradedFrom: null,
         finalKind: null,
@@ -1179,7 +1228,13 @@ export function finalizeAtlasResponse(
     telemetry.setBalance = outcome.setBalanceReason;
     telemetry.proposalDropped = rawProposal != null && outcome.proposal === null;
 
-    // Text guards.
+    // Text guards. Whether an action is in play decides how "done" wording reads:
+    // after "Log £12 for lunch" (or with a card, or a proposal the server dropped)
+    // "Done and done. Your lunch is in there." claims a change nothing made; after
+    // "I already bought it" on Solon, "Done is done" is only an idiom.
+    const actionTurn = isActionTurn(input, d, rawProposal, outcome);
+    const idiomOk = (sentence: string) => !actionTurn && CONVERSATIONAL_DONE_RE.test(sentence);
+    telemetry.claimFlag = sentencesOf(rawText).some((s) => !idiomOk(s) && (COMPLETION_CLAIM_RE.test(s) || (actionTurn && STATE_CLAIM_RE.test(s))));
     if (outcome.proposal) {
         let softened: { text: string; changed: boolean };
         if (d.memory) {
@@ -1187,13 +1242,13 @@ export function finalizeAtlasResponse(
             let changed = false;
             const parts = textReply.split(/(?<=[.!?])\s+/).map((sentence) => {
                 if (isMemoryClaimSentence(sentence)) return sentence;
-                const one = softenClaimWithCard(sentence);
+                const one = softenClaimWithCard(sentence, true);
                 if (one.changed) changed = true;
                 return one.text;
             });
             softened = { text: parts.join(' '), changed };
         } else {
-            softened = softenClaimWithCard(textReply);
+            softened = softenClaimWithCard(textReply, true);
         }
         if (softened.changed) {
             textReply = softened.text;
@@ -1201,12 +1256,17 @@ export function finalizeAtlasResponse(
         }
     } else {
         const deleteAsk = DELETE_ASK_RE.test(askText(input));
+        const extra = [
+            ...(deleteAsk ? [GONE_CLAIM_RE.source] : []),
+            // A memory claim joined to another claim ("...and added the goal") is still a claim about the other thing.
+            ...(d.memory ? [COMPOUND_MEMORY_CLAIM_RE.source] : []),
+            ...(actionTurn ? [STATE_CLAIM_RE.source] : []),
+        ];
         const fixed = rewriteClaimWithoutCard(
             textReply,
             outcome.hintKind ?? (deleteAsk ? 'delete_transaction' : null),
-            // A memory claim joined to another claim ("...and added the goal") is still a claim about the other thing.
-            d.memory ? (deleteAsk ? new RegExp(`${GONE_CLAIM_RE.source}|${COMPOUND_MEMORY_CLAIM_RE.source}`, 'i') : COMPOUND_MEMORY_CLAIM_RE) : deleteAsk ? GONE_CLAIM_RE : null,
-            d.memory ? isMemoryClaimSentence : null,
+            extra.length > 0 ? new RegExp(extra.join('|'), 'i') : null,
+            (sentence) => (d.memory != null && isMemoryClaimSentence(sentence)) || idiomOk(sentence),
         );
         if (fixed.rewritten) {
             textReply = fixed.text;

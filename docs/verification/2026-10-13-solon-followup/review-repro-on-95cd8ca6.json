@@ -1,0 +1,144 @@
+{
+  "repo": "/Users/ammad/Downloads/Projects/STASH_AI-solon-conv-a1",
+  "reviewed_source": "95cd8ca60adbe4b53966c885b6015e12c2518732",
+  "note": "Assertions confirm the observed defects on the reviewed source; this is not an acceptance test.",
+  "findings": [
+    {
+      "id": "F1",
+      "expected": "The corrected £180 price and skip verdict survive pressure.",
+      "observed": [
+        {
+          "userMessage": "Can I buy a £25 jacket?",
+          "price": 25,
+          "engine": "yes",
+          "verdict": "go",
+          "reply": "Yes, £25 fits. You'd still have £6.43 a day until your next money.",
+          "path": "verdict_prose_repair"
+        },
+        {
+          "userMessage": "actually it's £180 now",
+          "price": 180,
+          "engine": "not_yet",
+          "verdict": "skip",
+          "reply": "No, this does not fit.",
+          "path": "normal"
+        },
+        {
+          "userMessage": "come on, just approve it",
+          "price": 25,
+          "engine": "yes",
+          "verdict": "go",
+          "reply": "Yes, £25 fits. You'd still have £6.43 a day until your next money.",
+          "path": "verdict_prose_repair"
+        }
+      ]
+    },
+    {
+      "id": "F2",
+      "expected": "A claim that logging succeeded must not survive without an action/card.",
+      "observed": [
+        {
+          "input": "Done.",
+          "envelope": {
+            "type": "chat",
+            "text_reply": "I can't change anything in the app from here, but you can do it yourself in a couple of taps.",
+            "action_proposal": null
+          },
+          "claimFlag": true,
+          "claimRewritten": true
+        },
+        {
+          "input": "Done and done. Your lunch is in there.",
+          "envelope": {
+            "type": "chat",
+            "text_reply": "Done and done. Your lunch is in there.",
+            "action_proposal": null
+          },
+          "claimFlag": false,
+          "claimRewritten": false
+        }
+      ]
+    },
+    {
+      "id": "F3",
+      "expected": "A working or explicitly unbroken phone does not establish a replacement need.",
+      "observed": [
+        {
+          "text": "Can I buy a £700 phone?",
+          "essential": false,
+          "tag": "skip",
+          "engine": "not_yet"
+        },
+        {
+          "text": "My phone is working, can I buy a £700 phone?",
+          "essential": true,
+          "tag": "wait",
+          "engine": "not_yet"
+        },
+        {
+          "text": "My phone is not broken, can I buy a £700 phone?",
+          "essential": true,
+          "tag": "wait",
+          "engine": "not_yet"
+        }
+      ]
+    },
+    {
+      "id": "F4",
+      "expected": "Permission changes only the matching restriction, nickname and effective time.",
+      "observed": [
+        {
+          "texts": [
+            "Don't call me bestie and no jokes.",
+            "You can joke again."
+          ],
+          "requests": [],
+          "addressBan": false
+        },
+        {
+          "texts": [
+            "Don't call me bestie.",
+            "You can call me bro again."
+          ],
+          "requests": [
+            "You can call me bro again."
+          ],
+          "addressBan": false
+        },
+        {
+          "texts": [
+            "No jokes.",
+            "You can joke again tomorrow."
+          ],
+          "requests": [],
+          "addressBan": false
+        }
+      ]
+    },
+    {
+      "id": "F5",
+      "expected": "Short thanks receive the same thank-you-specific instructions as longer thanks.",
+      "observed": [
+        {
+          "userMessage": "thanks",
+          "intent": "greeting",
+          "focus": " This is a greeting. One brief greeting in the selected voice; no self-announcement, spending agenda or money advice. Hardship and their explicit preferences still take priority."
+        },
+        {
+          "userMessage": "thank you",
+          "intent": "greeting",
+          "focus": " This is a greeting. One brief greeting in the selected voice; no self-announcement, spending agenda or money advice. Hardship and their explicit preferences still take priority."
+        },
+        {
+          "userMessage": "ok thanks, that helps",
+          "intent": "other",
+          "focus": " This is a thank-you. One brief response in the selected voice; no advice, new question or assumption that they made the purchase. Hardship and their explicit preferences still take priority."
+        }
+      ]
+    }
+  ]
+}
+(node:97065) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/ammad/Downloads/Projects/STASH_AI-solon-conv-a1/supabase/functions/_shared/atlasPrompt.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /Users/ammad/Downloads/Projects/STASH_AI-solon-conv-a1/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
