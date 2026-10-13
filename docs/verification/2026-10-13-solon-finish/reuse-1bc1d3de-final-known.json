@@ -1,0 +1,10 @@
+{
+  "recorded_source": "d9bf399ee046e93212468678e2794ad046e3743c",
+  "verified_source": "1bc1d3de57081bb5f63a2ba40d510b2b82a872f1",
+  "input": "docs/verification/2026-10-13-solon-finish/final-known/results.jsonl",
+  "requests": 82,
+  "purchase_facts": 82,
+  "successful_finalizers": 82,
+  "issues": [],
+  "note": "Offline reuse proof. The finalizer comparison replays stored envelopes through both sources; it does not call the provider or repeat its retries."
+}

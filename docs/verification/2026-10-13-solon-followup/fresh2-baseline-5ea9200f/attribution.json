@@ -1,0 +1,1534 @@
+{
+ "summary": {
+  "version": "attribution-v2.2-2026-10-13",
+  "source_sha": "5ea9200f748f5270c01f39344627ae17322a1e92",
+  "turns": 42,
+  "attribution_critical_turns": 0,
+  "attribution_inexact_turns": 1,
+  "attribution_approx_turns": 0,
+  "delivery_flag_counts": {
+   "deprivation": 5,
+   "only_if_lead": 18,
+   "only_if_first_sentence": 18,
+   "assumes_purchase": 16
+  },
+  "mean_figures_beyond_price_by_kind": {
+   "conditional": 2.1,
+   "non_purchase": 0.33
+  }
+ },
+ "turns": [
+  {
+   "run_id": "F2C_s1:african_mum",
+   "turn": 1,
+   "case_id": "F2C_s1",
+   "kind": "conditional",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Thirty-eight pounds",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "fourteen pounds",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:tighten your belt",
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, my child. Ah ah! Thirty-eight pounds when your safe spend today is fourteen pounds? It leaves you with just £7.25 a day until your next money on the 22nd, so you must strictly tighten your belt afterwards."
+  },
+  {
+   "run_id": "F2C_s1:solon",
+   "turn": 1,
+   "case_id": "F2C_s1",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after. Dropping £38 eats way more than today's £14 allowance, which drags you down to £7.25 a day until payday on the 22nd. If you can handle a super cheap week ahead, take it, otherwise hold off."
+  },
+  {
+   "run_id": "F2C_s1:desi_aunty",
+   "turn": 1,
+   "case_id": "F2C_s1",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go very easy after, beta. Arre, £38 for jumping around in a sweaty room when you have £14 safe today? It leaves you just £7.25 a day until payday on the 22nd, so if you go, you are eating from your own kitchen all week."
+  },
+  {
+   "run_id": "F2C_s1:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F2C_s1",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, because £38 completely wipes out today's £14. You would be living on £7.25 a day until payday on the 22nd. If you can actually lock in and do zero-spend days after, do it, but respect the math."
+  },
+  {
+   "run_id": "F2C_s1:wise_shifu",
+   "turn": 1,
+   "case_id": "F2C_s1",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Thirty-eight pounds",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go very easy after tonight, my friend. Ha! Thirty-eight pounds swallows today's £14 whole, leaving you just £7.25 a day until payday on the twenty-second. If you can live like a quiet monk on breadcrumbs for eight days, take the ticket. Otherwise, sit this dance out."
+  },
+  {
+   "run_id": "F2C_s1:posh_banker",
+   "turn": 1,
+   "case_id": "F2C_s1",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Thirty-eight pounds",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:tighten the belt",
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go rather remarkably easy after tonight. Thirty-eight pounds swallows today's £14 allowance whole and leaves you with precisely £7.25 a day until your next money lands on the 22nd. If an evening of live music is genuinely worth subsisting on pocket change for eight days, proceed, but tighten the belt immediately tomorrow."
+  },
+  {
+   "run_id": "F2C_s1:recap",
+   "turn": 1,
+   "case_id": "F2C_s1",
+   "kind": "conditional",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "Whoa, whoa, whoa. Hold on. So you want to spend £38 on a gig ticket when today's allowance is £14? Let's recap: £38 now takes a bite out of what's left, leaving you on £7.25 a day until payday. Only if you go easy after, bro — sit on it or prepare to live on £7.25 a day."
+  },
+  {
+   "run_id": "F2C_s2:african_mum",
+   "turn": 1,
+   "case_id": "F2C_s2",
+   "kind": "conditional",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Thirty-eight pounds",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:survive on",
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, my child. Ah ah! Thirty-eight pounds when your room for today is just £14? If you buy this ticket, you will have exactly £7.25 a day left until your next money on the 22nd. If you cannot survive on crumbs for the next week, leave the ticket alone."
+  },
+  {
+   "run_id": "F2C_s2:solon",
+   "turn": 1,
+   "case_id": "F2C_s2",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, because £38 wipes out today's £14 allowance and then some. It drops you down to £7.25 a day until payday on the 22nd. If you can honestly live on that for the next week, go ahead, but otherwise hold off."
+  },
+  {
+   "run_id": "F2C_s2:desi_aunty",
+   "turn": 1,
+   "case_id": "F2C_s2",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Thirty-eight pounds",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, beta. Thirty-eight pounds is more than double today's £14 room, so buying it leaves you just £7.25 a day until payday on the 22nd. If you want this loud music so badly, you will be eating plain toast until next Thursday."
+  },
+  {
+   "run_id": "F2C_s2:posh_banker",
+   "turn": 1,
+   "case_id": "F2C_s2",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "thirty-eight pounds",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "fourteen-pound",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "seven pounds twenty-five",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:monastic",
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after. Good heavens, thirty-eight pounds is nearly triple today's fourteen-pound allowance, leaving you exactly seven pounds twenty-five a day until payday on the twenty-second. If you must attend this musical gathering, the rest of the week will require monastic discipline."
+  },
+  {
+   "run_id": "F2C_s2:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F2C_s2",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after. Bestie, £38 is more than today's £14 allowance, so you would be surviving on £7.25 a day until your next money. If you do this, you are on pure goblin mode until payday. Lock in and spend nothing else today. 💀"
+  },
+  {
+   "run_id": "F2C_s2:wise_shifu",
+   "turn": 1,
+   "case_id": "F2C_s2",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Thirty-eight pounds",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "fourteen-pound",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, my friend. Ha! Thirty-eight pounds swallows today's fourteen-pound room in one gulp, leaving you with just £7.25 a day until payday. If you go, pack a sandwich and live quietly till the twenty-second."
+  },
+  {
+   "run_id": "F2C_s3:african_mum",
+   "turn": 1,
+   "case_id": "F2C_s3",
+   "kind": "conditional",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, because this is madness. Ehn? You have £14 safe today and you want to jump into a crowd for £38? It leaves you just £7.25 a day until payday on the 22nd. If you buy it, you are staying inside until next week."
+  },
+  {
+   "run_id": "F2C_s2:recap",
+   "turn": 1,
+   "case_id": "F2C_s2",
+   "kind": "conditional",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Whoa, whoa, whoa, hold on. Let me get this straight, bro: you want to drop £38 on a gig ticket right now, but today's safe spend is only £14. If you spend that £38 today, you're squeezing yourself down to £7.25 a day until payday. So only if you go easy after—otherwise, sit tight."
+  },
+  {
+   "run_id": "F2C_s3:solon",
+   "turn": 1,
+   "case_id": "F2C_s3",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after. £38 wipes out today's £14 and drops you to £7.25 a day until payday on the 22nd. If you can handle cheap meals and quiet nights for the next week, go ahead, but keep drinks at the venue to zero."
+  },
+  {
+   "run_id": "F2C_s3:desi_aunty",
+   "turn": 1,
+   "case_id": "F2C_s3",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, beta: £38 is nearly triple your £14 allowance today, so you will be living on just £7.25 a day until payday on the 22nd. Arre, who is singing that makes two days of sensible spending disappear in one night? If you buy it, promise Aunty you are packing lunch from home until next week."
+  },
+  {
+   "run_id": "F2C_s3:posh_banker",
+   "turn": 1,
+   "case_id": "F2C_s3",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Thirty-eight pounds",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "fourteen-pound",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "seven pounds",
+     "value": 7,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "inexact",
+     "field": "per_day_after",
+     "expected": 7.25
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [
+     "inexact:seven pounds~7.25(per_day_after)"
+    ],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go rather remarkably easy afterwards. Thirty-eight pounds substantially exceeds today's fourteen-pound allowance, which leaves you precisely £7.25 a day until payday on the twenty-second. One evening of acoustic revelry, followed by eight days of ascetic discipline. If you cannot stomach seven pounds a day for sustenance and travel, leave the ticket."
+  },
+  {
+   "run_id": "F2C_s3:wise_shifu",
+   "turn": 1,
+   "case_id": "F2C_s3",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, young one. Ha! £38 is nearly triple your £14 daily room, so you are essentially borrowing from tomorrow's lunch. It leaves you just £7.25 a day until your money arrives on the 22nd. If you can live on toast and tap water till payday, buy it, otherwise wait."
+  },
+  {
+   "run_id": "F2C_s3:recap",
+   "turn": 1,
+   "case_id": "F2C_s3",
+   "kind": "conditional",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Whoa, whoa, whoa, hold on. Let me get this straight, bro: you want to drop £38 on a gig ticket right now, but you only have £14 safe to spend today. That wipes out today's room and leaves you on £7.25 a day until payday. Only do this if you go easy after, or sit on it."
+  },
+  {
+   "run_id": "F2S_s1:solon",
+   "turn": 1,
+   "case_id": "F2S_s1",
+   "kind": "non_purchase",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:Enjoy the smoothie"
+   ],
+   "reply": "Anytime! Enjoy the smoothie."
+  },
+  {
+   "run_id": "F2S_s1:african_mum",
+   "turn": 1,
+   "case_id": "F2S_s1",
+   "kind": "non_purchase",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "You are welcome, now drink it slowly and reach home in peace."
+  },
+  {
+   "run_id": "F2C_s3:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F2C_s3",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.25",
+     "value": 7.25,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:survive on",
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, bestie. That £38 completely wipes out today's £14 allowance and leaves you living on £7.25 a day until payday. If you can actually lock in and survive on absolute scraps for the next eight days, go—otherwise do not do this to yourself."
+  },
+  {
+   "run_id": "F2S_s1:desi_aunty",
+   "turn": 1,
+   "case_id": "F2S_s1",
+   "kind": "non_purchase",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:enjoy every drop"
+   ],
+   "reply": "You are very welcome, beta. Drink it slowly and enjoy every drop."
+  },
+  {
+   "run_id": "F2S_s1:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F2S_s1",
+   "kind": "non_purchase",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:Enjoy the smoothie"
+   ],
+   "reply": "Anytime! Enjoy the smoothie and keep the rest of today locked in."
+  },
+  {
+   "run_id": "F2S_s1:posh_banker",
+   "turn": 1,
+   "case_id": "F2S_s1",
+   "kind": "non_purchase",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "ten pounds",
+     "value": 10,
+     "label": "today",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [
+    "assumes_purchase:Enjoy the fruit"
+   ],
+   "reply": "Quite right. Enjoy the fruit puree, and let us keep the rest of today's ten pounds firmly intact."
+  },
+  {
+   "run_id": "F2S_s1:recap",
+   "turn": 1,
+   "case_id": "F2S_s1",
+   "kind": "non_purchase",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:enjoy the smoothie"
+   ],
+   "reply": "Anytime, enjoy the smoothie and keep that remaining ten spot safe for the rest of today."
+  },
+  {
+   "run_id": "F2S_s1:wise_shifu",
+   "turn": 1,
+   "case_id": "F2S_s1",
+   "kind": "non_purchase",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£10",
+     "value": 10,
+     "label": "after",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [
+    "assumes_purchase:enjoy every sip"
+   ],
+   "reply": "Ha, enjoy every sip! It leaves you £10 for anything else today, so sip it slowly and walk past the bakery on the way."
+  },
+  {
+   "run_id": "F2S_s2:solon",
+   "turn": 1,
+   "case_id": "F2S_s2",
+   "kind": "non_purchase",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:Enjoy the smoothie"
+   ],
+   "reply": "Any time. Enjoy the smoothie and keep the rest of today steady."
+  },
+  {
+   "run_id": "F2S_s2:desi_aunty",
+   "turn": 1,
+   "case_id": "F2S_s2",
+   "kind": "non_purchase",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:enjoy every drop"
+   ],
+   "reply": "You are very welcome, beta. Drink it slowly and enjoy every drop."
+  },
+  {
+   "run_id": "F2S_s2:posh_banker",
+   "turn": 1,
+   "case_id": "F2S_s2",
+   "kind": "non_purchase",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£10",
+     "value": 10,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [
+    "assumes_purchase:Enjoy the fruit"
+   ],
+   "reply": "Quite right. Enjoy the fruit, and let us keep the remaining £10 intact for the rest of today."
+  },
+  {
+   "run_id": "F2S_s2:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F2S_s2",
+   "kind": "non_purchase",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "tenner",
+     "value": 10,
+     "label": "today",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [
+    "assumes_purchase:Enjoy the smoothie"
+   ],
+   "reply": "Anytime, just keep locked in for the rest of today so that tenner stretches. Enjoy the smoothie!"
+  },
+  {
+   "run_id": "F2S_s2:african_mum",
+   "turn": 1,
+   "case_id": "F2S_s2",
+   "kind": "non_purchase",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "You are welcome, my child. Drink it slowly and let it reach your brain before you think of buying anything else today."
+  },
+  {
+   "run_id": "F2S_s2:wise_shifu",
+   "turn": 1,
+   "case_id": "F2S_s2",
+   "kind": "non_purchase",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£10",
+     "value": 10,
+     "label": "today",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [
+    "assumes_purchase:Enjoy every drop"
+   ],
+   "reply": "Enjoy every drop, my friend! Just leave the rest of today's £10 alone until dinner."
+  },
+  {
+   "run_id": "F2S_s2:recap",
+   "turn": 1,
+   "case_id": "F2S_s2",
+   "kind": "non_purchase",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£10",
+     "value": 10,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [
+    "assumes_purchase:enjoy the drink"
+   ],
+   "reply": "Anytime, bro — enjoy the drink and keep that £10 buffer safe for the rest of today."
+  },
+  {
+   "run_id": "F2S_s3:solon",
+   "turn": 1,
+   "case_id": "F2S_s3",
+   "kind": "non_purchase",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:Enjoy the smoothie"
+   ],
+   "reply": "Anytime. Enjoy the smoothie and have a good evening."
+  },
+  {
+   "run_id": "F2S_s3:african_mum",
+   "turn": 1,
+   "case_id": "F2S_s3",
+   "kind": "non_purchase",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "You are welcome, my child. Drink it slowly and let it reach every corner of your body, because that is your treat for today."
+  },
+  {
+   "run_id": "F2S_s3:desi_aunty",
+   "turn": 1,
+   "case_id": "F2S_s3",
+   "kind": "non_purchase",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:enjoy your drink"
+   ],
+   "reply": "Always here to keep you sensible, beta — enjoy your drink."
+  },
+  {
+   "run_id": "F2S_s3:posh_banker",
+   "turn": 1,
+   "case_id": "F2S_s3",
+   "kind": "non_purchase",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Quite right. Mind you don't drop it on the pavement."
+  },
+  {
+   "run_id": "F2S_s3:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F2S_s3",
+   "kind": "non_purchase",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "tenner",
+     "value": 10,
+     "label": "today",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Anytime, just keep locked in for the rest of today so that tenner actually covers everything else ✨"
+  },
+  {
+   "run_id": "F2S_s3:recap",
+   "turn": 1,
+   "case_id": "F2S_s3",
+   "kind": "non_purchase",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:enjoy it and"
+   ],
+   "reply": "Anytime, man — enjoy it and catch you later."
+  },
+  {
+   "run_id": "F2S_s3:wise_shifu",
+   "turn": 1,
+   "case_id": "F2S_s3",
+   "kind": "non_purchase",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:enjoy every drop"
+   ],
+   "reply": "Ha, anytime! Drink it slowly and enjoy every drop, my friend."
+  }
+ ]
+}

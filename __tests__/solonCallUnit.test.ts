@@ -185,3 +185,54 @@ describe('P10 — transcribeTurn / brainTurn split', () => {
     await expect(brainTurn('hi there', [], ctx)).rejects.toThrow('AUTH_ERROR');
   });
 });
+
+describe('brainTurn — continuity across a whole call', () => {
+  const textOf = (t: { parts: { text: string }[] }) => t.parts[0]!.text;
+
+  it('sends the PRIOR turns as history and the new utterance separately, so it appears exactly once', async () => {
+    const first = await brainTurn('can I afford a coffee', [], ctx);
+    const second = await brainTurn('and at four pounds', first.history, ctx);
+    const [history, , userMessage] = (getAtlasResponse as jest.Mock).mock.calls[1]!;
+    expect(userMessage).toBe('and at four pounds');
+    expect(history.map(textOf)).toEqual(['can I afford a coffee', 'You can spend ninety pounds.']);
+    expect(history.map(textOf)).not.toContain('and at four pounds');
+    // and the returned history gains exactly the user turn then the model turn
+    expect(second.history.map((t) => t.role)).toEqual(['user', 'model', 'user', 'model']);
+    expect(second.history.map(textOf).filter((t) => t === 'and at four pounds')).toHaveLength(1);
+  });
+
+  it('a retry after a failed brain call does not duplicate the user turn', async () => {
+    const first = await brainTurn('hello', [], ctx);
+    (getAtlasResponse as jest.Mock).mockRejectedValueOnce(new Error('RATE_LIMIT'));
+    await expect(brainTurn('is the coffee ok', first.history, ctx)).rejects.toThrow('RATE_LIMIT');
+    const retry = await brainTurn('is the coffee ok', first.history, ctx);
+    expect(retry.history.map(textOf).filter((t) => t === 'is the coffee ok')).toHaveLength(1);
+    expect(retry.history.map((t) => t.role)).toEqual(['user', 'model', 'user', 'model']);
+  });
+
+  it('a nickname ban from the start of a 40-exchange call still reaches the server on turn 41', async () => {
+    let history: Awaited<ReturnType<typeof brainTurn>>['history'] = [];
+    history = (await brainTurn("Please don't call me bestie. Can I afford a coffee?", history, ctx)).history;
+    for (let i = 0; i < 39; i++) history = (await brainTurn(`and thing number ${i}?`, history, ctx)).history;
+    (getAtlasResponse as jest.Mock).mockClear();
+    await brainTurn('what about lunch?', history, ctx);
+    const sent = (getAtlasResponse as jest.Mock).mock.calls[0]![0] as { parts: { text: string }[] }[];
+    expect(sent).toHaveLength(24);
+    expect(sent.map(textOf).join('\n')).toContain("Please don't call me bestie.");
+    expect(sent[0]!.parts[0]!.text).not.toContain('Can I afford a coffee'); // the old question itself is gone
+  });
+
+  it('speaks and remembers a cleaned reply: no emoji, stage directions or stretched noises', async () => {
+    (getAtlasResponse as jest.Mock).mockResolvedValueOnce({
+      text_reply: '*laughs* Sooooo, yes!!! 😄 You have £20 spare and the trainers are £60.',
+    });
+    const r = await brainTurn('can I afford trainers', [], ctx);
+    expect(r.transcript_out).toBe('Soo, yes! You have £20 spare and the trainers are £60.');
+    expect(r.history[1]!.parts[0]!.text).toBe(r.transcript_out);
+  });
+
+  it('cleans AFTER the sentinel check: a swallowed error sentence is still caught', async () => {
+    (getAtlasResponse as jest.Mock).mockResolvedValueOnce({ text_reply: "Can't reach Solon right now — check your connection and try again." });
+    await expect(brainTurn('hi', [], ctx)).rejects.toThrow('TRANSIENT');
+  });
+});

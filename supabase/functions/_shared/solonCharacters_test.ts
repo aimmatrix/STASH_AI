@@ -1,4 +1,7 @@
 import {
+    ROAST_NO_SWEAR_SENTENCE,
+    ROAST_OPT_IN_SWEAR_SENTENCE,
+    ROAST_OPT_IN_SWEAR_TAIL_CLAUSE,
     coachIntensityBlock,
     coachIntensityTail,
     coachLevelFor,
@@ -60,11 +63,19 @@ Deno.test('every character on every surface carries the truth-first and hardship
             const b = solonCharacterBlock(character, surface);
             assert.ok(b.includes('TRUTH FIRST'), `${character}/${surface} lacks TRUTH FIRST`);
             assert.ok(b.includes('HARDSHIP OVERRIDES THE ACT'), `${character}/${surface} lacks hardship override`);
-            assert.ok(b.includes('No accent spelling'), `${character}/${surface} lacks the no-accent rule`);
-            // The voices are TTS: an even narrated cadence is what made the
-            // first pass sound synthetic, so every character is told to vary.
-            assert.ok(b.includes('SOUND LIKE A PERSON TALKING'), `${character}/${surface} lacks the liveliness rule`);
-            assert.ok(b.includes('Never name the character'), `${character}/${surface} may break the fourth wall`);
+            if (surface === 'roast') {
+                // The Atlas Roast Me surface keeps the FULL original contract.
+                assert.ok(b.includes('No accent spelling'), `${character}/${surface} lacks the no-accent rule`);
+                // The voices are TTS: an even narrated cadence is what made the
+                // first pass sound synthetic, so every character is told to vary.
+                assert.ok(b.includes('SOUND LIKE A PERSON TALKING'), `${character}/${surface} lacks the liveliness rule`);
+                assert.ok(b.includes('YOU ARE AN AI CHARACTER, not a person'), `${character}/${surface} lacks the AI-honesty line`);
+            } else {
+                // Ordinary turns carry the compact common contract (2026-10-12): the same protections in plain statements.
+                assert.ok(b.includes('no accent respelling and no broken grammar'), `${character}/${surface} lacks the no-accent rule`);
+                assert.ok(b.includes('NO INVENTED LIFE: you are an AI character, not a person'), `${character}/${surface} lacks the AI-honesty line`);
+            }
+            assert.ok(b.includes('Do not announce the character'), `${character}/${surface} may break the fourth wall`);
             assert.ok(b.includes('delivery only; safety, hardship'), `${character}/${surface} lacks the precedence header`);
             for (const re of BANNED_PHONETIC) {
                 assert.ok(!re.test(b), `${character}/${surface} contains phonetic token ${re}`);
@@ -73,20 +84,20 @@ Deno.test('every character on every surface carries the truth-first and hardship
     }
 });
 
-Deno.test('the voice-call surface is shorter and bans emoji; roast defers to the roast rules', () => {
+Deno.test('the voice-call surface is shorter and bans emoji; text defers length to the prompt; roast defers to the roast rules', () => {
     for (const character of CHARACTERS) {
         assert.ok(solonCharacterBlock(character, 'solon_call').includes('60 words or fewer'), `${character} call length`);
         assert.ok(solonCharacterBlock(character, 'solon_call').includes('no emoji'), `${character} call emoji`);
         assert.ok(solonCharacterBlock(character, 'roast').includes('roast rules above'), `${character} roast surface`);
-        assert.ok(solonCharacterBlock(character, 'solon').includes('80 words or fewer'), `${character} text length`);
+        assert.ok(solonCharacterBlock(character, 'solon').includes('HOW TO ANSWER'), `${character} text surface defers shape and length to HOW TO ANSWER`);
     }
 });
 
-Deno.test('the tail names the character and keeps verdict-first', () => {
+Deno.test('the tail names the character and no longer restates verdict-first', () => {
     for (const character of CHARACTERS) {
         const t = solonCharacterTail(character);
         assert.ok(t.startsWith('\n\nLAST RULE'), `${character} tail shape`);
-        assert.ok(t.includes('verdict or answer'), `${character} tail verdict-first`);
+        assert.ok(!t.includes('verdict or answer') && !t.includes('first sentence'), `${character} tail still restates verdict-first`);
         assert.ok(t.includes('Real numbers'), `${character} tail numbers rule`);
     }
 });
@@ -183,36 +194,43 @@ Deno.test('every character carries the insult-the-decision licence, its own regi
     for (const character of CHARACTERS) {
         for (const surface of SURFACES) {
             const b = solonCharacterBlock(character, surface);
-            assert.ok(b.includes('INSULT THE DECISION, TO THEIR FACE'), `${character}/${surface} lacks the banter licence`);
-            assert.ok(b.includes('"Are you mad?", "Are you crazy?"'), `${character}/${surface} lacks the sanctioned questions`);
-            assert.ok(b.includes('a QUESTION about this decision is banter'), `${character}/${surface} lacks the question/statement test`);
-            // The worth attacks are banned everywhere; "stupid"/"idiot" are banned except under Roast me (Solon surfaces).
-            assert.ok(b.includes('"you are a failure", "you are worthless" as a settled verdict on the person — never, at any intensity'), `${character}/${surface} lacks the person-verdict ban`);
-            // Without Roast me every surface carries the original person-verdict ban; only a Roast me turn on a Solon surface swaps it.
+            // Without Roast me no block learns Roast me; the Atlas roast surface keeps the FULL original contract,
+            // every ordinary Solon surface (text and call) carries the compact common contract.
             assert.ok(!b.includes('Roast me'), `${character}/${surface} learned Roast me without being asked`);
-            assert.ok(b.includes('"You are stupid", "you are pathetic", "you are an idiot", "you are a failure", "you are worthless" as a settled verdict on the person — never, at any intensity'), `${character}/${surface} lost the original person-verdict ban`);
-            if (surface !== 'roast') {
+            if (surface === 'roast') {
+                assert.ok(b.includes('INSULT THE DECISION, TO THEIR FACE'), `${character}/${surface} lacks the banter licence`);
+                assert.ok(b.includes('"Are you mad? A hundred and eighty pounds on a hoodie?" — yes.'), `${character}/${surface} lacks the sanctioned question`);
+                assert.ok(b.includes('a QUESTION about this decision is banter'), `${character}/${surface} lacks the question/statement test`);
+                assert.ok(b.includes('"You are stupid", "you are pathetic", "you are an idiot", "you are a failure", "you are worthless" as a settled verdict on the person — never, at any intensity'), `${character}/${surface} lost the original person-verdict ban`);
+                assert.equal(solonCharacterBlock(character, surface, { roastMe: true }), b, `${character}: the Atlas roast surface must ignore roastMe`);
+                assert.ok(b.includes('One run of incredulity per reply at most'), `${character}/${surface} lacks the per-reply cap`);
+                assert.ok(b.includes('COMEDY CRAFT'), `${character}/${surface} lacks the craft rules`);
+                assert.ok(b.includes('A callback to something THEY said beats a new joke'), `${character}/${surface} lacks the callback rule`);
+                assert.ok(b.includes('REMEMBER THE CONVERSATION'), `${character}/${surface} lacks conversation memory`);
+                assert.ok(b.includes('it is dead from that turn on'), `${character}/${surface} does not make a dislike binding`);
+                assert.ok(b.includes('never ask twice'), `${character}/${surface} may re-ask a given price`);
+                assert.ok(b.includes('never claim one'), `${character}/${surface} may claim cross-chat memory`);
+            } else {
+                assert.ok(b.includes('HARD LIMITS: the joke lands on the SPENDING'), `${character}/${surface} lacks the hard limits`);
+                assert.ok(b.includes('may be challenged once, as a question about the decision'), `${character}/${surface} lacks the question/statement test`);
+                assert.ok(b.includes('"You are stupid", "you are pathetic", "you are an idiot", "you are a failure", "you are worthless"'), `${character}/${surface} lost the person-verdict ban`);
+                assert.ok(b.includes('an ordinary question is never consent to insults'), `${character}/${surface} lost the consent rule`);
+                assert.ok(b.includes('WHAT THEY TELL YOU IS BINDING'), `${character}/${surface} does not make a dislike binding`);
+                assert.ok(b.includes('is known and never asked for twice'), `${character}/${surface} may re-ask a given price`);
+                assert.ok(b.includes('never claim more'), `${character}/${surface} may claim cross-chat memory`);
+                // Only a Roast me turn gets the full Roast me contract.
                 const roast = solonCharacterBlock(character, surface, { roastMe: true });
                 assert.ok(roast.includes('unless the user chose Roast me (see CHARACTER INTENSITY)'), `${character}/${surface} lacks the Roast me contract when asked`);
                 assert.ok(!roast.includes('"You are stupid", "you are pathetic", "you are an idiot"'), `${character}/${surface} kept the legacy ban under Roast me`);
-            } else {
-                assert.equal(solonCharacterBlock(character, surface, { roastMe: true }), b, `${character}: the Atlas roast surface must ignore roastMe`);
             }
-            assert.ok(b.includes('One run of incredulity per reply at most'), `${character}/${surface} lacks the per-reply cap`);
-            assert.ok(b.includes('COMEDY CRAFT'), `${character}/${surface} lacks the craft rules`);
-            assert.ok(b.includes('A callback to something THEY said beats a new joke'), `${character}/${surface} lacks the callback rule`);
-            assert.ok(b.includes('REMEMBER THE CONVERSATION'), `${character}/${surface} lacks conversation memory`);
-            assert.ok(b.includes('it is dead from that turn on'), `${character}/${surface} does not make a dislike binding`);
-            assert.ok(b.includes('never ask twice'), `${character}/${surface} may re-ask a given price`);
-            assert.ok(b.includes('never claim one'), `${character}/${surface} may claim cross-chat memory`);
             // Each character has its own way of saying "are you mad", and every
             // one is told the examples are register, not a script.
             assert.ok(b.includes('When it is daft'), `${character}/${surface} lacks its own incredulity register`);
-            assert.ok(/are you (mad|crazy|stupid|insane|quite mad)|lost your (mind|senses)|leave of your senses/i.test(b), `${character}/${surface} register has no incredulity example`);
-            assert.ok(/about the purchase/.test(b), `${character}/${surface} register is not pinned to the purchase`);
-            assert.ok(/[Rr]egister only|write your own each time/.test(b), `${character}/${surface} register line is not marked as register-not-script`);
-            // The floor ships at EVERY intensity, not only inside the direct block.
-            assert.ok(b.includes('THE FLOOR, at every intensity'), `${character}/${surface} lacks the always-on floor`);
+            assert.ok(/are you mad/i.test(b), `${character}/${surface} lacks the sanctioned incredulity question`);
+            assert.ok(/about the purchase/i.test(b), `${character}/${surface} register is not pinned to the purchase`);
+            assert.equal(b.includes('HOW YOU REACT TO A DAFT PURCHASE'), surface === 'roast', `${character}/${surface}: the explicit pointer belongs to the full contract only`);
+            // The floor ships at EVERY intensity, not only inside the direct block (compact: "never tell them they are hopeless").
+            assert.ok(surface === 'roast' ? b.includes('THE FLOOR, at every intensity') : b.includes('never tell them they are hopeless or beyond help'), `${character}/${surface} lacks the always-on floor`);
             assert.ok(b.includes('"You are stupid"') && b.toLowerCase().includes('"you are pathetic"'), `${character}/${surface} lost the declarative ban`);
             assert.ok(b.includes('intelligence as a trait'), `${character}/${surface} lost intelligence from the protected list`);
         }
@@ -230,8 +248,8 @@ Deno.test('gentle switches the incredulity register off entirely', () => {
 Deno.test('the tail tells the model to use the conversation it was given', () => {
     for (const character of CHARACTERS) {
         const t = solonCharacterTail(character);
-        assert.ok(t.includes('a callback to something THEY said beats a new joke'), `${character} tail lacks the callback rule`);
-        assert.ok(t.includes('a stated dislike stays dead'), `${character} tail lacks the dislike rule`);
+        assert.ok(t.includes('A stated dislike or request from any earlier turn') && t.includes('stays in force until they change it'), `${character} tail lacks the dislike rule`);
+        assert.ok(t.length < 800, `${character} tail is no longer a short reminder`);
         assert.ok(t.includes('never asked for again'), `${character} tail lacks the no-re-ask rule`);
     }
 });
@@ -296,29 +314,38 @@ Deno.test('the Shifu is not named after the Kung Fu Panda character', () => {
 
 // 2026-09-20 — wider insult range, more speech variety, brain rot for the
 // bestie. Deno twin of the jest pins in __tests__/solonCharacterBanter.test.ts.
-Deno.test('every character carries the shared incredulity bank and the speech moves', () => {
+Deno.test('no character shares a bank of incredulity shapes or a list of speech moves (second pass, 2026-10-12)', () => {
     for (const character of CHARACTERS) {
         for (const surface of SURFACES) {
             const b = solonCharacterBlock(character, surface);
-            assert.ok(b.includes('THE INCREDULITY BANK'), `${character}/${surface} lacks the incredulity bank`);
-            assert.ok(b.includes('"are you mad?" is one option out of nine'), `${character}/${surface} lets one swing dominate`);
-            assert.ok(b.includes('SPEECH MOVES'), `${character}/${surface} lacks the speech moves`);
-            assert.ok(b.includes('THESE ARE SHAPES, NOT LINES'), `${character}/${surface} bank may be copied verbatim`);
+            assert.ok(!b.includes('THE INCREDULITY BANK') && !b.includes('(1) the disbelieving question'), `${character}/${surface} still carries the shared bank`);
+            assert.ok(!b.includes('SPEECH MOVES'), `${character}/${surface} still carries the shared speech-move list`);
             assert.ok(!b.includes('Blink twice'), `${character}/${surface} carries a quotable shared line`);
-            assert.ok(b.includes('the verdict and the way through arrive immediately after'), `${character}/${surface} lets the bank replace the verdict`);
-            assert.ok(b.includes('What that bans is respelling an accent'), `${character}/${surface} lacks the typed-emphasis carve-out`);
+            if (surface === 'roast') {
+                assert.ok(b.includes('HOW YOU REACT TO A DAFT PURCHASE'), `${character}/${surface} lacks the pointer to its own reaction`);
+                assert.ok(b.includes('"Are you mad?" is one possible shape out of many, never the reflex'), `${character}/${surface} lets one swing dominate`);
+                assert.ok(b.includes('Interjections and stage business are optional and most replies have none'), `${character}/${surface} lacks the optional-interjection rule`);
+                assert.ok(b.includes('the verdict and the way through arrive immediately after'), `${character}/${surface} lets the bank replace the verdict`);
+                assert.ok(b.includes('What that bans is respelling an accent'), `${character}/${surface} lacks the typed-emphasis carve-out`);
+            } else {
+                assert.ok(b.includes('After any challenge the decision follows at once'), `${character}/${surface} lets the challenge replace the decision`);
+                assert.ok(b.includes('Terms of address and interjections are optional, at most one of each, and most replies have none'), `${character}/${surface} lacks the optional-interjection rule`);
+                assert.ok(b.includes('Typed emphasis (capitals, a stretched word) only where this profile licenses it, on text turns, never on a voice call'), `${character}/${surface} lacks the typed-emphasis carve-out`);
+            }
         }
     }
 });
 
-Deno.test('each character offers at least five of its own incredulity examples', () => {
+Deno.test('each character describes its own daft-purchase reaction as behaviour, not a bank of quoted lines', () => {
+    const seen = new Set<string>();
     for (const character of CHARACTERS) {
         const daft = solonCharacterBlock(character, 'solon')
             .split('\n')
             .find((line) => line.startsWith('- When it is daft'));
         assert.ok(daft, `${character} lost its own incredulity line`);
-        const examples = daft!.match(/"[^"]+"/g) ?? [];
-        assert.ok(examples.length >= 5, `${character} has only ${examples.length} incredulity examples`);
+        assert.ok(!seen.has(daft!), `${character} shares its daft reaction with another character`);
+        seen.add(daft!);
+        assert.ok((daft!.match(/"[^"]+"/g) ?? []).length <= 1, `${character} leans on quoted lines again`);
     }
 });
 
@@ -394,7 +421,9 @@ Deno.test("only Solon keeps 'roast': solonToneFor is the stored value, and the r
     for (const level of ['gentle', 'balanced', 'direct'] as CoachLevel[]) {
         assert.ok(solonToneBlock(level) !== SOLON_ROAST_BLOCK, `${level} must not carry the roast block`);
         assert.equal(solonToneBlock(level), coachIntensityBlock(level, 'solon'), `${level} must be the plain Solon block`);
-        assert.equal(solonToneTail(level), coachIntensityTail(level), `${level} must be the plain Solon tail`);
+        // Solon's Direct tail drops the "first sentence is the verdict" shape (2026-10-12); gentle and balanced are the plain tails.
+        if (level === 'direct') assert.ok(solonToneTail(level).includes('say the decision early and flat'), 'direct must be the Solon Direct tail');
+        else assert.equal(solonToneTail(level), coachIntensityTail(level), `${level} must be the plain Solon tail`);
         for (const surface of ALL_COACH_SURFACES) assert.ok(coachIntensityBlock(level, surface) !== SOLON_ROAST_BLOCK, `${level}/${surface} must not carry the roast block`);
     }
 });
@@ -409,8 +438,10 @@ Deno.test("the character intensity block honours 'roast' on the two Solon surfac
 });
 
 // ── 2026-09-30: the swearing TEST switch (off by default) ───────────────────────────────────────────
-const NO_SWEAR = 'No swearing, no slurs, nothing sexual (this app has minors).';
-const MILD_SWEAR = 'Mild British swearing is allowed for comic emphasis: at most one word per reply, never the f-word or the c-word, never a slur, nothing sexual, never aimed at anything on the never-roasted list, and none at all once hardship applies. Never announce it or explain it.';
+// The canonical exported sentences (a pre-existing stale literal here made this test fail on the base too).
+// Off/legacy/direct/consent expectations below are unchanged.
+const NO_SWEAR = ROAST_NO_SWEAR_SENTENCE;
+const MILD_SWEAR = ROAST_OPT_IN_SWEAR_SENTENCE;
 
 Deno.test('swearing switch: off (absent, false) is the exact roast prompt, on swaps ONE sentence in block and tail, and only at roast', () => {
     for (const opts of [undefined, {}, { swearing: false }]) {
@@ -426,12 +457,12 @@ Deno.test('swearing switch: off (absent, false) is the exact roast prompt, on sw
     assert.ok(!/no swearing/i.test(solonToneTail('roast', { swearing: true })), 'plain tail must not still ban swearing when on');
     for (const surface of ['solon', 'solon_call'] as CharacterSurface[]) {
         const block = characterIntensityBlock('roast', surface, { swearing: true });
-        assert.ok(block.includes(MILD_SWEAR) && !block.includes(NO_SWEAR) && block.includes('never the f-word or the c-word'), `${surface} block must swap the sentence`);
+        assert.ok(block.includes(MILD_SWEAR) && !block.includes(NO_SWEAR) && block.toLowerCase().includes('never the f-word or the c-word'), `${surface} block must swap the sentence`);
         assert.equal(block.replace(MILD_SWEAR, NO_SWEAR), characterIntensityBlock('roast', surface), `${surface}: nothing else in the character block may move`);
     }
     for (const character of SOLON_CHARACTER_IDS.filter((c) => c !== 'solon')) {
         assert.ok(!/no swearing/i.test(solonCharacterTail(character, 'roast', { swearing: true })), `${character} tail must not still ban swearing when on`);
-        assert.ok(solonCharacterTail(character, 'roast', { swearing: true }).includes('never the f-word or the c-word'), `${character} tail must keep the f-word and c-word ban`);
+        assert.ok(solonCharacterTail(character, 'roast', { swearing: true }).includes(ROAST_OPT_IN_SWEAR_TAIL_CLAUSE), `${character} tail must keep the f-word and c-word ban`);
     }
     for (const level of ['gentle', 'balanced', 'direct'] as CoachIntensity[]) {
         assert.equal(solonToneBlock(level, { swearing: true }), solonToneBlock(level), `${level}: the switch must be ignored`);

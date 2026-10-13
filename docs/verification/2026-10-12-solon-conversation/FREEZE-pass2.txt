@@ -1,0 +1,4 @@
+NOT A FREEZE. Relabelled as a LATE AUDIT.
+The original header of this file said "written BEFORE any second-candidate model call". That was wrong: it was written at 2026-10-12T19:39:30Z, after the 19:29:44Z-19:31:59Z model calls.
+Real chronology, the verified hashes, and the one-case difference this late offline run produced: see LATE-AUDIT-pass2.md.
+(Original hash lines are preserved in LATE-AUDIT-pass2.md; remove this stub with: rm docs/verification/2026-10-12-solon-conversation/FREEZE-pass2.txt)

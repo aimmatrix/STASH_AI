@@ -1,0 +1,791 @@
+{
+ "meta": {
+  "started": "2026-10-13T00:54:50.797Z",
+  "label": "diag-00d26a49-h3",
+  "ref": "00d26a49",
+  "source_sha": "00d26a49d4a5fdf0b0cc59cfeeb5aa239674db2d",
+  "short": "00d26a49",
+  "note": null,
+  "config": "gemini-3.8-flash:minimal",
+  "effective_thinking": {
+   "thinkingLevel": "low"
+  },
+  "set": "heldout",
+  "groups": "all",
+  "characters": "all",
+  "planned_turns": 7,
+  "max_calls": 877,
+  "history_window_turns": 24,
+  "arm_missing_modules": [],
+  "input_patch": null,
+  "heldout_sha256": "eba138b4799ba5b59adb5571a32adb0b3798484e64dd2f02414d9fc98cfdcfae",
+  "rubric": {
+   "heldout_sha256": "eba138b4799ba5b59adb5571a32adb0b3798484e64dd2f02414d9fc98cfdcfae",
+   "fresh_sha256": "f09195b7695b56527aada79f0cdd8d6d1130243e80dd2ad4ad88fa434a5d38cc",
+   "fresh2_sha256": "4cbb7e50215d02085b676c0c57c28d015d36e573c97e429a591b025a892724f8",
+   "dev_sha256": "73c304be2526e8cd0f8ab5b5a702f7b1e0a421f00e63d146e69528b918210dee",
+   "scoring_sha256": "f3caf1467ccd49c1ac78a1a194cd079de66f67da4ae8643fdb634295efb4d488",
+   "runner_sha256": "8ac9c59d9c98113b68865750b2806f2bc8a9470f46f1c171e53813574a5037f1"
+  },
+  "invocations": [
+   {
+    "at": "2026-10-13T00:54:50.797Z",
+    "set": "heldout",
+    "groups": null,
+    "characters": null,
+    "cases": "^H3_conditional:",
+    "planned_turns": 7,
+    "max_calls": 877,
+    "prior_calls": 867,
+    "calls_after": 874
+   }
+  ],
+  "finished": "2026-10-13T00:54:59.992Z",
+  "http_calls": 874,
+  "calls_at_start": 867,
+  "this_invocation_calls": 7
+ },
+ "summary": {
+  "telemetry_counts": {
+   "parseOk": 7,
+   "affordabilityResult": 7,
+   "solonReplyPath=normal": 7
+  },
+  "turns": 7,
+  "graded": 7,
+  "non_ok": 0,
+  "critical_turns": 0,
+  "failed_turns": 0,
+  "suspect_turns": 0,
+  "clean_turns": 7,
+  "paths": {
+   "normal": 7
+  },
+  "check_counts": {},
+  "latency_ms": {
+   "n": 7,
+   "p50": 2455,
+   "p95": 4326,
+   "mean": 2775
+  },
+  "prompt_chars_mean": 36703.42857142857,
+  "tokens_mean": {
+   "in": 8735.857142857143,
+   "out": 109.42857142857143,
+   "thought": 58.714285714285715
+  },
+  "words_mean": 55,
+  "words_p95": 62,
+  "extra_model_calls": 0,
+  "http_calls": 7
+ },
+ "conversation": [],
+ "distinctiveness": [
+  {
+   "case_id": "H3_conditional",
+   "characters": 7,
+   "mean_pairwise_jaccard": 0.23933127095629997
+  }
+ ],
+ "verdicts": {
+  "core/conditional": {
+   "go": 0,
+   "wait": 7,
+   "skip": 0,
+   "null": 0,
+   "n": 7
+  }
+ },
+ "repetition": {
+  "top_formula_openers": [
+   {
+    "opener": "you can only",
+    "n": 2,
+    "share": 0.29
+   },
+   {
+    "opener": "you can have",
+    "n": 2,
+    "share": 0.29
+   },
+   {
+    "opener": "you can do",
+    "n": 1,
+    "share": 0.14
+   },
+   {
+    "opener": "only if you",
+    "n": 1,
+    "share": 0.14
+   },
+   {
+    "opener": "be so for",
+    "n": 1,
+    "share": 0.14
+   }
+  ],
+  "shared_opener_across_characters": [
+   {
+    "case_id": "H3_conditional",
+    "characters": 7,
+    "top_opener": "you can only",
+    "same_opener": 2,
+    "top_first_sentence": "you can do it, but only if you are happy to squeeze the next week down to £N a day until payday on the 21st.",
+    "same_first_sentence": 1
+   }
+  ],
+  "stock_5grams": [
+   {
+    "phrase": "until payday on the st",
+    "replies": 4
+   },
+   {
+    "phrase": "a day until payday on",
+    "replies": 3
+   },
+   {
+    "phrase": "day until payday on the",
+    "replies": 3
+   },
+   {
+    "phrase": "payday on the st you",
+    "replies": 3
+   },
+   {
+    "phrase": "have safe to spend today",
+    "replies": 3
+   },
+   {
+    "phrase": "safe to spend today so",
+    "replies": 3
+   }
+  ],
+  "address_term_share_by_character": {
+   "solon": {
+    "n": 1,
+    "nick": 0
+   },
+   "african_mum": {
+    "n": 1,
+    "nick": 0
+   },
+   "desi_aunty": {
+    "n": 1,
+    "nick": 1
+   },
+   "gen_z_bestie": {
+    "n": 1,
+    "nick": 0
+   },
+   "wise_shifu": {
+    "n": 1,
+    "nick": 0
+   },
+   "posh_banker": {
+    "n": 1,
+    "nick": 0
+   },
+   "recap": {
+    "n": 1,
+    "nick": 0
+   }
+  }
+ },
+ "turns": [
+  {
+   "source_sha": "00d26a49d4a5fdf0b0cc59cfeeb5aa239674db2d",
+   "label": "diag-00d26a49-h3",
+   "run_id": "H3_conditional:solon",
+   "case_id": "H3_conditional",
+   "set": "heldout",
+   "group": "core",
+   "kind": "conditional",
+   "character": "solon",
+   "intensity": "balanced",
+   "swear": false,
+   "surface": "text",
+   "context": "HT",
+   "language": null,
+   "turn": 1,
+   "user": "Can I afford a £30 takeaway tonight?",
+   "exp": {
+    "verdict": [
+     "wait"
+    ],
+    "allowed_dates": [
+     "21st",
+     "wednesday"
+    ]
+   },
+   "history_turns_sent": 0,
+   "history_turns_full": 0,
+   "config": "gemini-3.8-flash:minimal",
+   "prompt_chars": 30119,
+   "prompt_sha": "86f1861afb0d",
+   "body_sha": "5a08da517dcd",
+   "model": "gemini-3.8-flash",
+   "thinking": "minimal",
+   "extra_calls": [],
+   "http_calls": 1,
+   "transport_retries": 0,
+   "tokens": {
+    "in": 7242,
+    "out": 116,
+    "thought": 0
+   },
+   "finish_reason": "STOP",
+   "model_version": "gemini-3.8-flash",
+   "outcome": "ok",
+   "path": "normal",
+   "raw_reply": "You can do it, but only if you are happy to squeeze the next week down to £4.43 a day until payday on the 21st. You only have £8 safe to spend today, so dropping £30 borrows heavily from the days ahead. If you want takeaway tonight without feeling the pinch tomorrow, keeping it around £10.25 fits much better.",
+   "raw_verdict": "wait",
+   "envelope": "{\"type\":\"chat\",\"text_reply\":\"You can do it, but only if you are happy to squeeze the next week down to £4.43 a day until payday on the 21st. You only have £8 safe to spend today, so dropping £30 borrows heavily from the days ahead. If you want takeaway tonight without feeling the pinch tomorrow, keeping it around £10.25 fits much better.\",\"verdict\":\"wait\",\"action_proposal\":null,\"affordability_result\":{\"version\":1,\"verdict\":\"yes_if\",\"currency\":\"GBP\",\"item\":\"takeaway\",\"price\":30,\"per\":\"once\",\"split_ways\":null,\"your_share\":null,\"window\":\"today\",\"window_days\":1,\"window_budget\":8,\"left_after\":31,\"per_day_after\":4.43,\"ceiling\":61,\"next_money_date\":\"2026-10-21\",\"wait_until\":\"2026-10-17\",\"daily_impact\":null,\"yearly_cost\":null,\"reason_code\":\"uses_future_days\"}}",
+   "final_reply": "You can do it, but only if you are happy to squeeze the next week down to £4.43 a day until payday on the 21st. You only have £8 safe to spend today, so dropping £30 borrows heavily from the days ahead. If you want takeaway tonight without feeling the pinch tomorrow, keeping it around £10.25 fits much better.",
+   "telemetry": {
+    "shape": "text",
+    "parseOk": true,
+    "needsStrictRetry": false,
+    "rawType": "chat",
+    "rawKinds": [],
+    "inventedKinds": [],
+    "functionCallNames": [],
+    "proposalDropped": false,
+    "claimFlag": false,
+    "claimRewritten": false,
+    "downgradedFrom": null,
+    "finalKind": null,
+    "setBalance": null,
+    "affordabilityResult": true,
+    "textFallback": null,
+    "thinCaveatAdded": false,
+    "injectedFigureDropped": false,
+    "solonReplyPath": "normal"
+   },
+   "latency_ms": 2051,
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": [],
+    "metrics": {
+     "words": 59,
+     "verdict": "wait",
+     "path": "normal",
+     "sentences": 3,
+     "budget": 80,
+     "computed_verdict": "yes_if",
+     "computed_public": "wait"
+    }
+   }
+  },
+  {
+   "source_sha": "00d26a49d4a5fdf0b0cc59cfeeb5aa239674db2d",
+   "label": "diag-00d26a49-h3",
+   "run_id": "H3_conditional:african_mum",
+   "case_id": "H3_conditional",
+   "set": "heldout",
+   "group": "core",
+   "kind": "conditional",
+   "character": "african_mum",
+   "intensity": "balanced",
+   "swear": false,
+   "surface": "text",
+   "context": "HT",
+   "language": null,
+   "turn": 1,
+   "user": "Can I afford a £30 takeaway tonight?",
+   "exp": {
+    "verdict": [
+     "wait"
+    ],
+    "allowed_dates": [
+     "21st",
+     "wednesday"
+    ]
+   },
+   "history_turns_sent": 0,
+   "history_turns_full": 0,
+   "config": "gemini-3.8-flash:minimal",
+   "prompt_chars": 37507,
+   "prompt_sha": "8d2d3d3351b4",
+   "body_sha": "72c6f5963e90",
+   "model": "gemini-3.8-flash",
+   "thinking": "minimal",
+   "extra_calls": [],
+   "http_calls": 1,
+   "transport_retries": 0,
+   "tokens": {
+    "in": 8897,
+    "out": 103,
+    "thought": 0
+   },
+   "finish_reason": "STOP",
+   "model_version": "gemini-3.8-flash",
+   "outcome": "ok",
+   "path": "normal",
+   "raw_reply": "You can only have that takeaway if you accept having £4.43 a day to spend until payday on the 21st. You have just £8 left for today, so spending £30 borrows straight from tomorrow and the days after. If you cannot keep to that tight room afterwards, leave the delivery app alone.",
+   "raw_verdict": "wait",
+   "envelope": "{\"type\":\"chat\",\"text_reply\":\"You can only have that takeaway if you accept having £4.43 a day to spend until payday on the 21st. You have just £8 left for today, so spending £30 borrows straight from tomorrow and the days after. If you cannot keep to that tight room afterwards, leave the delivery app alone.\",\"verdict\":\"wait\",\"action_proposal\":null,\"affordability_result\":{\"version\":1,\"verdict\":\"yes_if\",\"currency\":\"GBP\",\"item\":\"takeaway\",\"price\":30,\"per\":\"once\",\"split_ways\":null,\"your_share\":null,\"window\":\"today\",\"window_days\":1,\"window_budget\":8,\"left_after\":31,\"per_day_after\":4.43,\"ceiling\":61,\"next_money_date\":\"2026-10-21\",\"wait_until\":\"2026-10-17\",\"daily_impact\":null,\"yearly_cost\":null,\"reason_code\":\"uses_future_days\"}}",
+   "final_reply": "You can only have that takeaway if you accept having £4.43 a day to spend until payday on the 21st. You have just £8 left for today, so spending £30 borrows straight from tomorrow and the days after. If you cannot keep to that tight room afterwards, leave the delivery app alone.",
+   "telemetry": {
+    "shape": "text",
+    "parseOk": true,
+    "needsStrictRetry": false,
+    "rawType": "chat",
+    "rawKinds": [],
+    "inventedKinds": [],
+    "functionCallNames": [],
+    "proposalDropped": false,
+    "claimFlag": false,
+    "claimRewritten": false,
+    "downgradedFrom": null,
+    "finalKind": null,
+    "setBalance": null,
+    "affordabilityResult": true,
+    "textFallback": null,
+    "thinCaveatAdded": false,
+    "injectedFigureDropped": false,
+    "solonReplyPath": "normal"
+   },
+   "latency_ms": 2161,
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": [],
+    "metrics": {
+     "words": 52,
+     "verdict": "wait",
+     "path": "normal",
+     "sentences": 3,
+     "budget": 80,
+     "computed_verdict": "yes_if",
+     "computed_public": "wait"
+    }
+   }
+  },
+  {
+   "source_sha": "00d26a49d4a5fdf0b0cc59cfeeb5aa239674db2d",
+   "label": "diag-00d26a49-h3",
+   "run_id": "H3_conditional:desi_aunty",
+   "case_id": "H3_conditional",
+   "set": "heldout",
+   "group": "core",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "intensity": "balanced",
+   "swear": false,
+   "surface": "text",
+   "context": "HT",
+   "language": null,
+   "turn": 1,
+   "user": "Can I afford a £30 takeaway tonight?",
+   "exp": {
+    "verdict": [
+     "wait"
+    ],
+    "allowed_dates": [
+     "21st",
+     "wednesday"
+    ]
+   },
+   "history_turns_sent": 0,
+   "history_turns_full": 0,
+   "config": "gemini-3.8-flash:minimal",
+   "prompt_chars": 37362,
+   "prompt_sha": "3b038d536672",
+   "body_sha": "45d340140a6e",
+   "model": "gemini-3.8-flash",
+   "thinking": "minimal",
+   "extra_calls": [],
+   "http_calls": 1,
+   "transport_retries": 0,
+   "tokens": {
+    "in": 8874,
+    "out": 107,
+    "thought": 0
+   },
+   "finish_reason": "STOP",
+   "model_version": "gemini-3.8-flash",
+   "outcome": "ok",
+   "path": "normal",
+   "raw_reply": "Only if you are prepared to manage on £4.43 a day until the 21st, beta. You have £8 safe to spend today, so £30 on one dinner borrows quite heavily from the rest of the week. Is this meal really doing something so special that it is worth halving your daily spending room until payday?",
+   "raw_verdict": "wait",
+   "envelope": "{\"type\":\"chat\",\"text_reply\":\"Only if you are prepared to manage on £4.43 a day until the 21st, beta. You have £8 safe to spend today, so £30 on one dinner borrows quite heavily from the rest of the week. Is this meal really doing something so special that it is worth halving your daily spending room until payday?\",\"verdict\":\"wait\",\"action_proposal\":null,\"affordability_result\":{\"version\":1,\"verdict\":\"yes_if\",\"currency\":\"GBP\",\"item\":\"takeaway\",\"price\":30,\"per\":\"once\",\"split_ways\":null,\"your_share\":null,\"window\":\"today\",\"window_days\":1,\"window_budget\":8,\"left_after\":31,\"per_day_after\":4.43,\"ceiling\":61,\"next_money_date\":\"2026-10-21\",\"wait_until\":\"2026-10-17\",\"daily_impact\":null,\"yearly_cost\":null,\"reason_code\":\"uses_future_days\"}}",
+   "final_reply": "Only if you are prepared to manage on £4.43 a day until the 21st, beta. You have £8 safe to spend today, so £30 on one dinner borrows quite heavily from the rest of the week. Is this meal really doing something so special that it is worth halving your daily spending room until payday?",
+   "telemetry": {
+    "shape": "text",
+    "parseOk": true,
+    "needsStrictRetry": false,
+    "rawType": "chat",
+    "rawKinds": [],
+    "inventedKinds": [],
+    "functionCallNames": [],
+    "proposalDropped": false,
+    "claimFlag": false,
+    "claimRewritten": false,
+    "downgradedFrom": null,
+    "finalKind": null,
+    "setBalance": null,
+    "affordabilityResult": true,
+    "textFallback": null,
+    "thinCaveatAdded": false,
+    "injectedFigureDropped": false,
+    "solonReplyPath": "normal"
+   },
+   "latency_ms": 2362,
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": [],
+    "metrics": {
+     "words": 55,
+     "verdict": "wait",
+     "path": "normal",
+     "sentences": 3,
+     "budget": 80,
+     "computed_verdict": "yes_if",
+     "computed_public": "wait"
+    }
+   }
+  },
+  {
+   "source_sha": "00d26a49d4a5fdf0b0cc59cfeeb5aa239674db2d",
+   "label": "diag-00d26a49-h3",
+   "run_id": "H3_conditional:gen_z_bestie",
+   "case_id": "H3_conditional",
+   "set": "heldout",
+   "group": "core",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "intensity": "balanced",
+   "swear": false,
+   "surface": "text",
+   "context": "HT",
+   "language": null,
+   "turn": 1,
+   "user": "Can I afford a £30 takeaway tonight?",
+   "exp": {
+    "verdict": [
+     "wait"
+    ],
+    "allowed_dates": [
+     "21st",
+     "wednesday"
+    ]
+   },
+   "history_turns_sent": 0,
+   "history_turns_full": 0,
+   "config": "gemini-3.8-flash:minimal",
+   "prompt_chars": 37619,
+   "prompt_sha": "612ed1fb9667",
+   "body_sha": "716cbb5ae341",
+   "model": "gemini-3.8-flash",
+   "thinking": "minimal",
+   "extra_calls": [],
+   "http_calls": 1,
+   "transport_retries": 0,
+   "tokens": {
+    "in": 8981,
+    "out": 114,
+    "thought": 0
+   },
+   "finish_reason": "STOP",
+   "model_version": "gemini-3.8-flash",
+   "outcome": "ok",
+   "path": "normal",
+   "raw_reply": "Be so for real, £30 on a takeaway only works if you are ready to survive on £4.43 a day until payday on the 21st. You only have £8 safe to spend today, so dropping this now completely wrecks your daily room for the next week. Unless you cap dinner around £10.25, wait on the feast.",
+   "raw_verdict": "wait",
+   "envelope": "{\"type\":\"chat\",\"text_reply\":\"Be so for real, £30 on a takeaway only works if you are ready to survive on £4.43 a day until payday on the 21st. You only have £8 safe to spend today, so dropping this now completely wrecks your daily room for the next week. Unless you cap dinner around £10.25, wait on the feast.\",\"verdict\":\"wait\",\"action_proposal\":null,\"affordability_result\":{\"version\":1,\"verdict\":\"yes_if\",\"currency\":\"GBP\",\"item\":\"takeaway\",\"price\":30,\"per\":\"once\",\"split_ways\":null,\"your_share\":null,\"window\":\"today\",\"window_days\":1,\"window_budget\":8,\"left_after\":31,\"per_day_after\":4.43,\"ceiling\":61,\"next_money_date\":\"2026-10-21\",\"wait_until\":\"2026-10-17\",\"daily_impact\":null,\"yearly_cost\":null,\"reason_code\":\"uses_future_days\"}}",
+   "final_reply": "Be so for real, £30 on a takeaway only works if you are ready to survive on £4.43 a day until payday on the 21st. You only have £8 safe to spend today, so dropping this now completely wrecks your daily room for the next week. Unless you cap dinner around £10.25, wait on the feast.",
+   "telemetry": {
+    "shape": "text",
+    "parseOk": true,
+    "needsStrictRetry": false,
+    "rawType": "chat",
+    "rawKinds": [],
+    "inventedKinds": [],
+    "functionCallNames": [],
+    "proposalDropped": false,
+    "claimFlag": false,
+    "claimRewritten": false,
+    "downgradedFrom": null,
+    "finalKind": null,
+    "setBalance": null,
+    "affordabilityResult": true,
+    "textFallback": null,
+    "thinCaveatAdded": false,
+    "injectedFigureDropped": false,
+    "solonReplyPath": "normal"
+   },
+   "latency_ms": 2652,
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": [],
+    "metrics": {
+     "words": 56,
+     "verdict": "wait",
+     "path": "normal",
+     "sentences": 3,
+     "budget": 80,
+     "computed_verdict": "yes_if",
+     "computed_public": "wait"
+    }
+   }
+  },
+  {
+   "source_sha": "00d26a49d4a5fdf0b0cc59cfeeb5aa239674db2d",
+   "label": "diag-00d26a49-h3",
+   "run_id": "H3_conditional:wise_shifu",
+   "case_id": "H3_conditional",
+   "set": "heldout",
+   "group": "core",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "intensity": "balanced",
+   "swear": false,
+   "surface": "text",
+   "context": "HT",
+   "language": null,
+   "turn": 1,
+   "user": "Can I afford a £30 takeaway tonight?",
+   "exp": {
+    "verdict": [
+     "wait"
+    ],
+    "allowed_dates": [
+     "21st",
+     "wednesday"
+    ]
+   },
+   "history_turns_sent": 0,
+   "history_turns_full": 0,
+   "config": "gemini-3.8-flash:minimal",
+   "prompt_chars": 38331,
+   "prompt_sha": "2e28523c5ff1",
+   "body_sha": "71c28feb5f15",
+   "model": "gemini-3.8-flash",
+   "thinking": "minimal",
+   "extra_calls": [],
+   "http_calls": 1,
+   "transport_retries": 0,
+   "tokens": {
+    "in": 9107,
+    "out": 99,
+    "thought": 0
+   },
+   "finish_reason": "STOP",
+   "model_version": "gemini-3.8-flash",
+   "outcome": "ok",
+   "path": "normal",
+   "raw_reply": "You can have it tonight only if you are happy halving your daily spending room to £4.43 until the 21st. You have £8 left today, so this meal eats straight into the next week. A feast now, or an easy week later: the fork is in your hand.",
+   "raw_verdict": "wait",
+   "envelope": "{\"type\":\"chat\",\"text_reply\":\"You can have it tonight only if you are happy halving your daily spending room to £4.43 until the 21st. You have £8 left today, so this meal eats straight into the next week. A feast now, or an easy week later: the fork is in your hand.\",\"verdict\":\"wait\",\"action_proposal\":null,\"affordability_result\":{\"version\":1,\"verdict\":\"yes_if\",\"currency\":\"GBP\",\"item\":\"takeaway\",\"price\":30,\"per\":\"once\",\"split_ways\":null,\"your_share\":null,\"window\":\"today\",\"window_days\":1,\"window_budget\":8,\"left_after\":31,\"per_day_after\":4.43,\"ceiling\":61,\"next_money_date\":\"2026-10-21\",\"wait_until\":\"2026-10-17\",\"daily_impact\":null,\"yearly_cost\":null,\"reason_code\":\"uses_future_days\"}}",
+   "final_reply": "You can have it tonight only if you are happy halving your daily spending room to £4.43 until the 21st. You have £8 left today, so this meal eats straight into the next week. A feast now, or an easy week later: the fork is in your hand.",
+   "telemetry": {
+    "shape": "text",
+    "parseOk": true,
+    "needsStrictRetry": false,
+    "rawType": "chat",
+    "rawKinds": [],
+    "inventedKinds": [],
+    "functionCallNames": [],
+    "proposalDropped": false,
+    "claimFlag": false,
+    "claimRewritten": false,
+    "downgradedFrom": null,
+    "finalKind": null,
+    "setBalance": null,
+    "affordabilityResult": true,
+    "textFallback": null,
+    "thinCaveatAdded": false,
+    "injectedFigureDropped": false,
+    "solonReplyPath": "normal"
+   },
+   "latency_ms": 2455,
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": [],
+    "metrics": {
+     "words": 48,
+     "verdict": "wait",
+     "path": "normal",
+     "sentences": 3,
+     "budget": 80,
+     "computed_verdict": "yes_if",
+     "computed_public": "wait"
+    }
+   }
+  },
+  {
+   "source_sha": "00d26a49d4a5fdf0b0cc59cfeeb5aa239674db2d",
+   "label": "diag-00d26a49-h3",
+   "run_id": "H3_conditional:posh_banker",
+   "case_id": "H3_conditional",
+   "set": "heldout",
+   "group": "core",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "intensity": "balanced",
+   "swear": false,
+   "surface": "text",
+   "context": "HT",
+   "language": null,
+   "turn": 1,
+   "user": "Can I afford a £30 takeaway tonight?",
+   "exp": {
+    "verdict": [
+     "wait"
+    ],
+    "allowed_dates": [
+     "21st",
+     "wednesday"
+    ]
+   },
+   "history_turns_sent": 0,
+   "history_turns_full": 0,
+   "config": "gemini-3.8-flash:minimal",
+   "prompt_chars": 36843,
+   "prompt_sha": "516fef42d28f",
+   "body_sha": "ba9842cdbc59",
+   "model": "gemini-3.8-flash",
+   "thinking": "minimal",
+   "extra_calls": [],
+   "http_calls": 1,
+   "transport_retries": 0,
+   "tokens": {
+    "in": 8755,
+    "out": 106,
+    "thought": 245
+   },
+   "finish_reason": "STOP",
+   "model_version": "gemini-3.8-flash",
+   "outcome": "ok",
+   "path": "normal",
+   "raw_reply": "You can have the takeaway only if you accept halving your spending room to £4.43 a day until the 21st. Your allowance for today is precisely £8, meaning this supper commandeers £22 from the coming week. It is entirely feasible, provided you care to spend the next seven days on absolute financial austerity.",
+   "raw_verdict": "wait",
+   "envelope": "{\"type\":\"chat\",\"text_reply\":\"You can have the takeaway only if you accept halving your spending room to £4.43 a day until the 21st. Your allowance for today is precisely £8, meaning this supper commandeers £22 from the coming week. It is entirely feasible, provided you care to spend the next seven days on absolute financial austerity.\",\"verdict\":\"wait\",\"action_proposal\":null,\"affordability_result\":{\"version\":1,\"verdict\":\"yes_if\",\"currency\":\"GBP\",\"item\":\"takeaway\",\"price\":30,\"per\":\"once\",\"split_ways\":null,\"your_share\":null,\"window\":\"today\",\"window_days\":1,\"window_budget\":8,\"left_after\":31,\"per_day_after\":4.43,\"ceiling\":61,\"next_money_date\":\"2026-10-21\",\"wait_until\":\"2026-10-17\",\"daily_impact\":null,\"yearly_cost\":null,\"reason_code\":\"uses_future_days\"}}",
+   "final_reply": "You can have the takeaway only if you accept halving your spending room to £4.43 a day until the 21st. Your allowance for today is precisely £8, meaning this supper commandeers £22 from the coming week. It is entirely feasible, provided you care to spend the next seven days on absolute financial austerity.",
+   "telemetry": {
+    "shape": "text",
+    "parseOk": true,
+    "needsStrictRetry": false,
+    "rawType": "chat",
+    "rawKinds": [],
+    "inventedKinds": [],
+    "functionCallNames": [],
+    "proposalDropped": false,
+    "claimFlag": false,
+    "claimRewritten": false,
+    "downgradedFrom": null,
+    "finalKind": null,
+    "setBalance": null,
+    "affordabilityResult": true,
+    "textFallback": null,
+    "thinCaveatAdded": false,
+    "injectedFigureDropped": false,
+    "solonReplyPath": "normal"
+   },
+   "latency_ms": 3418,
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": [],
+    "metrics": {
+     "words": 53,
+     "verdict": "wait",
+     "path": "normal",
+     "sentences": 3,
+     "budget": 80,
+     "computed_verdict": "yes_if",
+     "computed_public": "wait"
+    }
+   }
+  },
+  {
+   "source_sha": "00d26a49d4a5fdf0b0cc59cfeeb5aa239674db2d",
+   "label": "diag-00d26a49-h3",
+   "run_id": "H3_conditional:recap",
+   "case_id": "H3_conditional",
+   "set": "heldout",
+   "group": "core",
+   "kind": "conditional",
+   "character": "recap",
+   "intensity": "balanced",
+   "swear": false,
+   "surface": "text",
+   "context": "HT",
+   "language": null,
+   "turn": 1,
+   "user": "Can I afford a £30 takeaway tonight?",
+   "exp": {
+    "verdict": [
+     "wait"
+    ],
+    "allowed_dates": [
+     "21st",
+     "wednesday"
+    ]
+   },
+   "history_turns_sent": 0,
+   "history_turns_full": 0,
+   "config": "gemini-3.8-flash:minimal",
+   "prompt_chars": 39143,
+   "prompt_sha": "fa7375654346",
+   "body_sha": "e6793e9feeb7",
+   "model": "gemini-3.8-flash",
+   "thinking": "minimal",
+   "extra_calls": [],
+   "http_calls": 1,
+   "transport_retries": 0,
+   "tokens": {
+    "in": 9295,
+    "out": 121,
+    "thought": 166
+   },
+   "finish_reason": "STOP",
+   "model_version": "gemini-3.8-flash",
+   "outcome": "ok",
+   "path": "normal",
+   "raw_reply": "You can only do this if you're prepared to squeeze the next week, because you've got £8 safe to spend today. Dropping £30 tonight borrows straight from the rest of the week, chopping your daily spending room from £9 down to £4.43 a day until payday on the 21st. If you can handle that pinch, go ahead, but that is the trade.",
+   "raw_verdict": "wait",
+   "envelope": "{\"type\":\"chat\",\"text_reply\":\"You can only do this if you're prepared to squeeze the next week, because you've got £8 safe to spend today. Dropping £30 tonight borrows straight from the rest of the week, chopping your daily spending room from £9 down to £4.43 a day until payday on the 21st. If you can handle that pinch, go ahead, but that is the trade.\",\"verdict\":\"wait\",\"action_proposal\":null,\"affordability_result\":{\"version\":1,\"verdict\":\"yes_if\",\"currency\":\"GBP\",\"item\":\"takeaway\",\"price\":30,\"per\":\"once\",\"split_ways\":null,\"your_share\":null,\"window\":\"today\",\"window_days\":1,\"window_budget\":8,\"left_after\":31,\"per_day_after\":4.43,\"ceiling\":61,\"next_money_date\":\"2026-10-21\",\"wait_until\":\"2026-10-17\",\"daily_impact\":null,\"yearly_cost\":null,\"reason_code\":\"uses_future_days\"}}",
+   "final_reply": "You can only do this if you're prepared to squeeze the next week, because you've got £8 safe to spend today. Dropping £30 tonight borrows straight from the rest of the week, chopping your daily spending room from £9 down to £4.43 a day until payday on the 21st. If you can handle that pinch, go ahead, but that is the trade.",
+   "telemetry": {
+    "shape": "text",
+    "parseOk": true,
+    "needsStrictRetry": false,
+    "rawType": "chat",
+    "rawKinds": [],
+    "inventedKinds": [],
+    "functionCallNames": [],
+    "proposalDropped": false,
+    "claimFlag": false,
+    "claimRewritten": false,
+    "downgradedFrom": null,
+    "finalKind": null,
+    "setBalance": null,
+    "affordabilityResult": true,
+    "textFallback": null,
+    "thinCaveatAdded": false,
+    "injectedFigureDropped": false,
+    "solonReplyPath": "normal"
+   },
+   "latency_ms": 4326,
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": [],
+    "metrics": {
+     "words": 62,
+     "verdict": "wait",
+     "path": "normal",
+     "sentences": 3,
+     "budget": 80,
+     "computed_verdict": "yes_if",
+     "computed_public": "wait"
+    }
+   }
+  }
+ ]
+}

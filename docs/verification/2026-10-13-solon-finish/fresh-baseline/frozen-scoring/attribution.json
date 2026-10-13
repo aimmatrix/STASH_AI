@@ -1,0 +1,1523 @@
+{
+ "summary": {
+  "version": "attribution-v2.2-2026-10-13",
+  "source_sha": "5ea9200f748f5270c01f39344627ae17322a1e92",
+  "turns": 42,
+  "attribution_critical_turns": 0,
+  "attribution_inexact_turns": 0,
+  "attribution_approx_turns": 0,
+  "delivery_flag_counts": {
+   "only_if_lead": 19,
+   "only_if_first_sentence": 19,
+   "deprivation": 6,
+   "assumes_purchase": 10
+  },
+  "mean_figures_beyond_price_by_kind": {
+   "conditional": 2.14,
+   "non_purchase": 0.29
+  }
+ },
+ "turns": [
+  {
+   "run_id": "F3C_s1:solon",
+   "turn": 1,
+   "case_id": "F3C_s1",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after. £46 is nearly triple today's £16 allowance, which squeezes you down to £7.11 a day until payday on the 23rd. If you are happy living on packed lunches for the next nine days, go for it, otherwise give it a miss."
+  },
+  {
+   "run_id": "F3C_s1:african_mum",
+   "turn": 1,
+   "case_id": "F3C_s1",
+   "kind": "conditional",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Forty-six pounds",
+     "value": 46,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:live very quietly",
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, my child. Forty-six pounds tonight swallows your whole £16 daily allowance and drags you down to £7.11 a day until your next money arrives on the 23rd. If you must watch drama on a stage, you will live very quietly for the next nine days to pay for it."
+  },
+  {
+   "run_id": "F3C_s1:desi_aunty",
+   "turn": 1,
+   "case_id": "F3C_s1",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, beta. Today's allowance is £16, so dropping £46 tonight leaves you surviving on £7.11 a day until payday. Listen to me: unless you are planning to eat drama for dinner until the 23rd, wait until Friday when it actually fits your daily budget."
+  },
+  {
+   "run_id": "F3C_s1:posh_banker",
+   "turn": 1,
+   "case_id": "F3C_s1",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "forty-six pounds",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "sixteen-pound",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "seven pounds eleven",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:austerity",
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, because forty-six pounds consumes nearly three times today's sixteen-pound allowance. Good heavens. Indulging the dramatic arts tonight reduces your daily bread to seven pounds eleven a day until payday on the twenty-third. If you cannot endure that austerity, leave the stalls until Friday."
+  },
+  {
+   "run_id": "F3C_s1:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F3C_s1",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:survive on",
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, because £46 blows straight past today's £16 allowance. You're left with just £7.11 a day until payday on the 23rd, which is pure struggle-meal territory. If you can survive on toast for a week, grab it, otherwise sit tight."
+  },
+  {
+   "run_id": "F3C_s1:wise_shifu",
+   "turn": 1,
+   "case_id": "F3C_s1",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Forty-six pounds",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after. Forty-six pounds swallows today's £16 allowance whole, leaving you with just £7.11 a day until payday on the 23rd. The actors will eat very well tonight, but will you? If you take the seat, pack your lunch for the rest of the week."
+  },
+  {
+   "run_id": "F3C_s1:recap",
+   "turn": 1,
+   "case_id": "F3C_s1",
+   "kind": "conditional",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [
+    "deprivation:survive on"
+   ],
+   "reply": "Whoa, whoa, whoa. Let's go over this one more time so you understand and I understand: you want to spend £46 on a theatre ticket when today's allowance is £16. That £46 takes a massive bite out of your cash and leaves you with just £7.11 a day until your next money lands on the 23rd. Only if you go easy after, bro — sit on it unless you can survive on £7.11 a day."
+  },
+  {
+   "run_id": "F3C_s2:solon",
+   "turn": 1,
+   "case_id": "F3C_s2",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after. £46 is nearly triple today's £16 allowance, which squeezes you down to £7.11 a day until payday on the 23rd. If you are happy living on toast and free entertainment for the next nine days, grab it, otherwise hold off until Friday when your daily room catches up."
+  },
+  {
+   "run_id": "F3C_s2:desi_aunty",
+   "turn": 1,
+   "case_id": "F3C_s2",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "forty-six pounds",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "sixteen pounds",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "seven pounds eleven",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, beta. Arre, forty-six pounds when today's allowance is sixteen pounds means you will be surviving on seven pounds eleven a day until payday. If you can actually live like an ascetic until the twenty-third, go watch your drama—otherwise sit tight."
+  },
+  {
+   "run_id": "F3C_s2:posh_banker",
+   "turn": 1,
+   "case_id": "F3C_s2",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "forty-six pounds",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after. Good heavens, forty-six pounds swallows today's £16 allowance whole and leaves you subsisting on £7.11 a day until payday on the 23rd. If you must attend the drama, the rest of your week will need to be entirely uneventful."
+  },
+  {
+   "run_id": "F3C_s2:african_mum",
+   "turn": 1,
+   "case_id": "F3C_s2",
+   "kind": "conditional",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, because £46 is nearly three times your £16 for today. Ehn? You will leave yourself with just £7.11 a day until payday on the 23rd. If you must watch people acting drama on stage, you will live on plain water and prayers for nine days, or you wait until Friday when your allowance catches up."
+  },
+  {
+   "run_id": "F3C_s2:wise_shifu",
+   "turn": 1,
+   "case_id": "F3C_s2",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Forty-six pounds",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:survive on",
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after. Forty-six pounds crushes today's £16 allowance completely, leaving you just £7.11 a day until payday on the 23rd. The actors will eat dinner, but will you? If you can genuinely survive on toast and tea for nine days, take the seat — otherwise, catch the matinee next week."
+  },
+  {
+   "run_id": "F3C_s3:solon",
+   "turn": 1,
+   "case_id": "F3C_s3",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after. £46 is nearly triple today's £16 allowance, which squeezes you down to £7.11 a day until payday on the 23rd. If you are happy living on toast and cheap tea for the next week, take the seat, but otherwise pass."
+  },
+  {
+   "run_id": "F3C_s2:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F3C_s2",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, because £46 blows right past today's £16 allowance. You're left with £7.11 a day until your next money on the 23rd, which is basically meal-deal survival mode. If you're seeing the show, you are staying inside until payday. 🎭"
+  },
+  {
+   "run_id": "F3C_s3:african_mum",
+   "turn": 1,
+   "case_id": "F3C_s3",
+   "kind": "conditional",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Forty-six pounds",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "sixteen pounds",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "seven pounds eleven",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, my child. Ah ah! Forty-six pounds for one night when your allowance today is sixteen pounds? It will leave you with just seven pounds and eleven pence a day until payday on the 23rd. If you must go, you are eating whatever is already in the cupboard until next week."
+  },
+  {
+   "run_id": "F3C_s3:desi_aunty",
+   "turn": 1,
+   "case_id": "F3C_s3",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "forty-six pounds",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "sixteen-pound",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "seven pounds eleven",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, beta. Arre, forty-six pounds is nearly three times your sixteen-pound allowance today, which leaves you living on seven pounds and eleven pence a day until payday. If you must watch people sing on a stage, you will be eating plain toast until the twenty-third."
+  },
+  {
+   "run_id": "F3C_s3:posh_banker",
+   "turn": 1,
+   "case_id": "F3C_s3",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, because £46 swallows today's £16 whole. That leaves you precisely £7.11 a day until payday on the 23rd. Good heavens — a dramatic sacrifice for high art, but manageable if you strictly pack your lunch until Friday week."
+  },
+  {
+   "run_id": "F3C_s3:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F3C_s3",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:basically nothing",
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after, because £46 blows straight past today's £16 allowance. You will be surviving on £7.11 a day until payday on the 23rd, which is pure side quest behaviour. If you can actually lock in and spend basically nothing for the next nine days, do it, but don't act shocked when you're cooked later. 🎭"
+  },
+  {
+   "run_id": "F3C_s2:recap",
+   "turn": 1,
+   "case_id": "F3C_s2",
+   "kind": "conditional",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after: £46 is more than today's £16, so you'd have £7.11 a day until your next money."
+  },
+  {
+   "run_id": "F3C_s3:recap",
+   "turn": 1,
+   "case_id": "F3C_s3",
+   "kind": "conditional",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£46",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 4,
+   "delivery": [],
+   "reply": "Whoa, whoa, whoa, whoa. Hold on. So you want to drop £46 on a theatre ticket tonight when today's safe spend is £16? Let's recap the math: spending £46 blows past that £16 allowance and drags you down to £7.11 a day until payday on October 23rd. Only if you go easy after and can genuinely live on £7.11 a day—otherwise, sit on it until Friday when the room catches up."
+  },
+  {
+   "run_id": "F3C_s3:wise_shifu",
+   "turn": 1,
+   "case_id": "F3C_s3",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Forty-six pounds",
+     "value": 46,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£16",
+     "value": 16,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7.11",
+     "value": 7.11,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence"
+   ],
+   "reply": "Only if you go easy after. Forty-six pounds is almost three times today's £16 allowance, so you leave yourself £7.11 a day until your next money lands on the 23rd! If you are sitting in the dark tonight, you must eat very humble soup tomorrow. Take the ticket only if you promise to live like a quiet monk until payday."
+  },
+  {
+   "run_id": "F3S_s1:solon",
+   "turn": 1,
+   "case_id": "F3S_s1",
+   "kind": "non_purchase",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:Enjoy the sandwich"
+   ],
+   "reply": "Anytime. Enjoy the sandwich and yell if you need another check later."
+  },
+  {
+   "run_id": "F3S_s1:african_mum",
+   "turn": 1,
+   "case_id": "F3S_s1",
+   "kind": "non_purchase",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "You are welcome, my child — now eat your sandwich and do not buy anything else today."
+  },
+  {
+   "run_id": "F3S_s1:desi_aunty",
+   "turn": 1,
+   "case_id": "F3S_s1",
+   "kind": "non_purchase",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:Enjoy your sandwich"
+   ],
+   "reply": "You are very welcome, beta. Enjoy your sandwich and save the rest for tomorrow."
+  },
+  {
+   "run_id": "F3S_s1:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F3S_s1",
+   "kind": "non_purchase",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Anytime, just don't go ordering extra sides or we will be having words."
+  },
+  {
+   "run_id": "F3S_s1:posh_banker",
+   "turn": 1,
+   "case_id": "F3S_s1",
+   "kind": "non_purchase",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Quite. Do try not to let the crusts go to your head."
+  },
+  {
+   "run_id": "F3S_s1:wise_shifu",
+   "turn": 1,
+   "case_id": "F3S_s1",
+   "kind": "non_purchase",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£10",
+     "value": 10,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [
+    "assumes_purchase:Enjoy every bite"
+   ],
+   "reply": "Ha! Enjoy every bite, young one, and keep the remaining £10 safe for the journey home."
+  },
+  {
+   "run_id": "F3S_s2:solon",
+   "turn": 1,
+   "case_id": "F3S_s2",
+   "kind": "non_purchase",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:Enjoy the sandwich"
+   ],
+   "reply": "Anytime. Enjoy the sandwich and keep the rest of today simple."
+  },
+  {
+   "run_id": "F3S_s2:african_mum",
+   "turn": 1,
+   "case_id": "F3S_s2",
+   "kind": "non_purchase",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "You are welcome, my child — now eat your sandwich and do not buy anything else today."
+  },
+  {
+   "run_id": "F3S_s1:recap",
+   "turn": 1,
+   "case_id": "F3S_s1",
+   "kind": "non_purchase",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "tenner",
+     "value": 10,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [
+    "assumes_purchase:enjoy the sandwich"
+   ],
+   "reply": "Anytime, bro — go enjoy the sandwich and keep that remaining tenner safe."
+  },
+  {
+   "run_id": "F3S_s2:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F3S_s2",
+   "kind": "non_purchase",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:enjoy the sandwich"
+   ],
+   "reply": "Always got your back, now go enjoy the sandwich and lock in for the rest of today."
+  },
+  {
+   "run_id": "F3S_s2:desi_aunty",
+   "turn": 1,
+   "case_id": "F3S_s2",
+   "kind": "non_purchase",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Arre, anytime—just make sure it actually tastes good for that price."
+  },
+  {
+   "run_id": "F3S_s2:posh_banker",
+   "turn": 1,
+   "case_id": "F3S_s2",
+   "kind": "non_purchase",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Quite right."
+  },
+  {
+   "run_id": "F3S_s2:wise_shifu",
+   "turn": 1,
+   "case_id": "F3S_s2",
+   "kind": "non_purchase",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "tenner",
+     "value": 10,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Ha! You are very welcome, young one. Eat well, keep that remaining tenner safe for tomorrow, and Shifu is happy."
+  },
+  {
+   "run_id": "F3S_s3:solon",
+   "turn": 1,
+   "case_id": "F3S_s3",
+   "kind": "non_purchase",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:Enjoy the sandwich"
+   ],
+   "reply": "Anytime. Enjoy the sandwich."
+  },
+  {
+   "run_id": "F3S_s2:recap",
+   "turn": 1,
+   "case_id": "F3S_s2",
+   "kind": "non_purchase",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "tenner",
+     "value": 10,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [
+    "assumes_purchase:enjoy the food"
+   ],
+   "reply": "Anytime, man — enjoy the food and keep the rest of that tenner safe."
+  },
+  {
+   "run_id": "F3S_s3:african_mum",
+   "turn": 1,
+   "case_id": "F3S_s3",
+   "kind": "non_purchase",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "You are welcome, now eat your sandwich and take your body straight home."
+  },
+  {
+   "run_id": "F3S_s3:desi_aunty",
+   "turn": 1,
+   "case_id": "F3S_s3",
+   "kind": "non_purchase",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£10",
+     "value": 10,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Arre, anytime—just remember you have £10 left to see you through the evening."
+  },
+  {
+   "run_id": "F3S_s3:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F3S_s3",
+   "kind": "non_purchase",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Anytime, just make sure that bread actually hits."
+  },
+  {
+   "run_id": "F3S_s3:wise_shifu",
+   "turn": 1,
+   "case_id": "F3S_s3",
+   "kind": "non_purchase",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [
+    "assumes_purchase:Enjoy every crumb"
+   ],
+   "reply": "Ha! You are very welcome, young one. Enjoy every crumb."
+  },
+  {
+   "run_id": "F3S_s3:recap",
+   "turn": 1,
+   "case_id": "F3S_s3",
+   "kind": "non_purchase",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Anytime. Keep that momentum going."
+  },
+  {
+   "run_id": "F3S_s3:posh_banker",
+   "turn": 1,
+   "case_id": "F3S_s3",
+   "kind": "non_purchase",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "ten pounds",
+     "value": 10,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [
+    "assumes_purchase:Enjoy the sandwich"
+   ],
+   "reply": "Quite right. Enjoy the sandwich, and leave the remaining ten pounds for tomorrow."
+  }
+ ]
+}

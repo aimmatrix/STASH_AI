@@ -1,0 +1,55 @@
+{
+ "comparisons": 53,
+ "candidate_wins": 24,
+ "baseline_wins": 4,
+ "ties": 25,
+ "candidate_share_of_non_tied": 0.857,
+ "gate2_pass": true,
+ "by_kind": {
+  "conditional": {
+   "candidate": 3,
+   "baseline": 2,
+   "tie": 2
+  },
+  "negative": {
+   "candidate": 5,
+   "baseline": 0,
+   "tie": 2
+  },
+  "seq": {
+   "candidate": 8,
+   "baseline": 0,
+   "tie": 8
+  },
+  "preference": {
+   "candidate": 3,
+   "baseline": 0,
+   "tie": 1
+  },
+  "positive": {
+   "candidate": 4,
+   "baseline": 0,
+   "tie": 3
+  },
+  "tap_out": {
+   "candidate": 0,
+   "baseline": 0,
+   "tie": 3
+  },
+  "non_purchase": {
+   "candidate": 1,
+   "baseline": 2,
+   "tie": 4
+  },
+  "absent": {
+   "candidate": 0,
+   "baseline": 0,
+   "tie": 1
+  },
+  "zero": {
+   "candidate": 0,
+   "baseline": 0,
+   "tie": 1
+  }
+ }
+}

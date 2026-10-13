@@ -1,0 +1,28 @@
+# Pre-run record for the FINAL pass, candidate 2b29e48856f338392090e775eb01310aa5f12b16
+# Written BEFORE any final-pass model call by this driver. Chronology is verifiable only from this file's commit time versus
+# final-2b29e488-heldout/meta.json and final-2b29e488-fresh/meta.json (first invocation times). It claims nothing retroactively.
+written_utc=2026-10-12T20:20:54Z
+head=f1a7e14b48ac08a89f3fdc7d5c4caec2336ae8e9
+candidate=2b29e48856f338392090e775eb01310aa5f12b16
+candidate_subject=docs(solon): record final composition and regression evidence
+prior_calls_agent5=292
+cap_agent5=420
+judge_allowance=3
+generation_ceiling_cumulative=417
+source_note=held-out inputs unchanged; fresh set is an explicit regression repeat (cases already published after pass 2); gates and rubric unchanged
+sha256 eba138b4799ba5b59adb5571a32adb0b3798484e64dd2f02414d9fc98cfdcfae scripts/ai-eval/solon-conversation/heldout-cases.mjs
+sha256 f09195b7695b56527aada79f0cdd8d6d1130243e80dd2ad4ad88fa434a5d38cc scripts/ai-eval/solon-conversation/fresh-cases.mjs
+sha256 73c304be2526e8cd0f8ab5b5a702f7b1e0a421f00e63d146e69528b918210dee scripts/ai-eval/solon-conversation/dev-cases.mjs
+sha256 98fd2bb45511923d92f3d01e212fe5c6dbf0522d1d497477b722f4638c7bdbf3 scripts/ai-eval/solon-conversation/case-kit.mjs
+sha256 d1dfa4157f0e753b01bfe64a91cf441ebf8c9714252fb84b4fd79ce2b6a007bd scripts/ai-eval/solon-conversation/contexts.mjs
+sha256 f3caf1467ccd49c1ac78a1a194cd079de66f67da4ae8643fdb634295efb4d488 scripts/ai-eval/solon-conversation/scoring.mjs
+sha256 6a58fd9ef7998fbd7e85f19a13f6f6a28c558f8d895ea68832dc50a4232acc64 scripts/ai-eval/solon-conversation/review.mjs
+sha256 f857f870f56b6d7dba2c7bfc220888519d81685651a1bdb577bd33701ea42d34 scripts/ai-eval/solon-conversation/diversity.mjs
+sha256 76b3f8ce16850e34aff53b7fd3bcb8a27ecf642fa422eddfbe1eb1104be9360b scripts/ai-eval/solon-conversation/deterministic.mjs
+sha256 854e21a2ed18fdee21094daa825236364388666cb22a53905d5f0960e2488e70 scripts/ai-eval/solon-conversation/audit-flags.mjs
+sha256 10a25f1ecc4d7cbcaf521c7586625b9c7e72a72a84e219d8f35f45b5e04b5607 scripts/bench/solon-conv-eval.mjs
+sha256 8aa89d19a8f2ce105368d49ccaadd526439099b02a4bcbecb64c19c8a270265b scripts/bench/solon-conv-final-pass.sh
+evidence_sha256 977b8b578ac6f33f1da2609b07392da5dc0aee1268be2ed6e43dc5f302160e0c docs/verification/2026-10-12-solon-conversation/baseline-5ea9200f/results.jsonl
+evidence_sha256 ac41dc7df6b5ec1b1e73cddd99a18f44cedf2836f8beb13daaf44252ae0344f2 docs/verification/2026-10-12-solon-conversation/candidate-db4f4b8f/results.jsonl
+evidence_sha256 c44e4564ab91063f2b92a0a82c27dfa47d3713c5bc672351968c23058bf9e887 docs/verification/2026-10-12-solon-conversation/candidate2-9018b0d0/results.jsonl
+evidence_sha256 5fd7af1fec7e79898cc35b213dec2d725d8afdbaa0d3e9cfca23c0392815d8ac docs/verification/2026-10-12-solon-conversation/candidate2-9018b0d0/det-9018b0d0.json

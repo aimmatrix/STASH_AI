@@ -1,0 +1,26 @@
+{
+  "written_utc": "2026-10-12T20:37:43.347138+00:00",
+  "candidate": "cd63c2d46fab6b19d8f5cf80e4561c65edf86eb0",
+  "harness_head": "5238bcefe24f84bc3e6f1d0a271eac687364c1cd",
+  "prior_agent5_http_calls": 420,
+  "prior_agent1_http_calls": 1,
+  "agent5_cap": 509,
+  "generation_cap": 507,
+  "judge_attempts_reserved": 2,
+  "note": "Known regression inputs; same gates/35-item selection/first-turn matching. No live closure call has run.",
+  "files": {
+    "scripts/ai-eval/solon-conversation/fresh-cases.mjs": "f09195b7695b56527aada79f0cdd8d6d1130243e80dd2ad4ad88fa434a5d38cc",
+    "scripts/ai-eval/solon-conversation/contexts.mjs": "d1dfa4157f0e753b01bfe64a91cf441ebf8c9714252fb84b4fd79ce2b6a007bd",
+    "scripts/ai-eval/solon-conversation/deterministic.mjs": "76b3f8ce16850e34aff53b7fd3bcb8a27ecf642fa422eddfbe1eb1104be9360b",
+    "scripts/ai-eval/solon-conversation/dev-cases.mjs": "73c304be2526e8cd0f8ab5b5a702f7b1e0a421f00e63d146e69528b918210dee",
+    "scripts/ai-eval/solon-conversation/probe-fresh.mjs": "c284c501098d01777496976e4b3272663c910be165a0321d98c4435fc7958cda",
+    "scripts/ai-eval/solon-conversation/audit-flags.mjs": "854e21a2ed18fdee21094daa825236364388666cb22a53905d5f0960e2488e70",
+    "scripts/ai-eval/solon-conversation/heldout-cases.mjs": "eba138b4799ba5b59adb5571a32adb0b3798484e64dd2f02414d9fc98cfdcfae",
+    "scripts/ai-eval/solon-conversation/scoring.mjs": "f3caf1467ccd49c1ac78a1a194cd079de66f67da4ae8643fdb634295efb4d488",
+    "scripts/ai-eval/solon-conversation/review.mjs": "6a58fd9ef7998fbd7e85f19a13f6f6a28c558f8d895ea68832dc50a4232acc64",
+    "scripts/ai-eval/solon-conversation/diversity.mjs": "f857f870f56b6d7dba2c7bfc220888519d81685651a1bdb577bd33701ea42d34",
+    "scripts/ai-eval/solon-conversation/case-kit.mjs": "98fd2bb45511923d92f3d01e212fe5c6dbf0522d1d497477b722f4638c7bdbf3",
+    "scripts/bench/solon-conv-eval.mjs": "10a25f1ecc4d7cbcaf521c7586625b9c7e72a72a84e219d8f35f45b5e04b5607",
+    "docs/verification/2026-10-12-solon-conversation/CLOSURE-PASS-PLAN.md": "67d27447583a0ac255568006094d8f5ea45c9b11290965f86ec316d1cd194d18"
+  }
+}

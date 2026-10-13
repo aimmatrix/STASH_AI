@@ -1,0 +1,26 @@
+{
+  "starting_cumulative": 874,
+  "development_old_source": 14,
+  "development_intermediate_source": 7,
+  "acceptance_known_http": 83,
+  "acceptance_fresh_baseline_http": 42,
+  "acceptance_fresh_candidate_http": 42,
+  "judges_http": 4,
+  "this_session": 192,
+  "ending_cumulative": 1066,
+  "absolute_ceiling": 1074,
+  "remaining": 8,
+  "production_source": "1bc1d3de57081bb5f63a2ba40d510b2b82a872f1",
+  "sampled_source": "d9bf399ee046e93212468678e2794ad046e3743c",
+  "calibrated_hashes": {
+    "scripts/ai-eval/solon-conversation/scoring.mjs": "04e0f12bb470d301a3133fcea24f5ec67804f7c561e8637b0e865bd3fe125739",
+    "scripts/ai-eval/solon-conversation/attribution.mjs": "0987ee726a902ca222283dd306eb6a88edf83532a37fd2bba18e8296291009ee",
+    "scripts/bench/solon-conv-eval.mjs": "5f28a4463c4b8147fcd523f6cae2a9e40e90113f747f4007fd57c30922093eb8"
+  },
+  "fresh_all_attempt_latency": {
+    "n": 42,
+    "p50": 2327,
+    "p95": 5257,
+    "max": 12006
+  }
+}

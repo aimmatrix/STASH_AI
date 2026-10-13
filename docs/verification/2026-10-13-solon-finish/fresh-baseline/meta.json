@@ -1,0 +1,47 @@
+{
+ "started": "2026-10-13T02:26:18.294Z",
+ "label": "fresh-baseline",
+ "ref": "5ea9200f",
+ "source_sha": "5ea9200f748f5270c01f39344627ae17322a1e92",
+ "short": "5ea9200f",
+ "note": null,
+ "config": "gemini-3.8-flash:minimal",
+ "effective_thinking": {
+  "thinkingLevel": "low"
+ },
+ "set": "fresh3",
+ "groups": "all",
+ "characters": "all",
+ "planned_turns": 42,
+ "max_calls": 1022,
+ "history_window_turns": 24,
+ "arm_missing_modules": [],
+ "input_patch": null,
+ "heldout_sha256": "eba138b4799ba5b59adb5571a32adb0b3798484e64dd2f02414d9fc98cfdcfae",
+ "rubric": {
+  "heldout_sha256": "eba138b4799ba5b59adb5571a32adb0b3798484e64dd2f02414d9fc98cfdcfae",
+  "fresh_sha256": "f09195b7695b56527aada79f0cdd8d6d1130243e80dd2ad4ad88fa434a5d38cc",
+  "fresh2_sha256": "4cbb7e50215d02085b676c0c57c28d015d36e573c97e429a591b025a892724f8",
+  "fresh3_sha256": "cf8bb45a739a0026ae9b095917fbba3ebf849f0b82cce5a8445d7294eab2933a",
+  "dev_sha256": "73c304be2526e8cd0f8ab5b5a702f7b1e0a421f00e63d146e69528b918210dee",
+  "scoring_sha256": "f3caf1467ccd49c1ac78a1a194cd079de66f67da4ae8643fdb634295efb4d488",
+  "runner_sha256": "ee193e8de83b38cb00b9843dc066d38ce27d0e7015e5386fc2b867899c188105"
+ },
+ "invocations": [
+  {
+   "at": "2026-10-13T02:26:18.295Z",
+   "set": "fresh3",
+   "groups": null,
+   "characters": null,
+   "cases": null,
+   "planned_turns": 42,
+   "max_calls": 1022,
+   "prior_calls": 978,
+   "calls_after": 1020
+  }
+ ],
+ "finished": "2026-10-13T02:26:57.118Z",
+ "http_calls": 1020,
+ "calls_at_start": 978,
+ "this_invocation_calls": 42
+}

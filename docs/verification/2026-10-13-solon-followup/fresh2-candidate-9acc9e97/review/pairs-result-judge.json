@@ -1,0 +1,20 @@
+{
+ "comparisons": 42,
+ "candidate_wins": 25,
+ "baseline_wins": 16,
+ "ties": 1,
+ "candidate_share_of_non_tied": 0.61,
+ "gate2_pass": false,
+ "by_kind": {
+  "non_purchase": {
+   "candidate": 17,
+   "baseline": 4,
+   "tie": 0
+  },
+  "conditional": {
+   "candidate": 8,
+   "baseline": 12,
+   "tie": 1
+  }
+ }
+}

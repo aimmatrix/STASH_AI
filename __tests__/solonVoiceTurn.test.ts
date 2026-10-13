@@ -4,9 +4,18 @@ import {
     isBlankTranscript,
     looksLikeSilenceHallucination,
     MAX_HISTORY_TURNS,
+    normalizeHistoryRoles,
     VOICE_SERVICE_UNAVAILABLE_MESSAGE,
+    windowHistory,
     type ChatTurn,
 } from '../lib/voiceTurnLogic';
+import {
+    extractStandingRequests,
+    extractTapOuts,
+    hasAddressBan,
+    PINNED_HEADER,
+    standingRequestsBlock,
+} from '../supabase/functions/_shared/standingRequests';
 
 describe('isBlankTranscript', () => {
     it('treats null/undefined as blank', () => {
@@ -93,6 +102,132 @@ describe('appendTurn', () => {
         expect(start).toEqual(snapshot);
         expect(start).toHaveLength(1);
         expect(out).not.toBe(start);
+    });
+});
+
+// A real call keeps going well past the 24-turn window. These run the same
+// appendTurn the call screen runs, then hand the history to the SAME server
+// extractors the prompt builder and the nickname strip use.
+describe('a long call keeps what the user asked for', () => {
+    const text = (t: ChatTurn) => t.parts[0]!.text;
+    const callOf = (userLines: string[]): ChatTurn[] => {
+        let h: ChatTurn[] = [];
+        userLines.forEach((line, i) => {
+            h = appendTurn(h, 'user', line);
+            h = appendTurn(h, 'model', `reply ${i}`);
+        });
+        return h;
+    };
+    // what the server sees on the next turn: the history plus the new message
+    const serverView = (h: ChatTurn[], next: string) => [...h, { role: 'user', parts: [{ text: next }] }];
+    const filler = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `can I afford thing number ${from + i}?`);
+
+    it('REPRODUCES the old loss and fixes it: a nickname ban from turn 1 still applies after 40 exchanges', () => {
+        const h = callOf(["Please don't call me bestie. Can I afford a coffee?", ...filler(39, 1)]);
+        expect(h).toHaveLength(MAX_HISTORY_TURNS);
+        // the original sentence is long gone from the window...
+        expect(h.some((t) => text(t).includes("Please don't call me bestie. Can I afford a coffee?"))).toBe(false);
+        // ...but the server still reads the ban, so the prompt quote and the post-generation strip both stay on
+        const requests = extractStandingRequests(serverView(h, 'what about lunch?'));
+        expect(requests).toEqual(["Please don't call me bestie."]);
+        expect(hasAddressBan(requests)).toBe(true);
+        expect(standingRequestsBlock(serverView(h, 'what about lunch?'))).toContain("- \"Please don't call me bestie.\"");
+    });
+
+    it('is bounded: still 24 turns, starts with user, alternates, and the carried block stays small', () => {
+        const h = callOf([
+            "Don't call me bestie.", 'no jokes please', 'just give me the numbers', 'no emojis', 'no lectures', 'no puns',
+            ...filler(40),
+        ]);
+        expect(h).toHaveLength(MAX_HISTORY_TURNS);
+        expect(h[0]!.role).toBe('user');
+        h.forEach((t, i) => expect(t.role).toBe(i % 2 === 0 ? 'user' : 'model'));
+        const lead = text(h[0]!).split('\n\n')[0]!;
+        expect(lead.length).toBeLessThan(1700);
+        expect(lead.split('\n').length - 1).toBeLessThanOrEqual(8);
+    });
+
+    it('does not re-pin on every turn: the first kept turn carries the block exactly once', () => {
+        const h = callOf(['no jokes please', ...filler(60)]);
+        const first = text(h[0]!);
+        expect(first.split(PINNED_HEADER)).toHaveLength(2);
+        expect(first.startsWith(PINNED_HEADER)).toBe(true);
+        expect(first.endsWith('?')).toBe(true); // the turn's own words are still there
+    });
+
+    it('a later "you can joke again" retires the ban even after the original sentence trimmed away', () => {
+        const early = callOf(['no jokes please', ...filler(20)]);
+        expect(extractStandingRequests(serverView(early, 'ok'))).toEqual(['no jokes please.']);
+        const later = appendTurn(appendTurn(early, 'user', 'you can joke again, I am in a better mood'), 'model', 'ha');
+        expect(extractStandingRequests(serverView(later, 'so, a £40 jumper?'))).toEqual([]);
+        // and once trimmed again it stays retired
+        const much = callOf(['no jokes please', ...filler(10), 'you can joke again', ...filler(40, 100)]);
+        expect(extractStandingRequests(serverView(much, 'hello'))).toEqual([]);
+    });
+
+    it('a ban that is asked for again after a lift is carried', () => {
+        const h = callOf(['no jokes', 'you can joke again', 'actually no jokes', ...filler(40)]);
+        expect(extractStandingRequests(serverView(h, 'hi'))).toEqual(['actually no jokes.']);
+    });
+
+    it('does not carry purchase facts: an old price or item never rides into a new question', () => {
+        const h = callOf(['Can I buy trainers for £120?', "don't mention the £120 again", 'no jokes about the 3 pizzas', ...filler(40)]);
+        expect(h.map(text).join(' ')).not.toContain('£120');
+        expect(h.map(text).join(' ')).not.toContain('pizzas');
+        expect(h.map(text).join(' ')).not.toContain('trainers');
+    });
+
+    it('carries a roast tap-out so a roast does not resume 12 exchanges later', () => {
+        const h = callOf(['ok stop insulting me', ...filler(40)]);
+        expect(extractTapOuts(serverView(h, 'hi'))).toEqual(['ok stop insulting me.']);
+        expect(standingRequestsBlock(serverView(h, 'hi'), { roastMe: true })).toContain('ends any roast');
+    });
+
+    it('is a no-op for an ordinary call: no preferences, identical history to the old window', () => {
+        const h = callOf(filler(30));
+        expect(h).toHaveLength(MAX_HISTORY_TURNS);
+        expect(text(h[0]!)).toBe('can I afford thing number 18?'); // 30 exchanges, last 12 kept: 18..29
+        expect(h.map(text).join(' ')).not.toContain(PINNED_HEADER);
+    });
+
+    it('windowHistory trims by characters too and keeps the carried block', () => {
+        const big = 'x'.repeat(3000);
+        const h: ChatTurn[] = [];
+        h.push({ role: 'user', parts: [{ text: "don't call me bestie." }] }, { role: 'model', parts: [{ text: 'ok' }] });
+        for (let i = 0; i < 10; i++) {
+            h.push({ role: 'user', parts: [{ text: `${big} ${i}` }] }, { role: 'model', parts: [{ text: `ok ${i}` }] });
+        }
+        const out = windowHistory(h, { maxTurns: 24, maxChars: 10_000 });
+        expect(out.length).toBeLessThan(h.length);
+        expect(out[0]!.role).toBe('user');
+        expect(hasAddressBan(extractStandingRequests(out))).toBe(true);
+        expect(out.reduce((n, t) => n + text(t).length, 0)).toBeLessThan(10_000 + 400);
+    });
+
+    it('windowHistory never mutates its input and returns [] for a zero window', () => {
+        const h: ChatTurn[] = [{ role: 'user', parts: [{ text: 'no jokes' }] }, { role: 'model', parts: [{ text: 'ok' }] }, { role: 'user', parts: [{ text: 'hi' }] }];
+        const snapshot = JSON.parse(JSON.stringify(h));
+        windowHistory(h, { maxTurns: 1 });
+        expect(h).toEqual(snapshot);
+        expect(windowHistory(h, { maxTurns: 0 })).toEqual([]);
+    });
+});
+
+describe('normalizeHistoryRoles', () => {
+    const t = (role: 'user' | 'model', s: string): ChatTurn => ({ role, parts: [{ text: s }] });
+
+    it('merges a saved user message whose reply never arrived into the next one', () => {
+        expect(normalizeHistoryRoles([t('user', 'can I buy trainers?'), t('user', 'hello?'), t('model', 'Hi.')])).toEqual([
+            t('user', 'can I buy trainers?\n\nhello?'),
+            t('model', 'Hi.'),
+        ]);
+    });
+
+    it('drops empty turns and leading model turns, and leaves a valid history alone', () => {
+        expect(normalizeHistoryRoles([t('model', 'hi'), t('user', ' '), t('user', 'a'), t('model', 'b')])).toEqual([t('user', 'a'), t('model', 'b')]);
+        const ok = [t('user', 'a'), t('model', 'b'), t('user', 'c')];
+        expect(normalizeHistoryRoles(ok)).toEqual(ok);
+        expect(normalizeHistoryRoles([])).toEqual([]);
     });
 });
 

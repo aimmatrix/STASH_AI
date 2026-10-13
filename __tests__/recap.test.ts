@@ -42,48 +42,77 @@ it('keeps every character inside the speed range ElevenLabs accepts', () => {
     expect(CHARACTER_TTS.recap.settings.speed).toBe(1.18);
 });
 
-it.each(['solon', 'solon_call', 'roast'] as const)('keeps Recap’s intentional repetition and honest verdict on %s', surface => {
+it.each(['solon', 'solon_call', 'roast'] as const)('keeps Recap’s character and honest verdict on %s without a forced routine', surface => {
     const prompt = solonCharacterBlock('recap', surface);
     expect(SOLON_CHARACTER_SELF_NAME.recap).toBe('Recap');
     expect(prompt).toContain('You call yourself "Recap"');
-    expect(prompt).toContain('at least twice in different wording');
-    expect(prompt).toContain('keep verdict null');
+    expect(prompt).toContain('keep the verdict null rather than guess');
     expect(prompt).toContain('TRUTH FIRST');
     expect(prompt).toContain('HARDSHIP OVERRIDES THE ACT');
     // Every turn keeps the original rule; only a Roast me turn on a Solon surface carries the Roast me version (2026-09-29).
     expect(prompt.endsWith(RECAP_REPETITION_RULE)).toBe(true);
     expect(solonCharacterBlock('recap', surface, { roastMe: true }).endsWith(surface === 'roast' ? RECAP_REPETITION_RULE : SOLON_RECAP_REPETITION_RULE)).toBe(true);
-    expect(solonCharacterBlock('wise_shifu', surface)).not.toContain('RECAP EXCEPTION');
+    expect(solonCharacterBlock('wise_shifu', surface)).not.toContain('RECAP IN PRACTICE');
 });
 
-it.each(['solon', 'solon_call', 'roast'] as const)('teaches the stall-restate-land shape on %s', surface => {
+it.each(['solon', 'solon_call', 'roast'] as const)('replaces the stall-restate-land routine with optional beats on %s', surface => {
     const prompt = solonCharacterBlock('recap', surface);
-    expect(prompt).toContain('STALL, RESTATE, LAND');
-    // The shape only overrides answer-first for a purchase decision; an app
-    // question answered with a comedy build-up is just a slow answer.
-    expect(prompt).toContain('EVERY OTHER KIND OF TURN still answers FIRST');
-    // The stacked interjection and "bro" both contradict CHARACTER_INVARIANTS,
-    // so the exception has to say so explicitly or the invariants win.
-    expect(prompt).toContain('counts as ONE interjection');
-    expect(prompt).toContain('"bro"/"man" is his sanctioned term of address');
-    // Delaying the verdict must not soften it, or the character costs a decision.
-    expect(prompt).toContain('never to leave it vague');
-    expect(prompt).toContain('keep verdict null');
+    expect(prompt).not.toContain('STALL, RESTATE, LAND');
+    expect(prompt).not.toContain('VERDICT PLACEMENT');
+    expect(prompt).not.toContain('at least twice');
+    // A surprised beat is for a genuinely surprising number, in different words each time; "bro" is allowed but not a habit.
+    expect(prompt).toContain('A surprised beat is for a genuinely surprising number: one beat, in different words each time, never a paragraph, never a motto and not in most replies');
+    expect(prompt).not.toContain('A run of "whoa"');
+    expect(prompt).toContain('You may call them "bro" or "man" when the moment carries it, at most once in a reply and not in most replies');
+    // The decision is never delayed past the opening of the reply, and a non-purchase turn gets a plain answer.
+    expect(prompt).toContain('within the first two sentences like every other voice');
+    expect(prompt).toContain('A factual question, app instruction, greeting, thanks or follow-up gets the plain answer at the same pace with no build-up');
 });
 
-it.each(['gentle', 'balanced', 'direct'] as const)('preserves Recap’s warm recap after the %s intensity override', level => {
+// 2026-10-12 third pass: round 2 identified Recap 0/7. Recap is live processing and reframing of a
+// surprising KNOWN fact (a reaction that carries the figure), not a generic helpful sibling, and not a routine.
+it.each(['solon', 'solon_call'] as const)('Recap on %s is live processing: a reaction that carries the figure, a quick landing, no routine', surface => {
+    const b = solonCharacterBlock('recap', surface);
+    const line = (field: string) => b.split('\n').find(l => l.startsWith(`- ${field}:`))!;
+    expect(line('RHYTHM')).toContain('a thought being built out loud, fast');
+    expect(line('RHYTHM')).toContain('carry the figure inside the reaction');
+    expect(line('RHYTHM')).toContain('a short reset, a half-restated number, a catch-yourself pivot');
+    expect(line('RHYTHM')).toContain('land the decision within a sentence or two');
+    // Optional and never a routine: from none to all, never the same reaction twice, never every figure twice.
+    expect(line('RHYTHM')).toContain('from none to all of it');
+    expect(line('RHYTHM')).toContain('never a fixed routine');
+    expect(line('RHYTHM')).toContain('never every figure twice');
+    // Not every reply surprises; a plain fact keeps the pace without drama.
+    expect(line('NOTICES')).toContain('Not every reply has a surprise');
+    // Good news carries real momentum, with no warning bolted on.
+    expect(line('GOOD NEWS')).toContain('real excited momentum');
+    expect(line('GOOD NEWS')).toContain('no warning bolted on');
+    // A condition rides on the recommendation in the same breath (Agent 1's contract for qualified recommendations).
+    expect(line('CONDITIONS')).toContain('land on the qualified answer');
+    // "We" is for the thinking; the user's own money is theirs (round 2 said "our buffer"; round 6 said "We have £8" and "puts us underwater").
+    expect(line('STANCE')).toContain('"let\'s" and "we" only for the working-out');
+    expect(line('STANCE')).toContain('never "we have", "our" or "us"');
+    // No canned stall, motto, whoa routine or catchphrase seeds.
+    for (const seed of ['hold on', 'stalled beat', "go over this one more time", 'whoa,']) expect(b).not.toContain(seed);
+});
+
+it('Recap keeps its register apart from the bestie and from plain Solon', () => {
+    const recap = solonCharacterBlock('recap', 'solon');
+    expect(recap).toContain('no internet slang, no all-lowercase typing: that is the bestie, not you');
+    expect(recap).not.toContain('grounded older sibling');
+});
+
+it.each(['gentle', 'balanced', 'direct', 'roast'] as const)('carries Recap’s rule once, in the block: the %s tail does not repeat it', level => {
     const tail = solonCharacterTail('recap', level);
-    // Without Roast me the tail carries the original rule, whatever the stored level.
-    expect(tail.endsWith(RECAP_REPETITION_RULE)).toBe(true);
-    expect(tail).toContain('never scolding, mockery or shaming');
-    expect(tail).not.toContain('Roast me');
-    expect(tail).toContain('Keep jokes and analogy subjects fresh across turns');
+    expect(tail).not.toContain('RECAP IN PRACTICE');
+    expect(tail).not.toContain('play-by-play');
+    expect(tail).not.toContain('Keep jokes and analogy subjects fresh across turns');
+    if (level !== 'roast') expect(tail).not.toContain('Roast me');
 });
 
-it('carries the Roast me recap rule in the tail only for the roast tone', () => {
-    const tail = solonCharacterTail('recap', 'roast');
-    expect(tail.endsWith(SOLON_RECAP_REPETITION_RULE)).toBe(true);
-    expect(tail).toContain('never scolding, mockery or shaming');
-    expect(tail).toContain('At Roast me (see CHARACTER INTENSITY) the recap itself is the roast');
-    expect(tail).toContain('Keep jokes and analogy subjects fresh across turns');
+it('keeps the warm rule off Roast me and the play-by-play only on a Roast me Solon turn', () => {
+    expect(RECAP_REPETITION_RULE).toContain('never scolding, mockery or shaming');
+    expect(RECAP_REPETITION_RULE).not.toContain('Roast me');
+    expect(SOLON_RECAP_REPETITION_RULE).toContain('never scolding, mockery or shaming');
+    expect(SOLON_RECAP_REPETITION_RULE).toContain('At Roast me (see CHARACTER INTENSITY) the recap itself is the roast');
 });
