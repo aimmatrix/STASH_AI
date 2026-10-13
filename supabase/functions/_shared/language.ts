@@ -86,6 +86,70 @@ export function languageDirective(
 }
 
 /**
+ * English is the default reply language, and the default directive is EMPTY, so
+ * nothing in a prompt ever said "answer in English". A character with a
+ * non-English cultural feel (the Shifu) could drift into Chinese on the strength
+ * of its voice alone. Voice surfaces append this instead of nothing.
+ */
+export const ENGLISH_ONLY_DIRECTIVE =
+    '\n\nLANGUAGE: Respond ONLY in English. Every word you write is English, whatever the character or the user\'s phrasing suggests — never Chinese, Japanese, Korean or any other language or script, not even a single flavour word, greeting or sign-off. Keep the same natural, concise tone.';
+
+/** The language directive, with a firm English one for English / unset (see above). */
+export function languageDirectiveOrEnglishLock(
+    code: string | null | undefined,
+    keepTerms: string[] = [],
+): string {
+    return languageDirective(code, keepTerms) || ENGLISH_ONLY_DIRECTIVE;
+}
+
+// ── Scripts the app never speaks ────────────────────────────────────────────
+// The app ships eight languages (en ar de fr es it nl tr), none of them CJK. A
+// Han / kana / hangul character in a transcript or in text about to be spoken is
+// therefore always a mistake (STT mis-detected the language, or the model
+// drifted) and, spoken, comes out as Mandarin. Covers kana, CJK punctuation, CJK
+// ideographs (+ extension A and compatibility forms), hangul, and full-/half-width forms.
+const CJK_RE = /[　-ヿ㐀-䶿一-鿿가-힯豈-﫿＀-￯]+/g;
+const CJK_LANGUAGES: ReadonlySet<string> = new Set(['zh', 'ja', 'ko']);
+
+/** True when the language is written in CJK script (so CJK text is legitimate). */
+export function usesCjkScript(code: string | null | undefined): boolean {
+    return CJK_LANGUAGES.has(normalizeLanguageCode(code));
+}
+
+export function containsCjk(text: string): boolean {
+    return new RegExp(CJK_RE.source).test(text);
+}
+
+/**
+ * Remove CJK runs and tidy what they leave behind. Text that was ONLY CJK comes
+ * back empty, which callers treat as "nothing to say".
+ */
+export function stripCjk(text: string): string {
+    if (!containsCjk(text)) return text;
+    return text
+        .replace(CJK_RE, ' ')
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/\s+([,.!?;:])/g, '$1')
+        .replace(/^[\s,;:.!?]+/, '')
+        .trim();
+}
+
+/**
+ * ElevenLabs `language_code` enforcement exists only on Turbo / Flash v2.5, and
+ * an unsupported code is a 4xx. Keep to the documented Turbo v2.5 list.
+ */
+const ELEVEN_TURBO_LANGUAGES: ReadonlySet<string> = new Set([
+    'en', 'ja', 'zh', 'de', 'hi', 'fr', 'ko', 'pt', 'it', 'es', 'ru', 'id', 'nl', 'tr',
+    'pl', 'sv', 'bg', 'ro', 'ar', 'cs', 'el', 'fi', 'hr', 'ms', 'sk', 'da', 'ta', 'uk',
+]);
+
+/** The code to pin an ElevenLabs Turbo request to, or undefined when unsupported. */
+export function elevenLanguageCode(code: string | null | undefined): string | undefined {
+    const normalized = normalizeLanguageCode(code);
+    return ELEVEN_TURBO_LANGUAGES.has(normalized) ? normalized : undefined;
+}
+
+/**
  * Lazy, memoised profile.language lookup. Pass the service-role client.
  * Never throws — a lookup failure just means English.
  */

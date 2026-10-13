@@ -145,6 +145,17 @@ describe('makeSpeakable', () => {
     });
 });
 
+describe('makeSpeakable — never speaks CJK (the speech engine reads it as Mandarin)', () => {
+    it('drops stray Chinese from a reply and keeps the rest', () => {
+        expect(makeSpeakable('Ha! 哎呀 my friend, that is £40.', { currencyCode: 'GBP' }))
+            .toBe('Ha! my friend, that is 40 pounds.');
+    });
+
+    it('leaves nothing to speak when the whole reply was CJK', () => {
+        expect(makeSpeakable('你好，朋友！')).toBe('');
+    });
+});
+
 describe('makeSpeakable — localized currency speech', () => {
     it('expands £ amounts with German unit words', () => {
         expect(makeSpeakable('Das sind £20 für dich.', { language: 'de', currencyCode: 'GBP' }))

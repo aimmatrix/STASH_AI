@@ -145,11 +145,47 @@ describe('Solon’s ElevenLabs voice', () => {
     });
 });
 
+describe('resolveTtsRoute — language pinning (the Shifu spoke Mandarin)', () => {
+    // eleven_turbo_v2_5 guesses the language from each chunk; an accented
+    // character voice reading "Ha!" can be guessed as Chinese. language_code stops that.
+    const pinned = (route: ReturnType<typeof resolveTtsRoute>) => (route.attempts[0] as ElevenTtsTarget).languageCode;
+
+    it('pins a character call turn to the reply language', () => {
+        const route = resolveTtsRoute({ ...G2_CHARACTER_CALL, character: 'wise_shifu', language: 'en' }, ELEVEN_ON);
+        expect(pinned(route)).toBe('en');
+        expect((route.attempts[0] as ElevenTtsTarget).model).toBe(ELEVEN_MODEL_CALL);
+    });
+
+    it('pins plain Solon call turns too, and normalises the tag', () => {
+        expect(pinned(resolveTtsRoute({ ...G1_SOLON_CALL, language: 'fr' }, ELEVEN_ON))).toBe('fr');
+        expect(pinned(resolveTtsRoute({ ...G1_SOLON_CALL, language: 'TR-tr' }, ELEVEN_ON))).toBe('tr');
+    });
+
+    it('never sends language_code to multilingual_v2 (it answers a 4xx), so read-aloud is unpinned', () => {
+        const route = resolveTtsRoute({ ...G2_ROAST_READALOUD, language: 'en' }, ELEVEN_ON);
+        expect((route.attempts[0] as ElevenTtsTarget).model).toBe(ELEVEN_MODEL_READALOUD);
+        expect(pinned(route)).toBeUndefined();
+    });
+
+    it('leaves the request exactly as before when there is no usable language', () => {
+        for (const language of [undefined, '', 'xx', 42]) {
+            expect(pinned(resolveTtsRoute({ ...G1_SOLON_CALL, language }, ELEVEN_ON))).toBeUndefined();
+        }
+        expect('languageCode' in (resolveTtsRoute(G1_SOLON_CALL, ELEVEN_ON).attempts[0] as object)).toBe(false);
+    });
+
+    it('pins every language the app ships', () => {
+        for (const language of ['en', 'ar', 'de', 'fr', 'es', 'it', 'nl', 'tr']) {
+            expect(pinned(resolveTtsRoute({ ...G1_SOLON_CALL, language }, ELEVEN_ON))).toBe(language);
+        }
+    });
+});
+
 describe('tts-stream handler wiring (source-level; the handler is Deno-only)', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'supabase/functions/tts-stream/index.ts'), 'utf8');
     it('routes through resolveTtsRoute with the SOLON_DEFAULT_TTS switch', () => {
         expect(src).toContain("parseSolonDefaultTts(Deno.env.get('SOLON_DEFAULT_TTS'))");
-        expect(src).toContain('resolveTtsRoute(body');
+        expect(src).toContain('resolveTtsRoute({ ...body, language }');
     });
     it('tries each attempt in order and only fails after the last one', () => {
         expect(src).toMatch(/for \(let i = 0; i < route\.attempts\.length; i \+= 1\)/);
@@ -158,6 +194,11 @@ describe('tts-stream handler wiring (source-level; the handler is Deno-only)', (
     it('keeps the response contract every client parses: streamed audio/mpeg, JSON errors', () => {
         expect(src).toContain("'Content-Type': 'audio/mpeg'");
         expect(src).toContain("JSON.stringify({ error: message })");
+    });
+    it('resolves the language (request, then profile, then English) and drops CJK before speaking', () => {
+        expect(src).toContain("normalizeLanguageCode(await makeProfileLanguageGetter(authCtx.serviceClient, authCtx.user.id)()) || 'en'");
+        expect(src).toContain('usesCjkScript(language) ? body.text : stripCjk(body.text)');
+        expect(src).toContain('...(target.languageCode ? { language_code: target.languageCode } : {})');
     });
     it('still releases the reservation when nothing was streamed', () => {
         expect(src).toContain('if (!keepReservation)');
