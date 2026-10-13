@@ -441,7 +441,9 @@ const DELETE_ASK_RE = /\b(?:delete|remove|erase|wipe|comot|get rid of|take (?:it
 const GONE_CLAIM_RE = /\b(?:is|are|'s|has|have)\s+(?:now\s+)?(?:been\s+)?(?:gone|off\s+(?:your|the)\s+(?:list|records?|history|activity))\b/i;
 
 /** A pointer at a card that is not there. */
-const CARD_POINTER_RE = /\b(?:tap|hit|press|click)\b[^.!?\n]{0,40}\b(?:below|button|card|confirm)\b|\bbelow\b[^.!?\n]{0,30}\b(?:tap|confirm|card|button)\b|\breview the list below\b|\bset (?:it|that) up below\b/i;
+// "hit" is a pointer only when its object is a control ("hit Confirm", "hit the button below"): "a £179 hit
+// below the line" is money talk, and the old "hit ... below" reading deleted it from a Solon refusal (13 Oct).
+const CARD_POINTER_RE = /\b(?:tap|press|click)\b[^.!?\n]{0,40}\b(?:below|button|card|confirm)\b|\bhit\s+(?:the\s+|that\s+|this\s+)?(?:[\w-]+\s+){0,2}?(?:button|card|confirm|save)\b|\bbelow\b[^.!?\n]{0,30}\b(?:tap|confirm|card|button)\b|\breview the list below\b|\bset (?:it|that) up below\b/i;
 
 /**
  * Real places in the app ("tap the + button on the Dashboard", "tap the Make

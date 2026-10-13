@@ -448,6 +448,16 @@ describe('F5: a thank-you is routed as a thank-you, a hello as a hello', () => {
         },
     );
 
+    // Added after the seventh run (fresh2 F2S): "cheers, really appreciate it 🙏" fell through to no routing and every voice said "Enjoy it".
+    it.each(['cheers, really appreciate it 🙏', 'thanks so much, that is really helpful', "that's really helpful, thanks", 'really appreciate it', 'thanks for the help!', 'I appreciate you'])(
+        '"%s" (a longer thank-you) is routed as a thank-you too',
+        (msg) => expect(solonConversationalTurnKind(msg)).toBe('thanks'),
+    );
+
+    it.each(['thanks, it\'s £20 now', 'appreciate it, can I also get lunch?', 'thanks, how much is left?'])('"%s" carries a new fact or question, so it is not a thank-you', (msg) => {
+        expect(solonConversationalTurnKind(msg)).toBe('other');
+    });
+
     it.each(['hi', 'hey Solon', 'good morning', 'hello!', 'hey, how are you?'])('"%s" is a greeting', (msg) => {
         expect(focus(msg)).toMatch(/This is a greeting/);
     });
@@ -497,5 +507,23 @@ describe('conversation quality (13 Oct): a conditional names its real trade, siz
 
     it('Atlas never gets the trade line (its block is unchanged)', () => {
         expect(block('Can I afford a £30 takeaway tonight?', 'atlas')).not.toMatch(/the trade|Spending room, not what they live on/);
+    });
+});
+
+describe('shared card-pointer guard (found in the 13 Oct seventh run): figurative "hit" is not a button', () => {
+    const solonTurn = { ...base, userMessage: 'There is a leather jacket I love. £240. Can I afford it?' };
+    it('a refusal saying "a £179 hit below the line" is delivered intact', () => {
+        const text = "Skip this one. That jacket is fantastic, but taking a £179 hit below the line 7 days before you get paid is going to sting. Leave it on the rack for now.";
+        const out = finalizeAtlasResponse(modelReply(text), solonTurn);
+        expect(JSON.parse(out.envelope).text_reply).toBe(text);
+        expect(out.telemetry.claimRewritten).toBe(false);
+    });
+    it('real pointers at a missing card are still caught (Atlas and Solon)', () => {
+        for (const text of ['Hit Confirm below to log it.', 'Hit the button below and it is done.', 'Tap the card below to add it.', 'Press confirm below.']) {
+            for (const persona of ['atlas', 'solon'] as const) {
+                const out = finalizeAtlasResponse(modelReply(text), { ...base, persona, userMessage: 'Log £12 for lunch' });
+                expect(out.telemetry.claimRewritten).toBe(true);
+            }
+        }
     });
 });
