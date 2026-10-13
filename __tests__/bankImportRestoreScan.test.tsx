@@ -19,11 +19,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /* ------------------------------------------------------------------ fakes */
 
+const mockSheetExpand = jest.fn();
+
 jest.mock('@gorhom/bottom-sheet', () => {
     const R = require('react');
     const { View } = require('react-native');
     const BottomSheet = R.forwardRef(({ children }: { children?: React.ReactNode }, ref: React.Ref<unknown>) => {
-        R.useImperativeHandle(ref, () => ({ expand: () => undefined, close: () => undefined }));
+        R.useImperativeHandle(ref, () => ({ expand: () => { mockSheetExpand(); }, close: () => undefined }));
         return R.createElement(View, null, children);
     });
     const Passthrough = ({ children }: { children?: React.ReactNode }) => R.createElement(View, null, children);
@@ -217,6 +219,24 @@ describe('a scan the user left the screen on comes back as it was', () => {
         expect(again.queryByText('Scan a new statement')).toBeTruthy();
         // A restored result never re-raises the duplicate popup.
         expect(Alert.alert).not.toHaveBeenCalled();
+    });
+
+    it('a scan already seen stays closed behind the quiet line; an unseen one opens itself', async () => {
+        // The sheet opens 350ms after the result lands; wait past that.
+        const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+        await saveLastScan(USER, { data: payload() as any, profile: PROFILE, currencyCode: 'GBP', seen: true });
+        mockSheetExpand.mockClear();
+        const seen = await mountScreen();
+        await waitFor(() => expect(seen.queryAllByText(/^Your last scan, /).length).toBeGreaterThan(0));
+        await settle();
+        expect(mockSheetExpand).not.toHaveBeenCalled();
+        seen.unmount();
+
+        await saveLastScan(USER, { data: payload() as any, profile: PROFILE, currencyCode: 'GBP', seen: false, scanId: 'scan-open' });
+        const unseen = await mountScreen();
+        await waitFor(() => expect(unseen.queryAllByText(/^Your last scan, /).length).toBeGreaterThan(0));
+        await settle();
+        expect(mockSheetExpand).toHaveBeenCalled();
     });
 
     it('"Scan a new statement" clears it and returns to the upload state; a later visit finds nothing', async () => {
