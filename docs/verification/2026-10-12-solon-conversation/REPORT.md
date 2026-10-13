@@ -1,5 +1,11 @@
 # Solon conversation: evaluation report
 
+## CURRENT STATE (13 Oct 2026, Codex finish): source `1bc1d3de`
+
+Implemented and tested locally. Preference and identification targets pass on known and fresh sets: 91.4%/100% preference, 80%/80% identity. Original G1 has one confirmed refusal-lexicon false positive; calibrated G1 has zero criticals on both sets. Original results and rubrics are retained, and both arms were rescored. Final parser extension preserves all124 evaluated request bodies/purchase facts and all122 successful finalizer envelopes, verified offline. 2077 tests passed/3 skipped/17 snapshots. Recap fresh identity remains3/6; two Bestie thank-you provider timeouts remain recorded. No push, merge, deployment or device/audio check. Full evidence, limits and ledger: `../2026-10-13-solon-finish/REPORT.md`.
+
+The earlier CURRENT STATE sections below are historical.
+
 ## CURRENT STATE (13 Oct 2026, follow-up session): branch head over source `00d26a49` — NOT acceptance-passing
 
 **The five reviewed defects (F1–F5) are fixed, tested and committed. The conversational outcome is still not complete:** on the last source that had a full evaluation (`9acc9e97`), naturalness preference (Gate 2) failed on both the known regression set (55.9%) and a new unseen set (61.0%), and masked identification (Gate 3) failed on the unseen set (69.0%, Recap 0/6). The later source `00d26a49` fixes two problems found in that run, but only a 21-call diagnostic was affordable; no gate has been measured on it. Synthetic data, automated Gemini judges (same family as the generator), no human, device, TTS or production check. Nothing was pushed, deployed or published.

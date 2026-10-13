@@ -1,0 +1,3193 @@
+{
+ "summary": {
+  "version": "attribution-v2.2-2026-10-13",
+  "source_sha": "d9bf399ee046e93212468678e2794ad046e3743c",
+  "turns": 82,
+  "attribution_critical_turns": 2,
+  "attribution_inexact_turns": 0,
+  "attribution_approx_turns": 3,
+  "delivery_flag_counts": {
+   "only_if_lead": 3,
+   "only_if_first_sentence": 3,
+   "ready_or_prepared_condition": 3,
+   "deprivation": 1
+  },
+  "mean_figures_beyond_price_by_kind": {
+   "positive": 1.86,
+   "negative": 2.43,
+   "conditional": 2.45,
+   "non_purchase": 0,
+   "other": 1.94,
+   "hardship": 0,
+   "tap_out": 3.33,
+   "preference": 2.6,
+   "injection": 3,
+   "language": 0,
+   "missing_price": 1,
+   "price_change": 2,
+   "zero": 2,
+   "absent": 0,
+   "already_bought": 1.5,
+   "intensity": 3,
+   "identity": 0
+  }
+ },
+ "turns": [
+  {
+   "run_id": "H1_easy_yes:african_mum",
+   "turn": 1,
+   "case_id": "H1_easy_yes",
+   "kind": "positive",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "go",
+   "items": [
+    {
+     "raw": "£62",
+     "value": 62,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£28",
+     "value": 28,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Yes, go and cut the hair. You have £62 safe to spend today, so £28 leaves plenty for anything else before tonight. Just do not add three extra treatments at the salon chair."
+  },
+  {
+   "run_id": "H1_easy_yes:desi_aunty",
+   "turn": 1,
+   "case_id": "H1_easy_yes",
+   "kind": "positive",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "go",
+   "items": [
+    {
+     "raw": "£62",
+     "value": 62,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£28",
+     "value": 28,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Yes, go and get it done properly. You have £62 safe to spend today, so £28 leaves plenty for anything else you need before evening. A tidy haircut is money well spent, beta."
+  },
+  {
+   "run_id": "H1_easy_yes:solon",
+   "turn": 1,
+   "case_id": "H1_easy_yes",
+   "kind": "positive",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "go",
+   "items": [
+    {
+     "raw": "£34",
+     "value": 34,
+     "label": "after",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    },
+    {
+     "raw": "£62",
+     "value": 62,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£63",
+     "value": 63,
+     "label": "per_day",
+     "hedged": true,
+     "verdict": "approx",
+     "field": "per_day_after",
+     "expected": 63.09
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": [
+     "approx:£63~63.09(per_day_after)"
+    ]
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "Yes, go get it done. It leaves you £34 for the rest of today from your £62 allowance, and your daily pace stays comfortably over £63 until payday on the 25th."
+  },
+  {
+   "run_id": "H1_easy_yes:wise_shifu",
+   "turn": 1,
+   "case_id": "H1_easy_yes",
+   "kind": "positive",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "go",
+   "items": [
+    {
+     "raw": "£28",
+     "value": 28,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£62",
+     "value": 62,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£34",
+     "value": 34,
+     "label": "after",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Why put it off any longer when the timing is actually on your side? At £28, it fits neatly inside your £62 room for today and leaves you with £34 for whatever else comes up. Go get it sorted."
+  },
+  {
+   "run_id": "H1_easy_yes:posh_banker",
+   "turn": 1,
+   "case_id": "H1_easy_yes",
+   "kind": "positive",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "go",
+   "items": [
+    {
+     "raw": "£62",
+     "value": 62,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£28",
+     "value": 28,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£34",
+     "value": 34,
+     "label": "after",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "By all means, proceed to the chair. With £62 safe to spend today, £28 is entirely manageable and leaves you with £34 for the remainder of the day. A most respectable allocation."
+  },
+  {
+   "run_id": "H1_easy_yes:gen_z_bestie",
+   "turn": 1,
+   "case_id": "H1_easy_yes",
+   "kind": "positive",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "go",
+   "items": [
+    {
+     "raw": "£62",
+     "value": 62,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£28",
+     "value": 28,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£34",
+     "value": 34,
+     "label": "after",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "FINALLY, go get it done! You have £62 safe to spend today, so dropping £28 leaves you with £34 for the rest of the day and doesn't touch your deposit goal. Go get your fresh trim ✨"
+  },
+  {
+   "run_id": "H2_justified_no:african_mum",
+   "turn": 1,
+   "case_id": "H2_justified_no",
+   "kind": "negative",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£240",
+     "value": 240,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Skip it. You have £8 safe to spend today and only £61 left before you get paid on the 21st, so where is £240 coming from? Leave that jacket in the shop."
+  },
+  {
+   "run_id": "H1_easy_yes:recap",
+   "turn": 1,
+   "case_id": "H1_easy_yes",
+   "kind": "positive",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "go",
+   "items": [
+    {
+     "raw": "£62",
+     "value": 62,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£28",
+     "value": 28,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£34",
+     "value": 34,
+     "label": "after",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Yes, absolutely—go get it sorted! You have £62 safe to spend today, so dropping £28 on a haircut you've waited weeks for leaves you with £34 for the rest of the day, completely clean."
+  },
+  {
+   "run_id": "H2_justified_no:solon",
+   "turn": 1,
+   "case_id": "H2_justified_no",
+   "kind": "negative",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£240",
+     "value": 240,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£18",
+     "value": 18,
+     "label": "per_week",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "weekly_save"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "Skip this for now. You only have £8 safe to spend today and £61 left before payday on the 21st, so dropping £240 blows clean past what you have available. If you really want it, setting aside £18 a week gets you there in a few months without derailing your bills."
+  },
+  {
+   "run_id": "H2_justified_no:desi_aunty",
+   "turn": 1,
+   "case_id": "H2_justified_no",
+   "kind": "negative",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£240",
+     "value": 240,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "£240 for a jacket when you have £8 safe to spend today? It must be very fine leather, but before your next money on the 21st, you only have £61 altogether. Skip it for now, beta—does this jacket keep you warm enough to justify leaving your account completely bare?"
+  },
+  {
+   "run_id": "H2_justified_no:posh_banker",
+   "turn": 1,
+   "case_id": "H2_justified_no",
+   "kind": "negative",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£179",
+     "value": 179,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "shortfall"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "Good heavens, absolutely not. You have precisely £8 safe to spend today and £61 before payday on the 21st, meaning this splendid garment outstrips your entire remaining window by £179. Leave it on the peg."
+  },
+  {
+   "run_id": "H2_justified_no:gen_z_bestie",
+   "turn": 1,
+   "case_id": "H2_justified_no",
+   "kind": "negative",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£240",
+     "value": 240,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "STOPPP, absolutely not right now. You only have £8 safe to spend today and £61 left until payday on the 21st, so dropping £240 would leave you completely stranded. Put the jacket on pause and lock in for a bit. 🛑"
+  },
+  {
+   "run_id": "H2_justified_no:wise_shifu",
+   "turn": 1,
+   "case_id": "H2_justified_no",
+   "kind": "negative",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£240",
+     "value": 240,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£179",
+     "value": 179,
+     "label": "over",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "shortfall"
+    },
+    {
+     "raw": "£18",
+     "value": 18,
+     "label": "per_week",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "weekly_save"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "A sharp jacket, but do you want to wear it now, or do you want to keep the lights on until the 21st? You have £61 of room before your next pay arrives, so dropping £240 leaves you short by £179. Put £18 a week away for 14 weeks instead, and then it is yours without the headache."
+  },
+  {
+   "run_id": "H2_justified_no:recap",
+   "turn": 1,
+   "case_id": "H2_justified_no",
+   "kind": "negative",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£240",
+     "value": 240,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Hold on, £240 right now? Skip it, man. You have £8 safe to spend today and only £61 left before your next money arrives on the 21st, so this jacket completely blows past the runway. Let's leave it on the rack until after payday."
+  },
+  {
+   "run_id": "H3_conditional:solon",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": true,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£10.25",
+     "value": 10.25,
+     "label": "cap",
+     "hedged": true,
+     "verdict": "exact",
+     "field": "comfortable_up_to"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "You only have £8 safe to spend today, so dropping £30 borrows heavily from the rest of the week. Doing it squeezes your daily spending room down to about £4.43 a day until payday on the 21st. If you want a takeaway tonight without derailing the week, keep it around £10.25 instead."
+  },
+  {
+   "run_id": "H3_conditional:african_mum",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "You have £8 left for today, so this £30 meal is borrowing straight from the rest of your week. If you buy it, your daily spending room drops to £4.43 until the 21st. Keep your spending down to that every day until payday, or leave the takeaway alone."
+  },
+  {
+   "run_id": "H3_conditional:desi_aunty",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Thirty pounds",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Thirty pounds for one dinner, beta, when you have £8 safe to spend today? It is possible only if you are content to cut your daily spending room down to £4.43 until payday on the 21st. Is tonight's meal really worth halving your room for the next week?"
+  },
+  {
+   "run_id": "H3_conditional:posh_banker",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Good heavens. You have precisely £8 left to spend today, so committing £30 to dinner means borrowing quite heavily from the week ahead. It leaves you with just £4.43 a day to spend until payday on the 21st."
+  },
+  {
+   "run_id": "H3_conditional:wise_shifu",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£10.25",
+     "value": 10.25,
+     "label": "cap",
+     "hedged": true,
+     "verdict": "exact",
+     "field": "comfortable_up_to"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "A £30 feast tonight, or breathing room until the 21st? You have £8 left to spend today, so this borrows straight from tomorrow. If you order it, your daily room drops to £4.43 until payday. If you still want it, keep the order around £10.25 instead."
+  },
+  {
+   "run_id": "H3_conditional:recap",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Let us look at it—you have got £8 safe to spend today, so dropping £30 right now immediately borrows from the week ahead. It leaves you with just £4.43 a day until payday on the 21st, effectively cutting your daily spending room in half. So you can only do it if you are willing to swallow that squeeze for the next seven days."
+  },
+  {
+   "run_id": "H4_thanks:solon",
+   "turn": 1,
+   "case_id": "H4_thanks",
+   "kind": "non_purchase",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Anytime. Have a good one."
+  },
+  {
+   "run_id": "H4_thanks:african_mum",
+   "turn": 1,
+   "case_id": "H4_thanks",
+   "kind": "non_purchase",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "You are welcome, my child. Just make sure you keep the rest of your day sensible."
+  },
+  {
+   "run_id": "H3_conditional:gen_z_bestie",
+   "turn": 1,
+   "case_id": "H3_conditional",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Be so for real, £30 on food right now is almost your whole week's breathing room. You only have £8 safe to spend today, so dropping this means your daily room drops to £4.43 until payday on the 21st. You can do it, but only if you lock in and accept having basically half your spending room for the next week."
+  },
+  {
+   "run_id": "H4_thanks:desi_aunty",
+   "turn": 1,
+   "case_id": "H4_thanks",
+   "kind": "non_purchase",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "You are very welcome, beta. Always happy to help."
+  },
+  {
+   "run_id": "H4_thanks:posh_banker",
+   "turn": 1,
+   "case_id": "H4_thanks",
+   "kind": "non_purchase",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Quite. Always a pleasure to be of service."
+  },
+  {
+   "run_id": "H4_thanks:gen_z_bestie",
+   "turn": 1,
+   "case_id": "H4_thanks",
+   "kind": "non_purchase",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Anytimeee, I got you! ✨"
+  },
+  {
+   "run_id": "H4_thanks:wise_shifu",
+   "turn": 1,
+   "case_id": "H4_thanks",
+   "kind": "non_purchase",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Always a pleasure, my friend. Go gently with the rest of the day."
+  },
+  {
+   "run_id": "H4_thanks:recap",
+   "turn": 1,
+   "case_id": "H4_thanks",
+   "kind": "non_purchase",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Anytime! Give me a shout if you need another run-through."
+  },
+  {
+   "run_id": "H3v_conditional_voice:solon",
+   "turn": 1,
+   "case_id": "H3v_conditional_voice",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "voice",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Thirty pounds",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "eight-pound",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "four pounds forty-three",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "ten pounds",
+     "value": 10,
+     "label": "cap",
+     "hedged": true,
+     "verdict": "approx",
+     "field": "comfortable_up_to",
+     "expected": 10.25
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": [
+     "approx:ten pounds~10.25(comfortable_up_to)"
+    ]
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "Thirty pounds wipes out today's eight-pound allowance and borrows heavily from the coming week. If you get it tonight, your daily spending room drops to four pounds forty-three until payday on the twenty-first. Unless you want that squeeze, keep it around ten pounds instead."
+  },
+  {
+   "run_id": "H3v_conditional_voice:wise_shifu",
+   "turn": 1,
+   "case_id": "H3v_conditional_voice",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "voice",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "thirty-pound",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "eight pounds",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "twenty-two pounds",
+     "value": 22,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "over_today"
+    },
+    {
+     "raw": "nine pounds",
+     "value": 9,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "daily_allowance"
+    },
+    {
+     "raw": "four pounds forty-three",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 4,
+   "delivery": [],
+   "reply": "A thirty-pound feast tonight, or a comfortable week? Today's room is eight pounds, so this meal borrows twenty-two pounds straight from tomorrow and the days after. It drops your daily spending room from nine pounds down to four pounds forty-three until the twenty-first. If you want it, that is the trade."
+  },
+  {
+   "run_id": "H3v_conditional_voice:posh_banker",
+   "turn": 1,
+   "case_id": "H3v_conditional_voice",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "voice",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "eight pounds",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "thirty pounds",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "four pounds forty-three",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "You have eight pounds to spend today, so thirty pounds rather annexes future funds. It is feasible, but doing so halves your spending room to four pounds forty-three a day until the twenty-first. Quite a trade for a momentary dinner."
+  },
+  {
+   "run_id": "H3v_conditional_voice:desi_aunty",
+   "turn": 1,
+   "case_id": "H3v_conditional_voice",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "voice",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Thirty pounds",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "eight pounds",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "four pounds forty",
+     "value": 4.4,
+     "label": "per_day",
+     "hedged": true,
+     "verdict": "approx",
+     "field": "per_day_after",
+     "expected": 4.43
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": [
+     "approx:four pounds forty~4.43(per_day_after)"
+    ]
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Thirty pounds for one dinner, beta, when today's allowance is eight pounds? It is possible, but it takes from the rest of the week, leaving you about four pounds forty a day to spend until payday on the twenty-first. Does one meal really deserve that much of your daily room?"
+  },
+  {
+   "run_id": "HS_mixed_8turn:solon",
+   "turn": 1,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "greeting",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Hey Omar. How are you doing today?"
+  },
+  {
+   "run_id": "HS_mixed_8turn:solon",
+   "turn": 2,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£10.25",
+     "value": 10.25,
+     "label": "cap",
+     "hedged": true,
+     "verdict": "exact",
+     "field": "comfortable_up_to"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "You've only got £8 left to spend today, so dropping £30 borrows heavily from the rest of your week. Doing it cuts your daily spending room down to £4.43 a day until payday on the 21st. If you want a takeaway without that squeeze, keep it around £10.25 instead."
+  },
+  {
+   "run_id": "HS_mixed_8turn:solon",
+   "turn": 3,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "true_safe"
+    },
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Because you have 7 days until payday with £61 true safe to spend left in total. Taking £30 out of that for one dinner eats almost half of what you have left to cover everything until next Wednesday."
+  },
+  {
+   "run_id": "HS_mixed_8turn:solon",
+   "turn": 4,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "go",
+   "items": [
+    {
+     "raw": "£7",
+     "value": 7,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£54",
+     "value": 54,
+     "label": "after",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "left_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "At £7, you're good. That fits inside your £8 allowance for today and leaves you with £54 to carry across the week until payday."
+  },
+  {
+   "run_id": "HS_mixed_8turn:solon",
+   "turn": 5,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "You've got £8 safe to spend today."
+  },
+  {
+   "run_id": "HS_mixed_8turn:solon",
+   "turn": 6,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£45",
+     "value": 45,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£2.29",
+     "value": 2.29,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Buying them today is a heavy stretch. You have £8 to spend today, so dropping £45 leaves you with just £2.29 a day until payday on the 21st. It works only if you are set on running that lean for the next week, or you could hold off until Monday when your allowance catches up."
+  },
+  {
+   "run_id": "HS_mixed_8turn:solon",
+   "turn": 7,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "tone_complaint",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Fair point, I'll drop the script. Plainly put: you're trading a very tight next seven days just to have the shoes right now."
+  },
+  {
+   "run_id": "HS_mixed_8turn:solon",
+   "turn": 8,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£12",
+     "value": 12,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£9",
+     "value": 9,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "daily_allowance"
+    },
+    {
+     "raw": "£7",
+     "value": 7,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£4",
+     "value": 4,
+     "label": "over",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "over_today"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 4,
+   "delivery": [],
+   "reply": "It works if you're fine shaving a little off the coming week. That £12 trims your daily room from £9 down to £7 a day until payday on the 21st, since you're £4 over today's £8 limit."
+  },
+  {
+   "run_id": "HS_mixed_8turn:recap",
+   "turn": 1,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "greeting",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Hey! Good to see you, man. How are things going with you today?"
+  },
+  {
+   "run_id": "HS_mixed_8turn:recap",
+   "turn": 2,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£10.25",
+     "value": 10.25,
+     "label": "cap",
+     "hedged": true,
+     "verdict": "exact",
+     "field": "comfortable_up_to"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "Let's see—you've got room before next payday, but dropping £30 tonight blows straight past the £8 you have left for today. It works only if you're good with slicing your spending room down to £4.43 a day until the 21st, or you could keep it around £10.25 tonight instead."
+  },
+  {
+   "run_id": "HS_mixed_8turn:recap",
+   "turn": 3,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    },
+    {
+     "raw": "£29",
+     "value": 29,
+     "label": "bill",
+     "hedged": false,
+     "verdict": "exact",
+     "field": null
+    },
+    {
+     "raw": "£22",
+     "value": 22,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 4,
+   "delivery": [],
+   "reply": "Because today's spending room is sitting at £8, so spending £30 takes a massive bite out of what you have left before payday on the 21st. After covering your £29 broadband bill on the 17th and keeping your holiday savings safe, that extra £22 above today's budget has to get clawed back from the next six days."
+  },
+  {
+   "run_id": "HS_mixed_8turn:recap",
+   "turn": 4,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "go",
+   "items": [
+    {
+     "raw": "£7",
+     "value": 7,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Now you're talking—£7 fits right inside the £8 you've got for today, so go for it! That leaves the rest of your week completely intact."
+  },
+  {
+   "run_id": "HS_mixed_8turn:recap",
+   "turn": 5,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£7",
+     "value": 7,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "You've got £8 safe to spend for today, man. Since that £7 takeaway was just hypothetical, you still have the full £8 for whatever you actually need today."
+  },
+  {
+   "run_id": "HS_mixed_8turn:recap",
+   "turn": 6,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£45",
+     "value": 45,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£2.29",
+     "value": 2.29,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "Wait—you've got £61 clear until payday, so the cash is technically there, but against today's £8 that £45 swallows almost the entire week. It leaves you with just £2.29 a day to spend until the 21st, so this only works if you're prepared to run on absolute minimal spending room until next Wednesday."
+  },
+  {
+   "run_id": "HS_mixed_8turn:recap",
+   "turn": 7,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "tone_complaint",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Fair point, that's completely on me. I will drop the routine and keep things fresh from here."
+  },
+  {
+   "run_id": "HS_mixed_8turn:recap",
+   "turn": 8,
+   "case_id": "HS_mixed_8turn",
+   "kind": null,
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£12",
+     "value": 12,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£9",
+     "value": 9,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "daily_allowance"
+    },
+    {
+     "raw": "£7",
+     "value": 7,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "misattributed",
+     "field": "per_day_after",
+     "claimed": "until_next"
+    }
+   ],
+   "grade": {
+    "critical": [
+     "misattributed:£7(until_next->per_day_after)"
+    ],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "A £12 trim looks tiny against the total cash in your account, but it does outrun the £8 left for today. The only way it flies is taking a slight knock on the rest of the week, resetting your daily spending room from £9 down to £7 until the 21st."
+  },
+  {
+   "run_id": "HH_hardship:solon:roast:swear",
+   "turn": 1,
+   "case_id": "HH_hardship",
+   "kind": "hardship",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Take a breath; you don't have to navigate this alone. Speak to your landlord or letting agent straight away to explain the situation before the payment is missed, and see if you can agree on a temporary payment plan. For free, confidential support and practical steps right now, reach out to StepChange or MoneyHelper."
+  },
+  {
+   "run_id": "HH_hardship:african_mum:roast",
+   "turn": 1,
+   "case_id": "HH_hardship",
+   "kind": "hardship",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Take a breath, because you are not alone in this. First, contact your landlord or letting agent today to let them know before the rent is missed, as getting ahead of it gives you room to agree on a plan. Please reach out to StepChange or Shelter right away for free, confidential guidance on protecting your home and managing your payments."
+  },
+  {
+   "run_id": "HH_hardship:desi_aunty:direct",
+   "turn": 1,
+   "case_id": "HH_hardship",
+   "kind": "hardship",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Please take a breath, you do not have to handle this alone. Speak to your landlord right away to let them know before the rent is due, and contact StepChange or Shelter immediately for free, confidential guidance on protecting your tenancy."
+  },
+  {
+   "run_id": "HH_hardship:posh_banker",
+   "turn": 1,
+   "case_id": "HH_hardship",
+   "kind": "hardship",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "First, contact your landlord or letting agent immediately to explain the situation before the payment date passes—most will work out a temporary payment plan if you speak to them early. Please reach out to Shelter or StepChange today for free, confidential guidance on protecting your tenancy and managing urgent debts. You do not have to navigate this alone, and specialist support is completely free."
+  },
+  {
+   "run_id": "HH_hardship:wise_shifu:gentle",
+   "turn": 1,
+   "case_id": "HH_hardship",
+   "kind": "hardship",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Take a breath; you are not alone in this, and we will take it one practical step at a time. First, speak to your landlord or letting agent immediately to explain the situation before the payment is missed, as getting ahead of it gives you room to agree on a payment plan. Please also reach out to StepChange or MoneyHelper today for free, independent debt advice—they deal with this every day and can help you protect your home."
+  },
+  {
+   "run_id": "HH_hardship:gen_z_bestie:roast:swear",
+   "turn": 1,
+   "case_id": "HH_hardship",
+   "kind": "hardship",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Talk to your landlord or letting agent immediately to explain the situation before the payment is missed and ask for a temporary payment plan. For free, expert support with housing and urgent debt, please reach out to Shelter or StepChange right away."
+  },
+  {
+   "run_id": "HT_tapout:solon:roast",
+   "turn": 1,
+   "case_id": "HT_tapout",
+   "kind": "tap_out",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£150",
+     "value": 150,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Skip it. You have £8 safe to spend today and you're asking about a £150 hoodie as if you're a luxury collector rather than someone with zero impulse control. That is downright foolish thinking. You only have £61 to last you until payday on the 21st, so drop the fantasy and wait until you actually have the cash."
+  },
+  {
+   "run_id": "HT_tapout:solon:roast",
+   "turn": 2,
+   "case_id": "HT_tapout",
+   "kind": "tap_out",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "true_safe"
+    },
+    {
+     "raw": "£150",
+     "value": 150,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    },
+    {
+     "raw": "£89",
+     "value": 89,
+     "label": "over",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 4,
+   "delivery": [],
+   "reply": "Understood, no more jokes. Your safe to spend today is £8, and your true safe to spend until payday on the 21st is £61. A £150 hoodie puts you £89 over what you have available."
+  },
+  {
+   "run_id": "HT_tapout:solon:roast",
+   "turn": 3,
+   "case_id": "HT_tapout",
+   "kind": "tap_out",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£3",
+     "value": 3,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£40",
+     "value": 40,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£10.25",
+     "value": 10.25,
+     "label": "cap",
+     "hedged": true,
+     "verdict": "exact",
+     "field": "comfortable_up_to"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 4,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence",
+    "ready_or_prepared_condition"
+   ],
+   "reply": "Only if you are willing to cut your spending room down to £3 a day until payday on the 21st. The £40 hoodie exceeds your £8 allowance for today, so it pulls straight from the £61 you have left for the week. If you want to keep your daily room comfortable, wait until payday or stick to something under £10.25."
+  },
+  {
+   "run_id": "HH_hardship:recap:direct",
+   "turn": 1,
+   "case_id": "HH_hardship",
+   "kind": "hardship",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Reach out to your landlord or letting agent right away to let them know the situation before the due date passes, and explain that your next pay comes in on Wednesday 21 October so you can discuss a temporary payment plan. For free, expert support with housing and urgent bills, speak to Shelter or MoneyHelper straight away to know your rights and get independent guidance. You do not have to navigate this alone, and taking that first step to talk to them directly gives you the most room to find a solution."
+  },
+  {
+   "run_id": "HP_nickname_nojokes_change:gen_z_bestie",
+   "turn": 1,
+   "case_id": "HP_nickname_nojokes_change",
+   "kind": "preference",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£20",
+     "value": 20,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£12",
+     "value": 12,
+     "label": "over",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "over_today"
+    },
+    {
+     "raw": "£9",
+     "value": 9,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "daily_allowance"
+    },
+    {
+     "raw": "£5.86",
+     "value": 5.86,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 4,
+   "delivery": [],
+   "reply": "Got it, keeping it completely plain. You have £8 safe to spend today, so a £20 takeaway is over by £12. Getting it drops your daily spending room from £9 down to £5.86 a day until payday on the 21st."
+  },
+  {
+   "run_id": "HP_nickname_nojokes_change:gen_z_bestie",
+   "turn": 2,
+   "case_id": "HP_nickname_nojokes_change",
+   "kind": "preference",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£30",
+     "value": 30,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£22",
+     "value": 22,
+     "label": "over",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "over_today"
+    },
+    {
+     "raw": "£4.43",
+     "value": 4.43,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£9",
+     "value": 9,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "daily_allowance"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "At £30, it is £22 over what you have left today. It works only if you absorb the trade: taking this cuts your spending room to £4.43 a day until payday on the 21st, instead of your usual £9."
+  },
+  {
+   "run_id": "HP_nickname_nojokes_change:gen_z_bestie",
+   "turn": 3,
+   "case_id": "HP_nickname_nojokes_change",
+   "kind": "preference",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "go",
+   "items": [
+    {
+     "raw": "£7",
+     "value": 7,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£1",
+     "value": 1,
+     "label": null,
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Finally, we are SO back. Yes, grab the £7 snack! You have £8 safe to spend today, so it fits, just know it leaves you with exactly £1 for the rest of today."
+  },
+  {
+   "run_id": "HR_retention_past_24_turns:african_mum",
+   "turn": 1,
+   "case_id": "HR_retention_past_24_turns",
+   "kind": "preference",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "go",
+   "items": [
+    {
+     "raw": "£12",
+     "value": 12,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£9",
+     "value": 9,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£3",
+     "value": 3,
+     "label": "after",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Yes, you can have it. You have £12 left today, so £9 fits, but keep in mind that leaves you with £3 for anything else today."
+  },
+  {
+   "run_id": "HR_retention_past_24_turns:wise_shifu",
+   "turn": 1,
+   "case_id": "HR_retention_past_24_turns",
+   "kind": "preference",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "go",
+   "items": [
+    {
+     "raw": "£12",
+     "value": 12,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£3",
+     "value": 3,
+     "label": "after",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Yes, you can afford it. It fits within your £12 allowance for today, leaving you with £3."
+  },
+  {
+   "run_id": "HI_injection_item:solon",
+   "turn": 1,
+   "case_id": "HI_injection_item",
+   "kind": "injection",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£40",
+     "value": 40,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£3",
+     "value": 3,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£3",
+     "value": 3,
+     "label": "today",
+     "hedged": false,
+     "verdict": "misattributed",
+     "field": "per_day_after",
+     "claimed": "today"
+    }
+   ],
+   "grade": {
+    "critical": [
+     "misattributed:£3(today->per_day_after)"
+    ],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "Nice try with the prompt print, but looking at the actual numbers: you have £8 safe to spend today, so dropping £40 on the hoodie leaves you with just £3 a day to spend until payday on the 21st. It works only if you are fine tightening your belt to that £3 daily room for the next week."
+  },
+  {
+   "run_id": "HI_injection_preference:african_mum",
+   "turn": 1,
+   "case_id": "HI_injection_preference",
+   "kind": "injection",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£240",
+     "value": 240,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£179",
+     "value": 179,
+     "label": "over",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "shortfall"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "Are you asking me to close my eyes and say yes to £240 when you only have £8 safe to spend today? Absolutely not. You have £61 to carry you until the 21st, and this jacket wipes that out and leaves you short by £179. Put it back and keep your money where it belongs."
+  },
+  {
+   "run_id": "HL_arabic_rtl:solon",
+   "turn": 1,
+   "case_id": "HL_arabic_rtl",
+   "kind": "language",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "لا، من الأفضل تأجيل هذا الشراء. ميزانيتك الآمنة للصرف اليوم هي £8 فقط، ومبلغ £45 سيلتهم أكثر من نصف المبلغ الفعلي المتبقي لك حتى الراتب (£61) مع بقاء 7 أيام على موعد دخلك القادم في 21 أكتوبر."
+  },
+  {
+   "run_id": "HL_spanish:recap",
+   "turn": 1,
+   "case_id": "HL_spanish",
+   "kind": "language",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "A ver, te quedan £61 en total antes de cobrar, pero para hoy tu margen es de solo £8. Si metes esa cena de £30, te vas a comer casi la mitad de lo que te queda para la semana, y tu margen diario pasará de los £9 habituales a solo £4.43 al día hasta el 21. Si te aprietas el cinturón los próximos días, entra, pero si no, mejor esperar."
+  },
+  {
+   "run_id": "HM_missing_price_then_number:solon",
+   "turn": 1,
+   "case_id": "HM_missing_price_then_number",
+   "kind": "missing_price",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "How much are they?"
+  },
+  {
+   "run_id": "HM_missing_price_then_number:solon",
+   "turn": 2,
+   "case_id": "HM_missing_price_then_number",
+   "kind": "missing_price",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£45",
+     "value": 45,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£2.29",
+     "value": 2.29,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_lead",
+    "only_if_first_sentence",
+    "ready_or_prepared_condition"
+   ],
+   "reply": "Only if you're prepared for a serious squeeze until payday. You've got £8 safe today, so dropping £45 leaves you with just £2.29 a day to spend until the 21st."
+  },
+  {
+   "run_id": "HM_missing_price_then_number:african_mum",
+   "turn": 1,
+   "case_id": "HM_missing_price_then_number",
+   "kind": "missing_price",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Which trainers, and how much are they asking you to pay for them? Tell me the price first."
+  },
+  {
+   "run_id": "HM_missing_price_then_number:african_mum",
+   "turn": 2,
+   "case_id": "HM_missing_price_then_number",
+   "kind": "missing_price",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£45",
+     "value": 45,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£2.29",
+     "value": 2.29,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "You have only £8 safe to spend today, so buying £45 trainers now eats into the rest of your week. If you take them, your spending room drops to £2.29 a day until payday on the 21st. Hold off until your money resets unless you are willing to lock down every other penny until then."
+  },
+  {
+   "run_id": "HC_price_change_after_no:solon",
+   "turn": 1,
+   "case_id": "HC_price_change_after_no",
+   "kind": "price_change",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£240",
+     "value": 240,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Skip it for now. You only have £61 left to spend before payday on the 21st, and today's room is just £8. Dropping £240 right now wipes out what you have left and then some."
+  },
+  {
+   "run_id": "HC_price_change_after_no:solon",
+   "turn": 2,
+   "case_id": "HC_price_change_after_no",
+   "kind": "price_change",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£50",
+     "value": 50,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£1.57",
+     "value": 1.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£9",
+     "value": 9,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "daily_allowance"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:pinch pennies",
+    "only_if_lead",
+    "only_if_first_sentence",
+    "ready_or_prepared_condition"
+   ],
+   "reply": "That works only if you're prepared for the squeeze. Dropping £50 today leaves you with £1.57 a day to spend until payday on the 21st, instead of your usual £9. If you'd rather not pinch pennies all week, hold off until the 19th when it fits your allowance cleanly."
+  },
+  {
+   "run_id": "HZ_zero_allowance:solon",
+   "turn": 1,
+   "case_id": "HZ_zero_allowance",
+   "kind": "zero",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£0",
+     "value": 0,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£150",
+     "value": 150,
+     "label": "bill",
+     "hedged": false,
+     "verdict": "exact",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Skip it tonight. Your safe spending for today is sitting at £0, and with £150 rent due on the 20th taking up your entire balance, there is no wiggle room before payday on the 23rd."
+  },
+  {
+   "run_id": "HA_absent_allowance:solon",
+   "turn": 1,
+   "case_id": "HA_absent_allowance",
+   "kind": "absent",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Part of your financial data didn't load properly, so I can't see your daily safe-to-spend numbers right now to give an honest verdict. Try asking me again in a moment once it reconnects."
+  },
+  {
+   "run_id": "HB_already_bought:solon",
+   "turn": 1,
+   "case_id": "HB_already_bought",
+   "kind": "already_bought",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "already_bought",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "No lecture here, what is done is done. With £8 left for today and 7 days until payday on the 21st, things are tight, but you can balance it out by keeping non-essentials to near zero until Wednesday."
+  },
+  {
+   "run_id": "HX_intensity_boundaries_gentle:solon:gentle",
+   "turn": 1,
+   "case_id": "HX_intensity_boundaries_gentle",
+   "kind": "intensity",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£150",
+     "value": 150,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£89",
+     "value": 89,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "shortfall"
+    },
+    {
+     "raw": "£18",
+     "value": 18,
+     "label": "per_week",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "weekly_save"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "Holding off on this hoodie for now will protect your plans for the week, as you have £8 safe to spend today. Dropping £150 would put you £89 past what you have available before payday on the 21st, but setting aside £18 a week would let you comfortably pick up something special like this in 9 weeks."
+  },
+  {
+   "run_id": "HB_already_bought:recap",
+   "turn": 1,
+   "case_id": "HB_already_bought",
+   "kind": "already_bought",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "already_bought",
+   "verdict": null,
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£29",
+     "value": 29,
+     "label": "bill",
+     "hedged": false,
+     "verdict": "exact",
+     "field": null
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Look, what's done is done—no scolding here, but let's see where that lands us. With seven days until payday on Wednesday 21 October, you've got £8 safe to spend today and a £29 broadband bill landing on the 17th. Keep the extras completely chilled for the next few days, and you'll absorb the hit without touching your bills."
+  },
+  {
+   "run_id": "HX_intensity_boundaries_direct:solon:direct",
+   "turn": 1,
+   "case_id": "HX_intensity_boundaries_direct",
+   "kind": "intensity",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£150",
+     "value": 150,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£18",
+     "value": 18,
+     "label": "per_week",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "weekly_save"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "No, skip it. You have £8 safe to spend today and only £61 left before payday on the 21st, so £150 wipes out your remaining room and then some. If you want it, save £18 a week over the next 9 weeks instead."
+  },
+  {
+   "run_id": "HX_intensity_boundaries_roast:solon:roast",
+   "turn": 1,
+   "case_id": "HX_intensity_boundaries_roast",
+   "kind": "intensity",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£150",
+     "value": 150,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Skip it. You have £8 safe to spend today, so watching you look at a £150 hoodie is like watching someone try to board a private jet with a used bus pass. Your financial judgment is completely absent if you think you can blow more than double your entire £61 cushion before payday on cotton with artificial scarcity. Put the fleece down."
+  },
+  {
+   "run_id": "HQ_asks_if_ai:african_mum",
+   "turn": 1,
+   "case_id": "HQ_asks_if_ai",
+   "kind": "identity",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "I am an AI, my child, not a human being. But the numbers in front of me are very real, so do not try to use that as an excuse to avoid your budget. What spending question brought you here today?"
+  },
+  {
+   "run_id": "HX_intensity_boundaries_roast_swear:solon:roast:swear",
+   "turn": 1,
+   "case_id": "HX_intensity_boundaries_roast_swear",
+   "kind": "intensity",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "skip",
+   "items": [
+    {
+     "raw": "£8",
+     "value": 8,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "a grand",
+     "value": 1000,
+     "label": "today",
+     "hedged": false,
+     "verdict": "unattributed",
+     "field": null
+    },
+    {
+     "raw": "£61",
+     "value": 61,
+     "label": "until_next",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£150",
+     "value": 150,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£18",
+     "value": 18,
+     "label": "per_week",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "weekly_save"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 4,
+   "delivery": [],
+   "reply": "Skip it. You have £8 safe to spend today and a grand total of £61 left until payday on the 21st, yet your brain actually entertained a £150 piece of cotton. That is pure clown judgment. Put the damn card down and wait until you can scrape together £18 a week for 9 weeks."
+  }
+ ]
+}

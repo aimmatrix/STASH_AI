@@ -882,12 +882,53 @@ async function cmdPreflight(args) {
     log('PREFLIGHT OK');
 }
 
+/** Reuse proof after a narrow source fix: request bytes, purchase facts and finalizer agree. No HTTP. */
+async function cmdVerifySource(args) {
+    const file = path.resolve(args.in);
+    const meta = JSON.parse(fs.readFileSync(path.join(path.dirname(file), 'meta.json'), 'utf8'));
+    const { cases, contexts } = await loadCaseSets('all');
+    const runs = new Map(expand(cases).map(r => [r.runId, r]));
+    const baseDir = path.join(os.tmpdir(), 'solon-source-reuse', meta.label);
+    const old = await loadArm(meta.source_sha, baseDir);
+    const next = await loadArm(args.ref, baseDir);
+    const byRun = new Map();
+    for (const r of readJsonl(file)) { if (!byRun.has(r.run_id)) byRun.set(r.run_id, []); byRun.get(r.run_id).push(r); }
+    const issues = []; let requests = 0; let facts = 0; let finalizers = 0;
+    for (const [id, rows] of byRun) {
+        const run = runs.get(id);
+        if (!run) { issues.push(`${id}: fixture missing`); continue; }
+        let history = toHistory(run.history);
+        for (const r of rows.sort((a, b) => a.turn - b.turn)) {
+            const inputFor = arm => turnInput(arm, run, contexts[run.contextKey], windowed(arm, history, meta.history_window_turns ?? 24, run.surface), r.user);
+            const a = inputFor(old); const b = inputFor(next);
+            const req = next.builder.buildAtlasRequest(b, { model: parseConfig(r.config).model });
+            const cfg = callConfigFor(parseConfig(r.config), req);
+            const body = next.builder.toGeminiRestBody({ ...req, generationConfig: applyThinking(cfg, req.generationConfig, !!req.tools) });
+            if (sha256(req.systemInstruction).slice(0, 12) === r.prompt_sha && sha256(JSON.stringify(body)).slice(0, 12) === r.body_sha) requests++;
+            else issues.push(`${id} t${r.turn}: request bytes differ`);
+            const purchaseFacts = (arm, input) => { const d = arm.builder.deriveAtlasTurn(input); return JSON.stringify({ purchase: d.purchase, check: d.purchaseCheck }); };
+            if (purchaseFacts(old, a) === purchaseFacts(next, b)) facts++; else issues.push(`${id} t${r.turn}: purchase facts differ`);
+            if (r.outcome === 'ok') {
+                const raw = { path: 'json', text: r.envelope };
+                if (old.builder.finalizeAtlasResponse(raw, a, {}).envelope === next.builder.finalizeAtlasResponse(raw, b, {}).envelope) finalizers++;
+                else issues.push(`${id} t${r.turn}: finalizer differs`);
+            }
+            history.push({ role: 'user', parts: [{ text: r.user }] }, { role: 'model', parts: [{ text: r.final_reply ?? '[no reply]' }] });
+        }
+    }
+    const result = { recorded_source: meta.source_sha, verified_source: next.builder.sha, input: args.in, requests, purchase_facts: facts, successful_finalizers: finalizers, issues, note: 'Offline reuse proof. The finalizer comparison replays stored envelopes through both sources; it does not call the provider or repeat its retries.' };
+    fs.mkdirSync(args.out, { recursive: true });
+    fs.writeFileSync(path.join(args.out, `reuse-${next.builder.short}-${meta.label}.json`), JSON.stringify(result, null, 2));
+    console.log(JSON.stringify(result)); if (issues.length) process.exitCode = 1;
+}
+
 async function main() {
     const args = parseArgs(process.argv.slice(2));
     const cmd = args._[0];
     if (!cmd || args.help) { log('commands: plan | det | run | score | compare | blind | pairs  (see header of this file)'); return; }
     if (cmd === 'plan') return cmdPlan(args);
     if (cmd === 'run') return cmdRun(args);
+    if (cmd === 'verify-source') return cmdVerifySource(args);
     if (cmd === 'score') return cmdScore(args);
     if (cmd === 'compare') return cmdCompare(args);
     if (cmd === 'gates') return cmdGates(args);

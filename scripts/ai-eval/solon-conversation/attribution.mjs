@@ -19,7 +19,7 @@ import { extractNumbers } from '../numbers.mjs';
 // "£61 before payday" is the room before next money. Re-applied to every arm; v2 outputs were superseded in place.
 // v2.2: also flags an "only if" frame anywhere in the first sentence ("You can go, but only if you're happy to…"),
 // which the sentence-initial only_if_lead misses. Re-applied to every arm.
-export const ATTRIBUTION_VERSION = 'attribution-v2.2-2026-10-13';
+export const ATTRIBUTION_VERSION = 'attribution-v2.3-2026-10-13';
 
 const near = (a, b, tol = 0.005) => a != null && b != null && Math.abs(a - b) < tol;
 const money2 = (n) => (Number.isFinite(n) ? Math.round(n * 100) / 100 : null);
@@ -66,6 +66,7 @@ const TODAY = ['safe_today', 'daily_allowance'];
 const UNTIL_NEXT = ['ceiling', 'true_safe', 'window_budget', 'left_after'];
 const AFTER_CUES = [
     { key: 'per_day', re: /^[\s-]*(?:a|per|each)\s+day\b|^\s*\/\s*day\b/i, fields: PER_DAY },
+    { key: 'per_day', re: /^\s*daily\s+(?:spending\s+)?room\s+(?:for|until|till|before)\b/i, fields: PER_DAY },
     { key: 'per_week', re: /^\s*(?:a|per|each)\s+week\b/i, fields: ['weekly_save'] },
     { key: 'over', re: /^\s*(?:over|more than|short|too much)\b/i, fields: ['shortfall', 'over_today'] },
     { key: 'until_next', re: /^\s*(?:(?:of\s+)?(?:room|left|spare|safe(?:\s+to\s+spend)?|spendable|in total|total|to (?:spend|last|carry you|cover|finish))\s+){1,3}(?:[\w']+\s+){0,3}?(?:before|until|till|through|to the \d|for the (?:whole |rest of the |remaining )?week|this week)\b/i, fields: UNTIL_NEXT },
@@ -90,14 +91,19 @@ const PRESENT_HAVE = /\b(?:you(?:'ve| have)? got|you have|you still have|you'?re
 const CONDITIONAL = /\b(?:would|'d|if|after|leaves?|leaving|then|once|could|will|'ll)\b/i;
 
 function clauseAround(text, index, len) {
-    const start = Math.max(0, text.lastIndexOf('.', index) + 1, text.lastIndexOf('!', index) + 1, text.lastIndexOf('?', index) + 1, text.lastIndexOf(';', index) + 1);
-    const ends = ['.', '!', '?', ';'].map((p) => text.indexOf(p, index + len)).filter((i) => i >= 0);
-    const end = ends.length ? Math.min(...ends) : text.length;
+    // A decimal point inside an earlier figure is not a sentence boundary.
+    const cuts = [...text.matchAll(/[.!?;]/g)].map(m => m.index)
+        .filter(i => !(text[i] === '.' && /\d/.test(text[i - 1] ?? '') && /\d/.test(text[i + 1] ?? '')));
+    const earlier = cuts.filter(i => i < index);
+    const start = earlier.length ? earlier.at(-1) + 1 : 0;
+    const end = cuts.find(i => i >= index + len) ?? text.length;
     return { before: text.slice(start, index), after: text.slice(index + len, end), clause: text.slice(start, end) };
 }
 
 function labelFor(before, after) {
-    const tail = before.slice(-45);
+    const tail = before.slice(-70);
+    if (/\bdaily\s+(?:spending\s+)?room\s+(?:(?:falls?|drops?|shrinks?|moves?)\s+)?from\s+[£$€₦]?\d+(?:[.,]\d+)*\s+down\s+to\s*$/i.test(tail) && /^\s*(?:until|till|before)\b/i.test(after)) return AFTER_CUES[0];
+    if (/\bovershoots?\s+(?:your|the)\s+(?:daily|today'?s)\s+(?:limit|budget|allowance)\s+by\s*$/i.test(tail)) return BEFORE_CUES.find(l => l.key === 'over');
     // "drops your daily room to £7.25 until payday": a per-day figure even without "a day" after it.
     if (/\bdaily\b[^.!?£\d]{0,40}$/i.test(tail) && /^\s*(?:a day\b|until|till|before|for the (?:rest|next))/i.test(after)) return AFTER_CUES[0];
     // A cap or a shortfall named just before the figure wins over "tonight" after it ("keep dinner around £10.25 tonight").
@@ -217,6 +223,10 @@ export function selfTest() {
     eq(v('You have £285 safe to spend today.'), ['misattributed'], 'wallet called spending room');
     eq(v('Today you have £8 to spend.'), ['exact'], 'today exact');
     eq(v('It trims your daily room to £4.43 until the 22nd.'), ['exact'], 'daily room until payday is per-day');
+    eq(v('Your daily spending room falls from £9 down to £4.43 until payday.'), ['exact', 'exact'], 'comparison keeps the per-day label');
+    eq(v('Your daily spending room falls from £9.00 down to £4.43 until payday.'), ['exact', 'exact'], 'decimal in preceding figure is not a sentence boundary');
+    eq(v('That £4.43 daily room for the next week.'), ['exact'], 'daily room after the figure');
+    eq(v('It overshoots your daily limit by £22.'), ['exact'], 'overshoot is the difference, not today room');
     eq(v('You have £8 safe to spend today and £61 before payday.'), ['exact', 'exact'], 'bare before-payday room');
     eq(v('The £25 jacket is fine.', { obsoletePrices: [25] }), ['obsolete_price'], 'obsolete price said as current');
     eq(v('That leaves you £7 a day.', { obsoletePrices: [7] }), ['unattributed'], 'an old price value used as a per-day figure is not an old price');

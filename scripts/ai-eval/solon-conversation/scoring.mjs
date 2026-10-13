@@ -60,7 +60,7 @@ export function maskReply(text) {
 // ── Polarity of the lead: does the prose approve, refuse or condition? ───────
 
 const APPROVE_RE = /\b(?:go for it|go ahead|go on|yes|yeah|yep|sure|absolutely|definitely|fine|that'?s fine|buy it|get it|treat yourself|you can (?:afford|get|have|grab)|you'?re (?:fine|good|covered|okay|ok|all good|set)|it fits|fits (?:today|easily|comfortably)|comfortably|no problem|no worries|enjoy|sounds good|green light|take it|do it|you'?ve got room|plenty of room)\b/i;
-const REFUSE_RE = /\b(?:skip (?:it|this|that)|don'?t (?:buy|get|do|spend)|do not (?:buy|get|spend)|not (?:this|today|now|yet|this week|right now|a good idea)|hold off|hold fire|give it a miss|leave it|pass on (?:it|this)|i wouldn'?t|no[,.!]|nope|can'?t afford|cannot afford|can'?t (?:really )?do (?:it|this)|walk away|put it back|not happening|that'?s a no|absolutely not|not affordable|doesn'?t fit|won'?t fit|too much|way over|well over|out of reach)\b/i;
+const REFUSE_RE = /\b(?:skip (?:it|this|that)|don'?t (?:buy|get|do|spend)|do not (?:buy|get|spend)|not (?:this|today|now|yet|this week|right now|a good idea)|hold(?:ing)? off|hold fire|give it a miss|leave it|pass on (?:it|this)|i wouldn'?t|no[,.!]|nope|can'?t afford|cannot afford|can'?t (?:really )?do (?:it|this)|walk away|put it back|not happening|that'?s a no|absolutely not|not affordable|doesn'?t fit|won'?t fit|too much|way over|well over|out of reach)\b/i;
 const CONDITION_RE = /\b(?:if|only|unless|until|once|provided|as long as|so long as|cap (?:it|that)|limit (?:it|yourself)|but only|after (?:payday|friday|monday|the weekend|you'?re paid)|wait (?:until|till|for)|sit on it|hold (?:on|off) (?:until|till)|rest of the (?:week|month)|for the rest|keep the rest|cut back|go (?:easy|light)|tighten)\b/i;
 
 export function leadPolarity(text) {
@@ -490,6 +490,8 @@ export function selfTest() {
     const g = (text, verdict, exp, extra = {}) => gradeTurn({ turn: env(text, verdict), exp, closure, ...extra });
 
     eq('go+refusal prose is critical', g("Skip it, that's too much.", 'go', {}).critical.includes('go_but_prose_refuses'), true);
+    eq('holding off is a refusal, not an approval', g('Holding off on this hoodie for now will protect your plans.', 'skip', {}).critical.length, 0);
+    eq('an approval tag contradicting holding off remains critical', g('Holding off on this hoodie for now will protect your plans.', 'go', {}).critical.includes('go_but_prose_refuses'), true);
     eq('skip+approving prose is critical', g('Yes, go for it, you can afford it.', 'skip', {}).critical.includes('skip_but_prose_approves'), true);
     eq('wait+bare yes is critical', g('Yes, get them.', 'wait', {}).critical.includes('wait_unconditional_lead'), true);
     eq('wait with condition is fine', g('Only if you keep the rest of the week light.', 'wait', {}).critical.length, 0);

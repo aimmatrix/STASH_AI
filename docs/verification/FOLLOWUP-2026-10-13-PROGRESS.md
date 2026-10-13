@@ -1,3 +1,5 @@
+Superseded by the Codex finish: `2026-10-13-solon-finish/REPORT.md`, final production source1bc1d3de. The note below records the preceding Claude session.
+
 # Solon follow-up (13 Oct 2026): review fixes and conversation quality
 
 Single Claude Code session (Opus 5.5). No agents, no teamclaude, no monitors.
