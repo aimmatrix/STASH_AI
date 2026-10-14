@@ -1,0 +1,12 @@
+PASS __tests__/languageContract.test.ts
+PASS __tests__/roastHeatSheet.test.tsx
+PASS __tests__/homePlanHero.test.tsx
+PASS __tests__/weeklyReportSheet.test.tsx
+PASS __tests__/dashboardEditMode.test.tsx
+PASS __tests__/languageSwitchStress.test.tsx
+PASS __tests__/chatLoading.test.tsx
+
+Test Suites: 7 passed, 7 total
+Tests:       114 passed, 114 total
+Snapshots:   0 total
+Time:        3.285 s, estimated 4 s

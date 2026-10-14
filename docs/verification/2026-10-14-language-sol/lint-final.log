@@ -1,0 +1,86 @@
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/__tests__/auditGenerate.test.ts
+  29:1  warning  Import in body of module; reorder to top  import/first
+  30:1  warning  Import in body of module; reorder to top  import/first
+  31:1  warning  Import in body of module; reorder to top  import/first
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/__tests__/geminiClientCaps.test.ts
+  43:1  warning  Import in body of module; reorder to top  import/first
+  44:1  warning  Import in body of module; reorder to top  import/first
+  45:1  warning  Import in body of module; reorder to top  import/first
+  46:1  warning  Import in body of module; reorder to top  import/first
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/__tests__/languageDirective.test.ts
+  112:19  warning  A `require()` style import is forbidden  @typescript-eslint/no-require-imports
+  113:9   warning  A `require()` style import is forbidden  @typescript-eslint/no-require-imports
+  116:27  warning  A `require()` style import is forbidden  @typescript-eslint/no-require-imports
+  117:9   warning  A `require()` style import is forbidden  @typescript-eslint/no-require-imports
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/__tests__/pressableWrapperState.test.tsx
+  43:21  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+  62:21  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/__tests__/proGatedAiErrors.test.ts
+  53:1  warning  Import in body of module; reorder to top  import/first
+  54:1  warning  Import in body of module; reorder to top  import/first
+  55:1  warning  Import in body of module; reorder to top  import/first
+  56:1  warning  Import in body of module; reorder to top  import/first
+  57:1  warning  Import in body of module; reorder to top  import/first
+  58:1  warning  Import in body of module; reorder to top  import/first
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/__tests__/roastHeatSheet.test.tsx
+  51:22  warning  A `require()` style import is forbidden   @typescript-eslint/no-require-imports
+  56:20  warning  A `require()` style import is forbidden   @typescript-eslint/no-require-imports
+  57:22  warning  A `require()` style import is forbidden   @typescript-eslint/no-require-imports
+  66:28  warning  A `require()` style import is forbidden   @typescript-eslint/no-require-imports
+  90:1   warning  Import in body of module; reorder to top  import/first
+  91:1   warning  Import in body of module; reorder to top  import/first
+  92:1   warning  Import in body of module; reorder to top  import/first
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/__tests__/simulatorScenario.test.ts
+  18:1  warning  Import in body of module; reorder to top  import/first
+  19:1  warning  Import in body of module; reorder to top  import/first
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/__tests__/voiceSpeechCapture.test.ts
+  49:1  warning  Import in body of module; reorder to top  import/first
+  55:1  warning  Import in body of module; reorder to top  import/first
+  56:1  warning  Import in body of module; reorder to top  import/first
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/__tests__/voiceTtsFillerCut.test.ts
+  50:1  warning  Import in body of module; reorder to top  import/first
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/app/(tabs)/profile.tsx
+  501:9  warning  React Hook useCallback has a missing dependency: '_doSignOut'. Either include it or remove the dependency array  react-hooks/exhaustive-deps
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/supabase/functions/_shared/atlasResponse.ts
+  830:20  warning  Array type using 'ReadonlyArray<T>' is forbidden. Use 'readonly T[]' instead  @typescript-eslint/array-type
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/supabase/functions/_shared/purchaseCheck.ts
+    90:13  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   109:27  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   111:12  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   114:24  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   556:57  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   557:16  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   591:38  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   592:19  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   606:41  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   689:13  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   781:18  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   851:18  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   852:18  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   854:19  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+   862:63  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+  1007:24  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+  1012:24  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+  1689:55  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+  1851:94  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+  2139:72  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+  2145:18  warning  Array type using 'Array<T>' is forbidden. Use 'T[]' instead  @typescript-eslint/array-type
+
+/Users/ammad/.codex/visualizations/2026/10/14/01a13b3c-9c3f-7b12-b705-70227a7f7213/language-repair-sol/supabase/functions/gemini-proxy/index.ts
+     1:10  warning  'parseShoppingPlan' is defined but never used   @typescript-eslint/no-unused-vars
+  4155:21  warning  'issueType' is assigned a value but never used  @typescript-eslint/no-unused-vars
+
+✖ 57 problems (0 errors, 57 warnings)
+  0 errors and 46 warnings potentially fixable with the `--fix` option.

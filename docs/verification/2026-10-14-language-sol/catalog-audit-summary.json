@@ -1,0 +1,48 @@
+{
+  "catalogs": 73,
+  "duplicateObjectKeys": 0,
+  "languages": {
+    "ar": {
+      "sources": 7703,
+      "uiCandidates": 2939,
+      "missing": 15,
+      "placeholders": 0
+    },
+    "de": {
+      "sources": 7705,
+      "uiCandidates": 2939,
+      "missing": 15,
+      "placeholders": 0
+    },
+    "fr": {
+      "sources": 7705,
+      "uiCandidates": 2939,
+      "missing": 15,
+      "placeholders": 0
+    },
+    "es": {
+      "sources": 7709,
+      "uiCandidates": 2939,
+      "missing": 15,
+      "placeholders": 0
+    },
+    "it": {
+      "sources": 7705,
+      "uiCandidates": 2939,
+      "missing": 15,
+      "placeholders": 0
+    },
+    "nl": {
+      "sources": 7705,
+      "uiCandidates": 2939,
+      "missing": 15,
+      "placeholders": 0
+    },
+    "tr": {
+      "sources": 7705,
+      "uiCandidates": 2939,
+      "missing": 15,
+      "placeholders": 0
+    }
+  }
+}
