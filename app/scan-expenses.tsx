@@ -11,8 +11,8 @@ import * as Haptics from 'expo-haptics';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-    ArrowDownLeft, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, FileText,
-    PenLine, Plus, TriangleAlert, Users, X,
+    ArrowDownLeft, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CreditCard, FileText,
+    Landmark, PenLine, PiggyBank, Plus, TriangleAlert, Users, Wallet, X,
 } from 'lucide-react-native';
 import { NavigationContext } from '@react-navigation/native';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -33,7 +33,7 @@ import { markScanAllowanceSpent } from '../lib/scanAllowance';
 import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
 import { requestImportHistoryOpen } from '../lib/dashboardEvents';
-import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
+import { accountDisplayLabel, accountKindLabel, fetchBankAccountOptions, shortAccountName, type BankAccountOption } from '../lib/accountOptions';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { type ScanBalance, type ScannedTransaction, looksLikeSubscription, normalizeMerchant, totalOutgoing } from '../lib/scanParsing';
@@ -87,6 +87,15 @@ type Step = 'pick' | 'scanning' | 'review' | 'saving' | 'done';
 function localTodayISO(now: Date = new Date()): string {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
+
+/** The account picker's second line, by account kind (English sources; translated at render). */
+const KIND_LABEL: Record<string, string> = {
+    debit: 'Current account',
+    savings: 'Savings account',
+    credit: 'Credit card',
+    loan: 'Loan',
+    account: 'Account',
+};
 
 /** The account picker's id for "Pay everything from" (sets every row). */
 const ALL_ROWS = '__all__';
@@ -894,6 +903,15 @@ export default function ScanExpensesScreen() {
     const lang = getActiveTranslationLanguage();
     const dayWords = { today: translateUiString('Today'), yesterday: translateUiString('Yesterday') };
     const rowDayLabel = (dateISO: string) => reviewDayLabel(dateISO, todayISO, lang, dayWords);
+    // The picker sheet's title, held while it fades out (pickerRow is already null then).
+    const lastPickerRef = useRef<{ id: string; kind: 'account' | 'category' | 'date' } | null>(null);
+    if (pickerRow) lastPickerRef.current = pickerRow;
+    const shownPicker = pickerRow ?? lastPickerRef.current;
+    const pickerTitle = shownPicker?.kind === 'category'
+        ? 'Category'
+        : shownPicker?.kind === 'date'
+            ? 'Date'
+            : shownPicker?.id === ALL_ROWS ? 'Pay everything from' : 'Pay from';
     // "Pay everything from": the account every row shares, else "Different accounts".
     const payAllAccountId: string | null | undefined = rows.length > 0 && rows.every((r) => r.bankAccountId === rows[0].bankAccountId)
         ? rows[0].bankAccountId
@@ -1382,12 +1400,13 @@ export default function ScanExpensesScreen() {
             >
                 <Pressable style={styles.pickerBackdrop} onPress={() => setPickerRow(null)} />
                 <View style={styles.pickerSheet}>
+                    <View style={styles.pickerHandle} />
                     <View style={styles.pickerHeader}>
                         <Text style={styles.pickerTitle}>
-                            {pickerRow?.kind === 'category' ? 'Category' : pickerRow?.id === ALL_ROWS ? 'Pay everything from' : 'Pay from'}
+                            {pickerTitle}
                         </Text>
-                        <Pressable onPress={() => setPickerRow(null)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close picker">
-                            <X size={20} color={COLORS.textMuted} />
+                        <Pressable onPress={() => setPickerRow(null)} hitSlop={8} style={styles.pickerClose} accessibilityRole="button" accessibilityLabel="Close picker">
+                            <X size={18} color={COLORS.textSoft} />
                         </Pressable>
                     </View>
                     <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
@@ -1429,26 +1448,42 @@ export default function ScanExpensesScreen() {
                             </View>
                         )}
                         {pickerRow?.kind === 'account' && (
-                            <View style={styles.pickerListWrap}>
-                                {[null, ...bankAccounts.map((a) => a.id)].map((accountId) => {
+                            // One grouped list (2026-10-14): icon, name, kind underneath, a tick
+                            // on the chosen one. Same choices and effect as before.
+                            <View style={styles.pickerGroup} accessibilityRole="radiogroup">
+                                {[null, ...bankAccounts.map((a) => a.id)].map((accountId, index) => {
                                     const active = pickerRow?.id === ALL_ROWS
                                         ? payAllAccountId === accountId
                                         : activePickerRow?.bankAccountId === accountId;
+                                    const account = accountId ? bankAccounts.find((a) => a.id === accountId) : undefined;
+                                    const kind = account ? accountKindLabel(account.account_type) : null;
+                                    const name = account ? (shortAccountName(account) || accountDisplayLabel(account)) : walletLabel;
+                                    const sub = account ? translateUiString(KIND_LABEL[kind ?? 'account'] ?? 'Account') : translateUiString('Main account');
+                                    const Icon = !account ? Wallet : kind === 'savings' ? PiggyBank : kind === 'credit' ? CreditCard : Landmark;
                                     return (
                                         <Pressable
                                             key={accountId ?? 'wallet'}
-                                            style={[styles.pickerListItem, active && styles.pickerListItemActive]}
+                                            style={[styles.pickerRow, index > 0 && styles.pickerRowDivider]}
                                             onPress={() => {
                                                 if (pickerRow?.id === ALL_ROWS) setAllAccounts(accountId);
                                                 else if (pickerRow) updateRow(pickerRow.id, { bankAccountId: accountId });
                                                 setPickerRow(null);
                                                 Haptics.selectionAsync().catch(() => {});
                                             }}
+                                            accessibilityRole="radio"
+                                            accessibilityState={{ selected: active }}
+                                            accessibilityLabel={`${name}, ${sub}`}
                                         >
-                                            <Text style={[styles.pickerListText, active && { color: COLORS.emerald }]} numberOfLines={1}>
-                                                {accountLabelFor(accountId)}
-                                            </Text>
-                                            {active && <Check size={16} color={COLORS.emerald} />}
+                                            <View style={[styles.pickerIcon, active && styles.pickerIconActive]}>
+                                                <Icon size={18} color={active ? COLORS.emeraldLight : COLORS.textSoft} />
+                                            </View>
+                                            <View style={styles.pickerRowText}>
+                                                <Text style={styles.pickerRowName} numberOfLines={1} translate={false}>{name}</Text>
+                                                <Text style={styles.pickerRowSub} numberOfLines={1} translate={false}>{sub}</Text>
+                                            </View>
+                                            <View style={[styles.pickerRadio, active && styles.pickerRadioOn]}>
+                                                {active && <Check size={13} color={COLORS.onEmerald} strokeWidth={3.5} />}
+                                            </View>
                                         </Pressable>
                                     );
                                 })}
@@ -1751,15 +1786,38 @@ const styles = StyleSheet.create({
     // ── Picker modal ─────────────────────────────────────────────────────────
     pickerBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)' },
     pickerSheet: {
-        backgroundColor: COLORS.surface,
-        borderTopLeftRadius: 20,
-        borderTopRightRadius: 20,
+        backgroundColor: COLORS.bg,
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        borderWidth: 1,
+        borderBottomWidth: 0,
+        borderColor: COLORS.border,
         padding: 20,
+        paddingTop: 12,
         paddingBottom: Platform.OS === 'ios' ? 34 : 20,
         gap: 14,
     },
+    pickerHandle: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: 'rgba(148,163,184,0.30)', marginBottom: 4 },
+    pickerClose: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        backgroundColor: 'rgba(148,163,184,0.10)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    pickerGroup: { borderRadius: 18, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, overflow: 'hidden' },
+    pickerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: 14, paddingVertical: 10 },
+    pickerRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(148,163,184,0.16)' },
+    pickerIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(148,163,184,0.10)', alignItems: 'center', justifyContent: 'center' },
+    pickerIconActive: { backgroundColor: 'rgba(16,185,129,0.14)' },
+    pickerRowText: { flex: 1, gap: 2 },
+    pickerRowName: { fontSize: 16, color: COLORS.text, fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
+    pickerRowSub: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
+    pickerRadio: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: 'rgba(148,163,184,0.35)', alignItems: 'center', justifyContent: 'center' },
+    pickerRadioOn: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
     pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    pickerTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold' },
+    pickerTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold' },
     pickerChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     pickerChip: {
         flexDirection: 'row',
@@ -1773,18 +1831,4 @@ const styles = StyleSheet.create({
     },
     pickerChipEmoji: { fontSize: 14 },
     pickerChipText: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_500Medium', fontWeight: '500' },
-    pickerListWrap: { gap: 6 },
-    pickerListItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        backgroundColor: COLORS.field,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: COLORS.borderSoft,
-        paddingHorizontal: 14,
-        paddingVertical: 13,
-    },
-    pickerListItemActive: { borderColor: COLORS.emerald },
-    pickerListText: { fontSize: 14, color: COLORS.text, fontFamily: 'Inter_500Medium', fontWeight: '500', flexShrink: 1 },
 });
