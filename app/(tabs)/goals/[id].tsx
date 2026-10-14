@@ -3,7 +3,7 @@ import { BottomSheetTextInput } from '../../../components/BottomSheetTextInput';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
-import { ArrowDownToLine, ChevronLeft, ChevronRight, Coins, Crown, History, LogOut, MessageSquare, NotebookPen, UserMinus, Users } from 'lucide-react-native';
+import { ArrowDownToLine, ChevronLeft, ChevronRight, Coins, Crown, History, LogOut, MessageSquare, NotebookPen, Pencil, UserMinus, Users } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, DeviceEventEmitter, Image, Keyboard, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
@@ -66,6 +66,7 @@ import { useSharedGoalPlan } from '../../../hooks/useSharedGoalPlan';
 import { SharedPlanSummary } from '../../../components/sharedGoalPlan/SharedPlanSummary';
 import { SharedPlanSheet, type SharedPlanSheetRef } from '../../../components/sharedGoalPlan/SharedPlanSheet';
 import { GoalNewDateSheet } from '../../../components/GoalNewDateSheet';
+import { GoalTargetSheet } from '../../../components/GoalTargetSheet';
 import type { Goal } from '../../../hooks/useGoals';
 import { deriveSharedPlanView, type SharedPlanActionId } from '../../../lib/sharedGoalPlan/view';
 import { recordSharedContribution } from '../../../lib/sharedGoalPlan/client';
@@ -222,6 +223,44 @@ function RetentionReminderBanner({
     );
 }
 
+/**
+ * "Edit target" on a goal's progress card. Outlined and labelled (never an
+ * unexplained icon) so it is found without a tutorial, while the coach keeps
+ * the screen's one filled action. Opens components/GoalTargetSheet.
+ */
+function EditTargetButton({ goalName, onPress }: { goalName: string; onPress: () => void }) {
+    return (
+        <Pressable
+            ph-label="goal.edit-target"
+            style={editTargetStyles.btn}
+            onPress={onPress}
+            accessibilityRole="button"
+            accessibilityLabel={fillTokens(translateUiString('Edit target for {name}'), { '{name}': goalName })}
+            testID="goal-edit-target"
+        >
+            <Pencil color="#10B981" size={16} />
+            <Text style={editTargetStyles.text}>Edit target</Text>
+        </Pressable>
+    );
+}
+
+const editTargetStyles = StyleSheet.create({
+    btn: {
+        alignSelf: 'flex-start',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        minHeight: 44,
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        marginTop: 14,
+        borderRadius: 22,
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.55)',
+    },
+    text: { fontSize: 15, color: '#10B981', fontFamily: 'Inter_600SemiBold' },
+});
+
 const retentionStyles = StyleSheet.create({
     banner: {
         flexDirection: 'row',
@@ -320,6 +359,8 @@ function SharedGoalDetailScreen() {
     const sharedPlan = useSharedGoalPlan(id ?? null, user?.id ?? null);
     const planSheetRef = useRef<SharedPlanSheetRef>(null);
     const [newDateOpen, setNewDateOpen] = useState(false);
+    // Edit target sheet — owner only, like the new-date sheet.
+    const [targetSheetOpen, setTargetSheetOpen] = useState(false);
     // One request id per contribution attempt. Kept after an UNCERTAIN result
     // (no answer) so a retry, even after closing and reopening the sheet, can
     // never record the same contribution twice; cleared after a confirmed one.
@@ -1224,6 +1265,12 @@ function SharedGoalDetailScreen() {
                             </View>
                         </View>
 
+                        {/* Owner only (goals UPDATE RLS is owner-only). Members
+                            change their own contribution, never the shared target. */}
+                        {callerIsCreator ? (
+                            <EditTargetButton goalName={goal.name} onPress={() => setTargetSheetOpen(true)} />
+                        ) : null}
+
                         {percentage >= 100 && (
                             <View style={styles.completedBanner}>
                                 <Text style={styles.completedBannerText}>🎉 Goal Reached!</Text>
@@ -1531,6 +1578,34 @@ function SharedGoalDetailScreen() {
                     />
                 ) : null}
 
+                {callerIsCreator ? (
+                    <GoalTargetSheet
+                        goal={targetSheetOpen ? {
+                            id: goal.id,
+                            name: goal.name,
+                            emoji: goal.emoji,
+                            target_amount: goal.target_amount,
+                            current_amount: goal.current_amount,
+                            currency: goalCurrency,
+                            retentionDays,
+                        } : null}
+                        onClose={() => setTargetSheetOpen(false)}
+                        onSaved={(res) => {
+                            setGoal((prev) => prev ? {
+                                ...prev,
+                                target_amount: res.targetAmount,
+                                current_amount: res.currentAmount,
+                            } : prev);
+                            // The retention banner reads its own completedAt (loadRetention),
+                            // which loadDetail never refreshes: take the trigger's answer
+                            // so reaching/reopening shows or clears the countdown at once.
+                            setCompletedAt(res.completedAt);
+                            // Members, plan and contributors re-read in the background.
+                            void loadDetail(true, true);
+                        }}
+                    />
+                ) : null}
+
                 <InviteFriendsToGoalSheet
                     ref={inviteFriendsSheetRef}
                     goalId={goal.id}
@@ -1814,6 +1889,8 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     // Retention picker state. Personal goals are always single-owner so the
     // current user is always allowed to change this.
     const [retentionPickerOpen, setRetentionPickerOpen] = useState(false);
+    // Edit target sheet (components/GoalTargetSheet). Personal goals are owner-only.
+    const [targetSheetOpen, setTargetSheetOpen] = useState(false);
     // Name of the goal that JUST hit its target → drives the B6 celebration overlay (personal screen).
     const [goalReachedName, setGoalReachedName] = useState<string | null>(null);
 
@@ -2330,6 +2407,13 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             </View>
                         </View>
 
+                        {/* Change the target in place: labelled and outlined, so the
+                            coach below keeps the one filled action. */}
+                        <EditTargetButton
+                            goalName={goalRow.name}
+                            onPress={() => setTargetSheetOpen(true)}
+                        />
+
                         {percentage >= 100 && (
                             <View style={styles.completedBanner}>
                                 <Text style={styles.completedBannerText}>🎉 Goal Reached!</Text>
@@ -2679,6 +2763,31 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
                 {/* Sub-goal create sheet — lifted to root so it overlays the screen. */}
                 <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} currencyCode={personalGoalCurrency} />
+
+                <GoalTargetSheet
+                    goal={targetSheetOpen ? {
+                        id: goalRow.id,
+                        name: goalRow.name,
+                        emoji: goalRow.emoji,
+                        target_amount: goalRow.target_amount,
+                        current_amount: goalRow.current_amount,
+                        currency: personalGoalCurrency,
+                        retentionDays: goalRow.retention_after_completion_days === undefined
+                            ? 30
+                            : goalRow.retention_after_completion_days,
+                    } : null}
+                    onClose={() => setTargetSheetOpen(false)}
+                    onSaved={(res) => {
+                        // Show the database's answer at once; the goals-changed
+                        // event then refetches this screen, the list and the coach.
+                        setGoalRow((prev) => prev ? {
+                            ...prev,
+                            target_amount: res.targetAmount,
+                            current_amount: res.currentAmount,
+                            completed_at: res.completedAt,
+                        } : prev);
+                    }}
+                />
 
                 {/* Goal plan review / adjust (goal coach). */}
                 <GoalPlanSheet
