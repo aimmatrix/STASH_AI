@@ -128,6 +128,13 @@ export interface PlanDraft {
     signupEmail: string;
     /** Optional creator offer, kept through signup/email confirmation. */
     creatorCode?: string;
+    /**
+     * Optional "What should we call you?" typed on the save screen. Held with
+     * the plan so it survives back/forward, an app kill and email confirmation,
+     * and written to profiles.nickname (set_nickname RPC) only after a NEW
+     * account's plan has saved. Never prefilled.
+     */
+    preferredName?: string;
     /** Reviewed or typed expenses from the spend step. Missing = []. Never holds images. */
     spends?: PlanSpend[];
     /** True once the server has consumed (or refused) this draft's onboarding scan; hides the scan button for good. */

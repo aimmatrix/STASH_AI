@@ -71,6 +71,7 @@ import {
 } from '../../../lib/plan/planDraft';
 import { moneyKeptAside, parsePlanBudget } from '../../../lib/plan/planBudget';
 import { savePlan } from '../../../lib/plan/planPersist';
+import { savePreferredNameAfterSignup } from '../../../lib/preferredNameSync';
 import {
     MAX_PLAN_SPENDS,
     defaultIncluded,
@@ -210,7 +211,7 @@ export function __resetPlanScreenTracking(): void {
 
 export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const router = useRouter();
-    const { session } = useAuth();
+    const { session, refreshProfile } = useAuth();
 
     /* ------------------------------------------------------------- draft */
 
@@ -906,6 +907,14 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             const saved = await savePlan(userId, toSave, { today: saveDay });
             finished.current = true;
             if (writeTimer.current) clearTimeout(writeTimer.current);
+            // A NEW account only (saved === true): an existing account signing
+            // in with a guest draft must never have its identity overwritten.
+            // The pending record is parked BEFORE the draft is cleared and
+            // onComplete runs; the RPC itself runs in the background and can
+            // never fail or delay the save.
+            if (saved && draft.preferredName?.trim()) {
+                await savePreferredNameAfterSignup(userId, draft.preferredName, () => { void refreshProfile(); });
+            }
             await clearPlanDraft().catch(() => { /* best-effort */ });
             // false = the account had already finished onboarding, so nothing
             // (spends included) was written; there is nothing to count.
@@ -925,7 +934,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             saveInFlight.current = false;
             setSaving(false);
         }
-    }, [draft, goTo, patch, onComplete, creatorOfferBusy, creatorOfferConfirmedFor]);
+    }, [draft, goTo, patch, onComplete, refreshProfile, creatorOfferBusy, creatorOfferConfirmedFor]);
 
     // A session landing on the save screen — from a social sign-in or from the
     // confirm-email deep link routing back here — is the trigger to save.
@@ -1301,6 +1310,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     creatorOfferBlockedSave={creatorGateBlocked}
                     code={draft.creatorCode ?? ''}
                     onChangeCode={value => { patch({ creatorCode: value }); setCreatorOfferConfirmedFor(null); }}
+                    preferredName={draft.preferredName ?? ''}
+                    onChangePreferredName={value => patch({ preferredName: value })}
                     creatorOffer={<CreatorPromoCard
                         code={draft.creatorCode ?? ''}
                         onChangeCode={value => { patch({ creatorCode: value }); setCreatorOfferConfirmedFor(null); }}

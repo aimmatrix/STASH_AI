@@ -35,7 +35,7 @@
 // the wrong identity, so `onBeforeAuth` signs it out first. The draft lives on
 // the device, so nothing is lost by doing so.
 
-import { Check, ChevronDown, ChevronUp, Gift, Lock, Mail } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronUp, Gift, Lock, Mail, User } from 'lucide-react-native';
 import React, { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -46,6 +46,7 @@ import { Analytics, markSignUpOnce } from '../../../../lib/analytics';
 import { safeEmit } from '../../../../lib/analyticsPolicy';
 import { describePassword, friendlySignUpError, isValidEmail, isValidPassword } from '../../../../lib/authValidation';
 import { clampCodeInput } from '../../../../lib/plan/planDraft';
+import { checkPreferredName } from '../../../../lib/preferredName';
 import { supabase } from '../../../../lib/supabase';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
@@ -91,6 +92,13 @@ export interface SavePlanScreenProps {
     /** The one code field's value — a creator code OR an invite code. */
     code?: string;
     onChangeCode?: (value: string) => void;
+    /**
+     * The optional "What should we call you?" value, held in the plan draft.
+     * Never prefilled; written to the profile only after a new account's plan
+     * has saved (lib/preferredNameSync).
+     */
+    preferredName?: string;
+    onChangePreferredName?: (value: string) => void;
     /** The signed-in creator card. Only rendered once there is an account. */
     creatorOffer?: React.ReactNode;
     creatorOfferNeedsAction?: boolean;
@@ -128,6 +136,8 @@ export function SavePlanScreen({
     saving,
     code = '',
     onChangeCode,
+    preferredName = '',
+    onChangePreferredName,
     creatorOffer,
     creatorOfferNeedsAction = false,
     creatorOfferBlockedSave = false,
@@ -144,6 +154,7 @@ export function SavePlanScreen({
 
     const [showCode, setShowCode] = useState(false);
     const [codeError, setCodeError] = useState<string | null>(null);
+    const [nameError, setNameError] = useState<string | null>(null);
     // Set only by the "Under 13?" escape — continuing IS the affirmation.
     const [underAge, setUnderAge] = useState(false);
     const [showEmailForm, setShowEmailForm] = useState(false);
@@ -170,6 +181,7 @@ export function SavePlanScreen({
     const fieldsY = useRef(0);
     const codeY = useRef(0);
     const offerY = useRef(0);
+    const nameY = useRef(0);
     const reveal = (y: React.MutableRefObject<number>) => () => {
         const go = () => scrollRef.current?.scrollTo({ y: Math.max(0, y.current - 12), animated: true });
         requestAnimationFrame(go);
@@ -238,8 +250,23 @@ export function SavePlanScreen({
         return { creatorCode: code };
     };
 
+    /**
+     * The name is optional: blank is always fine. A value that is there but
+     * unusable is named and fixed (or cleared) before sign-up opens — never
+     * silently dropped after the account exists.
+     */
+    const checkName = (): boolean => {
+        const result = checkPreferredName(preferredName);
+        if (result.ok) { setNameError(null); return true; }
+        setNameError(result.reason === 'too_short'
+            ? 'Use at least 2 characters, or leave it blank.'
+            : 'Use 30 characters or fewer.');
+        return false;
+    };
+
     const handleSocial = async (provider: 'apple' | 'google') => {
         if (!gateOk || busy) return;
+        if (!checkName()) { reveal(nameY)(); return; }
         setError(null);
         setAuthFailed(false);
         setBusy(provider);
@@ -267,6 +294,7 @@ export function SavePlanScreen({
 
     const handleEmail = async () => {
         if (!canSubmitEmail || busy) return;
+        if (!checkName()) { reveal(nameY)(); return; }
         setError(null);
         setBusy('email');
         try {
@@ -446,6 +474,30 @@ export function SavePlanScreen({
                             <Text style={p.body16}>Create an account to keep your plan.</Text>
                         )}
                     </View>
+
+                    {choosing ? (
+                        <View style={p.stack8} onLayout={(e) => { nameY.current = e.nativeEvent.layout.y; }}>
+                            <PlanField
+                                icon={User}
+                                error={!!nameError}
+                                value={preferredName}
+                                onChangeText={(value: string) => { onChangePreferredName?.(value); setNameError(null); }}
+                                onBlur={() => { checkName(); }}
+                                placeholder="What should we call you?"
+                                textContentType="nickname"
+                                autoComplete="name-given"
+                                autoCapitalize="words"
+                                autoCorrect={false}
+                                maxLength={60}
+                                editable={!busyOrSaving}
+                                returnKeyType="done"
+                                onFocus={reveal(nameY)}
+                            />
+                            {nameError ? <AuthError message={t(nameError)} /> : (
+                                <Text style={p.label}>Optional. Friends see this name too.</Text>
+                            )}
+                        </View>
+                    ) : null}
 
                     {signedIn && creatorOffer ? (
                         <View onLayout={(e) => { offerY.current = e.nativeEvent.layout.y; }}>

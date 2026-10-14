@@ -37,6 +37,7 @@ import { hasSignedInBefore, markSignedIn } from '../lib/deviceHistory';
 import { decideAuthRoute, isAlreadyAt, type AnonLanding } from '../lib/authRoute';
 import { clearDraft, claimDraft } from '../lib/onboardingDraft';
 import { clearPlanDraft } from '../lib/plan/planDraft';
+import { flushPendingPreferredName } from '../lib/preferredNameSync';
 import { clearPlanHome } from '../lib/plan/planHome';
 
 const LAST_KNOWN_ONBOARDING_KEY = (userId: string) => `@stashai:last_known_onboarding:${userId}`;
@@ -490,6 +491,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     // A leftover plan draft must never survive into another
                     // account on this device.
                     void clearPlanDraft();
+                    // A name typed at onboarding that could not be applied yet
+                    // (offline when the plan saved). Keyed by this user's id, so
+                    // it can only ever reach the account that typed it.
+                    if (fromServer) {
+                        const flushFor = nextUser.id;
+                        void flushPendingPreferredName(flushFor).then((wrote) => {
+                            if (!wrote || !active || version !== authApplyVersion) return;
+                            void supabase.from('profiles').select('nickname, nickname_last_changed_at').eq('id', flushFor).maybeSingle()
+                                .then(({ data }) => {
+                                    if (!data || !active || version !== authApplyVersion) return;
+                                    setNickname(data.nickname ?? null);
+                                    setNicknameLastChangedAt(data.nickname_last_changed_at ?? null);
+                                });
+                        });
+                    }
                 } else {
                     void claimDraft(nextUser.id);
                 }

@@ -138,6 +138,7 @@ export default function PersonalDetailsScreen() {
                             <Text style={styles.rowValue} numberOfLines={1}>
                                 {username ? `@${username}` : 'Not set'}
                             </Text>
+                            <Text style={styles.rowHint}>How friends find you</Text>
                         </View>
                         <ChevronRight size={18} color="#6B7280" strokeWidth={2.5} />
                     </Pressable>
@@ -149,13 +150,14 @@ export default function PersonalDetailsScreen() {
                         onPress={() => setNicknameSheetVisible(true)}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Nickname"
+                        accessibilityLabel="What we call you"
                     >
                         <View style={{ flex: 1, minWidth: 0 }}>
-                            <Text style={styles.rowLabel}>Nickname</Text>
+                            <Text style={styles.rowLabel}>What we call you</Text>
                             <Text style={styles.rowValue} numberOfLines={1}>
                                 {nickname || 'Not set'}
                             </Text>
+                            <Text style={styles.rowHint}>Shown to friends</Text>
                         </View>
                         <ChevronRight size={18} color="#6B7280" strokeWidth={2.5} />
                     </Pressable>
