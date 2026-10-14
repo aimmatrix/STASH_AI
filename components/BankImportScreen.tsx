@@ -126,7 +126,7 @@ const BUCKET_LABELS: Record<BucketKey, string> = {
 
 const ANALYSIS_ERROR_MESSAGES = {
     401: 'Your session has expired. Please sign out and sign back in.',
-    402: 'You\'ve used your free scans. Upgrade to Stash Pro to keep analysing statements.',
+    402: 'You\'ve used your free statement checks. Upgrade to Stash Pro to keep analysing statements.',
     429: 'Bank statement analysis is busy right now. Please try again in a minute.',
     500: 'The AI service is not configured on the server. Please contact support.',
     502: 'Atlas couldn\'t read this statement cleanly. CSV exports work best; for PDFs, use an unlocked statement with selectable text.',
@@ -182,7 +182,7 @@ export function BankImportScreen({ acceptWebAudit = false, onScanTransactions }:
     const [isPro, setIsPro] = useState<boolean | null>(null);
     const [loadingPro, setLoadingPro] = useState(true);
     // Free statement scans left, from the server (lib/freeTries.ts). Null =
-    // unknown, which keeps the old "Your first scan is free" note (the server allows one).
+    // unknown, which keeps the "Your first statement check is free" note (the server allows one).
     const { tries: freeTries, loading: freeTriesLoading, refresh: refreshFreeTries } = useFreeTries(isPro === false);
 
     const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -2055,12 +2055,13 @@ export function BankImportScreen({ acceptWebAudit = false, onScanTransactions }:
         );
     };
 
-    // Same words as the screenshot scanner's free-scan line (app/scan-expenses.tsx).
+    // "Statement check", not "scan": the screenshot scanner has its own,
+    // separate free-scan allowance and must not read as the same one.
     const freeScansLeft = freeTries?.statementScan ?? 0;
     const freeScanLabel = freeScansLeft === 1
-        ? translateUiString('1 free scan left')
+        ? translateUiString('1 free statement check left')
         : freeScansLeft > 1
-            ? fillTokens(translateUiString('{count} free scans left'), { '{count}': String(freeScansLeft) })
+            ? fillTokens(translateUiString('{count} free statement checks left'), { '{count}': String(freeScansLeft) })
             : null;
 
     return (
@@ -2202,7 +2203,7 @@ export function BankImportScreen({ acceptWebAudit = false, onScanTransactions }:
                             <Text style={styles.freeScanNote} translate={false}>{freeScanLabel}</Text>
                         )}
                         {isPro === false && freeTries === null && !freeTriesLoading && !scannedBefore && (
-                            <Text style={styles.freeScanNote}>Your first scan is free — no card needed.</Text>
+                            <Text style={styles.freeScanNote}>Your first statement check is free — no card needed.</Text>
                         )}
                     </>
                 )}

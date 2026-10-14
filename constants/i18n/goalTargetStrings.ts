@@ -1,9 +1,13 @@
 // constants/i18n/goalTargetStrings.ts
 //
 // Goal detail › Edit target (components/GoalTargetSheet, lib/goalTarget). The
-// generic "Cancel", "Close", "Discard", "Keep editing", "Try again", "Save
-// changes" and "Saved so far" already live in the shared tables, so they are
-// deliberately NOT repeated here (__tests__/i18nFeatureModuleGenericKeys).
+// generic "Cancel", "Close", "Keep editing", "Try again", "Save changes" and
+// "Saved so far" already live in the shared tables, so they are deliberately
+// NOT repeated here (one translation per source:
+// __tests__/i18nFeatureModuleGenericKeys). On this Android 2.3.1 line no other
+// module defines "Discard" (main gets it from sharedGoalPlanStrings), so it
+// lives here; it also translates the budget editor's Discard button. The
+// sheet's coverage is guarded by __tests__/goalTargetSheetI18n.test.ts.
 // English-source-keyed like every other module (see autoStrings.ts).
 
 import type { LanguageCode } from './languages';
@@ -18,6 +22,7 @@ export const GOAL_TARGET_UI_STRINGS = [
     "Still to save",
     "{percent}% complete",
     "Discard your new target?",
+    "Discard",
     "The goal keeps its current target.",
     "Target changed to {amount}",
     "This reopens the goal. {amount} still to save.",
@@ -43,6 +48,7 @@ export const GOAL_TARGET_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Still to save": "المتبقي للادخار",
         "{percent}% complete": "اكتمل {percent}%",
         "Discard your new target?": "تجاهل المبلغ المستهدف الجديد؟",
+        "Discard": "تجاهل",
         "The goal keeps its current target.": "سيحتفظ الهدف بمبلغه المستهدف الحالي.",
         "Target changed to {amount}": "تم تغيير المبلغ المستهدف إلى {amount}",
         "This reopens the goal. {amount} still to save.": "سيُعاد فتح الهدف. يتبقى {amount} للادخار.",
@@ -66,6 +72,7 @@ export const GOAL_TARGET_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Still to save": "Noch zu sparen",
         "{percent}% complete": "{percent} % erreicht",
         "Discard your new target?": "Neuen Zielbetrag verwerfen?",
+        "Discard": "Verwerfen",
         "The goal keeps its current target.": "Das Ziel behält seinen aktuellen Zielbetrag.",
         "Target changed to {amount}": "Zielbetrag auf {amount} geändert",
         "This reopens the goal. {amount} still to save.": "Damit ist das Ziel wieder offen. Noch {amount} zu sparen.",
@@ -89,6 +96,7 @@ export const GOAL_TARGET_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Still to save": "Reste à épargner",
         "{percent}% complete": "{percent} % atteint",
         "Discard your new target?": "Abandonner le nouveau montant ?",
+        "Discard": "Abandonner",
         "The goal keeps its current target.": "L’objectif garde son montant actuel.",
         "Target changed to {amount}": "Montant visé changé en {amount}",
         "This reopens the goal. {amount} still to save.": "L’objectif sera rouvert. Il reste {amount} à épargner.",
@@ -112,6 +120,7 @@ export const GOAL_TARGET_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Still to save": "Falta ahorrar",
         "{percent}% complete": "{percent} % completado",
         "Discard your new target?": "¿Descartar el nuevo objetivo?",
+        "Discard": "Descartar",
         "The goal keeps its current target.": "La meta mantiene su objetivo actual.",
         "Target changed to {amount}": "Objetivo cambiado a {amount}",
         "This reopens the goal. {amount} still to save.": "La meta se vuelve a abrir. Faltan {amount} por ahorrar.",
@@ -135,6 +144,7 @@ export const GOAL_TARGET_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Still to save": "Ancora da risparmiare",
         "{percent}% complete": "{percent}% completato",
         "Discard your new target?": "Scartare il nuovo obiettivo?",
+        "Discard": "Scarta",
         "The goal keeps its current target.": "L’obiettivo mantiene l’importo attuale.",
         "Target changed to {amount}": "Obiettivo cambiato in {amount}",
         "This reopens the goal. {amount} still to save.": "L’obiettivo viene riaperto. Restano {amount} da risparmiare.",
@@ -158,6 +168,7 @@ export const GOAL_TARGET_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Still to save": "Nog te sparen",
         "{percent}% complete": "{percent}% bereikt",
         "Discard your new target?": "Nieuw doelbedrag weggooien?",
+        "Discard": "Weggooien",
         "The goal keeps its current target.": "Het doel houdt het huidige doelbedrag.",
         "Target changed to {amount}": "Doelbedrag gewijzigd naar {amount}",
         "This reopens the goal. {amount} still to save.": "Het doel gaat weer open. Nog {amount} te sparen.",
@@ -181,6 +192,7 @@ export const GOAL_TARGET_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Still to save": "Biriktirilecek kalan",
         "{percent}% complete": "%{percent} tamamlandı",
         "Discard your new target?": "Yeni hedef silinsin mi?",
+        "Discard": "Vazgeç",
         "The goal keeps its current target.": "Hedef mevcut tutarını korur.",
         "Target changed to {amount}": "Hedef {amount} olarak değiştirildi",
         "This reopens the goal. {amount} still to save.": "Bu, hedefi yeniden açar. Biriktirilecek {amount} kaldı.",

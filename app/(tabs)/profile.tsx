@@ -49,6 +49,7 @@ import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription
 import { getNotificationStatus, registerPushToken } from '../../lib/notificationService';
 import { isHourlyPayType } from '../../lib/hourlyPay';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { profileHeaderName } from '../../lib/preferredName';
 import { Analytics } from '../../lib/analytics';
 import { noteIdentityResetCause } from '../../lib/analyticsContext';
 import { errorCode, safeEmit } from '../../lib/analyticsPolicy';
@@ -323,7 +324,9 @@ export default function Profile() {
         : osNotifStatus === 'granted' ? translateUiString('On') : translateUiString('Off');
 
     const unlockedCount = useMemo(() => achievements.filter((a) => a.unlocked).length, [achievements]);
-    const displayName = nickname ?? username ?? user?.email ?? '';
+    // Preferred name, else @username, else neutral copy: never the email.
+    const headerName = profileHeaderName({ nickname, full_name: user?.user_metadata?.full_name, username });
+    const displayName = headerName ?? translateUiString('Add your name');
 
     // ── Regional: save on selection (replaces the old Save button) ──
     const persistRegional = async (nextRegion: string, code: string, symbol: string) => {
@@ -630,7 +633,7 @@ export default function Profile() {
                     accessibilityLabel="Personal details"
                     accessibilityHint="Name, username, email, password"
                 >
-                    <AvatarPicker size={60} currentUrl={avatarUrl} displayName={displayName} />
+                    <AvatarPicker size={60} currentUrl={avatarUrl} displayName={headerName?.replace(/^@/, '') ?? ''} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                         <View style={styles.identityNameRow}>
                             <Text style={styles.identityName} numberOfLines={1} translate={false}>{displayName}</Text>
@@ -638,7 +641,7 @@ export default function Profile() {
                             <ProBadge isPro={viewerIsPro} size="md" interactive={false} />
                         </View>
                         <Text style={styles.identityMeta} numberOfLines={1} translate={false}>
-                            {[username ? `@${username}` : null, user?.email ?? null].filter(Boolean).join(' · ')}
+                            {[username && headerName !== `@${username}` ? `@${username}` : null, user?.email ?? null].filter(Boolean).join(' · ')}
                         </Text>
                     </View>
                     <ChevronRight size={18} color={C.faint} strokeWidth={2.5} />

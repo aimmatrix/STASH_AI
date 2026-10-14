@@ -157,7 +157,7 @@ describe('free-try copy is translated and is what the UI renders', () => {
             expect(table[src].trim()).not.toBe('');
             expect(table[src]).not.toBe(src);
         }
-        // Reused from the screenshot scanner for the Money Scan label.
+        // The screenshot scanner's own allowance label.
         expect(table['1 free scan left']).toBeTruthy();
     });
 
@@ -166,6 +166,7 @@ describe('free-try copy is translated and is what the UI renders', () => {
         expect(assistant).toContain("translateUiString('1 free try')");
         expect(assistant).toContain("'Nearby recommendations, 1 free try'");
         const moneyScan = readFileSync(join(__dirname, '..', 'components', 'BankImportScreen.tsx'), 'utf8');
-        expect(moneyScan).toContain("translateUiString('1 free scan left')");
+        // Its own words: a statement check is a separate quota from screenshot scans.
+        expect(moneyScan).toContain("translateUiString('1 free statement check left')");
     });
 });
