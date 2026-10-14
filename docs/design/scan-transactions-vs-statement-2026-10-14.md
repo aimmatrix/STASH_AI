@@ -45,6 +45,16 @@ Not changed: scan/save backends, duplicate detection, retry/insertedIds, subscri
 reconcile, account attribution, balance match, statement budget-replace confirm,
 balance-neutral backfill, prices, quotas, server enforcement.
 
+## Pick step redesign (design C, 14 Oct)
+
+Owner picked direction C from https://claude.ai/artifact/4gycYGiC6aVBfs8P5jMAtj: one big
+dashed tile that is the main action ("Choose screenshots", up to 6 · up to a year back ·
+never stored), then three equal tiles: Take a photo, Type it in, Analyse a statement. The
+green text links are gone. The whole scanner moved onto the navy ramp of
+`constants/designTokens` (`#0b1220` / `#121b2c`), review and done steps included (colours
+only). Trade-off accepted: C gives "Analyse a statement" equal weight with the other two;
+if usability shows people still drift into it, demote that tile to a quiet row.
+
 ## Access rules (read from the live DB / function source, 14 Oct)
 
 - Transaction scan: Pro, or `free_scan_cap()` = **1 lifetime** free scan per auth user
