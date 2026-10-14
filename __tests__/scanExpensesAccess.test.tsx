@@ -32,7 +32,11 @@ let mockParams: { from?: string } = {};
 const mockOpenPaywall = jest.fn();
 const mockRequestQuickExpenseOpen = jest.fn();
 const mockRefresh = jest.fn(async () => {});
-let mockAccess = { loading: false, isPro: false, freeLeft: 1 as number | null, canScan: true };
+let mockAccess: { loading: boolean; isPro: boolean; freeLeft: number | null; canScan: boolean; cap?: number | null } = {
+    loading: false, isPro: false, freeLeft: 1, canScan: true,
+};
+let mockUserId = 'u1';
+let mockOnline = true;
 /** Every `isPro` ProGate was rendered with: a false is the lock card. */
 const mockGateRenders: boolean[] = [];
 const mockPick = jest.fn();
@@ -74,12 +78,12 @@ jest.mock('../components/ProGate', () => {
 });
 jest.mock('../components/animations/ReadingTransactions', () => ({ ReadingTransactions: () => null }));
 jest.mock('../components/animations/ScanSuccess', () => ({ ScanSuccess: () => null }));
-jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1', is_anonymous: false } }) }));
+jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: mockUserId, is_anonymous: false } }) }));
 jest.mock('../context/ProStatusContext', () => ({
     useProStatus: () => ({ viewerIsPro: false, proStatusLoading: false, openPaywall: mockOpenPaywall, refreshProStatus: jest.fn() }),
 }));
 jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencyCode: 'GBP', currencySymbol: '£' }) }));
-jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: true }) }));
+jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: mockOnline }) }));
 jest.mock('../hooks/useScanAccess', () => ({ useScanAccess: () => ({ ...mockAccess, refresh: mockRefresh }) }));
 jest.mock('../lib/quickExpenseEvents', () => ({ requestQuickExpenseOpen: () => mockRequestQuickExpenseOpen() }));
 jest.mock('../lib/analytics', () => ({ Analytics: { proGateViewed: jest.fn() } }));
@@ -124,6 +128,8 @@ beforeEach(() => {
     jest.clearAllMocks();
     mockGateRenders.length = 0;
     mockParams = {};
+    mockUserId = 'u1';
+    mockOnline = true;
     mockCanGoBack = true;
     mockAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
     mockPick.mockResolvedValue([SHOT]);
@@ -696,5 +702,203 @@ describe('"Pay everything from" (one compact row, 2026-10-14)', () => {
         fireEvent.press(screen.getByTestId('scan-pay-all-from'));
         fireEvent.press(screen.getAllByText('Monzo').at(-1)!);
         expect(screen.getByLabelText('Pay everything from: Monzo')).toBeTruthy();
+    });
+});
+
+describe('the lock card names the server total, never a hardcoded number', () => {
+    it('cap 3, 2 left: "2 free scans left" and no lock card', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 2, canScan: true, cap: 3 };
+        await renderScreen();
+        expect(screen.getByText(/^2 free scans left/)).toBeTruthy();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
+        expect(lockCardEverShown()).toBe(false);
+    });
+
+    it('cap 3, none left: "You\'ve used your 3 free scans"', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false, cap: 3 };
+        await renderScreen();
+        expect(screen.getByText("You've used your 3 free scans")).toBeTruthy();
+        expect(screen.getByTestId(UNLOCK_TESTID)).toBeTruthy();
+    });
+
+    it('cap 1, none left: "You\'ve used your free scan"', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false, cap: 1 };
+        await renderScreen();
+        expect(screen.getByText("You've used your free scan")).toBeTruthy();
+    });
+
+    it('cap unknown, none left: the plain plural, and the body says the three true things', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false, cap: null };
+        await renderScreen();
+        expect(screen.getByText("You've used your free scans")).toBeTruthy();
+        expect(screen.getByText(/You check every payment before it's saved/)).toBeTruthy();
+        expect(screen.getByText(/Typing expenses in yourself stays free/)).toBeTruthy();
+    });
+});
+
+describe('an unknown allowance never claims the scans are used up', () => {
+    it('freeLeft null (offline, no cache), not Pro: the catalog copy, no "used" wording', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: null, canScan: false, cap: null };
+        await renderScreen();
+        expect(screen.getByTestId(UNLOCK_TESTID)).toBeTruthy();
+        expect(screen.getByText('Screenshot Scan')).toBeTruthy();
+        expect(screen.queryByText(/used your/)).toBeNull();
+        expect(screen.queryByText(/Pro keeps scanning on/)).toBeNull();
+    });
+
+    it('a server with no free scans (cap 0) is not "used" either', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false, cap: 0 };
+        await renderScreen();
+        expect(screen.queryByText(/used your/)).toBeNull();
+    });
+});
+
+describe('a pick the paywall interrupted survives it', () => {
+    const SHOT2 = { uri: 'file:///cache/shot2.png', base64: 'BBBB', mimeType: 'image/png' };
+    const URIS = [SHOT.uri, SHOT2.uri];
+    // A cancelled picker also calls the deleter, with nothing in it.
+    const deleted = () => mockDeleteCopies.mock.calls.map((c) => c[0]).filter((uris) => uris.length > 0);
+
+    async function interrupt() {
+        mockPick.mockResolvedValueOnce([SHOT, SHOT2]);
+        mockScan.mockRejectedValueOnce(new Error('PRO_REQUIRED'));
+        mockRefresh.mockImplementationOnce(async () => {
+            mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false, cap: 1 };
+        });
+        const view = await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        return view;
+    }
+
+    it('keeps the screenshots: one paywall, no cache delete, a quiet line on the lock card', async () => {
+        await interrupt();
+        expect(mockOpenPaywall).toHaveBeenCalledTimes(1);
+        expect(mockOpenPaywall).toHaveBeenCalledWith('scanReceipts');
+        expect(mockDeleteCopies).not.toHaveBeenCalled();
+        expect(screen.getByTestId(UNLOCK_TESTID)).toBeTruthy();
+        expect(screen.getByTestId('pro-gate-note').props.children).toBe('Your 2 screenshots are waiting here.');
+    });
+
+    it('after Pro: the one primary is "Scan 2 screenshots"; one tap scans exactly those, once (a double tap too)', async () => {
+        const view = await interrupt();
+        await rerenderWith(view, { loading: false, isPro: true, freeLeft: null, canScan: true, cap: 1 });
+        expect(screen.queryByLabelText(CHOOSE)).toBeNull();
+        expect(mockScan).toHaveBeenCalledTimes(1); // the refused attempt; nothing resubmitted by itself
+        mockScan.mockResolvedValue([ROW]);
+        await act(async () => {
+            const primary = screen.getByLabelText('Scan 2 screenshots');
+            fireEvent.press(primary);
+            fireEvent.press(primary);
+        });
+        expect(mockScan).toHaveBeenCalledTimes(2);
+        expect(mockScan.mock.calls[1][1]).toEqual([SHOT, SHOT2]);
+        expect(mockPick).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
+        expect(deleted()).toEqual([URIS]);
+    });
+
+    it('"Choose different screenshots" deletes the kept copies and opens the picker', async () => {
+        const view = await interrupt();
+        await rerenderWith(view, { loading: false, isPro: true, freeLeft: null, canScan: true, cap: 1 });
+        mockPick.mockResolvedValueOnce([]);
+        await act(async () => { fireEvent.press(screen.getByLabelText('Choose different screenshots')); });
+        expect(deleted()).toEqual([URIS]);
+        expect(mockPick).toHaveBeenCalledTimes(2);
+        expect(mockScan).toHaveBeenCalledTimes(1);
+        expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
+    });
+
+    it('leaving the screen deletes the kept copies', async () => {
+        const view = await interrupt();
+        expect(mockDeleteCopies).not.toHaveBeenCalled();
+        view.unmount();
+        expect(deleted()).toEqual([URIS]);
+    });
+
+    it('a different account drops the kept pick and deletes its copies', async () => {
+        const view = await interrupt();
+        mockUserId = 'u2';
+        view.rerender(<ScanExpensesScreen />);
+        await act(async () => {});
+        expect(deleted()).toEqual([URIS]);
+        expect(screen.queryByTestId('pro-gate-note')).toBeNull();
+    });
+
+    it('a "log today" arrival keeps nothing: the copies go at once', async () => {
+        mockParams = { from: 'log' };
+        await interrupt();
+        expect(deleted()).toEqual([URIS]);
+    });
+
+    describe('the kept pick is only spent when a scan answers', () => {
+        const PRIMARY = 'Scan 2 screenshots';
+        const PRO = { loading: false, isPro: true, freeLeft: null, canScan: true, cap: 1 };
+
+        it('offline tap: the offline alert, no network call, the pick and its copies stay', async () => {
+            const view = await interrupt();
+            await rerenderWith(view, PRO);
+            mockOnline = false;
+            view.rerender(<ScanExpensesScreen />);
+            await act(async () => {});
+            await act(async () => { fireEvent.press(screen.getByLabelText(PRIMARY)); });
+            expect(alertSpy).toHaveBeenCalledWith('You’re offline', expect.any(String));
+            expect(mockScan).toHaveBeenCalledTimes(1);
+            expect(deleted()).toEqual([]);
+            expect(screen.getByLabelText(PRIMARY)).toBeTruthy();
+        });
+
+        it('a non-PRO failure restores the pick: copies kept, the primary still reads "Scan 2 screenshots"', async () => {
+            const view = await interrupt();
+            await rerenderWith(view, PRO);
+            mockScan.mockRejectedValueOnce(new Error('RATE_LIMIT'));
+            await act(async () => { fireEvent.press(screen.getByLabelText(PRIMARY)); });
+            expect(alertSpy).toHaveBeenCalledWith('Scan failed', expect.any(String));
+            expect(deleted()).toEqual([]);
+            expect(screen.getByLabelText(PRIMARY)).toBeTruthy();
+            // ...and the retry scans the same images.
+            await act(async () => { fireEvent.press(screen.getByLabelText(PRIMARY)); });
+            expect(mockScan.mock.calls[2][1]).toEqual([SHOT, SHOT2]);
+            expect(deleted()).toEqual([URIS]);
+        });
+
+        // A resumed scan can only meet PRO_REQUIRED again once the screen thinks
+        // a scan is possible. After the first refusal its own ceiling says none
+        // are left, so a stale "1 left" read cannot reopen the primary; the pick
+        // just stays kept behind the lock card.
+        it('a stale "1 left" read cannot reopen the kept pick: lock card and note stay, nothing deleted', async () => {
+            const view = await interrupt();
+            await rerenderWith(view, { loading: false, isPro: false, freeLeft: 1, canScan: true, cap: 1 });
+            expect(screen.queryByLabelText(PRIMARY)).toBeNull();
+            expect(screen.getByTestId('pro-gate-note').props.children).toBe('Your 2 screenshots are waiting here.');
+            expect(deleted()).toEqual([]);
+            expect(mockScan).toHaveBeenCalledTimes(1);
+        });
+
+        it('a double press during the in-flight resumed scan scans once', async () => {
+            const view = await interrupt();
+            await rerenderWith(view, PRO);
+            let finish: (rows: unknown[]) => void = () => {};
+            mockScan.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+            await act(async () => { fireEvent.press(screen.getByLabelText(PRIMARY)); });
+            expect(screen.queryByLabelText(PRIMARY)).toBeNull(); // the scanning step
+            await act(async () => { finish([ROW]); });
+            expect(mockScan).toHaveBeenCalledTimes(2);
+            await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
+            expect(deleted()).toEqual([URIS]);
+        });
+
+        it('two presses in the same tick scan once', async () => {
+            const view = await interrupt();
+            await rerenderWith(view, PRO);
+            let finish: (rows: unknown[]) => void = () => {};
+            mockScan.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+            await act(async () => {
+                const primary = screen.getByLabelText(PRIMARY);
+                fireEvent.press(primary);
+                fireEvent.press(primary);
+            });
+            await act(async () => { finish([ROW]); });
+            expect(mockScan).toHaveBeenCalledTimes(2);
+        });
     });
 });

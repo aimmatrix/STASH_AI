@@ -8,7 +8,7 @@ import { PromoOfferRow } from './PromoOfferRow';
 import { Text } from './Text';
 import { PACKAGE_TYPE, PurchasesPackage, type SubscriptionOption } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getCurrentOffering, isExpoGo, isLifetimePackage, playStudentOption, purchasePackage, restorePurchases } from '../lib/subscription';
+import { getCurrentOffering, isExpoGo, isLifetimePackage, FREE_LIMITS, playStudentOption, purchasePackage, restorePurchases } from '../lib/subscription';
 import { Analytics, type ClientPurchaseContext, type ProPlan } from '../lib/analytics';
 import { normalizeScreenPath } from '../lib/screenTimer';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
@@ -20,6 +20,7 @@ import { accent, border, control, radius, surface, text } from '../constants/des
 import { emitProWelcome } from '../lib/proWelcome';
 import { eligibleTrialProducts, freeTrialDays } from '../lib/trialEligibility';
 import { isAnnualPeriod, isStudentPackage, pickDefaultPackage } from '../lib/proOffer';
+import { getPaywallReason, type PaywallReasonContext } from '../lib/paywallReasons';
 
 /** Which plan the paywall preselected — analytics only. */
 type DefaultPackageKind = 'student' | 'annual' | 'monthly' | 'lifetime' | 'other';
@@ -155,6 +156,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     // so the scroll content is padded by its measured height.
     const [bottomBarHeight, setBottomBarHeight] = useState(0);
     const offeringLoadRef = useRef(0);
+    // Single-flight: isPurchasing is React state and does not change until the
+    // next render, so two presses in one frame would both start a purchase.
+    const busyRef = useRef(false);
     // Founding-price deadline for the Lifetime product, from the offering's
     // `founding_ends_at` metadata. null = no founding window configured.
     const [foundingEndsAt, setFoundingEndsAt] = useState<Date | null>(null);
@@ -176,6 +180,44 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     useEffect(() => {
         pathnameRef.current = pathname;
     }, [pathname]);
+
+    // The scan gate's words depend on the live allowance. Read from the cache
+    // only for that one trigger, and required lazily so every other paywall
+    // (and every suite that renders it) never loads the Supabase client. The
+    // account id is read from the session, not useAuth: this modal is also
+    // rendered where no AuthProvider exists.
+    const [scanCtx, setScanCtx] = useState<PaywallReasonContext['scan']>(null);
+    useEffect(() => {
+        if (!visible || trigger !== 'scanReceipts') {
+            setScanCtx(null);
+            return;
+        }
+        let cancelled = false;
+        void (async () => {
+            try {
+                // eslint-disable-next-line @typescript-eslint/no-require-imports
+                const { supabase } = require('../lib/supabase') as typeof import('../lib/supabase');
+                // eslint-disable-next-line @typescript-eslint/no-require-imports
+                const { readCachedScanAllowance } = require('../lib/scanAllowance') as typeof import('../lib/scanAllowance');
+                const { data } = await supabase.auth.getSession();
+                const user = data?.session?.user;
+                const uid = user && !user.is_anonymous ? user.id : null;
+                const cached = uid ? await readCachedScanAllowance(uid) : null;
+                if (!cancelled) setScanCtx(cached ? { remaining: cached.remaining, cap: cached.cap } : null);
+            } catch {
+                if (!cancelled) setScanCtx(null);
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [visible, trigger]);
+    const reason = getPaywallReason(trigger ?? '', {
+        scan: scanCtx,
+        limits: { pots: FREE_LIMITS?.pots, goals: FREE_LIMITS?.goals },
+    });
+    const reasonHeadline = reason.headline
+        ? fillTokens(translateUiString(reason.headline), { '{count}': String(reason.count ?? '') })
+        : null;
+    const reasonBenefits = reason.benefits.map(b => translateUiString(b));
 
     const fireViewedOnce = (
         arm: string | null,
@@ -273,6 +315,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         } else {
             // Defensive: never carry a stuck "purchasing" spinner into the next
             // open if the modal was dismissed mid-purchase.
+            busyRef.current = false;
             setIsPurchasing(false);
         }
         return () => { offeringLoadRef.current += 1; };
@@ -369,6 +412,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     })();
 
     const handleSubscribe = async () => {
+        if (busyRef.current) return;
+        busyRef.current = true;
         setIsPurchasing(true);
         try {
             if (isExpoGo) {
@@ -442,17 +487,28 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 setTimeout(() => {
                     void emitProWelcome({ trigger: 'purchase', arm: arm ?? null, plan });
                 }, PAYWALL_DISMISS_MS);
+            } else if (result.errorCode === 'store_pending') {
+                // Android deferred payment / iOS Ask to Buy: the store has not
+                // approved it yet. Neither a failure nor a success; Pro unlocks
+                // when the store confirms (customer-info listener).
+                Alert.alert(
+                    'Purchase pending',
+                    'Your purchase is waiting for approval. Pro unlocks once the store confirms it.',
+                );
             } else if (result.error) {
                 Alert.alert('Purchase failed', result.error);
             }
         } catch (e: any) {
             Alert.alert('Error', e.message || 'Something went wrong.');
         } finally {
+            busyRef.current = false;
             setIsPurchasing(false);
         }
     };
 
     const handleManageSubscription = async () => {
+        if (busyRef.current) return;
+        busyRef.current = true;
         setIsPurchasing(true);
         // Reported once per tap: a throw from onSubscribe after the restore
         // answered must not add an 'error' on top of its real result.
@@ -481,6 +537,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             }
             Alert.alert('Error', e.message || 'Something went wrong.');
         } finally {
+            busyRef.current = false;
             setIsPurchasing(false);
         }
     };
@@ -594,8 +651,13 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                         bounces={false}
                     >
                         {/* ── One idea, one picture of it ─────────────────── */}
-                        <Text style={styles.heading}>{translateUiString('Know how many days your money lasts.')}</Text>
+                        {reasonHeadline ? (
+                            <Text style={styles.heading} accessibilityRole="header">{reasonHeadline}</Text>
+                        ) : (
+                            <Text style={styles.heading}>{translateUiString('Know how many days your money lasts.')}</Text>
+                        )}
 
+                        {!reasonHeadline && (
                         <View style={styles.hero}>
                             <View style={styles.heroHeader}>
                                 <Text style={styles.heroLabel}>{translateUiString('Days of money left')}</Text>
@@ -609,6 +671,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                 <View style={styles.heroFill} />
                             </View>
                         </View>
+                        )}
 
                         {/* ── Promo-end offer (only for accounts that had free Pro).
                             They already know what Pro does, so it takes the
@@ -622,11 +685,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                         />
                         {!promoShown && (
                             <View style={styles.benefits}>
-                                {[
-                                    translateUiString('Ask Atlas anything, as often as you like'),
-                                    translateUiString('Your bank statement, checked and scored'),
-                                    translateUiString('See where your money went, month by month'),
-                                ].map((line) => (
+                                {reasonBenefits.map((line) => (
                                     <View key={line} style={styles.benefitRow}>
                                         <View style={styles.benefitCheck}>
                                             <Check color={accent.light} size={13} strokeWidth={3} />

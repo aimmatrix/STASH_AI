@@ -59,9 +59,10 @@ describe('source strings match what the UI renders', () => {
     });
 
     it('every source string is used by one of the owning surfaces', () => {
-        const surfaces = [source('app/scan-expenses.tsx'), source('components/ExpenseEntry.tsx')].join('\n');
+        const surfaces = [source('app/scan-expenses.tsx'), source('components/ExpenseEntry.tsx'), source('lib/proFeatures.ts')].join('\n');
         for (const src of SCAN_ACCESS_UI_STRINGS) {
-            expect({ src, used: surfaces.includes(`'${src}'`) }).toEqual({ src, used: true });
+            const used = surfaces.includes(`'${src}'`) || surfaces.includes(JSON.stringify(src));
+            expect({ src, used }).toEqual({ src, used: true });
         }
     });
 });
@@ -85,5 +86,39 @@ describe('the scanner done step says what its exit does', () => {
 
     it('"Close" is not redeclared here', () => {
         expect(SCAN_ACCESS_UI_STRINGS as readonly string[]).not.toContain('Close');
+    });
+});
+
+// Pro gate explanations (2026-10-14): the lock card names the server's total,
+// the interrupted pick survives the paywall, and the scanReceipts gate copy is
+// no longer English-only.
+describe('lock card and kept-pick copy', () => {
+    const lang: (typeof NON_ENGLISH)[number] = 'it';
+
+    it('the scanReceipts gate copy in lib/proFeatures.ts is the translated source', () => {
+        const features = source('lib/proFeatures.ts');
+        expect(features).toContain("title: 'Screenshot Scan'");
+        expect(features).toContain(
+            'Upload screenshots of your bank app and let the AI log every transaction — reviewed by you, deducted from the right account — with Stash Pro.',
+        );
+    });
+
+    it('the count templates keep {count} and fill with a number', () => {
+        const dict = SCAN_ACCESS_TRANSLATIONS[lang] ?? {};
+        expect(fillTokens(dict["You've used your {count} free scans"], { '{count}': '3' })).toContain('3');
+        expect(fillTokens(dict['Your {count} screenshots are waiting here.'], { '{count}': '2' })).toContain('2');
+        expect(fillTokens(dict['Scan {count} screenshots'], { '{count}': '2' })).toContain('2');
+    });
+
+    it.each(NON_ENGLISH)('"You\'ve used your free scan" is translated by its owner, proUpsellStrings (%s)', code => {
+        expect(SCAN_ACCESS_UI_STRINGS as readonly string[]).not.toContain("You've used your free scan");
+        expect(getAutoTranslations(code)?.["You've used your free scan"]).toBeTruthy();
+    });
+
+    it('never says "control" for checking payments in Italian or Dutch', () => {
+        const banned = /controll|gecontroleerd|controleren/i;
+        for (const code of ['it', 'nl'] as const) {
+            for (const text of Object.values(SCAN_ACCESS_TRANSLATIONS[code] ?? {})) expect(text).not.toMatch(banned);
+        }
     });
 });

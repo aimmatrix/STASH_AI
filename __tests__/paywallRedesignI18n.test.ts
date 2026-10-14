@@ -25,6 +25,6 @@ describe('Paywall redesign i18n', () => {
         for (const key of KEYS) {
             for (const token of TOKENS.filter(t => key.includes(t))) expect(table[key]).toContain(token);
         }
-        expect(table['Ask Atlas anything, as often as you like']).toContain('Atlas');
+        expect(table['Atlas, your AI money coach, with no daily chat limit']).toContain('Atlas');
     });
 });
