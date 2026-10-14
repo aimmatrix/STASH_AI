@@ -132,6 +132,15 @@ test('an unreadable amount shows a field error and is not saved', async () => {
     expect(mockUpsert).not.toHaveBeenCalled();
 });
 
+test('an unreadable field does not make the summary claim a cut', async () => {
+    renderEditor();
+    await waitFor(() => expect(foodField().props.value).toBe('200'));
+    fireEvent.changeText(foodField(), '250');
+    expect(screen.getByText('+£50.00 a month')).toBeTruthy();
+    fireEvent.changeText(foodField(), '1.2.5');
+    expect(screen.queryByText(/a month$/)).toBeNull();
+});
+
 test('repeat taps while saving write once', async () => {
     let finish: (v: { error: unknown }) => void = () => {};
     mockUpsertResult = new Promise((resolve) => { finish = resolve; });
