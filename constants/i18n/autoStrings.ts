@@ -80,6 +80,7 @@ import { WEEKLY_SAFE_TO_SPEND_TRANSLATIONS } from './weeklySafeToSpendStrings';
 import { WEEKLY_STS_INTRO_TRANSLATIONS } from './weeklyStsIntroStrings';
 import { FOCUSED_HOME_TRANSLATIONS } from './focusedHomeStrings';
 import { COMPLETED_GOALS_TRANSLATIONS } from './completedGoalsStrings';
+import { GOAL_TARGET_TRANSLATIONS } from './goalTargetStrings';
 import { GOAL_COACH_TRANSLATIONS } from './goalCoachStrings';
 import { SHARED_GOAL_PLAN_TRANSLATIONS } from './sharedGoalPlanStrings';
 import { STATEMENT_UPLOAD_TRANSLATIONS } from './statementUploadStrings';
@@ -313,6 +314,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, OPEN_BANKING_HIDE_TRANSLATIONS[code]);
     // Goals tab: hidden-completed row and the all-reached empty state.
     Object.assign(table, COMPLETED_GOALS_TRANSLATIONS[code]);
+    // Goal detail › Edit target: the sheet, its preview and its one-line errors.
+    Object.assign(table, GOAL_TARGET_TRANSLATIONS[code]);
     // Goal coach: the Atlas plan card, the plan sheet and its "Why this amount?" lines.
     Object.assign(table, GOAL_COACH_TRANSLATIONS[code]);
     // Shared goal planning: the group plan summary, the choose-my-contribution
