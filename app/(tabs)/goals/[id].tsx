@@ -45,7 +45,7 @@ import { useTranslation } from '../../../context/LanguageContext';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { maybeRequestReview } from '../../../lib/reviewPrompt';
 import { shareInvite } from '../../../lib/referral';
-import { translateUiString } from '../../../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../../../lib/i18n/translationStore';
 import { promptConvertToShared } from '../../../lib/goalSharing';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
