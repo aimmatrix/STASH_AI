@@ -127,3 +127,14 @@ describe('localized simulator inputs', () => {
         expect(extractHypotheticalAmount('GBP 1,200.50', '£', 'GBP', language)).toBe(1200.5);
     });
 });
+
+
+it('parses localized amounts on the shipped Hermes API without NumberFormat.formatToParts', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Intl.NumberFormat.prototype, 'formatToParts');
+    Object.defineProperty(Intl.NumberFormat.prototype, 'formatToParts', { configurable: true, value: undefined });
+    try {
+        expect(extractHypotheticalAmount('GBP 20,50', '£', 'GBP', 'nl')).toBe(20.5);
+        expect(extractHypotheticalAmount('GBP ٢٠٫٥٠', '£', 'GBP', 'ar')).toBe(20.5);
+        expect(extractHypotheticalAmount('GBP ١٬٢٠٠٫٥٠', '£', 'GBP', 'ar')).toBe(1200.5);
+    } finally { if (descriptor) Object.defineProperty(Intl.NumberFormat.prototype, 'formatToParts', descriptor); }
+});

@@ -121,11 +121,12 @@ export function buildVerifiedPurchaseVerdict(
 }
 
 const parseAmount = (raw: string, suffix?: string, language: LanguageCode = 'en'): number | null => {
-    let normalized = raw.replace(/[\s\u00a0\u202f]/g, '');
+    let normalized = raw.replace(/[\s\u00a0\u202f]/g, '').replace(/\u066b/g, '.').replace(/\u066c/g, ',');
     // "85,50" is a European decimal (a thousands comma is always followed by
     // exactly three digits), never eight thousand five hundred and fifty.
     if (/^\d+,\d{1,2}$/.test(normalized)) normalized = normalized.replace(',', '.');
-    const decimal = new Intl.NumberFormat(language).formatToParts(1.5).find(part => part.type === 'decimal')?.value;
+    // The shipped Hermes runtime implements format(), but not formatToParts().
+    const decimal = new Intl.NumberFormat(language).format(1.5).includes(',') ? ',' : '.';
     if (normalized.includes(',') && normalized.includes('.')) {
         if (/^\d{1,3}(?:,\d{3})+\.\d+$/.test(normalized)) normalized = normalized.replace(/,/g, '');
         else if (/^\d{1,3}(?:\.\d{3})+,\d+$/.test(normalized)) normalized = normalized.replace(/\./g, '').replace(',', '.');
@@ -185,7 +186,8 @@ export function extractHypotheticalAmount(
     currencyCode = '',
     language: LanguageCode = 'en',
 ): number | null {
-    const amount = String.raw`([0-9][0-9,.\u00a0\u202f]*)\s*([kK])?`;
+    question = question.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, digit => String(digit.charCodeAt(0) - (digit.charCodeAt(0) >= 0x06f0 ? 0x06f0 : 0x0660)));
+    const amount = String.raw`([0-9][0-9,.\u066b\u066c\u00a0\u202f]*)\s*([kK])?`;
     const allIsoCodes = 'GBP|USD|EUR|JPY|INR|AUD|CAD|NZD|NGN|AED|TRY|OMR|EGP|GMD';
     const localMarkers = [currencySymbol, currencyCode]
         .map(marker => marker.trim())
@@ -259,8 +261,9 @@ export function calculateHypotheticalProjection(
 
 /** Explicit income is hypothetical; never inferred from the salary on file. */
 export function extractHypotheticalIncome(question: string, symbol: string, code: string, language: LanguageCode = 'en'): number {
+    question = question.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, digit => String(digit.charCodeAt(0) - (digit.charCodeAt(0) >= 0x06f0 ? 0x06f0 : 0x0660)));
     const marker = [symbol, code].filter(Boolean).map(escapeRegExp).join('|');
-    const pattern = new RegExp(String.raw`\b(?:get(?:\s+paid)?|receive[d]?|earn(?:ed)?|(?:am|was|be)\s+(?:paid|given))\s+(?:an?\s+extra\s+|another\s+|about\s+|an?\s+)?(?:(?:${marker})\s*)?([0-9][0-9,.\u00a0\u202f]*)\s*([kK])?`, 'gi');
+    const pattern = new RegExp(String.raw`\b(?:get(?:\s+paid)?|receive[d]?|earn(?:ed)?|(?:am|was|be)\s+(?:paid|given))\s+(?:an?\s+extra\s+|another\s+|about\s+|an?\s+)?(?:(?:${marker})\s*)?([0-9][0-9,.\u066b\u066c\u00a0\u202f]*)\s*([kK])?`, 'gi');
     let total = 0;
     for (const match of question.matchAll(pattern)) {
         const amount = parseAmount(match[1], match[2], language);
