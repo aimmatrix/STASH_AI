@@ -5,6 +5,9 @@
 //   fetchUserFinancialContext(userId)  — assembles a complete financial snapshot
 //   simulatePurchase(userId, question) — runs the Gemini Time-Travel analysis
 
+import { captureLanguageRequest, assertLanguageRequestCurrent } from './languageService';
+import { translateUiString, fillTokens } from './i18n/translationStore';
+import { formatUiMoney } from './i18n/formatting';
 import { deriveLiquidCash } from './safeToSpend';
 import { resolveWalletKnown } from './safeToSpendInputs';
 import { manualWalletFromProfile } from './walletMath';
@@ -16,6 +19,8 @@ import { invokeAuthedFunction } from './functionAuth';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import {
     calculateHypotheticalProjection,
+    deriveSimulationStatus,
+    type SimulationStatus,
     extractHypotheticalAmount,
     resolveSimulationScenario,
     type HypotheticalProjection,
@@ -62,6 +67,7 @@ export interface FinancialContext {
 
 /** The structured verdict returned to the UI */
 export interface SimulationResult {
+    affordability_status?: SimulationStatus;
     is_affordable: boolean;
     /** 1-2 sentence mathematical breakdown with named goal impacts */
     impact_summary: string;
@@ -210,10 +216,18 @@ export async function simulatePurchase(
     userId: string,
     userQuestion: string,
 ): Promise<SimulationResult> {
+    const request = await captureLanguageRequest();
+    const assertCurrent = () => {
+        assertLanguageRequestCurrent(request);
+        if (request.accountId !== userId) { const error = new Error('Superseded simulator account'); error.name = 'AbortError'; throw error; }
+    };
+    assertCurrent();
+    const tr = (source: string) => translateUiString(source, request.code);
     // ── 1. Fetch live data ────────────────────────────────────────────────
     const context = await fetchUserFinancialContext(userId);
+    assertCurrent();
     if (!context.wallet_known) throw new SimulationNeedsBalanceError();
-    const scenario = resolveSimulationScenario(userQuestion, context.currency_symbol, context.currency_code);
+    const scenario = resolveSimulationScenario(userQuestion, context.currency_symbol, context.currency_code, new Date(), request.code);
     const hypotheticalIncome = scenario.incomeBeforeSpend;
     const meta = buildSimulationMeta(context, scenario.date);
     const money = (amount: number) => formatMoneyAnyCurrency(amount, context.currency_code);
@@ -221,6 +235,7 @@ export async function simulatePurchase(
         userQuestion,
         context.currency_symbol,
         context.currency_code,
+        request.code,
     );
     const projection = requestedAmount === null
         ? null
@@ -236,14 +251,17 @@ export async function simulatePurchase(
     if (projection === null) {
         return {
             is_affordable: false,
-            impact_summary: 'Add a purchase price so the forecast can be verified against your balance and upcoming bills.',
-            ai_whisper: 'Include an amount — for example, “spend 5000 on a car”.',
+            impact_summary: tr('Add a purchase price so the forecast can be verified against your balance and upcoming bills.'),
+            ai_whisper: tr('Include an amount — for example, “spend 5000 on a car”.'),
             projection: null,
             currency_code: context.currency_code,
         };
     }
     projection.hypothetical_income = hypotheticalIncome;
-    projection.scenario_label = scenario.label;
+    const locale = request.code === 'en' ? 'en-GB' : request.code;
+    const displayMoney = (amount: number) => formatUiMoney(amount, context.currency_code, request.code);
+    const displayDate = scenario.label === 'today' ? tr('Today') : scenario.date.toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' });
+    projection.scenario_label = displayDate;
     projection.bills_reserved = meta.upcoming_obligations_total;
     projection.baseline_cash = context.wallet_balance;
     projection.bills_through = toLocalDateKey(meta.horizon);
@@ -255,7 +273,16 @@ export async function simulatePurchase(
         impact_summary: '',
     };
 
-    verifiedVerdict.impact_summary = `${scenario.label === 'today' ? 'Today' : scenario.label}: ${money(context.wallet_balance)} spendable cash + ${money(hypotheticalIncome)} hypothetical income − ${money(projection.purchase_amount)} planned spending = ${money(projection.wallet_after_purchase)} cash. After reserving ${money(meta.upcoming_obligations_total)} for unpaid bills through ${meta.horizon.toLocaleDateString()}, ${money(projection.safe_to_spend_after_purchase)} remains. This is a balance forecast, not your daily allowance. Savings pots, goal savings and credit limits are kept separate. Future salary and other unmentioned spending are not assumed.${scenario.incomeAfterSpend > 0 ? ` The ${money(scenario.incomeAfterSpend)} arriving later is not available for this purchase.` : hypotheticalIncome > 0 ? ' This assumes the stated income arrives before the spending.' : ''}`;
+    verifiedVerdict.impact_summary = [
+        fillTokens(tr('{date}: {cash} spendable cash + {income} hypothetical income − {spend} planned spending = {after} cash.'), {
+            '{date}': displayDate, '{cash}': displayMoney(context.wallet_balance), '{income}': displayMoney(hypotheticalIncome), '{spend}': displayMoney(projection.purchase_amount), '{after}': displayMoney(projection.wallet_after_purchase),
+        }),
+        fillTokens(tr('After reserving {bills} for unpaid bills through {date}, {remaining} remains.'), {
+            '{bills}': displayMoney(meta.upcoming_obligations_total), '{date}': meta.horizon.toLocaleDateString(locale), '{remaining}': displayMoney(projection.safe_to_spend_after_purchase),
+        }),
+        tr('This is a balance forecast, not your daily allowance. Savings pots, goal savings and credit limits are kept separate. Future salary and other unmentioned spending are not assumed.'),
+        scenario.incomeAfterSpend > 0 ? tr('The {amount} arriving later is not available for this purchase.').replace('{amount}', displayMoney(scenario.incomeAfterSpend)) : hypotheticalIncome > 0 ? tr('This assumes the stated income arrives before the spending.') : '',
+    ].filter(Boolean).join(' ');
 
     // ── 2. Build the Gemini prompt ────────────────────────────────────────
     const contextBlock = JSON.stringify(
@@ -325,9 +352,11 @@ OUTPUT (valid JSON only):
 
     // ── 3. Call Gemini via proxy ─────────────────────────────────────────
     try {
+        assertCurrent();
         const { data, error } = await invokeAuthedFunction('gemini-proxy', {
             body: { action: 'simulate', payload: { systemInstruction, prompt } },
         });
+        assertCurrent();
         if (error) throw error;
         if (data?.error) throw new Error(data.error);
 
@@ -339,23 +368,25 @@ OUTPUT (valid JSON only):
         const modelWhisper = String(parsed.ai_whisper ?? '');
         return {
             is_affordable:  verifiedVerdict.is_affordable,
+            affordability_status: deriveSimulationStatus(verifiedVerdict.is_affordable, modelWhisper),
             impact_summary: verifiedVerdict.impact_summary,
-            ai_whisper:     modelAffordable === verifiedVerdict.is_affordable
-                ? modelWhisper
-                : `${verifiedVerdict.is_affordable ? 'Yes' : 'No'} — ${verifiedVerdict.impact_summary.replace(/^Verified forecast:\s*/i, '')}`,
+            ai_whisper: modelAffordable === verifiedVerdict.is_affordable
+                ? modelWhisper.replace(/^(?:yes\s*,?\s*but|yes|no)\b[.,:;…\s—-]*/i, '')
+                : verifiedVerdict.impact_summary,
             projection,
             currency_code: context.currency_code,
         };
 
     } catch (error: any) {
         if (error?.name === 'AbortError') throw error;
+        assertCurrent();
         if (__DEV__) console.error('[Simulator] Gemini error:', error.message);
 
         if (error.message?.includes('429')) {
             return {
                 is_affordable:  verifiedVerdict.is_affordable,
                 impact_summary: verifiedVerdict.impact_summary,
-                ai_whisper:     'The verified numbers above are ready, but the goal-impact analysis is rate-limited. Try again in a moment.',
+                ai_whisper: tr('The verified numbers above are ready, but the goal-impact analysis is rate-limited. Try again in a moment.'),
                 projection,
                 currency_code: context.currency_code,
             };
@@ -364,7 +395,7 @@ OUTPUT (valid JSON only):
         return {
             is_affordable:  verifiedVerdict.is_affordable,
             impact_summary: verifiedVerdict.impact_summary,
-            ai_whisper:     'The verified numbers above are ready, but the goal-impact analysis is temporarily unavailable.',
+            ai_whisper: tr('The verified numbers above are ready, but the goal-impact analysis is temporarily unavailable.'),
             projection,
             currency_code: context.currency_code,
         };

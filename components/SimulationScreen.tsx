@@ -23,7 +23,9 @@ import {
 import { clearSimulatorDraft, getSimulatorDraft, setSimulatorDraft } from '../lib/simulatorDraft';
 import { SIMULATOR_EXAMPLE_TEMPLATE, buildSimulatorExample, exceedsMaxSimulationAmount, hasCommaDecimal } from '../lib/simulatorExample';
 import { requestBalanceCheckInOpen } from '../lib/balanceCheckInEvents';
-import { formatMoneyAnyCurrency } from '../constants/Currencies';
+import { formatUiMoney } from '../lib/i18n/formatting';
+import { useUiLanguage } from '../lib/i18n/useUiLanguage';
+import { onLanguageChange } from '../lib/languageService';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GoalBottomSheet } from './GoalBottomSheet';
@@ -98,6 +100,7 @@ function ForecastExplainer({ impact }: { impact?: string }) {
 }
 
 export function SimulationScreen() {
+    const language = useUiLanguage();
     const { user } = useAuth();
     const { currencyCode, currencySymbol } = useCurrency();
     const { viewerIsPro } = useProStatus();
@@ -143,6 +146,14 @@ export function SimulationScreen() {
         }
         setIsSimulating(false);
     }, []);
+
+    // A language change invalidates a running or shown forecast: its prose,
+    // dates and number format belong to the previous language.
+    useEffect(() => onLanguageChange(() => {
+        abandonRequest();
+        setResult(null);
+        setError(null);
+    }), [abandonRequest]);
 
     useEffect(() => () => {
         requestIdRef.current += 1;
@@ -195,10 +206,10 @@ export function SimulationScreen() {
             return;
         }
         // A priced question wins even if it also holds a long number (phone or order no.).
-        if (extractHypotheticalAmount(question, currencySymbol, currencyCode) === null) {
+        if (extractHypotheticalAmount(question, currencySymbol, currencyCode, language) === null) {
             if (exceedsMaxSimulationAmount(question)) {
                 showValidation(fill(translateUiString('Enter an amount under {max}.'), {
-                    max: formatMoneyAnyCurrency(MAX_HYPOTHETICAL_AMOUNT, currencyCode),
+                    max: formatUiMoney(MAX_HYPOTHETICAL_AMOUNT, currencyCode, language),
                 }));
             } else {
                 showValidation(missingPriceMessage());
@@ -230,7 +241,7 @@ export function SimulationScreen() {
             }
             setResult({
                 ...raw,
-                affordability_status: deriveSimulationStatus(raw.is_affordable, raw.ai_whisper),
+                affordability_status: raw.affordability_status ?? deriveSimulationStatus(raw.is_affordable, raw.ai_whisper),
             });
         } catch (caught) {
             if ((caught as Error)?.name === 'AbortError') return;
@@ -347,7 +358,7 @@ export function SimulationScreen() {
     const buildLedger = (r: SimulationViewResult) => {
         const p = r.projection;
         if (!p) return [];
-        const money = (n: number) => formatMoneyAnyCurrency(n, r.currency_code);
+        const money = (n: number) => formatUiMoney(n, r.currency_code, language);
         const rows: { key: string; label: string; value: string; negative?: boolean }[] = [];
         if (p.baseline_cash !== undefined) {
             rows.push({ key: 'baseline', label: translateUiString('Spendable cash now'), value: money(p.baseline_cash) });
@@ -399,11 +410,11 @@ export function SimulationScreen() {
         if (p) {
             if (p.wallet_after_purchase < 0) {
                 consequence = fill(translateUiString("You'd be {amount} short on the day you buy it."), {
-                    amount: formatMoneyAnyCurrency(p.unfunded_amount, r.currency_code),
+                    amount: formatUiMoney(p.unfunded_amount, r.currency_code, language),
                 });
             } else if (p.safe_to_spend_after_purchase < 0) {
                 consequence = fill(translateUiString("You'd be {amount} short when your bills are due."), {
-                    amount: formatMoneyAnyCurrency(p.obligation_shortfall, r.currency_code),
+                    amount: formatUiMoney(p.obligation_shortfall, r.currency_code, language),
                 });
             }
         }

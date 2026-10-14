@@ -1,3 +1,4 @@
+import type { LanguageCode } from '../constants/i18n/languages';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 
 export interface HypotheticalProjection {
@@ -119,11 +120,23 @@ export function buildVerifiedPurchaseVerdict(
     };
 }
 
-const parseAmount = (raw: string, suffix?: string): number | null => {
+const parseAmount = (raw: string, suffix?: string, language: LanguageCode = 'en'): number | null => {
+    let normalized = raw.replace(/[\s\u00a0\u202f]/g, '');
     // "85,50" is a European decimal (a thousands comma is always followed by
     // exactly three digits), never eight thousand five hundred and fifty.
-    const decimalComma = /^\d+,\d{1,2}$/.test(raw.trim());
-    const value = Number(decimalComma ? raw.trim().replace(',', '.') : raw.replace(/[\s,]/g, ''));
+    if (/^\d+,\d{1,2}$/.test(normalized)) normalized = normalized.replace(',', '.');
+    const decimal = new Intl.NumberFormat(language).formatToParts(1.5).find(part => part.type === 'decimal')?.value;
+    if (normalized.includes(',') && normalized.includes('.')) {
+        if (/^\d{1,3}(?:,\d{3})+\.\d+$/.test(normalized)) normalized = normalized.replace(/,/g, '');
+        else if (/^\d{1,3}(?:\.\d{3})+,\d+$/.test(normalized)) normalized = normalized.replace(/\./g, '').replace(',', '.');
+        else return null;
+    } else if (decimal === ',') {
+        normalized = normalized.includes(',') ? normalized.replace(',', '.') : /^\d{1,3}(?:\.\d{3})+$/.test(normalized) ? normalized.replace(/\./g, '') : normalized;
+    } else if (normalized.includes(',')) {
+        if (!/^\d{1,3}(?:,\d{3})+$/.test(normalized)) return null;
+        normalized = normalized.replace(/,/g, '');
+    }
+    const value = Number(normalized);
     const scaled = suffix?.toLowerCase() === 'k' ? value * 1_000 : value;
     if (!Number.isFinite(scaled) || scaled <= 0 || scaled > MAX_HYPOTHETICAL_AMOUNT) return null;
     return scaled;
@@ -170,8 +183,9 @@ export function extractHypotheticalAmount(
     question: string,
     currencySymbol = '',
     currencyCode = '',
+    language: LanguageCode = 'en',
 ): number | null {
-    const amount = String.raw`([0-9][0-9,]*(?:\.[0-9]{1,3})?)\s*([kK])?`;
+    const amount = String.raw`([0-9][0-9,.\u00a0\u202f]*)\s*([kK])?`;
     const allIsoCodes = 'GBP|USD|EUR|JPY|INR|AUD|CAD|NZD|NGN|AED|TRY|OMR|EGP|GMD';
     const localMarkers = [currencySymbol, currencyCode]
         .map(marker => marker.trim())
@@ -189,7 +203,7 @@ export function extractHypotheticalAmount(
         let match: RegExpExecArray | null;
         while ((match = pattern.exec(question)) !== null) {
             const rawAmount = match[1];
-            const parsed = parseAmount(rawAmount, match[2]);
+            const parsed = parseAmount(rawAmount, match[2], language);
             const amountOffset = match[0].indexOf(rawAmount);
             const amountStart = match.index + amountOffset;
             const amountEnd = match.index + amountOffset + rawAmount.length + (match[2]?.length ?? 0);
@@ -244,12 +258,12 @@ export function calculateHypotheticalProjection(
 }
 
 /** Explicit income is hypothetical; never inferred from the salary on file. */
-export function extractHypotheticalIncome(question: string, symbol: string, code: string): number {
+export function extractHypotheticalIncome(question: string, symbol: string, code: string, language: LanguageCode = 'en'): number {
     const marker = [symbol, code].filter(Boolean).map(escapeRegExp).join('|');
-    const pattern = new RegExp(String.raw`\b(?:get(?:\s+paid)?|receive[d]?|earn(?:ed)?|(?:am|was|be)\s+(?:paid|given))\s+(?:an?\s+extra\s+|another\s+|about\s+|an?\s+)?(?:(?:${marker})\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*([kK])?`, 'gi');
+    const pattern = new RegExp(String.raw`\b(?:get(?:\s+paid)?|receive[d]?|earn(?:ed)?|(?:am|was|be)\s+(?:paid|given))\s+(?:an?\s+extra\s+|another\s+|about\s+|an?\s+)?(?:(?:${marker})\s*)?([0-9][0-9,.\u00a0\u202f]*)\s*([kK])?`, 'gi');
     let total = 0;
     for (const match of question.matchAll(pattern)) {
-        const amount = parseAmount(match[1], match[2]);
+        const amount = parseAmount(match[1], match[2], language);
         const start = match.index! + match[0].indexOf(match[1]);
         if (amount && !DURATION_AFTER_AMOUNT.test(question.slice(start + match[1].length))
             && !hasMismatchedCurrencyMarker(question, start, start + match[1].length, symbol, code)) total += amount;
@@ -257,8 +271,21 @@ export function extractHypotheticalIncome(question: string, symbol: string, code
     return Math.min(total, MAX_HYPOTHETICAL_AMOUNT);
 }
 
+/** Recognized relative date phrases only; this is not a general language parser. */
+export function normalizeSimulationDates(question: string): string {
+    const phrases: [string, string][] = [
+        ['volgende week', 'next week'], ['nächste Woche', 'next week'], ['la semaine prochaine', 'next week'], ['la próxima semana', 'next week'], ['la settimana prossima', 'next week'], ['gelecek hafta', 'next week'], ['الأسبوع القادم', 'next week'],
+        ['volgende maand', 'next month'], ['nächsten Monat', 'next month'], ['le mois prochain', 'next month'], ['el próximo mes', 'next month'], ['il mese prossimo', 'next month'], ['gelecek ay', 'next month'], ['الشهر القادم', 'next month'],
+        ['morgen', 'tomorrow'], ['demain', 'tomorrow'], ['mañana', 'tomorrow'], ['domani', 'tomorrow'], ['yarın', 'tomorrow'], ['غدًا', 'tomorrow'], ['غدا', 'tomorrow'],
+    ];
+    let result = question;
+    for (const [phrase, canonical] of phrases) result = result.replace(new RegExp(`(^|[^\\p{L}])${escapeRegExp(phrase)}(?=$|[^\\p{L}])`, 'giu'), (_, before) => before + canonical);
+    return result;
+}
+
 /** Resolve common relative horizons using local calendar dates. */
 export function simulationHorizon(question: string, now = new Date()): { date: Date; label: string } {
+    question = normalizeSimulationDates(question);
     const date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     let days = 0;
     const iso = question.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
@@ -300,14 +327,15 @@ export function simulationHorizon(question: string, now = new Date()): { date: D
 const HAS_SCENARIO_DATE = /\b(?:today|tomorrow|weekend|next week|next month|sunday|monday|tuesday|wednesday|thursday|friday|saturday|in \w+ (?:days?|weeks?|months?)|20\d{2}-\d{2}-\d{2}|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\b/i;
 
 /** Keep income arriving after the proposed purchase out of its available cash. */
-export function resolveSimulationScenario(question: string, symbol: string, code: string, now = new Date()) {
+export function resolveSimulationScenario(question: string, symbol: string, code: string, now = new Date(), language: LanguageCode = 'en') {
+    question = normalizeSimulationDates(question);
     const clauses = question.split(/\b(?:and|then|but)\b/i);
     const purchaseClause = clauses.find(clause => isHypotheticalSpendQuestion(clause));
     const horizon = simulationHorizon(purchaseClause && HAS_SCENARIO_DATE.test(purchaseClause) ? purchaseClause : question, now);
     let incomeBeforeSpend = 0;
     let incomeAfterSpend = 0;
     for (const clause of clauses) {
-        const amount = extractHypotheticalIncome(clause, symbol, code);
+        const amount = extractHypotheticalIncome(clause, symbol, code, language);
         const incomeDate = HAS_SCENARIO_DATE.test(clause) ? simulationHorizon(clause, now).date : horizon.date;
         if (incomeDate <= horizon.date) incomeBeforeSpend += amount;
         else incomeAfterSpend += amount;
