@@ -142,8 +142,8 @@ async function reachDone(applied: Record<string, unknown> = APPLIED) {
     mockApply.mockResolvedValue(applied);
     await renderScreen();
     await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
-    await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
-    await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+    await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
+    await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transaction')); });
     await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
 }
 
@@ -223,9 +223,9 @@ describe('Match my bank card', () => {
         fetchBankAccountOptions.mockResolvedValueOnce([{ id: 'acc1', name: 'Monzo', currency: 'GBP' }]);
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         await act(async () => { fireEvent.press(screen.getByText('Monzo')); });
-        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transaction')); });
         await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
         expect(screen.queryByLabelText('Match my bank')).toBeNull();
     });
@@ -236,16 +236,16 @@ describe('nearby-day similar hint', () => {
         mockScan.mockResolvedValue([{ ...ROW, similarTo: '2026-09-22' }]);
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         expect(screen.getByText('You logged one like this on 22 Sept — untick if it’s the same.')).toBeTruthy();
-        expect(screen.getByLabelText('Add 1 transactions')).toBeTruthy();
+        expect(screen.getByLabelText('Add 1 transaction')).toBeTruthy();
     });
 
     it('same-day duplicates keep their own excluded copy, not the hint', async () => {
         mockScan.mockResolvedValue([{ ...ROW, duplicate: true, duplicateReason: 'history', similarTo: null }]);
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         expect(screen.getByText('Looks like something you already logged — excluded for now.')).toBeTruthy();
         expect(screen.queryByText(/untick/)).toBeNull();
     });

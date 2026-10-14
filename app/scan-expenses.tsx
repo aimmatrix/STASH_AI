@@ -43,7 +43,7 @@ import {
     scanTransactionScreenshotsWithBalance, type ApplyProgress, type ApplyResult, type PickedScreenshot,
     CAPTURED_TOO_LARGE_MSG, CAPTURED_UNREADABLE_MSG, SCREENSHOT_TOO_LARGE_MSG, SCREENSHOT_UNREADABLE_MSG,
 } from '../lib/scanTransactions';
-import { decideBalanceMatch, shortDayLabel } from '../lib/scanBalanceMatch';
+import { decideBalanceMatch, reviewDayLabel, shortDayLabel } from '../lib/scanBalanceMatch';
 import { PendingSpendsError, saveBalanceCheckIn } from '../lib/balanceCheckInSave';
 import { scanResultCopy } from '../lib/scanResultCopy';
 import { fetchReconcileSubscriptions } from '../lib/scanSubscriptionActions';
@@ -82,6 +82,11 @@ const COLORS = {
 };
 
 type Step = 'pick' | 'scanning' | 'review' | 'saving' | 'done';
+
+/** Today as a LOCAL 'YYYY-MM-DD' (the review's "Today" / "Yesterday" labels). */
+function localTodayISO(now: Date = new Date()): string {
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
 
 /** Wait for the pop back to Home before asking Home to present its statement sheet. */
 const STATEMENT_SHEET_AFTER_POP_MS = 450;
@@ -880,6 +885,18 @@ export default function ScanExpensesScreen() {
         setTimeout(requestImportHistoryOpen, STATEMENT_SHEET_AFTER_POP_MS);
     }, [fromStatement, router]);
 
+    // Review labels. Template literals never translate (source-keyed i18n), so
+    // each line is a translated template filled after.
+    const todayISO = localTodayISO();
+    const lang = getActiveTranslationLanguage();
+    const dayWords = { today: translateUiString('Today'), yesterday: translateUiString('Yesterday') };
+    const rowDayLabel = (dateISO: string) => reviewDayLabel(dateISO, todayISO, lang, dayWords);
+    const saveLabel = includedRows.length === 0
+        ? translateUiString('Nothing ticked yet')
+        : includedRows.length === 1
+            ? translateUiString('Add 1 transaction')
+            : fillTokens(translateUiString('Add {count} transactions'), { '{count}': String(includedRows.length) });
+
     return (
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
             {/* Header */}
@@ -1001,25 +1018,37 @@ export default function ScanExpensesScreen() {
                                 keyboardShouldPersistTaps="handled"
                                 showsVerticalScrollIndicator={false}
                             >
-                                <Text style={styles.reviewCount}>
-                                    Found {rows.length} transaction{rows.length === 1 ? '' : 's'} — tap any detail to edit.
-                                </Text>
+                                <View style={styles.reviewIntro}>
+                                    <Text style={styles.reviewTitle} accessibilityRole="header">Check what we found</Text>
+                                    <Text style={styles.reviewCount} translate={false}>
+                                        {fillTokens(translateUiString('{count} found. Tap anything to fix it.'), { '{count}': String(rows.length) })}
+                                    </Text>
+                                </View>
 
                                 {/* Default account applied to all expense rows */}
                                 {bankAccounts.length > 0 && (
                                     <View style={styles.allAccountsBlock}>
                                         <Text style={styles.label}>Pay everything from</Text>
-                                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.accountChipRow} keyboardShouldPersistTaps="handled">
-                                            <Pressable style={styles.accountChip} onPress={() => setAllAccounts(null)} accessibilityRole="button">
-                                                <Text style={styles.accountChipText}>{walletLabel}</Text>
-                                            </Pressable>
-                                            {bankAccounts.map((account) => (
-                                                <Pressable key={account.id} style={styles.accountChip} onPress={() => setAllAccounts(account.id)} accessibilityRole="button">
-                                                    <Text style={styles.accountChipText} numberOfLines={1}>{accountDisplayLabel(account)}</Text>
-                                                </Pressable>
-                                            ))}
-                                        </ScrollView>
-                                        <Text style={styles.allAccountsHint}>Sets every expense at once — you can still change rows individually below.</Text>
+                                        {/* Wraps instead of scrolling off the edge; the account every
+                                            row already uses shows as chosen. */}
+                                        <View style={styles.accountChipRow}>
+                                            {[{ id: null as string | null, label: walletLabel }, ...bankAccounts.map((a) => ({ id: a.id as string | null, label: accountDisplayLabel(a) }))].map((opt) => {
+                                                const chosen = rows.length > 0 && rows.every((r) => r.bankAccountId === opt.id);
+                                                return (
+                                                    <Pressable
+                                                        key={opt.id ?? 'wallet'}
+                                                        style={[styles.accountChip, chosen && styles.accountChipChosen]}
+                                                        onPress={() => setAllAccounts(opt.id)}
+                                                        accessibilityRole="radio"
+                                                        accessibilityState={{ selected: chosen }}
+                                                        accessibilityLabel={opt.label}
+                                                    >
+                                                        {chosen && <Check size={14} color={COLORS.emeraldLight} strokeWidth={3} />}
+                                                        <Text style={[styles.accountChipText, chosen && styles.accountChipTextChosen]} numberOfLines={1}>{opt.label}</Text>
+                                                    </Pressable>
+                                                );
+                                            })}
+                                        </View>
                                     </View>
                                 )}
 
@@ -1030,7 +1059,7 @@ export default function ScanExpensesScreen() {
                                         <Animated.View
                                             key={row.id}
                                             entering={reduceMotion ? undefined : FadeInDown.duration(280).delay(rowDelay)}
-                                            style={[styles.rowCard, !row.included && styles.rowCardExcluded]}
+                                            style={[styles.rowCard, !row.included && styles.rowCardExcluded, !row.included && row.duplicate && styles.rowCardDuplicate]}
                                         >
                                             <View style={styles.rowTop}>
                                                 <Pressable
@@ -1046,12 +1075,12 @@ export default function ScanExpensesScreen() {
                                                 >
                                                     {row.included && (
                                                         <Animated.View entering={reduceMotion ? undefined : ZoomIn.springify().stiffness(400).damping(28).mass(0.8)}>
-                                                            <Check size={14} color="#000000" strokeWidth={3} />
+                                                            <Check size={15} color={COLORS.onEmerald} strokeWidth={3.5} />
                                                         </Animated.View>
                                                     )}
                                                 </Pressable>
                                                 <TextInput
-                                                    style={styles.merchantInput}
+                                                    style={[styles.merchantInput, !row.included && styles.mutedText]}
                                                     value={row.merchant}
                                                     onChangeText={(text) => updateRow(row.id, { merchant: text })}
                                                     maxLength={60}
@@ -1074,12 +1103,12 @@ export default function ScanExpensesScreen() {
                                                             ? `${row.merchant}: money in. Tap to mark as money out`
                                                             : `${row.merchant}: money out. Tap to mark as money in`}
                                                     >
-                                                        <Text style={[styles.amountSign, row.direction === 'income' && styles.amountSignIncome]}>
+                                                        <Text style={[styles.amountSign, row.direction === 'income' && styles.amountSignIncome, !row.included && styles.mutedText]}>
                                                             {row.direction === 'income' ? '+' : '−'}{currencySymbol}
                                                         </Text>
                                                     </Pressable>
                                                     <TextInput
-                                                        style={styles.amountInput}
+                                                        style={[styles.amountInput, row.direction === 'income' && styles.amountSignIncome, !row.included && styles.mutedText]}
                                                         value={row.amountText}
                                                         onChangeText={(text) => updateRow(row.id, { amountText: text })}
                                                         keyboardType="decimal-pad"
@@ -1115,9 +1144,9 @@ export default function ScanExpensesScreen() {
                                                     onPress={() => setPickerRow({ id: row.id, kind: 'date' })}
                                                     disabled={step !== 'review'}
                                                     accessibilityRole="button"
-                                                    accessibilityLabel={`${translateUiString('Date:')} ${row.dateISO}. ${translateUiString('Tap to change')}`}
+                                                    accessibilityLabel={`${translateUiString('Date:')} ${rowDayLabel(row.dateISO)}. ${translateUiString('Tap to change')}`}
                                                 >
-                                                    <Text style={styles.metaPillText}>{row.dateISO}</Text>
+                                                    <Text style={styles.metaPillText} translate={false}>{rowDayLabel(row.dateISO)}</Text>
                                                     <ChevronDown size={12} color={COLORS.textMuted} />
                                                 </Pressable>
                                             </View>
@@ -1126,9 +1155,14 @@ export default function ScanExpensesScreen() {
                                                 <View style={styles.dupeStrip}>
                                                     <TriangleAlert size={13} color={COLORS.amber} />
                                                     <Text style={styles.dupeText}>
+                                                        {/* Ticked anyway: say what will happen, not "excluded". */}
                                                         {row.duplicateReason === 'history'
-                                                            ? 'Looks like something you already logged — excluded for now.'
-                                                            : 'Appears twice in your screenshots — excluded for now.'}
+                                                            ? (row.included
+                                                                ? 'Looks like something you already logged — it will be added again.'
+                                                                : 'Looks like something you already logged — excluded for now.')
+                                                            : (row.included
+                                                                ? 'Appears twice in your screenshots — it will be added again.'
+                                                                : 'Appears twice in your screenshots — excluded for now.')}
                                                     </Text>
                                                 </View>
                                             )}
@@ -1157,30 +1191,35 @@ export default function ScanExpensesScreen() {
 
                         {/* Sticky footer CTA */}
                         <View style={styles.footer}>
-                            <View style={styles.footerSummary}>
-                                <Text style={styles.footerCount}>
-                                    {includedRows.length} of {rows.length} selected
-                                </Text>
-                                <Text style={[styles.footerTotal, includedTotal < 0 && { color: COLORS.emerald }]}>
-                                    {includedTotal >= 0 ? '−' : '+'}{currencySymbol}{Math.abs(includedTotal).toFixed(2)}
-                                </Text>
-                            </View>
+                            {includedRows.length === 0 && rows.length > 0 && rows.every((r) => r.duplicate) ? (
+                                <Text style={styles.footerHint}>All of these look already logged. Tick any you still want to add.</Text>
+                            ) : (
+                                <View style={styles.footerSummary}>
+                                    <Text style={styles.footerCount} translate={false}>
+                                        {fillTokens(translateUiString('{selected} of {total} selected'), {
+                                            '{selected}': String(includedRows.length),
+                                            '{total}': String(rows.length),
+                                        })}
+                                    </Text>
+                                    <Text style={[styles.footerTotal, includedTotal < 0 && { color: COLORS.emeraldLight }]}>
+                                        {includedTotal >= 0 ? '−' : '+'}{currencySymbol}{Math.abs(includedTotal).toFixed(2)}
+                                    </Text>
+                                </View>
+                            )}
                             <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(300).delay(lastRowDelay + 200)}>
                                 <Pressable
                                     ph-label="scan.save"
-                                    style={[styles.primaryBtn, (includedRows.length === 0 || saveInFlight) && styles.primaryBtnDisabled]}
+                                    style={[styles.primaryBtn, includedRows.length === 0 && styles.primaryBtnEmpty, saveInFlight && styles.primaryBtnDisabled]}
                                     onPress={handleSave}
                                     disabled={includedRows.length === 0 || saveInFlight}
                                     accessibilityRole="button"
-                                    accessibilityLabel={`${translateUiString('Add')} ${includedRows.length} ${translateUiString('transactions')}`}
+                                    accessibilityLabel={saveLabel}
                                     accessibilityState={{ disabled: includedRows.length === 0 || saveInFlight, busy: saveInFlight }}
                                 >
                                     {saveInFlight ? (
-                                        <ActivityIndicator color="#000000" />
+                                        <ActivityIndicator color={COLORS.onEmerald} />
                                     ) : (
-                                        <Text style={styles.primaryBtnText}>
-                                            Add {includedRows.length} Transaction{includedRows.length === 1 ? '' : 's'}
-                                        </Text>
+                                        <Text style={[styles.primaryBtnText, includedRows.length === 0 && styles.primaryBtnTextEmpty]} translate={false}>{saveLabel}</Text>
                                     )}
                                 </Pressable>
                             </Animated.View>
@@ -1530,14 +1569,18 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         gap: 8,
         backgroundColor: COLORS.emerald,
-        borderRadius: 12,
+        borderRadius: 16,
+        minHeight: 56,
         paddingVertical: 16,
         alignItems: 'center',
         justifyContent: 'center',
         marginTop: 8,
     },
     primaryBtnDisabled: { opacity: 0.5 },
-    primaryBtnText: { fontSize: 16, fontWeight: '700', color: '#000000', fontFamily: 'Inter_700Bold' },
+    // Nothing ticked: an outlined, quiet button that says why it does nothing.
+    primaryBtnEmpty: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
+    primaryBtnText: { fontSize: 17, fontWeight: '700', color: COLORS.onEmerald, fontFamily: 'Inter_700Bold' },
+    primaryBtnTextEmpty: { color: COLORS.textMuted },
     secondaryBtn: { paddingVertical: 12, paddingHorizontal: 16 },
     secondaryBtnText: { fontSize: 14, color: COLORS.emerald, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
 
@@ -1557,112 +1600,104 @@ const styles = StyleSheet.create({
 
     // ── Review step ──────────────────────────────────────────────────────────
     reviewContent: { padding: 16, gap: 12, paddingBottom: 24 },
-    reviewCount: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', marginLeft: 4 },
-    label: { fontSize: 13, color: COLORS.text, fontWeight: '600', fontFamily: 'Inter_600SemiBold', marginLeft: 4 },
+    reviewIntro: { gap: 4, paddingHorizontal: 4, marginBottom: 2 },
+    reviewTitle: { fontSize: 24, lineHeight: 30, fontWeight: '800', color: COLORS.text, fontFamily: 'Inter_800ExtraBold', letterSpacing: -0.3 },
+    reviewCount: { fontSize: 14, lineHeight: 20, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
+    label: { fontSize: 13, color: COLORS.textSoft, fontWeight: '600', fontFamily: 'Inter_600SemiBold', marginLeft: 4 },
     allAccountsBlock: { gap: 8 },
-    accountChipRow: { gap: 8, paddingRight: 16 },
+    accountChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     accountChip: {
-        maxWidth: 220,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        maxWidth: 240,
+        minHeight: 36,
         backgroundColor: COLORS.surface,
-        borderRadius: 999,
+        borderRadius: 18,
         paddingHorizontal: 12,
-        paddingVertical: 8,
         borderWidth: 1,
         borderColor: COLORS.border,
     },
-    accountChipText: { color: COLORS.textMuted, fontSize: 13, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
-    allAccountsHint: { fontSize: 11, color: COLORS.textFaint, fontFamily: 'Inter_400Regular', marginLeft: 4 },
+    accountChipChosen: { borderColor: COLORS.emerald, backgroundColor: 'rgba(16,185,129,0.12)' },
+    accountChipText: { color: COLORS.textSoft, fontSize: 13, fontWeight: '600', fontFamily: 'Inter_600SemiBold', flexShrink: 1 },
+    accountChipTextChosen: { color: COLORS.text },
 
     rowCard: {
         backgroundColor: COLORS.surface,
-        borderRadius: 14,
+        borderRadius: 18,
         borderWidth: 1,
         borderColor: COLORS.border,
-        padding: 12,
+        padding: 14,
         gap: 10,
     },
-    rowCardExcluded: { opacity: 0.55 },
-    rowTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    // Left out: same card, quieter text (no opacity, so its note stays readable).
+    rowCardExcluded: { backgroundColor: '#0f1726' },
+    rowCardDuplicate: { borderStyle: 'dashed', borderColor: 'rgba(245,158,11,0.35)' },
+    mutedText: { color: COLORS.textMuted },
+    rowTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     includeToggle: {
-        width: 24,
-        height: 24,
-        borderRadius: 7,
-        borderWidth: 1.5,
-        borderColor: COLORS.border,
+        width: 26,
+        height: 26,
+        borderRadius: 8,
+        borderWidth: 2,
+        borderColor: 'rgba(148,163,184,0.35)',
         alignItems: 'center',
         justifyContent: 'center',
     },
     includeToggleOn: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
     merchantInput: {
         flex: 1,
-        fontSize: 15,
+        fontSize: 16,
         color: COLORS.text,
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
         paddingVertical: Platform.OS === 'ios' ? 4 : 0,
     },
-    amountWrap: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-    signToggle: {
-        backgroundColor: COLORS.rose + '14',
-        borderWidth: 1,
-        borderColor: COLORS.rose + '40',
-        borderRadius: 7,
-        paddingHorizontal: 6,
-        paddingVertical: 2,
-    },
-    signToggleIncome: {
-        backgroundColor: COLORS.emerald + '14',
-        borderColor: COLORS.emerald + '40',
-    },
-    amountSign: { fontSize: 15, color: COLORS.rose, fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
-    amountSignIncome: { color: COLORS.emerald },
+    // The amount reads as one value ("−£4.50"); the sign stays tappable to flip in/out.
+    amountWrap: { flexDirection: 'row', alignItems: 'center' },
+    signToggle: { paddingVertical: 4, paddingLeft: 4 },
+    signToggleIncome: {},
+    amountSign: { fontSize: 16, color: COLORS.text, fontFamily: 'Inter_700Bold', fontWeight: '700' },
+    amountSignIncome: { color: COLORS.emeraldLight },
+    // Left-aligned so the digits sit right after the sign, with no gap.
     amountInput: {
-        minWidth: 56,
-        fontSize: 15,
+        minWidth: 36,
+        fontSize: 16,
         color: COLORS.text,
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
-        textAlign: 'right',
+        fontFamily: 'Inter_700Bold',
+        fontWeight: '700',
+        textAlign: 'left',
         paddingVertical: Platform.OS === 'ios' ? 4 : 0,
     },
-    rowMeta: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+    rowMeta: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingLeft: 38 },
     metaPill: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 4,
-        maxWidth: 180,
-        backgroundColor: COLORS.field,
-        borderRadius: 999,
+        gap: 5,
+        maxWidth: 200,
+        minHeight: 32,
+        backgroundColor: 'rgba(148,163,184,0.08)',
+        borderRadius: 16,
         paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderWidth: 1,
-        borderColor: COLORS.borderSoft,
     },
-    metaPillText: { fontSize: 12, color: COLORS.textMuted, fontFamily: 'Inter_500Medium', fontWeight: '500', flexShrink: 1 },
+    metaPillText: { fontSize: 12, color: COLORS.textSoft, fontFamily: 'Inter_500Medium', fontWeight: '500', flexShrink: 1 },
     datePickerWrap: { marginTop: 4 },
-    dupeStrip: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 7,
-        backgroundColor: COLORS.amber + '15',
-        borderRadius: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 7,
-    },
-    dupeText: { flex: 1, fontSize: 12, color: COLORS.amber, fontFamily: 'Inter_400Regular' },
+    dupeStrip: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingLeft: 38 },
+    dupeText: { flex: 1, fontSize: 13, lineHeight: 18, color: '#FBBF24', fontFamily: 'Inter_400Regular' },
 
     footer: {
         borderTopWidth: 1,
         borderTopColor: COLORS.border,
         backgroundColor: COLORS.bg,
         paddingHorizontal: 16,
-        paddingTop: 10,
+        paddingTop: 12,
         paddingBottom: Platform.OS === 'ios' ? 4 : 10,
         gap: 8,
     },
-    footerSummary: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    footerSummary: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 4 },
     footerCount: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
     footerTotal: { fontSize: 15, color: COLORS.text, fontWeight: '700', fontFamily: 'Inter_700Bold' },
+    footerHint: { fontSize: 13, lineHeight: 19, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center', paddingHorizontal: 8 },
 
     // ── Done step ────────────────────────────────────────────────────────────
     doneContent: { padding: 24, paddingTop: 48, alignItems: 'center', gap: 14 },

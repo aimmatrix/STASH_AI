@@ -55,6 +55,18 @@ green text links are gone. The whole scanner moved onto the navy ramp of
 only). Trade-off accepted: C gives "Analyse a statement" equal weight with the other two;
 if usability shows people still drift into it, demote that tile to a quiet row.
 
+## Review step redesign (C style, 14 Oct)
+
+"Check what we found" heading with "{count} found. Tap anything to fix it."; account chips
+wrap and show the chosen account; each amount reads as one value ("−£4.50", the sign still
+taps to flip in/out); dates read Today / Yesterday / "Sat 10 Oct" (`reviewDayLabel`,
+calendar-day maths, DST-tested); already-logged rows get a dashed amber card and an
+inline note; a ticked flagged row says "it will be added again" instead of "excluded";
+footer "{n} of {m} selected" + total; button "Add 1 transaction" / "Add {n}
+transactions", or an outlined "Nothing ticked yet" with a reason when everything is a
+duplicate. These lines were template literals before (never translated); now they are
+translated templates. Saving, duplicates, accounts and totals are unchanged.
+
 ## Access rules (read from the live DB / function source, 14 Oct)
 
 - Transaction scan: Pro, or `free_scan_cap()` = **1 lifetime** free scan per auth user

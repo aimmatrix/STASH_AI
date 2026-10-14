@@ -87,3 +87,32 @@ export function shortDayLabel(dateISO: string, lang: string): string {
         return dateISO;
     }
 }
+
+/**
+ * The scan review's day label: "Today", "Yesterday", else "Mon 13 Oct" in the
+ * app language (day-first for English, like the rest of a UK app). The two
+ * words come in already translated. Day counts use the calendar dates, not
+ * milliseconds, so a clock change never turns yesterday into today. Falls back
+ * to the raw text when either day isn't a date.
+ */
+export function reviewDayLabel(
+    dateISO: string,
+    todayISO: string,
+    lang: string,
+    words: { today: string; yesterday: string },
+): string {
+    const day = parseDay(dateISO);
+    const today = parseDay(todayISO);
+    if (!day || !today) return dateISO;
+    const diff = Math.round(
+        (Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())
+            - Date.UTC(day.getFullYear(), day.getMonth(), day.getDate())) / 86_400_000,
+    );
+    if (diff === 0) return words.today;
+    if (diff === 1) return words.yesterday;
+    try {
+        return day.toLocaleDateString(lang === 'en' ? 'en-GB' : lang, { weekday: 'short', day: 'numeric', month: 'short' });
+    } catch {
+        return dateISO;
+    }
+}
