@@ -4112,7 +4112,6 @@ export default function DashboardScreen() {
               recalibrateOpenedBudget.current = false;
             }}
             initialCategory={budgetFocusCategory}
-            monthlyBudget={data.monthlyBudget}
             currencySymbol={currencySymbol}
             currencyCode={currencyCode}
             onUpdateBudget={updateBudget}

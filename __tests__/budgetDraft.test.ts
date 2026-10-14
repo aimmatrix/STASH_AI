@@ -20,6 +20,14 @@ describe('budget draft fields', () => {
         expect(parseDraft('.5', 'GBP')).toEqual({ value: 0.5, invalid: false });
     });
 
+    test('accept thousands separators but not a lone third decimal', () => {
+        expect(parseDraft('1,250', 'GBP')).toEqual({ value: 1250, invalid: false });
+        expect(parseDraft('1,234.56', 'GBP')).toEqual({ value: 1234.56, invalid: false });
+        expect(parseDraft('1.234,56', 'GBP')).toEqual({ value: 1234.56, invalid: false });
+        expect(parseDraft('1.234.567', 'GBP').invalid).toBe(true);
+        expect(parseDraft('12.505', 'GBP').invalid).toBe(true);
+    });
+
     test('blank and zero both mean no limit', () => {
         expect(parseDraft('', 'GBP')).toEqual({ value: 0, invalid: false });
         expect(parseDraft('   ', 'GBP')).toEqual({ value: 0, invalid: false });

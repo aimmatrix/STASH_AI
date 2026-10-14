@@ -55,7 +55,15 @@ export function parseDraft(text: string | undefined, currency: string): ParsedDr
     const raw = (text ?? '').trim();
     if (raw === '') return { value: 0, invalid: false };
     const digits = currencyFractionDigits(currency);
-    const shape = new RegExp(`^(\\d+([.,]\\d{0,${digits}})?|[.,]\\d{1,${digits}})$`);
+    // One decimal mark, or thousands groups with the other mark as the decimal
+    // ("1,250", "1,234.56", "1.234,56"). A lone "12.505" is NOT a group (too many
+    // decimals), and dot groups without a comma decimal ("1.234.567") are refused:
+    // parseMoneyInput would read them as 1.234.
+    const shape = new RegExp(
+        `^(\\d+([.,]\\d{0,${digits}})?|[.,]\\d{1,${digits}}`
+        + `|\\d{1,3}(,\\d{3})+(\\.\\d{0,${digits}})?`
+        + `|\\d{1,3}(\\.\\d{3})+,\\d{0,${digits}})$`,
+    );
     if (!shape.test(raw)) return { value: 0, invalid: true };
     const value = parseMoneyInput(raw.endsWith('.') || raw.endsWith(',') ? raw.slice(0, -1) : raw, currency);
     if (!Number.isFinite(value) || value < 0) return { value: 0, invalid: true };

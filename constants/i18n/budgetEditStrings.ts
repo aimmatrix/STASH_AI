@@ -14,6 +14,7 @@ import type { LanguageCode } from './languages';
 
 export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
     ar: {
+        'Limits are per month. Your weekly budget is each limit ÷ 4.': 'الحدود شهرية. ميزانيتك الأسبوعية هي كل حد ÷ 4.',
         'Limits are per month. Your weekly budget is each limit × 12 ÷ 52.': 'الحدود شهرية. ميزانيتك الأسبوعية هي كل حد × 12 ÷ 52.',
         'Loading your budget': 'جارٍ تحميل ميزانيتك',
         "We couldn't load your budget.": 'لم نتمكن من تحميل ميزانيتك.',
@@ -61,6 +62,7 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         'Opens the budget editor on this category': 'يفتح محرر الميزانية على هذه الفئة',
     },
     de: {
+        'Limits are per month. Your weekly budget is each limit ÷ 4.': 'Limits gelten pro Monat. Dein Wochenbudget ist jedes Limit ÷ 4.',
         'Limits are per month. Your weekly budget is each limit × 12 ÷ 52.': 'Limits gelten pro Monat. Dein Wochenbudget ist jedes Limit × 12 ÷ 52.',
         'Loading your budget': 'Dein Budget wird geladen',
         "We couldn't load your budget.": 'Wir konnten dein Budget nicht laden.',
@@ -108,6 +110,7 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         'Opens the budget editor on this category': 'Öffnet den Budget-Editor bei dieser Kategorie',
     },
     fr: {
+        'Limits are per month. Your weekly budget is each limit ÷ 4.': 'Les limites sont mensuelles. Ton budget hebdo est chaque limite ÷ 4.',
         'Limits are per month. Your weekly budget is each limit × 12 ÷ 52.': 'Les limites sont mensuelles. Ton budget hebdo est chaque limite × 12 ÷ 52.',
         'Loading your budget': 'Chargement de ton budget',
         "We couldn't load your budget.": 'Impossible de charger ton budget.',
@@ -155,6 +158,7 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         'Opens the budget editor on this category': 'Ouvre l’éditeur de budget sur cette catégorie',
     },
     es: {
+        'Limits are per month. Your weekly budget is each limit ÷ 4.': 'Los límites son mensuales. Tu presupuesto semanal es cada límite ÷ 4.',
         'Limits are per month. Your weekly budget is each limit × 12 ÷ 52.': 'Los límites son mensuales. Tu presupuesto semanal es cada límite × 12 ÷ 52.',
         'Loading your budget': 'Cargando tu presupuesto',
         "We couldn't load your budget.": 'No pudimos cargar tu presupuesto.',
@@ -202,6 +206,7 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         'Opens the budget editor on this category': 'Abre el editor de presupuesto en esta categoría',
     },
     it: {
+        'Limits are per month. Your weekly budget is each limit ÷ 4.': 'I limiti sono mensili. Il tuo budget settimanale è ogni limite ÷ 4.',
         'Limits are per month. Your weekly budget is each limit × 12 ÷ 52.': 'I limiti sono mensili. Il tuo budget settimanale è ogni limite × 12 ÷ 52.',
         'Loading your budget': 'Caricamento del tuo budget',
         "We couldn't load your budget.": 'Non siamo riusciti a caricare il tuo budget.',
@@ -249,6 +254,7 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         'Opens the budget editor on this category': 'Apre l’editor del budget su questa categoria',
     },
     nl: {
+        'Limits are per month. Your weekly budget is each limit ÷ 4.': 'Limieten gelden per maand. Je weekbudget is elke limiet ÷ 4.',
         'Limits are per month. Your weekly budget is each limit × 12 ÷ 52.': 'Limieten gelden per maand. Je weekbudget is elke limiet × 12 ÷ 52.',
         'Loading your budget': 'Je budget wordt geladen',
         "We couldn't load your budget.": 'We konden je budget niet laden.',
@@ -296,6 +302,7 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         'Opens the budget editor on this category': 'Opent de budgeteditor bij deze categorie',
     },
     tr: {
+        'Limits are per month. Your weekly budget is each limit ÷ 4.': 'Limitler aylıktır. Haftalık bütçen her limit ÷ 4’tür.',
         'Limits are per month. Your weekly budget is each limit × 12 ÷ 52.': 'Limitler aylıktır. Haftalık bütçen her limit × 12 ÷ 52’dir.',
         'Loading your budget': 'Bütçen yükleniyor',
         "We couldn't load your budget.": 'Bütçeni yükleyemedik.',
