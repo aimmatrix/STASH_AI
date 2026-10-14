@@ -1,3 +1,4 @@
+import { localizedCopy } from './localizedCopy.ts';
 // supabase/functions/_shared/purchaseCheck.ts
 //
 // The ONE deterministic "can I afford it" engine for Atlas, Solon and the
@@ -1472,16 +1473,17 @@ function prettyDate(ymd: string): string {
     return `${wd[0].toUpperCase()}${wd.slice(1)} ${d.getUTCDate()} ${mo[0].toUpperCase()}${mo.slice(1)}`;
 }
 
-function windowPhrase(res: CheckResult): string {
+function windowPhrase(res: CheckResult, language?: string): string {
+    const t = (text: string, values?: Record<string, string>) => localizedCopy(text, language, values);
     switch (res.window) {
         case 'weekend':
-            return 'this weekend';
+            return t('this weekend');
         case 'date':
-            return res.window_date ? `by ${prettyDate(res.window_date)}` : 'by then';
+            return res.window_date ? t('by {date}', { date: language && language !== 'en' ? new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short', weekday: 'short', timeZone: 'UTC' }).format(parseYmd(res.window_date)) : prettyDate(res.window_date) }) : t('by then');
         case 'until_next_money':
-            return 'before your next money comes in';
+            return t('before your next money comes in');
         default:
-            return 'today';
+            return t('today');
     }
 }
 
@@ -1491,6 +1493,8 @@ function quoteData(s: string): string {
 }
 
 export interface VerdictTextOptions {
+    /** Resolved reply language; does not change currency or the computed verdict. */
+    language?: string;
     /**
      * Solon's tag for a yes_if is "wait" (decision 2026-09-23), so his line
      * states the condition first ("Only if…") and never opens with "Yes".
@@ -1510,28 +1514,30 @@ export function solonVerdictFor(verdict: Verdict | null | undefined): 'go' | 'wa
 /** A short English verdict line the server can fall back on when the model fails. */
 export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string, opts: VerdictTextOptions = {}): string {
     const cur = normalizeWallet(currencyCode ?? res.currency);
+    const t = (text: string, values?: Record<string, string | number>) => localizedCopy(text, opts.language, values);
+    const window = () => windowPhrase(res, opts.language);
     const yesIf = opts.persona === 'solon' ? 'Only if' : 'Yes, if';
     const f = (n: number | null) => (n == null ? '' : formatMoney(n, cur));
-    const what = res.item ? `the ${res.item}` : 'that';
-    if (res.verdict == null) return "I can't see your numbers right now, so I can't check that yet.";
+    const what = res.item ? (opts.language && opts.language !== 'en' ? res.item : `the ${res.item}`) : opts.language && opts.language !== 'en' ? t('that purchase') : 'that';
+    if (res.verdict == null) return t("I can't see your numbers right now, so I can't check that yet.");
     if (res.verdict === 'no_price') {
         if (res.foreign_price) {
-            return `I can only check prices in your own currency. You can spend up to ${f(res.ceiling)} ${windowPhrase(res)}.`;
+            return t('I can only check prices in your own currency. You can spend up to {ceiling} {window}.', { ceiling: f(res.ceiling), window: window() });
         }
-        return `You can spend up to ${f(res.ceiling)} ${windowPhrase(res)}.`;
+        return t('You can spend up to {ceiling} {window}.', { ceiling: f(res.ceiling), window: window() });
     }
     if (res.per !== 'once') {
         const perDay = f(res.daily_impact);
         const allowance = f(res.daily_allowance ?? res.safe_today);
-        if (res.verdict === 'yes') return `Yes, ${what} is about ${perDay} a day, which fits in your ${allowance} a day. That's ${f(res.yearly_cost)} a year.`;
-        if (res.verdict === 'yes_if') return `Only if you cut ${perDay} a day elsewhere: it takes ${perDay} of your ${allowance} a day, ${f(res.yearly_cost)} a year.`;
-        return `Not yet: ${perDay} a day is more than your ${allowance} a day.`;
+        if (res.verdict === 'yes') return t("Yes, {item} is about {daily} a day, which fits in your {allowance} a day. That's {yearly} a year.", { item: what, daily: perDay, allowance, yearly: f(res.yearly_cost) });
+        if (res.verdict === 'yes_if') return t('Only if you cut {daily} a day elsewhere: it takes {daily} of your {allowance} a day, {yearly} a year.', { daily: perDay, allowance, yearly: f(res.yearly_cost) });
+        return t('Not yet: {daily} a day is more than your {allowance} a day.', { daily: perDay, allowance });
     }
     const cost = f(res.your_share ?? res.price);
     if (res.verdict === 'yes') {
         return res.per_day_after != null
-            ? `Yes, ${cost} fits. You'd still have ${f(res.per_day_after)} a day until your next money.`
-            : `Yes, ${cost} fits in what you can spend ${windowPhrase(res)}.`;
+            ? t("Yes, {cost} fits. You'd still have {daily} a day until your next money.", { cost, daily: f(res.per_day_after) })
+            : t('Yes, {cost} fits in what you can spend {window}.', { cost, window: window() });
     }
     if (res.verdict === 'yes_if') {
         if (res.reason_code === 'uses_future_days') {
@@ -1542,20 +1548,20 @@ export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string,
                 return `Yes, if you wait until ${prettyDate(res.wait_until)}: ${cost} is more than today's ${f(res.safe_today)}, and your daily allowance covers it by then.`;
             }
             return res.per_day_after != null
-                ? `${yesIf} you go easy after: ${cost} is more than today's ${f(res.safe_today)}, so you'd have ${f(res.per_day_after)} a day until your next money.`
-                : `${yesIf} you go easy after: ${cost} is more than today's ${f(res.safe_today)}.`;
+                ? t(`${yesIf} you go easy after: {cost} is more than today's {today}, so you'd have {daily} a day until your next money.`, { cost, today: f(res.safe_today), daily: f(res.per_day_after) })
+                : t(`${yesIf} you go easy after: {cost} is more than today's {today}.`, { cost, today: f(res.safe_today) });
         }
         if (res.reason_code === 'tight_until_next_money') {
-            return `Just about: it fits, but leaves ${f(res.left_after)} until your next money comes in.`;
+            return t('Just about: it fits, but leaves {left} until your next money comes in.', { left: f(res.left_after) });
         }
-        return `${yesIf} you keep spending low until then: you can spend up to ${f(res.ceiling)} ${windowPhrase(res)}.`;
+        return t(`${yesIf} you keep spending low until then: you can spend up to {ceiling} {window}.`, { ceiling: f(res.ceiling), window: window() });
     }
     const save = res.weeks_to_save != null && res.weekly_save != null
-        ? ` Put aside ${f(res.weekly_save)} a week and you'd have it in ${res.weeks_to_save} week${res.weeks_to_save === 1 ? '' : 's'}.`
+        ? ` ${t(res.weeks_to_save === 1 ? "Put aside {amount} a week and you'd have it in {weeks} week." : "Put aside {amount} a week and you'd have it in {weeks} weeks.", { amount: f(res.weekly_save), weeks: res.weeks_to_save })}`
         : '';
     // Judged as today but measured against the days until next money: say so, not "today".
     const borrowsAhead = (res.window === 'today' || res.window === 'unspecified') && res.ceiling !== res.window_budget;
-    return `Not yet: that's ${f(res.shortfall)} more than the ${f(res.ceiling)} you can spend ${borrowsAhead ? 'before your next money comes in' : windowPhrase(res)}.${save}`;
+    return t("Not yet: that's {shortfall} more than the {ceiling} you can spend {window}.", { shortfall: f(res.shortfall), ceiling: f(res.ceiling), window: borrowsAhead ? t('before your next money comes in') : window() }) + save;
 }
 
 export const PURCHASE_CHECK_HEADER =

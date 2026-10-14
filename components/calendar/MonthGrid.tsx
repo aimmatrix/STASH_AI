@@ -13,7 +13,6 @@ import { toDateString } from '../../utils/paydayLogic';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
-import { translateUiString } from '../../lib/i18n/translationStore';
 
 // Re-exported so screens can pull the grid and its types from one place.
 export type { MarkKind, MarkMap };
@@ -86,11 +85,11 @@ export default function MonthGrid({
             </View>
 
             <View style={styles.weekdayRow}>
-                {WEEKDAYS.map((w) => (
+                {WEEKDAYS.map((w, index) => (
                     <View key={w.short} style={styles.cell}>
                         {/* The full name is for VoiceOver; sighted users get the abbreviation. */}
-                        <Text style={styles.weekdayText} accessibilityLabel={translateUiString(w.full)}>
-                            {w.short}
+                        <Text style={styles.weekdayText} accessibilityLabel={new Date(2026, 0, 4 + index).toLocaleDateString(language, { weekday: 'long' })}>
+                            {new Date(2026, 0, 4 + index).toLocaleDateString(language, { weekday: 'short' })}
                         </Text>
                     </View>
                 ))}

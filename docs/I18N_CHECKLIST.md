@@ -28,8 +28,8 @@ rg 'accessibilityLabel=' app/ components/ --glob '*.tsx'
 - Visible copy: prefer `components/Text` (auto-translates static children) or explicit `translateUiString(...)`.
 - Alerts: covered by `lib/i18n/alertTranslator.ts` (installed from `app/_layout.tsx`).
 - Pressables: `components/Pressable.tsx` runs static `accessibilityLabel` through `translateUiString`.
-- Template labels (`Edit ${item.description}`): split into `translateUiString('Edit') + ' ' + item.description` and add fragment keys.
-- Interpolated/server error strings pass through untranslated by design.
+- Dynamic sentences: translate the whole exact template, then use `fillTokens`; keep user names, merchants, handles and amounts literal. Avoid fragment grammar.
+- Use `translate={false}` for historical/user-authored content and translated sentences containing literal user data. Mark generated forecast labels with `labelIsUiKey`; never infer provenance from matching dictionary text.
 
 ## 4. RTL honesty
 
@@ -49,3 +49,23 @@ npx tsc --noEmit
 npx eslint constants/i18n/ components/Pressable.tsx components/onboarding/OnboardingFlow.tsx app/(tabs)/profile.tsx <other changed files>
 npx jest
 ```
+
+## 7. Account and AI contract
+
+See [language contract](verification/2026-10-14-language-sol/LANGUAGE-CONTRACT.md) and [evidence handoff](verification/2026-10-14-language-sol/HANDOFF.md).
+
+- Bind auth events synchronously through `setLanguageAccount`; defer asynchronous profile reads outside the auth callback.
+- Resolve explicit account choice → saved profile → account cache → supported device locale → English. Unowned legacy overrides are not migrated.
+- Use `captureLanguageRequest` / `assertLanguageRequestCurrent` around asynchronous work. Use `withLanguageRequest` around context construction and validate account identity before installing it. Cancel and invalidate pending work on session changes, even when the language code is unchanged.
+- `invokeAuthedFunction` supplies `payload.language`; do not derive it from currency or region. Preserve numeric values, currency codes, enums and identifiers.
+- Keep optional `reply_language` with new history envelopes and speech playback. Explicit reply-language requests affect one turn; subsequent turns use the app preference.
+- A memo that translates copy must subscribe via `useUiLanguage`, pass its language explicitly to `translateUiString(source, language)`, and include that language in dependencies. Do not pass `translateUiString` directly as an array callback: its second argument is a language.
+- Both onboarding and profile pickers continue hiding Arabic pending native RTL verification; existing Arabic profiles remain supported.
+
+```bash
+node scripts/i18n/audit-language-contract.cjs docs/verification/2026-10-14-language-sol/catalog-audit.json
+npx jest --runInBand __tests__/languageContract.test.ts __tests__/languageSession.test.ts __tests__/languageSwitchStress.test.tsx __tests__/localizedFinancialFallback.test.ts
+npm run test:release
+```
+
+The audit inventories candidates and merge conflicts; it does not certify semantic quality or native/provider behavior. Review equality, punctuation, ownership and plural meaning. Native full journeys and fluent review are separate release gates.

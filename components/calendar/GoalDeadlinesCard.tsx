@@ -1,7 +1,9 @@
 import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { formatMoneyAnyCurrency } from '../../constants/Currencies';
+import { formatUiMoney } from '../../lib/i18n/formatting';
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
+import { translateUiString, fillTokens } from '../../lib/i18n/translationStore';
 import {
     accent,
     border,
@@ -62,9 +64,10 @@ interface GoalDeadlinesCardProps {
 }
 
 export default function GoalDeadlinesCard({ goals, currencyCode, now }: GoalDeadlinesCardProps) {
+    const language = useUiLanguage();
     const rows = useMemo(
-        () => buildDeadlineRows(goals, currencyCode, now),
-        [goals, currencyCode, now],
+        () => buildDeadlineRows(goals, currencyCode, now, language),
+        [goals, currencyCode, now, language],
     );
 
     if (rows.length === 0) return null;
@@ -81,17 +84,19 @@ export default function GoalDeadlinesCard({ goals, currencyCode, now }: GoalDead
                         testID={`goal-deadline-${row.id}`}
                         accessible
                         accessibilityLabel={
-                            `${row.name}, ${row.percentage.toFixed(0)} percent saved, ` +
-                            (row.weeksLeft > 0
-                                ? `due ${row.dateLabel}, ${row.weeksLeft} weeks left`
-                                : `overdue since ${row.dateLabel}`)
+                            fillTokens(translateUiString(row.weeksLeft > 0
+                                ? '{name}, {percent}% saved, due {date}. {countdown}'
+                                : '{name}, {percent}% saved, overdue since {date}'), {
+                                '{name}': row.name, '{percent}': row.percentage.toFixed(0), '{date}': row.dateLabel,
+                                '{countdown}': translateUiString(row.weeksLeft === 1 ? '1 week left' : '{count} weeks left').replace('{count}', String(row.weeksLeft)),
+                            })
                         }
                     >
                         <ProgressRing percentage={row.percentage} emoji={row.emoji} />
 
                         <View style={styles.rowBody}>
                             <View style={styles.rowLine}>
-                                <Text style={styles.goalName} numberOfLines={1}>
+                                <Text style={styles.goalName} numberOfLines={1} translate={false}>
                                     {row.name}
                                 </Text>
                                 <Text style={styles.goalPercent}>{row.percentage.toFixed(0)}%</Text>
@@ -108,12 +113,12 @@ export default function GoalDeadlinesCard({ goals, currencyCode, now }: GoalDead
                                                 : styles.weeksNormal
                                         }
                                     >
-                                        {row.weeksLeft > 0 ? `${row.weeksLeft}w left` : 'Overdue'}
+                                        {row.weeksLeft > 0 ? translateUiString(row.weeksLeft === 1 ? '1 week left' : '{count} weeks left').replace('{count}', String(row.weeksLeft)) : translateUiString('Overdue')}
                                     </Text>
                                 </Text>
                                 {row.perWeek > 0 && (
                                     <Text style={styles.goalPerWeek}>
-                                        {formatMoneyAnyCurrency(row.perWeek, row.currency)}/w
+                                        {translateUiString('{amount} per week').replace('{amount}', formatUiMoney(row.perWeek, row.currency, language))}
                                     </Text>
                                 )}
                             </View>

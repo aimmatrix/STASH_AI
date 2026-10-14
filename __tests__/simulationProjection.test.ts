@@ -1,5 +1,6 @@
 import {
     calculateHypotheticalProjection,
+    simulationHorizon,
     buildVerifiedPurchaseVerdict,
     deriveSimulationStatus,
     extractHypotheticalAmount,
@@ -107,4 +108,33 @@ describe('natural scenario phrasing', () => {
 it('does not use a calendar date as the price', () => {
     expect(extractHypotheticalAmount('buy a car on 3 September', '£', 'GBP')).toBeNull();
     expect(extractHypotheticalAmount('buy a car on 2026-10-01', '£', 'GBP')).toBeNull();
+});
+
+
+describe('localized simulator inputs', () => {
+    it.each(['tomorrow', 'morgen', 'demain', 'mañana', 'domani', 'yarın', 'غدا', 'غدًا'])('recognizes the next day in %s without changing the user text', phrase => {
+        const question = `GBP 20 ${phrase}`;
+        expect(simulationHorizon(question, new Date(2026, 9, 14)).date).toEqual(new Date(2026, 9, 15));
+        expect(question).toBe(`GBP 20 ${phrase}`);
+    });
+    it.each(['volgende week', 'nächste Woche', 'la semaine prochaine', 'la próxima semana', 'la settimana prossima', 'gelecek hafta', 'الأسبوع القادم'])('recognizes next week in %s', phrase => {
+        expect(simulationHorizon(phrase, new Date(2026, 9, 14)).date).toEqual(new Date(2026, 9, 21));
+    });
+    it.each(['nl', 'de', 'fr', 'es', 'it', 'tr'] as const)('parses localized decimal money in %s without treating cents as thousands', language => {
+        expect(extractHypotheticalAmount('GBP 20,50', '£', 'GBP', language)).toBe(20.5);
+        expect(extractHypotheticalAmount('GBP 20.50', '£', 'GBP', language)).toBe(20.5);
+        expect(extractHypotheticalAmount('GBP 1.200,50', '£', 'GBP', language)).toBe(1200.5);
+        expect(extractHypotheticalAmount('GBP 1,200.50', '£', 'GBP', language)).toBe(1200.5);
+    });
+});
+
+
+it('parses localized amounts on the shipped Hermes API without NumberFormat.formatToParts', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Intl.NumberFormat.prototype, 'formatToParts');
+    Object.defineProperty(Intl.NumberFormat.prototype, 'formatToParts', { configurable: true, value: undefined });
+    try {
+        expect(extractHypotheticalAmount('GBP 20,50', '£', 'GBP', 'nl')).toBe(20.5);
+        expect(extractHypotheticalAmount('GBP ٢٠٫٥٠', '£', 'GBP', 'ar')).toBe(20.5);
+        expect(extractHypotheticalAmount('GBP ١٬٢٠٠٫٥٠', '£', 'GBP', 'ar')).toBe(1200.5);
+    } finally { if (descriptor) Object.defineProperty(Intl.NumberFormat.prototype, 'formatToParts', descriptor); }
 });

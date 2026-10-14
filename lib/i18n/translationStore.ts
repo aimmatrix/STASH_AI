@@ -49,9 +49,9 @@ export function fillTokens(template: string, vars: Record<string, string>): stri
     );
 }
 
-export function translateUiString(text: string): string {
-    if (activeLang === DEFAULT_LANGUAGE || !text) return text;
-    const table = getAutoTranslations(activeLang);
+export function translateUiString(text: string, language: LanguageCode = activeLang): string {
+    if (language === DEFAULT_LANGUAGE || !text) return text;
+    const table = getAutoTranslations(language);
     if (!table) return text;
 
     const direct = table[text];

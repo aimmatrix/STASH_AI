@@ -1,0 +1,13 @@
+
+> stash-ai@1.0.0 test:release
+> jest --runInBand __tests__/otaVerifyBundle.test.ts __tests__/otaRelease.test.ts __tests__/sentryBootstrapGuard.test.ts
+
+PASS __tests__/otaRelease.test.ts
+PASS __tests__/sentryBootstrapGuard.test.ts
+PASS __tests__/otaVerifyBundle.test.ts
+
+Test Suites: 3 passed, 3 total
+Tests:       25 passed, 25 total
+Snapshots:   0 total
+Time:        3.747 s, estimated 4 s
+Ran all test suites matching /__tests__\/otaVerifyBundle.test.ts|__tests__\/otaRelease.test.ts|__tests__\/sentryBootstrapGuard.test.ts/i.

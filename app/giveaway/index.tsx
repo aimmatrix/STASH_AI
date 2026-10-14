@@ -960,7 +960,7 @@ function PreviewRow({ row, last }: { row: GiveawayLeaderboardRow; last: boolean 
                     <Text style={[styles.avatarGlyph, { color: meta.ink }]}>{initial}</Text>
                 )}
             </View>
-            <Text style={styles.rowName} numberOfLines={1}>{row.display_name}</Text>
+            <Text style={styles.rowName} numberOfLines={1} translate={false}>{row.display_name}</Text>
             <View style={[styles.chip, { backgroundColor: meta.hex }]} />
             <Text style={styles.rowPts}>{fmt(row.points)}</Text>
         </View>

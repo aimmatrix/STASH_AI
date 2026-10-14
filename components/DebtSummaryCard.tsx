@@ -153,9 +153,9 @@ export const DebtSummaryCard = React.memo(function DebtSummaryCard({
                     style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
                     accessibilityRole="button"
                     accessibilityLabel={[
-                        `Overdraft. ${formatMoney(overdrawnMajor, currencyCode as CurrencyCode)} overdrawn.`,
+                        translateUiString('Overdraft. {amount} overdrawn.').replace('{amount}', formatMoney(overdrawnMajor, currencyCode as CurrencyCode)),
                         overdraftMonthlyMajor != null
-                            ? `Costing about ${formatMoney(overdraftMonthlyMajor, currencyCode as CurrencyCode)} a month.`
+                            ? translateUiString('Costing about {amount} a month.').replace('{amount}', formatMoney(overdraftMonthlyMajor, currencyCode as CurrencyCode))
                             : '',
                         overdraftTapSentence,
                     ].filter(Boolean).join(' ')}

@@ -333,7 +333,7 @@ export function GoalInviteCard() {
                                     </Text>
                                 </View>
 
-                                <Text style={styles.goalName} numberOfLines={2}>{current.goal_name}</Text>
+                                <Text style={styles.goalName} numberOfLines={2} translate={false}>{current.goal_name}</Text>
 
                                 {targetLabel ? (
                                     <View style={styles.targetPill}>

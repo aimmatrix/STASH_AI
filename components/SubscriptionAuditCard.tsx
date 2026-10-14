@@ -412,7 +412,7 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                         >
                             <View style={styles.subCardTop}>
                                 <View style={styles.subCardInfo}>
-                                    <Text style={styles.subMerchant}>{item.merchant}</Text>
+                                    <Text style={styles.subMerchant} translate={false}>{item.merchant}</Text>
                                     <Text style={styles.subAmount}>
                                         {formatMoneyAnyCurrency(monthlyAmount, rowCurrency)}/mo
                                     </Text>

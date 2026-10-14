@@ -1,0 +1,4 @@
+Baseline 3a9cca3999014eec90a5ac0dda3bf5c9472beb43; 86 changed files read from Git; 14 new files excluded.
+__tests__/groupChatLive.test.ts(62,15): error TS7022: 'ch' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.
+__tests__/groupChatLive.test.ts(63,25): error TS7024: Function implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.
+Diagnostics: 2

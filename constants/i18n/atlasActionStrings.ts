@@ -18,7 +18,7 @@
 // morning — it once said "Tonight"), and a feature module may not re-translate a
 // generic source (__tests__/i18nFeatureModuleGenericKeys.test.ts).
 
-import type { LanguageCode } from './languages';
+import type { LanguageCode } from './languages.ts';
 
 export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {

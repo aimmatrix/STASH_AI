@@ -1214,7 +1214,7 @@ const BalanceHeaderImpl = ({
                                     onPress={() => goToPage(idx)}
                                     hitSlop={8}
                                     accessibilityRole="button"
-                                    accessibilityLabel={fillTokens(translateUiString('Show {label}'), { '{label}': p.label })}
+                                    accessibilityLabel={fillTokens(translateUiString('Show {label}'), { '{label}': p.kind === 'account' ? p.label : translateUiString(p.label) })}
                                     style={[styles.dot, idx === pageIdx ? [styles.dotActive, { backgroundColor: okTone.text }] : null]}
                                 />
                             ))}

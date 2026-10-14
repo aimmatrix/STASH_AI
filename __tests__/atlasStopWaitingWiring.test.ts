@@ -55,7 +55,7 @@ describe('assistant chat: stop waiting', () => {
         expect(branch).toContain('handleStoppedWait();');
         expect(branch).toMatch(/return;\s*\}/);
         expect(branch).not.toContain('localErrMsg');
-        const handler = src.slice(at('const handleStoppedWait = () => {'), at('try {\n            const prep = await prepareAtlasSend'));
+        const handler = src.slice(at('const handleStoppedWait = () => {'), at('try {\n            assertLanguageRequestCurrent(contextRequest);\n            const prep = await prepareAtlasSend'));
         expect(handler).toContain('setCancelledRequestConversationId(convId)');
         expect(handler).toContain('void reconcileAtlasCounter()');
     });

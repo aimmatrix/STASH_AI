@@ -56,6 +56,7 @@ export function buildDeadlineRows(
     goals: DeadlineGoalInput[],
     fallbackCurrency: string,
     now: Date = new Date(),
+    locale = 'en-US',
 ): GoalDeadlineRow[] {
     return goals
         .filter((g) => !!g.target_date && g.percentage < 100)
@@ -71,7 +72,7 @@ export function buildDeadlineRows(
                 weeksLeft,
                 perWeek: weeksLeft > 0 && remaining > 0 ? remaining / weeksLeft : 0,
                 currency: g.currency_code || fallbackCurrency,
-                dateLabel: target.toLocaleDateString('en-US', {
+                dateLabel: target.toLocaleDateString(locale, {
                     month: 'short',
                     day: 'numeric',
                     year: 'numeric',

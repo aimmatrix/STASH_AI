@@ -60,8 +60,26 @@ function storageKey(id: string | null, kind: 'choice' | 'profile' | 'pending'): 
 async function readCode(key: string): Promise<LanguageCode | null> {
     try { return normalizeLanguageCode(await AsyncStorage.getItem(key)); } catch { return null; }
 }
+// Bound network work so a stalled profile cannot keep onboarding/settings waiting.
+const LANGUAGE_NETWORK_TIMEOUT_MS = 10_000;
+async function boundedNetwork<T>(request: PromiseLike<T> & { abortSignal?: (signal: AbortSignal) => PromiseLike<T> }): Promise<T> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        const work = request.abortSignal ? request.abortSignal(controller.signal) : request;
+        return await Promise.race([
+            Promise.resolve(work),
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                    controller.abort();
+                    reject(new Error('LANGUAGE_NETWORK_TIMEOUT'));
+                }, LANGUAGE_NETWORK_TIMEOUT_MS);
+            }),
+        ]);
+    } finally { clearTimeout(timer); }
+}
 async function sessionAccount(): Promise<string | null> {
-    const { data: { session } } = await supabase.auth.getSession();
+    const { data: { session } } = await boundedNetwork(supabase.auth.getSession());
     return session?.user?.id ?? null;
 }
 function enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -70,8 +88,10 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
     return result;
 }
 async function syncChoice(id: string, code: LanguageCode): Promise<void> {
-    const { error } = await supabase.from('profiles').update({ language: code }).eq('id', id);
-    if (error) throw new Error('LANGUAGE_PROFILE_SAVE_FAILED');
+    try {
+        const { error } = await boundedNetwork(supabase.from('profiles').update({ language: code }).eq('id', id));
+        if (error) throw error;
+    } catch { throw new Error('LANGUAGE_PROFILE_SAVE_FAILED'); }
     await AsyncStorage.removeItem(storageKey(id, 'pending'));
 }
 
@@ -100,7 +120,7 @@ export async function resolveLanguage(): Promise<ResolvedLanguage> {
     let profile: LanguageCode | null = null;
     if (id) {
         try {
-            const { data, error } = await supabase.from('profiles').select('language').eq('id', id).maybeSingle();
+            const { data, error } = await boundedNetwork(supabase.from('profiles').select('language').eq('id', id).maybeSingle());
             if (!error) profile = normalizeLanguageCode(data?.language);
         } catch { /* offline: use this account's profile cache */ }
     }
@@ -154,3 +174,11 @@ export function assertLanguageRequestCurrent(request: LanguageRequest): void {
 }
 
 export function getLanguageAccount(): string | null { return accountId ?? null; }
+
+/** Protect asynchronous context construction before any result is installed on a screen. */
+export async function withLanguageRequest<T>(work: (request: LanguageRequest) => Promise<T>): Promise<T> {
+    const request = await captureLanguageRequest();
+    const result = await work(request);
+    assertLanguageRequestCurrent(request);
+    return result;
+}

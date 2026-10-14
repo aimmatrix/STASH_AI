@@ -1,6 +1,12 @@
 // Golden fixtures: the projection arithmetic must not change. Assertions outside
 // the 'new contract fields' block must pass on the base commit as well.
 jest.mock('expo-calendar', () => ({}));
+// The simulator rejects a request whose account or language changed; the tests
+// run as account 'u' in English.
+jest.mock('../lib/languageService', () => ({
+    captureLanguageRequest: async () => ({ code: 'en', accountId: 'u', revision: 0 }),
+    assertLanguageRequestCurrent: () => {},
+}));
 let mockProfile: any;
 let mockAccounts: any[];
 jest.mock('../lib/supabase', () => ({ supabase: { from: (table: string) => {

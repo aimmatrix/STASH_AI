@@ -1,3 +1,4 @@
+import { useUiLanguage } from '../lib/i18n/useUiLanguage';
 // components/SplitBillCard.tsx
 //
 // Half-width dashboard grid card matching Budget/Net Worth/In Pots/Goals etc.
@@ -41,6 +42,7 @@ interface Props {
 }
 
 function SplitBillCardBase({ userId, currencyCode, focused = false }: Props) {
+    const memoLanguage = useUiLanguage();
     const router = useRouter();
     const { bills, participantsByBill, namesByUserId, loading } = useSplitBills();
     const [rates, setRates] = useState<Record<string, number>>({});
@@ -159,13 +161,13 @@ function SplitBillCardBase({ userId, currencyCode, focused = false }: Props) {
         // LTR-isolated formatter — plain formatMoney reorders AED/OMR figures
         // in RTL locales (Unicode W2).
         return fillTokens(
-            translateUiString(best.net > 0 ? '{who} owes you {amount}' : 'You owe {who} {amount}'),
+            translateUiString(best.net > 0 ? '{who} owes you {amount}' : 'You owe {who} {amount}', memoLanguage),
             {
                 '{who}': best.name,
                 '{amount}': formatSplitAmountIsolated(Math.abs(best.net) / 100, currencyCode),
             },
         );
-    }, [people, rates, currencyCode, showAmounts]);
+    }, [people, rates, currencyCode, showAmounts, memoLanguage]);
 
     // Out of nav (lib/featureGates) ⇒ only show when there is live exposure —
     // never hide money a user can see nowhere else (mirrors the pots rule).

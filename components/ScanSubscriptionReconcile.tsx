@@ -331,7 +331,7 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete, o
                         </View>
 
                         <View style={styles.chargeRow}>
-                            <Text style={styles.merchant} numberOfLines={1}>{item.merchant}</Text>
+                            <Text style={styles.merchant} numberOfLines={1} translate={false}>{item.merchant}</Text>
                             <Text style={styles.amount}>−{amountLabel}</Text>
                         </View>
                         <Text style={styles.chargeDate}>Charged {dateLabel}</Text>

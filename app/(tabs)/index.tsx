@@ -1,3 +1,4 @@
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 import { ShoppingListsCard } from '../../components/ShoppingListsCard';
 import { requestBalanceCheckInOpen } from '../../lib/balanceCheckInEvents';
 import { enableReminderFromPrompt, syncLoggingReminderOnHome } from '../../lib/loggingReminder';
@@ -433,6 +434,7 @@ function SlotItem({ id, winner, onContent, children }: {
 }
 
 export default function DashboardScreen() {
+    const memoLanguage = useUiLanguage();
   const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
   const { activities, categorySpending, loading: feedLoading, error: feedError, refetch: refetchFeed } = useActivityFeed();
@@ -2721,12 +2723,12 @@ export default function DashboardScreen() {
   const focusedWhyHint = useMemo(() => {
     if (!focusedHome || !data || planFigure || allowanceUnavailable) return null;
     if (data.todayWindfall > 0) {
-      return translateUiString('Includes {amount} windfall').replace('{amount}', formatMoney(data.todayWindfall, currencyCode));
+      return translateUiString('Includes {amount} windfall', memoLanguage).replace('{amount}', formatMoney(data.todayWindfall, currencyCode));
     }
-    if (data.incomeCadenceLabel) return translateUiString(data.incomeCadenceLabel);
-    if (data.isStretchMode) return translateUiString('Log income via Add Cash when received');
+    if (data.incomeCadenceLabel) return translateUiString(data.incomeCadenceLabel, memoLanguage);
+    if (data.isStretchMode) return translateUiString('Log income via Add Cash when received', memoLanguage);
     return null;
-  }, [focusedHome, data, planFigure, allowanceUnavailable, currencyCode]);
+  }, [focusedHome, data, planFigure, allowanceUnavailable, currencyCode, memoLanguage]);
   const focusedUpcomingBill = useMemo(() => {
     if (!focusedHome || !cashflowSummary) return null;
     const today = new Date();
@@ -2744,9 +2746,9 @@ export default function DashboardScreen() {
     let dayLabel: string;
     try {
       dayLabel = diff === 0
-        ? translateUiString('Today')
+        ? translateUiString('Today', memoLanguage)
         : diff === 1
-          ? translateUiString('Tomorrow')
+          ? translateUiString('Tomorrow', memoLanguage)
           : diff < 7
             ? best.date.toLocaleDateString(lang, { weekday: 'long' })
             : formatDayMonth(best.iso, lang);
@@ -2754,7 +2756,7 @@ export default function DashboardScreen() {
       dayLabel = formatDayMonth(best.iso, lang);
     }
     return { name: best.name, dayLabel, amount: best.amountMinor / currencyMinorUnitFactor(currencyCode) };
-  }, [focusedHome, cashflowSummary, currencyCode]);
+  }, [focusedHome, cashflowSummary, currencyCode, memoLanguage]);
 
   // FIX (BUG-26-2): when the dashboard can't load data AND the device is
   // offline, still render the FAB so the user can queue a transaction.
@@ -3901,7 +3903,7 @@ export default function DashboardScreen() {
               {/* Goals Card — tappable to navigate to Goals. Focused Home hides it
                   while the Top goal card shows the same goal. */}
               {focusedHome && topGoal && displayOrder.includes('topGoal') ? null : (
-              <Pressable ph-label="home.goals-card" style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? `Goals: ${goals[0].name} at ${goals[0].percentage.toFixed(0)}%` : focusedHome ? translateUiString('Goals: No goals yet') : 'Goals: No goals yet. Tap to create one'}>
+              <Pressable ph-label="home.goals-card" style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? translateUiString('Goals: {name} at {percent}%').replace('{name}', goals[0].name).replace('{percent}', goals[0].percentage.toFixed(0)) : focusedHome ? translateUiString('Goals: No goals yet') : 'Goals: No goals yet. Tap to create one'}>
                 <View style={styles.cardHeader}>
                   <Target color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Goals</Text>
@@ -3941,7 +3943,7 @@ export default function DashboardScreen() {
                       ? (focusedHome ? translateUiString('Activity unavailable') : 'Activity unavailable. Tap to retry')
                       : activities.length === 0
                         ? (focusedHome ? translateUiString('Nothing logged yet') : 'No recent activity. Tap to view')
-                        : `Recent activity: ${activities.slice(0, 2).map((a) => a.description).join(', ')}${focusedHome ? '' : '. Tap to view'}`
+                        : translateUiString(focusedHome ? 'Recent activity: {descriptions}' : 'Recent activity: {descriptions}. Tap to view').replace('{descriptions}', activities.slice(0, 2).map((a) => a.description).join(', '))
                 }
               >
                 <View style={styles.cardHeader}>

@@ -69,6 +69,8 @@ export interface PlanButtonProps {
     /** The label is already translated and interpolated (e.g. "Add 3 payments"). */
     rawTitle?: boolean;
     accessibilityLabel?: string;
+    /** Optional large-text bound for compact form actions; scaling stays enabled. */
+    labelMaxFontSizeMultiplier?: number;
 }
 
 export function PlanButton({
@@ -83,6 +85,7 @@ export function PlanButton({
     style,
     rawTitle = false,
     accessibilityLabel,
+    labelMaxFontSizeMultiplier,
 }: PlanButtonProps) {
     return (
         <Pressable
@@ -102,14 +105,14 @@ export function PlanButton({
             {spread ? (
                 <View style={styles.spreadLead}>
                     {icon}
-                    <Text style={[styles.label, labelStyles[variant]]} translate={!rawTitle}>
+                    <Text maxFontSizeMultiplier={labelMaxFontSizeMultiplier} style={[styles.label, labelStyles[variant]]} translate={!rawTitle}>
                         {title}
                     </Text>
                 </View>
             ) : (
                 <>
                     {icon}
-                    <Text style={[styles.label, labelStyles[variant]]} translate={!rawTitle}>
+                    <Text maxFontSizeMultiplier={labelMaxFontSizeMultiplier} style={[styles.label, labelStyles[variant]]} translate={!rawTitle}>
                         {title}
                     </Text>
                 </>

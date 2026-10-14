@@ -59,9 +59,9 @@ beforeEach(() => {
     channelFactory.mockReset();
     statusCallbacks = [];
     channelFactory.mockImplementation(() => {
-        const ch = {
-            on: jest.fn(() => ch),
-            subscribe: jest.fn((cb?: StatusCb) => {
+        const ch: { on: jest.Mock; subscribe: jest.Mock } = {
+            on: jest.fn((): unknown => ch),
+            subscribe: jest.fn((cb?: StatusCb): unknown => {
                 if (cb) statusCallbacks.push(cb);
                 return ch;
             }),

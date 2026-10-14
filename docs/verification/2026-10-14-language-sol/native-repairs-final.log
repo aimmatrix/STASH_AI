@@ -1,0 +1,12 @@
+PASS __tests__/atlasSendCancel.test.ts
+PASS __tests__/atlasMemoryPromptWiring.test.ts
+PASS __tests__/atlasStopWaitingWiring.test.ts
+PASS __tests__/languageContract.test.ts
+PASS __tests__/languageSwitchStress.test.tsx
+PASS __tests__/languageSession.test.ts
+
+Test Suites: 6 passed, 6 total
+Tests:       93 passed, 93 total
+Snapshots:   0 total
+Time:        2.504 s
+Ran all test suites matching /__tests__\/atlasSendCancel.test.ts|__tests__\/atlasStopWaitingWiring.test.ts|__tests__\/atlasMemoryPromptWiring.test.ts|__tests__\/languageContract.test.ts|__tests__\/languageSession.test.ts|__tests__\/languageSwitchStress.test.tsx|__tests__\/profileFriendsWiring.test.ts/i.

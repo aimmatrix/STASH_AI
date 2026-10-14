@@ -1,4 +1,6 @@
 import { promptSafeName, resolvePreferredName } from '../../lib/preferredName';
+import { stopVoicePlayback } from '../../lib/voice/tts';
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 import { buildSpendingReview, type SpendingReview } from '../../lib/spendingReview';
 import { loadActiveRunwayState } from '../../lib/runwayStore';
 import { runwayAiContextLine } from '../../lib/runway';
@@ -21,7 +23,7 @@ import { ScreenOverlay } from '../../components/ScreenOverlay';
 import { ProUpsellPanel } from '../../components/ProUpsellPanel';
 import { useProUpsellSheet } from '../../components/ProUpsellSheet';
 import { TextInput } from '../../components/TextInput';
-import { onLanguageChange, captureLanguageRequest, assertLanguageRequestCurrent } from '../../lib/languageService';
+import { onLanguageChange, captureLanguageRequest, assertLanguageRequestCurrent, type LanguageRequest } from '../../lib/languageService';
 import { Text } from '../../components/Text';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { useNetwork } from '../../context/NetworkContext';
@@ -588,6 +590,7 @@ const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly
 });
 
 export default function Chat() {
+    const memoLanguage = useUiLanguage();
     const { user } = useAuth();
     const { t, language } = useTranslation();
     // App-wide user currency (profiles.currency_code behind the root provider).
@@ -778,8 +781,23 @@ export default function Chat() {
             activeRequestRef.current?.abort();
         };
     }, []);
+    const contextRequestRef = useRef<LanguageRequest | null>(null);
+    const refreshContextRef = useRef<(() => Promise<void>) | null>(null);
     useEffect(() => onLanguageChange(() => {
         activeRequestRef.current?.abort();
+        void stopVoicePlayback().catch(() => {});
+        contextRequestRef.current = null;
+        contextGenRef.current++;
+        contextInFlightRef.current = null;
+        contextOwnerRef.current = null;
+        contextJsonRef.current = null;
+        setContext(null);
+        setGoalRefs([]);
+        setIsPro(null);
+        setAtlasIntroVisible(false);
+        setAtlasIntroChecked(false);
+        setSolonFreeCallAvailable(false);
+        void refreshContextRef.current?.();
     }), []);
     const bumpIdle = useCallback(() => {
         if (isMountedRef.current) setSendIdleTick((n) => n + 1);
@@ -1216,11 +1234,24 @@ export default function Chat() {
     // Fetch financial context — called on focus and after mutations (e.g. adding a pot)
     // Implementation. `gen` is the generation this call belongs to: every
     // state write below goes through live(), so a result from an older call (or
-    // from another user / persona) can never land after a newer one started.
+    // from another user / persona / language) can never land after a newer one.
     const fetchContextImpl = useCallback(async (gen: number) => {
                 if (!userId) return;
-                const live = () => gen === contextGenRef.current && isMountedRef.current;
-                if (live()) setContextError(false);
+                const request = await captureLanguageRequest();
+                const live = () => {
+                    if (gen !== contextGenRef.current || !isMountedRef.current) return false;
+                    try { assertLanguageRequestCurrent(request); } catch { return false; }
+                    return request.accountId === userId;
+                };
+                const assertCurrentContext = () => {
+                    if (!live()) {
+                        const error = new Error('Context belongs to a superseded session');
+                        error.name = 'AbortError';
+                        throw error;
+                    }
+                };
+                if (!live()) return;
+                setContextError(false);
 
                 // Entitlement resolves independently of the context queries and
                 // gates visible chrome (the Nearby pin's lock). Run it
@@ -1230,8 +1261,10 @@ export default function Chat() {
                 const proRefresh = (async () => {
                     try {
                         const { isPro: proStatus } = await getSubscriptionStatus({ forceSync: true });
+                        assertCurrentContext();
                         setIsPro(proStatus);
                         const atlasStatus = await canUseAtlas();
+                        assertCurrentContext();
                         setAtlasResetAt(atlasStatus.resetAt);
                         if (proStatus) {
                             // Pro user — unlimited, clear any banners
@@ -1241,6 +1274,7 @@ export default function Chat() {
                             const remaining = Math.max(0, atlasStatus.limit - atlasStatus.used);
                             setAtlasRemaining(remaining);
                             const introSeen = await AsyncStorage.getItem(`${ATLAS_INTRO_KEY}_${userId}`);
+                            assertCurrentContext();
                             if (!introSeen) {
                                 setAtlasIntroVisible(true);
                             }
@@ -1253,6 +1287,7 @@ export default function Chat() {
                         // Solon persona surfaces the call button + banner.
                         if (persona === 'solon') {
                             const solon = await canUseSolonCall();
+                            assertCurrentContext();
                             const offer = solon.allowed && solon.isFreeCall;
                             setSolonFreeCallAvailable(offer);
                             if (offer && !solonOfferedRef.current) {
@@ -1264,6 +1299,7 @@ export default function Chat() {
                         }
                     } catch { /* non-fatal */ }
                     // A failed entitlement read must not hold the popup back forever.
+                    try { assertCurrentContext(); } catch { return; }
                     setAtlasIntroChecked(true);
                 })();
 
@@ -1384,6 +1420,7 @@ export default function Chat() {
                     const homeCurrency = resolveCurrencyPair(profile?.currency_symbol, profile?.currency_code);
                     const pots = potsRes.data;
                     const goals = goalsRes; // fetchGoalsForAiContext returns rows directly
+                    assertCurrentContext();
                     setGoalRefs(
                         (goals ?? [])
                             .filter(g => typeof g.id === 'string' && typeof g.name === 'string')
@@ -1818,6 +1855,7 @@ export default function Chat() {
                     );
 
                     if (!live()) return;
+                    contextRequestRef.current = request;
                     commitContext({
                         spendingReviewThreeMonths: historyResult.error || !homeCurrency.code ? undefined : buildSpendingReview(historyTx ?? [], homeCurrency.code, now, 3),
                         spendingReview: historyResult.error || !homeCurrency.code ? undefined : buildSpendingReview(historyTx ?? [], homeCurrency.code, now),
@@ -1937,6 +1975,10 @@ export default function Chat() {
         contextInFlightRef.current = { key, promise };
         return promise;
     }, [userId, persona, fetchContextImpl]);
+    useEffect(() => {
+        refreshContextRef.current = fetchContext;
+        return () => { refreshContextRef.current = null; };
+    }, [fetchContext]);
 
     // Re-fetch whenever the screen gains focus
     useFocusEffect(useCallback(() => { fetchContext(); }, [fetchContext]));
@@ -2518,7 +2560,14 @@ export default function Chat() {
     // both, never neither).
     const executeSend = async (userMessage: string, onAccepted?: () => void) => {
         // Unreachable from sendMessage (it checks first); never a silent no-op.
-        if (!context) {
+        // The context must also belong to this account and the current language.
+        const contextRequest = ((): LanguageRequest | null => {
+            const held = contextRequestRef.current;
+            if (!context || !held || held.accountId !== user?.id) return null;
+            try { assertLanguageRequestCurrent(held); } catch { return null; }
+            return held;
+        })();
+        if (!contextRequest) {
             atlasDiag('send.no_context', { route: persona, convId: currentConversationIdRef.current });
             isSendingRef.current = false; bumpIdle();
             return;
@@ -2612,6 +2661,7 @@ export default function Chat() {
         // below (failed save, cancelled, error reply) clears the stop control,
         // `sending` and the double-tap guard in the `finally` at the end.
         try {
+            assertLanguageRequestCurrent(contextRequest);
             const prep = await prepareAtlasSend<Message>({
                 signal: requestController.signal,
                 conversationId: convId,
@@ -2730,6 +2780,7 @@ export default function Chat() {
                 throwIfRequestCancelled(signal);
                 // Unknown month spend (the loader failed) goes as null and is named in
                 // data_incomplete_fields, never as a fake "£0 spent".
+                assertLanguageRequestCurrent(contextRequest);
                 const spendForModel = chatSpendForModel(context!);
                 // From here a chat, or the free Nearby try, could be spent.
                 requestStarted = true;
@@ -4387,9 +4438,9 @@ export default function Chat() {
     const historyCoachSteps = useMemo<CoachStep[]>(() => [{
         targetRef: menuButtonRef,
         radius: 12,
-        title: translateUiString('Your past chats live here'),
-        body: translateUiString('Starting a new chat never deletes the old ones — tap the menu to jump back into any conversation.'),
-    }], []);
+        title: translateUiString('Your past chats live here', memoLanguage),
+        body: translateUiString('Starting a new chat never deletes the old ones — tap the menu to jump back into any conversation.', memoLanguage),
+    }], [memoLanguage]);
 
     // Latches on the first activation so CoachMarks' onClose (which fires even
     // when the seen-key already existed) can't bounce this back into a
@@ -4426,9 +4477,9 @@ export default function Chat() {
     const personaCoachSteps = useMemo<CoachStep[]>(() => [{
         targetRef: personaPillRef,
         radius: 999,
-        title: translateUiString('Two coaches, one tap'),
-        body: translateUiString('Tap here to switch between Atlas and Solon anytime.'),
-    }], []);
+        title: translateUiString('Two coaches, one tap', memoLanguage),
+        body: translateUiString('Tap here to switch between Atlas and Solon anytime.', memoLanguage),
+    }], [memoLanguage]);
 
     // A roast entry in flight owns the screen — the deep-link param at mount, or
     // the heat sheet on its way up. Captured at mount because the param is

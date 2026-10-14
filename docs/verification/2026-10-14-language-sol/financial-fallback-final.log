@@ -1,0 +1,10 @@
+PASS __tests__/localizedFinancialFallback.test.ts
+PASS __tests__/languageContract.test.ts
+PASS __tests__/i18nFeatureModuleGenericKeys.test.ts
+PASS __tests__/atlasResponse.test.ts
+PASS __tests__/purchaseCheck.test.ts
+
+Test Suites: 5 passed, 5 total
+Tests:       3 skipped, 379 passed, 382 total
+Snapshots:   0 total
+Time:        2.174 s, estimated 3 s

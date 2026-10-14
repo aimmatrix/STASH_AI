@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
-import { resolveLanguage, setUserLanguageOverride, getCachedLanguage, captureLanguageRequest, assertLanguageRequestCurrent, setLanguageAccount } from '../lib/languageService';
+import { resolveLanguage, setUserLanguageOverride, getCachedLanguage, captureLanguageRequest, assertLanguageRequestCurrent, setLanguageAccount, withLanguageRequest } from '../lib/languageService';
 
 jest.mock('../lib/supabase', () => ({ supabase: { auth: { getSession: jest.fn() }, from: jest.fn() } }));
 jest.mock('expo-localization', () => ({ getLocales: () => [{ languageCode: 'en' }] }));
@@ -93,4 +93,44 @@ it('invalidates a previous sign-in session even for the same account and languag
     setLanguageAccount('fixture-a', true);
     expect(() => assertLanguageRequestCurrent(request)).toThrow('Language or account changed');
     expect(getCachedLanguage()?.code).toBe('nl');
+});
+
+
+it('times out a stalled profile save, retains the local choice, and lets a retry complete', async () => {
+    await resolveLanguage();
+    jest.useFakeTimers();
+    try {
+        (supabase.from as jest.Mock).mockImplementation(() => ({ update: () => ({ eq: () => new Promise(() => {}) }) }));
+        const saving = setUserLanguageOverride('nl');
+        const failure = expect(saving).rejects.toThrow('LANGUAGE_PROFILE_SAVE_FAILED');
+        await jest.advanceTimersByTimeAsync(10_001);
+        await failure;
+        expect(await AsyncStorage.getItem('@stashai:language:v2:fixture-a:pending')).toBe('nl');
+        (supabase.from as jest.Mock).mockImplementation(() => ({ update: () => ({ eq: async () => ({}) }) }));
+        await setUserLanguageOverride('fr');
+        expect(getCachedLanguage()?.code).toBe('fr');
+        expect(await AsyncStorage.getItem('@stashai:language:v2:fixture-a:pending')).toBeNull();
+    } finally { jest.useRealTimers(); }
+});
+
+
+it('does not install context built before a same-account reauthentication', async () => {
+    await resolveLanguage();
+    let finish!: () => void;
+    const install = jest.fn();
+    const build = withLanguageRequest(() => new Promise<{ balance: number }>(resolve => {
+        finish = () => resolve({ balance: 123.45 });
+    })).then(install);
+    const rejected = expect(build).rejects.toMatchObject({ name: 'AbortError' });
+    await Promise.resolve();
+    setLanguageAccount('fixture-a', true);
+    finish();
+    await rejected;
+    expect(install).not.toHaveBeenCalled();
+});
+
+it('installs context built wholly within the current account and language', async () => {
+    await resolveLanguage();
+    await expect(withLanguageRequest(async request => ({ accountId: request.accountId, code: request.code, currency: 'GBP', balance: 123.45 })))
+        .resolves.toEqual({ accountId: 'fixture-a', code: 'nl', currency: 'GBP', balance: 123.45 });
 });

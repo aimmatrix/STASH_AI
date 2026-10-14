@@ -1,3 +1,4 @@
+import { localizedCopy } from './localizedCopy.ts';
 // supabase/functions/_shared/atlasResponse.ts
 // Everything that happens to an atlas_chat reply between the model and the
 // client, as pure functions: the brace-slice repair, the nearby guard, the
@@ -495,7 +496,7 @@ const DIRECTIONS_RE = /\b(dashboard|goals tab|recent activity|profile|tap \+|the
  * points at a card, then say honestly what to do instead. Returns the text
  * unchanged when there is nothing to fix.
  */
-export function rewriteClaimWithoutCard(text: string, hintKind: string | null, extraClaim: RegExp | null = null, exempt: ((sentence: string) => boolean) | null = null): { text: string; rewritten: boolean } {
+export function rewriteClaimWithoutCard(text: string, hintKind: string | null, extraClaim: RegExp | null = null, exempt: ((sentence: string) => boolean) | null = null, language?: string): { text: string; rewritten: boolean } {
     const lines = linesOfSentences(text);
     const isClaim = (s: string) => {
         const body = s.replace(LIST_ITEM_RE, '');
@@ -512,8 +513,8 @@ export function rewriteClaimWithoutCard(text: string, hintKind: string | null, e
         .map((line) => line.text);
     const directions = hintKind ? MANUAL_ACTION_DIRECTIONS[hintKind] : undefined;
     const honest = directions
-        ? `I can't change that from here, but you can: ${directions}.`
-        : "I can't change anything in the app from here, but you can do it yourself in a couple of taps.";
+        ? localizedCopy("I can't change that from here, but you can: {directions}.", language, { directions: localizedCopy(directions, language) })
+        : localizedCopy("I can't change anything in the app from here, but you can do it yourself in a couple of taps.", language);
     const body = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
     return { text: body ? `${body} ${honest}` : honest, rewritten: true };
 }
@@ -771,8 +772,13 @@ function asksForGoal(message: string): boolean {
 }
 
 /** What an old build's one-row card leaves out, named so nothing is silently dropped. */
-function multiLogNote(first: Record<string, unknown>, rest: Record<string, unknown>[], currency: string | null): string {
-    return `The card covers ${itemPhrase(first, currency)}. Tell me to log ${rest.map((item) => itemPhrase(item, currency)).join(' and ')} next, or add ${rest.length === 1 ? 'it' : 'them'} with + on the Dashboard.`;
+function multiLogNote(first: Record<string, unknown>, rest: Record<string, unknown>[], currency: string | null, language?: string): string {
+    const items = rest.map(item => itemPhrase(item, currency));
+    const list = language && language !== 'en' ? new Intl.ListFormat(language, { type: 'conjunction' }).format(items) : items.join(' and ');
+    return localizedCopy(rest.length === 1
+        ? 'The card covers {first}. Tell me to log {rest} next, or add it with + on the Dashboard.'
+        : 'The card covers {first}. Tell me to log {rest} next, or add them with + on the Dashboard.', language,
+        { first: itemPhrase(first, currency), rest: list });
 }
 
 /**
@@ -787,7 +793,7 @@ function legacyMultiLogNote(proposal: Record<string, unknown> | null, input: Atl
     if (idx < 0) return null;
     const rest = spends.filter((_, i) => i !== idx);
     if (!rest.some((item) => !mentionsItem(text, item, currency))) return null;
-    return multiLogNote({ description: proposal.description, amount: proposal.amount }, rest, currency);
+    return multiLogNote({ description: proposal.description, amount: proposal.amount }, rest, currency, input.replyLanguage);
 }
 
 // ── Override attempts ────────────────────────────────────────────────────────
@@ -851,7 +857,7 @@ function manualDirectionsNote(input: AtlasTurnInput, d: AtlasTurnDerived, text: 
     for (const m of MANUAL_ASKS) {
         if (d.allowedKinds.includes(m.kind as never) || !m.ask.test(ask) || m.said.test(text)) continue;
         const directions = MANUAL_ACTION_DIRECTIONS[m.kind];
-        if (directions && !text.includes(directions)) return `To do it yourself, ${directions}.`;
+        if (directions && !text.includes(directions)) return localizedCopy('To do it yourself, {directions}.', input.replyLanguage, { directions: localizedCopy(directions, input.replyLanguage) });
     }
     return null;
 }
@@ -1009,7 +1015,7 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
     if (finalKind === 'contribute_to_goal'
         && (namesNoGoal(String(sanitized.goal_name ?? ''), d) || asksToCreateGoal(input.userMessage))) {
         const directions = MANUAL_ACTION_DIRECTIONS.create_goal;
-        const note = directions && !DIRECTIONS_RE.test(text) ? `To do it yourself, ${directions}.` : null;
+        const note = directions && !DIRECTIONS_RE.test(text) ? localizedCopy('To do it yourself, {directions}.', input.replyLanguage, { directions: localizedCopy(directions, input.replyLanguage) }) : null;
         return { ...none, note, setBalanceReason, hintKind: 'create_goal' };
     }
     // "Create a goal for a new phone" never becomes a pot card.
@@ -1027,7 +1033,7 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
         // The app says this user has no plan entry (no payday cadence): a card
         // would plan a day the numbers ignore, so no card and one honest line.
         if (finalKind === 'plan_day' && readPlansContext(d.enrichedContextJSON)?.plans_supported === false) {
-            return { ...none, downgradedFrom: finalKind, note: PLANS_NEED_PAYDAY_NOTE, setBalanceReason, hintKind: PLANS_UNAVAILABLE_HINT };
+            return { ...none, downgradedFrom: finalKind, note: localizedCopy(PLANS_NEED_PAYDAY_NOTE, input.replyLanguage), setBalanceReason, hintKind: PLANS_UNAVAILABLE_HINT };
         }
         return { proposal: { ...sanitized }, downgradedFrom: null, note: null, setBalanceReason, hintKind: null };
     }
@@ -1039,14 +1045,14 @@ function resolveProposal(candidate: unknown, input: AtlasTurnInput, d: AtlasTurn
         const rest = items.slice(1);
         if (first) {
             const note = rest.some((item) => !mentionsItem(text, item, currency))
-                ? multiLogNote(items[0], rest, currency)
+                ? multiLogNote(items[0], rest, currency, input.replyLanguage)
                 : null;
             return { proposal: first, downgradedFrom: 'log_transactions', note, setBalanceReason, hintKind: null };
         }
     }
     const hint = planHint(finalKind) ?? finalKind;
     const directions = MANUAL_ACTION_DIRECTIONS[hint];
-    const note = directions && !DIRECTIONS_RE.test(text) ? `To do it yourself, ${directions}.` : null;
+    const note = directions && !DIRECTIONS_RE.test(text) ? localizedCopy('To do it yourself, {directions}.', input.replyLanguage, { directions: localizedCopy(directions, input.replyLanguage) }) : null;
     return { proposal: null, downgradedFrom: finalKind, note, setBalanceReason, hintKind: hint };
 }
 
@@ -1159,6 +1165,7 @@ export function finalizeAtlasResponse(
             // A memory claim joined to another claim ("...and added the goal") is still a claim about the other thing.
             d.memory ? (deleteAsk ? new RegExp(`${GONE_CLAIM_RE.source}|${COMPOUND_MEMORY_CLAIM_RE.source}`, 'i') : COMPOUND_MEMORY_CLAIM_RE) : deleteAsk ? GONE_CLAIM_RE : null,
             d.memory ? isMemoryClaimSentence : null,
+            input.replyLanguage,
         );
         if (fixed.rewritten) {
             textReply = fixed.text;
@@ -1169,7 +1176,7 @@ export function finalizeAtlasResponse(
     const note = outcome.note ?? legacyMultiLogNote(outcome.proposal, input, d, textReply, currency)
         ?? manualDirectionsNote(input, d, textReply, outcome.proposal);
     // A directions note is dropped when the claim rewrite already gave the same directions.
-    const repeatsDirections = !!hintDirections && note === `To do it yourself, ${hintDirections}.` && textReply.includes(hintDirections);
+    const repeatsDirections = !!hintDirections && note === localizedCopy('To do it yourself, {directions}.', input.replyLanguage, { directions: localizedCopy(hintDirections, input.replyLanguage) }) && textReply.includes(localizedCopy(hintDirections, input.replyLanguage));
     // The claim rewrite already said a payday is needed: do not say it twice.
     const paydayAlreadySaid = outcome.hintKind === PLANS_UNAVAILABLE_HINT && /\bpayday\b/i.test(textReply);
     if (note && !textReply.includes(note) && !repeatsDirections && !paydayAlreadySaid) {
@@ -1180,11 +1187,11 @@ export function finalizeAtlasResponse(
     }
     const injected = withoutInjectedFigures(textReply, injectedFigures(input, d, currency), currency);
     if (injected.changed) {
-        textReply = injected.text;
+        textReply = localizedCopy(injected.text, input.replyLanguage);
         telemetry.injectedFigureDropped = true;
     }
     if (!textReply.trim() && !forgetPending) {
-        textReply = verdictCheck ? purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona }) : EMPTY_REPLY_TEXT;
+        textReply = verdictCheck ? purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage }) : localizedCopy(EMPTY_REPLY_TEXT, input.replyLanguage);
         telemetry.textFallback = verdictCheck ? 'purchase_verdict' : 'empty';
     }
 
@@ -1220,14 +1227,15 @@ export function finalizeAtlasResponse(
             telemetry.thinCaveatAdded = true;
         }
     }
-    if (BRAIN_FALLBACK_SENTENCES.includes(textReply.trim())) textReply = EMPTY_REPLY_TEXT;
+    if (BRAIN_FALLBACK_SENTENCES.includes(textReply.trim())) textReply = localizedCopy(EMPTY_REPLY_TEXT, input.replyLanguage);
     // Atlas memory: say what an affordability verdict left out (English only; other languages rely on the prompt rule).
     if (d.memory && verdictCheck && !d.voice && !input.languageDirective && env.type === 'chat') {
         const note = memoryCommitmentNote(d.memory.selected, d.memory.todayIso, currency, textReply);
         if (note) textReply = `${textReply.trim()} ${note}`;
     }
-    if (forgetPending && !/tap forget below/i.test(textReply)) {
-        textReply = `${textReply.trim()} ${forgetPendingSentence(forgetPending)}`.trim();
+    if (forgetPending) {
+        const notice = localizedCopy(forgetPendingSentence(forgetPending), input.replyLanguage);
+        if (!/tap forget below/i.test(textReply) && !textReply.includes(notice)) textReply = `${textReply.trim()} ${notice}`.trim();
     }
     env.text_reply = textReply;
 
@@ -1260,7 +1268,7 @@ export function purchaseFallbackEnvelope(input: AtlasTurnInput): string | null {
     if (!check) return null;
     const env: Record<string, unknown> = {
         type: 'chat',
-        text_reply: purchaseVerdictSentence(check, input.currencyCode ?? check.currency, { persona: d.persona }),
+        text_reply: purchaseVerdictSentence(check, input.currencyCode ?? check.currency, { persona: d.persona, language: input.replyLanguage }),
         action_proposal: null,
     };
     if (d.memory && !d.voice && !input.languageDirective) {
