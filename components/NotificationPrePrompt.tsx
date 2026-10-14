@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { accent, border, surface, text } from '../constants/designTokens';
 import { useAuth } from '../context/AuthContext';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
@@ -71,7 +71,7 @@ export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
     return (
         // In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class).
         <ScreenOverlay visible={visible} animationType="slide" onRequestClose={onDismiss}>
-            <View style={styles.backdrop}>
+            <View style={[styles.backdrop, { paddingTop: insets.top }]}>
                 <Pressable
                     ph-label="notif-prompt.dismiss"
                     style={StyleSheet.absoluteFill}
@@ -81,53 +81,61 @@ export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
                     accessible={false}
                 />
 
-                <View style={[styles.sheet, { paddingBottom: 34 + insets.bottom }]}>
-                    <View style={styles.preview}>
-                        <Image
-                            source={require('../assets/images/icon.png')}
-                            style={styles.appIcon}
-                            accessibilityIgnoresInvertColors
-                        />
-                        <View style={styles.previewText}>
-                            <View style={styles.previewTop}>
-                                <Text style={styles.previewApp} translate={false}>STASH</Text>
-                                <Text style={styles.previewTime} translate={false}>{timeLabel}</Text>
+                <View style={styles.sheet}>
+                    {/* Scrolls only when large text makes the sheet taller than the screen. */}
+                    <ScrollView
+                        style={styles.scroll}
+                        contentContainerStyle={[styles.sheetContent, { paddingBottom: 34 + insets.bottom }]}
+                        bounces={false}
+                        showsVerticalScrollIndicator={false}
+                    >
+                        <View style={styles.preview}>
+                            <Image
+                                source={require('../assets/images/icon.png')}
+                                style={styles.appIcon}
+                                accessibilityIgnoresInvertColors
+                            />
+                            <View style={styles.previewText}>
+                                <View style={styles.previewTop}>
+                                    <Text style={styles.previewApp} translate={false}>STASH</Text>
+                                    <Text style={styles.previewTime} translate={false}>{timeLabel}</Text>
+                                </View>
+                                <Text style={styles.previewTitle} translate={false}>{words.title}</Text>
+                                <Text style={styles.previewBody} translate={false}>{words.body}</Text>
                             </View>
-                            <Text style={styles.previewTitle} translate={false}>{words.title}</Text>
-                            <Text style={styles.previewBody} translate={false}>{words.body}</Text>
                         </View>
-                    </View>
 
-                    <View style={styles.copy}>
-                        <Text style={styles.heading}>One nudge each evening</Text>
-                        <Text style={styles.body}>
-                            Keeps your safe-to-spend right. We’ll also tell you before a bill or subscription charges.
-                        </Text>
-                    </View>
+                        <View style={styles.copy}>
+                            <Text style={styles.heading}>One nudge each evening</Text>
+                            <Text style={styles.body}>
+                                Keeps your safe-to-spend right. We’ll also tell you before a bill or subscription charges.
+                            </Text>
+                        </View>
 
-                    <View style={styles.actions}>
-                        <Pressable
-                            ph-label="notif-prompt.enable"
-                            style={[styles.primaryBtn, !ready && styles.primaryBtnWaiting]}
-                            onPress={() => onEnable(time)}
-                            disabled={!ready}
-                            accessibilityRole="button"
-                            accessibilityLabel={enableLabel}
-                            accessibilityState={{ disabled: !ready }}
-                        >
-                            <Text style={styles.primaryBtnText} translate={false}>{enableLabel}</Text>
-                        </Pressable>
+                        <View style={styles.actions}>
+                            <Pressable
+                                ph-label="notif-prompt.enable"
+                                style={[styles.primaryBtn, !ready && styles.primaryBtnWaiting]}
+                                onPress={() => onEnable(time)}
+                                disabled={!ready}
+                                accessibilityRole="button"
+                                accessibilityLabel={enableLabel}
+                                accessibilityState={{ disabled: !ready }}
+                            >
+                                <Text style={styles.primaryBtnText} translate={false}>{enableLabel}</Text>
+                            </Pressable>
 
-                        <Pressable
-                            ph-label="notif-prompt.skip"
-                            style={styles.secondaryBtn}
-                            onPress={onDismiss}
-                            accessibilityRole="button"
-                            accessibilityLabel="Skip for now"
-                        >
-                            <Text style={styles.secondaryBtnText}>Not now</Text>
-                        </Pressable>
-                    </View>
+                            <Pressable
+                                ph-label="notif-prompt.skip"
+                                style={styles.secondaryBtn}
+                                onPress={onDismiss}
+                                accessibilityRole="button"
+                                accessibilityLabel="Skip for now"
+                            >
+                                <Text style={styles.secondaryBtnText}>Not now</Text>
+                            </Pressable>
+                        </View>
+                    </ScrollView>
                 </View>
             </View>
         </ScreenOverlay>
@@ -146,6 +154,12 @@ const styles = StyleSheet.create({
         borderTopColor: border.hairline,
         borderTopLeftRadius: 28,
         borderTopRightRadius: 28,
+        maxHeight: '100%',
+    },
+    scroll: {
+        flexGrow: 0,
+    },
+    sheetContent: {
         paddingHorizontal: 24,
         paddingTop: 20,
         gap: 24,
@@ -212,7 +226,9 @@ const styles = StyleSheet.create({
         gap: 4,
     },
     primaryBtn: {
-        height: 54,
+        minHeight: 54,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
         borderRadius: 16,
         backgroundColor: accent.base,
         alignItems: 'center',
@@ -226,9 +242,11 @@ const styles = StyleSheet.create({
         color: accent.onAccent,
         fontSize: 16,
         fontWeight: '700',
+        textAlign: 'center',
     },
     secondaryBtn: {
-        height: 44,
+        minHeight: 44,
+        paddingVertical: 8,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -236,5 +254,6 @@ const styles = StyleSheet.create({
         color: text.secondary,
         fontSize: 15,
         fontWeight: '500',
+        textAlign: 'center',
     },
 });

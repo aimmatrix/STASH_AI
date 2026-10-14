@@ -4,6 +4,8 @@
  * 20:30 default), its preview shows the reminder's real words, and there is no
  * X button: "Not now" and the scrim are the ways out.
  */
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
@@ -85,4 +87,31 @@ it('a failed read resolves to the default and enables the button', async () => {
     await waitFor(() => expect(view.getByLabelText(expectedLabel(20, 30)).props.accessibilityState).toEqual({ disabled: false }));
     fireEvent.press(view.getByText(expectedLabel(20, 30)));
     expect(onEnable).toHaveBeenCalledWith({ hour: 20, minute: 30 });
+});
+
+// Large accessibility text: a fixed-height button clipped "Remind me at 20:30"
+// to "Remind me at 20:". Buttons must grow with their text, and the sheet must
+// scroll instead of pushing its top off the screen.
+describe('NotificationPrePrompt at large text sizes', () => {
+    const src = readFileSync(join(__dirname, '../components/NotificationPrePrompt.tsx'), 'utf8');
+    const block = (name: string) => src.slice(src.indexOf(`    ${name}: {`), src.indexOf('},', src.indexOf(`    ${name}: {`)));
+
+    test('buttons use a minimum height, never a fixed one', () => {
+        for (const name of ['primaryBtn', 'secondaryBtn']) {
+            expect(block(name)).toMatch(/minHeight:/);
+            expect(block(name)).not.toMatch(/(^|[^a-zA-Z])height:/m);
+        }
+    });
+
+    test('button labels are centred so a wrapped label still reads as one button', () => {
+        expect(block('primaryBtnText')).toMatch(/textAlign: 'center'/);
+        expect(block('secondaryBtnText')).toMatch(/textAlign: 'center'/);
+    });
+
+    test('the sheet scrolls and stays below the status bar', () => {
+        expect(src).toMatch(/<ScrollView[\s\S]*?style=\{styles\.scroll\}/);
+        expect(block('sheet')).toMatch(/maxHeight: '100%'/);
+        expect(block('scroll')).toMatch(/flexGrow: 0/);
+        expect(src).toMatch(/styles\.backdrop, \{ paddingTop: insets\.top \}/);
+    });
 });
