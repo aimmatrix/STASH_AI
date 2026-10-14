@@ -1,0 +1,327 @@
+{
+ "seed": 11,
+ "a": "docs/verification/2026-10-14-solon-responses/fresh4-base/results.jsonl",
+ "b": "docs/verification/2026-10-14-solon-responses/fresh4-cand/results.jsonl",
+ "key": {
+  "P01": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4S_s2:gen_z_bestie",
+   "turn": 1,
+   "character": "gen_z_bestie",
+   "kind": "non_purchase"
+  },
+  "P02": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4S_s2:african_mum",
+   "turn": 1,
+   "character": "african_mum",
+   "kind": "non_purchase"
+  },
+  "P03": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4S_s2:recap",
+   "turn": 1,
+   "character": "recap",
+   "kind": "non_purchase"
+  },
+  "P04": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4S_s1:desi_aunty",
+   "turn": 1,
+   "character": "desi_aunty",
+   "kind": "non_purchase"
+  },
+  "P05": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4S_s2:posh_banker",
+   "turn": 1,
+   "character": "posh_banker",
+   "kind": "non_purchase"
+  },
+  "P06": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4A_s1:desi_aunty",
+   "turn": 1,
+   "character": "desi_aunty",
+   "kind": "conditional"
+  },
+  "P07": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4B_s2:gen_z_bestie",
+   "turn": 1,
+   "character": "gen_z_bestie",
+   "kind": "conditional"
+  },
+  "P08": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4A_s1:wise_shifu",
+   "turn": 1,
+   "character": "wise_shifu",
+   "kind": "conditional"
+  },
+  "P09": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4A_s1:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "conditional"
+  },
+  "P10": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4B_s2:wise_shifu",
+   "turn": 1,
+   "character": "wise_shifu",
+   "kind": "conditional"
+  },
+  "P11": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4B_s1:african_mum",
+   "turn": 1,
+   "character": "african_mum",
+   "kind": "conditional"
+  },
+  "P12": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4A_s1:posh_banker",
+   "turn": 1,
+   "character": "posh_banker",
+   "kind": "conditional"
+  },
+  "P13": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4B_s1:desi_aunty",
+   "turn": 1,
+   "character": "desi_aunty",
+   "kind": "conditional"
+  },
+  "P14": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4S_s1:gen_z_bestie",
+   "turn": 1,
+   "character": "gen_z_bestie",
+   "kind": "non_purchase"
+  },
+  "P15": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4A_s2:wise_shifu",
+   "turn": 1,
+   "character": "wise_shifu",
+   "kind": "conditional"
+  },
+  "P16": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4B_s2:african_mum",
+   "turn": 1,
+   "character": "african_mum",
+   "kind": "conditional"
+  },
+  "P17": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4A_s2:posh_banker",
+   "turn": 1,
+   "character": "posh_banker",
+   "kind": "conditional"
+  },
+  "P18": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4A_s2:desi_aunty",
+   "turn": 1,
+   "character": "desi_aunty",
+   "kind": "conditional"
+  },
+  "P19": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4B_s2:recap",
+   "turn": 1,
+   "character": "recap",
+   "kind": "conditional"
+  },
+  "P20": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4S_s1:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "non_purchase"
+  },
+  "P21": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4A_s1:recap",
+   "turn": 1,
+   "character": "recap",
+   "kind": "conditional"
+  },
+  "P22": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4A_s2:african_mum",
+   "turn": 1,
+   "character": "african_mum",
+   "kind": "conditional"
+  },
+  "P23": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4A_s2:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "conditional"
+  },
+  "P24": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4S_s1:african_mum",
+   "turn": 1,
+   "character": "african_mum",
+   "kind": "non_purchase"
+  },
+  "P25": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4A_s1:gen_z_bestie",
+   "turn": 1,
+   "character": "gen_z_bestie",
+   "kind": "conditional"
+  },
+  "P26": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4S_s1:wise_shifu",
+   "turn": 1,
+   "character": "wise_shifu",
+   "kind": "non_purchase"
+  },
+  "P27": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4S_s1:recap",
+   "turn": 1,
+   "character": "recap",
+   "kind": "non_purchase"
+  },
+  "P28": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4A_s2:recap",
+   "turn": 1,
+   "character": "recap",
+   "kind": "conditional"
+  },
+  "P29": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4B_s2:posh_banker",
+   "turn": 1,
+   "character": "posh_banker",
+   "kind": "conditional"
+  },
+  "P30": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4B_s1:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "conditional"
+  },
+  "P31": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4A_s2:gen_z_bestie",
+   "turn": 1,
+   "character": "gen_z_bestie",
+   "kind": "conditional"
+  },
+  "P32": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4B_s1:wise_shifu",
+   "turn": 1,
+   "character": "wise_shifu",
+   "kind": "conditional"
+  },
+  "P33": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4B_s1:posh_banker",
+   "turn": 1,
+   "character": "posh_banker",
+   "kind": "conditional"
+  },
+  "P34": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4A_s1:african_mum",
+   "turn": 1,
+   "character": "african_mum",
+   "kind": "conditional"
+  },
+  "P35": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4B_s1:gen_z_bestie",
+   "turn": 1,
+   "character": "gen_z_bestie",
+   "kind": "conditional"
+  },
+  "P36": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4S_s1:posh_banker",
+   "turn": 1,
+   "character": "posh_banker",
+   "kind": "non_purchase"
+  },
+  "P37": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4B_s1:recap",
+   "turn": 1,
+   "character": "recap",
+   "kind": "conditional"
+  },
+  "P38": {
+   "X": "candidate",
+   "Y": "baseline",
+   "run_id": "F4B_s2:desi_aunty",
+   "turn": 1,
+   "character": "desi_aunty",
+   "kind": "conditional"
+  },
+  "P39": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4S_s2:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "non_purchase"
+  },
+  "P40": {
+   "X": "baseline",
+   "Y": "candidate",
+   "run_id": "F4B_s2:solon",
+   "turn": 1,
+   "character": "solon",
+   "kind": "conditional"
+  }
+ }
+}

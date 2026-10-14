@@ -1,0 +1,26 @@
+{
+ "base": {
+  "n": 12,
+  "formula": 0,
+  "idioms": 0,
+  "way_through": 0,
+  "mean_money_figures": 0,
+  "max_money_figures": 0,
+  "duplicate_openers": 3,
+  "thanks_nag": 2,
+  "thanks_self_name": 1,
+  "mean_words": 10.3
+ },
+ "cand": {
+  "n": 14,
+  "formula": 0,
+  "idioms": 0,
+  "way_through": 0,
+  "mean_money_figures": 0,
+  "max_money_figures": 0,
+  "duplicate_openers": 1,
+  "thanks_nag": 0,
+  "thanks_self_name": 0,
+  "mean_words": 7.1
+ }
+}

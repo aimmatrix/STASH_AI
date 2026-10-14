@@ -1,0 +1,22 @@
+{
+ "base": {
+  "n": 28,
+  "formula": 14,
+  "idioms": 13,
+  "way_through": 7,
+  "mean_money_figures": 2.79,
+  "max_money_figures": 4,
+  "duplicate_openers": 0,
+  "mean_words": 51.7
+ },
+ "cand": {
+  "n": 28,
+  "formula": 9,
+  "idioms": 1,
+  "way_through": 13,
+  "mean_money_figures": 2.29,
+  "max_money_figures": 4,
+  "duplicate_openers": 0,
+  "mean_words": 52
+ }
+}

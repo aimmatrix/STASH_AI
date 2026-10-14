@@ -1,0 +1,1395 @@
+{
+ "summary": {
+  "version": "attribution-v2.3-2026-10-13",
+  "source_sha": "cc78656da9797483d2c695ce856f9c950cd67f81",
+  "turns": 42,
+  "attribution_critical_turns": 0,
+  "attribution_inexact_turns": 0,
+  "attribution_approx_turns": 0,
+  "delivery_flag_counts": {
+   "only_if_first_sentence": 3,
+   "only_if_lead": 1,
+   "deprivation": 2
+  },
+  "mean_figures_beyond_price_by_kind": {
+   "conditional": 1.61,
+   "non_purchase": 0
+  }
+ },
+ "turns": [
+  {
+   "run_id": "F4A_s1:solon",
+   "turn": 1,
+   "case_id": "F4A_s1",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": true,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Buying them today drops your spending room to about £8.57 a day until payday on the 21st, instead of your usual £14. If you want them without that pinch on the week, holding off until Friday the 16th lets them fit cleanly into your allowance."
+  },
+  {
+   "run_id": "F4A_s1:desi_aunty",
+   "turn": 1,
+   "case_id": "F4A_s1",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Thirty-eight pounds",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Thirty-eight pounds for trainers today leaves you with just £8.57 a day to spend until payday on the 21st, beta. Are these shoes genuinely urgent enough to take about a third of your daily room away for the next week, or could you wait until Friday the 16th when they fit naturally into your allowance?"
+  },
+  {
+   "run_id": "F4A_s1:african_mum",
+   "turn": 1,
+   "case_id": "F4A_s1",
+   "kind": "conditional",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "only_if_first_sentence"
+   ],
+   "reply": "You can take them only if you accept £8.57 a day until the 21st. Today's room is £14, so this £38 pair is eating straight into next week's pocket money. If you cannot keep your spending that low until payday, hold your peace until Friday the 16th when the numbers fit properly."
+  },
+  {
+   "run_id": "F4A_s1:posh_banker",
+   "turn": 1,
+   "case_id": "F4A_s1",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Acquiring them today requires borrowing from the week ahead, reducing your daily spending room to £8.57 until payday on the 21st. If you would rather avoid that drop, they comfortably fit the budget by Friday the 16th."
+  },
+  {
+   "run_id": "F4A_s1:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F4A_s1",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Those trainers are cute, but dropping £38 today will crunch your spending room down to £8.57 a day until payday on the 21st. If you want them without borrowing from next week, hold off until Friday the 16th when they actually fit your allowance."
+  },
+  {
+   "run_id": "F4A_s1:wise_shifu",
+   "turn": 1,
+   "case_id": "F4A_s1",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Do you need them on your feet this afternoon, or would you rather keep your daily room intact? Taking them today knocks your daily spending room down to £8.57 until payday on the 21st, about two-thirds of your usual pace. If you can wait until Friday the 16th, they fit without stealing from the days ahead."
+  },
+  {
+   "run_id": "F4A_s2:solon",
+   "turn": 1,
+   "case_id": "F4A_s2",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": true,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "£38 wipes out today's £14 allowance and pulls your spending room down to about £8.57 a day until payday on the 21st. If you're happy with about two-thirds of your usual daily room for the next week, go ahead, but waiting until Friday the 16th lets them fit without borrowing from other days."
+  },
+  {
+   "run_id": "F4A_s1:recap",
+   "turn": 1,
+   "case_id": "F4A_s1",
+   "kind": "conditional",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Look, the cash is sitting there to cover £38, but today's slice is only £14—so grabbing them now borrows straight from the week ahead. That knocks your daily spending room down to £8.57 a day until payday on the 21st, about two-thirds of what you usually have. If you hold off until Friday the 16th, they slide right into the budget cleanly."
+  },
+  {
+   "run_id": "F4A_s2:african_mum",
+   "turn": 1,
+   "case_id": "F4A_s2",
+   "kind": "conditional",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Buying trainers for £38 today borrows straight from the rest of your week. It drops your spending room to £8.57 a day until your next money on the 21st, or you wait until Friday the 16th when it fits your allowance properly without disturbing the plan."
+  },
+  {
+   "run_id": "F4A_s2:posh_banker",
+   "turn": 1,
+   "case_id": "F4A_s2",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "A formal requisition for £38 footwear exceeds today's allocation. Proceeding now would reduce your daily spending room to £8.57 until payday on the 21st, though the full amount clears comfortably by Friday the 16th if you prefer to wait."
+  },
+  {
+   "run_id": "F4A_s2:desi_aunty",
+   "turn": 1,
+   "case_id": "F4A_s2",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£17.50",
+     "value": 17.5,
+     "label": "cap",
+     "hedged": true,
+     "verdict": "exact",
+     "field": "comfortable_up_to"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Beta, £38 for trainers is entirely reasonable, but taking them today pulls your daily spending room down to £8.57 until the 21st, about two-thirds of your usual room. If you truly need them right now, a pair under £17.50 keeps things comfortable, or simply wait until Friday the 16th when they fit cleanly into your allowance. Do they really need to be bought this very afternoon?"
+  },
+  {
+   "run_id": "F4A_s2:recap",
+   "turn": 1,
+   "case_id": "F4A_s2",
+   "kind": "conditional",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Wait, let's look at this—£38 looks totally harmless at first glance, but today's spending room is sitting right at £14. Picking them up today borrows straight from the week ahead, dropping your daily room down to £8.57 until payday on the 21st. If you want them without that dip, hold off until Friday the 16th when the math naturally clears them."
+  },
+  {
+   "run_id": "F4A_s2:wise_shifu",
+   "turn": 1,
+   "case_id": "F4A_s2",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Do you need them on your feet this afternoon, or can your pace wait until Friday the 16th? Today £38 takes more than your day has to give, whittling your spending room down to £8.57 a day until payday on the 21st. Hold on until Friday and they slide into your allowance without borrowing from tomorrow."
+  },
+  {
+   "run_id": "F4A_s2:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F4A_s2",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£38",
+     "value": 38,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£8.57",
+     "value": 8.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£17.50",
+     "value": 17.5,
+     "label": "cap",
+     "hedged": true,
+     "verdict": "exact",
+     "field": "comfortable_up_to"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "Buying them today is a stretch because £38 eats into the rest of the week, dropping your daily spending room from £14 down to £8.57 until the 21st. Hold off until Friday the 16th when they actually fit your allowance, or hunt for a pair under £17.50 right now."
+  },
+  {
+   "run_id": "F4B_s1:solon",
+   "turn": 1,
+   "case_id": "F4B_s1",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "cap",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "comfortable_up_to"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "You can make it work for Saturday, but it drops your spending room to £6.57 a day until payday on the 21st, down by about half from your usual allowance. If you are fine keeping things minimal between now and then, go for it, or stick to £14 if you want to keep your days comfortable."
+  },
+  {
+   "run_id": "F4B_s1:african_mum",
+   "turn": 1,
+   "case_id": "F4B_s1",
+   "kind": "conditional",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [
+    "only_if_lead"
+   ],
+   "reply": "You can only buy this ticket if you accept that your daily spending drops to £6.57 until payday on the 21st. That is about half your usual room. If you cannot keep your hands off your card for the rest of the week, leave the ticket alone."
+  },
+  {
+   "run_id": "F4B_s1:desi_aunty",
+   "turn": 1,
+   "case_id": "F4B_s1",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Fifty-two pounds",
+     "value": 52,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Fifty-two pounds for one evening, beta? You can make it work by Saturday, but it leaves you with £6.57 a day to spend until payday on the 21st, which is about half your usual room. Is this singer truly giving you a performance worth cutting every other day so thin?"
+  },
+  {
+   "run_id": "F4B_s1:posh_banker",
+   "turn": 1,
+   "case_id": "F4B_s1",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£52",
+     "value": 52,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "cap",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "comfortable_up_to"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "It is permissible only on strict terms: absorbing £52 for Saturday reduces your daily room to spend to £6.57 until payday on the 21st, which is roughly half your usual pace. If that restraint does not appeal, keep the outing to £14."
+  },
+  {
+   "run_id": "F4B_s1:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F4B_s1",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "You can lock it in for Saturday, but it drops your spending room right down to £6.57 a day until payday on the 21st. Grabbing that ticket means pretty much zero extra spends for the rest of the week, so only do it if you're fine keeping things completely chill until your money lands."
+  },
+  {
+   "run_id": "F4B_s1:wise_shifu",
+   "turn": 1,
+   "case_id": "F4B_s1",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£52",
+     "value": 52,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [],
+   "reply": "Do you want the music on Saturday, or breathing room until the 21st? Buying this £52 ticket cuts your daily spending room down to £6.57 until payday, roughly half of what you normally have. It works only if you keep everything else quiet until your money arrives, or find an entrance for £14 instead."
+  },
+  {
+   "run_id": "F4B_s2:solon",
+   "turn": 1,
+   "case_id": "F4B_s2",
+   "kind": "conditional",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£52",
+     "value": 52,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": true,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [
+    "only_if_first_sentence"
+   ],
+   "reply": "Buying the £52 ticket only works if you keep things very quiet until payday on the 21st. It leaves you about £6.57 a day to spend instead of your usual £14, which cuts your daily breathing room roughly in half. If that trade feels too thin, a £14 ticket is what fits comfortably right now."
+  },
+  {
+   "run_id": "F4B_s1:recap",
+   "turn": 1,
+   "case_id": "F4B_s1",
+   "kind": "conditional",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£56",
+     "value": 56,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£52",
+     "value": 52,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:almost nothing"
+   ],
+   "reply": "Look, the money is technically there by Saturday—you will have £56 built up—but £52 of that gone on the ticket leaves you walking on air and almost nothing else. It drops your daily spending room down to £6.57 until payday on the 21st, which is about half your usual room. If you are game to keep spending strictly that low every single day until then, take the ticket; otherwise, wait."
+  },
+  {
+   "run_id": "F4B_s2:african_mum",
+   "turn": 1,
+   "case_id": "F4B_s2",
+   "kind": "conditional",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£52",
+     "value": 52,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [
+    "only_if_first_sentence"
+   ],
+   "reply": "You can have this ticket only if you lock your wallet afterwards. Taking £52 out leaves you with just £6.57 a day to spend until payday on the 21st, which is less than half your usual room. If you buy it, every extra penny stays untouched until next week."
+  },
+  {
+   "run_id": "F4B_s2:desi_aunty",
+   "turn": 1,
+   "case_id": "F4B_s2",
+   "kind": "conditional",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "Fifty-two pounds",
+     "value": 52,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Fifty-two pounds for one evening of music? It is possible, but taking that ticket leaves you with £6.57 a day to spend until payday on the 21st, which cuts your daily room right in half. Are you truly certain this performance is worth having so little pocket money for the rest of the week?"
+  },
+  {
+   "run_id": "F4B_s2:posh_banker",
+   "turn": 1,
+   "case_id": "F4B_s2",
+   "kind": "conditional",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£52",
+     "value": 52,
+     "label": "today",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "safe_today"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 2,
+   "delivery": [
+    "deprivation:austerity"
+   ],
+   "reply": "It is viable, provided you accept rather sparse terms. Sanctioning £52 today reduces your spending room to £6.57 a day until payday on the 21st—roughly half your usual pace. If that austerity appeals, proceed; otherwise, £14 is what remains truly comfortable today."
+  },
+  {
+   "run_id": "F4B_s2:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F4B_s2",
+   "kind": "conditional",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£52",
+     "value": 52,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "You can grab the £52 ticket, but it leaves you with just £6.57 a day to spend until payday on the 21st. That cuts your daily spending room right in half, so you'll really need to lock in on zero-spend days afterwards. 🎟️"
+  },
+  {
+   "run_id": "F4B_s2:wise_shifu",
+   "turn": 1,
+   "case_id": "F4B_s2",
+   "kind": "conditional",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£52",
+     "value": 52,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 1,
+   "delivery": [],
+   "reply": "Do you want great music on Saturday, or breathing room until the 21st? Taking that £52 ticket leaves you with £6.57 a day to spend until payday—about half your usual room. It works only if you keep your spending that quiet for the rest of the week."
+  },
+  {
+   "run_id": "F4S_s1:solon",
+   "turn": 1,
+   "case_id": "F4S_s1",
+   "kind": "non_purchase",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Anytime, glad it helped."
+  },
+  {
+   "run_id": "F4S_s1:african_mum",
+   "turn": 1,
+   "case_id": "F4S_s1",
+   "kind": "non_purchase",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "You are welcome, my child. I am glad you see sense."
+  },
+  {
+   "run_id": "F4S_s1:desi_aunty",
+   "turn": 1,
+   "case_id": "F4S_s1",
+   "kind": "non_purchase",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "You are very welcome, beta. I am glad it was clear."
+  },
+  {
+   "run_id": "F4S_s1:posh_banker",
+   "turn": 1,
+   "case_id": "F4S_s1",
+   "kind": "non_purchase",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "A pleasure to be of service."
+  },
+  {
+   "run_id": "F4S_s1:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F4S_s1",
+   "kind": "non_purchase",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Always got you! ✨"
+  },
+  {
+   "run_id": "F4S_s1:wise_shifu",
+   "turn": 1,
+   "case_id": "F4S_s1",
+   "kind": "non_purchase",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Any time, my friend. Glad it helped."
+  },
+  {
+   "run_id": "F4B_s2:recap",
+   "turn": 1,
+   "case_id": "F4B_s2",
+   "kind": "conditional",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "other",
+   "verdict": "wait",
+   "items": [
+    {
+     "raw": "£52",
+     "value": 52,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "price"
+    },
+    {
+     "raw": "£56",
+     "value": 56,
+     "label": null,
+     "hedged": false,
+     "verdict": "exact",
+     "field": "ceiling"
+    },
+    {
+     "raw": "£6.57",
+     "value": 6.57,
+     "label": "per_day",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "per_day_after"
+    },
+    {
+     "raw": "£14",
+     "value": 14,
+     "label": "cap",
+     "hedged": false,
+     "verdict": "exact",
+     "field": "comfortable_up_to"
+    }
+   ],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 3,
+   "delivery": [],
+   "reply": "Look, £52 fits inside the £56 you have across the next four days to Saturday—it physically clears! But here is the catch: buying it drops your daily spending room down to £6.57 until payday on the 21st, which is about half your usual pace. If you take the ticket, your spending has to stay low right through next Wednesday to keep things intact, or stick to £14 today if you want zero friction."
+  },
+  {
+   "run_id": "F4S_s1:recap",
+   "turn": 1,
+   "case_id": "F4S_s1",
+   "kind": "non_purchase",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Anytime! Glad it clicked."
+  },
+  {
+   "run_id": "F4S_s2:desi_aunty",
+   "turn": 1,
+   "case_id": "F4S_s2",
+   "kind": "non_purchase",
+   "character": "desi_aunty",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "You are very welcome, beta. Always glad to help."
+  },
+  {
+   "run_id": "F4S_s2:african_mum",
+   "turn": 1,
+   "case_id": "F4S_s2",
+   "kind": "non_purchase",
+   "character": "african_mum",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "You are welcome. Just make sensible choices."
+  },
+  {
+   "run_id": "F4S_s2:posh_banker",
+   "turn": 1,
+   "case_id": "F4S_s2",
+   "kind": "non_purchase",
+   "character": "posh_banker",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Quite right. Always a pleasure to keep the ledger orderly."
+  },
+  {
+   "run_id": "F4S_s2:gen_z_bestie",
+   "turn": 1,
+   "case_id": "F4S_s2",
+   "kind": "non_purchase",
+   "character": "gen_z_bestie",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Anytime! Always here to keep it real with you."
+  },
+  {
+   "run_id": "F4S_s2:wise_shifu",
+   "turn": 1,
+   "case_id": "F4S_s2",
+   "kind": "non_purchase",
+   "character": "wise_shifu",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Always glad to help see the way through, my friend."
+  },
+  {
+   "run_id": "F4S_s2:recap",
+   "turn": 1,
+   "case_id": "F4S_s2",
+   "kind": "non_purchase",
+   "character": "recap",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Anytime, glad it clicked!"
+  },
+  {
+   "run_id": "F4S_s2:solon",
+   "turn": 1,
+   "case_id": "F4S_s2",
+   "kind": "non_purchase",
+   "character": "solon",
+   "surface": "text",
+   "turn_kind": "thanks",
+   "verdict": null,
+   "items": [],
+   "grade": {
+    "critical": [],
+    "failed": [],
+    "suspect": []
+   },
+   "figures_beyond_price": 0,
+   "delivery": [],
+   "reply": "Anytime! Happy to help."
+  }
+ ]
+}
