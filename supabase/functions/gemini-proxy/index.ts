@@ -72,7 +72,7 @@ import { jsonTextReply, roastFloorDecision, shouldRetryBlockedRoast, strictReply
 import { GeminiRestClient } from '../_shared/geminiRest.ts';
 import { clientBuildMeta, geminiResponseText, mergeMeta, type AiCallOutcome } from '../_shared/aiTelemetry.ts';
 import { fetchUserSignals, renderWhisperFacts, summarizeSignalsForTelemetry, type UserSignals, type UserSignalsDb } from '../_shared/userSignals.ts';
-import { languageDirective, languageDirectiveOrEnglishLock, makeProfileLanguageGetter } from '../_shared/language.ts';
+import { languageDirective, languageDirectiveOrEnglishLock, makeProfileLanguageGetter, normalizeLanguageCode } from '../_shared/language.ts';
 import { withTimeout } from '../_shared/withTimeout.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { personaCore, personaIdentity } from '../_shared/personaCore.ts';
@@ -2057,6 +2057,8 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     : 'solon';
                 const coachIntensity = await getProfileCoachIntensity();
                 const atlasLanguageDirective = await languageDirectiveForUser({ lockEnglish: true });
+                // Deterministic fallback copy follows the profile language only (no per-turn override).
+                const atlasProfileLanguage = normalizeLanguageCode(await getProfileLanguage()) || 'en';
                 // Started right after auth; by now it has usually settled.
                 const userSignals = userSignalsPromise ? await userSignalsPromise : null;
                 const memoryLoaded = memoryLoad ? await memoryLoad : null;
@@ -2116,7 +2118,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         coachIntensity === 'roast' ? await getProfileSwearingConfirmedAt() : null,
                     ),
                     languageDirective: atlasLanguageDirective,
-                    replyLanguage: atlasReplyLanguage,
+                    replyLanguage: atlasProfileLanguage,
                     now: Date.now(),
                     clientCaps: payload.client_caps,
                     userSignals,
