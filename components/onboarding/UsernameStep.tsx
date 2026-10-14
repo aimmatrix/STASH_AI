@@ -72,7 +72,7 @@ const MSG_SAVE_FAILED = 'Couldn’t save. Check your connection and try again.';
 const MSG_FREE = 'That one’s free.';
 const MSG_HAS_ONE = 'You already have a username. You can change it later in Profile.';
 
-function track(step: 'username' | 'username_skipped') {
+function markStep(step: 'username' | 'username_skipped') {
     try { Analytics.onboardingStepCompleted(step); } catch { /* analytics never blocks sign-up */ }
 }
 
@@ -219,14 +219,14 @@ export function UsernameStep({ planSaved, onFinish }: UsernameStepProps) {
         }
         if (done) {
             try { await refreshProfile(); } catch { /* the profile re-reads on its own */ }
-            track('username');
+            markStep('username');
             finish();
         }
     }, [value, status.kind, userId, refreshProfile, finish]);
 
     const onNotNow = useCallback(() => {
         if (saving.current) return;
-        track('username_skipped');
+        markStep('username_skipped');
         finish();
     }, [finish]);
 

@@ -236,13 +236,15 @@ describe('Save', () => {
 describe('onboarding route', () => {
     const route = readFileSync(join(__dirname, '../app/(auth)/onboarding.tsx'), 'utf8');
 
-    it('runs plan -> username -> offer -> remind', () => {
-        expect(route).toMatch(/'plan' \| 'username' \| 'offer' \| 'remind'/);
+    it('runs plan -> username -> offer -> bank -> remind', () => {
+        expect(route).toMatch(/'plan' \| 'username' \| 'offer' \| 'bank' \| 'remind'/);
         expect(route).toMatch(/setPlanSaved\(saved\); setStep\('username'\)/);
         expect(route).toMatch(/<UsernameStep planSaved=\{planSaved\} onFinish=\{\(\) => setStep\('offer'\)\}/);
+        expect(route).toMatch(/setStep\('bank'\)/);
         expect(route).toMatch(/setStep\('remind'\)/);
         expect(route.indexOf('<UsernameStep')).toBeLessThan(route.indexOf('<OfferStep'));
-        expect(route.indexOf('<OfferStep')).toBeLessThan(route.indexOf('<ReminderStep'));
+        expect(route.indexOf('<OfferStep')).toBeLessThan(route.indexOf('<BankLinkStep'));
+        expect(route.indexOf('<BankLinkStep')).toBeLessThan(route.indexOf('<ReminderStep'));
     });
 
     it('leaves the legacy gate untouched', () => {

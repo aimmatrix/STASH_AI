@@ -65,7 +65,11 @@ describe('language contract', () => {
     });
     it('routes roast with a stable intent, not the translated wording', () => {
         const chat = readFileSync(join(__dirname,'../app/assistant/[id].tsx'),'utf8');
-        expect(chat).toContain("autoAskIntentRef.current === 'roast'");
+        // The fire effect decides by the ask's stable intent id, and the roast
+        // arm passes that id, so a language change between arm and fire cannot
+        // turn the roast into a plain chat.
+        expect(chat).toContain("ask.intentId === 'atlas.roast'");
+        expect(chat).toContain("'atlas.roast');");
         expect(chat).not.toContain('pendingRoastSeedRef.current === firing');
     });
 });
