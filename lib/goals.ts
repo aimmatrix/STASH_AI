@@ -299,3 +299,46 @@ export async function rescheduleGoal(goalId: string, dayKey: string): Promise<bo
     emitDashboardInvalidate('goal-rescheduled');
     return true;
 }
+
+export type UpdateGoalTargetResult =
+    | { ok: true; targetAmount: number; currentAmount: number; completedAt: string | null }
+    | { ok: false; reason: 'not_allowed' | 'failed' };
+
+/**
+ * Change a goal's target (Goal detail › Edit target). ONLY target_amount is
+ * written: the saved balance and history never move. The completed_at trigger
+ * re-derives "reached" from the new target. Ownership is enforced by the
+ * goals_owner_update RLS policy; `.select` turns a write it silently skipped
+ * (a member of someone else's shared goal) into 'not_allowed', never a fake
+ * success. Callers validate the amount first (lib/goalTarget parseGoalTarget).
+ */
+export async function updateGoalTarget(goalId: string, targetAmount: number): Promise<UpdateGoalTargetResult> {
+    if (!goalId || !(targetAmount > 0)) return { ok: false, reason: 'failed' };
+    try {
+        const { data, error } = await supabase
+            .from('goals')
+            .update({ target_amount: targetAmount })
+            .eq('id', goalId)
+            .select('id, target_amount, current_amount, completed_at');
+        if (error) {
+            console.error('[goals] Failed to change the target:', error);
+            return { ok: false, reason: 'failed' };
+        }
+        const row = data?.[0] as
+            | { target_amount: number | string | null; current_amount: number | string | null; completed_at: string | null }
+            | undefined;
+        if (!row) return { ok: false, reason: 'not_allowed' };
+        emitGoalsChanged({ goalId, reason: 'updated' });
+        // The target sets how much a dated goal holds back from today's number.
+        emitDashboardInvalidate('goal-target');
+        return {
+            ok: true,
+            targetAmount: Number(row.target_amount) || targetAmount,
+            currentAmount: Number(row.current_amount) || 0,
+            completedAt: row.completed_at ?? null,
+        };
+    } catch (error) {
+        console.error('[goals] Failed to change the target:', error);
+        return { ok: false, reason: 'failed' };
+    }
+}
