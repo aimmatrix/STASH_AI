@@ -666,7 +666,7 @@ describe('exits', () => {
         expect(last('expense_capture_result')).not.toHaveProperty('after_journey_end');
     });
 
-    it('Add an expense by hand: switched_task to manual_entry', async () => {
+    it('Type it in: switched_task to manual_entry', async () => {
         await renderScreen();
         await act(async () => {
             fireEvent.press(screen.getByTestId('scan-add-by-hand'));

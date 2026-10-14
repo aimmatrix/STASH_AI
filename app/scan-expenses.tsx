@@ -11,8 +11,8 @@ import * as Haptics from 'expo-haptics';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-    ArrowDownLeft, ArrowLeft, Check, CheckCircle2, ChevronDown, Images,
-    ScanLine, Smartphone, TriangleAlert, Users, X,
+    ArrowDownLeft, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, FileText,
+    PenLine, Plus, TriangleAlert, Users, X,
 } from 'lucide-react-native';
 import { NavigationContext } from '@react-navigation/native';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -61,16 +61,22 @@ import {
 import { logDelayBucket, safeEmit, type ErrorCode } from '../lib/analyticsPolicy';
 import type { CorrectedField } from '../lib/analyticsCatalogue';
 
+// The navy ramp of constants/designTokens (the "Stash AI Screens" redesign),
+// adopted for the whole scanner when its pick step was redesigned (2026-10-14).
 const COLORS = {
-    bg: '#111827',
-    surface: '#1F2937',
-    field: '#111827',
-    border: '#374151',
+    bg: '#0b1220',
+    surface: '#121b2c',
+    field: '#0b1220',
+    border: 'rgba(148,163,184,0.16)',
     borderSoft: '#222222',
     text: '#FFFFFF',
-    textMuted: '#9CA3AF',
+    textSoft: '#CBD5E1',
+    textMuted: '#94A3B8',
     textFaint: '#666666',
     emerald: '#10B981',
+    emeraldLight: '#34D399',
+    /** Label on a filled emerald surface (designTokens accent.onAccent). */
+    onEmerald: '#04140E',
     amber: '#F59E0B',
     rose: '#EF4444',
 };
@@ -884,15 +890,14 @@ export default function ScanExpensesScreen() {
                         leaveScanner();
                         journeyRef.current?.end({ exitVia: 'header_back' });
                     }}
-                    style={styles.headerBtn}
-                    hitSlop={10}
+                    style={styles.headerBackBtn}
+                    hitSlop={6}
                     accessibilityRole="button"
                     accessibilityLabel="Go back"
                 >
-                    <ArrowLeft color={COLORS.text} size={22} />
+                    <ChevronLeft color={COLORS.text} size={22} />
                 </Pressable>
                 <View style={styles.headerTitleWrap}>
-                    <ScanLine color={COLORS.emerald} size={18} />
                     <Text style={styles.headerTitle}>Scan transactions</Text>
                 </View>
                 <View style={styles.headerBtn} />
@@ -907,21 +912,41 @@ export default function ScanExpensesScreen() {
             <ProGate featureKey="scanReceipts" isPro={scanOpen}>
                 {step === 'pick' && (
                     <ScrollView contentContainerStyle={styles.pickContent} showsVerticalScrollIndicator={false}>
-                        <View style={styles.heroRing}>
-                            <Smartphone color={COLORS.emerald} size={34} strokeWidth={1.6} />
+                        {/* Design C (2026-10-14): one sentence, then one big tile
+                            that IS the main action, then the other ways in as
+                            equal small tiles. */}
+                        <View style={styles.pickIntro}>
+                            <Text style={styles.heroTitle}>Add transactions from your bank app</Text>
+                            <Text style={styles.heroBody}>
+                                Pick screenshots of the transaction list. You check them before anything is saved.
+                            </Text>
                         </View>
-                        {/* One job, said once: screenshots in, reviewed rows out.
-                            No "end of the day" — any recent transactions work. */}
-                        <Text style={styles.heroTitle}>Add transactions from your bank app</Text>
-                        <Text style={styles.heroBody}>
-                            Choose screenshots of your bank app’s transaction list. Check what we found, then save.
-                        </Text>
-                        <Text style={styles.heroFinePrint} translate={false}>
-                            {fillTokens(
-                                translateUiString('Up to {count} screenshots. Dates up to a year back. Screenshots are read, then discarded.'),
-                                { '{count}': String(MAX_SCAN_SCREENSHOTS) },
-                            )}
-                        </Text>
+
+                        <Pressable
+                            ph-label="scan.choose"
+                            style={styles.pickTile}
+                            onPress={() => handlePickAndScan('library')}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Choose screenshots')}
+                            testID="scan-choose-screenshots"
+                        >
+                            <View style={styles.pickStack} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                                <View style={[styles.pickShot, styles.pickShotLeft]} />
+                                <View style={[styles.pickShot, styles.pickShotFront]}>
+                                    <View style={styles.pickPlus}>
+                                        <Plus size={18} color={COLORS.onEmerald} strokeWidth={3} />
+                                    </View>
+                                </View>
+                                <View style={[styles.pickShot, styles.pickShotRight]} />
+                            </View>
+                            <Text style={styles.pickTileTitle}>Choose screenshots</Text>
+                            <Text style={styles.pickTileMeta} translate={false}>
+                                {fillTokens(
+                                    translateUiString('Up to {count} · up to a year back · never stored'),
+                                    { '{count}': String(MAX_SCAN_SCREENSHOTS) },
+                                )}
+                            </Text>
+                        </Pressable>
 
                         {/* The access rule before any picking: a free user sees
                             what is left and what happens after it. */}
@@ -930,39 +955,27 @@ export default function ScanExpensesScreen() {
                                 {`${freeLeftLabel} ${translateUiString('After that, scanning needs Stash Pro.')}`}
                             </Text>
                         )}
-                        <Pressable ph-label="scan.choose" style={styles.primaryBtn} onPress={() => handlePickAndScan('library')} accessibilityRole="button" accessibilityLabel={translateUiString('Choose screenshots')} testID="scan-choose-screenshots">
-                            <Images size={18} color="#000000" />
-                            <Text style={styles.primaryBtnText}>Choose screenshots</Text>
-                        </Pressable>
-                        <Pressable ph-label="scan.camera" style={styles.secondaryBtn} onPress={() => handlePickAndScan('camera')} accessibilityRole="button" accessibilityLabel={translateUiString('Take a photo instead')}>
-                            <Text style={styles.secondaryBtnText}>Take a photo instead</Text>
-                        </Pressable>
                         {!isOnline && (
                             <Text style={styles.offlineHint}>You’re offline — scanning needs a connection.</Text>
                         )}
 
-                        <View style={styles.pickDivider} />
-                        {/* Typing it in is always the way out, and works offline. */}
-                        <Pressable ph-label="scan.manual" style={styles.secondaryBtn} onPress={handleAddByHand} accessibilityRole="button" accessibilityLabel={translateUiString('Add an expense by hand')} testID="scan-add-by-hand">
-                            <Text style={styles.secondaryBtnText}>Add an expense by hand</Text>
-                        </Pressable>
-                        {/* This screen LOGS transactions. A budget, spending
-                            review and bills are the statement flow's job: one
-                            quiet line for whoever came here for that. */}
-                        <Pressable
-                            ph-label="scan.statement-instead"
-                            style={styles.statementLink}
-                            onPress={handleAnalyseStatementInstead}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${translateUiString('Want a budget from a statement?')} ${translateUiString('Analyse statement')}`}
-                            testID="scan-analyse-statement-instead"
-                        >
-                            <Text style={styles.statementLinkBody}>
-                                <Text style={styles.statementLinkBody}>Want a budget from a statement?</Text>
-                                {' '}
-                                <Text style={styles.statementLinkAction}>Analyse statement</Text>
-                            </Text>
-                        </Pressable>
+                        <View style={styles.optionRow}>
+                            <Pressable ph-label="scan.camera" style={styles.optionTile} onPress={() => handlePickAndScan('camera')} accessibilityRole="button" accessibilityLabel={translateUiString('Take a photo')} testID="scan-take-photo">
+                                <Camera size={22} color={COLORS.emeraldLight} />
+                                <Text style={styles.optionLabel}>Take a photo</Text>
+                            </Pressable>
+                            {/* Typing it in is always a way forward, and works offline. */}
+                            <Pressable ph-label="scan.manual" style={styles.optionTile} onPress={handleAddByHand} accessibilityRole="button" accessibilityLabel={translateUiString('Type it in')} testID="scan-add-by-hand">
+                                <PenLine size={22} color={COLORS.textSoft} />
+                                <Text style={styles.optionLabel}>Type it in</Text>
+                            </Pressable>
+                            {/* This screen LOGS transactions; a budget, spending
+                                review and bills are the statement flow's job. */}
+                            <Pressable ph-label="scan.statement-instead" style={styles.optionTile} onPress={handleAnalyseStatementInstead} accessibilityRole="button" accessibilityLabel={translateUiString('Analyse a statement')} testID="scan-analyse-statement-instead">
+                                <FileText size={22} color={COLORS.textSoft} />
+                                <Text style={styles.optionLabel}>Analyse a statement</Text>
+                            </Pressable>
+                        </View>
                     </ScrollView>
                 )}
 
@@ -1302,10 +1315,15 @@ export default function ScanExpensesScreen() {
                 forward, so the lock card is never a dead end. */}
             {lockCardShown && (
                 <View style={styles.lockedManual}>
-                    <Pressable ph-label="scan.locked-manual" style={styles.secondaryBtn} onPress={handleAddByHand} accessibilityRole="button" accessibilityLabel={translateUiString('Add an expense by hand')} testID="scan-locked-add-by-hand">
-                        <Text style={styles.secondaryBtnText}>Add an expense by hand</Text>
+                    <Pressable ph-label="scan.locked-manual" style={styles.lockedManualRow} onPress={handleAddByHand} accessibilityRole="button" accessibilityLabel={`${translateUiString('Type it in')}. ${translateUiString('Free, and works offline.')}`} testID="scan-locked-add-by-hand">
+                        <View style={styles.lockedManualIcon}>
+                            <PenLine size={20} color={COLORS.textSoft} />
+                        </View>
+                        <View style={styles.lockedManualText}>
+                            <Text style={styles.optionLabelLeft}>Type it in</Text>
+                            <Text style={styles.lockedManualHint}>Free, and works offline.</Text>
+                        </View>
                     </Pressable>
-                    <Text style={styles.lockedManualHint}>Free, and works offline.</Text>
                 </View>
             )}
             </>
@@ -1430,32 +1448,79 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         paddingVertical: 10,
     },
-    headerBtn: { width: 40, alignItems: 'flex-start', justifyContent: 'center' },
-    headerTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    headerTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold' },
-
-    // ── Pick step ────────────────────────────────────────────────────────────
-    pickContent: { padding: 24, paddingTop: 36, alignItems: 'center', gap: 16 },
-    heroRing: {
-        width: 84,
-        height: 84,
-        borderRadius: 42,
-        backgroundColor: COLORS.emerald + '15',
+    headerBtn: { width: 44 },
+    headerBackBtn: {
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        backgroundColor: 'rgba(148,163,184,0.07)',
         borderWidth: 1,
-        borderColor: COLORS.emerald + '40',
+        borderColor: 'rgba(148,163,184,0.10)',
         alignItems: 'center',
         justifyContent: 'center',
-        marginBottom: 4,
     },
-    heroTitle: { fontSize: 22, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold', textAlign: 'center' },
-    heroBody: { fontSize: 14, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center', lineHeight: 21 },
-    heroFinePrint: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center', lineHeight: 19 },
-    pickDivider: { alignSelf: 'stretch', height: StyleSheet.hairlineWidth, backgroundColor: COLORS.border, marginTop: 8 },
-    statementLink: { paddingVertical: 12, paddingHorizontal: 16, minHeight: 44, justifyContent: 'center' },
-    statementLinkBody: { color: COLORS.textMuted, fontSize: 13, lineHeight: 19, fontFamily: 'Inter_400Regular', textAlign: 'center' },
-    statementLinkAction: { color: COLORS.emerald, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
-    lockedManual: { alignItems: 'center', paddingHorizontal: 24, paddingBottom: 24 },
-    lockedManualHint: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center' },
+    headerTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    headerTitle: { fontSize: 16, fontWeight: '600', color: COLORS.text, fontFamily: 'Inter_600SemiBold' },
+
+    // ── Pick step ────────────────────────────────────────────────────────────
+    pickContent: { flexGrow: 1, padding: 20, paddingTop: 16, gap: 16 },
+    pickIntro: { gap: 8 },
+    heroTitle: { fontSize: 26, lineHeight: 31, fontWeight: '800', color: COLORS.text, fontFamily: 'Inter_800ExtraBold', letterSpacing: -0.4 },
+    heroBody: { fontSize: 15, lineHeight: 22, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
+    // The big dashed tile is the screen's one main action.
+    pickTile: {
+        flexGrow: 1,
+        minHeight: 260,
+        borderRadius: 24,
+        borderWidth: 1.5,
+        borderStyle: 'dashed',
+        borderColor: 'rgba(16,185,129,0.45)',
+        backgroundColor: 'rgba(16,185,129,0.06)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 12,
+        padding: 24,
+    },
+    pickStack: { flexDirection: 'row', alignItems: 'flex-end', marginBottom: 4 },
+    pickShot: { borderRadius: 12, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: 'rgba(148,163,184,0.18)' },
+    pickShotLeft: { width: 54, height: 92, transform: [{ rotate: '-10deg' }, { translateX: 12 }] },
+    pickShotRight: { width: 54, height: 92, transform: [{ rotate: '10deg' }, { translateX: -12 }] },
+    pickShotFront: { width: 62, height: 108, borderRadius: 14, borderColor: 'rgba(16,185,129,0.40)', zIndex: 1, alignItems: 'center', justifyContent: 'center' },
+    pickPlus: { width: 34, height: 34, borderRadius: 17, backgroundColor: COLORS.emerald, alignItems: 'center', justifyContent: 'center' },
+    pickTileTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold', textAlign: 'center' },
+    pickTileMeta: { fontSize: 13, lineHeight: 18, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center' },
+    optionRow: { flexDirection: 'row', gap: 10 },
+    optionTile: {
+        flex: 1,
+        minHeight: 92,
+        borderRadius: 16,
+        backgroundColor: COLORS.surface,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingVertical: 12,
+        paddingHorizontal: 6,
+    },
+    optionLabel: { fontSize: 13, lineHeight: 17, fontWeight: '600', color: COLORS.text, fontFamily: 'Inter_600SemiBold', textAlign: 'center' },
+    optionLabelLeft: { fontSize: 15, fontWeight: '600', color: COLORS.text, fontFamily: 'Inter_600SemiBold' },
+    lockedManual: { paddingHorizontal: 16, paddingBottom: 24 },
+    lockedManualRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        minHeight: 64,
+        borderRadius: 16,
+        backgroundColor: COLORS.surface,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+    },
+    lockedManualIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(148,163,184,0.10)', alignItems: 'center', justifyContent: 'center' },
+    lockedManualText: { flex: 1, gap: 2 },
+    lockedManualHint: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
     offlineHint: { fontSize: 13, color: COLORS.amber, fontFamily: 'Inter_400Regular' },
     // Information, not a link: muted body text, never the emerald of the tappable text.
     freeLeft: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center' },
