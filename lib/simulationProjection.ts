@@ -5,6 +5,12 @@ export interface HypotheticalProjection {
     hypothetical_income?: number;
     scenario_label?: string;
     bills_reserved?: number;
+    /** Spendable cash before income and the purchase. */
+    baseline_cash?: number;
+    /** 'YYYY-MM-DD' (local) end of the bill-reserve horizon. */
+    bills_through?: string;
+    /** 'YYYY-MM-DD' (local) date the purchase is assumed on. */
+    scenario_date?: string;
     wallet_after_purchase: number;
     safe_to_spend_after_purchase: number;
     /** Cash the user would need to find to make the purchase today. */
