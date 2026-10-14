@@ -51,7 +51,6 @@ import { calendarDaysBetween } from '../../utils/calendarDays';
 import {
     getActualPaydayForMonth,
     getIntendedPaydayForMonth,
-    getOrdinalSuffix,
     isIrregularFrequency,
     parseLocalDate,
     toDateString,
@@ -607,9 +606,8 @@ export default function PaydayCalendar() {
                                     <CalendarIcon size={15} color={accent.light} />
                                 </View>
                                 <Text style={styles.paydayBannerText}>
-                                    Your pay day is set to the{' '}
-                                    <Text style={styles.paydayBannerStrong}>{getOrdinalSuffix(payDay)}</Text>
-                                    {workingDaysOnly ? '. Weekend paydays count on the Friday before.' : '.'}
+                                    {translateUiString('Your pay day is set to day {day}.').replace('{day}', String(payDay))}
+                                    {workingDaysOnly ? translateUiString('. Weekend paydays count on the Friday before.').replace(/^\.\s*/, ' ') : ''}
                                 </Text>
                             </View>
                         )}

@@ -1,7 +1,9 @@
 import { CreditCard } from 'lucide-react-native';
 import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { formatMoneyAnyCurrency } from '../../constants/Currencies';
+import { formatUiMoney } from '../../lib/i18n/formatting';
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
+import { translateUiString, fillTokens } from '../../lib/i18n/translationStore';
 import {
     border,
     mark as markToken,
@@ -25,9 +27,10 @@ export default function SubscriptionsCard({
     currencyCode,
     now,
 }: SubscriptionsCardProps) {
+    const language = useUiLanguage();
     const rows = useMemo(
-        () => buildSubscriptionRows(subscriptions, currencyCode, now),
-        [subscriptions, currencyCode, now],
+        () => buildSubscriptionRows(subscriptions, currencyCode, now, language),
+        [subscriptions, currencyCode, now, language],
     );
 
     if (rows.length === 0) return null;
@@ -44,10 +47,13 @@ export default function SubscriptionsCard({
                         testID={`subscription-${row.id}`}
                         accessible
                         accessibilityLabel={
-                            `${row.merchant}${row.isPro ? ', Pro plan' : ''}, ` +
-                            `${formatMoneyAnyCurrency(row.amount, row.currency)} ${row.cycleSuffix.replace('/', 'per ')}, ` +
-                            (row.daysLabel ? `next ${row.dateLabel}, ${row.daysLabel}` : `bills on ${row.dateLabel}`) +
-                            (row.accountName ? `, from ${row.accountName}` : '')
+                            fillTokens(translateUiString('{merchant}, {amount} {cycle}, billing date {date}'), {
+                                '{merchant}': row.merchant,
+                                '{amount}': formatUiMoney(row.amount, row.currency, language),
+                                '{cycle}': translateUiString(({ '/mo': 'monthly', '/wk': 'weekly', '/2wk': 'every 2 weeks', '/yr': 'yearly' } as Record<string, string>)[row.cycleSuffix] ?? row.cycleSuffix),
+                                '{date}': row.dateLabel.startsWith('Day ') ? translateUiString('Day {day}').replace('{day}', row.dateLabel.slice(4)) : row.dateLabel,
+                            }) + (row.isPro ? `, ${translateUiString('Pro plan')}` : '')
+                            + (row.accountName ? `, ${translateUiString('from {account}').replace('{account}', row.accountName)}` : '')
                         }
                     >
                         <View style={styles.iconBox}>
@@ -56,7 +62,7 @@ export default function SubscriptionsCard({
 
                         <View style={styles.rowBody}>
                             <View style={styles.nameLine}>
-                                <Text style={styles.subName} numberOfLines={1}>
+                                <Text style={styles.subName} numberOfLines={1} translate={false}>
                                     {row.merchant}
                                 </Text>
                                 {row.isPro && (
@@ -66,12 +72,12 @@ export default function SubscriptionsCard({
                                 )}
                             </View>
 
-                            <Text style={styles.subDate} numberOfLines={1}>
-                                {row.dateLabel}
+                            <Text style={styles.subDate} numberOfLines={1} translate={false}>
+                                {row.dateLabel.startsWith('Day ') ? translateUiString('Day {day}').replace('{day}', row.dateLabel.slice(4)) : row.dateLabel}
                                 {row.daysLabel && (
                                     <Text style={row.urgent ? styles.daysUrgent : styles.daysNormal}>
                                         {' · '}
-                                        {row.daysLabel}
+                                        {translateUiString(row.daysLabel)}
                                     </Text>
                                 )}
                                 {row.accountName ? ` · ${row.accountName}` : ''}
@@ -82,9 +88,9 @@ export default function SubscriptionsCard({
                             inherit the monospace face meant only for the figure. */}
                         <View style={styles.amountWrap}>
                             <Text style={styles.subAmount} numberOfLines={1}>
-                                {formatMoneyAnyCurrency(row.amount, row.currency)}
+                                {formatUiMoney(row.amount, row.currency, language)}
                             </Text>
-                            <Text style={styles.subCycle}>{row.cycleSuffix}</Text>
+                            <Text style={styles.subCycle}>{translateUiString(({ '/mo': 'monthly', '/wk': 'weekly', '/2wk': 'every 2 weeks', '/yr': 'yearly' } as Record<string, string>)[row.cycleSuffix] ?? row.cycleSuffix)}</Text>
                         </View>
                     </View>
                 </View>

@@ -54,6 +54,7 @@ export function buildSubscriptionRows(
     subscriptions: Subscription[],
     fallbackCurrency: string,
     now: Date = new Date(),
+    locale = 'en-US',
 ): SubscriptionRow[] {
     return subscriptions
         .map((sub, index) => {
@@ -67,10 +68,10 @@ export function buildSubscriptionRows(
                     id: sub.id || `sub-${index}`,
                     merchant: sub.merchant,
                     dateLabel: nextDate
-                        ? nextDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+                        ? nextDate.toLocaleDateString(locale, { month: 'short', day: 'numeric' })
                         : `Day ${sub.billing_day}`,
                     daysLabel:
-                        daysLeft === null ? null : daysLeft <= 0 ? 'Due today' : `${daysLeft}d`,
+                        daysLeft === null ? null : daysLeft <= 0 ? 'Due today' : locale === 'en-US' ? `${daysLeft}d` : new Intl.NumberFormat(locale, { style: 'unit', unit: 'day', unitDisplay: 'short' }).format(daysLeft),
                     urgent: daysLeft !== null && daysLeft <= URGENT_DAYS,
                     amount: Number(sub.amount),
                     // Store-billed rows carry their own currency — show it,
