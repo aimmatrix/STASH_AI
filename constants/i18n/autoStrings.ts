@@ -73,6 +73,7 @@ import { LOGGING_PASS_TRANSLATIONS } from './loggingPassStrings';
 import { SUBSCRIPTION_POPUP_TRANSLATIONS } from './subscriptionPopupStrings';
 import { BUDGET_NOTES_TRANSLATIONS } from './budgetNotesStrings';
 import { PAYWALL_SIMPLE_TRANSLATIONS } from './paywallSimpleStrings';
+import { PAYWALL_REASON_TRANSLATIONS } from './paywallReasonStrings';
 import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
 import { TOUR_TRANSLATIONS } from './tourStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
@@ -309,6 +310,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Simple Stash Pro paywall (2026-09-28): benefit lines, plan rows, the
     // button and the one-line deal under it, the prices-didn't-load state.
     Object.assign(table, PAYWALL_SIMPLE_TRANSLATIONS[code]);
+    // Pro paywall reasons (2026-10-14): the one-sentence "why you are here" and
+    // the per-gate benefit lines (lib/paywallReasons.ts), plus the paywall's
+    // student / restore / pending-purchase alerts.
+    Object.assign(table, PAYWALL_REASON_TRANSLATIONS[code]);
     // Home first days: reminders-off banner and the daily plan card (W5).
     Object.assign(table, HOME_ACTIVATION_TRANSLATIONS[code]);
     // Open Banking hidden: Your accounts notes, FAQ and Cards tile (W6).

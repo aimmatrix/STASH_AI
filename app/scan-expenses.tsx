@@ -91,6 +91,44 @@ function freeScansLeftLabel(freeLeft: number | null): string | null {
     return fillTokens(translateUiString('{count} free scans left'), { '{count}': String(freeLeft) });
 }
 
+/**
+ * The lock card's body. Each claim is checked in code: the review step shows
+ * every row (editable, untickable) before Save writes anything; manual entry
+ * (components/ExpenseEntry.tsx, QuickExpenseModal) has no Pro gate.
+ */
+const LOCK_DESCRIPTION = "Pro keeps scanning on: screenshot your bank app's payment list and we read it for you. You check every payment before it's saved. Typing expenses in yourself stays free.";
+
+/** The lock card's title, from the server's free-scan total: never a hardcoded number. */
+function lockTitle(cap: number | null): string {
+    if (cap !== null && cap > 1) return fillTokens(translateUiString("You've used your {count} free scans"), { '{count}': String(cap) });
+    if (cap === 1) return translateUiString("You've used your free scan");
+    return translateUiString("You've used your free scans");
+}
+
+/** "Scan {count} screenshots" / "Scan 1 screenshot", translated. */
+function scanPendingLabel(count: number): string {
+    if (count === 1) return translateUiString('Scan 1 screenshot');
+    return fillTokens(translateUiString('Scan {count} screenshots'), { '{count}': String(count) });
+}
+
+/** The lock card's quiet line: the pick the paywall interrupted is still here. */
+function pendingKeptLine(count: number): string {
+    if (count === 1) return translateUiString('Your screenshot is waiting here.');
+    return fillTokens(translateUiString('Your {count} screenshots are waiting here.'), { '{count}': String(count) });
+}
+
+/**
+ * Screenshots picked for a scan the server then refused with PRO_REQUIRED (a
+ * stale cache said a free scan was left). They stay here, with their cache
+ * copies, so buying Pro costs one tap instead of a re-pick.
+ */
+interface PendingScan {
+    userId: string;
+    picked: PickedScreenshot[];
+    cacheUris: string[];
+    source: 'library' | 'camera';
+}
+
 function scanErrorMessage(err: unknown): string {
     const msg = err instanceof Error ? err.message : '';
     if (msg === 'PRO_REQUIRED') return 'Screenshot scanning requires Stash Pro.';
@@ -237,6 +275,16 @@ export default function ScanExpensesScreen() {
 
     const [step, setStep] = useState<Step>('pick');
     const [screenshots, setScreenshots] = useState<PickedScreenshot[]>([]);
+    // The kept pick (see PendingScan). The ref is the truth for handlers and
+    // cleanup (synchronous); the state only drives what renders.
+    const [pending, setPending] = useState<PendingScan | null>(null);
+    const pendingRef = useRef<PendingScan | null>(null);
+    const keepPending = useCallback((next: PendingScan | null) => {
+        pendingRef.current = next;
+        setPending(next);
+    }, []);
+    // One scan claim per tap, taken in the tap's own tick (state is too late).
+    const guardScan = useSingleFlight();
     const [rows, setRows] = useState<ReviewRow[]>([]);
     const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
     const [result, setResult] = useState<ApplyResult | null>(null);
@@ -305,6 +353,15 @@ export default function ScanExpensesScreen() {
         };
     }, []);
 
+    // A kept pick never outlives its account or this screen: its cache copies
+    // go when the user id changes and when the screen unmounts.
+    useEffect(() => () => {
+        const kept = pendingRef.current;
+        pendingRef.current = null;
+        setPending(null);
+        if (kept) void deletePickerCacheCopies(kept.cacheUris);
+    }, [user?.id]);
+
     // A "log today" arrival without access hands over to quick add, whenever
     // the pick step is on screen: on arrival, when a later read takes away
     // what the first (cached) read allowed, and when an attempt ends back on
@@ -340,7 +397,8 @@ export default function ScanExpensesScreen() {
         return account ? accountDisplayLabel(account) : walletLabel;
     }, [bankAccounts, walletLabel]);
 
-    const handlePickAndScan = useCallback(async (source: 'library' | 'camera' = 'library') => {
+    // `resume` scans a pick the paywall interrupted instead of opening the picker.
+    const handlePickAndScan = useCallback(async (source: 'library' | 'camera' = 'library', resume?: PendingScan) => {
         if (!user) return;
         // Analytics: one attempt per tap. Back here after the journey ended (the
         // statement cross-link pushed /import over this screen) is a new task:
@@ -362,7 +420,10 @@ export default function ScanExpensesScreen() {
         // scan. The screen promises screenshots are discarded, so the finally
         // below deletes them on every path: success, nothing found, an error,
         // or the hand-off to quick add.
-        let cacheUris: string[] = [];
+        let cacheUris: string[] = resume ? resume.cacheUris : [];
+        // PRO_REQUIRED keeps the pick (and its copies) for after the purchase.
+        let keepCopies = false;
+        let pickedShots: PickedScreenshot[] = [];
         // Analytics: when extraction began, and how many images went (for a failed read).
         let extractStarted = 0;
         let imageCount = 0;
@@ -371,7 +432,9 @@ export default function ScanExpensesScreen() {
             // Camera path is for a paper statement or another phone's screen;
             // the library path stays the fast route for your own screenshots.
             let picked;
-            if (source === 'camera') {
+            if (resume) {
+                picked = resume.picked;
+            } else if (source === 'camera') {
                 const shots = await openCamera({
                     mode: 'statement',
                     subject: 'Statement',
@@ -390,9 +453,11 @@ export default function ScanExpensesScreen() {
             }
             // Handed over to quick add while the picker was open: drop it.
             if (picked.length === 0 || leavingRef.current) {
+                if (resume) keepPending(null);
                 if (!leavingRef.current) attempt.captureResult({ outcome: 'cancelled', cancelPoint: 'picker', imageSource: source });
                 return;
             }
+            pickedShots = picked;
             setScreenshots(picked);
             setBankBalance(null);
             setStep('scanning');
@@ -404,6 +469,8 @@ export default function ScanExpensesScreen() {
             imageCount = picked.length;
             const { rows: scanned, balance, responseShape, droppedInvalid } = await scanTransactionScreenshotsWithBalance(user.id, picked, currencyCode);
             const extractMs = Date.now() - extractStarted;
+            // The server answered: a kept pick is spent (its copies go in the finally).
+            if (resume) keepPending(null);
             // A free scan was spent, or refunded when nothing was found.
             if (!isPro) {
                 if (scanned.length > 0) setFreeLeftCeiling(Math.max(0, (freeLeftBefore ?? 1) - 1));
@@ -455,6 +522,12 @@ export default function ScanExpensesScreen() {
                 // today" arrival the hand-off to quick add (the paywall is a
                 // root modal, so it stays on top while this screen pops).
                 setFreeLeftCeiling(0);
+                // Keep what they picked. Not on a "log today" arrival: that screen
+                // pops behind the paywall, so the copies go in the finally below.
+                if (!fromLog && !unmountedRef.current && pickedShots.length > 0) {
+                    keepCopies = true;
+                    keepPending({ userId: user.id, picked: pickedShots, cacheUris, source: resume?.source ?? source });
+                }
                 // Cached too: the ceiling above lives only while this screen does.
                 await markScanAllowanceSpent(user.id);
                 await refreshAccess();
@@ -462,6 +535,9 @@ export default function ScanExpensesScreen() {
                 attempt.captureResult({ outcome: 'blocked', errorCode: 'pro_required' });
                 return;
             }
+            // Any other failure leaves a kept pick where it was (same images, copies
+            // untouched) so the primary still reads "Scan N screenshots".
+            if (resume && !unmountedRef.current && pendingRef.current === resume) keepCopies = true;
             // The server refunds a scan that failed.
             if (attempted && !isPro) void refreshAccess();
             Alert.alert('Scan failed', scanErrorMessage(err));
@@ -481,9 +557,26 @@ export default function ScanExpensesScreen() {
                 });
             });
         } finally {
-            void deletePickerCacheCopies(cacheUris);
+            if (!keepCopies) void deletePickerCacheCopies(cacheUris);
         }
-    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, openPaywall, startScannerJourney]);
+    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, openPaywall, startScannerJourney, fromLog, keepPending]);
+
+    // The pick step's one primary when a pick is waiting: scan exactly those.
+    const scanKeptPick = useCallback(() => {
+        const kept = pendingRef.current;
+        if (!kept) return;
+        // The pick stays kept until a scan answers (see handlePickAndScan), so
+        // a double tap is stopped by the synchronous scan claim, not by clearing it.
+        void guardScan(() => handlePickAndScan(kept.source, kept));
+    }, [guardScan, handlePickAndScan]);
+
+    // The quiet alternative: drop the kept pick (and its copies), open the picker.
+    const chooseDifferent = useCallback(() => {
+        const kept = pendingRef.current;
+        keepPending(null);
+        if (kept) void deletePickerCacheCopies(kept.cacheUris);
+        void guardScan(() => handlePickAndScan('library'));
+    }, [guardScan, handlePickAndScan, keepPending]);
 
     const updateRow = useCallback((id: string, patch: Partial<ReviewRow>) => {
         setRows((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
@@ -770,6 +863,10 @@ export default function ScanExpensesScreen() {
     // Once a scan has started the gate stays open, so spending the free scan
     // never swaps the review for the lock card.
     const scanOpen = canScan || step !== 'pick';
+    // "Used" only when known: a free count of 0 (the server's, or the PRO_REQUIRED
+    // ceiling) on an account that was given scans. Unknown (offline, no cache) or
+    // a server with no free scans keeps the catalog copy, which claims nothing.
+    const usedUp = !access.isPro && freeLeft === 0 && access.cap !== 0;
     const freeLeftLabel = access.isPro ? null : freeScansLeftLabel(freeLeft);
 
     // Done step: does Stash's balance now agree with the bank's? (Pure: see
@@ -857,7 +954,13 @@ export default function ScanExpensesScreen() {
                     <ActivityIndicator color={COLORS.emerald} />
                 </View>
             ) : (
-            <ProGate featureKey="scanReceipts" isPro={scanOpen}>
+            <ProGate
+                featureKey="scanReceipts"
+                isPro={scanOpen}
+                title={usedUp ? lockTitle(access.cap ?? null) : undefined}
+                description={usedUp ? translateUiString(LOCK_DESCRIPTION) : undefined}
+                note={pending && pending.userId === user?.id ? pendingKeptLine(pending.picked.length) : undefined}
+            >
                 {step === 'pick' && (
                     <ScrollView contentContainerStyle={styles.pickContent} showsVerticalScrollIndicator={false}>
                         <View style={styles.heroRing}>
@@ -888,13 +991,27 @@ export default function ScanExpensesScreen() {
                         {freeLeftLabel && (
                             <Text style={styles.freeLeft} translate={false}>{freeLeftLabel}</Text>
                         )}
-                        <Pressable ph-label="scan.choose" style={styles.primaryBtn} onPress={() => handlePickAndScan('library')} accessibilityRole="button" accessibilityLabel="Choose screenshots to scan">
-                            <Images size={18} color="#000000" />
-                            <Text style={styles.primaryBtnText}>Choose Screenshots</Text>
-                        </Pressable>
-                        <Pressable ph-label="scan.camera" style={styles.secondaryBtn} onPress={() => handlePickAndScan('camera')} accessibilityRole="button" accessibilityLabel="Photograph a statement with the camera">
-                            <Text style={styles.secondaryBtnText}>Or photograph a paper statement</Text>
-                        </Pressable>
+                        {pending && pending.userId === user?.id ? (
+                            <>
+                                <Pressable ph-label="scan.kept" style={styles.primaryBtn} onPress={scanKeptPick} accessibilityRole="button" accessibilityLabel={scanPendingLabel(pending.picked.length)}>
+                                    <Images size={18} color="#000000" />
+                                    <Text style={styles.primaryBtnText} translate={false}>{scanPendingLabel(pending.picked.length)}</Text>
+                                </Pressable>
+                                <Pressable ph-label="scan.kept-change" style={styles.secondaryBtn} onPress={chooseDifferent} accessibilityRole="button" accessibilityLabel="Choose different screenshots">
+                                    <Text style={styles.secondaryBtnText}>Choose different screenshots</Text>
+                                </Pressable>
+                            </>
+                        ) : (
+                            <>
+                                <Pressable ph-label="scan.choose" style={styles.primaryBtn} onPress={() => guardScan(() => handlePickAndScan('library'))} accessibilityRole="button" accessibilityLabel="Choose screenshots to scan">
+                                    <Images size={18} color="#000000" />
+                                    <Text style={styles.primaryBtnText}>Choose Screenshots</Text>
+                                </Pressable>
+                                <Pressable ph-label="scan.camera" style={styles.secondaryBtn} onPress={() => guardScan(() => handlePickAndScan('camera'))} accessibilityRole="button" accessibilityLabel="Photograph a statement with the camera">
+                                    <Text style={styles.secondaryBtnText}>Or photograph a paper statement</Text>
+                                </Pressable>
+                            </>
+                        )}
                         {!isOnline && (
                             <Text style={styles.offlineHint}>You’re offline — scanning needs a connection.</Text>
                         )}

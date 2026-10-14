@@ -18,11 +18,13 @@ export interface ScanAccess {
     loading: boolean;
     isPro: boolean;
     freeLeft: number | null;
+    /** The server's free-scan total (lifetime cap) from the same read; null when unknown. */
+    cap: number | null;
     canScan: boolean;
     refresh: () => Promise<void>;
 }
 
-interface Settled { userId: string; freeLeft: number | null }
+interface Settled { userId: string; freeLeft: number | null; cap: number | null }
 
 export function useScanAccess(): ScanAccess {
     const { user } = useAuth();
@@ -38,10 +40,10 @@ export function useScanAccess(): ScanAccess {
         void (async () => {
             const cached = await readCachedScanAllowance(userId);
             if (!alive) return;
-            if (cached) setSettled({ userId, freeLeft: cached.remaining });
+            if (cached) setSettled({ userId, freeLeft: cached.remaining, cap: cached.cap });
             const fresh = await refreshScanAllowance(userId);
             if (!alive) return;
-            setSettled({ userId, freeLeft: fresh ? fresh.remaining : null });
+            setSettled({ userId, freeLeft: fresh ? fresh.remaining : null, cap: fresh ? fresh.cap : null });
         })();
         return () => {
             alive = false;
@@ -52,20 +54,22 @@ export function useScanAccess(): ScanAccess {
         if (!userId) return;
         const fresh = await refreshScanAllowance(userId);
         if (userIdRef.current !== userId) return;
-        setSettled({ userId, freeLeft: fresh ? fresh.remaining : null });
+        setSettled({ userId, freeLeft: fresh ? fresh.remaining : null, cap: fresh ? fresh.cap : null });
     }, [userId]);
 
     if (!userId) {
-        return { loading: false, isPro: false, freeLeft: null, canScan: false, refresh };
+        return { loading: false, isPro: false, freeLeft: null, cap: null, canScan: false, refresh };
     }
 
     const current = settled && settled.userId === userId ? settled : null;
     const isPro = viewerIsPro;
     const freeLeft = current ? current.freeLeft : null;
+    const cap = current ? current.cap : null;
     return {
         loading: proStatusLoading || (!isPro && current === null),
         isPro,
         freeLeft,
+        cap,
         canScan: isPro || (freeLeft ?? 0) > 0,
         refresh,
     };
