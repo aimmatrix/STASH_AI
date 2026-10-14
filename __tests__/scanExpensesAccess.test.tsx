@@ -675,3 +675,21 @@ describe('review step (design C, 2026-10-14)', () => {
         expect(screen.queryByText(/already logged\. Tick any/)).toBeNull();
     });
 });
+
+describe('"Pay everything from" (one compact row, 2026-10-14)', () => {
+    it('shows the account every row uses and opens the account list', async () => {
+        mockAccess = { loading: false, isPro: true, freeLeft: 0, canScan: true };
+        mockScan.mockResolvedValueOnce([ROW]);
+        const accountOptions = jest.requireMock('../lib/accountOptions') as { fetchBankAccountOptions: jest.Mock };
+        accountOptions.fetchBankAccountOptions.mockResolvedValueOnce([{ id: 'acc-1', name: 'Monzo' }]);
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByTestId('scan-choose-screenshots')); });
+        await waitFor(() => expect(screen.getByTestId('scan-pay-all-from')).toBeTruthy());
+        // Every row starts on the wallet.
+        expect(screen.getByLabelText('Pay everything from: Wallet')).toBeTruthy();
+        // Picking an account in the list sets every row, and the row says so.
+        fireEvent.press(screen.getByTestId('scan-pay-all-from'));
+        fireEvent.press(screen.getAllByText('Monzo').at(-1)!);
+        expect(screen.getByLabelText('Pay everything from: Monzo')).toBeTruthy();
+    });
+});
