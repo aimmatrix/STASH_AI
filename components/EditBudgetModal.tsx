@@ -1,21 +1,34 @@
-import { Check, ChevronRight, Sparkles, X } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Sparkles, X } from 'lucide-react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View, type TextInput as RNTextInput } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
+import { Disclosure } from './ui/Disclosure';
 import { CATEGORIES } from '../constants/Categories';
 import { formatMoney, roundMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
+import { useNetwork } from '../context/NetworkContext';
 import { supabase } from '../lib/supabase';
 import { loadCommittedMonthly } from '../lib/budgetCommitments';
 import { auditSpending, bucketForCategory, budgetObligationFloors, buildBudgetFromAudit, budgetToCategoryLimits, BUILD_FROM_SPENDING_NOTES, fillBuildNote, type AuditTransaction, type Bucket, type BuildNotePart } from '../lib/spendingAudit';
-import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isCanonicalBudgetCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
-import { weeklyFromMonthly } from '../lib/budgetPeriod';
+import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isCanonicalBudgetCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
+import { getWeekWindow, weeklyFromMonthly } from '../lib/budgetPeriod';
 import { computeMonthlyGoalContribution, type GoalLite } from '../lib/budgetRestructure';
 import { convertMajorDebt } from '../lib/splitBillConversion';
 import { isCountableSpend, isForeignLinkedTxn } from '../lib/transactionFilters';
-import { parseMoneyInput } from '../lib/parseMoneyInput';
+import {
+    applySuggestion,
+    BUDGET_AMOUNT_ERROR,
+    budgetChange,
+    draftsToLimits,
+    limitsToDrafts,
+    sanitizeDraftInput,
+    saveBudgetLimits,
+    suggestionLines,
+    type BudgetDrafts,
+    type BudgetSaveClient,
+} from '../lib/budgetDraft';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { useTranslation } from '../context/LanguageContext';
 
@@ -27,7 +40,8 @@ interface EditBudgetModalProps {
     currencyCode: string;
     onUpdateBudget: (newBudget: number) => Promise<boolean>;
     /** Phase 3 restructure: seed the form with PROPOSED limits (canonical) for
-     *  the user to review + approve, instead of fetching their saved ones. */
+     *  the user to review + approve. The saved limits are still loaded, so each
+     *  changed row shows what it was and the user can go back to them. */
     proposedCategoryLimits?: Record<string, number>;
     /** One-line "why" banner shown above the categories when proposing. */
     proposalRationale?: string;
@@ -35,9 +49,10 @@ interface EditBudgetModalProps {
      *  category budgets (otherwise the saved limits look like they "didn't apply"). */
     onSaved?: () => void;
     goals?: (GoalLite & { is_shared?: boolean; currency_code?: string | null })[];
+    /** Open scrolled to this canonical category with its field focused (the
+     *  dashboard chip the user tapped). */
+    initialCategory?: string | null;
 }
-
-// Categories imported from constants/Categories.ts
 
 // Design palette (Claude Design — "Stash AI budget editor sheet").
 const C = {
@@ -48,7 +63,7 @@ const C = {
     stroke: '#374151',
     text: '#F9FAFB',
     muted: '#9CA3AF',
-    dim: '#666666',
+    dim: '#8B929E',
     emerald: '#10B981',
     emeraldLight: '#34D399',
     mint: '#A7F3D0',
@@ -65,94 +80,85 @@ const GROUPS: { bucket: Bucket; label: string }[] = [
     { bucket: 'savings', label: 'SAVINGS' },
 ];
 
-export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbol, currencyCode, onUpdateBudget, proposedCategoryLimits, proposalRationale, onSaved, goals = [] }: EditBudgetModalProps) {
+const CATEGORY_NAMES = CATEGORIES.map((c) => c.name);
+
+/** Translate an English template, then fill its {tokens} (amounts never match a key). */
+function tr(template: string, tokens: Record<string, string> = {}): string {
+    return Object.entries(tokens).reduce((text, [token, value]) => text.split(token).join(value), translateUiString(template));
+}
+
+type LoadState = 'loading' | 'error' | 'ready';
+type SaveProblem = 'failed' | 'partial' | null;
+interface SpendContext {
+    /** This Monday–Sunday week, same rules as the dashboard's Weekly Budgets card. */
+    week: Record<string, number>;
+    /** Last complete calendar month, same rules as Build from spending. */
+    lastMonth: Record<string, number>;
+}
+interface Suggestion {
+    limits: Record<string, number>;
+    note: BuildNotePart[];
+}
+
+export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode, onUpdateBudget, proposedCategoryLimits, proposalRationale, onSaved, goals = [], initialCategory }: EditBudgetModalProps) {
     const { user } = useAuth();
+    const { isOnline } = useNetwork();
     // Mode-aware copy: a no-paycheck user sees "How far does your money need to
     // stretch?" instead of "Edit Monthly Budget".
     const { tm } = useTranslation();
-    const [categoryLimits, setCategoryLimits] = useState<Record<string, number>>({});
+
+    const [loadState, setLoadState] = useState<LoadState>('loading');
+    // What is saved now (legacy rows folded in). The yardstick for "changed",
+    // "Was £…" and the total's delta.
+    const [savedLimits, setSavedLimits] = useState<Record<string, number>>({});
+    // What the user has typed, as text per category (see lib/budgetDraft).
+    const [drafts, setDrafts] = useState<BudgetDrafts>({});
     // Legacy freeform rows (pre-canonicalizer AI budgets, e.g. "Rent/Mortgage")
     // found on load. Their values are folded into the canonical inputs above;
     // saving deletes the freeform rows so the account self-heals.
     const [legacyCategoryNames, setLegacyCategoryNames] = useState<string[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [saving, setSaving] = useState(false);
-    const [building, setBuilding] = useState(false);
     const [monthlyIncome, setMonthlyIncome] = useState(0);
-    // Build from spending's note as translatable sentences, or a rebalance
-    // rationale the card already translated.
-    const [auditNote, setAuditNote] = useState<BuildNotePart[] | string | null>(null);
-    // True once "Build from spending" has actually rewritten the form. Drives the
-    // CTA's applied state (and moves the advice text inside the card).
-    const [builtFromSpending, setBuiltFromSpending] = useState(false);
+    const [proposalNote, setProposalNote] = useState<string | null>(null);
+
+    const [saving, setSaving] = useState(false);
+    const savingRef = useRef(false);
+    const [saveProblem, setSaveProblem] = useState<SaveProblem>(null);
+
+    // Field errors show once the user leaves the field or tries to save, never
+    // mid-keystroke ("12." is a valid moment while typing "12.50").
+    const [blurred, setBlurred] = useState<Record<string, boolean>>({});
+    const [showAllErrors, setShowAllErrors] = useState(false);
     const [focusedCategory, setFocusedCategory] = useState<string | null>(null);
     const [keyboardVisible, setKeyboardVisible] = useState(false);
-    // Last complete calendar month's real spend per canonical category. Powers
-    // the per-row usage bar ("is this limit anywhere near what I actually
-    // spend?"). Best-effort: a failure leaves the bars off, never blocks editing.
-    const [lastMonthSpend, setLastMonthSpend] = useState<Record<string, number>>({});
 
-    // Initialize or Fetch Data
-    useEffect(() => {
-        if (visible) {
-            setBuiltFromSpending(false);
-            loadCategoryBudgets();
-            loadLastMonthSpend();
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [visible]);
+    const [spend, setSpend] = useState<SpendContext | null>(null);
 
-    // Keyboard Listeners
-    useEffect(() => {
-        const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-        const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const [suggestOpen, setSuggestOpen] = useState(false);
+    const [building, setBuilding] = useState(false);
+    const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
+    // Advice that ISN'T a suggestion (not enough history, over income, failed).
+    const [suggestNote, setSuggestNote] = useState<BuildNotePart[] | null>(null);
+    const [suggestionApplied, setSuggestionApplied] = useState(false);
 
-        const showSubscription = Keyboard.addListener(showEvent, () => {
-            setKeyboardVisible(true);
-        });
-        const hideSubscription = Keyboard.addListener(hideEvent, () => {
-            setKeyboardVisible(false);
-        });
+    // Bumped on every open and close. Any async result that comes back for an
+    // older session (a slow load, a late suggestion) is dropped instead of
+    // overwriting the form the user is looking at now.
+    const sessionRef = useRef(0);
+    const scrollRef = useRef<ScrollView>(null);
+    const contentRef = useRef<View>(null);
+    const rowRefs = useRef<Record<string, View | null>>({});
+    const inputRefs = useRef<Record<string, RNTextInput | null>>({});
 
-        return () => {
-            showSubscription.remove();
-            hideSubscription.remove();
-        };
-    }, []);
+    const money = useCallback((amount: number) => formatMoney(amount, currencyCode as CurrencyCode), [currencyCode]);
 
-    const loadCategoryBudgets = async () => {
-        setLoading(true);
-        setAuditNote(null);
-
-        // Phase 3: opened with a restructure proposal → seed the form with the
-        // PROPOSED limits (not the saved ones) so the user reviews + approves.
-        // Nothing is written until they tap Save (handleSaveAll), so this stays
-        // strictly propose-and-approve.
-        if (proposedCategoryLimits) {
-            const limits: Record<string, number> = {};
-            CATEGORIES.forEach((c) => { limits[c.name] = 0; });
-            Object.entries(proposedCategoryLimits).forEach(([cat, amt]) => {
-                if (isCanonicalBudgetCategory(cat)) limits[cat] = Math.max(0, Math.round(Number(amt) || 0));
-            });
-            setCategoryLimits(limits);
-            setLegacyCategoryNames([]);
-            if (proposalRationale) setAuditNote(proposalRationale);
-            if (user) {
-                try {
-                    const { data: profile } = await supabase
-                        .from('profiles').select('monthly_income').eq('id', user.id).maybeSingle();
-                    setMonthlyIncome(Math.max(0, Number(profile?.monthly_income) || 0));
-                } catch { /* income is only used for on-screen ratios */ }
-            }
-            setLoading(false);
-            return;
-        }
-
+    // ── Load ─────────────────────────────────────────────────────────────────
+    const loadCategoryBudgets = useCallback(async () => {
+        const session = sessionRef.current;
+        setLoadState('loading');
         if (!user) {
-            setLoading(false);
+            setLoadState('error');
             return;
         }
-
         try {
             const [{ data, error }, { data: profile }] = await Promise.all([
                 supabase
@@ -165,100 +171,202 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                     .eq('id', user.id)
                     .maybeSingle(),
             ]);
+            if (session !== sessionRef.current) return;
+            // A failed read must never look like an empty budget: saving a form
+            // of zeros would wipe every limit the user has.
+            if (error) throw error;
 
             setMonthlyIncome(Math.max(0, Number(profile?.monthly_income) || 0));
-
-            const limits: Record<string, number> = {};
-
-            // Initialize with 0
-            CATEGORIES.forEach(c => limits[c.name] = 0);
 
             // Fold every row onto its canonical category. Legacy freeform rows
             // (old AI budgets like "Dining Out & Takeaways") would otherwise be
             // invisible here — not rendered, yet silently re-saved and counted
             // in the total. Folding makes them visible/editable; they're pruned
             // on save.
+            const saved: Record<string, number> = {};
+            CATEGORY_NAMES.forEach((name) => { saved[name] = 0; });
             const legacy: string[] = [];
-            if (data && !error && data.length > 0) {
-                data.forEach((item: any) => {
-                    const canon = canonicalizeBudgetCategory(item.category_name);
-                    limits[canon] = (limits[canon] || 0) + (Number(item.monthly_limit) || 0);
-                    if (!isCanonicalBudgetCategory(item.category_name)) legacy.push(item.category_name);
+            (data ?? []).forEach((item: { category_name: string; monthly_limit: number | string | null }) => {
+                const canon = canonicalizeBudgetCategory(item.category_name);
+                saved[canon] = (saved[canon] || 0) + (Number(item.monthly_limit) || 0);
+                if (!isCanonicalBudgetCategory(item.category_name)) legacy.push(item.category_name);
+            });
+
+            // Phase 3: opened with a restructure proposal → the form starts at
+            // the PROPOSED limits (a category it leaves out is 0, as before).
+            // Nothing is written until they tap Save budget.
+            let start = saved;
+            if (proposedCategoryLimits) {
+                start = {};
+                CATEGORY_NAMES.forEach((name) => { start[name] = 0; });
+                Object.entries(proposedCategoryLimits).forEach(([cat, amt]) => {
+                    if (isCanonicalBudgetCategory(cat)) start[cat] = Math.max(0, Math.round(Number(amt) || 0));
                 });
             }
 
+            setSavedLimits(saved);
             setLegacyCategoryNames(legacy);
-            setCategoryLimits(limits);
+            setDrafts(limitsToDrafts(start, CATEGORY_NAMES, currencyCode));
+            setProposalNote(proposedCategoryLimits ? (proposalRationale ?? '') : null);
+            setLoadState('ready');
         } catch (e) {
-            console.error(e);
-        } finally {
-            setLoading(false);
+            if (session !== sessionRef.current) return;
+            console.warn('[EditBudget] load failed', e);
+            setLoadState('error');
         }
-    };
+    }, [user, proposedCategoryLimits, proposalRationale, currencyCode]);
 
-    // ── Last complete calendar month's spend, per canonical category ──────────
-    // Deliberately the PREVIOUS month, not the current one: mid-month a partial
-    // total would make every category look comfortably under its limit. Uses the
-    // same countable-spend rules as the dashboard so the bar can't disagree with
-    // the numbers shown elsewhere.
-    const loadLastMonthSpend = async () => {
-        setLastMonthSpend({});
+    // This week's and last month's spend per canonical category: the
+    // consequences shown under each field. Best-effort: a failure only hides
+    // those lines, it never blocks editing. One paged read from the start of
+    // last month covers both (a week starts at most 6 days back).
+    const loadSpend = useCallback(async () => {
+        const session = sessionRef.current;
+        setSpend(null);
         if (!user) return;
         try {
             const now = new Date();
-            const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-            const end = new Date(now.getFullYear(), now.getMonth(), 1);
+            const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+            const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+            const week = getWeekWindow(now, 1);
             const pageSize = 1000;
-            const totals: Record<string, number> = {};
+            const weekTotals: Record<string, number> = {};
+            const monthTotals: Record<string, number> = {};
 
             for (let from = 0; ; from += pageSize) {
                 const { data, error } = await supabase
                     .from('transactions')
-                    .select('id, amount, category, merchant, description, bank_account_id, is_verified, currency_code, type, exclude_from_budget')
+                    .select('id, amount, category, merchant, description, created_at, bank_account_id, is_verified, currency_code, type, exclude_from_budget')
                     .eq('user_id', user.id)
-                    .gte('created_at', start.toISOString())
-                    .lt('created_at', end.toISOString())
+                    .gte('created_at', lastMonthStart.toISOString())
+                    .lte('created_at', now.toISOString())
                     .order('created_at', { ascending: true })
                     .order('id', { ascending: true })
                     .range(from, from + pageSize - 1);
                 if (error) throw error;
 
                 (data ?? []).forEach((t: any) => {
-                    // Same two exclusions the budget builder applies: raw foreign
-                    // major-unit amounts aren't in the home currency, and an
-                    // unreviewed linked category shouldn't set expectations.
                     if (isForeignLinkedTxn(t, currencyCode)) return;
-                    if (t.bank_account_id && t.is_verified === false) return;
                     if (!isCountableSpend(t)) return;
                     const category = canonicalizeTransactionCategory(t.category || 'Other');
-                    totals[category] = (totals[category] ?? 0) + Math.abs(Number(t.amount) || 0);
+                    const amount = Math.abs(Number(t.amount) || 0);
+                    const at = new Date(t.created_at);
+                    // The dashboard's week rules, so the editor and the card agree.
+                    if (at >= week.start && at < week.end) weekTotals[category] = (weekTotals[category] ?? 0) + amount;
+                    // Last month also skips unreviewed linked categories, as the
+                    // budget builder does: they shouldn't set expectations.
+                    if (at >= lastMonthStart && at < monthStart && !(t.bank_account_id && t.is_verified === false)) {
+                        monthTotals[category] = (monthTotals[category] ?? 0) + amount;
+                    }
                 });
 
                 if (!data || data.length < pageSize) break;
             }
-
-            setLastMonthSpend(totals);
+            if (session !== sessionRef.current) return;
+            setSpend({ week: weekTotals, lastMonth: monthTotals });
         } catch (e) {
-            // Non-fatal: the usage bars simply don't render.
-            console.warn('[EditBudget] last-month spend lookup failed', e);
+            console.warn('[EditBudget] spend lookup failed', e);
         }
+    }, [user, currencyCode]);
+
+    useEffect(() => {
+        sessionRef.current += 1;
+        if (visible) {
+            setSaveProblem(null);
+            setBlurred({});
+            setShowAllErrors(false);
+            setSuggestOpen(false);
+            setSuggestion(null);
+            setSuggestNote(null);
+            setSuggestionApplied(false);
+            setBuilding(false);
+            loadCategoryBudgets();
+            loadSpend();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [visible]);
+
+    // Footer padding only: the footer itself is always on screen, the keyboard
+    // avoider lifts it above the keyboard.
+    useEffect(() => {
+        const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+        const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+        const show = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+        const hide = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+        return () => { show.remove(); hide.remove(); };
+    }, []);
+
+    const focusCategory = useCallback((name: string) => {
+        const row = rowRefs.current[name];
+        const content = contentRef.current;
+        if (row && content) {
+            row.measureLayout(
+                content,
+                (_x, y) => scrollRef.current?.scrollTo({ y: Math.max(0, y - 16), animated: true }),
+                () => {},
+            );
+        }
+        inputRefs.current[name]?.focus();
+    }, []);
+
+    // Opened from a dashboard chip: land on that category, cursor in its field.
+    useEffect(() => {
+        if (!visible || loadState !== 'ready' || !initialCategory) return;
+        const canon = canonicalizeBudgetCategory(initialCategory);
+        if (!CATEGORY_NAMES.includes(canon)) return;
+        // After the sheet's slide-in, or the scroll and keyboard fight it.
+        const timer = setTimeout(() => focusCategory(canon), 450);
+        return () => clearTimeout(timer);
+    }, [visible, loadState, initialCategory, focusCategory]);
+
+    // ── Derived ──────────────────────────────────────────────────────────────
+    const { limits: draftLimits, invalid } = useMemo(() => draftsToLimits(drafts, currencyCode), [drafts, currencyCode]);
+    const change = useMemo(() => budgetChange(savedLimits, draftLimits), [savedLimits, draftLimits]);
+    const dirty = loadState === 'ready' && change.changed.length > 0;
+    const { spendable: spendableBudget, savings: savingsBudget, total: totalBudget } = splitBudgetBySpendable(draftLimits);
+    const hasIncome = monthlyIncome > 0;
+    const unallocated = monthlyIncome - totalBudget;
+    const overIncome = hasIncome && unallocated < 0;
+    const suggestionPreview = useMemo(
+        () => (suggestion ? suggestionLines(draftLimits, suggestion.limits, CATEGORY_NAMES) : []),
+        [suggestion, draftLimits],
+    );
+
+    // ── Close ────────────────────────────────────────────────────────────────
+    const requestClose = useCallback(() => {
+        if (savingRef.current) return;
+        if (!dirty) {
+            onClose();
+            return;
+        }
+        Alert.alert('Discard your changes?', 'Your budget stays as it was.', [
+            { text: 'Keep editing', style: 'cancel' },
+            { text: 'Discard', style: 'destructive', onPress: onClose },
+        ]);
+    }, [dirty, onClose]);
+
+    // ── Edit ─────────────────────────────────────────────────────────────────
+    const handleLimitChange = (category: string, text: string) => {
+        setDrafts((prev) => ({ ...prev, [category]: sanitizeDraftInput(text) }));
     };
 
-    // ── Build a budget from the user's REAL spending ──────────────────────────
+    // ── Suggest limits from spending ─────────────────────────────────────────
     // Uses up to twelve calendar months of spending from when they started
-    // logging, plus the current partial month, then pre-fills a plan. With a
-    // saved plan it STARTS from what they set (keepSavedLimits): each line is
-    // the larger of their limit and what they spend, raised to signed-up
-    // subscriptions, and lowered only when income can't cover it. Logging less
-    // is not evidence of spending less (most spending is logged by hand). Fixed
-    // existing costs, obligations and deadline goals are protected; the user
-    // still approves every change.
-    const handleBuildFromSpending = async () => {
+    // logging, plus the current partial month. With a saved plan it STARTS
+    // from the form (keepSavedLimits): each line is the larger of their limit
+    // and what they spend, raised to signed-up subscriptions, and lowered only
+    // when income can't cover it. Fixed existing costs, obligations and
+    // deadline goals are protected. The result is a PREVIEW: nothing in the
+    // form changes until the user taps "Use these limits".
+    const handleSuggest = async () => {
         if (!user || building) return;
+        const session = sessionRef.current;
         Keyboard.dismiss();
         setBuilding(true);
-        setAuditNote(null);
-        setBuiltFromSpending(false);
+        setSuggestion(null);
+        setSuggestNote(null);
+        setSuggestionApplied(false);
+        const startingLimits = draftLimits;
         try {
             const now = new Date();
             const oldestAllowed = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 12, 1));
@@ -336,14 +444,15 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                 analysisEnd: now.toISOString(),
             });
 
+            if (session !== sessionRef.current) return;
             if (!audit.hasData) {
-                setAuditNote([{ text: BUILD_FROM_SPENDING_NOTES.noHistory }]);
+                setSuggestNote([{ text: BUILD_FROM_SPENDING_NOTES.noHistory }]);
                 return;
             }
 
-            const hasExistingPlan = Object.values(categoryLimits).some((amount) => Number(amount) > 0);
+            const hasExistingPlan = Object.values(startingLimits).some((amount) => Number(amount) > 0);
             if (!audit.hasSufficientData && !hasExistingPlan) {
-                setAuditNote([audit.transactionCount === 1
+                setSuggestNote([audit.transactionCount === 1
                     ? { text: BUILD_FROM_SPENDING_NOTES.needMoreHistoryOne }
                     : { text: BUILD_FROM_SPENDING_NOTES.needMoreHistory, tokens: { '{count}': String(audit.transactionCount) } }]);
                 return;
@@ -362,7 +471,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             const budget = buildBudgetFromAudit(audit, {
                 currencySymbol,
                 currencyCode,
-                currentBudgets: categoryLimits,
+                currentBudgets: startingLimits,
                 monthlyBillsNeed,
                 // Subscriptions already signed up for are a floor, never a cut.
                 committedMonthly: await loadCommittedMonthly(user.id, currencyCode),
@@ -374,137 +483,145 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                 // Build starts from the limits they set, as Rebalance does.
                 keepSavedLimits: hasExistingPlan,
             });
+            if (session !== sessionRef.current) return;
 
-            // Never pre-fill an impossible plan by pretending fixed essentials
-            // cost less than they do. Keep the existing form and explain the gap.
+            // Never suggest an impossible plan by pretending fixed essentials
+            // cost less than they do. Keep the form and explain the gap.
             // Signed-up bills are never cut, so they can push a plan past income too.
             if (audit.income > 0 && budget.needs.amount + budget.wants.amount > audit.income + 0.01) {
-                setAuditNote(budget.adviceParts);
+                setSuggestNote(budget.adviceParts);
                 return;
             }
 
             const limits = budgetToCategoryLimits(budget);
-
             const next: Record<string, number> = {};
-            CATEGORIES.forEach(c => { next[c.name] = roundMoney(limits[c.name] ?? 0, currencyCode); });
-            setCategoryLimits(next);
-            setAuditNote(budget.adviceParts);
-            setBuiltFromSpending(true);
+            CATEGORY_NAMES.forEach((name) => { next[name] = roundMoney(limits[name] ?? 0, currencyCode); });
+            setSuggestion({ limits: next, note: budget.adviceParts });
         } catch (e) {
-            console.error('[EditBudget] build from spending failed', e);
-            setAuditNote([{ text: BUILD_FROM_SPENDING_NOTES.failed }]);
+            if (session !== sessionRef.current) return;
+            console.error('[EditBudget] suggest from spending failed', e);
+            setSuggestNote([{ text: BUILD_FROM_SPENDING_NOTES.failed }]);
         } finally {
-            setBuilding(false);
+            if (session === sessionRef.current) setBuilding(false);
         }
     };
 
-    const handleLimitChange = (category: string, text: string) => {
-        // Allow a comma so EU-locale decimal keys aren't dropped; parseMoneyInput
-        // resolves "12,50" -> 12.5 (not 1250). See parseMoneyInput.
-        const cleanText = text.replace(/[^0-9.,]/g, '');
-        const value = parseMoneyInput(cleanText, currencyCode);
-        setCategoryLimits(prev => ({
-            ...prev,
-            [category]: isNaN(value) ? 0 : value
-        }));
+    const handleUseSuggestion = () => {
+        if (!suggestion) return;
+        setDrafts((prev) => applySuggestion(prev, suggestionLines(draftsToLimits(prev, currencyCode).limits, suggestion.limits, CATEGORY_NAMES), currencyCode));
+        setSuggestion(null);
+        setSuggestionApplied(true);
     };
 
+    // ── Save ─────────────────────────────────────────────────────────────────
     const handleSaveAll = async () => {
+        // A ref, not state: two taps inside one frame both see saving=false.
+        if (savingRef.current || !user || loadState !== 'ready') return;
         Keyboard.dismiss();
-        if (!user) return;
+        if (invalid.length > 0) {
+            setShowAllErrors(true);
+            focusCategory(invalid[0]);
+            return;
+        }
+        if (!dirty && legacyCategoryNames.length === 0 && saveProblem === null) {
+            onClose();
+            return;
+        }
+        savingRef.current = true;
         setSaving(true);
-
+        setSaveProblem(null);
+        const session = sessionRef.current;
         try {
-            // 1. Prune legacy freeform rows BEFORE writing canonical values —
-            // their amounts are already folded into categoryLimits, so leaving
-            // them behind would double-count on the next load. Delete-first
-            // ordering: if the upsert below then fails, retrying the save
-            // re-runs both steps (legacy state is only cleared on full success);
-            // upsert-first would instead persist doubled values on a re-save.
-            if (legacyCategoryNames.length > 0) {
-                const { error: legacyError } = await supabase
-                    .from('category_budgets')
-                    .delete()
-                    .eq('user_id', user.id)
-                    .in('category_name', legacyCategoryNames);
-                if (legacyError) throw legacyError;
-            }
-
-            // 2. Upsert Category Budgets
-            const updates = Object.entries(categoryLimits).map(([category, amount]) => ({
-                user_id: user.id,
-                category_name: category,
-                monthly_limit: amount
-            }));
-
-            const { error: catError } = await supabase
-                .from('category_budgets')
-                .upsert(updates, { onConflict: 'user_id, category_name' });
-
-            if (catError) throw catError;
-            setLegacyCategoryNames([]);
-
-            // 3. Update Total Budget in Profile via props callback.
-            // monthly_budget = spendable budget (needs + wants); Savings is a
-            // goal, not spendable, and including it would inflate safe-to-spend.
-            // Shared splitter keeps this in lockstep with the dashboard/weekly card.
-            const { spendable: spendableBudget } = splitBudgetBySpendable(categoryLimits);
-            const success = await onUpdateBudget(spendableBudget);
-
-            if (success) {
+            const result = await saveBudgetLimits({
+                client: supabase as unknown as BudgetSaveClient,
+                userId: user.id,
+                limits: draftLimits,
+                legacyCategoryNames,
+                updateSpendableTotal: onUpdateBudget,
+            });
+            if (session !== sessionRef.current) return;
+            if (result.status === 'saved') {
+                setLegacyCategoryNames([]);
+                setSavedLimits(draftLimits);
                 // Refetch the dashboard so the new per-category limits show
                 // immediately (onUpdateBudget only writes profiles.monthly_budget).
                 onSaved?.();
                 onClose();
+                return;
             }
-        } catch (error) {
-            console.error('Error saving budgets:', error);
-            alert('Failed to save budgets. Please try again.');
+            if (result.status === 'partial') {
+                // The canonical rows are written and legacy rows are gone, so a
+                // retry only needs to finish the total. savedLimits stays put so
+                // the form still counts as changed and Save retries.
+                setLegacyCategoryNames([]);
+            } else {
+                console.error('Error saving budgets:', result.error);
+            }
+            setSaveProblem(result.status);
         } finally {
+            savingRef.current = false;
             setSaving(false);
         }
     };
 
-    const money = (amount: number) => formatMoney(amount, currencyCode as CurrencyCode);
-
-    // The headline is TOTAL budgeted — every category the user allocated,
-    // Savings included, because that is what the rows on screen add up to.
-    // profiles.monthly_budget still receives only the SPENDABLE half on save
-    // (Savings is a goal, not a spending ceiling).
-    const { spendable: spendableBudget, total: totalBudget } = splitBudgetBySpendable(categoryLimits);
-    const hasIncome = monthlyIncome > 0;
-    const unallocated = monthlyIncome - totalBudget;
-    const overIncome = hasIncome && unallocated < 0;
-    const accent = overIncome ? C.amber : C.emerald;
-    const budgetedPct = hasIncome ? Math.max(0, Math.min(100, (Math.min(totalBudget, monthlyIncome) / monthlyIncome) * 100)) : 0;
-    const leftPct = Math.max(0, 100 - budgetedPct);
-
+    // ── Rendering ────────────────────────────────────────────────────────────
     const renderRow = (categoryName: string, emoji: string) => {
-        const amount = categoryLimits[categoryName] || 0;
+        const amount = draftLimits[categoryName] || 0;
+        const saved = savedLimits[categoryName] || 0;
+        const changed = change.changed.includes(categoryName);
         const isFocused = focusedCategory === categoryName;
-        const spend = lastMonthSpend[categoryName] ?? 0;
-        // With no limit set there is nothing to fill against — an empty track
-        // next to "£224 last mo" reads as "you spend here, you budgeted nothing",
-        // which is the truth. A full green bar would imply they were on target.
-        const overspent = amount > 0 && spend > amount;
-        const usagePct = amount > 0 ? Math.min(100, (spend / amount) * 100) : 0;
+        const hasError = invalid.includes(categoryName) && (showAllErrors || blurred[categoryName]);
+        const savings = isSavingsCategory(categoryName);
+        const weekly = weeklyFromMonthly(amount);
+
+        // Line 1 (under the name): what it was, and last month when choosing.
+        const aboutParts: string[] = [];
+        if (changed) aboutParts.push(saved > 0 ? tr('Was {amount}', { '{amount}': money(saved) }) : translateUiString('Was no limit'));
+        const lastMonth = spend?.lastMonth[categoryName] ?? 0;
+        if (isFocused && lastMonth > 0) aboutParts.push(tr('{amount} last month', { '{amount}': money(lastMonth) }));
+
+        // Line 2 (under the row): the weekly consequence. Spending already
+        // recorded is shown as it is; only the allowance moves.
+        let consequence: string;
+        let tone: 'dim' | 'mint' | 'amber' = changed ? 'mint' : 'dim';
+        if (savings) {
+            consequence = amount > 0 ? tr('{amount} a week set aside', { '{amount}': money(weekly) }) : translateUiString('No limit');
+        } else {
+            const parts = [amount > 0 ? tr('{amount} a week', { '{amount}': money(weekly) }) : translateUiString('No limit')];
+            if (spend) {
+                const spent = spend.week[categoryName] ?? 0;
+                if (spent > 0) {
+                    parts.push(tr('{amount} spent this week', { '{amount}': money(spent) }));
+                    if (amount > 0) {
+                        if (spent > weekly + 0.004) {
+                            parts.push(tr('{amount} over', { '{amount}': money(spent - weekly) }));
+                            tone = 'amber';
+                        } else {
+                            parts.push(tr('{amount} left', { '{amount}': money(weekly - spent) }));
+                        }
+                    }
+                } else if (amount > 0) {
+                    parts.push(translateUiString('nothing spent this week'));
+                }
+            }
+            consequence = parts.join(' · ');
+        }
 
         return (
             <View
                 key={categoryName}
-                style={[styles.row, isFocused && styles.rowFocused]}
+                ref={(node) => { rowRefs.current[categoryName] = node; }}
+                style={[styles.row, isFocused && styles.rowFocused, hasError && styles.rowError]}
             >
                 <View style={styles.rowTop}>
                     <View style={styles.emojiTile}>
                         <Text style={styles.emoji}>{emoji}</Text>
                     </View>
                     <View style={styles.rowLabels}>
-                        <Text style={styles.categoryName} numberOfLines={1}>{categoryName}</Text>
-                        <Text style={styles.weeklyText}>
-                            {amount > 0
-                                ? `≈ ${money(weeklyFromMonthly(amount))}/wk`
-                                : 'No budget set'}
-                        </Text>
+                        <Text style={styles.categoryName}>{categoryName}</Text>
+                        {aboutParts.length > 0 && (
+                            <Text style={styles.aboutText} translate={false}>{aboutParts.join(' · ')}</Text>
+                        )}
                     </View>
 
                     <View style={styles.inputWrapper}>
@@ -513,228 +630,189 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                         <Text
                             pointerEvents="none"
                             style={[styles.currencyPrefix, isFocused && styles.currencyPrefixFocused]}
+                            translate={false}
                         >
                             {currencySymbol}
                         </Text>
                         <TextInput
+                            ref={(node) => { inputRefs.current[categoryName] = node; }}
                             style={[
                                 styles.input,
                                 { paddingLeft: 14 + currencySymbol.length * 8 },
                                 isFocused && styles.inputFocused,
+                                hasError && styles.inputError,
                             ]}
-                            value={amount > 0 ? amount.toString() : ''}
+                            value={drafts[categoryName] ?? ''}
                             onChangeText={(text) => handleLimitChange(categoryName, text)}
                             placeholder="0"
-                            placeholderTextColor="#3A3A3A"
+                            placeholderTextColor="#4B5563"
                             keyboardType="decimal-pad"
                             returnKeyType="done"
                             onSubmitEditing={() => Keyboard.dismiss()}
                             onFocus={() => setFocusedCategory(categoryName)}
-                            onBlur={() => setFocusedCategory((current) => (current === categoryName ? null : current))}
+                            onBlur={() => {
+                                setFocusedCategory((current) => (current === categoryName ? null : current));
+                                setBlurred((prev) => (prev[categoryName] ? prev : { ...prev, [categoryName]: true }));
+                            }}
                             accessibilityLabel={`${categoryName} ${translateUiString('monthly budget limit, in')} ${currencySymbol}`}
+                            accessibilityHint={hasError ? translateUiString(BUDGET_AMOUNT_ERROR) : undefined}
                         />
                     </View>
                 </View>
 
-                {spend > 0 && (
-                    <View style={styles.usageRow}>
-                        <View style={styles.usageTrack}>
-                            <View
-                                style={[
-                                    styles.usageFill,
-                                    { width: `${usagePct}%`, backgroundColor: overspent ? C.amber : 'rgba(16,185,129,0.75)' },
-                                ]}
-                            />
-                        </View>
-                        <Text style={[styles.usageLabel, overspent && styles.usageLabelHot]}>
-                            {money(spend)} last mo
-                        </Text>
-                    </View>
+                {hasError ? (
+                    <Text style={styles.errorText} accessibilityLiveRegion="polite">{BUDGET_AMOUNT_ERROR}</Text>
+                ) : (
+                    <Text
+                        style={[styles.consequence, tone === 'mint' && styles.consequenceChanged, tone === 'amber' && styles.consequenceOver]}
+                        translate={false}
+                    >
+                        {consequence}
+                    </Text>
                 )}
             </View>
         );
     };
 
-    // Filled after translation: a note with amounts in it never matches a key.
-    const auditNoteText = auditNote === null ? null
-        : typeof auditNote === 'string' ? auditNote : fillBuildNote(auditNote, translateUiString);
+    const suggestNoteText = suggestNote ? fillBuildNote(suggestNote, translateUiString) : null;
+    const suggestionNoteText = suggestion ? fillBuildNote(suggestion.note, translateUiString) : null;
+    const deltaLabel = change.totalDelta === 0
+        ? null
+        : tr(change.totalDelta > 0 ? '+{amount} a month' : '−{amount} a month', { '{amount}': money(Math.abs(change.totalDelta)) });
 
     return (
         <Modal
             visible={visible}
             animationType="slide"
             presentationStyle="pageSheet"
-            onRequestClose={onClose}
+            onRequestClose={requestClose}
         >
             <View style={styles.container}>
                 <View style={styles.grabber} />
 
                 <View style={styles.header}>
-                    {/* Two lines: the no-paycheck variant ("How far does your money
-                        need to stretch?") is a full sentence and clipped at one. */}
-                    <Text style={styles.title} numberOfLines={2}>{tm('budget_edit_title')}</Text>
+                    <View style={styles.headerCopy}>
+                        {/* The no-paycheck variant ("How far does your money need
+                            to stretch?") is a full sentence; let it wrap. */}
+                        <Text style={styles.title} accessibilityRole="header">{tm('budget_edit_title')}</Text>
+                        <Text style={styles.subtitle}>Limits are per month. Your weekly budget is each limit × 12 ÷ 52.</Text>
+                    </View>
                     <Pressable
-                        onPress={onClose}
-                        hitSlop={16}
+                        onPress={requestClose}
+                        hitSlop={8}
                         style={styles.closeBtn}
                         accessibilityRole="button"
                         accessibilityLabel="Close"
                     >
-                        <X size={16} color={C.muted} />
+                        <X size={18} color={C.muted} />
                     </Pressable>
                 </View>
 
-                {loading ? (
-                    <View style={styles.loadingContainer}>
-                        <ActivityIndicator size="large" color={C.emerald} />
+                {loadState === 'loading' ? (
+                    <View style={styles.centerState}>
+                        <ActivityIndicator size="large" color={C.emerald} accessibilityLabel={translateUiString('Loading your budget')} />
+                    </View>
+                ) : loadState === 'error' ? (
+                    <View style={styles.centerState}>
+                        <Text style={styles.stateTitle}>We couldn&apos;t load your budget.</Text>
+                        <Text style={styles.stateBody}>Check your connection and try again. Nothing has changed.</Text>
+                        <Pressable
+                            onPress={() => { loadCategoryBudgets(); loadSpend(); }}
+                            style={({ pressed }) => [styles.outlineBtn, pressed && styles.pressed]}
+                            accessibilityRole="button"
+                        >
+                            <Text style={styles.outlineBtnText}>Try again</Text>
+                        </Pressable>
                     </View>
                 ) : (
-                    <View style={{ flex: 1 }}>
+                    <KeyboardAvoidingView
+                        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                        style={{ flex: 1 }}
+                    >
                         {/* Summary stays pinned above the list: the whole point of
                             this sheet is watching the total move as you type. */}
                         <View style={styles.summaryWrap}>
-                            <View style={[
-                                styles.summaryCard,
-                                {
-                                    backgroundColor: overIncome ? 'rgba(245,158,11,0.07)' : 'rgba(16,185,129,0.07)',
-                                    borderColor: overIncome ? 'rgba(245,158,11,0.32)' : 'rgba(16,185,129,0.28)',
-                                },
-                            ]}>
+                            <View
+                                style={[styles.summaryCard, overIncome && styles.summaryCardOver]}
+                                accessible
+                                accessibilityLabel={[
+                                    `${translateUiString('Total budgeted')} ${money(totalBudget)}`,
+                                    deltaLabel,
+                                ].filter(Boolean).join('. ')}
+                            >
                                 <View style={styles.summaryTop}>
-                                    <View style={styles.summaryLeft}>
-                                        <Text style={styles.eyebrow}>TOTAL BUDGETED</Text>
-                                        {/* Keyed by content: on Fabric an auto-fit Text
-                                            that has shrunk once never grows back, so a
-                                            long total would permanently shrink the
-                                            headline. Remounting per value avoids it. */}
-                                        <Text
-                                            key={money(totalBudget)}
-                                            style={[styles.summaryTotal, { color: overIncome ? C.amberLight : C.emeraldLight }]}
-                                            numberOfLines={1}
-                                            adjustsFontSizeToFit
-                                            minimumFontScale={0.6}
-                                        >
-                                            {money(totalBudget)}
-                                        </Text>
-                                        {hasIncome && (
-                                            <Text style={styles.summarySub}>
-                                                of <Text style={styles.summarySubMono}>{money(monthlyIncome)}</Text> income
-                                            </Text>
-                                        )}
-                                    </View>
-
-                                    {hasIncome && (
-                                        <View style={styles.summaryRight}>
-                                            <View style={[
-                                                styles.pill,
-                                                {
-                                                    backgroundColor: overIncome ? 'rgba(245,158,11,0.12)' : 'rgba(16,185,129,0.12)',
-                                                    borderColor: overIncome ? 'rgba(245,158,11,0.35)' : 'rgba(167,243,208,0.25)',
-                                                },
-                                            ]}>
-                                                <Text style={[styles.pillText, { color: overIncome ? C.amberLight : C.mint }]}>
-                                                    {money(Math.abs(unallocated))}
-                                                </Text>
-                                            </View>
-                                            <Text style={styles.pillCaption}>
-                                                {overIncome ? 'over income' : 'unallocated'}
-                                            </Text>
+                                    <Text style={styles.eyebrow}>TOTAL BUDGETED</Text>
+                                    {deltaLabel && (
+                                        <View style={styles.deltaPill}>
+                                            <Text style={styles.deltaText} translate={false}>{deltaLabel}</Text>
                                         </View>
                                     )}
                                 </View>
-
+                                {/* Keyed by content: on Fabric an auto-fit Text that
+                                    has shrunk once never grows back. */}
+                                <Text
+                                    key={money(totalBudget)}
+                                    style={[styles.summaryTotal, { color: overIncome ? C.amberLight : C.emeraldLight }]}
+                                    numberOfLines={1}
+                                    adjustsFontSizeToFit
+                                    minimumFontScale={0.6}
+                                >
+                                    {money(totalBudget)}
+                                </Text>
+                                <Text style={styles.summaryLine} translate={false}>
+                                    {savingsBudget > 0
+                                        ? tr('{spend} to spend + {savings} to Savings', { '{spend}': money(spendableBudget), '{savings}': money(savingsBudget) })
+                                        : tr('{spend} to spend', { '{spend}': money(spendableBudget) })}
+                                </Text>
                                 {hasIncome && (
-                                    <>
-                                        <View style={styles.allocTrack}>
-                                            <View style={{ width: `${budgetedPct}%`, backgroundColor: accent }} />
-                                            {!overIncome && (
-                                                <View style={{ width: `${leftPct}%`, backgroundColor: 'rgba(167,243,208,0.35)' }} />
-                                            )}
-                                        </View>
-                                        <View style={styles.allocLabels}>
-                                            <Text style={styles.allocLabel}>
-                                                BUDGETED {Math.round((totalBudget / monthlyIncome) * 100)}%
-                                            </Text>
-                                            <Text style={styles.allocLabel}>
-                                                {overIncome
-                                                    ? 'NOTHING LEFT'
-                                                    : `UNALLOCATED ${Math.round((unallocated / monthlyIncome) * 100)}%`}
-                                            </Text>
-                                        </View>
-                                    </>
+                                    <Text style={[styles.summarySub, overIncome && styles.summarySubOver]} translate={false}>
+                                        {overIncome
+                                            ? tr('{amount} more than your {income} income', { '{amount}': money(Math.abs(unallocated)), '{income}': money(monthlyIncome) })
+                                            : tr('{amount} of {income} income not budgeted', { '{amount}': money(unallocated), '{income}': money(monthlyIncome) })}
+                                    </Text>
                                 )}
                             </View>
                         </View>
 
-                        <KeyboardAvoidingView
-                            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                            style={{ flex: 1 }}
+                        <ScrollView
+                            ref={scrollRef}
+                            style={styles.scrollView}
+                            contentContainerStyle={styles.scrollContent}
+                            showsVerticalScrollIndicator={false}
+                            keyboardShouldPersistTaps="handled"
                         >
-                            <ScrollView
-                                style={styles.scrollView}
-                                contentContainerStyle={styles.scrollContent}
-                                showsVerticalScrollIndicator={false}
-                                keyboardShouldPersistTaps="handled"
-                            >
-                                <Pressable
-                                    ph-label="budget.build-from-spending"
-                                    style={[
-                                        styles.buildCard,
-                                        {
-                                            backgroundColor: builtFromSpending ? 'rgba(16,185,129,0.14)' : 'rgba(16,185,129,0.08)',
-                                            borderColor: builtFromSpending ? 'rgba(16,185,129,0.55)' : 'rgba(16,185,129,0.35)',
-                                        },
-                                        building && styles.buildCardDisabled,
-                                    ]}
-                                    onPress={handleBuildFromSpending}
-                                    disabled={building}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={translateUiString('Build budget from my recent spending')}
-                                    accessibilityHint={translateUiString('Audits up to 12 months of transactions and fills in realistic category limits with a savings target')}
-                                >
-                                    <View style={styles.buildIconTile}>
-                                        <Sparkles size={17} color={C.emeraldLight} />
+                            <View ref={contentRef} collapsable={false}>
+                                {proposalNote !== null && (
+                                    <View style={styles.noteCard}>
+                                        <Text style={styles.noteEyebrow}>SUGGESTED CHANGE</Text>
+                                        {proposalNote ? <Text style={styles.noteText}>{proposalNote}</Text> : null}
+                                        <Text style={styles.noteText}>Changed rows show what they were. Nothing is saved until you tap Save budget.</Text>
+                                        <Pressable
+                                            onPress={() => {
+                                                setDrafts(limitsToDrafts(savedLimits, CATEGORY_NAMES, currencyCode));
+                                                setProposalNote(null);
+                                            }}
+                                            style={styles.textLink}
+                                            accessibilityRole="button"
+                                        >
+                                            <Text style={styles.textLinkLabel}>Keep my saved limits</Text>
+                                        </Pressable>
                                     </View>
-                                    <View style={styles.buildTextCol}>
-                                        <Text style={styles.buildTitle}>
-                                            {builtFromSpending ? 'Budget built from your spending' : 'Build from spending'}
-                                        </Text>
-                                        <Text style={styles.buildBody}>
-                                            {builtFromSpending && auditNoteText
-                                                ? auditNoteText
-                                                : 'Stash sets each category from how you actually spend — takes a second.'}
-                                        </Text>
-                                    </View>
-                                    <View style={styles.buildChevron}>
-                                        {building ? (
-                                            <ActivityIndicator size="small" color={C.emeraldLight} />
-                                        ) : builtFromSpending ? (
-                                            <Check size={17} color={C.emeraldLight} />
-                                        ) : (
-                                            <ChevronRight size={18} color={C.emeraldLight} />
-                                        )}
-                                    </View>
-                                </Pressable>
+                                )}
 
-                                {/* Advice that ISN'T an applied build (errors, "not
-                                    enough history", a restructure rationale) keeps
-                                    its own card — the CTA above must not claim the
-                                    form changed when it didn't. */}
-                                {auditNoteText && !builtFromSpending ? (
-                                    <View style={styles.noteCard} accessible accessibilityLabel={auditNoteText}>
-                                        <Text style={styles.noteText}>{auditNoteText}</Text>
-                                    </View>
-                                ) : null}
+                                {totalBudget <= 0 && (
+                                    <Text style={styles.emptyLine}>No limits yet. Type a monthly amount for any category.</Text>
+                                )}
 
                                 {GROUPS.map(({ bucket, label }) => {
                                     const cats = CATEGORIES.filter((c) => bucketForCategory(c.name) === bucket);
                                     if (cats.length === 0) return null;
-                                    const groupTotal = cats.reduce((sum, c) => sum + (categoryLimits[c.name] || 0), 0);
+                                    const groupTotal = cats.reduce((sum, c) => sum + (draftLimits[c.name] || 0), 0);
                                     return (
                                         <View key={bucket} style={styles.group}>
                                             <View style={styles.groupHeader}>
                                                 <Text style={styles.eyebrow}>{label}</Text>
-                                                <Text style={styles.groupTotal}>{money(groupTotal)}</Text>
+                                                <Text style={styles.groupTotal} translate={false}>{money(groupTotal)}</Text>
                                             </View>
                                             <View style={styles.groupRows}>
                                                 {cats.map((c) => renderRow(c.name, c.emoji))}
@@ -743,64 +821,131 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                     );
                                 })}
 
-                                <Text style={styles.disclaimer}>
-                                    Limits apply from now on — this month&apos;s spending still counts toward them.
-                                </Text>
-                            </ScrollView>
-
-                            {/* Footer with Total and Save */}
-                            {!keyboardVisible && (
-                                <View style={styles.footer}>
-                                    <View style={styles.footerMeta}>
-                                        <Text
-                                            style={[
-                                                styles.footerNote,
-                                                { color: overIncome ? C.amberLight : hasIncome ? C.mint : C.muted },
-                                            ]}
-                                            numberOfLines={1}
-                                        >
-                                            {hasIncome
-                                                ? overIncome
-                                                    ? `${money(Math.abs(unallocated))} over income`
-                                                    : `${money(unallocated)} unallocated`
-                                                : tm('budget_total_to_spend')}
-                                        </Text>
-                                        <Text style={styles.footerRatio} numberOfLines={1}>
-                                            {hasIncome ? `${money(totalBudget)} / ${money(monthlyIncome)}` : money(spendableBudget)}
-                                        </Text>
-                                    </View>
-                                    <Pressable
-                                        ph-label="budget.save"
-                                        style={({ pressed }) => [
-                                            styles.saveBtn,
-                                            { backgroundColor: accent },
-                                            pressed && styles.saveBtnPressed,
-                                            saving && styles.saveBtnDisabled,
-                                        ]}
-                                        onPress={handleSaveAll}
-                                        disabled={saving}
-                                        accessibilityRole="button"
-                                        accessibilityLabel="Save budget"
+                                {/* Optional tool, after the deliberate manual edit. It
+                                    only previews; "Use these limits" fills the form,
+                                    and Save budget still saves. */}
+                                <View style={styles.suggestWrap}>
+                                    <Disclosure
+                                        title={translateUiString('Suggest limits from my spending')}
+                                        summary={translateUiString('Stash looks at up to 12 months of spending. You review before anything changes.')}
+                                        expanded={suggestOpen}
+                                        onExpandedChange={setSuggestOpen}
                                     >
-                                        {saving ? (
-                                            <ActivityIndicator color="#000" />
+                                        {suggestion ? (
+                                            <View style={styles.previewCard}>
+                                                {suggestionPreview.length === 0 ? (
+                                                    <Text style={styles.previewHeading}>Your limits already match your spending.</Text>
+                                                ) : (
+                                                    <>
+                                                        <Text style={styles.previewHeading} translate={false}>
+                                                            {suggestionPreview.length === 1
+                                                                ? translateUiString('1 suggested change')
+                                                                : tr('{count} suggested changes', { '{count}': String(suggestionPreview.length) })}
+                                                        </Text>
+                                                        {suggestionPreview.map((line) => (
+                                                            <View key={line.category} style={styles.previewRow}>
+                                                                <Text style={styles.previewName}>{line.category}</Text>
+                                                                <Text style={styles.previewAmounts} translate={false}>
+                                                                    {`${money(line.from)} → ${money(line.to)}`}
+                                                                </Text>
+                                                            </View>
+                                                        ))}
+                                                    </>
+                                                )}
+                                                {suggestionNoteText ? <Text style={styles.previewNote}>{suggestionNoteText}</Text> : null}
+                                                <View style={styles.previewActions}>
+                                                    {suggestionPreview.length > 0 && (
+                                                        <Pressable
+                                                            onPress={handleUseSuggestion}
+                                                            style={({ pressed }) => [styles.outlineBtn, styles.flexBtn, pressed && styles.pressed]}
+                                                            accessibilityRole="button"
+                                                        >
+                                                            <Text style={styles.outlineBtnText}>Use these limits</Text>
+                                                        </Pressable>
+                                                    )}
+                                                    <Pressable
+                                                        onPress={() => setSuggestion(null)}
+                                                        style={({ pressed }) => [styles.neutralBtn, styles.flexBtn, pressed && styles.pressed]}
+                                                        accessibilityRole="button"
+                                                    >
+                                                        <Text style={styles.neutralBtnText}>Keep mine</Text>
+                                                    </Pressable>
+                                                </View>
+                                            </View>
                                         ) : (
-                                            <Text style={styles.saveBtnText}>Save budget</Text>
+                                            <>
+                                                {suggestionApplied && (
+                                                    <Text style={styles.previewNote}>Suggestions added. Check them, then tap Save budget.</Text>
+                                                )}
+                                                {suggestNoteText ? (
+                                                    <View style={styles.adviceCard} accessible accessibilityLabel={suggestNoteText}>
+                                                        <Text style={styles.adviceText}>{suggestNoteText}</Text>
+                                                    </View>
+                                                ) : null}
+                                                <Pressable
+                                                    ph-label="budget.build-from-spending"
+                                                    onPress={handleSuggest}
+                                                    disabled={building}
+                                                    style={({ pressed }) => [styles.outlineBtn, pressed && styles.pressed, building && styles.disabled]}
+                                                    accessibilityRole="button"
+                                                    accessibilityState={{ busy: building, disabled: building }}
+                                                >
+                                                    {building ? (
+                                                        <ActivityIndicator size="small" color={C.emeraldLight} />
+                                                    ) : (
+                                                        <>
+                                                            <Sparkles size={16} color={C.emeraldLight} />
+                                                            <Text style={styles.outlineBtnText}>Get suggestions</Text>
+                                                        </>
+                                                    )}
+                                                </Pressable>
+                                            </>
                                         )}
-                                    </Pressable>
+                                    </Disclosure>
                                 </View>
-                            )}
-                        </KeyboardAvoidingView>
-
-                        {/* Android Accessory View - Absolute Positioned */}
-                        {Platform.OS === 'android' && keyboardVisible && (
-                            <View style={styles.androidAccessory}>
-                                <Pressable onPress={() => Keyboard.dismiss()} style={styles.accessoryButton}>
-                                    <Text style={styles.accessoryText}>Done</Text>
-                                </Pressable>
                             </View>
-                        )}
-                    </View>
+                        </ScrollView>
+
+                        {/* Always on screen — the keyboard avoider lifts it above
+                            the keyboard, so Save budget is reachable mid-edit. */}
+                        <View style={[styles.footer, keyboardVisible && styles.footerKeyboard]}>
+                            {saveProblem === 'failed' && (
+                                <Text style={styles.saveError} accessibilityLiveRegion="polite">
+                                    Your budget wasn&apos;t saved. Your changes are still here. Tap Save budget to try again.
+                                </Text>
+                            )}
+                            {saveProblem === 'partial' && (
+                                <Text style={styles.saveError} accessibilityLiveRegion="polite">
+                                    Your limits saved, but the total didn&apos;t update. Tap Save budget to finish.
+                                </Text>
+                            )}
+                            {!isOnline && (
+                                <Text style={styles.offlineLine}>You&apos;re offline. Budget changes need internet to save.</Text>
+                            )}
+                            {dirty && !saveProblem && !keyboardVisible && (
+                                <Text style={styles.footerNote}>Spending you&apos;ve already recorded stays as it is.</Text>
+                            )}
+                            <Pressable
+                                ph-label="budget.save"
+                                style={({ pressed }) => [
+                                    styles.saveBtn,
+                                    pressed && styles.saveBtnPressed,
+                                    saving && styles.disabled,
+                                ]}
+                                onPress={handleSaveAll}
+                                disabled={saving}
+                                accessibilityRole="button"
+                                accessibilityLabel="Save budget"
+                                accessibilityState={{ busy: saving, disabled: saving }}
+                            >
+                                {saving ? (
+                                    <ActivityIndicator color="#000" />
+                                ) : (
+                                    <Text style={styles.saveBtnText}>Save budget</Text>
+                                )}
+                            </Pressable>
+                        </View>
+                    </KeyboardAvoidingView>
                 )}
             </View>
         </Modal>
@@ -823,14 +968,18 @@ const styles = StyleSheet.create({
     header: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        alignItems: 'center',
+        alignItems: 'flex-start',
         gap: 12,
         paddingHorizontal: 20,
         paddingTop: 14,
-        paddingBottom: 14,
+        paddingBottom: 12,
+    },
+    headerCopy: {
+        flex: 1,
+        minWidth: 0,
+        gap: 4,
     },
     title: {
-        flex: 1,
         fontSize: 20,
         lineHeight: 25,
         fontWeight: '700',
@@ -838,9 +987,15 @@ const styles = StyleSheet.create({
         letterSpacing: -0.2,
         fontFamily: 'Inter_700Bold',
     },
+    subtitle: {
+        fontSize: 12.5,
+        lineHeight: 18,
+        color: C.muted,
+        fontFamily: 'Inter_400Regular',
+    },
     closeBtn: {
-        width: 30,
-        height: 30,
+        width: 44,
+        height: 44,
         borderRadius: 999,
         backgroundColor: C.panel,
         borderWidth: 1,
@@ -848,33 +1003,53 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    loadingContainer: {
+    centerState: {
         flex: 1,
         justifyContent: 'center',
-        alignItems: 'center',
+        alignItems: 'stretch',
+        paddingHorizontal: 28,
+        gap: 10,
+    },
+    stateTitle: {
+        fontSize: 16,
+        fontWeight: '600',
+        color: C.text,
+        textAlign: 'center',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    stateBody: {
+        fontSize: 13.5,
+        lineHeight: 19,
+        color: C.muted,
+        textAlign: 'center',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 6,
     },
 
     // ── Summary ──────────────────────────────────────────────────────────────
     summaryWrap: {
         paddingHorizontal: 20,
-        paddingBottom: 16,
+        paddingBottom: 12,
     },
     summaryCard: {
         borderRadius: 16,
         borderWidth: 1,
         paddingHorizontal: 16,
-        paddingTop: 14,
+        paddingTop: 13,
         paddingBottom: 13,
+        gap: 4,
+        backgroundColor: 'rgba(16,185,129,0.07)',
+        borderColor: 'rgba(16,185,129,0.28)',
+    },
+    summaryCardOver: {
+        backgroundColor: 'rgba(245,158,11,0.07)',
+        borderColor: 'rgba(245,158,11,0.32)',
     },
     summaryTop: {
         flexDirection: 'row',
-        alignItems: 'flex-start',
+        alignItems: 'center',
         justifyContent: 'space-between',
-        gap: 16,
-    },
-    summaryLeft: {
-        flex: 1,
-        minWidth: 0,
+        gap: 12,
     },
     eyebrow: {
         fontSize: 11,
@@ -883,64 +1058,34 @@ const styles = StyleSheet.create({
         color: C.muted,
         fontFamily: 'Inter_700Bold',
     },
+    deltaPill: {
+        paddingHorizontal: 9,
+        paddingVertical: 3,
+        borderRadius: 999,
+        backgroundColor: 'rgba(16,185,129,0.12)',
+    },
+    deltaText: {
+        fontSize: 12,
+        color: C.mint,
+        fontFamily: 'Inter_600SemiBold',
+    },
     summaryTotal: {
-        marginTop: 7,
-        fontSize: 32,
+        marginTop: 2,
+        fontSize: 30,
         fontFamily: 'JetBrainsMono_700Bold',
     },
+    summaryLine: {
+        fontSize: 12.5,
+        color: '#D1D5DB',
+        fontFamily: 'Inter_400Regular',
+    },
     summarySub: {
-        marginTop: 8,
         fontSize: 12.5,
         color: C.muted,
         fontFamily: 'Inter_400Regular',
     },
-    summarySubMono: {
-        color: C.muted,
-        fontFamily: 'JetBrainsMono_700Bold',
-        fontSize: 12.5,
-    },
-    summaryRight: {
-        alignItems: 'flex-end',
-        gap: 8,
-        paddingTop: 2,
-    },
-    pill: {
-        paddingHorizontal: 11,
-        paddingVertical: 6,
-        borderRadius: 999,
-        borderWidth: 1,
-    },
-    pillText: {
-        fontSize: 13,
-        fontFamily: 'JetBrainsMono_700Bold',
-    },
-    pillCaption: {
-        fontSize: 11,
-        fontWeight: '600',
-        letterSpacing: 0.4,
-        color: C.dim,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    allocTrack: {
-        marginTop: 14,
-        height: 6,
-        borderRadius: 999,
-        backgroundColor: C.well,
-        overflow: 'hidden',
-        flexDirection: 'row',
-    },
-    allocLabels: {
-        marginTop: 8,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-    },
-    allocLabel: {
-        fontSize: 11,
-        fontWeight: '600',
-        letterSpacing: 0.4,
-        color: C.dim,
-        fontFamily: 'Inter_600SemiBold',
+    summarySubOver: {
+        color: C.amberLight,
     },
 
     // ── List ─────────────────────────────────────────────────────────────────
@@ -951,65 +1096,47 @@ const styles = StyleSheet.create({
         paddingHorizontal: 20,
         paddingBottom: 28,
     },
-    buildCard: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        paddingVertical: 13,
-        paddingHorizontal: 14,
-        borderRadius: 12,
-        borderWidth: 1,
-    },
-    buildCardDisabled: {
-        opacity: 0.7,
-    },
-    buildIconTile: {
-        width: 34,
-        height: 34,
-        borderRadius: 11,
-        backgroundColor: 'rgba(16,185,129,0.14)',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    buildTextCol: {
-        flex: 1,
-        minWidth: 0,
-    },
-    buildTitle: {
-        fontSize: 14.5,
-        fontWeight: '600',
-        color: C.text,
-        letterSpacing: -0.1,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    buildBody: {
-        marginTop: 3,
-        fontSize: 12,
-        lineHeight: 17,
+    emptyLine: {
+        marginTop: 6,
+        fontSize: 13,
+        lineHeight: 19,
         color: C.muted,
         fontFamily: 'Inter_400Regular',
     },
-    buildChevron: {
-        width: 18,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
     noteCard: {
-        marginTop: 10,
-        backgroundColor: 'rgba(245,158,11,0.09)',
+        backgroundColor: 'rgba(16,185,129,0.08)',
         borderWidth: 1,
-        borderColor: 'rgba(245,158,11,0.28)',
+        borderColor: 'rgba(16,185,129,0.35)',
         borderRadius: 12,
         padding: 13,
+        gap: 6,
+    },
+    noteEyebrow: {
+        fontSize: 11,
+        fontWeight: '700',
+        letterSpacing: 0.8,
+        color: C.mint,
+        fontFamily: 'Inter_700Bold',
     },
     noteText: {
-        color: '#FDE68A',
+        color: '#D1FAE5',
         fontSize: 12.5,
         lineHeight: 18,
         fontFamily: 'Inter_400Regular',
     },
+    textLink: {
+        minHeight: 44,
+        justifyContent: 'center',
+        alignSelf: 'flex-start',
+    },
+    textLinkLabel: {
+        color: C.emeraldLight,
+        fontSize: 13.5,
+        fontFamily: 'Inter_600SemiBold',
+        textDecorationLine: 'underline',
+    },
     group: {
-        marginTop: 22,
+        marginTop: 20,
     },
     groupHeader: {
         flexDirection: 'row',
@@ -1029,11 +1156,12 @@ const styles = StyleSheet.create({
     row: {
         paddingTop: 12,
         paddingHorizontal: 13,
-        paddingBottom: 13,
+        paddingBottom: 12,
         borderRadius: 14,
         backgroundColor: 'rgba(17,24,39,0.55)',
         borderWidth: 1,
         borderColor: C.hairline,
+        gap: 8,
     },
     // Focus highlight is colour-only ON PURPOSE. Adding iOS shadow* props here
     // on focus makes Fabric rebuild this row's native view while the TextInput
@@ -1043,6 +1171,9 @@ const styles = StyleSheet.create({
     rowFocused: {
         backgroundColor: C.panel,
         borderColor: 'rgba(16,185,129,0.55)',
+    },
+    rowError: {
+        borderColor: 'rgba(245,158,11,0.55)',
     },
     rowTop: {
         flexDirection: 'row',
@@ -1073,9 +1204,9 @@ const styles = StyleSheet.create({
         letterSpacing: -0.1,
         fontFamily: 'Inter_600SemiBold',
     },
-    weeklyText: {
+    aboutText: {
         marginTop: 2,
-        color: C.dim,
+        color: C.muted,
         fontSize: 12,
         fontFamily: 'Inter_400Regular',
     },
@@ -1095,12 +1226,13 @@ const styles = StyleSheet.create({
     },
     input: {
         width: 112,
+        minHeight: 44,
         paddingVertical: 9,
         paddingRight: 12,
         borderRadius: 12,
         backgroundColor: '#000',
         borderWidth: 1,
-        borderColor: '#222222',
+        borderColor: '#2A2F38',
         color: C.text,
         fontSize: 15,
         fontFamily: 'JetBrainsMono_700Bold',
@@ -1109,40 +1241,127 @@ const styles = StyleSheet.create({
     inputFocused: {
         borderColor: C.emerald,
     },
-    usageRow: {
-        marginTop: 11,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 9,
+    inputError: {
+        borderColor: C.amber,
     },
-    usageTrack: {
-        flex: 1,
-        height: 3,
-        borderRadius: 999,
-        backgroundColor: C.well,
-        overflow: 'hidden',
-    },
-    usageFill: {
-        height: '100%',
-        borderRadius: 999,
-    },
-    usageLabel: {
-        fontSize: 11,
-        letterSpacing: 0.2,
-        color: C.dim,
-        fontFamily: 'Inter_500Medium',
-    },
-    usageLabelHot: {
-        color: C.amberLight,
-    },
-    disclaimer: {
-        marginTop: 18,
-        textAlign: 'center',
-        fontSize: 11.5,
+    consequence: {
+        fontSize: 12,
         lineHeight: 17,
         color: C.dim,
-        paddingHorizontal: 18,
         fontFamily: 'Inter_400Regular',
+    },
+    consequenceChanged: {
+        color: C.mint,
+    },
+    consequenceOver: {
+        color: C.amberLight,
+    },
+    errorText: {
+        fontSize: 12.5,
+        lineHeight: 17,
+        color: C.amberLight,
+        fontFamily: 'Inter_500Medium',
+    },
+
+    // ── Suggestions ──────────────────────────────────────────────────────────
+    suggestWrap: {
+        marginTop: 24,
+    },
+    previewCard: {
+        backgroundColor: C.panel,
+        borderWidth: 1,
+        borderColor: C.stroke,
+        borderRadius: 12,
+        padding: 14,
+        gap: 8,
+    },
+    previewHeading: {
+        color: '#D1D5DB',
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    previewRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        gap: 12,
+    },
+    previewName: {
+        flexShrink: 1,
+        color: C.text,
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+    },
+    previewAmounts: {
+        color: C.text,
+        fontSize: 13,
+        fontFamily: 'JetBrainsMono_700Bold',
+    },
+    previewNote: {
+        color: C.muted,
+        fontSize: 12.5,
+        lineHeight: 18,
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 8,
+    },
+    previewActions: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 10,
+        marginTop: 2,
+    },
+    adviceCard: {
+        marginBottom: 10,
+        backgroundColor: 'rgba(245,158,11,0.09)',
+        borderWidth: 1,
+        borderColor: 'rgba(245,158,11,0.28)',
+        borderRadius: 12,
+        padding: 13,
+    },
+    adviceText: {
+        color: '#FDE68A',
+        fontSize: 12.5,
+        lineHeight: 18,
+        fontFamily: 'Inter_400Regular',
+    },
+    outlineBtn: {
+        minHeight: 44,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingHorizontal: 14,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: C.emerald,
+    },
+    outlineBtnText: {
+        color: C.emeraldLight,
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    neutralBtn: {
+        minHeight: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 14,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: C.stroke,
+    },
+    neutralBtnText: {
+        color: '#D1D5DB',
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    flexBtn: {
+        flexGrow: 1,
+        flexBasis: 140,
+    },
+    pressed: {
+        opacity: 0.8,
+    },
+    disabled: {
+        opacity: 0.6,
     },
 
     // ── Footer ───────────────────────────────────────────────────────────────
@@ -1153,37 +1372,46 @@ const styles = StyleSheet.create({
         borderTopWidth: 1,
         borderTopColor: C.stroke,
         backgroundColor: C.sheet,
+        gap: 8,
     },
-    footerMeta: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        gap: 12,
-        paddingHorizontal: 2,
-        paddingBottom: 10,
+    footerKeyboard: {
+        paddingBottom: 12,
     },
     footerNote: {
-        flexShrink: 1,
         fontSize: 12.5,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
+        color: C.muted,
+        textAlign: 'center',
+        fontFamily: 'Inter_400Regular',
     },
-    footerRatio: {
+    saveError: {
+        fontSize: 13,
+        lineHeight: 18,
+        color: '#FDE68A',
+        backgroundColor: 'rgba(245,158,11,0.09)',
+        borderWidth: 1,
+        borderColor: 'rgba(245,158,11,0.28)',
+        borderRadius: 12,
+        padding: 12,
+        overflow: 'hidden',
+        fontFamily: 'Inter_400Regular',
+    },
+    offlineLine: {
         fontSize: 12.5,
-        color: C.dim,
-        fontFamily: 'JetBrainsMono_700Bold',
+        color: C.amberLight,
+        textAlign: 'center',
+        fontFamily: 'Inter_500Medium',
     },
     saveBtn: {
-        paddingVertical: 15,
+        minHeight: 50,
+        paddingVertical: 14,
         borderRadius: 12,
         alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: C.emerald,
     },
     saveBtnPressed: {
         opacity: 0.9,
         transform: [{ scale: 0.985 }],
-    },
-    saveBtnDisabled: {
-        opacity: 0.7,
     },
     saveBtnText: {
         color: '#000',
@@ -1191,26 +1419,5 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         letterSpacing: -0.1,
         fontFamily: 'Inter_700Bold',
-    },
-    androidAccessory: {
-        position: 'absolute',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        backgroundColor: '#1A1A1A',
-        padding: 12,
-        alignItems: 'flex-end',
-        borderTopWidth: 1,
-        borderTopColor: '#333',
-        zIndex: 100,
-    },
-    accessoryButton: {
-        paddingHorizontal: 16,
-    },
-    accessoryText: {
-        color: C.emerald,
-        fontSize: 16,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
     },
 });

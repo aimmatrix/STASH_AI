@@ -44,6 +44,7 @@ import { FEEDBACK_TRANSLATIONS } from './feedbackStrings';
 import { RETENTION_TRANSLATIONS } from './retentionStrings';
 import { GAPFILL_TRANSLATIONS } from './gapfillStrings';
 import { SCAN_REVIEW_TRANSLATIONS } from './scanReviewStrings';
+import { BUDGET_EDIT_TRANSLATIONS } from './budgetEditStrings';
 import { ONBOARDING_REWARD_TRANSLATIONS } from './onboardingRewardStrings';
 import { ONBOARDING_CLARITY_TRANSLATIONS } from './onboardingClarityStrings';
 import { ONBOARDING_STATEMENT_TRANSLATIONS } from './onboardingStatementStrings';
@@ -373,6 +374,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Optional feedback card after a Quick Expense save (components/FeedbackPromptCard.tsx,
     // shipped dark). "Not now", "Something else" and "A friend" are already generic sources.
     Object.assign(table, FEEDBACK_PROMPT_TRANSLATIONS[code]);
+    // Budget editor redesign (2026-10-14): Weekly Budgets "Edit budget" entry
+    // and EditBudgetModal's period line, row consequences, errors and
+    // suggestions. Only new sources.
+    Object.assign(table, BUDGET_EDIT_TRANSLATIONS[code]);
     return table;
 }
 
