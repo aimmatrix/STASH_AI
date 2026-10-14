@@ -90,7 +90,7 @@ export const ONBOARDING_BANK_INVITE_TRANSLATIONS: Partial<Record<LanguageCode, R
         "You sign in on your bank's own page through TrueLayer. Stash never sees your password.":
             "Du meldest dich auf der eigenen Seite deiner Bank über TrueLayer an. Stash sieht dein Passwort nie.",
         "This link only reads your accounts. It can't move money.":
-            "Diese Verknüpfung liest nur deine Konten. Sie kann kein Geld bewegen.",
+            "Diese Verknüpfung liest nur deine Konten. Geld bewegen kann sie nicht.",
         "Access lasts 90 days. Remove it any time in Accounts.":
             "Der Zugriff gilt 90 Tage. Du kannst ihn jederzeit unter Konten entfernen.",
         "For banks in {country}":

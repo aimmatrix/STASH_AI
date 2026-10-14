@@ -76,7 +76,7 @@ export interface SyncResult {
 export class BankConnectError extends Error {
     constructor(
         message: string,
-        public code: 'cancelled' | 'invalid_callback' | 'auth' | 'pro_required' | 'unknown',
+        public code: 'cancelled' | 'invalid_callback' | 'auth' | 'pro_required' | 'in_progress' | 'unknown',
         /** The provider's own `?error=` value (e.g. 'access_denied'), when it sent one. */
         public providerError?: string,
     ) {
@@ -147,14 +147,42 @@ export interface ConnectTrueLayerOptions {
     onBrowserOpen?: () => void;
     /** Called when the bank's page handed the app a callback (the edge calls resume). */
     onBrowserReturn?: () => void;
+    /**
+     * Abandon the link BEFORE the bank page opens. Checked when the auth-url
+     * edge call comes back and again immediately before the browser is opened;
+     * aborting while that call is pending rejects at once (code 'cancelled')
+     * and frees the single-flight slot. Once the bank page is open this has no
+     * effect: that page belongs to the person. Only the call that started the
+     * flow is heard; a joiner's signal never cancels someone else's link.
+     */
+    signal?: AbortSignal;
 }
 
 export type ConnectTrueLayerResult = { connectionId: string; institutionName: string; accountCount: number };
 
-// One link at a time. A second call while one is running joins it instead of
-// opening a second bank page: the redirect code is single-use, so two flows
-// could only fight over it.
+// One link at a time. A second call for the SAME country while one is running
+// joins it instead of opening a second bank page: the redirect code is
+// single-use, so two flows could only fight over it. A call for a DIFFERENT
+// country is refused (code 'in_progress'): joining would hand the caller a
+// bank in a country it did not ask for.
 let connectInFlight: Promise<ConnectTrueLayerResult> | null = null;
+let connectInFlightCountry = '';
+
+// What the in-app auth session has already consumed, so the fallback route
+// (app/truelayer-callback.tsx) can tell "my redirect, already handled" from a
+// genuine stray deep link. On Android the redirect also reaches expo-router and
+// mounts the route; if the in-app flow already failed on it (denied, state
+// mismatch, missing code) the flow has cleared its in-flight slot by then.
+const CALLBACK_SETTLE_WINDOW_MS = 10_000;
+const MAX_HANDLED_STATES = 20;
+const handledCallbackStates: string[] = [];
+let lastFlowSettledAt = 0;
+
+function rememberHandledState(state: unknown) {
+    if (typeof state !== 'string' || !state) return;
+    if (!handledCallbackStates.includes(state)) handledCallbackStates.push(state);
+    while (handledCallbackStates.length > MAX_HANDLED_STATES) handledCallbackStates.shift();
+}
 
 /** True while a connectTrueLayer flow owns the callback (the fallback route must not re-run it). */
 export function isTrueLayerConnectInFlight(): boolean {
@@ -162,16 +190,50 @@ export function isTrueLayerConnectInFlight(): boolean {
 }
 
 /**
+ * Did the in-app session already handle this redirect? True when its `state`
+ * was consumed by a flow here, or when any flow that reached the bank page
+ * settled in the last 10 seconds (a provider error redirect may carry no state).
+ */
+export function wasTrueLayerCallbackHandled(state?: string): boolean {
+    if (typeof state === 'string' && state && handledCallbackStates.includes(state)) return true;
+    return lastFlowSettledAt > 0 && Date.now() - lastFlowSettledAt < CALLBACK_SETTLE_WINDOW_MS;
+}
+
+function cancelledError(): BankConnectError {
+    return new BankConnectError('Bank link cancelled before the bank page opened.', 'cancelled');
+}
+
+/** Rejects as cancelled the moment `signal` aborts; the pending work is left to finish unobserved. */
+function raceAbort<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return work;
+    return new Promise<T>((resolve, reject) => {
+        const onAbort = () => reject(cancelledError());
+        if (signal.aborted) { work.catch(() => {}); onAbort(); return; }
+        signal.addEventListener('abort', onAbort, { once: true });
+        work.then(
+            (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+            (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+        );
+    });
+}
+
+/**
  * Kicks off the full TrueLayer connect flow and resolves with the new
  * connection id when the callback function has persisted everything.
- * Single-flight: concurrent calls share one flow (and its callbacks/options).
+ * Single-flight: a concurrent call for the same country shares one flow (and
+ * its callbacks/options); a concurrent call for another country is refused.
  */
 export function connectTrueLayer(opts?: ConnectTrueLayerOptions): Promise<ConnectTrueLayerResult> {
-    if (connectInFlight) return connectInFlight;
+    const country = opts?.country ?? '';
+    if (connectInFlight) {
+        if (country === connectInFlightCountry) return connectInFlight;
+        return Promise.reject(new BankConnectError('A bank link is already in progress.', 'in_progress'));
+    }
     const run: Promise<ConnectTrueLayerResult> = runTrueLayerConnect(opts).finally(() => {
-        if (connectInFlight === run) connectInFlight = null;
+        if (connectInFlight === run) { connectInFlight = null; connectInFlightCountry = ''; }
     });
     connectInFlight = run;
+    connectInFlightCountry = country;
     return run;
 }
 
@@ -179,10 +241,13 @@ async function runTrueLayerConnect(opts?: ConnectTrueLayerOptions): Promise<Conn
     const authUrlBody: { providerFilter?: string; country?: string } = {};
     if (opts?.providerFilter) authUrlBody.providerFilter = opts.providerFilter;
     if (opts?.country) authUrlBody.country = opts.country;
-    const { authUrl, state } = await invoke<{ authUrl: string; state: string }>(
-        'truelayer-auth-url',
-        authUrlBody,
+    if (opts?.signal?.aborted) throw cancelledError();
+    const { authUrl, state } = await raceAbort(
+        invoke<{ authUrl: string; state: string }>('truelayer-auth-url', authUrlBody),
+        opts?.signal,
     );
+    // The caller gave up while the address was being fetched: do not open a page nobody is waiting for.
+    if (opts?.signal?.aborted) throw cancelledError();
 
     // We rely on the bundle's `expo.scheme` ('stashai') matching the server's
     // TRUELAYER_REDIRECT_URI (stashai://truelayer-callback). The auth-url's
@@ -196,6 +261,23 @@ async function runTrueLayerConnect(opts?: ConnectTrueLayerOptions): Promise<Conn
     }
 
     try { opts?.onBrowserOpen?.(); } catch { /* observer only */ }
+    // Re-checked after the observer: it may be the thing that gave up.
+    if (opts?.signal?.aborted) throw cancelledError();
+    try {
+        return await finishAfterBrowser(authUrl, returnUrl, state, opts);
+    } finally {
+        // Set before the single-flight slot clears, so the fallback route sees
+        // "a flow just settled" whichever way this one ended.
+        lastFlowSettledAt = Date.now();
+    }
+}
+
+async function finishAfterBrowser(
+    authUrl: string,
+    returnUrl: string,
+    state: string,
+    opts?: ConnectTrueLayerOptions,
+): Promise<ConnectTrueLayerResult> {
     const result = await WebBrowser.openAuthSessionAsync(authUrl, returnUrl);
 
     if (__DEV__) {
@@ -214,6 +296,8 @@ async function runTrueLayerConnect(opts?: ConnectTrueLayerOptions): Promise<Conn
     // caller instead of silently treating it as a state mismatch.
     const parsed = Linking.parse(result.url);
     const params = parsed.queryParams ?? {};
+    // This session consumed that redirect, whatever it turns out to say.
+    rememberHandledState(params.state);
     const errCode = typeof params.error === 'string' ? params.error : null;
     const errDesc = typeof params.error_description === 'string' ? params.error_description : null;
     if (errCode || errDesc) {

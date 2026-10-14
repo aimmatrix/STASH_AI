@@ -146,6 +146,8 @@ export function classifyBankLinkError(err: unknown): BankLinkFailure {
 
     if (code === 'cancelled') return 'cancelled';
     if (code === 'pro_required') return 'pro_required';
+    // Another link (Accounts, other country) already holds the single slot.
+    if (code === 'in_progress') return 'unavailable';
     if (provider) {
         if (provider === 'access_denied' || provider === 'user_denied' || provider === 'consent_denied') return 'denied';
         if (provider === 'user_cancelled' || provider === 'cancelled' || provider === 'canceled') return 'cancelled';

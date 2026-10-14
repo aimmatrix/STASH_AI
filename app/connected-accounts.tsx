@@ -388,6 +388,10 @@ export default function ConnectedAccountsScreen() {
                             } },
                         ],
                     );
+                } else if (err.code === 'in_progress') {
+                    // Another bank link already holds the single slot (the
+                    // Connect button is also locked while one runs here).
+                    Alert.alert('Already Linking', 'A bank link is already in progress. Finish it, then try again.');
                 } else {
                     Alert.alert('Connection Failed', err.message);
                 }

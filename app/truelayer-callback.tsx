@@ -28,7 +28,12 @@ import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
-import { BankConnectError, isTrueLayerConnectInFlight, syncBankConnections } from '../lib/banking/trueLayer';
+import {
+    BankConnectError,
+    isTrueLayerConnectInFlight,
+    syncBankConnections,
+    wasTrueLayerCallbackHandled,
+} from '../lib/banking/trueLayer';
 import { safeGoBack } from '../lib/navigation';
 import { supabase } from '../lib/supabase';
 import FeatureUnavailable from '../components/FeatureUnavailable';
@@ -72,8 +77,13 @@ function TrueLayerCallbackScreenInner() {
         ran.current = true;
 
         // The in-app auth session started this link and owns its code: running
-        // the callback again would spend a single-use code twice.
-        if (isTrueLayerConnectInFlight()) {
+        // the callback again would spend a single-use code twice. It also owns
+        // the redirects it already failed on (denied, state mismatch, missing
+        // code): on Android those reach this route after the flow has settled,
+        // and a second Alert (or a stale code posted again) would only confuse.
+        if (isTrueLayerConnectInFlight() || wasTrueLayerCallbackHandled(
+            typeof params.state === 'string' ? params.state : undefined,
+        )) {
             leave('owned_elsewhere');
             setPhase('done');
             return;
@@ -208,6 +218,20 @@ const styles = StyleSheet.create({
 // connect flow no UK bank can finish. The gate lives in this hook-free wrapper
 // so the inner screen never returns early around its hooks.
 export default function TrueLayerCallbackScreen() {
-    if (!isFeatureAvailable('openBanking')) return <FeatureUnavailable />;
+    if (!isFeatureAvailable('openBanking')) return <FlagOffRoute />;
     return <TrueLayerCallbackScreenInner />;
+}
+
+// FeatureUnavailable's exits are "back" (empty stack = replace to Home) and
+// "Back to your money" (replace to Home). For someone still in onboarding both
+// end in the route guard bouncing them to a freshly mounted onboarding at step
+// one, with their place lost. Send them straight back to the step they were on.
+function FlagOffRoute() {
+    const { hasCompletedOnboarding } = useAuth();
+    const inOnboarding = hasCompletedOnboarding === false;
+    useEffect(() => {
+        if (inOnboarding) safeGoBack('/(auth)/onboarding');
+    }, [inOnboarding]);
+    if (inOnboarding) return null;
+    return <FeatureUnavailable />;
 }

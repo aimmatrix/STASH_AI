@@ -234,7 +234,9 @@ describe.each(ROUTES)('%s', (file, screen) => {
     it('does it from a hook-free default-export wrapper around the inner screen', () => {
         const wrapper = new RegExp(
             `export default function ${screen}\\(\\) \\{\\s*` +
-                `if \\(!isFeatureAvailable\\('openBanking'\\)\\) return <FeatureUnavailable />;\\s*` +
+                // The TrueLayer route hands the off branch to FlagOffRoute, which renders
+                // FeatureUnavailable (and returns a not-yet-onboarded person to onboarding).
+                `if \\(!isFeatureAvailable\\('openBanking'\\)\\) return <(?:FeatureUnavailable|FlagOffRoute) />;\\s*` +
                 `return <${screen}Inner />;\\s*\\}`,
         );
         expect(src).toMatch(wrapper);
