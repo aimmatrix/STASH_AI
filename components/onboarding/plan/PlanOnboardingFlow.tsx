@@ -46,13 +46,11 @@ import { SUPPORTED_CURRENCIES } from '../../../constants/Currencies';
 import { HABIT_CARDS, HABIT_SCREEN_ORDER, habitCount, habitRows, isHabitDraft, retuneHabits, syncHabitPayments } from '../../../lib/plan/swipeV3';
 import { HabitCardsScreen, SwipeIntroScreen, SwipeCurrencyScreen, SwipeBalanceScreen, SwipePaydayScreen, SwipePlanScreen } from './screens/SwipeV3Screens';
 import { detectDefaultCurrency } from '../../../lib/regionDetector';
-import {
-    getActiveTranslationLanguage,
-    setActiveTranslationLanguage,
-} from '../../../lib/i18n/translationStore';
 import { isSupportedLanguage } from '../../../constants/i18n/languages';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { supabase } from '../../../lib/supabase';
+import { selectLanguage } from '../../../lib/i18n/selectLanguage';
+import { resolveLanguage } from '../../../lib/languageService';
 import { useAuth } from '../../../context/AuthContext';
 import { openGlobalPaywall } from '../../../context/ProStatusContext';
 import {
@@ -227,10 +225,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     useEffect(() => {
         let alive = true;
         void (async () => {
-            const stored = await readPlanDraft().catch(() => null);
+            const [storedDraft, resolved] = await Promise.all([readPlanDraft().catch(() => null), resolveLanguage()]);
+            const stored = storedDraft ? { ...storedDraft, languageCode: resolved.code } : null;
             if (!alive) return;
             if (stored) {
-                if (isSupportedLanguage(stored.languageCode)) setActiveTranslationLanguage(stored.languageCode);
                 // Resume the recorded variant. A flag change must not throw away an in-flight plan.
                 const expired = daysBetweenIso(todayIso(), stored.endDate) <= 0;
                 const resumed = expired && !['welcome', 'swipe', 'currency', 'money'].includes(stored.screen)
@@ -249,7 +247,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 ...emptyDraft({
                     currencyCode: currency.code,
                     currencySymbol: currency.symbol,
-                    languageCode: getActiveTranslationLanguage(),
+                    languageCode: resolved.code,
                     today,
                 }),
                 ...(variant ? { variant, swipeVersion: 3 as const } : {}),
@@ -1340,7 +1338,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 onPickCurrency={(code, symbol) => patch({ currencyCode: code, currencySymbol: symbol })}
                 onPickLanguage={(code) => {
                     patch({ languageCode: code });
-                    if (isSupportedLanguage(code)) setActiveTranslationLanguage(code);
+                    if (isSupportedLanguage(code)) void selectLanguage(code);
                 }}
             />
 

@@ -1,3 +1,4 @@
+import { LANGUAGE_REPAIR_TRANSLATIONS } from './languageRepairStrings';
 // Source(English)-keyed translation tables for the global auto-translator.
 //
 // Built by reverse-mapping the curated key→value dictionary (strings.ts) into
@@ -393,6 +394,7 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // What-if simulator discovery and guidance (2026-10-14): intro, example,
     // ledger, "How the forecast works", errors and actions. Only new sources.
     Object.assign(table, SIMULATOR_TRANSLATIONS[code]);
+    Object.assign(table, LANGUAGE_REPAIR_TRANSLATIONS[code]);
     return table;
 }
 

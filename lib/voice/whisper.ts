@@ -6,7 +6,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { Audio } from 'expo-av';
 
-import { getCachedLanguage } from '../languageService';
+import { getCachedLanguage, captureLanguageRequest, assertLanguageRequestCurrent } from '../languageService';
 import type { WhisperConfidenceMeta } from '../voiceTurnLogic';
 import { setExpenseAudioActivity } from './expenseAudioGuard';
 import { createSpeechRecording } from './recordingOptions';
@@ -231,7 +231,9 @@ export async function transcribeAudioDetailed(
   // Identity AND bearer from the local session (no per-turn getUser() network
   // call). Only a device with no usable session gets the fatal "Sign in
   // required"; a network blip here is a transient retry.
+  const requestLanguage = await captureLanguageRequest();
   const identity = await getVoiceIdentity('Sign in required for voice transcription.');
+  assertLanguageRequestCurrent(requestLanguage);
 
   // The edge contract requires a positive duration. Quota accounting itself is
   // server-authoritative and uses decoded bytes; this remains a UX budget hint.
@@ -248,6 +250,7 @@ export async function transcribeAudioDetailed(
   });
 
   const language = resolveSttLanguage(options);
+  assertLanguageRequestCurrent(requestLanguage);
   const prompt = buildVocabularyHint(options?.vocabularyHints);
 
   // One deadline covering the request AND the body read — RN's fetch has no
@@ -292,6 +295,7 @@ export async function transcribeAudioDetailed(
     clearTimeout(timer);
   }
 
+  assertLanguageRequestCurrent(requestLanguage);
   type WhisperPayload = {
     text?: string;
     error?: string;
@@ -312,6 +316,7 @@ export async function transcribeAudioDetailed(
   const text = typeof payload.text === 'string' ? payload.text.trim() : '';
   await commitVoiceSttUsage(identity.userId, ms);
 
+  assertLanguageRequestCurrent(requestLanguage);
   return {
     text,
     // null (not 0) when the provider reported nothing — "no data" must stay

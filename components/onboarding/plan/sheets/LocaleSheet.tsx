@@ -57,7 +57,7 @@ export function LocaleSheet({
             <View style={p.stack8}>
                 <Text style={p.labelPrimary}>Language</Text>
                 <View style={p.wrapRow}>
-                    {LANGUAGES.map((language) => (
+                    {LANGUAGES.filter(language => !language.rtl).map((language) => (
                         <Chip
                             key={language.code}
                             label={language.nativeName}

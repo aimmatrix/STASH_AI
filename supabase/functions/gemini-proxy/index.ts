@@ -70,7 +70,7 @@ import { jsonTextReply, roastFloorDecision, shouldRetryBlockedRoast, strictReply
 import { GeminiRestClient } from '../_shared/geminiRest.ts';
 import { clientBuildMeta, geminiResponseText, mergeMeta, type AiCallOutcome } from '../_shared/aiTelemetry.ts';
 import { fetchUserSignals, renderWhisperFacts, summarizeSignalsForTelemetry, type UserSignals, type UserSignalsDb } from '../_shared/userSignals.ts';
-import { languageDirective, languageDirectiveOrEnglishLock, makeProfileLanguageGetter } from '../_shared/language.ts';
+import { makeProfileLanguageGetter, resolveAiLanguage, requestLanguageDirective, resolveReplyLanguage } from '../_shared/language.ts';
 import { withTimeout } from '../_shared/withTimeout.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { personaCore, personaIdentity } from '../_shared/personaCore.ts';
@@ -1131,7 +1131,10 @@ Deno.serve(async (req: Request) => {
         // Lazy one-time fetch of the user's language preference (profiles.language),
         // used to make the AI reply in their chosen language. Only runs for actions
         // that ask for it. NULL/'en' → English (no behaviour change).
-        const getProfileLanguage = makeProfileLanguageGetter(authContext.serviceClient, authContext.user.id);
+        const readProfileLanguage = makeProfileLanguageGetter(authContext.serviceClient, authContext.user.id);
+        const getProfileLanguage = async () => resolveAiLanguage(
+            payload?.language, await readProfileLanguage(),
+        );
 
         /**
          * The user's own language directive, with the region's untranslatable
@@ -1141,9 +1144,8 @@ Deno.serve(async (req: Request) => {
         const languageDirectiveForUser = async (opts: { lockEnglish?: boolean } = {}): Promise<string> => {
             const [language, region] = await Promise.all([getProfileLanguage(), getProfileRegionCode()]);
             const terms = regionAdviceFor(region).taxTerms;
-            // `lockEnglish` is for the surfaces that get SPOKEN (Atlas/Solon):
-            // English users otherwise get no directive at all.
-            return opts.lockEnglish ? languageDirectiveOrEnglishLock(language, terms) : languageDirective(language, terms);
+            void opts; // all text and spoken surfaces have an explicit default language
+            return requestLanguageDirective(resolveReplyLanguage(language, payload?.userMessage), terms);
         };
 
         // Lazy one-time fetch of the user's currency (profiles.currency_code /
@@ -1918,7 +1920,12 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     ? await getProfileSolonCharacter()
                     : 'solon';
                 const coachIntensity = await getProfileCoachIntensity();
-                const atlasLanguageDirective = await languageDirectiveForUser({ lockEnglish: true });
+                // Keep the finalizer's legacy English marker: an empty field enables
+                // its thin-data/memory safeguards. The model still gets the explicit
+                // request-language directive below, independently of this marker.
+                const atlasReplyLanguage = resolveReplyLanguage(await getProfileLanguage(), payload.userMessage);
+                const atlasLanguageDirective = atlasReplyLanguage === 'en'
+                    ? '' : await languageDirectiveForUser();
                 // Started right after auth; by now it has usually settled.
                 const userSignals = userSignalsPromise ? await userSignalsPromise : null;
                 const memoryLoaded = memoryLoad ? await memoryLoad : null;
@@ -2029,7 +2036,8 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 // _shared/atlasPrompt.ts.
                 const atlasModel = modelFor('atlas', Deno.env);
                 const atlasRequest = buildAtlasRequest(atlasTurn, { model: atlasModel });
-                const systemPrompt = atlasRequest.systemInstruction;
+                const systemPrompt = atlasRequest.systemInstruction
+                    + (atlasReplyLanguage === 'en' ? await languageDirectiveForUser() : '');
                 const atlasPromptChars = systemPrompt.length + String(userMessage ?? '').length;
 
                 console.log('[gemini-proxy] system prompt', {
@@ -3835,7 +3843,7 @@ WHAT TO RETURN
 
 Return ONLY a JSON object — no markdown fences, no commentary before or after:
 {"verdict":"fair"|"savings","alternatives":[{"item":string,"current_est_price":number|null,"suggestion":string,"merchant":string,"merchant_domain":string,"est_price":number|null,"est_saving_per_cycle":number|null,"why":string}],"est_monthly_saving":number|null,"summary":string}${coachIntensityBlock(ciCoachIntensity, 'checkin')}${ciLangPayload
-                    ? languageDirective(ciLangPayload, regionAdviceFor(ciRegionCode).taxTerms)
+                    ? requestLanguageDirective(resolveAiLanguage(ciLangPayload, null), regionAdviceFor(ciRegionCode).taxTerms)
                     : await languageDirectiveForUser()}`;
 
                 const ciRes = await runModel(

@@ -20,6 +20,7 @@ import { ScreenOverlay } from '../../components/ScreenOverlay';
 import { ProUpsellPanel } from '../../components/ProUpsellPanel';
 import { useProUpsellSheet } from '../../components/ProUpsellSheet';
 import { TextInput } from '../../components/TextInput';
+import { onLanguageChange, captureLanguageRequest, assertLanguageRequestCurrent } from '../../lib/languageService';
 import { Text } from '../../components/Text';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { useNetwork } from '../../context/NetworkContext';
@@ -651,6 +652,7 @@ export default function Chat() {
     const [contextError, setContextError] = useState(false);
     // Holds a pending ?ask= deep-link question until it's auto-sent exactly once.
     const autoAskRef = useRef<string | null>(null);
+    const autoAskIntentRef = useRef<'chat' | 'roast'>('chat');
     // Arm a one-shot auto-send. The text lives ONLY in queuedAsk (rendered as
     // a pending user bubble + "Preparing…" footer) — never in the composer.
     // "Discuss with Atlas" / a chip / a retry is a question the user already
@@ -658,10 +660,11 @@ export default function Chat() {
     // showed it twice (bubble + composer) until the context finished loading.
     // The effect below hands it straight to sendMessage(text) once context is
     // ready; "Keep as draft" is the only path that moves it into the composer.
-    const armAutoAsk = useCallback((text: string) => {
+    const armAutoAsk = useCallback((text: string, intent: 'chat' | 'roast' = 'chat') => {
         const trimmed = text.trim();
         if (!trimmed) return;
         autoAskRef.current = trimmed;
+        autoAskIntentRef.current = intent;
         setQueuedAsk(trimmed);
     }, []);
     // The composer, so a Solon starter chip can hand the user the keyboard.
@@ -691,6 +694,9 @@ export default function Chat() {
             activeRequestRef.current?.abort();
         };
     }, []);
+    useEffect(() => onLanguageChange(() => {
+        activeRequestRef.current?.abort();
+    }), []);
     const [context, setContext] = useState<FinancialContext | null>(null);
     // A4 — state (not just a ref) so the empty-state ListEmptyComponent
     // re-renders once the synthesized opener message has landed, instead of
@@ -2168,10 +2174,12 @@ export default function Chat() {
 
     // Show Atlas opening suggestion when a new empty chat is opened
     useEffect(() => {
-        if (!currentConversationId || !context || hasFetchedOpener.current) return;
+        if (!currentConversationId || !context) return;
+        const hasOnlyOpener = messages.length === 1 && messages[0].id === `opener-${currentConversationId}`;
+        if (hasFetchedOpener.current && !hasOnlyOpener) return;
 
         // Only fire when messages list is empty after loading
-        if (loading || messages.length > 0) return;
+        if (loading || (messages.length > 0 && !hasOnlyOpener)) return;
 
         hasFetchedOpener.current = true;
 
@@ -2207,8 +2215,8 @@ export default function Chat() {
             created_at: new Date().toISOString(),
             conversation_id: currentConversationId,
         };
-        setMessages(prev => prev.length === 0 ? [openerMsg] : prev);
-    }, [currentConversationId, loading, messages.length, context, persona]);
+        setMessages(prev => prev.length === 0 || (prev.length === 1 && prev[0].id === openerMsg.id && prev[0].content !== opener) ? [openerMsg] : prev);
+    }, [currentConversationId, loading, messages, context, persona, language]);
 
     // Create new conversation
     const createNewConversation = useCallback(async (firstMessage?: string) => {
@@ -3044,7 +3052,7 @@ export default function Chat() {
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
         } catch (error: any) {
-            if (error?.name === 'AbortError' && requestController.signal.aborted) {
+            if (error?.name === 'AbortError') {
                 // The user chose to stop waiting (or left the screen). A request
                 // the server already accepted may still have used a chat or the
                 // free Nearby try, so the real numbers are re-read rather than a
@@ -3655,7 +3663,7 @@ export default function Chat() {
             // rides along on exactly the same condition — arming it any earlier
             // would let it survive into a send that isn't the roast.
             if (pendingRoastSeedRef.current !== null) {
-                const isRoastSeed = pendingRoastSeedRef.current === firing;
+                const isRoastSeed = autoAskIntentRef.current === 'roast';
                 roastModeRef.current = isRoastSeed;
                 if (isRoastSeed) {
                     // The pending level is always written alongside the seed; the
@@ -3667,6 +3675,7 @@ export default function Chat() {
                 pendingRoastSeedRef.current = null;
                 pendingRoastLevelRef.current = null;
             }
+            autoAskIntentRef.current = 'chat';
             void sendMessage(firing);
         }
     }, [context, isOnline, sending, queuedAsk, sendMessage]);
@@ -3683,8 +3692,8 @@ export default function Chat() {
     // which is what fits above the keyboard without scrolling. Every prompt
     // is fully readable.
     const coachPromptChips = useMemo(() => [
-        'What can I spend today without breaking anything?',
-        'Give me one money win I can do this week.',
+        'How much can I spend today?',
+        'Suggest one way I can save money this week.',
     ], []);
     const handlePromptChip = useCallback((chipEn: string, index: number) => {
         const text = translateUiString(chipEn);
@@ -3762,8 +3771,10 @@ export default function Chat() {
         if (!user?.id || isSendingRef.current) return;
         isSendingRef.current = true;
         setSending(true);
+        const languageRequest = await captureLanguageRequest();
         try {
             const result = await findMoney(user.id);
+            assertLanguageRequestCurrent(languageRequest);
             try {
                 Analytics.atlasFindMoneyUsed({
                     income_mode: result.incomeMode,
@@ -3789,6 +3800,7 @@ export default function Chat() {
             setMessages(prev => [bubble, ...prev]);
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
         } catch (error: any) {
+            if (error?.name === 'AbortError') return;
             if (__DEV__) console.error('Find money error:', error);
             if (error?.message === 'ATLAS_QUOTA') {
                 setPaywallTrigger('atlas_limit');
@@ -3873,7 +3885,7 @@ export default function Chat() {
             const seed = translateUiString('Roast my spending');
             pendingRoastSeedRef.current = seed;
             pendingRoastLevelRef.current = level;
-            armAutoAsk(seed);
+            armAutoAsk(seed, 'roast');
         } finally {
             roastPreparingRef.current = false;
             setRoastPreparing(false);
@@ -4381,7 +4393,7 @@ export default function Chat() {
                         }}
                     >
                         <View style={[styles.bubble, styles.userBubble, { borderColor: ERROR_BORDER, borderWidth: 1 }]}>
-                            <Text style={styles.userText}>{item.content}</Text>
+                            <Text style={styles.userText} translate={false}>{item.content}</Text>
                             <Text style={{ color: ERROR_TEXT, fontSize: 11, marginTop: 4 }}>
                                 {translateUiString('Tap to retry')}
                             </Text>
@@ -4392,7 +4404,7 @@ export default function Chat() {
             return (
                 <View style={[styles.bubbleWrapper, wrapSpacing, styles.userWrapper]}>
                     <View style={[styles.bubble, styles.userBubble, tail]}>
-                        <Text style={styles.userText}>{item.content}</Text>
+                        <Text style={styles.userText} translate={false}>{item.content}</Text>
                     </View>
                 </View>
             );
@@ -4472,7 +4484,7 @@ export default function Chat() {
                 <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
                     {parsed.text_reply ? (
                         <View style={[styles.bubble, styles.atlasBubble, { marginBottom: 8 }]}>
-                            <Text style={styles.atlasText}>
+                            <Text style={styles.atlasText} translate={false}>
                                 {scrubAtlasReply(parsed.text_reply)}
                             </Text>
                         </View>
@@ -4526,7 +4538,7 @@ export default function Chat() {
                 <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
                     {parsed.text_reply ? (
                         <View style={[styles.bubble, styles.atlasBubble, { marginBottom: 8 }]}>
-                            <Text style={styles.atlasText}>
+                            <Text style={styles.atlasText} translate={false}>
                                 {scrubAtlasReply(parsed.text_reply)}
                             </Text>
                         </View>
@@ -4549,7 +4561,7 @@ export default function Chat() {
                         />
                     ) : (
                         <View style={[styles.bubble, styles.atlasBubble]}>
-                            <Text style={styles.atlasText}>
+                            <Text style={styles.atlasText} translate={false}>
                                 {scrubAtlasReply(parsed.text_reply || item.content)}
                             </Text>
                         </View>
@@ -4564,7 +4576,7 @@ export default function Chat() {
                     <View style={{ width: '100%' }}>
                         {parsed.text_reply ? (
                             <View style={[styles.bubble, styles.atlasBubble, { marginBottom: 8 }]}>
-                                <Text style={styles.atlasText}>
+                                <Text style={styles.atlasText} translate={false}>
                                     {scrubAtlasReply(parsed.text_reply)}
                                 </Text>
                             </View>
@@ -4609,6 +4621,7 @@ export default function Chat() {
                         </View>
                         <VoicePlaybackButton
                             messageText={scrubAtlasReply(parsed?.text_reply || item.content)}
+                            language={parsed?.reply_language}
                             // Solon and roast replies are spoken BY the chosen
                             // character (tts-stream picks the voice off the id);
                             // Atlas's own replies pass nothing and keep the

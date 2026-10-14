@@ -35,7 +35,7 @@ it('forwards the abort signal on an authenticated request', async () => {
     });
     await invokeAuthedFunction('gemini-proxy', { body: { action: 'atlas_chat' }, signal: controller.signal });
     expect(supabase.functions.invoke).toHaveBeenCalledWith('gemini-proxy', {
-        body: { action: 'atlas_chat' },
+        body: { action: 'atlas_chat', payload: { language: 'en' } },
         signal: controller.signal,
         headers: { Authorization: 'Bearer test-token' },
     });

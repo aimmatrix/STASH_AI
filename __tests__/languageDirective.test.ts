@@ -107,3 +107,27 @@ describe('elevenLanguageCode', () => {
         for (const code of ['xx', 'ur', '', null, undefined]) expect(elevenLanguageCode(code)).toBeUndefined();
     });
 });
+
+describe('explicit reply language preserves English finalizer safeguards', () => {
+    const proxy = require('fs').readFileSync(
+        require('path').join(process.cwd(), 'supabase/functions/gemini-proxy/index.ts'),
+        'utf8',
+    ) as string;
+    const atlasResponse = require('fs').readFileSync(
+        require('path').join(process.cwd(), 'supabase/functions/_shared/atlasResponse.ts'),
+        'utf8',
+    ) as string;
+
+    it('reaches the model for English while preserving the empty finalizer marker', () => {
+        expect(proxy).toContain("atlasReplyLanguage === 'en'");
+        expect(proxy).toContain("atlasRequest.systemInstruction\n                    + (atlasReplyLanguage === 'en' ? await languageDirectiveForUser() : '')");
+        expect(proxy).not.toMatch(/lockEnglish: true/);
+    });
+
+    it('English text chat keeps the empty directive that atlasResponse reads as "English user"', () => {
+        expect(languageDirective('en')).toBe('');
+        expect(languageDirective(null)).toBe('');
+        // Three English-only replies (thin-data caveat, two memory notes) are gated on the directive being empty.
+        expect((atlasResponse.match(/!input\.languageDirective/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    });
+});

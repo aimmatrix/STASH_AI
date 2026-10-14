@@ -1,3 +1,4 @@
+import { translateUiString } from './i18n/translationStore';
 // lib/calendarMarks.ts
 // Pure layout and marker logic for the payday calendar's month grid.
 //
@@ -84,8 +85,8 @@ export function selectDots(kinds: MarkKind[] | undefined): MarkKind[] {
  * it. Without this a screen reader reads a bare number and the dots are
  * invisible.
  */
-export function describeDay(dateStr: string, kinds: MarkKind[]): string {
-    const label = parseLocalDate(dateStr).toLocaleDateString('en-GB', {
+export function describeDay(dateStr: string, kinds: MarkKind[], language = 'en-GB'): string {
+    const label = parseLocalDate(dateStr).toLocaleDateString(language, {
         weekday: 'long',
         day: 'numeric',
         month: 'long',
@@ -111,6 +112,10 @@ export function describeDay(dateStr: string, kinds: MarkKind[]): string {
                     return '';
             }
         })
-        .filter(Boolean);
+        .filter(Boolean).map(part => {
+            if (language.startsWith('en')) return part;
+            const source: Record<string, string> = { payday: 'Payday', 'intended payday': 'Intended', 'goal deadline': 'Goal deadline', event: 'Event', 'subscription billing': 'Subscription', today: 'Today' };
+            return translateUiString(source[part] ?? part);
+        });
     return `${label}, ${parts.join(', ')}`;
 }

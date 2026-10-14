@@ -1,3 +1,4 @@
+import { resolveReplyLanguage } from '../supabase/functions/_shared/language';
 import { completeSpendingBreakdown, selectSpendingReview, type SpendingReview } from './spendingReview';
 // lib/gemini_v2.ts
 // All Gemini calls routed through the Supabase Edge Function (gemini-proxy).
@@ -13,6 +14,7 @@ import { formatBalance } from './banking/trueLayer';
 import { STASH_PRO_NAME } from './proFeatures';
 import type { AtlasPlanFacts } from './goalCoach/atlasFacts';
 import { invokeAuthedFunction } from './functionAuth';
+import { captureLanguageRequest, assertLanguageRequestCurrent } from './languageService';
 import { throwIfRequestCancelled } from './requestCancellation';
 import { monthlyAmountOf } from './subscriptionMath';
 import { sanitizeNextStep, sanitizeSubscriptionAlternatives, type SubscriptionAlternative } from './subscriptionAuditParse';
@@ -122,11 +124,14 @@ function mapProxyHttpError(
  */
 export async function invokeGeminiProxyRaw(action: string, payload: object, signal?: AbortSignal): Promise<{ result: string; data: any }> {
     throwIfRequestCancelled(signal);
+    const languageRequest = await captureLanguageRequest();
+    throwIfRequestCancelled(signal);
     const { data, error } = await invokeAuthedFunction('gemini-proxy', {
-        body: { action, payload },
+        body: { action, payload: { ...payload, language: languageRequest.code } },
         ...(signal ? { signal } : {}),
     });
     throwIfRequestCancelled(signal);
+    assertLanguageRequestCurrent(languageRequest);
     if (error) {
         if (error instanceof FunctionsHttpError) {
             const res = error.context as Response;
@@ -1076,6 +1081,7 @@ const BRAIN_ERROR_KIND_BY_CODE: Record<AtlasErrorCode, AtlasBrainErrorKind> = {
 };
 
 export interface AtlasResponse {
+    reply_language?: string;
     type: 'chat' | 'simulation' | 'cascade' | 'affordability' | 'complaint';
     text_reply: string;
     simulation_data: {
@@ -1563,6 +1569,7 @@ export const getAtlasResponse = async (
     },
 ): Promise<AtlasReply> => {
     throwIfRequestCancelled(opts?.signal);
+    const turnLanguage = await captureLanguageRequest();
     const cs = context.currency_symbol;
     // Money in contextJSON keeps the currency's own decimals (OMR has 3), so
     // the server never quotes a rounded baisa figure back (review MM-10).
@@ -2129,6 +2136,7 @@ export const getAtlasResponse = async (
     const memoryTurn = isAtlasTextTurn && opts?.roastMode !== true && opts?.memory?.turnRef ? opts.memory : null;
 
     try {
+        assertLanguageRequestCurrent(turnLanguage);
         const { result: raw, data: atlasChatData } = await invokeGeminiProxyRaw('atlas_chat', {
             history,
             contextJSON,
@@ -2198,6 +2206,7 @@ export const getAtlasResponse = async (
                 places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
                 nearby_free_try: atlasChatData?.nearby_free_try === 'spent' ? 'spent' : null,
                 solon_swearing: persona === 'solon' ? parseSolonSwearing(atlasChatData?.solon_swearing) : null,
+                reply_language: resolveReplyLanguage(turnLanguage.code, userMessage),
             };
         }
 
@@ -2311,11 +2320,13 @@ export const getAtlasResponse = async (
             affordability_result: parsed.affordability_result ?? null,
             // A sibling of the envelope, set by the server (never the model).
             solon_swearing: persona === 'solon' ? parseSolonSwearing(atlasChatData?.solon_swearing) : null,
+            reply_language: resolveReplyLanguage(turnLanguage.code, userMessage),
         };
     } catch (error: any) {
         // A stopped wait is the caller's decision, not a failure: no friendly
         // error reply, no Sentry report.
         throwIfRequestCancelled(opts?.signal);
+        if (error?.name === 'AbortError') throw error;
         if (__DEV__) console.warn(`[${persona === 'solon' ? 'Solon' : 'Atlas'}] Error: ${error.message}`);
         const msg = error.message ?? '';
         // Quota is a control-flow signal the caller unwinds on, not a failure.

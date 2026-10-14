@@ -1,3 +1,7 @@
+jest.mock('../lib/languageService', () => ({
+    captureLanguageRequest: async () => ({ code: 'en', accountId: null, revision: 0 }),
+    assertLanguageRequestCurrent: jest.fn(),
+}));
 // The call no longer makes a ready reply wait behind the "give me a second"
 // filler. That is only safe if cutting the filler can never leak into the
 // reply: a stopped utterance must settle quietly and promptly (its in-flight
@@ -171,7 +175,7 @@ it('a filler already speaking is cut by the stop (the reply does not wait for it
 it('the TTS request shape old servers and new servers both accept is unchanged', async () => {
     const reply = playVoiceTtsChunked(REPLY, { keepRecordingMode: true, persona: 'solon', character: 'solon' });
     await flush();
-    expect(mockFetchCalls[0]!.body).toEqual({ text: REPLY, voice: 'onyx', model: 'tts-1', voice_call: true });
+    expect(mockFetchCalls[0]!.body).toEqual({ text: REPLY, voice: 'onyx', model: 'tts-1', voice_call: true, language: 'en' });
     mockFetchCalls[0]!.release();
     await reply;
 });
@@ -190,10 +194,10 @@ it('sends the reply language with every chunk, so the voice is pinned instead of
     await reply;
 });
 
-it('omits language when the caller has none (the server then uses the profile)', async () => {
+it('uses the resolved UI language when the caller has no turn override', async () => {
     const reply = playVoiceTtsChunked(REPLY, { keepRecordingMode: true, persona: 'solon' });
     await flush();
-    expect('language' in mockFetchCalls[0]!.body).toBe(false);
+    expect(mockFetchCalls[0]!.body.language).toBe('en');
     mockFetchCalls[0]!.release();
     await reply;
 });

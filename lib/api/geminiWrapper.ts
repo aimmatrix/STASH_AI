@@ -1,3 +1,4 @@
+import { isSupportedLanguage } from '../../constants/i18n/languages';
 import { parseShoppingProposal, type ShoppingProposal } from '../../supabase/functions/_shared/shoppingPlan';
 import { parseSolonVerdict, type SolonVerdictSignal } from '../solon/verdictSignal';
 import { canonicalizeBudgetCategory, isSavingsCategory } from '../budgetCategories';
@@ -351,6 +352,7 @@ export function parseActionProposal(raw: unknown, currencyCode?: string | null):
 }
 
 interface AtlasResponse {
+    reply_language?: string;
     type: 'chat' | 'simulation';
     text_reply: string;
     simulation_data?: {
@@ -508,6 +510,7 @@ export function sanitizeReplyText(raw: string): string {
  * unchanged.
  */
 export interface StructuredEnvelope {
+    reply_language?: string;
     type?: string;
     text_reply?: string;
     simulation_data?: unknown;
@@ -551,6 +554,9 @@ export function chatHistoryContentFor(envelope: StructuredEnvelope): string {
     // is client-only metadata, like a proposal's live state, and never persisted.
     envelope = withoutMemory(envelope);
     if (envelopeHasStructure(envelope)) return JSON.stringify(envelope);
+    if (isSupportedLanguage(envelope.reply_language)) {
+        return JSON.stringify({ type: envelope.type ?? 'chat', text_reply: envelope.text_reply ?? '', reply_language: envelope.reply_language });
+    }
     const text = typeof envelope.text_reply === 'string' ? envelope.text_reply : '';
     // A non-chat type with no payload has nothing a card could render, but the
     // envelope is still the honest record of what the server said.
@@ -602,6 +608,7 @@ const computeSafeParse = (rawResponse: string): AtlasResponse => {
         // in case the model nested another JSON inside text_reply.
         return {
             ...(parsed as AtlasResponse),
+            reply_language: isSupportedLanguage(parsed.reply_language) ? parsed.reply_language : undefined,
             text_reply: stripJsonEnvelope(String(parsed.text_reply)),
             // Re-validated rather than spread through: a malformed proposal must
             // degrade to "no card", never reach a write path half-formed.

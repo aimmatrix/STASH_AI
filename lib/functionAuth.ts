@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { captureLanguageRequest, assertLanguageRequestCurrent, setLanguageAccount } from './languageService';
 import { throwIfRequestCancelled } from './requestCancellation';
 
 type InvokeOptions = Parameters<typeof supabase.functions.invoke>[1];
@@ -14,12 +15,13 @@ function withTimeout<T>(
     timeoutMs: number,
     timeoutMessage: string,
 ): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     return Promise.race([
         Promise.resolve(promise),
         new Promise<never>((_, reject) => {
-            setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+            timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
         }),
-    ]);
+    ]).finally(() => clearTimeout(timer));
 }
 
 export async function ensureFreshSession() {
@@ -72,14 +74,33 @@ export async function invokeAuthedFunction<T = any>(
     options: InvokeOptions = {},
 ) {
     throwIfRequestCancelled(options.signal);
-    const authHeaders = await getFunctionAuthHeaders();
+    const language = name === 'gemini-proxy' ? await captureLanguageRequest() : null;
+    const session = await ensureFreshSession();
+    if (language && (session.user?.id ?? null) !== language.accountId) {
+        setLanguageAccount(session.user?.id ?? null);
+        assertLanguageRequestCurrent(language); // abort before sending another account's context
+    }
+    const authHeaders = { Authorization: `Bearer ${session.access_token}` };
+    if (language) assertLanguageRequestCurrent(language);
     throwIfRequestCancelled(options.signal);
 
-    return supabase.functions.invoke<T>(name, {
-        ...options,
-        headers: {
-            ...authHeaders,
-            ...(options.headers ?? {}),
-        },
-    });
+    const requestBody = options.body as { action?: unknown; payload?: Record<string, unknown> } | undefined;
+    const body = language && requestBody && typeof requestBody.action === 'string'
+        ? { ...requestBody, payload: { ...requestBody.payload, language: language.code } }
+        : options.body;
+    try {
+        const result = await supabase.functions.invoke<T>(name, {
+            ...options,
+            ...(language ? { body } : {}),
+            headers: {
+                ...authHeaders,
+                ...(options.headers ?? {}),
+            },
+        });
+        if (language) assertLanguageRequestCurrent(language);
+        return result;
+    } catch (error) {
+        if (language) assertLanguageRequestCurrent(language);
+        throw error;
+    }
 }

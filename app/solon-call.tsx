@@ -72,7 +72,7 @@ import {
     THINKING_FILLER_DELAY_MS,
     FINANCE_PROP_DELAY_MS,
 } from '../lib/solonCall';
-import { resolveLanguage } from '../lib/languageService';
+import { resolveLanguage, onLanguageChange, getLanguageAccount } from '../lib/languageService';
 import { DEFAULT_LANGUAGE, type LanguageCode } from '../constants/i18n/languages';
 import {
     buildVoiceAccessibilityAnnouncement,
@@ -308,6 +308,7 @@ export default function SolonCall() {
     const maybeShowSolonValuePaywallRef = useRef<() => Promise<boolean>>(async () => false);
 
     type SpeakTextOpts = {
+        replyLanguage?: string;
         isGreeting?: boolean;
         /** Filler / still-there prompts — no turn tally or caption card. */
         isPrompt?: boolean;
@@ -775,14 +776,14 @@ export default function SolonCall() {
         try {
             await playVoiceTtsChunked(
                 makeSpeakable(rawText, {
-                    language: languageRef.current,
+                    language: opts.replyLanguage ?? languageRef.current,
                     currencyCode: ctxRef.current?.currency_code,
                 }),
                 {
                     keepRecordingMode: true,
                     persona: 'solon',
                     character: characterRef.current,
-                    language: languageRef.current,
+                    language: opts.replyLanguage ?? languageRef.current,
                     cacheGreeting: isGreeting,
                     skipIf: opts.skipIf,
                     onChunkStart: onChunkStartTracked,
@@ -863,7 +864,7 @@ export default function SolonCall() {
         const feeling = isGreeting ? null : moodForReply({ text: turn.transcript_out, verdict: turn.verdict });
         if (!isGreeting) fingerGateRef.current.reply({ serverSwearing: turn.swearing, mood: feeling?.mood });
         if (feeling?.cue) cueAvatar(feeling.cue);
-        await speakText(turn.transcript_out, { isGreeting, resumeListeningOnEnd: true, mood: feeling?.mood });
+        await speakText(turn.transcript_out, { replyLanguage: turn.reply_language, isGreeting, resumeListeningOnEnd: true, mood: feeling?.mood });
     }, [appendUserEntry, attachSolonReply, cueAvatar, speakText]);
 
     // Run one turn: STT (once) → context-aware Solon → reply, then speak it. A
@@ -1346,6 +1347,19 @@ export default function SolonCall() {
     }, [abandonEarlyTurn, clearPlaybackEndSub, clearRetryTimer, maybeShowSolonValuePaywall, navigateOut, persistTranscript]);
 
     useEffect(() => { handleEndCallRef.current = handleEndCall; }, [handleEndCall]);
+    useEffect(() => onLanguageChange(resolved => {
+        if (userId && getLanguageAccount() !== userId) {
+            activeRef.current = false;
+            ctxRef.current = null;
+            navigateOut(); // unmount teardown stops microphone, playback, and old context
+            return;
+        }
+        if (languageRef.current === resolved.code) return;
+        languageRef.current = resolved.code;
+        clearRetryTimer();
+        abandonEarlyTurn();
+        void stopVoicePlayback().catch(() => {});
+    }), [userId, navigateOut, clearRetryTimer, abandonEarlyTurn]);
     useEffect(() => { maybeShowSolonValuePaywallRef.current = maybeShowSolonValuePaywall; }, [maybeShowSolonValuePaywall]);
 
     // Swipe-down modal dismiss runs the same end-of-call paywall path as End call.

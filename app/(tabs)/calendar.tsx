@@ -1,3 +1,4 @@
+import { formatUiMoney } from '../../lib/i18n/formatting';
 import { fetchPlannedCashflows } from '../../lib/plannedCashflowStore';
 import { nextFundingDate, plannedCashflowMarks, plannedObligations, type PlannedCashflow } from '../../lib/plannedCashflows';
 import { useFocusEffect } from '@react-navigation/native';
@@ -15,7 +16,6 @@ import { FeatureNudgeCard } from '../../components/FeatureNudgeCard';
 import { Pressable } from '../../components/Pressable';
 import CalendarSkeleton from '../../components/skeletons/CalendarSkeleton';
 import { Text } from '../../components/Text';
-import { formatMoney, formatMoneyWhole, type CurrencyCode } from '../../constants/Currencies';
 import {
     accent,
     border,
@@ -28,6 +28,7 @@ import { coerceGoalKind, isMissingEventColumn, type GoalKind } from '../../lib/g
 import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { useFeatureNudge } from '../../hooks/useFeatureNudge';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 import { useCurrency } from '../../context/CurrencyContext';
 import type { ForecastObligation } from '../../lib/balanceForecast';
 import { NUDGE_KEYS } from '../../lib/featureNudges';
@@ -89,6 +90,7 @@ function startOfMonth(d: Date): Date {
 
 export default function PaydayCalendar() {
     const router = useRouter();
+    const language = useUiLanguage();
     const { currencyCode } = useCurrency();
     const [payDay, setPayDay] = useState(25);
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
@@ -419,7 +421,7 @@ export default function PaydayCalendar() {
         surface: 'calendar',
     });
 
-    const paydayFormatted = nextPayday.toLocaleDateString('en-GB', {
+    const paydayFormatted = nextPayday.toLocaleDateString(language, {
         weekday: 'long',
         day: 'numeric',
         month: 'long',
@@ -513,7 +515,7 @@ export default function PaydayCalendar() {
                                 variant="inline-strip"
                                 emoji="🎓"
                                 body={translateUiString('Loan landed? Make {amount} last until your next instalment — try Runway.')
-                                    .replace('{amount}', formatIsolatedAmount('', formatMoneyWhole(loanDeposit.amount, currencyCode as CurrencyCode)))}
+                                    .replace('{amount}', formatIsolatedAmount('', formatUiMoney(loanDeposit.amount, currencyCode, language, true)))}
                                 ctaLabel="Try Runway"
                                 onPressCta={() => {
                                     runwayNudge.markActed();
@@ -559,7 +561,7 @@ export default function PaydayCalendar() {
 
                                     {monthlyIncome > 0 && (
                                         <Text style={styles.paydayIncome}>
-                                            {formatMoney(monthlyIncome, currencyCode as CurrencyCode)}
+                                            {formatUiMoney(monthlyIncome, currencyCode, language)}
                                         </Text>
                                     )}
                                 </View>
