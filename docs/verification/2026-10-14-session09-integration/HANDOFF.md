@@ -104,3 +104,26 @@ Before publishing: re-check that iOS still serves `ce0278de` (other sessions hol
 branches on the same runtime); if anything else was published, rebase and prepare again. Any source/config change
 requires a new preparation. Rollback: republish the previously served group `054464c5` through the authorized
 rollback path in docs/deploy/ota-safety.md. Android 2.3.1 is not covered by this candidate.
+
+## Published iOS + Atlas R9 migration (14 Oct, owner-authorized)
+
+- iOS 2.3.3 OTA PUBLISHED: group `cd555db7-4350-435b-885b-ded26da2a3af`, update `01a13c22-3152-7e30-b5f8-2b4a9a06d359`,
+  commit `8e8641b4`, from the sealed `dist/ota-8XXoAQ` (served before: `054464c5` @ `ce0278de` = rollback target).
+  The next iOS OTA must descend from `8e8641b4`; `ota/233-three-scans` and `ota/233-solon-currency` are stale.
+- gemini-proxy v192 = bundle D deployed by the owner (verified byte-identical, verify_jwt false). Live source copy:
+  `proxy-deploys/2026-10-14-gemini-proxy-v192-live-session09/`.
+- Migration `atlas_request_idempotency` APPLIED as `20261014204055` (PGlite smoke 11/11, 0 skipped first); verified
+  service-only, RLS on, no policies. Atlas retries are charged once from now on for clients on `cd555db7`.
+
+## Android 2.3.1: safe subset (owner choice), PREPARED, not published
+
+Android 2.3.1 (served `068e832c` @ `fcdadfbc`) lacks ~180 iOS-only commits (Atlas memory V2, Solon voice-language,
+characters...), so the language, Atlas and identity work does not apply without a large untested catch-up. Owner
+chose the safe subset. Branch `codex/session09-android-231` (worktree `../STASH_AI-session09-android`) on `fcdadfbc`:
+simulator guide, three free scans + announcement (`0506783b`), Solon currency (`407b1e4d`), scan-count honesty fixes,
+onboarding decimal crash fix, repo-proxy three-scans source. Native config unchanged vs live Android.
+Gates: tsc 0 errors; full Jest 883 suites, 25,476 passed, 0 failed; `test:release` 24/24.
+Prepared: `dist/ota-hLrMWM` (android only, 87 files, bundle sha256 `5077e85dae7404f7…`, receipt `f1ee5abd3f87be8e…`,
+Sentry debug id `13f5c487-21da-4de2-a07f-036d5be70038`). Publish (after an Android device test):
+`npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-session09-android/dist/ota-hLrMWM' '<release message>'`.
+Not natively tested on Android (no emulator/device on this Mac).
