@@ -97,6 +97,8 @@ import { STATEMENT_SCAN_TRANSLATIONS } from './statementScanStrings';
 import { SPEND_PLAN_TRANSLATIONS } from './spendPlanStrings';
 import { PAYDAY_CATCH_UP_TRANSLATIONS } from './paydayCatchUpStrings';
 import { FEEDBACK_PROMPT_TRANSLATIONS } from './feedbackPromptStrings';
+import { ONBOARDING_IDENTITY_TRANSLATIONS } from './onboardingIdentityStrings';
+import { USERNAME_STEP_TRANSLATIONS } from './usernameStepStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -387,6 +389,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // and EditBudgetModal's period line, row consequences, errors and
     // suggestions. Only new sources.
     Object.assign(table, BUDGET_EDIT_TRANSLATIONS[code]);
+    // Onboarding identity (2026-10-14): "What should we call you?" on the
+    // Save screen and the optional username step after sign-up. Only new sources.
+    Object.assign(table, ONBOARDING_IDENTITY_TRANSLATIONS[code]);
+    Object.assign(table, USERNAME_STEP_TRANSLATIONS[code]);
     return table;
 }
 

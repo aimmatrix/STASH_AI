@@ -24,6 +24,7 @@ import { useProStatus } from '../../context/ProStatusContext';
 import { useInFirstDays } from '../../hooks/useInFirstDays';
 import { useInQuietDays } from '../../hooks/useInQuietDays';
 import { Analytics } from '../../lib/analytics';
+import { resolvePreferredName } from '../../lib/preferredName';
 import { supabase } from '../../lib/supabase';
 import {
     consumeUnseenProWelcome,
@@ -40,14 +41,17 @@ import { ProWelcomeModal } from './ProWelcomeModal';
  * 27px and a 20-character name pushes it to four lines on a small screen, so
  * the un-personalised copy looks better than a mangled one.
  */
-function firstNameFrom(raw: string | null | undefined): string | null {
-    const word = (raw ?? '').trim().split(/\s+/)[0] ?? '';
-    if (!word || word.length > 14) return null;
-    return word.charAt(0).toUpperCase() + word.slice(1);
+export function chooseProWelcomeName(p: {
+    nickname?: string | null;
+    full_name?: string | null;
+} | null | undefined): string | null {
+    const name = resolvePreferredName(p);
+    if (!name || Array.from(name).length > 14) return null;
+    return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
-    const { user, avatarUrl, username, nickname, hasCompletedOnboarding } = useAuth();
+    const { user, avatarUrl, nickname, hasCompletedOnboarding } = useAuth();
     const { viewerIsPro } = useProStatus();
     const inFirstDays = useInFirstDays();
     const inQuietDays = useInQuietDays();
@@ -134,30 +138,33 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
         if (!pending || !userId) return;
         let alive = true;
 
-        // The real first name lives in profiles.full_name, which AuthContext
-        // does not select. Same targeted query as the goals greeting
-        // (app/(tabs)/goals/index.tsx:111). nickname/username are the fallback
-        // because resolveFirstName() would rank username above a real name.
+        // The preferred name (nickname, else first word of full_name) is the
+        // same one Atlas and the dashboard use (lib/preferredName.ts). Read
+        // both columns fresh; AuthContext's nickname is the fallback if the
+        // query fails. A username is a handle, never a name.
         void (async () => {
-            let fullName: string | null = null;
+            let row: { nickname?: string | null; full_name?: string | null } = { nickname };
             try {
                 const { data, error } = await supabase
                     .from('profiles')
-                    .select('full_name')
+                    .select('full_name, nickname')
                     .eq('id', userId)
                     .maybeSingle();
-                if (!error) fullName = (data?.full_name as string | null) ?? null;
+                if (!error && data) {
+                    row = {
+                        nickname: (data.nickname as string | null) ?? nickname,
+                        full_name: (data.full_name as string | null) ?? null,
+                    };
+                }
             } catch {
-                // non-fatal — fall through to nickname/username
+                // non-fatal — fall back to AuthContext's nickname
             }
             if (!alive) return;
-            setFirstName(
-                firstNameFrom(fullName) ?? firstNameFrom(nickname) ?? firstNameFrom(username),
-            );
+            setFirstName(chooseProWelcomeName(row));
         })();
 
         return () => { alive = false; };
-    }, [pending, userId, nickname, username]);
+    }, [pending, userId, nickname]);
 
     React.useEffect(() => {
         if (!pending || !enabled || shownRef.current) return;
@@ -189,7 +196,7 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
 
     // Coin fallback seed: whatever name we have. Null → the modal renders the
     // "S" brand mark rather than avatarInitial()'s "?".
-    const seed = (firstName ?? nickname ?? username ?? '').trim();
+    const seed = (firstName ?? resolvePreferredName({ nickname }) ?? '').trim();
 
     return (
         <ProWelcomeModal

@@ -1,3 +1,4 @@
+import { promptSafeName, resolvePreferredName } from '../../lib/preferredName';
 import { buildSpendingReview, type SpendingReview } from '../../lib/spendingReview';
 import { loadActiveRunwayState } from '../../lib/runwayStore';
 import { runwayAiContextLine } from '../../lib/runway';
@@ -1261,7 +1262,7 @@ export default function Chat() {
                     const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes, cashAccountsRes, debitCardsRes, debtPotsRes] = await Promise.all([
                         supabase
                             .from('profiles')
-                            .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, income_mode')
+                            .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, nickname, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, income_mode')
                             .eq('id', userId)
                             .single(),
                         supabase
@@ -1847,7 +1848,7 @@ export default function Chat() {
                         currencySymbol: profile?.currency_symbol ?? '$',
                         currencyCode: profile?.currency_code ?? 'USD',
                         region: profile?.region ?? 'Unknown',
-                        firstName: ((profile?.full_name ?? '') as string).trim().split(/\s+/)[0] ?? '',
+                        firstName: promptSafeName(resolvePreferredName(profile)) ?? '',
                         isIrregularIncome,
                         incomeMode,
                         incomeModeNote,

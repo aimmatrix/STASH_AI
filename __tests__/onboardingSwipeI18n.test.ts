@@ -148,3 +148,20 @@ describe.each(NON_ENGLISH)('v3 copy in %s', lang => {
         expect(AUTO_TRANSLATIONS[lang]?.[src]).toBe(translated);
     });
 });
+
+// Dining-card copy contract: the old "always" wording is gone everywhere and the new
+// "ever / now and then" wording is translated in all seven languages.
+describe('dining card copy', () => {
+    const NEW = ['Do you ever eat out or get takeaway?', 'Even now and then counts: cafés, takeaways, nights out', 'Eat out sometimes?'];
+    const OLD = ['Do you eat out or order in?', 'Takeaways, cafés, nights out', 'Do you eat out?'];
+    it('uses the new source strings and drops the old ones', () => {
+        for (const s of NEW) expect(SWIPE_V3_STRINGS).toContain(s);
+        for (const s of OLD) expect(SWIPE_V3_STRINGS).not.toContain(s);
+        expect(HABIT_CARDS[0].question).toBe(NEW[0]);
+        expect(HABIT_CARDS[0].line).toBe(NEW[1]);
+        expect(read(`${PLAN}/screens/SwipeV3Screens.tsx`)).toContain(NEW[2].replace('?', '') + '?');
+    });
+    it.each(NON_ENGLISH)('has no stale keys in %s', lang => {
+        for (const s of OLD) expect(SWIPE_V3_TRANSLATIONS[lang]?.[s]).toBeUndefined();
+    });
+});

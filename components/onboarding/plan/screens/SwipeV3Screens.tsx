@@ -67,7 +67,7 @@ function FanCard({ index }: { index: number }) {
     const stamp = useAnimatedStyle(() => ({ opacity: nudge.value }));
     return <Animated.View style={[s.fanCard, index === 2 && s.frontCard, style]}>
         {index === 2 ? <HabitIllustration id="going_out" compact /> : <View style={s.fanMotif}>{[0, 1, 2].map(n => <View key={n} style={[s.fanLine, { width: 56 + n * 12 }]} />)}</View>}
-        {index === 2 && <><Text allowFontScaling={false} style={s.fanQuestion}>Do you eat out?</Text><Animated.View style={[s.fanStamp, stamp]}><Text allowFontScaling={false} style={s.stampText}>Yes</Text></Animated.View></>}
+        {index === 2 && <><Text allowFontScaling={false} style={s.fanQuestion}>Eat out sometimes?</Text><Animated.View style={[s.fanStamp, stamp]}><Text allowFontScaling={false} style={s.stampText}>Yes</Text></Animated.View></>}
     </Animated.View>;
 }
 export function SwipeIntroScreen({ onStart, onLogIn, onOpenLocale, localeLabel }: { onStart: () => void; onLogIn: () => void; onOpenLocale: () => void; localeLabel: string }) {
