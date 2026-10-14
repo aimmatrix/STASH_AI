@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { type Href, useLocalSearchParams, useRouter } from 'expo-router';
+import { type Href, useRouter } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,14 +18,14 @@ import { safeGoBack } from '../../lib/navigation';
 // `acceptWebAudit` lets this copy of Money Scan take the handed-over audit.
 export default function ImportTab() {
     const router = useRouter();
-    // `?from=scan`: opened by the scanner's "Analyse statement" link, so
-    // "Scan transactions" goes back to it rather than stacking another scanner.
-    const { from } = useLocalSearchParams<{ from?: string }>();
-    const fromScanner = from === 'scan';
+    // "Just adding transactions? Scan transactions": always open the scanner.
+    // This is a tab, so reaching it from the scanner replaced the scanner
+    // rather than stacking on it (a back() here lands on Home, not the
+    // scanner). `from=statement` lets the scanner's "Analyse statement" come
+    // back here with back(), so the two never pile up.
     const handleScanTransactions = useCallback(() => {
-        if (fromScanner && router.canGoBack()) router.back();
-        else router.push('/scan-expenses?from=statement' as Href);
-    }, [fromScanner, router]);
+        router.push('/scan-expenses?from=statement' as Href);
+    }, [router]);
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
             <View style={styles.header}>
