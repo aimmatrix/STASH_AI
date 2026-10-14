@@ -31,7 +31,7 @@ let mockCanGoBack = true;
 let mockParams: { from?: string } = {};
 const mockOpenPaywall = jest.fn();
 const mockRequestQuickExpenseOpen = jest.fn();
-const mockRefresh = jest.fn(async () => {});
+const mockRefresh = jest.fn(async (): Promise<{ freeLeft: number | null; cap: number | null } | null | void> => {});
 let mockAccess: { loading: boolean; isPro: boolean; freeLeft: number | null; canScan: boolean; cap?: number | null } = {
     loading: false, isPro: false, freeLeft: 1, canScan: true,
 };
@@ -1007,6 +1007,49 @@ describe('three free scans: the server owns the count', () => {
         expect(mockMarkSpent).toHaveBeenCalledWith('u1');
         expect(mockRefresh).toHaveBeenCalledTimes(1);
         expect(mockOpenPaywall).toHaveBeenCalledWith('scanReceipts');
+    });
+
+    // Review 2026-10-14: the old proxy's monthly refund-loop limit answers 402
+    // while scans remain. The 0 ceiling set for the 402 is only a stand-in
+    // until the server speaks: a live re-read with scans left clears it, so
+    // the lock card never says "used your 3 free scans" over a server count.
+    it('402 while the live re-read still shows scans left: the server number wins, no lock card', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 3, cap: 3, canScan: true };
+        mockRefresh.mockImplementationOnce(async () => {
+            mockAccess = { loading: false, isPro: false, freeLeft: 2, cap: 3, canScan: true };
+            return { freeLeft: 2, cap: 3 };
+        });
+        mockScan.mockRejectedValueOnce(new Error('PRO_REQUIRED'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockMarkSpent).toHaveBeenCalledWith('u1');
+        expect(mockOpenPaywall).toHaveBeenCalledWith('scanReceipts');
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
+        expect(screen.queryByText(/used your/i)).toBeNull();
+        // The picked screenshot survived the paywall and is scannable again.
+        expect(screen.getByLabelText('Scan 1 screenshot')).toBeTruthy();
+        expect(screen.getByText(/^2 free scans left\b/)).toBeTruthy();
+    });
+
+    it('402 and the live re-read agrees there are none left: the lock card stays', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 1, cap: 3, canScan: true };
+        mockRefresh.mockImplementationOnce(async () => {
+            mockAccess = { loading: false, isPro: false, freeLeft: 0, cap: 3, canScan: false };
+            return { freeLeft: 0, cap: 3 };
+        });
+        mockScan.mockRejectedValueOnce(new Error('PRO_REQUIRED'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(screen.getByTestId(UNLOCK_TESTID)).toBeTruthy();
+    });
+
+    it('402 and the re-read failed (no fresh result): the 0 ceiling holds even though the hook kept 3', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 3, cap: 3, canScan: true };
+        mockRefresh.mockImplementationOnce(async () => null);
+        mockScan.mockRejectedValueOnce(new Error('PRO_REQUIRED'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(screen.getByTestId(UNLOCK_TESTID)).toBeTruthy();
     });
 
     it('Pro users never see a count, and a Pro scan hands nothing to the allowance', async () => {

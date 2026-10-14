@@ -22,6 +22,12 @@ import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { applyServerScanAllowance, readCachedScanAllowance, readLiveScanAllowance } from '../lib/scanAllowance';
 
+/** What a successful live re-read found: the server's own number, nothing cached. */
+export interface ScanRefreshResult {
+    freeLeft: number | null;
+    cap: number | null;
+}
+
 export interface ScanAccess {
     loading: boolean;
     isPro: boolean;
@@ -31,7 +37,12 @@ export interface ScanAccess {
     /** True only after a live server read (or a server-provided count) for the current user. */
     fromServer: boolean;
     canScan: boolean;
-    refresh: () => Promise<void>;
+    /**
+     * Re-read the server. Resolves with the server-confirmed count when this
+     * read reached it (so a caller holding a local stand-in, like the 402
+     * ceiling, can let the server's number win), or null when it did not.
+     */
+    refresh: () => Promise<ScanRefreshResult | null>;
     /** Take the count a scan response carried (`free_scan`); the server's number, shown at once. */
     applyServerCount: (remaining: number, cap: number) => void;
 }
@@ -67,10 +78,10 @@ export function useScanAccess(): ScanAccess {
         };
     }, [userId]);
 
-    const refresh = useCallback(async () => {
-        if (!userId) return;
+    const refresh = useCallback(async (): Promise<ScanRefreshResult | null> => {
+        if (!userId) return null;
         const { allowance, live } = await readLiveScanAllowance(userId);
-        if (userIdRef.current !== userId) return;
+        if (userIdRef.current !== userId) return null;
         setSettled((prev) => {
             // A failed re-read must not wipe a server-confirmed count with a
             // staler cache hit for the same user: keep what the server said last.
@@ -82,6 +93,7 @@ export function useScanAccess(): ScanAccess {
                 fromServer: live && allowance !== null,
             };
         });
+        return live && allowance ? { freeLeft: allowance.remaining, cap: allowance.cap } : null;
     }, [userId]);
 
     const applyServerCount = useCallback((remaining: number, cap: number) => {

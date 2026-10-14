@@ -30,6 +30,7 @@ import {
     claimPendingScanHandoff,
     markScanAllowanceSpent,
     readCachedScanAllowance,
+    readLiveScanAllowance,
     refreshScanAllowance,
     scanAllowanceKey,
 } from '../lib/scanAllowance';
@@ -354,6 +355,79 @@ describe('refreshScanAllowance with a pending hand-off', () => {
         mockStorage[scanAllowanceKey('u1')] = JSON.stringify({ remaining: 2, cap: 3, fetchedAt });
         rpc.mockResolvedValueOnce({ data: null, error: { code: '57014', message: 'timeout' } });
         await expect(refreshScanAllowance('u1')).resolves.toBeNull();
+    });
+});
+
+// Review 2026-10-14: a count read while a guest hand-off is still unclaimed is
+// not the final server number (a later claim can lower it), so it is never
+// reported as server-confirmed: the one-time announcement defers on it.
+describe('readLiveScanAllowance with an unclaimed hand-off', () => {
+    const ALLOWANCE_ROW = { data: [{ used_count: 0, cap_count: 3, remaining: 3 }], error: null };
+
+    it('a claim that fails (network) leaves the token, so the count is not live', async () => {
+        getSession.mockResolvedValue(sessionOf('u1', false));
+        mockStorage[SCAN_HANDOFF_KEY] = storedHandoff();
+        rpc.mockImplementation(async (name: string) => {
+            if (name === 'claim_scan_handoff') throw new Error('offline');
+            return ALLOWANCE_ROW;
+        });
+        const r = await readLiveScanAllowance('u1');
+        expect(r.live).toBe(false);
+        // The scanner may still show the number.
+        expect(r.allowance).toMatchObject({ remaining: 3, cap: 3 });
+        expect(mockStorage[SCAN_HANDOFF_KEY]).toBeDefined();
+    });
+
+    it('a claim that times out or errors is not live either', async () => {
+        getSession.mockResolvedValue(sessionOf('u1', false));
+        mockStorage[SCAN_HANDOFF_KEY] = storedHandoff();
+        rpc.mockImplementation(async (name: string) => (
+            name === 'claim_scan_handoff' ? { data: null, error: { code: '57014', message: 'timeout' } } : ALLOWANCE_ROW
+        ));
+        await expect(readLiveScanAllowance('u1')).resolves.toMatchObject({ live: false });
+    });
+
+    it('a terminal outcome clears the token and the count is live', async () => {
+        getSession.mockResolvedValue(sessionOf('u1', false));
+        mockStorage[SCAN_HANDOFF_KEY] = storedHandoff();
+        rpc.mockImplementation(async (name: string) => (
+            name === 'claim_scan_handoff'
+                ? { data: [{ outcome: 'claimed', carried: 1, remaining: 2 }], error: null }
+                : { data: [{ used_count: 1, cap_count: 3, remaining: 2 }], error: null }
+        ));
+        await expect(readLiveScanAllowance('u1')).resolves.toMatchObject({ live: true, allowance: { remaining: 2 } });
+    });
+
+    it('the fifth failed attempt drops the token and the count is live again', async () => {
+        getSession.mockResolvedValue(sessionOf('u1', false));
+        mockStorage[SCAN_HANDOFF_KEY] = storedHandoff({ attempts: SCAN_HANDOFF_MAX_ATTEMPTS - 1 });
+        rpc.mockImplementation(async (name: string) => {
+            if (name === 'claim_scan_handoff') throw new Error('offline');
+            return ALLOWANCE_ROW;
+        });
+        await expect(readLiveScanAllowance('u1')).resolves.toMatchObject({ live: true });
+        expect(mockStorage[SCAN_HANDOFF_KEY]).toBeUndefined();
+    });
+
+    it('no stored token: the read is live as before', async () => {
+        rpc.mockResolvedValueOnce(ALLOWANCE_ROW);
+        await expect(readLiveScanAllowance('u1')).resolves.toMatchObject({ live: true });
+    });
+
+    it('useScanAccess keeps fromServer false (announcement defers) but still shows the count', async () => {
+        mockUseAuth.mockReturnValue({ user: { id: 'u1', is_anonymous: false } });
+        mockUseProStatus.mockReturnValue({ viewerIsPro: false, proStatusLoading: false });
+        getSession.mockResolvedValue(sessionOf('u1', false));
+        mockStorage[SCAN_HANDOFF_KEY] = storedHandoff();
+        rpc.mockImplementation(async (name: string) => {
+            if (name === 'claim_scan_handoff') throw new Error('offline');
+            return ALLOWANCE_ROW;
+        });
+        const { result } = renderHook(() => useScanAccess());
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        await waitFor(() => expect(result.current.freeLeft).toBe(3));
+        expect(result.current.fromServer).toBe(false);
+        expect(result.current.canScan).toBe(true);
     });
 });
 

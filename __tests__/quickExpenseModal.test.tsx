@@ -307,6 +307,29 @@ describe('QuickExpenseModal', () => {
         expect(onClose).not.toHaveBeenCalled();
     });
 
+    // Review 2026-10-14: an unknown count (offline, no cache) is not "used".
+    // The Pro link stays (manual entry is untouched) but the sheet it opens
+    // claims nothing about the free scans.
+    it('unknown count (offline, no cache): the Pro sheet never says the free scans were used', async () => {
+        mockIsOnline = false;
+        mockScanAccess = { loading: false, isPro: false, freeLeft: null, canScan: false };
+        await open();
+        // Manual entry is untouched.
+        expect(screen.getByRole('button', { name: 'Save offline' })).toBeTruthy();
+        fireEvent.press(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' }));
+        expect(screen.getByTestId('pro-upsell-sheet')).toBeTruthy();
+        expect(screen.queryByText(/used your free/i)).toBeNull();
+        expect(screen.getByText("Scan your bank app's payments with Pro.")).toBeTruthy();
+        expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it('a known zero still says the free scans were used', async () => {
+        mockScanAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        await open();
+        fireEvent.press(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' }));
+        expect(screen.getByText("You've used your free scans")).toBeTruthy();
+    });
+
     it('re-reads the free-scan allowance each time it opens, for free accounts only', async () => {
         mockScanAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
         const { rerender } = render(<QuickExpenseModal visible={false} onClose={jest.fn()} />);
