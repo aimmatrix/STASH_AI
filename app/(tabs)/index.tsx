@@ -560,6 +560,8 @@ export default function DashboardScreen() {
   const addSavingsRef = useRef<AddSavingsBottomSheetRef>(null);
   const [activityModalVisible, setActivityModalVisible] = useState(false);
   const [budgetModalVisible, setBudgetModalVisible] = useState(false);
+  // The Weekly Budgets chip the editor was opened from (null = whole budget).
+  const [budgetFocusCategory, setBudgetFocusCategory] = useState<string | null>(null);
   // Phase 3: when set, EditBudgetModal opens seeded with this proposed rebalance
   // for the user to review + approve (cleared on close → normal edit otherwise).
   const [budgetProposal, setBudgetProposal] = useState<{ limits: Record<string, number>; rationale: string } | null>(null);
@@ -2188,6 +2190,10 @@ export default function DashboardScreen() {
     if (href) router.push(href as Href);
   }, [router]);
   const handleOpenBudgetModal = useCallback(() => setBudgetModalVisible(true), []);
+  const handleEditBudgetCategory = useCallback((category: string) => {
+    setBudgetFocusCategory(category);
+    setBudgetModalVisible(true);
+  }, []);
   // Money personality is an UNPROVEN feature (lib/featureGates): its route
   // still works for anyone who has one, but nothing on the dashboard pushes to
   // it while it is out of nav. Guarding the callbacks (not just the tiles)
@@ -3150,6 +3156,7 @@ export default function DashboardScreen() {
             currencyCode={currencyCode}
             summary={d.weeklyBudget}
             onEditPress={handleOpenBudgetModal}
+            onEditCategory={handleEditBudgetCategory}
           />
         );
 
@@ -3763,7 +3770,7 @@ export default function DashboardScreen() {
             {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
             <View style={styles.grid}>
               {/* Monthly Budget Card — tappable to edit */}
-              <Pressable ph-label="home.budget-card" style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Monthly budget to spend:')} ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `${translateUiString(', plus ')}${formatMoney(data.savingsMonthlyBudget, currencyCode)}${translateUiString(' set aside to savings')}` : ''}${focusedHome ? '' : translateUiString('. Tap to edit')}`}>
+              <Pressable ph-label="home.budget-card" style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Monthly budget to spend:')} ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `${translateUiString(', plus ')}${formatMoney(data.savingsMonthlyBudget, currencyCode)}${translateUiString(' set aside to savings')}` : ''}${focusedHome ? '' : `. ${translateUiString('Edit budget')}`}`}>
                 <View style={styles.cardHeader}>
                   <Coins color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Budget</Text>
@@ -3783,7 +3790,7 @@ export default function DashboardScreen() {
                 )}
                   </>
                 )}
-                {focusedHome ? null : <Text style={styles.cardTapHint}>Tap to edit</Text>}
+                {focusedHome ? null : <Text style={styles.cardTapHint}>Edit budget</Text>}
               </Pressable>
 
               {/* The total opens all accounts; each balance is edited separately. */}
@@ -4101,9 +4108,10 @@ export default function DashboardScreen() {
             onClose={() => {
               setBudgetModalVisible(false);
               setBudgetProposal(null);
+              setBudgetFocusCategory(null);
               recalibrateOpenedBudget.current = false;
             }}
-            monthlyBudget={data.monthlyBudget}
+            initialCategory={budgetFocusCategory}
             currencySymbol={currencySymbol}
             currencyCode={currencyCode}
             onUpdateBudget={updateBudget}
