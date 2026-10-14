@@ -203,7 +203,7 @@ describe('block and fallback sentence follow the Solon tag', () => {
     it('a real wait: condition first, and the only cap offered is the computed plain-yes limit', () => {
         const res = run(gbp(), 'Can I buy a £120 jacket today?');
         const block = renderPurchaseCheckBlock(res, 'GBP', { persona: 'solon' });
-        expect(block).toMatch(/your verdict field: "wait" \(a conditional answer: your call and its cost arrive together, never a bare yes/);
+        expect(block).toMatch(/your verdict field: "wait" \(a conditional answer: no stand-alone yes before the condition/);
         expect(block).toContain('optional alternative, not a mandatory cap on the named purchase');
         expect(res.comfortable_up_to).toBe(50); // £40 left today + a quarter of a day
         expect(block).toMatch(/comfortable price limit \(optional cheaper option; the only limit to quote\): £50/);

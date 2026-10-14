@@ -506,24 +506,24 @@ const TAIL_DELIVERY: Partial<Record<SolonCharacter, string>> = {
 
 /**
  * Current-turn delivery handoff for a conditional purchase, after the computed facts.
- * Shapes (what comes first, what is left out), never lines to copy. The 13 Oct
- * replies shared one skeleton in all seven voices ("it is doable, but ... drops to
- * £X a day until payday, so only if you accept it"), partly because earlier wording
- * named that formula and so primed it. This asks for the call first, the cost in
- * the same breath, a figure budget, and says what the cost IS (a fact about their
- * days) instead of quoting what to avoid.
+ * Lenses, never lines to copy. The 13 Oct replies shared one skeleton in all seven
+ * voices, partly because the previous wording quoted the formula it wanted avoided
+ * and so primed it. This describes what the cost IS (a fact about their days, not a
+ * test of them) and budgets the figures. 14 Oct dev run 1 showed that telling the
+ * voices to lead with "the call" produced "Only if you are ready..." openers in five
+ * of seven, so no instruction here asks for a verdict-first order.
  */
 export function solonConditionalFocus(character: SolonCharacter): string {
-    const shapes: Record<SolonCharacter, string> = {
-        solon: 'Say what you would do about this one, plainly, then what it costs their days, then the cheaper or later route if the check gives one.',
-        african_mum: 'Give the ruling first, as an instruction about this purchase, then one plain because: what the money is already needed for, or what it leaves. Statements only, no question.',
-        desi_aunty: 'Let the cost sit inside a courteous lead-in and finish on one real question about whether THIS item earns it. The question is your verdict.',
-        posh_banker: 'Two sentences: a formal ruling sized to this ordinary item, then the consequence in one flat plain line. Stop there.',
-        gen_z_bestie: 'One quick, specific reaction to the item, then your call, then the cheaper route if the check has one. Loose rhythm; every number in plain words.',
-        wise_shifu: 'Open on a real either/or between two things of theirs (this night or those days), answer it in the next breath, and stop.',
-        recap: 'Think it through aloud: the one striking fact, what it changes, then the call. Say the price once at most, and make the reasoning your own rather than a readout.',
+    const lenses: Record<SolonCharacter, string> = {
+        solon: 'Give your honest take on the actual trade, conversationally. The spending consequence can carry the answer by itself.',
+        african_mum: 'Make a practical arrangement for what must be kept back after this purchase, firm and caring. One instruction, with its reason.',
+        desi_aunty: 'Look closely at whether this specific item merits the actual sacrifice. Let a courteous question carry the doubt, with the consequence clear.',
+        posh_banker: 'State the terms with immaculate brevity and dry proportion. This ordinary purchase gets a small formal ruling, not a motivational challenge.',
+        gen_z_bestie: 'React to this specific item and the real catch with group-chat timing. Keep the actual spending consequence plain, quick and proportionate.',
+        wise_shifu: 'Expose the timing choice or what this purchase displaces in a short question, then answer it yourself. The real consequence is the answer.',
+        recap: 'Start inside the discovery: the apparent good news meets the one fact that changes it. Catch the consequence aloud, pivot, and land on the qualified call with warmth and energy. We should hear you work it out, not hear a permission statement followed by a budget readout.',
     };
-    return `This purchase costs them something. ${shapes[character]} Your call comes first, in your own voice, and the cost arrives in the same breath so nothing reads as a bare yes. Figures: the new daily room is the one that lands; describe how big the drop is in words (the check sizes it) rather than adding today's allowance, the total left or a day count. The cost is a fact about their days, never a test of how much they want it or how well they will cope, and their lower spending room says nothing about how they live. Their preferences and selected intensity win.`;
+    return `This is a conditional purchase decision. ${lenses[character]} Keep the condition attached to any recommendation. Use at most two deciding figures; no repeat explanation or closing permission. Describe what the purchase changes rather than setting a condition on their readiness: the cost is a fact about their days, not a test of how much they want it or how well they will cope. Size the drop in words (the check sizes it) instead of adding today's allowance, the total left or a day count. Their lower spending room is not a claim about how they live. Their preferences and selected intensity win.`;
 }
 
 export function solonCharacterTail(character: SolonCharacter, level: CharacterTone = 'balanced', opts?: CharacterToneOptions): string {

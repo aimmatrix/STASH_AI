@@ -1,7 +1,6 @@
 /**
- * 14 Oct 2026 response-quality pass: the conditional-purchase handoff asks for the
- * call first and a figure budget in every voice (without quoting the formula it
- * wants avoided), the thank-you line forbids reminders and self-naming, and a
+ * 14 Oct 2026 response-quality pass: the conditional-purchase handoff budgets figures
+ * and says what the cost is (without quoting the formula it wants avoided), the thank-you line forbids reminders and self-naming, and a
  * thank-you or greeting the model cannot answer gets a short in-character line
  * instead of an error bubble.
  */
@@ -36,33 +35,34 @@ const base: AtlasTurnInput = {
 const CHARACTERS: readonly SolonCharacter[] = SOLON_CHARACTER_IDS;
 
 describe('conditional purchase handoff', () => {
-    it.each(CHARACTERS)('%s: the call comes first, the cost travels with it, and figures are budgeted', (c) => {
+    it.each(CHARACTERS)('%s: cost is a fact, figures are budgeted, and the readiness test is named away', (c) => {
         const text = solonConditionalFocus(c);
-        expect(text).toMatch(/Your call comes first/);
-        expect(text).toMatch(/nothing reads as a bare yes/);
-        expect(text).toMatch(/new daily room/);
-        expect(text).toMatch(/never a test of how much they want it/);
+        expect(text).toMatch(/Use at most two deciding figures/);
+        expect(text).toMatch(/not a test of how much they want it/);
+        expect(text).toMatch(/Size the drop in words/);
+        expect(text).toMatch(/Keep the condition attached to any recommendation/);
     });
 
-    it('does not quote the phrases it wants the model to stop using', () => {
+    it('does not quote the phrases it wants the model to stop using, and does not ask for a verdict-first order', () => {
         for (const c of CHARACTERS) {
             const text = solonConditionalFocus(c);
             expect(text).not.toMatch(/only if/i);
             expect(text).not.toMatch(/ready\/happy|happy\/prepared/i);
             expect(text).not.toMatch(/squeez|belt/i);
+            expect(text).not.toMatch(/call comes first|bare yes/i);
         }
     });
 
-    it('gives each voice its own opening move (no two share a shape sentence)', () => {
-        const shapes = CHARACTERS.map((c) => solonConditionalFocus(c).split(' Your call comes first')[0]);
-        expect(new Set(shapes).size).toBe(CHARACTERS.length);
+    it('gives each voice its own lens', () => {
+        const lenses = CHARACTERS.map((c) => solonConditionalFocus(c).split(' Keep the condition')[0]);
+        expect(new Set(lenses).size).toBe(CHARACTERS.length);
     });
 
     it('reaches the prompt of a conditional turn and no other', () => {
         const conditional = buildSolonSystemPrompt({ ...base, solonCharacter: 'african_mum', userMessage: 'Should I buy a £46 theatre ticket for tonight?' });
-        expect(conditional).toContain('CURRENT TURN: This purchase costs them something.');
+        expect(conditional).toContain('CURRENT TURN: This is a conditional purchase decision.');
         const easyYes = buildSolonSystemPrompt({ ...base, solonCharacter: 'african_mum', userMessage: 'Can I afford a £6 sandwich?' });
-        expect(easyYes).not.toContain('This purchase costs them something.');
+        expect(easyYes).not.toContain('This is a conditional purchase decision.');
     });
 });
 
