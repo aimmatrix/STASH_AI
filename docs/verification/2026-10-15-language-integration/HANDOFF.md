@@ -31,7 +31,7 @@ State: **integrated, backend DEPLOYED (gemini-proxy v194), iOS OTA PREPARED AND 
 - Not tested: an authenticated Atlas/Solon turn against v194 (no synthetic account available; accounts cannot be created by the agent).
 
 ## iOS OTA (prepared, not published)
-- App `@astraiai/…` project `5c01fc7b-8dd4-4ca5-8a23-75d5762ec940`, channel `production`, runtime `2.3.3` (policy appVersion), platform `ios`.
+- EAS project `5c01fc7b-8dd4-4ca5-8a23-75d5762ec940`, channel `production`, runtime `2.3.3` (policy appVersion), platform `ios`.
 - App Store live version 2.3.3 (iTunes GB/US, released 10 Oct). Served iOS group at preparation: `e4386e99-2177-4e47-903b-947ef176d1dc` @ `287dc5bb`
   (an ancestor of this branch). Native diff store-build f981086b → HEAD: only AppsFlyer removed (JS/config), no native additions.
 - Export: `dist/ota-nlZB8N` (gitignored; keep with its source maps). Hermes bundle sha256 `78d40436…`, Sentry debug id
