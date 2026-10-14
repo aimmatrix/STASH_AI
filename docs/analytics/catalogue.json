@@ -555,6 +555,7 @@
             "atlas_proposal_card",
             "atlas_affordability_card",
             "statement_import_offer",
+            "statement_switch",
             "unknown"
           ]
         },
@@ -846,6 +847,7 @@
           "values": [
             "add_money",
             "statement_import",
+            "manual_entry",
             "other"
           ]
         }
@@ -898,6 +900,7 @@
             "atlas_proposal_card",
             "atlas_affordability_card",
             "statement_import_offer",
+            "statement_switch",
             "unknown"
           ]
         },
@@ -2806,6 +2809,7 @@
         "atlas_proposal_card",
         "atlas_affordability_card",
         "statement_import_offer",
+        "statement_switch",
         "unknown"
       ]
     },
@@ -2925,6 +2929,7 @@
       "values": [
         "add_money",
         "statement_import",
+        "manual_entry",
         "other"
       ]
     },

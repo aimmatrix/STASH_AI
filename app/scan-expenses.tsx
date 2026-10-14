@@ -1,4 +1,4 @@
-// app/scan-expenses.tsx — End-of-day screenshot scanner.
+// app/scan-expenses.tsx — "Scan transactions": the bank-app screenshot scanner.
 //
 // Upload screenshots of a banking app's transaction list, let Gemini extract
 // the rows, review/edit them (merchant, amount, category, which account each
@@ -11,8 +11,8 @@ import * as Haptics from 'expo-haptics';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-    ArrowDownLeft, ArrowLeft, Camera, Check, CheckCircle2, ChevronDown, Images,
-    ScanLine, ShieldCheck, Sparkles, TriangleAlert, Users, X,
+    ArrowDownLeft, ArrowLeft, Check, CheckCircle2, ChevronDown, Images,
+    ScanLine, Smartphone, TriangleAlert, Users, X,
 } from 'lucide-react-native';
 import { NavigationContext } from '@react-navigation/native';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -224,6 +224,9 @@ export default function ScanExpensesScreen() {
     const { isPro: accessIsPro, refresh: refreshAccess } = access;
     const { from } = useLocalSearchParams<{ from?: string }>();
     const fromLog = from === 'log';
+    // Opened from the statement screen's "Just adding transactions?" link: its
+    // own "Analyse statement" link goes back there instead of stacking another.
+    const fromStatement = from === 'statement';
     const leavingRef = useRef(false);
     // The most free scans this visit can have left, from what the server told
     // the scan itself: one spent (rows came back) or none (PRO_REQUIRED). The
@@ -828,6 +831,27 @@ export default function ScanExpensesScreen() {
         };
     }, [navigation]);
 
+    // "Add an expense by hand": leave for the expense sheet over the screen
+    // underneath (as the "log today" hand-off does). Offline-safe: the sheet
+    // saves offline. A cold deep link has nothing underneath, so it lands on Home.
+    const handleAddByHand = useCallback(() => {
+        if (leavingRef.current) return;
+        leavingRef.current = true;
+        journeyRef.current?.end({ exitVia: 'switched_task', switchedTo: 'manual_entry' });
+        if (router.canGoBack()) router.back();
+        else router.replace('/(tabs)');
+        requestQuickExpenseOpen({ entry: 'scanner' });
+    }, [router]);
+
+    // "Want a budget from a statement? Analyse statement": back to the statement
+    // screen when that is where this one was opened from (no ping-pong stack),
+    // else push it, telling it where it came from.
+    const handleAnalyseStatementInstead = useCallback(() => {
+        journeyRef.current?.end({ exitVia: 'switched_task', switchedTo: 'statement_import' });
+        if (fromStatement && router.canGoBack()) router.back();
+        else router.push('/import?from=scan' as never);
+    }, [fromStatement, router]);
+
     return (
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
             {/* Header */}
@@ -847,7 +871,7 @@ export default function ScanExpensesScreen() {
                 </Pressable>
                 <View style={styles.headerTitleWrap}>
                     <ScanLine color={COLORS.emerald} size={18} />
-                    <Text style={styles.headerTitle}>Scan Transactions</Text>
+                    <Text style={styles.headerTitle}>Scan transactions</Text>
                 </View>
                 <View style={styles.headerBtn} />
             </View>
@@ -857,66 +881,65 @@ export default function ScanExpensesScreen() {
                     <ActivityIndicator color={COLORS.emerald} />
                 </View>
             ) : (
+            <>
             <ProGate featureKey="scanReceipts" isPro={scanOpen}>
                 {step === 'pick' && (
                     <ScrollView contentContainerStyle={styles.pickContent} showsVerticalScrollIndicator={false}>
                         <View style={styles.heroRing}>
-                            <Camera color={COLORS.emerald} size={34} strokeWidth={1.6} />
+                            <Smartphone color={COLORS.emerald} size={34} strokeWidth={1.6} />
                         </View>
-                        <Text style={styles.heroTitle}>Catch up in one scan</Text>
+                        {/* One job, said once: screenshots in, reviewed rows out.
+                            No "end of the day" — any recent transactions work. */}
+                        <Text style={styles.heroTitle}>Add transactions from your bank app</Text>
                         <Text style={styles.heroBody}>
-                            Upload screenshots of your bank app’s transaction list at the end of the day.
-                            The AI reads them, you review, and everything lands in your activity with
-                            balances updated.
+                            Choose screenshots of your bank app’s transaction list. Check what we found, then save.
+                        </Text>
+                        <Text style={styles.heroFinePrint} translate={false}>
+                            {fillTokens(
+                                translateUiString('Up to {count} screenshots. Dates up to a year back. Screenshots are read, then discarded.'),
+                                { '{count}': String(MAX_SCAN_SCREENSHOTS) },
+                            )}
                         </Text>
 
-                        <View style={styles.tipCard}>
-                            <View style={styles.tipRow}>
-                                <Images size={15} color={COLORS.emerald} />
-                                <Text style={styles.tipText}>Up to {MAX_SCAN_SCREENSHOTS} screenshots per scan — overlapping scrolls are fine, repeats get spotted.</Text>
-                            </View>
-                            <View style={styles.tipRow}>
-                                <Sparkles size={15} color={COLORS.emerald} />
-                                <Text style={styles.tipText}>Names, amounts and dates are picked out automatically — you can edit anything before saving.</Text>
-                            </View>
-                            <View style={styles.tipRow}>
-                                <ShieldCheck size={15} color={COLORS.emerald} />
-                                <Text style={styles.tipText}>Screenshots are analyzed and discarded — never stored.</Text>
-                            </View>
-                        </View>
-
+                        {/* The access rule before any picking: a free user sees
+                            what is left and what happens after it. */}
                         {freeLeftLabel && (
-                            <Text style={styles.freeLeft} translate={false}>{freeLeftLabel}</Text>
+                            <Text style={styles.freeLeft} translate={false} testID="scan-free-left">
+                                {`${freeLeftLabel} ${translateUiString('After that, scanning needs Stash Pro.')}`}
+                            </Text>
                         )}
-                        <Pressable ph-label="scan.choose" style={styles.primaryBtn} onPress={() => handlePickAndScan('library')} accessibilityRole="button" accessibilityLabel="Choose screenshots to scan">
+                        <Pressable ph-label="scan.choose" style={styles.primaryBtn} onPress={() => handlePickAndScan('library')} accessibilityRole="button" accessibilityLabel={translateUiString('Choose screenshots')} testID="scan-choose-screenshots">
                             <Images size={18} color="#000000" />
-                            <Text style={styles.primaryBtnText}>Choose Screenshots</Text>
+                            <Text style={styles.primaryBtnText}>Choose screenshots</Text>
                         </Pressable>
-                        <Pressable ph-label="scan.camera" style={styles.secondaryBtn} onPress={() => handlePickAndScan('camera')} accessibilityRole="button" accessibilityLabel="Photograph a statement with the camera">
-                            <Text style={styles.secondaryBtnText}>Or photograph a paper statement</Text>
+                        <Pressable ph-label="scan.camera" style={styles.secondaryBtn} onPress={() => handlePickAndScan('camera')} accessibilityRole="button" accessibilityLabel={translateUiString('Take a photo instead')}>
+                            <Text style={styles.secondaryBtnText}>Take a photo instead</Text>
                         </Pressable>
                         {!isOnline && (
                             <Text style={styles.offlineHint}>You’re offline — scanning needs a connection.</Text>
                         )}
 
-                        {/* This screen LOGS transactions. Building a budget and
-                            detecting subscriptions is the statement flow's job —
-                            cross-link so nobody scans here expecting that. */}
+                        <View style={styles.pickDivider} />
+                        {/* Typing it in is always the way out, and works offline. */}
+                        <Pressable ph-label="scan.manual" style={styles.secondaryBtn} onPress={handleAddByHand} accessibilityRole="button" accessibilityLabel={translateUiString('Add an expense by hand')} testID="scan-add-by-hand">
+                            <Text style={styles.secondaryBtnText}>Add an expense by hand</Text>
+                        </Pressable>
+                        {/* This screen LOGS transactions. A budget, spending
+                            review and bills are the statement flow's job: one
+                            quiet line for whoever came here for that. */}
                         <Pressable
                             ph-label="scan.statement-instead"
                             style={styles.statementLink}
-                            onPress={() => {
-                                router.push('/import' as never);
-                                journeyRef.current?.end({ exitVia: 'switched_task', switchedTo: 'statement_import' });
-                            }}
+                            onPress={handleAnalyseStatementInstead}
                             accessibilityRole="button"
-                            accessibilityLabel="Scan a bank statement for a budget and subscription detection instead"
+                            accessibilityLabel={`${translateUiString('Want a budget from a statement?')} ${translateUiString('Analyse statement')}`}
+                            testID="scan-analyse-statement-instead"
                         >
-                            <Sparkles size={15} color={COLORS.emerald} />
-                            <View style={styles.statementLinkTextWrap}>
-                                <Text style={styles.statementLinkTitle}>After a budget or your subscriptions?</Text>
-                                <Text style={styles.statementLinkBody}>Scan statement screenshots instead — Atlas builds a budget and finds recurring payments.</Text>
-                            </View>
+                            <Text style={styles.statementLinkBody}>
+                                <Text style={styles.statementLinkBody}>Want a budget from a statement?</Text>
+                                {' '}
+                                <Text style={styles.statementLinkAction}>Analyse statement</Text>
+                            </Text>
                         </Pressable>
                     </ScrollView>
                 )}
@@ -1253,6 +1276,17 @@ export default function ScanExpensesScreen() {
                     </ScrollView>
                 )}
             </ProGate>
+            {/* No scans left: Pro is the offer, typing it in stays the free way
+                forward, so the lock card is never a dead end. */}
+            {lockCardShown && (
+                <View style={styles.lockedManual}>
+                    <Pressable ph-label="scan.locked-manual" style={styles.secondaryBtn} onPress={handleAddByHand} accessibilityRole="button" accessibilityLabel={translateUiString('Add an expense by hand')} testID="scan-locked-add-by-hand">
+                        <Text style={styles.secondaryBtnText}>Add an expense by hand</Text>
+                    </Pressable>
+                    <Text style={styles.lockedManualHint}>Free, and works offline.</Text>
+                </View>
+            )}
+            </>
             )}
 
             {/* Per-row category / account picker */}
@@ -1393,46 +1427,13 @@ const styles = StyleSheet.create({
     },
     heroTitle: { fontSize: 22, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold', textAlign: 'center' },
     heroBody: { fontSize: 14, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center', lineHeight: 21 },
-    tipCard: {
-        alignSelf: 'stretch',
-        backgroundColor: COLORS.surface,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: COLORS.border,
-        padding: 16,
-        gap: 12,
-        marginTop: 8,
-    },
-    statementLink: {
-        alignSelf: 'stretch',
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 10,
-        backgroundColor: COLORS.surface,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: COLORS.border,
-        padding: 14,
-        marginTop: 12,
-    },
-    statementLinkTextWrap: {
-        flex: 1,
-        gap: 2,
-    },
-    statementLinkTitle: {
-        color: COLORS.text,
-        fontSize: 13,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    statementLinkBody: {
-        color: COLORS.textMuted,
-        fontSize: 12,
-        lineHeight: 17,
-        fontFamily: 'Inter_400Regular',
-    },
-    tipRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-    tipText: { flex: 1, fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', lineHeight: 19 },
+    heroFinePrint: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center', lineHeight: 19 },
+    pickDivider: { alignSelf: 'stretch', height: StyleSheet.hairlineWidth, backgroundColor: COLORS.border, marginTop: 8 },
+    statementLink: { paddingVertical: 12, paddingHorizontal: 16, minHeight: 44, justifyContent: 'center' },
+    statementLinkBody: { color: COLORS.textMuted, fontSize: 13, lineHeight: 19, fontFamily: 'Inter_400Regular', textAlign: 'center' },
+    statementLinkAction: { color: COLORS.emerald, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
+    lockedManual: { alignItems: 'center', paddingHorizontal: 24, paddingBottom: 24 },
+    lockedManualHint: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center' },
     offlineHint: { fontSize: 13, color: COLORS.amber, fontFamily: 'Inter_400Regular' },
     // Information, not a link: muted body text, never the emerald of the tappable text.
     freeLeft: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center' },

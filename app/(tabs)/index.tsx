@@ -12,7 +12,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Linking, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
@@ -2468,6 +2468,22 @@ export default function DashboardScreen() {
     setImportModalVisible(true);
   };
 
+  // "Just adding transactions? Scan transactions" inside the statement sheet:
+  // close the sheet, THEN open the scanner, so iOS never stacks a screen
+  // under a pageSheet that is still on its way down. onDismiss runs it on
+  // iOS; the timer covers Android (no onDismiss) and a dismiss that never reports.
+  const afterImportCloseRef = useRef<(() => void) | null>(null);
+  const runAfterImportClose = useCallback(() => {
+    const next = afterImportCloseRef.current;
+    afterImportCloseRef.current = null;
+    next?.();
+  }, []);
+  const handleImportScanTransactions = useCallback(() => {
+    afterImportCloseRef.current = () => router.push('/scan-expenses' as Href);
+    setImportModalVisible(false);
+    setTimeout(runAfterImportClose, Platform.OS === 'ios' ? 700 : 0);
+  }, [router, runAfterImportClose]);
+
   // Listen for cross-component requests to open the Import History modal
   // (e.g. from the empty-state nudge in SubscriptionCarousel).
   useEffect(() => {
@@ -3716,15 +3732,19 @@ export default function DashboardScreen() {
                   <Timer size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>{t('runway_widget_title')}</Text>
                 </Pressable>
-                <Pressable ph-label="home.scan-today" style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); safeEmit(() => noteExpenseEntryPoint('home_daily_scan')); router.push('/scan-expenses' as Href); }} accessibilityRole="button" accessibilityLabel="Scan today's transaction screenshots">
-                  <ScanLine size={13} color="#10B981" />
-                  <Text style={[styles.importBtnText, { color: '#10B981' }]}>Daily Scan</Text>
-                </Pressable>
                 </>
                 )}
-                <Pressable ph-label="home.scan-statement" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={handleOpenImportSheet} accessibilityRole="button" accessibilityLabel="Scan bank statement screenshots for a budget and subscriptions">
+                {/* Logging scanned transactions and analysing a statement both
+                    take screenshots, so each pill names its outcome. Both Home
+                    variants show both (ph-labels kept for continuity; the
+                    entry-point enum is still 'home_daily_scan'). */}
+                <Pressable ph-label="home.scan-today" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); safeEmit(() => noteExpenseEntryPoint('home_daily_scan')); router.push('/scan-expenses' as Href); }} accessibilityRole="button" accessibilityLabel={translateUiString('Scan transactions')} accessibilityHint={translateUiString('Scan screenshots of your bank app’s transactions')} testID="home-scan-transactions-pill">
+                  <ScanLine size={13} color="#10B981" />
+                  <Text style={[styles.importBtnText, { color: '#10B981' }]}>Scan transactions</Text>
+                </Pressable>
+                <Pressable ph-label="home.scan-statement" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={handleOpenImportSheet} accessibilityRole="button" accessibilityLabel={translateUiString('Analyse statement')} accessibilityHint={translateUiString('Analyse a statement for your spending, budget and bills')} testID="home-analyse-statement-pill">
                   <Upload size={13} color="#9CA3AF" />
-                  <Text style={styles.importBtnText}>{focusedHome ? 'Scan statement' : 'Scan Statement'}</Text>
+                  <Text style={styles.importBtnText}>Analyse statement</Text>
                 </Pressable>
                 <Pressable ph-label="home.add-debt" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={handleOpenDebtSheet} accessibilityRole="button" accessibilityLabel="Add a debt to track">
                   <Plus size={13} color="#9CA3AF" />
@@ -4046,6 +4066,7 @@ export default function DashboardScreen() {
             animationType="slide"
             presentationStyle="pageSheet"
             onRequestClose={() => setImportModalVisible(false)}
+            onDismiss={runAfterImportClose}
           >
             <View style={{ flex: 1, backgroundColor: '#111827' }}>
               <View style={{ flexDirection: 'row', justifyContent: 'flex-end', padding: 16, paddingTop: 20 }}>
@@ -4053,7 +4074,7 @@ export default function DashboardScreen() {
                   <Text style={{ color: '#10B981', fontSize: 16, fontWeight: '600' }}>Close</Text>
                 </Pressable>
               </View>
-              <BankImportScreen />
+              <BankImportScreen onScanTransactions={handleImportScanTransactions} />
             </View>
           </Modal>
 

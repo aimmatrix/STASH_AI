@@ -101,7 +101,7 @@ const ROW = {
     confidence: 0.9, duplicate: false,
 };
 const UNLOCK_TESTID = 'pro-gate-upgrade';
-const CHOOSE = 'Choose screenshots to scan';
+const CHOOSE = 'Choose screenshots';
 const SCAN_MORE = 'Scan more screenshots';
 const APPLIED = {
     inserted: 1, queued: 0, rejected: 0, failed: 0, walletDelta: 4.2, lastError: null,
@@ -146,7 +146,7 @@ describe('scanner access', () => {
     it('one free scan left: the pick step, with "1 free scan left"', async () => {
         await renderScreen();
         expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
-        expect(screen.getByText('1 free scan left')).toBeTruthy();
+        expect(screen.getByText('1 free scan left After that, scanning needs Stash Pro.')).toBeTruthy();
         expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
     });
 
@@ -154,18 +154,18 @@ describe('scanner access', () => {
     // emerald semibold text links on the same screen.
     it('the free-scans-left line reads as plain text, not a link', async () => {
         await renderScreen();
-        const style = [screen.getByText('1 free scan left').props.style].flat();
+        const style = [screen.getByText('1 free scan left After that, scanning needs Stash Pro.').props.style].flat();
         const flat = Object.assign({}, ...style);
         expect(flat.fontFamily).toBe('Inter_400Regular');
         expect(flat.color).not.toBe('#10B981');
-        const linkStyle = Object.assign({}, ...[screen.getByText('Or photograph a paper statement').props.style].flat());
+        const linkStyle = Object.assign({}, ...[screen.getByText('Take a photo instead').props.style].flat());
         expect(flat.color).not.toBe(linkStyle.color);
     });
 
     it('more than one free scan left: the count is filled into the template', async () => {
         mockAccess = { loading: false, isPro: false, freeLeft: 3, canScan: true };
         await renderScreen();
-        expect(screen.getByText('3 free scans left')).toBeTruthy();
+        expect(screen.getByText('3 free scans left After that, scanning needs Stash Pro.')).toBeTruthy();
     });
 
     it('Pro: the pick step with no free-scan line', async () => {
@@ -350,7 +350,7 @@ describe('?from=log', () => {
         expect(mockBack).not.toHaveBeenCalled();
         expect(mockRequestQuickExpenseOpen).not.toHaveBeenCalled();
         expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
-        expect(screen.getByText('1 free scan left')).toBeTruthy();
+        expect(screen.getByText('1 free scan left After that, scanning needs Stash Pro.')).toBeTruthy();
     });
 });
 
@@ -405,7 +405,7 @@ describe('scan attempts by a free account', () => {
         await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
         await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
         await act(async () => { fireEvent.press(await screen.findByText(SCAN_MORE)); });
-        expect(screen.getByText('2 free scans left')).toBeTruthy();
+        expect(screen.getByText('2 free scans left After that, scanning needs Stash Pro.')).toBeTruthy();
     });
 
     it('re-reads the allowance after an empty scan (the server refunds it)', async () => {
@@ -530,5 +530,80 @@ describe('scan attempts by a Pro member', () => {
         await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
         await act(async () => { fireEvent.press(await screen.findByText(SCAN_MORE)); });
         expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
+    });
+});
+
+describe('"Scan transactions" landing: the ways on (2026-10-14)', () => {
+    it('says what goes in and what comes out, and Choose screenshots is the one button', async () => {
+        await renderScreen();
+        expect(screen.getByText('Scan transactions')).toBeTruthy();
+        expect(screen.getByText(/Choose screenshots of your bank app’s transaction list/)).toBeTruthy();
+        expect(screen.queryByText(/end of the day/)).toBeNull();
+        expect(screen.getByTestId('scan-choose-screenshots')).toBeTruthy();
+    });
+
+    it('Add an expense by hand goes back and opens the expense sheet', async () => {
+        await renderScreen();
+        fireEvent.press(screen.getByTestId('scan-add-by-hand'));
+        expect(mockBack).toHaveBeenCalledTimes(1);
+        expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
+        // A second tap while leaving does nothing more.
+        fireEvent.press(screen.getByTestId('scan-add-by-hand'));
+        expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
+    });
+
+    it('a cold deep link with nothing underneath lands on Home before the sheet opens', async () => {
+        mockCanGoBack = false;
+        await renderScreen();
+        fireEvent.press(screen.getByTestId('scan-add-by-hand'));
+        expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
+        expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
+    });
+
+    it('no scans left: the lock card keeps a free way forward', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
+        await renderScreen();
+        expect(screen.getByTestId(UNLOCK_TESTID)).toBeTruthy();
+        fireEvent.press(screen.getByTestId('scan-locked-add-by-hand'));
+        expect(mockRequestQuickExpenseOpen).toHaveBeenCalledTimes(1);
+    });
+
+    it('a Pro member sees no lock card and no manual-only fallback', async () => {
+        mockAccess = { loading: false, isPro: true, freeLeft: 0, canScan: true };
+        await renderScreen();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
+        expect(screen.queryByTestId('scan-locked-add-by-hand')).toBeNull();
+        expect(screen.getByTestId('scan-choose-screenshots')).toBeTruthy();
+    });
+
+    it('access still loading: neither the lock card nor the fallback flashes', async () => {
+        mockAccess = { loading: true, isPro: false, freeLeft: null, canScan: false };
+        await renderScreen();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
+        expect(screen.queryByTestId('scan-locked-add-by-hand')).toBeNull();
+    });
+
+    it('Analyse statement pushes the statement screen, saying where it came from', async () => {
+        await renderScreen();
+        fireEvent.press(screen.getByTestId('scan-analyse-statement-instead'));
+        expect(mockPush).toHaveBeenCalledWith('/import?from=scan');
+        expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    it('opened from the statement screen, Analyse statement goes back instead of stacking', async () => {
+        mockParams = { from: 'statement' };
+        await renderScreen();
+        fireEvent.press(screen.getByTestId('scan-analyse-statement-instead'));
+        expect(mockBack).toHaveBeenCalledTimes(1);
+        expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it('a cancelled picker leaves the pick step as it was and reopens nothing', async () => {
+        mockPick.mockResolvedValueOnce([]);
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByTestId('scan-choose-screenshots')); });
+        expect(mockPick).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId('scan-choose-screenshots')).toBeTruthy();
+        expect(mockScan).not.toHaveBeenCalled();
     });
 });
