@@ -26,6 +26,9 @@ import { Alert } from 'react-native';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 const mockBack = jest.fn();
+const mockDismissTo = jest.fn();
+const mockRequestImportHistoryOpen = jest.fn();
+jest.mock('../lib/dashboardEvents', () => ({ requestImportHistoryOpen: () => mockRequestImportHistoryOpen() }));
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
 const mockOpenPaywall = jest.fn();
@@ -50,7 +53,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 jest.mock('../lib/scanAllowance', () => ({ markScanAllowanceSpent: jest.fn(async () => {}) }));
 jest.mock('expo-router', () => ({
-    useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack, canGoBack: () => true }),
+    useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack, dismissTo: mockDismissTo, canGoBack: () => true }),
     useLocalSearchParams: () => ({}),
 }));
 jest.mock('expo-haptics', () => ({
@@ -653,7 +656,7 @@ describe('exits', () => {
         await act(async () => {
             fireEvent.press(screen.getByTestId('scan-analyse-statement-instead'));
         });
-        expect(mockPush).toHaveBeenCalledWith('/import?from=scan');
+        expect(mockDismissTo).toHaveBeenCalledWith('/(tabs)');
         expect(last('expense_journey_ended')).toMatchObject({ outcome: 'abandoned', exit_via: 'switched_task', switched_to: 'statement_import' });
         await pick();
         expect(all('expense_journey_started')).toHaveLength(2);

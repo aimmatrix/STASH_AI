@@ -19,6 +19,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 const mockReplace = jest.fn();
 const mockPush = jest.fn();
 const mockBack = jest.fn();
+const mockDismissTo = jest.fn();
+const mockRequestImportHistoryOpen = jest.fn();
+jest.mock('../lib/dashboardEvents', () => ({ requestImportHistoryOpen: () => mockRequestImportHistoryOpen() }));
 let mockCanGoBack = true;
 let mockParams: { from?: string } = {};
 const mockOpenPaywall = jest.fn();
@@ -39,7 +42,7 @@ jest.mock('../lib/scanAllowance', () => ({
 }));
 
 jest.mock('expo-router', () => ({
-    useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack, canGoBack: () => mockCanGoBack }),
+    useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack, dismissTo: mockDismissTo, canGoBack: () => mockCanGoBack }),
     useLocalSearchParams: () => mockParams,
 }));
 jest.mock('expo-haptics', () => ({

@@ -47,20 +47,12 @@ describe('the statement route (/(tabs)/import)', () => {
         expect(mockBack).not.toHaveBeenCalled();
     });
 
-    it('opened from the scanner, goes back to it instead of stacking a second one', () => {
+    it('always opens the scanner: reached from the scanner, this tab replaced it, so back() would land on Home', () => {
         mockParams = { from: 'scan' };
-        render(<ImportTab />);
-        mockOnScan?.();
-        expect(mockBack).toHaveBeenCalledTimes(1);
-        expect(mockPush).not.toHaveBeenCalled();
-    });
-
-    it('opened from the scanner by a deep link with nothing underneath, still reaches it', () => {
-        mockParams = { from: 'scan' };
-        mockCanGoBack = false;
         render(<ImportTab />);
         mockOnScan?.();
         expect(mockPush).toHaveBeenCalledWith('/scan-expenses?from=statement');
+        expect(mockBack).not.toHaveBeenCalled();
     });
 });
 

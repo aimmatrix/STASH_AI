@@ -24,6 +24,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 const mockReplace = jest.fn();
 const mockPush = jest.fn();
 const mockBack = jest.fn();
+const mockDismissTo = jest.fn();
+const mockRequestImportHistoryOpen = jest.fn();
+jest.mock('../lib/dashboardEvents', () => ({ requestImportHistoryOpen: () => mockRequestImportHistoryOpen() }));
 let mockCanGoBack = true;
 let mockParams: { from?: string } = {};
 const mockOpenPaywall = jest.fn();
@@ -42,7 +45,7 @@ jest.mock('../lib/scanAllowance', () => ({
 }));
 
 jest.mock('expo-router', () => ({
-    useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack, canGoBack: () => mockCanGoBack }),
+    useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack, dismissTo: mockDismissTo, canGoBack: () => mockCanGoBack }),
     useLocalSearchParams: () => mockParams,
 }));
 jest.mock('expo-haptics', () => ({
@@ -583,11 +586,20 @@ describe('"Scan transactions" landing: the ways on (2026-10-14)', () => {
         expect(screen.queryByTestId('scan-locked-add-by-hand')).toBeNull();
     });
 
-    it('Analyse statement pushes the statement screen, saying where it came from', async () => {
-        await renderScreen();
-        fireEvent.press(screen.getByTestId('scan-analyse-statement-instead'));
-        expect(mockPush).toHaveBeenCalledWith('/import?from=scan');
-        expect(mockBack).not.toHaveBeenCalled();
+    it('Analyse statement goes back to Home and opens its statement sheet (never a second tab layout)', async () => {
+        jest.useFakeTimers();
+        try {
+            await renderScreen();
+            fireEvent.press(screen.getByTestId('scan-analyse-statement-instead'));
+            expect(mockDismissTo).toHaveBeenCalledWith('/(tabs)');
+            expect(mockPush).not.toHaveBeenCalled();
+            // Asked for only once the pop has finished.
+            expect(mockRequestImportHistoryOpen).not.toHaveBeenCalled();
+            act(() => { jest.runAllTimers(); });
+            expect(mockRequestImportHistoryOpen).toHaveBeenCalledTimes(1);
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     it('opened from the statement screen, Analyse statement goes back instead of stacking', async () => {
@@ -605,5 +617,22 @@ describe('"Scan transactions" landing: the ways on (2026-10-14)', () => {
         expect(mockPick).toHaveBeenCalledTimes(1);
         expect(screen.getByTestId('scan-choose-screenshots')).toBeTruthy();
         expect(mockScan).not.toHaveBeenCalled();
+    });
+});
+
+describe('leaving the scanner (2026-10-14)', () => {
+    it('Go back with a screen underneath goes back', async () => {
+        await renderScreen();
+        fireEvent.press(screen.getByLabelText('Go back'));
+        expect(mockBack).toHaveBeenCalledTimes(1);
+        expect(mockReplace).not.toHaveBeenCalled();
+    });
+
+    it('opened by a cold link (nothing underneath), Go back lands on Home instead of doing nothing', async () => {
+        mockCanGoBack = false;
+        await renderScreen();
+        fireEvent.press(screen.getByLabelText('Go back'));
+        expect(mockBack).not.toHaveBeenCalled();
+        expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
     });
 });
