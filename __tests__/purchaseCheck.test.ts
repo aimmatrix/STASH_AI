@@ -745,7 +745,8 @@ describe('round1: next money line and spend lists', () => {
         const res = checkPurchase(readPurchaseContext(ukLoanContext()), purchase({ price: 120, window: 'today', item: 'jacket' }), NOW);
         expect(res.verdict).toBe('yes_if');
         expect(purchaseVerdictSentence(res, 'GBP', { persona: 'solon' })).toMatch(/^Only if you go easy after/);
-        expect(purchaseVerdictSentence(res, 'GBP')).toMatch(/^Yes, if you go easy after/);
+        // Atlas states the card's condition and date (__tests__/atlasCardProseAgreement.test.ts).
+        expect(purchaseVerdictSentence(res, 'GBP')).toMatch(/^Yes, if you wait until Tuesday 29 September: /);
         expect(renderPurchaseCheckBlock(res, 'GBP', { persona: 'solon' })).toMatch(/your verdict field: "wait"/);
     });
 });

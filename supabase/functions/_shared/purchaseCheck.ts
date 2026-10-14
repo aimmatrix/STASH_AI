@@ -1535,6 +1535,12 @@ export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string,
     }
     if (res.verdict === 'yes_if') {
         if (res.reason_code === 'uses_future_days') {
+            // Atlas's card for this check reads "Yes, if you wait until {date}" (wait_until is
+            // set for a yes_if judged as today), so the sentence names that condition and
+            // date, never a second one: "go easy after" under a wait-until card (14 Oct).
+            if (opts.persona !== 'solon' && res.wait_until) {
+                return `Yes, if you wait until ${prettyDate(res.wait_until)}: ${cost} is more than today's ${f(res.safe_today)}, and your daily allowance covers it by then.`;
+            }
             return res.per_day_after != null
                 ? `${yesIf} you go easy after: ${cost} is more than today's ${f(res.safe_today)}, so you'd have ${f(res.per_day_after)} a day until your next money.`
                 : `${yesIf} you go easy after: ${cost} is more than today's ${f(res.safe_today)}.`;
