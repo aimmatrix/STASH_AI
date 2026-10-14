@@ -288,12 +288,12 @@ describe('?from=log', () => {
         });
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         expect(mockBack).not.toHaveBeenCalled();
         expect(mockReplace).not.toHaveBeenCalled();
         expect(mockRequestQuickExpenseOpen).not.toHaveBeenCalled();
         // Nor once the rows are saved: the done step is never interrupted.
-        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transaction')); });
         await waitFor(() => expect(screen.getByText('Close')).toBeTruthy());
         expect(mockBack).not.toHaveBeenCalled();
         expect(mockRequestQuickExpenseOpen).not.toHaveBeenCalled();
@@ -366,7 +366,7 @@ describe('scan attempts by a free account', () => {
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
         expect(mockScan).toHaveBeenCalledWith('u1', [SHOT], 'GBP');
         expect(mockRefresh).toHaveBeenCalledTimes(1);
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
     });
 
@@ -378,8 +378,8 @@ describe('scan attempts by a free account', () => {
         });
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
-        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transaction')); });
         await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
         // The one exit says what it does (never a bare "Done").
         expect(screen.getByText('Close')).toBeTruthy();
@@ -394,8 +394,8 @@ describe('scan attempts by a free account', () => {
     it('keeps "Scan more" away when the re-read after the scan fails and still says 1', async () => {
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
-        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transaction')); });
         await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
         expect(screen.getByText('Close')).toBeTruthy();
         expect(screen.queryByText(SCAN_MORE)).toBeNull();
@@ -405,8 +405,8 @@ describe('scan attempts by a free account', () => {
         mockAccess = { loading: false, isPro: false, freeLeft: 3, canScan: true };
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
-        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transaction')); });
         await act(async () => { fireEvent.press(await screen.findByText(SCAN_MORE)); });
         expect(screen.getByText('2 free scans left After that, scanning needs Stash Pro.')).toBeTruthy();
     });
@@ -522,15 +522,15 @@ describe('scan attempts by a Pro member', () => {
     it('a successful scan does not re-read the free allowance', async () => {
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         expect(mockRefresh).not.toHaveBeenCalled();
     });
 
     it('the done step keeps "Scan more", which goes back to the pick step', async () => {
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
-        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transaction')); });
         await act(async () => { fireEvent.press(await screen.findByText(SCAN_MORE)); });
         expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
     });
@@ -645,5 +645,33 @@ describe('leaving the scanner (2026-10-14)', () => {
         fireEvent.press(screen.getByLabelText('Go back'));
         expect(mockBack).not.toHaveBeenCalled();
         expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
+    });
+});
+
+describe('review step (design C, 2026-10-14)', () => {
+    async function scanTo(rows: unknown[]) {
+        mockAccess = { loading: false, isPro: true, freeLeft: 0, canScan: true };
+        mockScan.mockResolvedValueOnce(rows);
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByTestId('scan-choose-screenshots')); });
+        await waitFor(() => expect(screen.getByText('Check what we found')).toBeTruthy());
+    }
+
+    it('names the step and says the count as a sentence', async () => {
+        await scanTo([ROW]);
+        expect(screen.getByText('1 found. Tap anything to fix it.')).toBeTruthy();
+        expect(screen.getByText('1 of 1 selected')).toBeTruthy();
+        expect(screen.getByLabelText('Add 1 transaction')).toBeTruthy();
+    });
+
+    it('everything already logged: says why the button does nothing, and the button says so too', async () => {
+        await scanTo([{ ...ROW, duplicate: true, duplicateReason: 'history' }]);
+        expect(screen.getByText('All of these look already logged. Tick any you still want to add.')).toBeTruthy();
+        const btn = screen.getByLabelText('Nothing ticked yet');
+        expect(btn.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+        // Ticking the row brings the normal summary and button back.
+        fireEvent.press(screen.getByRole('checkbox'));
+        expect(screen.getByLabelText('Add 1 transaction')).toBeTruthy();
+        expect(screen.queryByText(/already logged\. Tick any/)).toBeNull();
     });
 });
