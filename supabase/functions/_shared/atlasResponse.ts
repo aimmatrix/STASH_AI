@@ -15,6 +15,7 @@ import { MEMORY_WORDING_RE, forgetPendingSentence, isForgetClaimSentence, isMemo
 import { isConfirmation } from './atlasIntent.ts';
 import { V2_KINDS } from './clientCaps.ts';
 import { amountsInText, parseSpendList, purchaseVerdictSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
+import { cardProseConflict, isEnglishReplyDirective } from './affordabilityProse.ts';
 import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
 
@@ -598,6 +599,8 @@ export interface AtlasTurnTelemetry {
     setBalance: 'ok' | 'wallet_unknown' | 'no_change' | 'invalid' | null;
     /** An affordability_result was attached. */
     affordabilityResult: boolean;
+    /** Atlas prose contradicted its affordability card and was replaced by the card's verdict sentence. */
+    cardProseRepaired: boolean;
     /** The server wrote text_reply itself (purchase fallback / empty reply). */
     textFallback: 'purchase_verdict' | 'empty' | null;
     /** The server appended the thin-data caveat the model left out. */
@@ -1091,6 +1094,7 @@ export function finalizeAtlasResponse(
         finalKind: null,
         setBalance: null,
         affordabilityResult: false,
+        cardProseRepaired: false,
         textFallback: null,
         thinCaveatAdded: false,
         injectedFigureDropped: false,
@@ -1193,6 +1197,15 @@ export function finalizeAtlasResponse(
         if (forced === 'wait' || forced === 'skip') textReply = withoutYesOpener(textReply, forced);
     } else {
         delete env.verdict;
+    }
+
+    // Atlas's card states the verdict and date in code; the prose must not say
+    // another (14 Oct: prose "go easy after", card "wait until Tue"). English
+    // only: the check reads English words; other languages rely on the sentence.
+    const card = d.persona === 'atlas' && d.affordabilityResultEnabled && verdictCheck ? toAffordabilityResult(verdictCheck) : null;
+    if (card && verdictCheck && isEnglishReplyDirective(input.languageDirective) && cardProseConflict(textReply, card)) {
+        textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: 'atlas' });
+        telemetry.cardProseRepaired = true;
     }
 
     // Thin data: a money answer says what it rests on and invites one log.

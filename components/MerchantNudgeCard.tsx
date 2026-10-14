@@ -17,7 +17,7 @@ import { Text } from './Text';
 import { Pressable } from './Pressable';
 import { Analytics } from '../lib/analytics';
 import { translateUiString } from '../lib/i18n/translationStore';
-import { buildMerchantNudgeAskSeed } from '../lib/insightActions';
+import { buildMerchantNudgeAskSeed, MERCHANT_NUDGE_INTENT_ID } from '../lib/insightActions';
 import { formatPlainNumber } from '../lib/atlasHandoffSeeds';
 import type { MerchantNudgeCandidate } from '../lib/merchantInsights';
 
@@ -78,7 +78,7 @@ export function MerchantNudgeCard({
     };
 
     const handlePress = () => {
-        Analytics.merchantNudgeClicked({ category });
+        Analytics.merchantNudgeClicked({ category, intent_id: MERCHANT_NUDGE_INTENT_ID });
         if (onPress) onPress();
         else router.push({ pathname: '/assistant/atlas', params: { ask: buildMerchantNudgeAskSeed(summary, translateUiString) } } as never);
     };

@@ -1461,6 +1461,14 @@ export const CHANGELOG: readonly ChangeEntry[] = [
   },
   {
     schema: 2,
+    kind: 'added_prop',
+    event: 'merchant_nudge_clicked',
+    detail: "+ intent_id ('insight.merchant_nudge', the stable id of the Atlas question the Smart Swap tap opens)",
+    added_props: ['intent_id'],
+    removed_props: [],
+  },
+  {
+    schema: 2,
     kind: 'not_posthog',
     event: 'ai_error_code',
     detail: 'Sentry tag ai_error_code = errorCode(error).error_code, not the message (lib/gemini_v2.ts)',

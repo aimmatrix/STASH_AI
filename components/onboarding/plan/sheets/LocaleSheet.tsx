@@ -36,7 +36,9 @@ export function LocaleSheet({
     onPickLanguage,
 }: LocaleSheetProps) {
     return (
-        <PlanSheet visible={visible} onClose={onClose} title="Language and currency">
+        // Fixed footer: on small phones the chip lists push a trailing button
+        // below the fold.
+        <PlanSheet visible={visible} onClose={onClose} title="Language and currency" footer={<PlanButton title="Save changes" onPress={onClose} />}>
             <Text style={p.label}>Follows your device settings. Change either here.</Text>
 
             <View style={p.stack8}>
@@ -69,8 +71,6 @@ export function LocaleSheet({
                     ))}
                 </View>
             </View>
-
-            <PlanButton title="Save changes" onPress={onClose} />
         </PlanSheet>
     );
 }

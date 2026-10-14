@@ -1,9 +1,11 @@
 // constants/i18n/goalTargetStrings.ts
 //
 // Goal detail › Edit target (components/GoalTargetSheet, lib/goalTarget). The
-// generic "Cancel", "Close", "Discard", "Keep editing", "Try again", "Save
-// changes" and "Saved so far" already live in the shared tables, so they are
-// deliberately NOT repeated here (__tests__/i18nFeatureModuleGenericKeys).
+// generic "Cancel", "Close", "Keep editing", "Try again", "Save changes" and
+// "Saved so far" already live in the shared tables, and "Discard" comes from
+// sharedGoalPlanStrings, so they are deliberately NOT repeated here (one
+// translation per source: __tests__/i18nFeatureModuleGenericKeys). The sheet's
+// coverage is guarded by __tests__/goalTargetSheetI18n.test.ts.
 // English-source-keyed like every other module (see autoStrings.ts).
 
 import type { LanguageCode } from './languages';

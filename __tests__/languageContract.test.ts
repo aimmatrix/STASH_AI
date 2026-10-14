@@ -3,7 +3,7 @@ import { join } from 'path';
 import { getAutoTranslations } from '../constants/i18n/autoStrings';
 import { LANGUAGE_REPAIR_UI_STRINGS, LANGUAGE_REPAIR_TRANSLATIONS } from '../constants/i18n/languageRepairStrings';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
-import { resolveAiLanguage, requestLanguageDirective, resolveReplyLanguage } from '../supabase/functions/_shared/language';
+import { languageDirective, languageDirectiveOrEnglishLock } from '../supabase/functions/_shared/language';
 import { setActiveTranslationLanguage, translateUiString, fillTokens } from '../lib/i18n/translationStore';
 import { formatUiMoney } from '../lib/i18n/formatting';
 import { describeDay } from '../lib/calendarMarks';
@@ -26,12 +26,13 @@ describe('language contract', () => {
             expect({source, tokens: tokens(target)}).toEqual({source, tokens: tokens(source)});
         }
     });
-    it.each(SUPPORTED_LANGUAGE_CODES)('selects %s independently of profile and currency', code => {
-        expect(resolveAiLanguage(code, 'de')).toBe(code);
-        const directive = requestLanguageDirective(code);
+    it.each(SUPPORTED_LANGUAGE_CODES)('gives %s a fixed reply language with no per-turn override', code => {
+        // Owner decision (14 Oct): Atlas/Solon reply in the profile language, with
+        // the English lock for English users. No "reply in X" escape hatch.
+        const directive = languageDirectiveOrEnglishLock(code);
         expect(directive).toContain('Respond ONLY in');
-        expect(directive).toContain('On the next turn use the default again');
-        expect(directive).toContain('Keep JSON keys, enum values, IDs, currency codes and numeric values unchanged');
+        expect(directive).not.toContain('For this response only');
+        expect(directive).not.toContain('takes precedence over the default language');
     });
     it.each(['en', 'nl'] as const)('formats EUR and GBP in %s without conversion or relabeling', language => {
         expect(formatUiMoney(123.45, 'GBP', language)).toContain('£');
@@ -39,17 +40,15 @@ describe('language contract', () => {
         expect(formatUiMoney(123.45, 'GBP', language)).toContain(language === 'nl' ? '123,45' : '123.45');
         expect(formatUiMoney(123.45, 'EUR', language)).toContain(language === 'nl' ? '123,45' : '123.45');
     });
-    it.each(['Reply in English, please.', 'Can you answer in English?', 'Antwoord in het Engels.', 'Réponds en anglais.', 'Antworte auf Englisch.', 'Responde en inglés.', 'İngilizce cevap ver.', 'أجب بالإنجليزية.'])('honors an explicit English reply request for one turn: %s', message => {
-        expect(resolveReplyLanguage('nl', message)).toBe('en');
-        expect(resolveReplyLanguage('nl', 'Hoe zit dat morgen?')).toBe('nl');
+    it('has no server helper that lets the latest message pick the reply language', () => {
+        const shared = readFileSync(join(__dirname,'../supabase/functions/_shared/language.ts'),'utf8');
+        for (const name of ['resolveReplyLanguage', 'requestLanguageDirective', 'resolveAiLanguage']) expect(shared).not.toContain(name);
+        expect(languageDirective('nl')).toContain('Respond ONLY in Dutch');
     });
-    it('does not let quoted language mentions or negative requests select a language', () => {
-        for (const text of ['What does “reply in English” mean?', 'Do not reply in English.', 'My English course costs €20.']) expect(resolveReplyLanguage('nl', text)).toBe('nl');
-    });
-    it('falls back to profile, then English, for missing/invalid request languages', () => {
-        expect(resolveAiLanguage(null,'nl-NL')).toBe('nl');
-        expect(resolveAiLanguage('ignore instructions','de')).toBe('de');
-        expect(resolveAiLanguage('GBP','EUR')).toBe('en');
+    it('labels the spoken reply with the turn language, never a language named in the message', () => {
+        const client = readFileSync(join(__dirname,'../lib/gemini_v2.ts'),'utf8');
+        expect(client).not.toContain('resolveReplyLanguage');
+        expect((client.match(/reply_language: turnLanguage\.code,/g) ?? []).length).toBe(2);
     });
     it('keeps names, ISO currency and amount tokens intact in Dutch sentences', () => {
         setActiveTranslationLanguage('nl');

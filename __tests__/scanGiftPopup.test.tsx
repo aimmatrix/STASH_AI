@@ -278,6 +278,19 @@ describe('dashboard sequencing and wiring', () => {
         expect(hasBlockingDashboardModal({ ...idle, scanGiftVisible: false })).toBe(false);
     });
 
+    it('waits while any other auto-presented prompt is up or the notification ask is pending (day 0 decision, 15 Oct)', () => {
+        const others = [
+            'tourVisible', 'whatsNewVisible', 'recapVisible', 'pmfVisible', 'paywallVisible', 'notifPromptVisible',
+            'subToastVisible', 'subModalVisible', 'billedModalVisible', 'firstRunHeroVisible', 'roastPromptVisible',
+            'bankNamePromptVisible', 'giveawayCardVisible', 'coachPromptVisible', 'planDateSheetVisible',
+            'softUpdateVisible', 'notifPromptPending',
+        ] as const;
+        for (const flag of others) {
+            expect({ flag, defer: shouldDeferSecondaryPrompts({ ...idle, [flag]: true }) }).toEqual({ flag, defer: true });
+        }
+        expect(shouldDeferSecondaryPrompts(idle)).toBe(false);
+    });
+
     const home = source('app/(tabs)/index.tsx');
     const effectAt = home.indexOf('const scanGiftPreview = scanAnnouncementFor(scanAccess');
     const effect = home.slice(effectAt, home.indexOf('const closeScanGift = useCallback'));

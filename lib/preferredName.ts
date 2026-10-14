@@ -78,3 +78,15 @@ export function promptSafeName(name: string | null | undefined): string | null {
     if (!cleaned) return null;
     return Array.from(cleaned).slice(0, PREFERRED_NAME_MAX).join('').trim() || null;
 }
+
+/**
+ * The Profile header's name line: the preferred name, else the public
+ * `@username`, else null (the caller shows a neutral "Add your name").
+ * Never the email, including an email typed into a name field.
+ */
+export function profileHeaderName(p: PreferredNameSource & { username?: string | null }): string | null {
+    const preferred = resolvePreferredName(p);
+    if (preferred && !preferred.includes('@')) return preferred;
+    const handle = normalizePreferredName(p.username);
+    return handle ? `@${handle}` : null;
+}

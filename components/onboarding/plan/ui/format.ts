@@ -17,19 +17,31 @@ import { fillTokens, translateUiString } from '../../../../lib/i18n/translationS
 /** Em-dash placeholder shown wherever an amount is not known yet. */
 export const NO_VALUE = '—';
 
+/** UI languages whose decimal mark is a comma, with their thousands mark. */
+const COMMA_DECIMAL_GROUPING: Readonly<Record<string, string>> = {
+    nl: '.', de: '.', es: '.', it: '.', tr: '.',
+    fr: '\u202F', // narrow no-break space, as French writes "1 234,50"
+};
+
 /**
  * Format an amount for display: whole numbers lose their decimals, everything
  * else keeps two, and the whole token is bidi-isolated with its symbol.
+ *
+ * `language` (the plan's UI language) is opt-in: a comma-decimal language gets
+ * "€25,99" / "€1.234,50". Without it the device default applies, as before.
+ * Display only — never parse what this returns.
  */
-export function formatMoney(amount: number | null | undefined, symbol: string): string {
+export function formatMoney(amount: number | null | undefined, symbol: string, language?: string): string {
     if (amount === null || amount === undefined || !Number.isFinite(amount)) return NO_VALUE;
     const negative = amount < 0;
     const abs = Math.abs(amount);
     const digits = Number.isInteger(abs) ? 0 : 2;
-    const body = abs.toLocaleString(undefined, {
-        minimumFractionDigits: digits,
-        maximumFractionDigits: 2,
-    });
+    const group = language ? COMMA_DECIMAL_GROUPING[language.toLowerCase().split(/[-_]/)[0]] : undefined;
+    const body = group === undefined
+        ? abs.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: 2 })
+        // Built from a fixed en-US form so it never depends on the device's ICU data.
+        : abs.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: 2 })
+            .replace(/[,.]/g, mark => (mark === '.' ? ',' : group));
     // U+2212 MINUS SIGN, not a hyphen — it lines up with the digits in the
     // monospace money face. Kept inside the isolate with the symbol.
     return formatIsolatedAmount(negative ? `−${symbol}` : symbol, body);
