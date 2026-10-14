@@ -150,3 +150,21 @@ describe('Edit target copy', () => {
         }
     });
 });
+
+describe('goal detail wiring', () => {
+    const screen = readFileSync(join(__dirname, '..', 'app/(tabs)/goals/[id].tsx'), 'utf8');
+
+    it('both detail screens take completed_at from the save, so the reached banner updates at once', () => {
+        // Shared detail keeps completedAt in its own state (loadRetention), which
+        // loadDetail never refreshes; personal detail reads goalRow.completed_at.
+        const saves = screen.split('<GoalTargetSheet').slice(1).map((s) => s.slice(0, s.indexOf('/>')));
+        expect(saves).toHaveLength(2);
+        expect(saves.some((s) => s.includes('setCompletedAt(res.completedAt)'))).toBe(true);
+        expect(saves.some((s) => s.includes('completed_at: res.completedAt'))).toBe(true);
+    });
+
+    it('shows Edit target on a shared goal only to its owner', () => {
+        expect(screen).toMatch(/\{callerIsCreator \? \(\s*<EditTargetButton/);
+        expect(screen).toMatch(/\{callerIsCreator \? \(\s*<GoalTargetSheet/);
+    });
+});
