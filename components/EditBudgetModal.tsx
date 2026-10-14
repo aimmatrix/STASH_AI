@@ -11,9 +11,9 @@ import { useAuth } from '../context/AuthContext';
 import { useNetwork } from '../context/NetworkContext';
 import { supabase } from '../lib/supabase';
 import { loadCommittedMonthly } from '../lib/budgetCommitments';
-import { auditSpending, bucketForCategory, budgetObligationFloors, buildBudgetFromAudit, budgetToCategoryLimits, BUILD_FROM_SPENDING_NOTES, fillBuildNote, type AuditTransaction, type Bucket, type BuildNotePart } from '../lib/spendingAudit';
+import { auditSpending, bucketForCategory, buildBudgetFromAudit, budgetToCategoryLimits, BUILD_FROM_SPENDING_NOTES, fillBuildNote, type AuditTransaction, type Bucket, type BuildNotePart } from '../lib/spendingAudit';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isCanonicalBudgetCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
-import { getWeekWindow, weeklyFromMonthly } from '../lib/budgetPeriod';
+import { getWeekWindow, weeklyFromMonthly, WEEKS_PER_MONTH } from '../lib/budgetPeriod';
 import { computeMonthlyGoalContribution, type GoalLite } from '../lib/budgetRestructure';
 import { convertMajorDebt } from '../lib/splitBillConversion';
 import { isCountableSpend, isForeignLinkedTxn } from '../lib/transactionFilters';
@@ -694,7 +694,11 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
                         {/* The no-paycheck variant ("How far does your money need
                             to stretch?") is a full sentence; let it wrap. */}
                         <Text style={styles.title} accessibilityRole="header">{tm('budget_edit_title')}</Text>
-                        <Text style={styles.subtitle}>Limits are per month. Your weekly budget is each limit × 12 ÷ 52.</Text>
+                        <Text style={styles.subtitle}>
+                            {WEEKS_PER_MONTH === 4
+                                ? 'Limits are per month. Your weekly budget is each limit ÷ 4.'
+                                : 'Limits are per month. Your weekly budget is each limit × 12 ÷ 52.'}
+                        </Text>
                     </View>
                     <Pressable
                         onPress={requestClose}

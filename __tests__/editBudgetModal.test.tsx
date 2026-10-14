@@ -90,7 +90,7 @@ beforeEach(() => {
 test('opens with saved monthly values and the period they cover', async () => {
     renderEditor();
     await waitFor(() => expect(foodField().props.value).toBe('200'));
-    expect(screen.getByText('Limits are per month. Your weekly budget is each limit × 12 ÷ 52.')).toBeTruthy();
+    expect(screen.getByText('Limits are per month. Your weekly budget is each limit ÷ 4.')).toBeTruthy();
     expect(screen.getByText('£1,400.00')).toBeTruthy();
     expect(screen.getByText('£1,100.00 to spend + £300.00 to Savings')).toBeTruthy();
 });
@@ -103,8 +103,8 @@ test('£200 → £250 shows the £50 change and the weekly consequence, keeps sp
     expect(screen.getByText('+£50.00 a month')).toBeTruthy();
     expect(screen.getByText('£1,450.00')).toBeTruthy();
     expect(screen.getByText('Was £200.00')).toBeTruthy();
-    // 250 × 12 ÷ 52 = 57.69; the £20 already spent stays £20.
-    await waitFor(() => expect(screen.getByText('£57.69 a week · £20.00 spent this week · £37.69 left')).toBeTruthy());
+    // 2.3.1 converts weekly as monthly ÷ 4: 250 ÷ 4 = 62.50; the £20 already spent stays £20.
+    await waitFor(() => expect(screen.getByText('£62.50 a week · £20.00 spent this week · £42.50 left')).toBeTruthy());
 
     fireEvent.press(screen.getByLabelText('Save budget'));
     await waitFor(() => expect(props.onClose).toHaveBeenCalled());
