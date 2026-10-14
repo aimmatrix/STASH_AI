@@ -43,4 +43,5 @@ it('Smart Swap opens Atlas even when its parent supplies no tap handler', async 
     const screen = render(<MerchantNudgeCard candidate={{ category: 'Food', pricier: 'Shop A', cheaper: 'Shop B', avgPricier: 20, avgCheaper: 10, estMonthlySaving: 40 } as any} currencySymbol="£" onDismiss={jest.fn()} onOptOut={jest.fn()} />);
     fireEvent.press(screen.getByRole('button', { name: 'SMART SWAP' }));
     expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({ pathname: '/assistant/atlas', params: { ask: expect.stringContaining('Shop A') } }));
+    expect(require('../lib/analytics').Analytics.merchantNudgeClicked).toHaveBeenCalledWith({ category: 'Food', intent_id: 'insight.merchant_nudge' });
 });
