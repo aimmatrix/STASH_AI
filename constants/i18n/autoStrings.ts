@@ -44,6 +44,8 @@ import { FEEDBACK_TRANSLATIONS } from './feedbackStrings';
 import { RETENTION_TRANSLATIONS } from './retentionStrings';
 import { GAPFILL_TRANSLATIONS } from './gapfillStrings';
 import { SCAN_REVIEW_TRANSLATIONS } from './scanReviewStrings';
+import { BUDGET_EDIT_TRANSLATIONS } from './budgetEditStrings';
+import { SIMULATOR_TRANSLATIONS } from './simulatorStrings';
 import { ONBOARDING_REWARD_TRANSLATIONS } from './onboardingRewardStrings';
 import { ONBOARDING_CLARITY_TRANSLATIONS } from './onboardingClarityStrings';
 import { ONBOARDING_STATEMENT_TRANSLATIONS } from './onboardingStatementStrings';
@@ -73,6 +75,7 @@ import { LOGGING_PASS_TRANSLATIONS } from './loggingPassStrings';
 import { SUBSCRIPTION_POPUP_TRANSLATIONS } from './subscriptionPopupStrings';
 import { BUDGET_NOTES_TRANSLATIONS } from './budgetNotesStrings';
 import { PAYWALL_SIMPLE_TRANSLATIONS } from './paywallSimpleStrings';
+import { PAYWALL_REASON_TRANSLATIONS } from './paywallReasonStrings';
 import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
 import { TOUR_TRANSLATIONS } from './tourStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
@@ -81,6 +84,7 @@ import { WEEKLY_SAFE_TO_SPEND_TRANSLATIONS } from './weeklySafeToSpendStrings';
 import { WEEKLY_STS_INTRO_TRANSLATIONS } from './weeklyStsIntroStrings';
 import { FOCUSED_HOME_TRANSLATIONS } from './focusedHomeStrings';
 import { COMPLETED_GOALS_TRANSLATIONS } from './completedGoalsStrings';
+import { GOAL_TARGET_TRANSLATIONS } from './goalTargetStrings';
 import { GOAL_COACH_TRANSLATIONS } from './goalCoachStrings';
 import { SHARED_GOAL_PLAN_TRANSLATIONS } from './sharedGoalPlanStrings';
 import { STATEMENT_UPLOAD_TRANSLATIONS } from './statementUploadStrings';
@@ -310,12 +314,18 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Simple Stash Pro paywall (2026-09-28): benefit lines, plan rows, the
     // button and the one-line deal under it, the prices-didn't-load state.
     Object.assign(table, PAYWALL_SIMPLE_TRANSLATIONS[code]);
+    // Pro paywall reasons (2026-10-14): the one-sentence "why you are here" and
+    // the per-gate benefit lines (lib/paywallReasons.ts), plus the paywall's
+    // student / restore / pending-purchase alerts.
+    Object.assign(table, PAYWALL_REASON_TRANSLATIONS[code]);
     // Home first days: reminders-off banner and the daily plan card (W5).
     Object.assign(table, HOME_ACTIVATION_TRANSLATIONS[code]);
     // Open Banking hidden: Your accounts notes, FAQ and Cards tile (W6).
     Object.assign(table, OPEN_BANKING_HIDE_TRANSLATIONS[code]);
     // Goals tab: hidden-completed row and the all-reached empty state.
     Object.assign(table, COMPLETED_GOALS_TRANSLATIONS[code]);
+    // Goal detail › Edit target: the sheet, its preview and its one-line errors.
+    Object.assign(table, GOAL_TARGET_TRANSLATIONS[code]);
     // Goal coach: the Atlas plan card, the plan sheet and its "Why this amount?" lines.
     Object.assign(table, GOAL_COACH_TRANSLATIONS[code]);
     // Shared goal planning: the group plan summary, the choose-my-contribution
@@ -377,6 +387,13 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Optional feedback card after a Quick Expense save (components/FeedbackPromptCard.tsx,
     // shipped dark). "Not now", "Something else" and "A friend" are already generic sources.
     Object.assign(table, FEEDBACK_PROMPT_TRANSLATIONS[code]);
+    // Budget editor redesign (2026-10-14): Weekly Budgets "Edit budget" entry
+    // and EditBudgetModal's period line, row consequences, errors and
+    // suggestions. Only new sources.
+    Object.assign(table, BUDGET_EDIT_TRANSLATIONS[code]);
+    // What-if simulator discovery and guidance (2026-10-14): intro, example,
+    // ledger, "How the forecast works", errors and actions. Only new sources.
+    Object.assign(table, SIMULATOR_TRANSLATIONS[code]);
     return table;
 }
 
