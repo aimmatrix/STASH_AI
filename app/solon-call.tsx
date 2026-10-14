@@ -93,7 +93,7 @@ import {
     stopVoicePlayback,
     subscribeVoicePlaybackEnd,
 } from '../lib/voice/tts';
-import { makeSpeakable } from '../lib/voice/speakableText';
+import { currencyUnitWordsFor, makeSpeakable } from '../lib/voice/speakableText';
 import { probeVoiceSession } from '../lib/voice/voiceSession';
 import { startEarlyTurn, type EarlyTurn } from '../lib/voice/earlyTurn';
 import { getCallGreeting, getVoiceString } from '../lib/voice/voiceStrings';
@@ -113,14 +113,21 @@ const BACKGROUND_END_MS = 3 * 60 * 1000;
 // middle finger with it, needs a store version rated for it.
 const NATIVE_APP_VERSION = readNativeAppVersion();
 
-/** Merchant names only (see buildVocabularyHint): where they shop first, then subscriptions. */
-function buildMerchantVocabulary(ctx: AtlasFinancialContext | null): string[] {
+/**
+ * STT vocabulary hint: the user's currency unit words in the reply language
+ * ("pounds", "pence") first, so Whisper hears a localized amount correctly,
+ * then merchant names (where they shop first, then subscriptions). Units go
+ * first because the hint is capped at 8 terms; they are code-derived words,
+ * never user data, and add at most two terms.
+ */
+function buildMerchantVocabulary(ctx: AtlasFinancialContext | null, language: LanguageCode): string[] {
     const shops = [...(ctx?.merchant_averages ?? [])]
         .sort((a, b) => (b.visits ?? 0) - (a.visits ?? 0))
         .map((m) => m.merchant);
     const subscriptions = (ctx?.subscriptions ?? []).map((sub) => sub.merchant);
-    return [...shops, ...subscriptions]
+    const merchants = [...shops, ...subscriptions]
         .filter((m): m is string => typeof m === 'string' && m.trim().length > 0);
+    return [...currencyUnitWordsFor(ctx?.currency_code, language), ...merchants];
 }
 
 export default function SolonCall() {
@@ -903,7 +910,7 @@ export default function SolonCall() {
             try {
                 stt = await transcribeTurnDetailed(uri, durationMs, {
                     language: languageRef.current,
-                    vocabularyHints: buildMerchantVocabulary(ctxRef.current),
+                    vocabularyHints: buildMerchantVocabulary(ctxRef.current, languageRef.current),
                 });
             } catch (err) {
                 // STT failed → there is nothing to retry with; re-listen.
@@ -1003,7 +1010,7 @@ export default function SolonCall() {
                     if (!ctxRef.current && ctxPromiseRef.current) await ctxPromiseRef.current;
                     return transcribeTurnDetailed(clipUri, clipMs, {
                         language: languageRef.current,
-                        vocabularyHints: buildMerchantVocabulary(ctxRef.current),
+                        vocabularyHints: buildMerchantVocabulary(ctxRef.current, languageRef.current),
                     });
                 },
                 startContinuation: (cb, windowMs) => {

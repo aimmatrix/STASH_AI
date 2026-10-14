@@ -10,6 +10,7 @@ import { Platform } from 'react-native';
 import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
 import { formatBalance } from './banking/trueLayer';
+import { STASH_PRO_NAME } from './proFeatures';
 import type { AtlasPlanFacts } from './goalCoach/atlasFacts';
 import { invokeAuthedFunction } from './functionAuth';
 import { throwIfRequestCancelled } from './requestCancellation';
@@ -1245,7 +1246,7 @@ export interface AtlasFinancialContext {
     plans_supported?: boolean;
     upcoming_obligations: { name: string; total_amount: number; next_due_date: string }[];
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
-    subscriptions?: { merchant: string; amount: number; cycle: string }[];
+    subscriptions?: { merchant: string; amount: number; cycle: string; currency_code?: string | null }[];
     user_name?: string;
     // The day's whole allowance before today's spending (lib/safeToSpend.ts or
     // runway dailyAllowance). safe_to_spend_today is what is LEFT today, so the
@@ -1458,6 +1459,51 @@ function plansPayload(context: AtlasFinancialContext, moneyDp: number): Record<s
     }
     if (typeof context.plans_supported === 'boolean') out.plans_supported = context.plans_supported;
     return out;
+}
+
+/**
+ * Minor-unit amount in the row's own currency. formatBalance falls back to
+ * GBP for an empty code, which would relabel an unknown-currency amount as
+ * pounds; with no currency we send the bare number instead.
+ */
+function fmtMinor(minor: number | null, currency: string): string {
+    if (!currency) return minor == null ? '—' : (minor / 100).toFixed(2);
+    return formatBalance(minor, currency);
+}
+
+/**
+ * One `active_subscriptions` row labelled with ITS currency's symbol and
+ * precision (not the home symbol). A foreign row also carries `currency`;
+ * the Stash AI Pro row says it is the app-store subscription. Never summed.
+ */
+export function describeSubscriptionRow(
+    s: { merchant: string; amount: number; cycle: string; currency_code?: string | null },
+    homeCode: string,
+    homeSymbol: string,
+): Record<string, unknown> {
+    const rowCode = (s.currency_code || '').trim().toUpperCase();
+    const known = rowCode && Object.prototype.hasOwnProperty.call(SUPPORTED_CURRENCIES, rowCode)
+        ? SUPPORTED_CURRENCIES[rowCode as CurrencyCode]
+        : null;
+    const code = rowCode || (homeCode || '').toUpperCase();
+    const dp = currencyFractionDigits(code);
+    // Known row currency -> its symbol; null/legacy -> home symbol; an
+    // unsupported ISO code is shown as the code itself, never a wrong symbol.
+    const isPro = (s.merchant || '').trim().toLowerCase() === STASH_PRO_NAME.toLowerCase();
+    // A Pro row with no currency holds a placeholder store price, not a charge
+    // in the budgeting currency: it gets no symbol rather than the home one.
+    const marker = known ? known.symbol : (rowCode ? `${rowCode} ` : (isPro ? '' : homeSymbol));
+    const foreign = !!rowCode && rowCode !== (homeCode || '').toUpperCase();
+    return {
+        merchant: s.merchant,
+        amount: `${marker}${Number(s.amount).toFixed(dp)}/${s.cycle}`,
+        ...(foreign ? { currency: rowCode } : {}),
+        ...(isPro
+            ? { what: rowCode
+                ? `${STASH_PRO_NAME} subscription, billed by the app store in ${rowCode}`
+                : `${STASH_PRO_NAME} subscription, billed by the app store; its currency was not recorded` }
+            : {}),
+    };
 }
 
 export const getAtlasResponse = async (
@@ -1745,10 +1791,7 @@ export const getAtlasResponse = async (
                 })() : {}),
                 };
             }),
-        active_subscriptions: (context.subscriptions ?? []).map(s => ({
-            merchant: s.merchant,
-            amount: `${cs}${s.amount.toFixed(moneyDp)}/${s.cycle}`,
-        })),
+        active_subscriptions: (context.subscriptions ?? []).map(s => describeSubscriptionRow(s, context.currency_code, cs)),
         // Credit cards (account_type='CREDIT_CARD' in bank_accounts).
         // balance_minor for cards is DEBT, not cash. All *_minor values are minor units (pence).
         // Rules Atlas should follow:
@@ -1802,16 +1845,16 @@ export const getAtlasResponse = async (
                     // it out of the outbound payload is what lets the privacy
                     // policy say no card identifiers reach the AI provider.
                     currency: cardCs,
-                    balance: c.balance_minor != null ? formatBalance(c.balance_minor, cardCs) : null,
-                    credit_limit: c.credit_limit_minor != null ? formatBalance(c.credit_limit_minor, cardCs) : null,
-                    available_credit: c.available_credit_minor != null ? formatBalance(c.available_credit_minor, cardCs) : null,
+                    balance: c.balance_minor != null ? fmtMinor(c.balance_minor, cardCs) : null,
+                    credit_limit: c.credit_limit_minor != null ? fmtMinor(c.credit_limit_minor, cardCs) : null,
+                    available_credit: c.available_credit_minor != null ? fmtMinor(c.available_credit_minor, cardCs) : null,
                     utilization_pct: c.utilization_pct,
                     apr_pct: c.apr,
-                    statement_balance: c.last_statement_balance_minor != null ? formatBalance(c.last_statement_balance_minor, cardCs) : null,
+                    statement_balance: c.last_statement_balance_minor != null ? fmtMinor(c.last_statement_balance_minor, cardCs) : null,
                     statement_date: c.last_statement_date,
-                    minimum_payment: c.minimum_payment_minor != null ? formatBalance(c.minimum_payment_minor, cardCs) : null,
+                    minimum_payment: c.minimum_payment_minor != null ? fmtMinor(c.minimum_payment_minor, cardCs) : null,
                     payment_due_date: c.payment_due_date,
-                    spend_30d: formatBalance(c.spend_30d_minor, cardCs),
+                    spend_30d: fmtMinor(c.spend_30d_minor, cardCs),
                     top_category_30d: c.top_category_30d,
                 };
             }),
@@ -1828,7 +1871,7 @@ export const getAtlasResponse = async (
             is_manual: a.is_manual,
             // last4 intentionally omitted — see the credit-card map above.
             currency: a.currency,
-            balance: a.balance_minor != null ? formatBalance(a.balance_minor, a.currency) : null,
+            balance: a.balance_minor != null ? fmtMinor(a.balance_minor, a.currency) : null,
         })),
         // Per-debit-card list. Each amount in the card's own currency.
         // balance is CASH (positive = money available, NOT debt).
@@ -1841,9 +1884,9 @@ export const getAtlasResponse = async (
                 is_manual: d.is_manual,
                 // last4 intentionally omitted — see the credit-card map above.
                 currency: cardCs,
-                balance: d.balance_minor != null ? formatBalance(d.balance_minor, cardCs) : null,
-                available_balance: d.available_balance_minor != null ? formatBalance(d.available_balance_minor, cardCs) : null,
-                spend_30d: formatBalance(d.spend_30d_minor, cardCs),
+                balance: d.balance_minor != null ? fmtMinor(d.balance_minor, cardCs) : null,
+                available_balance: d.available_balance_minor != null ? fmtMinor(d.available_balance_minor, cardCs) : null,
+                spend_30d: fmtMinor(d.spend_30d_minor, cardCs),
                 top_category_30d: d.top_category_30d,
             };
         }),
@@ -1952,11 +1995,11 @@ export const getAtlasResponse = async (
                     return {
                         name: a.name,
                         // last4 intentionally omitted — see the credit-card map above.
-                        balance: a.balance_minor != null ? formatBalance(a.balance_minor, accCs) : null,
-                        overdraft_limit: a.overdraft_minor != null ? formatBalance(a.overdraft_minor, accCs) : null,
-                        overdraft_used: usedMinor > 0 ? formatBalance(usedMinor, accCs) : null,
+                        balance: a.balance_minor != null ? fmtMinor(a.balance_minor, accCs) : null,
+                        overdraft_limit: a.overdraft_minor != null ? fmtMinor(a.overdraft_minor, accCs) : null,
+                        overdraft_used: usedMinor > 0 ? fmtMinor(usedMinor, accCs) : null,
                         overdraft_remaining: a.overdraft_minor != null
-                            ? formatBalance(a.overdraft_minor - usedMinor, accCs)
+                            ? fmtMinor(a.overdraft_minor - usedMinor, accCs)
                             : null,
                         ear_pct: a.apr ?? null,
                         // Compound EAR → monthly, precomputed with the SAME lib as
@@ -1965,7 +2008,7 @@ export const getAtlasResponse = async (
                         // credit or the rate is unknown/zero.
                         est_monthly_cost: (() => {
                             const costMinor = overdraftMonthlyCostMinor(a.balance_minor ?? 0, a.apr ?? null);
-                            return costMinor != null && costMinor > 0 ? formatBalance(costMinor, accCs) : null;
+                            return costMinor != null && costMinor > 0 ? fmtMinor(costMinor, accCs) : null;
                         })(),
                     };
                 }),
