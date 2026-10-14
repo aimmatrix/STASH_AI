@@ -1409,39 +1409,84 @@ export default function ScanExpensesScreen() {
                             <X size={18} color={COLORS.textSoft} />
                         </Pressable>
                     </View>
-                    <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+                    <ScrollView style={{ maxHeight: 560 }} showsVerticalScrollIndicator={false}>
                         {pickerRow?.kind === 'date' && activePickerRow && (
+                            // Date (2026-10-14): the two days most scans need as one tap,
+                            // then a full calendar (iOS) instead of a spinning wheel.
                             <View style={styles.datePickerWrap}>
-                                <DateTimePicker
-                                    value={dateFromISO(activePickerRow.dateISO)}
-                                    mode="date"
-                                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                    onChange={(_event, date) => {
-                                        if (Platform.OS === 'android') setPickerRow(null);
-                                        if (date && pickerRow) {
-                                            updateRow(pickerRow.id, { dateISO: isoFromDate(date) });
-                                        }
-                                    }}
-                                    maximumDate={new Date()}
-                                    themeVariant="dark"
-                                />
+                                <View style={styles.dateQuickRow}>
+                                    {[0, 1].map((back) => {
+                                        const d = new Date();
+                                        d.setDate(d.getDate() - back);
+                                        const iso = isoFromDate(d);
+                                        const active = activePickerRow.dateISO === iso;
+                                        const label = back === 0 ? dayWords.today : dayWords.yesterday;
+                                        return (
+                                            <Pressable
+                                                key={iso}
+                                                style={[styles.dateQuick, active && styles.dateQuickActive]}
+                                                onPress={() => {
+                                                    if (pickerRow) updateRow(pickerRow.id, { dateISO: iso });
+                                                    setPickerRow(null);
+                                                    Haptics.selectionAsync().catch(() => {});
+                                                }}
+                                                accessibilityRole="radio"
+                                                accessibilityState={{ selected: active }}
+                                                accessibilityLabel={label}
+                                            >
+                                                {active && <Check size={15} color={COLORS.emeraldLight} strokeWidth={3} />}
+                                                <Text style={[styles.dateQuickText, active && styles.dateQuickTextActive]} translate={false}>{label}</Text>
+                                            </Pressable>
+                                        );
+                                    })}
+                                </View>
+                                <View style={styles.dateCalendarCard}>
+                                    <DateTimePicker
+                                        value={dateFromISO(activePickerRow.dateISO)}
+                                        mode="date"
+                                        display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                                        onChange={(event, date) => {
+                                            if (Platform.OS === 'android') setPickerRow(null);
+                                            if (event.type === 'set' && date && pickerRow) {
+                                                updateRow(pickerRow.id, { dateISO: isoFromDate(date) });
+                                                if (Platform.OS === 'ios') setPickerRow(null);
+                                            }
+                                        }}
+                                        maximumDate={new Date()}
+                                        themeVariant="dark"
+                                        accentColor={COLORS.emerald}
+                                    />
+                                </View>
                             </View>
                         )}
                         {pickerRow?.kind === 'category' && (
-                            <View style={styles.pickerChipsWrap}>
+                            // Category (2026-10-14): a grid of tiles, emoji in a tinted circle,
+                            // the chosen one in its own colour with a tick.
+                            <View style={styles.categoryGrid} accessibilityRole="radiogroup">
                                 {CATEGORIES.map((cat) => {
                                     const active = activePickerRow?.category === cat.name;
                                     return (
                                         <Pressable
                                             key={cat.name}
-                                            style={[styles.pickerChip, active && { backgroundColor: cat.color + '22', borderColor: cat.color }]}
+                                            style={[styles.categoryTile, active && { borderColor: cat.color, backgroundColor: cat.color + '1F' }]}
                                             onPress={() => {
                                                 if (pickerRow) updateRow(pickerRow.id, { category: cat.name });
                                                 setPickerRow(null);
+                                                Haptics.selectionAsync().catch(() => {});
                                             }}
+                                            accessibilityRole="radio"
+                                            accessibilityState={{ selected: active }}
+                                            accessibilityLabel={translateUiString(cat.name)}
                                         >
-                                            <Text style={styles.pickerChipEmoji}>{cat.emoji}</Text>
-                                            <Text style={[styles.pickerChipText, active && { color: cat.color }]}>{cat.name}</Text>
+                                            <View style={[styles.categoryEmojiWrap, { backgroundColor: cat.color + '26' }]}>
+                                                <Text style={styles.categoryEmoji}>{cat.emoji}</Text>
+                                            </View>
+                                            <Text style={[styles.categoryName, active && { color: COLORS.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>{cat.name}</Text>
+                                            {active && (
+                                                <View style={[styles.categoryTick, { backgroundColor: cat.color }]}>
+                                                    <Check size={11} color={COLORS.onEmerald} strokeWidth={3.5} />
+                                                </View>
+                                            )}
                                         </Pressable>
                                     );
                                 })}
@@ -1720,7 +1765,24 @@ const styles = StyleSheet.create({
         paddingHorizontal: 10,
     },
     metaPillText: { fontSize: 12, color: COLORS.textSoft, fontFamily: 'Inter_500Medium', fontWeight: '500', flexShrink: 1 },
-    datePickerWrap: { marginTop: 4 },
+    datePickerWrap: { gap: 12 },
+    dateQuickRow: { flexDirection: 'row', gap: 8 },
+    dateQuick: {
+        flex: 1,
+        minHeight: 48,
+        borderRadius: 14,
+        backgroundColor: COLORS.surface,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+    },
+    dateQuickActive: { borderColor: COLORS.emerald, backgroundColor: 'rgba(16,185,129,0.12)' },
+    dateQuickText: { fontSize: 15, color: COLORS.textSoft, fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
+    dateQuickTextActive: { color: COLORS.text },
+    dateCalendarCard: { borderRadius: 18, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, overflow: 'hidden', paddingHorizontal: 4 },
     dupeStrip: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingLeft: 38 },
     dupeText: { flex: 1, fontSize: 13, lineHeight: 18, color: '#FBBF24', fontFamily: 'Inter_400Regular' },
 
@@ -1818,17 +1880,22 @@ const styles = StyleSheet.create({
     pickerRadioOn: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
     pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     pickerTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold' },
-    pickerChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    pickerChip: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        paddingVertical: 8,
-        paddingHorizontal: 12,
-        borderRadius: 20,
+    categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    categoryTile: {
+        width: '31.6%',
+        minHeight: 88,
+        borderRadius: 16,
+        backgroundColor: COLORS.surface,
         borderWidth: 1,
         borderColor: COLORS.border,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingVertical: 10,
+        paddingHorizontal: 6,
     },
-    pickerChipEmoji: { fontSize: 14 },
-    pickerChipText: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_500Medium', fontWeight: '500' },
+    categoryEmojiWrap: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+    categoryEmoji: { fontSize: 20 },
+    categoryName: { fontSize: 13, color: COLORS.textSoft, fontFamily: 'Inter_600SemiBold', fontWeight: '600', textAlign: 'center' },
+    categoryTick: { position: 'absolute', top: 8, right: 8, width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
 });
