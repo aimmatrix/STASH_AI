@@ -1,3 +1,4 @@
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 // Profile tab — one flat ledger, no accordion.
 //
 // Redesign 2026-09-07 (docs/design canvas "Stash Profile"): the tab is an
@@ -160,6 +161,7 @@ function Row({ label, value, valueSuffix, mono, onPress, right, last, disabled, 
 // ── Screen ─────────────────────────────────────────────────────────────────
 
 export default function Profile() {
+    const memoLanguage = useUiLanguage();
     const { user, username, nickname, avatarUrl, isVerified, signOut } = useAuth();
     const { viewerIsPro, proStatusLoading } = useProStatus();
     const { setCurrency: setCurrencyContext } = useCurrency();
@@ -309,10 +311,10 @@ export default function Profile() {
         const today = new Date();
         today.setHours(0, 0, 0, 0);
         const days = Math.round((nextPayday.getTime() - today.getTime()) / 86_400_000);
-        if (days <= 0) return translateUiString('Today');
-        if (days === 1) return translateUiString('Tomorrow');
-        return translateUiString('In {n} days').replace('{n}', String(days));
-    }, [nextPayday]);
+        if (days <= 0) return translateUiString('Today', memoLanguage);
+        if (days === 1) return translateUiString('Tomorrow', memoLanguage);
+        return translateUiString('In {n} days', memoLanguage).replace('{n}', String(days));
+    }, [nextPayday, memoLanguage]);
 
     const incomeValue = incomeAmount != null && currencyCode
         ? formatMoney(incomeAmount, currencyCode as CurrencyCode)

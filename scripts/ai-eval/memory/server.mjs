@@ -21,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO = path.resolve(HERE, '../../..');
 const FN = path.join(REPO, 'supabase/functions');
+const I18N_FILES = ['languageRepairStrings.ts', 'atlasActionStrings.ts', 'strings.ts', 'languages.ts'];
 const importTs = (file) => import(pathToFileURL(file).href);
 
 /** True when the module's functions work (a placeholder throws "package P2/P3 not merged"). */
@@ -43,6 +44,10 @@ export async function detectModules() {
 }
 
 function copyShared(dest) {
+    // Preserve real relative imports from edge modules into the shared UI catalog.
+    const catalogs = path.resolve(dest, '../../constants/i18n');
+    fs.mkdirSync(catalogs, { recursive: true });
+    for (const file of I18N_FILES) fs.copyFileSync(path.join(REPO, 'constants/i18n', file), path.join(catalogs, file));
     fs.mkdirSync(path.join(dest, '_shared'), { recursive: true });
     fs.mkdirSync(path.join(dest, 'gemini-proxy'), { recursive: true });
     for (const f of fs.readdirSync(path.join(FN, '_shared'))) {
@@ -69,11 +74,12 @@ export async function loadServer({ forceStubs = false, baseDir = path.join(os.tm
         const parts = [
             stubExtract ? fs.readFileSync(path.join(stubDir, 'extract.stub.mjs'), 'utf8') : 'real-extract',
             stubRecall ? fs.readFileSync(path.join(stubDir, 'recall.stub.mjs'), 'utf8') : 'real-recall',
+            ...I18N_FILES.map(file => fs.readFileSync(path.join(REPO, 'constants/i18n', file), 'utf8')),
             // The scratch copy goes stale when a real server file changes.
             ...fs.readdirSync(path.join(FN, '_shared')).sort().map((f) => `${f}:${fs.statSync(path.join(FN, '_shared', f)).mtimeMs}:${fs.statSync(path.join(FN, '_shared', f)).size}`),
         ];
         const hash = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 12);
-        root = path.join(baseDir, hash);
+        root = path.join(baseDir, hash, 'supabase/functions');
         if (!fs.existsSync(path.join(root, '.complete'))) {
             fs.rmSync(root, { recursive: true, force: true });
             copyShared(root);

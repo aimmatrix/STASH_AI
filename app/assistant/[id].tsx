@@ -1,4 +1,5 @@
 import { promptSafeName, resolvePreferredName } from '../../lib/preferredName';
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 import { buildSpendingReview, type SpendingReview } from '../../lib/spendingReview';
 import { loadActiveRunwayState } from '../../lib/runwayStore';
 import { runwayAiContextLine } from '../../lib/runway';
@@ -588,6 +589,7 @@ const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly
 });
 
 export default function Chat() {
+    const memoLanguage = useUiLanguage();
     const { user } = useAuth();
     const { t, language } = useTranslation();
     // App-wide user currency (profiles.currency_code behind the root provider).
@@ -4387,9 +4389,9 @@ export default function Chat() {
     const historyCoachSteps = useMemo<CoachStep[]>(() => [{
         targetRef: menuButtonRef,
         radius: 12,
-        title: translateUiString('Your past chats live here'),
-        body: translateUiString('Starting a new chat never deletes the old ones — tap the menu to jump back into any conversation.'),
-    }], []);
+        title: translateUiString('Your past chats live here', memoLanguage),
+        body: translateUiString('Starting a new chat never deletes the old ones — tap the menu to jump back into any conversation.', memoLanguage),
+    }], [memoLanguage]);
 
     // Latches on the first activation so CoachMarks' onClose (which fires even
     // when the seen-key already existed) can't bounce this back into a
@@ -4426,9 +4428,9 @@ export default function Chat() {
     const personaCoachSteps = useMemo<CoachStep[]>(() => [{
         targetRef: personaPillRef,
         radius: 999,
-        title: translateUiString('Two coaches, one tap'),
-        body: translateUiString('Tap here to switch between Atlas and Solon anytime.'),
-    }], []);
+        title: translateUiString('Two coaches, one tap', memoLanguage),
+        body: translateUiString('Tap here to switch between Atlas and Solon anytime.', memoLanguage),
+    }], [memoLanguage]);
 
     // A roast entry in flight owns the screen — the deep-link param at mount, or
     // the heat sheet on its way up. Captured at mount because the param is

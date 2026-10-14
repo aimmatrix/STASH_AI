@@ -25,7 +25,7 @@ import { formatMoney, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 import { useReducedMotion } from '../ui/useReducedMotion';
 
-function Frame({ children, footer, onBack, trailing }: { children: React.ReactNode; footer: React.ReactNode; onBack?: () => void; trailing?: React.ReactNode }) {
+function Frame({ children, footer, onBack, trailing, stickyFooter = false }: { children: React.ReactNode; footer: React.ReactNode; onBack?: () => void; trailing?: React.ReactNode; stickyFooter?: boolean }) {
     const insets = useSafeAreaInsets();
     const { fontScale } = useWindowDimensions();
     // Re-measure native text when Dynamic Type changes while the app is open.
@@ -33,8 +33,8 @@ function Frame({ children, footer, onBack, trailing }: { children: React.ReactNo
         <View pointerEvents="none" style={s.ambient} />
         <View style={{ height: Math.max(insets.top, 20) }} />
         {onBack ? <StepHeader onBack={onBack} trailing={<StashBrand />} /> : <View style={s.introHeader}><StashBrand />{trailing}</View>}
-        <ScrollView style={p.scroll} contentContainerStyle={[s.body, { paddingBottom: Math.max(insets.bottom, 24) }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>{onBack && trailing}{children}{fontScale > 1.5 && footer && <PlanFooter>{footer}</PlanFooter>}</ScrollView>
-        {fontScale <= 1.5 && footer && <PlanFooter>{footer}</PlanFooter>}
+        <ScrollView style={p.scroll} contentContainerStyle={[s.body, { paddingBottom: Math.max(insets.bottom, 24) }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>{onBack && trailing}{children}{fontScale > 1.5 && !stickyFooter && footer && <PlanFooter>{footer}</PlanFooter>}</ScrollView>
+        {(fontScale <= 1.5 || stickyFooter) && footer && <PlanFooter>{footer}</PlanFooter>}
     </KeyboardAvoidingView>;
 }
 function FanCard({ index }: { index: number }) {
@@ -108,10 +108,10 @@ export function SwipeCurrencyScreen({ code, symbol, onChoose, onBack, onNext }: 
 export function SwipeBalanceScreen({ value, symbol, currencyCode, onChange, onBack, onNext }: { value: string; symbol: string; currencyCode?: string; onChange: (value: string) => void; onBack: () => void; onNext: () => void }) {
     const amount = parseMoneyInput(value, currencyCode);
     const ready = value.trim() !== '' && Number.isFinite(amount) && amount >= 0 && amount <= 10_000_000;
-    return <Frame onBack={onBack} footer={<PlanButton title="Choose my next payday" disabled={!ready} onPress={onNext} />}>
-        <Text style={s.title}>How much is in your bank right now?</Text>
-        <View style={s.moneyField}><Text style={s.currencySymbol} translate={false}>{symbol}</Text><TextInput
-            style={s.input} value={value} onChangeText={onChange} keyboardType="decimal-pad" selectTextOnFocus maxLength={16}
+    return <Frame stickyFooter onBack={onBack} footer={<PlanButton title="Choose my next payday" labelMaxFontSizeMultiplier={2} disabled={!ready} onPress={onNext} />}>
+        <Text maxFontSizeMultiplier={1.8} style={s.title}>How much is in your bank right now?</Text>
+        <View style={s.moneyField}><Text maxFontSizeMultiplier={1.6} style={s.currencySymbol} translate={false}>{symbol}</Text><TextInput
+            maxFontSizeMultiplier={1.6} style={s.input} value={value} onChangeText={onChange} keyboardType="decimal-pad" selectTextOnFocus maxLength={16}
             accessibilityLabel={translateUiString('Money in your bank')} placeholder={translateUiString('Enter amount')} placeholderTextColor={textToken.muted} />
         </View>
         {value.trim() !== '' && !ready && <Text style={p.labelDanger}>Enter an amount between 0 and 10,000,000.</Text>}

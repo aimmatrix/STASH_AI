@@ -66,6 +66,8 @@ export type AtlasHistoryTurn = HistoryTurn & { role?: string; parts?: { text?: s
  * follow the eval harness (design/eval-harness-notes.md §3.2).
  */
 export interface AtlasTurnInput {
+    /** Resolved current-turn locale, separate from the legacy English safety marker. */
+    replyLanguage?: string;
     persona: 'atlas' | 'solon';
     /** payload.voice_call === true. Only a Solon turn is a voice call. */
     voiceCall: boolean;

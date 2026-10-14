@@ -45,6 +45,22 @@ for (const file of fs.readdirSync(dir).filter(file => file.endsWith('.ts')).sort
     }])) });
   }
 }
+// Preserve intentional generic-layer overrides in the inventory too. A conflict
+// is a review candidate, not automatically an error; merge precedence is explicit.
+report.crossCatalogSources = {};
+for (const language of languages) {
+  const owners = new Map();
+  for (const catalog of report.catalogs) {
+    const table = require(path.join(dir, catalog.file))[catalog.name][language] ?? {};
+    for (const [source, target] of Object.entries(table)) {
+      if (!owners.has(source)) owners.set(source, []);
+      owners.get(source).push({ file: catalog.file, target });
+    }
+  }
+  report.crossCatalogSources[language] = [...owners].filter(([, entries]) => entries.length > 1)
+    .map(([source, entries]) => ({ source, owners: entries, conflicting: new Set(entries.map(entry => entry.target)).size > 1 }));
+}
+report.memoCandidates = [];
 const candidates = new Map();
 function add(text, file, line, kind) {
   if (!/[a-zA-Z]{2}/.test(text) || text.length < 3) return;
@@ -76,6 +92,12 @@ function walk(dir) {
         if (value?.type === 'StringLiteral') add(value.value, file, p.node.loc.start.line, p.node.name.name);
       },
       CallExpression(p) {
+        if (p.node.callee.name === 'useMemo' && p.node.arguments[1]?.type === 'ArrayExpression') {
+          let translates = false;
+          p.traverse({ CallExpression(child) { if (child.node.callee.name === 'translateUiString') translates = true; } });
+          const dependencies = p.node.arguments[1].elements.map(node => node?.type === 'Identifier' ? node.name : null);
+          if (translates && !dependencies.some(name => /language|locale|translation/i.test(name ?? ''))) report.memoCandidates.push({ file: path.relative(root, file), line: p.node.loc.start.line, dependencies });
+        }
         if (!['translateUiString','fillTemplate'].includes(p.node.callee.name)) return;
         const arg = p.node.arguments[0];
         if (arg?.type === 'StringLiteral') add(arg.value, file, arg.loc.start.line, p.node.callee.name);

@@ -1,3 +1,4 @@
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 import { router, useLocalSearchParams } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import * as Haptics from 'expo-haptics';
@@ -288,6 +289,7 @@ const ChatRow = memo(function ChatRow({
 });
 
 export default function ChatList() {
+    const memoLanguage = useUiLanguage();
     const { goals, loading: goalsLoading, refetch: refetchGoals } = useGoals();
     const params = useLocalSearchParams<{ solonImpulse?: string; solonFlag?: string }>();
     const { user } = useAuth();
@@ -453,14 +455,14 @@ export default function ChatList() {
                 <View style={styles.emptyHint}>
                     <Text style={styles.emptyHintText}>
                         {translateUiString(
-                            'No group chats yet. Convert a personal goal to a shared goal from the Goals tab to start one with friends.'
+                            'No group chats yet. Convert a personal goal to a shared goal from the Goals tab to start one with friends.', memoLanguage
                         )}
                     </Text>
                 </View>
             );
         }
         return null;
-    }, [showChatSkeleton, sharedGoals.length]);
+    }, [showChatSkeleton, sharedGoals.length, memoLanguage]);
 
     return (
         <View style={styles.container}>

@@ -9,7 +9,7 @@
 //
 // Translations produced by native-language localization pass (2026-06-03).
 
-import type { LanguageCode } from './languages';
+import type { LanguageCode } from './languages.ts';
 
 export const EN_STRINGS = {
     // Group challenges — Friends-tab entry row.

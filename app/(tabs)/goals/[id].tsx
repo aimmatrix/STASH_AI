@@ -1,3 +1,4 @@
+import { useUiLanguage } from '../../../lib/i18n/useUiLanguage';
 import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { BottomSheetTextInput } from '../../../components/BottomSheetTextInput';
 import * as Haptics from 'expo-haptics';
@@ -349,6 +350,7 @@ export default function GoalDetailDispatcher() {
 
 
 function SharedGoalDetailScreen() {
+    const memoLanguage = useUiLanguage();
     const { id, withdraw: withdrawParam, plan: planParam } = useLocalSearchParams<{ id: string; withdraw?: string; plan?: string }>();
     const router = useRouter();
     const { user, username: myUsername, nickname: myNickname } = useAuth();
@@ -1137,9 +1139,9 @@ function SharedGoalDetailScreen() {
 
     const memberNames = useMemo(() => {
         const out: Record<string, string> = {};
-        for (const c of contributors) out[c.user_id] = (c.display_name || '').split(' ')[0] || translateUiString('Member');
+        for (const c of contributors) out[c.user_id] = (c.display_name || '').split(' ')[0] || translateUiString('Member', memoLanguage);
         return out;
-    }, [contributors]);
+    }, [contributors, memoLanguage]);
 
     // Open the existing add-contribution sheet. A planned date prefills its
     // amount in the GOAL currency; the member still reviews and confirms it.
@@ -1185,7 +1187,7 @@ function SharedGoalDetailScreen() {
                     </Pressable>
                     <View style={styles.headerCenter}>
                         <Text style={styles.headerEmoji}>{goal.emoji}</Text>
-                        <Text style={styles.headerTitle} numberOfLines={1}>{goal.name}</Text>
+                        <Text style={styles.headerTitle} numberOfLines={1} translate={false}>{goal.name}</Text>
                     </View>
                     <View style={styles.headerRightRow}>
                         <Pressable
@@ -1649,7 +1651,7 @@ function SharedGoalDetailScreen() {
                             </Pressable>
                         </View>
 
-                        <Text style={styles.sheetGoalName}>{goal.emoji} {goal.name}</Text>
+                        <Text style={styles.sheetGoalName} translate={false}>{goal.emoji} {goal.name}</Text>
 
                         {/* Amount */}
                         <View style={styles.inputGroup}>

@@ -2116,6 +2116,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         coachIntensity === 'roast' ? await getProfileSwearingConfirmedAt() : null,
                     ),
                     languageDirective: atlasLanguageDirective,
+                    replyLanguage: atlasReplyLanguage,
                     now: Date.now(),
                     clientCaps: payload.client_caps,
                     userSignals,

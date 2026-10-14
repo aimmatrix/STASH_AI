@@ -1,3 +1,4 @@
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 import { ShoppingListsCard } from '../../components/ShoppingListsCard';
 import { requestBalanceCheckInOpen } from '../../lib/balanceCheckInEvents';
 import { enableReminderFromPrompt, syncLoggingReminderOnHome } from '../../lib/loggingReminder';
@@ -433,6 +434,7 @@ function SlotItem({ id, winner, onContent, children }: {
 }
 
 export default function DashboardScreen() {
+    const memoLanguage = useUiLanguage();
   const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
   const { activities, categorySpending, loading: feedLoading, error: feedError, refetch: refetchFeed } = useActivityFeed();
@@ -2721,12 +2723,12 @@ export default function DashboardScreen() {
   const focusedWhyHint = useMemo(() => {
     if (!focusedHome || !data || planFigure || allowanceUnavailable) return null;
     if (data.todayWindfall > 0) {
-      return translateUiString('Includes {amount} windfall').replace('{amount}', formatMoney(data.todayWindfall, currencyCode));
+      return translateUiString('Includes {amount} windfall', memoLanguage).replace('{amount}', formatMoney(data.todayWindfall, currencyCode));
     }
-    if (data.incomeCadenceLabel) return translateUiString(data.incomeCadenceLabel);
-    if (data.isStretchMode) return translateUiString('Log income via Add Cash when received');
+    if (data.incomeCadenceLabel) return translateUiString(data.incomeCadenceLabel, memoLanguage);
+    if (data.isStretchMode) return translateUiString('Log income via Add Cash when received', memoLanguage);
     return null;
-  }, [focusedHome, data, planFigure, allowanceUnavailable, currencyCode]);
+  }, [focusedHome, data, planFigure, allowanceUnavailable, currencyCode, memoLanguage]);
   const focusedUpcomingBill = useMemo(() => {
     if (!focusedHome || !cashflowSummary) return null;
     const today = new Date();
@@ -2744,9 +2746,9 @@ export default function DashboardScreen() {
     let dayLabel: string;
     try {
       dayLabel = diff === 0
-        ? translateUiString('Today')
+        ? translateUiString('Today', memoLanguage)
         : diff === 1
-          ? translateUiString('Tomorrow')
+          ? translateUiString('Tomorrow', memoLanguage)
           : diff < 7
             ? best.date.toLocaleDateString(lang, { weekday: 'long' })
             : formatDayMonth(best.iso, lang);
@@ -2754,7 +2756,7 @@ export default function DashboardScreen() {
       dayLabel = formatDayMonth(best.iso, lang);
     }
     return { name: best.name, dayLabel, amount: best.amountMinor / currencyMinorUnitFactor(currencyCode) };
-  }, [focusedHome, cashflowSummary, currencyCode]);
+  }, [focusedHome, cashflowSummary, currencyCode, memoLanguage]);
 
   // FIX (BUG-26-2): when the dashboard can't load data AND the device is
   // offline, still render the FAB so the user can queue a transaction.

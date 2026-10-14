@@ -20,7 +20,7 @@ import { supabase } from '../lib/supabase';
 import { countryByValue, COUNTRIES, CURRENCY_LIST } from '../constants/Currencies';
 import { bankFieldsForCountry, validateBankFields, type SettleRail, type BankFieldKey } from '../lib/settleRails';
 import { listPaymentHandles, upsertPaymentHandle, deletePaymentHandle, setPreferredPaymentHandle, type PaymentHandle } from '../lib/paymentHandles';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { translateUiString, fillTokens } from '../lib/i18n/translationStore';
 
 const C = { bg: '#111827', surface: '#1F2937', border: '#374151', text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981', rose: '#EF4444' };
 const LINK_KINDS: { kind: Exclude<SettleRail, 'bank'>; label: string; hint: string }[] = [
@@ -182,11 +182,11 @@ export default function PaymentMethodsScreen() {
                     <View style={styles.form}>
                         <Text style={styles.formTitle}>{draft.kind === 'bank' ? 'Bank transfer' : LINK_KINDS.find((k) => k.kind === draft.kind)!.label}</Text>
                         <Text style={styles.label}>Label (optional)</Text>
-                        <TextInput value={draft.label} onChangeText={(t) => setDraft({ ...draft, label: t })} placeholder="e.g. UK current account" placeholderTextColor="#6B7280" style={styles.input} translate={false} />
+                        <TextInput value={draft.label} onChangeText={(t) => setDraft({ ...draft, label: t })} placeholder="e.g. UK current account" placeholderTextColor="#6B7280" style={styles.input} />
                         {draft.kind !== 'bank' ? (
                             <>
-                                <Text style={styles.label}>Your {LINK_KINDS.find((k) => k.kind === draft.kind)!.label} username</Text>
-                                <TextInput value={draft.handle} onChangeText={(t) => setDraft({ ...draft, handle: t })} placeholder={LINK_KINDS.find((k) => k.kind === draft.kind)!.hint} placeholderTextColor="#6B7280" autoCapitalize="none" autoCorrect={false} style={styles.input} translate={false} />
+                                <Text style={styles.label} translate={false}>{fillTokens(translateUiString('Your {service} username'), { '{service}': LINK_KINDS.find((k) => k.kind === draft.kind)!.label })}</Text>
+                                <TextInput value={draft.handle} onChangeText={(t) => setDraft({ ...draft, handle: t })} placeholder={LINK_KINDS.find((k) => k.kind === draft.kind)!.hint} placeholderTextColor="#6B7280" autoCapitalize="none" autoCorrect={false} style={styles.input} />
                             </>
                         ) : (
                             <>
@@ -209,7 +209,7 @@ export default function PaymentMethodsScreen() {
                                         <Text style={styles.label}>{spec.label}</Text>
                                         <TextInput value={draft.bankFields[spec.key] ?? ''} onChangeText={(t) => setDraft({ ...draft, bankFields: { ...draft.bankFields, [spec.key]: t } })}
                                             placeholder={spec.placeholder} placeholderTextColor="#6B7280" keyboardType={spec.keyboardType}
-                                            autoCapitalize={spec.key === 'iban' || spec.key === 'bic' ? 'characters' : 'words'} autoCorrect={false} style={styles.input} translate={false} />
+                                            autoCapitalize={spec.key === 'iban' || spec.key === 'bic' ? 'characters' : 'words'} autoCorrect={false} style={styles.input} />
                                     </View>
                                 ))}
                             </>

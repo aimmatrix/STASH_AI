@@ -72,7 +72,7 @@ import {
     THINKING_FILLER_DELAY_MS,
     FINANCE_PROP_DELAY_MS,
 } from '../lib/solonCall';
-import { resolveLanguage, onLanguageChange, getLanguageAccount } from '../lib/languageService';
+import { resolveLanguage, onLanguageChange, getLanguageAccount, withLanguageRequest, assertLanguageRequestCurrent } from '../lib/languageService';
 import { DEFAULT_LANGUAGE, type LanguageCode } from '../constants/i18n/languages';
 import {
     buildVoiceAccessibilityAnnouncement,
@@ -1124,18 +1124,26 @@ export default function SolonCall() {
             }
             return identity;
         });
-        ctxPromiseRef.current = (async () => {
-            try {
-                const { userId: id } = await identityPromise;
-                // buildAtlasContext never throws — degrades to a minimal valid
-                // context on failure, so the call still works with partial data.
-                ctxRef.current = await buildAtlasContext(id ?? '');
-            } catch {
-                // Even getUser failing shouldn't block the call; fall back to a
-                // built (minimal) context so Solon can still chat.
-                ctxRef.current = await buildAtlasContext('');
+        ctxPromiseRef.current = withLanguageRequest(async request => {
+            const { userId: id } = await identityPromise;
+            assertLanguageRequestCurrent(request);
+            if ((id ?? null) !== request.accountId) {
+                const error = new Error('Call account changed');
+                error.name = 'AbortError';
+                throw error;
             }
-        })();
+            // Never install finances built for a previous language/auth session.
+            return buildAtlasContext(id ?? '');
+        }).then(context => {
+            if (activeRef.current) ctxRef.current = context;
+        }).catch(() => {
+            // A superseded or failed context needs a fresh call. No stale or
+            // anonymous context is sent under the new account's credentials.
+            if (!activeRef.current) return;
+            activeRef.current = false;
+            ctxRef.current = null;
+            navigateOut();
+        });
 
         // Solon speaks first so the call doesn't open on dead air, then listens.
         // Language + context build run concurrently — neither blocks the other.
@@ -1191,7 +1199,7 @@ export default function SolonCall() {
                 is_free_call: isFreeCall,
             });
         };
-    }, [isFreeCall, persistTranscript]);
+    }, [isFreeCall, persistTranscript, navigateOut]);
 
     // AppState: cancel in-flight listen while backgrounded; resume on return;
     // end gracefully after 3+ minutes away (with free-call paywall when applicable).

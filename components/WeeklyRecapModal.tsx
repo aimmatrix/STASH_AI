@@ -1,3 +1,4 @@
+import { useUiLanguage } from '../lib/i18n/useUiLanguage';
 // components/WeeklyRecapModal.tsx
 //
 // The weekly report — the sheet that opens on Sunday, and from the dashboard's
@@ -108,6 +109,7 @@ export function WeeklyRecapModal({
     onStash,
     onAddSpend,
 }: Props) {
+    const memoLanguage = useUiLanguage();
     // Overlay-space insets: the tab bar under this overlay already consumed the
     // home-indicator inset, so raw useSafeAreaInsets() would double-pad.
     const insets = useScreenOverlaySafeInsets();
@@ -235,20 +237,20 @@ export function WeeklyRecapModal({
             saved,
             savedLabel:
                 saved > 0
-                    ? fillTokens(translateUiString('Saved {amount}'), {
+                    ? fillTokens(translateUiString('Saved {amount}', memoLanguage), {
                           '{amount}': money(saved),
                       })
                     : null,
             savedInto:
                 savedInto.length > 0
-                    ? fillTokens(translateUiString('Into {names}'), {
+                    ? fillTokens(translateUiString('Into {names}', memoLanguage), {
                           '{names}': savedInto.join(', '),
                       })
-                    : translateUiString('Into your pots'),
+                    : translateUiString('Into your pots', memoLanguage),
         };
         // `money` closes over currencyCode; everything else is state.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [data, week, currencyCode, lastWeekSpent, budgetRows, planRows]);
+    }, [data, week, currencyCode, lastWeekSpent, budgetRows, planRows, memoLanguage]);
 
     const onShare = async () => {
         if (!data || !view) return;

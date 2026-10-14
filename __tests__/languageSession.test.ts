@@ -94,3 +94,21 @@ it('invalidates a previous sign-in session even for the same account and languag
     expect(() => assertLanguageRequestCurrent(request)).toThrow('Language or account changed');
     expect(getCachedLanguage()?.code).toBe('nl');
 });
+
+
+it('times out a stalled profile save, retains the local choice, and lets a retry complete', async () => {
+    await resolveLanguage();
+    jest.useFakeTimers();
+    try {
+        (supabase.from as jest.Mock).mockImplementation(() => ({ update: () => ({ eq: () => new Promise(() => {}) }) }));
+        const saving = setUserLanguageOverride('nl');
+        const failure = expect(saving).rejects.toThrow('LANGUAGE_PROFILE_SAVE_FAILED');
+        await jest.advanceTimersByTimeAsync(10_001);
+        await failure;
+        expect(await AsyncStorage.getItem('@stashai:language:v2:fixture-a:pending')).toBe('nl');
+        (supabase.from as jest.Mock).mockImplementation(() => ({ update: () => ({ eq: async () => ({}) }) }));
+        await setUserLanguageOverride('fr');
+        expect(getCachedLanguage()?.code).toBe('fr');
+        expect(await AsyncStorage.getItem('@stashai:language:v2:fixture-a:pending')).toBeNull();
+    } finally { jest.useRealTimers(); }
+});

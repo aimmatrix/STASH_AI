@@ -1,3 +1,4 @@
+import { setActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 /**
  * RoastHeatSheet — the heat dial in front of the app's most shareable moment.
  *
@@ -17,13 +18,7 @@ import React from 'react';
 import { AccessibilityInfo } from 'react-native';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 
-jest.mock('../lib/i18n/translationStore', () => ({
-    getActiveTranslationLanguage: () => 'en',
-    subscribeActiveLanguage: () => () => undefined,
-    translateUiString: (value: string) => value,
-    fillTokens: (value: string, tokens: Record<string, string>) =>
-        Object.entries(tokens).reduce((out, [k, v]) => out.split(k).join(v), value),
-}));
+jest.mock('../lib/i18n/translationStore', () => jest.requireActual('../lib/i18n/translationStore'));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
 // lib/roastMode pulls in the Supabase client for the data check; none of that
@@ -128,7 +123,7 @@ describe('RoastHeatSheet', () => {
         jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
         jest.spyOn(AccessibilityInfo, 'addEventListener').mockReturnValue({ remove: jest.fn() } as never);
     });
-    afterEach(() => { jest.restoreAllMocks(); });
+    afterEach(() => { act(() => setActiveTranslationLanguage('en')); jest.restoreAllMocks(); });
 
     it('renders nothing while hidden', async () => {
         const { queryByText, queryByTestId } = await renderSheet({ visible: false });
@@ -200,6 +195,16 @@ describe('RoastHeatSheet', () => {
         const dial = getByLabelText('Roast intensity');
         expect(dial.props.accessibilityRole).toBe('adjustable');
         expect(dial.props.accessibilityValue).toMatchObject({ min: 1, max: 4, now: 3 });
+    });
+
+    it('updates the mounted dial description after a language switch without changing its selected level', async () => {
+        const ui = await renderSheet({ initialLevel: 3 });
+        const english = ui.getByLabelText('Roast intensity').props.accessibilityValue.text;
+        act(() => setActiveTranslationLanguage('nl'));
+        const dial = ui.getByLabelText(translateUiString('Roast intensity'));
+        expect(dial.props.accessibilityValue.now).toBe(3);
+        expect(dial.props.accessibilityValue.text).toBe(`${translateUiString(ROAST_LEVEL_META[3].label)} — ${translateUiString(ROAST_LEVEL_META[3].tagline)}`);
+        expect(dial.props.accessibilityValue.text).not.toBe(english);
     });
 
     // The sheet auto-presents onto a screen that may still be mid-transition

@@ -1,3 +1,4 @@
+import { useUiLanguage } from '../lib/i18n/useUiLanguage';
 // components/RoastHeatSheet.tsx
 //
 // "How hot should the roast be?" — the heat dial the user sets before Atlas
@@ -629,6 +630,7 @@ export function RoastHeatSheet({
     onConfirm,
     onDismiss,
 }: RoastHeatSheetProps): React.JSX.Element {
+    const memoLanguage = useUiLanguage();
     const [level, setLevel] = useState<RoastLevel>(initialLevel);
     const [reduceMotion, setReduceMotion] = useState(false);
 
@@ -842,8 +844,8 @@ export function RoastHeatSheet({
     const ringStyle = useAnimatedStyle(() => ({ opacity: 0.5 + ring.value * 0.5 }));
 
     const a11yValueText = useMemo(
-        () => `${translateUiString(meta.label)} — ${translateUiString(meta.tagline)}`,
-        [meta.label, meta.tagline],
+        () => `${translateUiString(meta.label, memoLanguage)} — ${translateUiString(meta.tagline, memoLanguage)}`,
+        [meta.label, meta.tagline, memoLanguage],
     );
 
     return (

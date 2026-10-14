@@ -50,6 +50,11 @@ describe('language contract', () => {
         expect(client).not.toContain('resolveReplyLanguage');
         expect((client.match(/reply_language: turnLanguage\.code,/g) ?? []).length).toBe(2);
     });
+    it('supports explicit memo language without changing the global preference', () => {
+        setActiveTranslationLanguage('en');
+        expect(translateUiString('Goal deadline', 'nl')).toBe('Einddatum spaardoel');
+        expect(translateUiString('Goal deadline')).toBe('Goal deadline');
+    });
     it('keeps names, ISO currency and amount tokens intact in Dutch sentences', () => {
         setActiveTranslationLanguage('nl');
         const line = fillTokens(translateUiString('from current cash after bills, until {date}'), {'{date}':'14 oktober'});

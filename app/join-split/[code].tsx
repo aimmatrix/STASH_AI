@@ -1,3 +1,4 @@
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 // app/join-split/[code].tsx
 //
 // Invite landing route — shows a preview of the bill + your share, then
@@ -149,6 +150,7 @@ const OTHERS_ID = '__others__';
 const stripFnPrefix = (msg: string) => msg.replace(/^[a-z0-9-]+:\s+/i, '');
 
 export default function JoinSplitScreen() {
+    const memoLanguage = useUiLanguage();
     const router = useRouter();
     const { currencyCode } = useCurrency();
     const { code } = useLocalSearchParams<{ code: string }>();
@@ -566,27 +568,27 @@ export default function JoinSplitScreen() {
             mySplit.taxShare > 0 || mySplit.serviceShare > 0 || mySplit.discountShare > 0;
         if (!hasExtras) return null;
         const parts = [
-            fillTokens(translateUiString('Items {amount}'), {
+            fillTokens(translateUiString('Items {amount}', memoLanguage), {
                 '{amount}': formatSplitAmountIsolated(mySplit.itemsSubtotal, billCurrency),
             }),
         ];
         if (mySplit.taxShare > 0) {
-            parts.push(fillTokens(translateUiString('Tax {amount}'), {
+            parts.push(fillTokens(translateUiString('Tax {amount}', memoLanguage), {
                 '{amount}': formatSplitAmountIsolated(mySplit.taxShare, billCurrency),
             }));
         }
         if (mySplit.serviceShare > 0) {
-            parts.push(fillTokens(translateUiString('Service {amount}'), {
+            parts.push(fillTokens(translateUiString('Service {amount}', memoLanguage), {
                 '{amount}': formatSplitAmountIsolated(mySplit.serviceShare, billCurrency),
             }));
         }
         if (mySplit.discountShare > 0) {
-            parts.push(fillTokens(translateUiString('Discount {amount}'), {
+            parts.push(fillTokens(translateUiString('Discount {amount}', memoLanguage), {
                 '{amount}': formatSplitAmountIsolated(mySplit.discountShare, billCurrency),
             }));
         }
         return parts.join('  ·  ');
-    }, [mySplit, billCurrency]);
+    }, [mySplit, billCurrency, memoLanguage]);
 
     /**
      * The done figure. The SERVER's owed amount wins — it is what the bill will

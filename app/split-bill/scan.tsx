@@ -1,3 +1,4 @@
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 // app/split-bill/scan.tsx
 //
 // 5-step stepper: capture → review → participants → claim → confirm
@@ -134,6 +135,7 @@ function currencySymbolFrom(code: string): string {
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export default function ScanReceiptScreen() {
+    const memoLanguage = useUiLanguage();
     const router = useRouter();
     const { viewerIsPro } = useProStatus();
     const { currencyCode } = useCurrency();
@@ -709,10 +711,10 @@ export default function ScanReceiptScreen() {
                 ? buildShareMessage({
                       kind: 'split',
                       code: shareCode,
-                      title: merchant.trim() || translateUiString('Receipt'),
+                      title: merchant.trim() || translateUiString('Receipt', memoLanguage),
                   })
                 : '',
-        [shareCode, merchant],
+        [shareCode, merchant, memoLanguage],
     );
     const shareUrl = useMemo(
         () => (shareCode ? buildInviteUrl('split', shareCode) : ''),
