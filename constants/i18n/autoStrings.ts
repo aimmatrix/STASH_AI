@@ -390,13 +390,13 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // and EditBudgetModal's period line, row consequences, errors and
     // suggestions. Only new sources.
     Object.assign(table, BUDGET_EDIT_TRANSLATIONS[code]);
-    // What-if simulator discovery and guidance (2026-10-14): intro, example,
-    // ledger, "How the forecast works", errors and actions. Only new sources.
-    Object.assign(table, SIMULATOR_TRANSLATIONS[code]);
     // Onboarding identity (2026-10-14): "What should we call you?" on the
     // Save screen and the optional username step after sign-up. Only new sources.
     Object.assign(table, ONBOARDING_IDENTITY_TRANSLATIONS[code]);
     Object.assign(table, USERNAME_STEP_TRANSLATIONS[code]);
+    // What-if simulator discovery and guidance (2026-10-14): intro, example,
+    // ledger, "How the forecast works", errors and actions. Only new sources.
+    Object.assign(table, SIMULATOR_TRANSLATIONS[code]);
     return table;
 }
 
