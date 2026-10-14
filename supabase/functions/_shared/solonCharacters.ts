@@ -506,12 +506,11 @@ const TAIL_DELIVERY: Partial<Record<SolonCharacter, string>> = {
 
 /**
  * Current-turn delivery handoff for a conditional purchase, after the computed facts.
- * Lenses, never lines to copy. The 13 Oct replies shared one skeleton in all seven
- * voices, partly because the previous wording quoted the formula it wanted avoided
- * and so primed it. This describes what the cost IS (a fact about their days, not a
- * test of them) and budgets the figures. 14 Oct dev run 1 showed that telling the
- * voices to lead with "the call" produced "Only if you are ready..." openers in five
- * of seven, so no instruction here asks for a verdict-first order.
+ * Lenses, never lines to copy. 14 Oct dev runs (see docs/verification/2026-10-14-solon-responses):
+ * naming the shared "only if you are ready" formula as something to avoid WORKS (0 of 7 dev
+ * replies used it); removing that sentence, or asking the voices to lead with their call,
+ * brought it back in 5 of 7. So the avoid-sentence stays, and this adds only a figure
+ * budget in words and the two worn idioms the replies kept reaching for.
  */
 export function solonConditionalFocus(character: SolonCharacter): string {
     const lenses: Record<SolonCharacter, string> = {
@@ -523,7 +522,7 @@ export function solonConditionalFocus(character: SolonCharacter): string {
         wise_shifu: 'Expose the timing choice or what this purchase displaces in a short question, then answer it yourself. The real consequence is the answer.',
         recap: 'Start inside the discovery: the apparent good news meets the one fact that changes it. Catch the consequence aloud, pivot, and land on the qualified call with warmth and energy. We should hear you work it out, not hear a permission statement followed by a budget readout.',
     };
-    return `This is a conditional purchase decision. ${lenses[character]} Keep the condition attached to any recommendation. Use at most two deciding figures; no repeat explanation or closing permission. Describe what the purchase changes rather than setting a condition on their readiness: the cost is a fact about their days, not a test of how much they want it or how well they will cope. Size the drop in words (the check sizes it) instead of adding today's allowance, the total left or a day count. Their lower spending room is not a claim about how they live. Their preferences and selected intensity win.`;
+    return `This is a conditional purchase decision. ${lenses[character]} Keep the condition attached to any recommendation. Use at most two deciding figures; no repeat explanation or closing permission. Avoid the shared \"You can, but only if you are ready/happy/prepared\" formula: describe what the purchase changes instead. Size the drop in words (the check sizes it) rather than adding today's allowance, the total left or a day count, and avoid the worn idioms \"squeeze\" and \"tighten your belt\". Their lower spending room is not a claim about how they live. Their preferences and selected intensity win.`;
 }
 
 export function solonCharacterTail(character: SolonCharacter, level: CharacterTone = 'balanced', opts?: CharacterToneOptions): string {

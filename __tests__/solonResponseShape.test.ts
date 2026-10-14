@@ -35,22 +35,18 @@ const base: AtlasTurnInput = {
 const CHARACTERS: readonly SolonCharacter[] = SOLON_CHARACTER_IDS;
 
 describe('conditional purchase handoff', () => {
-    it.each(CHARACTERS)('%s: cost is a fact, figures are budgeted, and the readiness test is named away', (c) => {
+    it.each(CHARACTERS)('%s: keeps the baseline avoid-sentence and adds the figure budget and idiom ban', (c) => {
         const text = solonConditionalFocus(c);
+        // The avoid-sentence is load-bearing: dropping it brought the formula back in 5 of 7 dev replies.
+        expect(text).toMatch(/Avoid the shared "You can, but only if you are ready\/happy\/prepared" formula/);
         expect(text).toMatch(/Use at most two deciding figures/);
-        expect(text).toMatch(/not a test of how much they want it/);
         expect(text).toMatch(/Size the drop in words/);
+        expect(text).toMatch(/avoid the worn idioms "squeeze" and "tighten your belt"/);
         expect(text).toMatch(/Keep the condition attached to any recommendation/);
     });
 
-    it('does not quote the phrases it wants the model to stop using, and does not ask for a verdict-first order', () => {
-        for (const c of CHARACTERS) {
-            const text = solonConditionalFocus(c);
-            expect(text).not.toMatch(/only if/i);
-            expect(text).not.toMatch(/ready\/happy|happy\/prepared/i);
-            expect(text).not.toMatch(/squeez|belt/i);
-            expect(text).not.toMatch(/call comes first|bare yes/i);
-        }
+    it('never asks for a verdict-first order (dev run 1 turned that into "Only if you are ready" openers)', () => {
+        for (const c of CHARACTERS) expect(solonConditionalFocus(c)).not.toMatch(/call comes first|bare yes|lead with (?:the|your) call/i);
     });
 
     it('gives each voice its own lens', () => {
