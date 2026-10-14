@@ -4,6 +4,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Volume2, Square } from 'lucide-react-native';
 
+import { captureLanguageRequest, assertLanguageRequestCurrent } from '../lib/languageService';
 import { Analytics } from '@/lib/analytics';
 import { isProUser } from '@/lib/subscription';
 import { resolveVoiceUiError } from '@/lib/userFacingError';
@@ -61,7 +62,15 @@ export function VoicePlaybackButton({
       return;
     }
 
-    const ok = await isProUser();
+    const request = await captureLanguageRequest();
+    let ok: boolean;
+    try {
+      ok = await isProUser();
+      assertLanguageRequestCurrent(request);
+    } catch (error) {
+      if ((error as Error)?.name !== 'AbortError') onError?.(resolveVoiceUiError(error).message);
+      return;
+    }
     if (!ok) {
       onProRequired?.();
       return;
@@ -71,11 +80,13 @@ export function VoicePlaybackButton({
     setPlayingSlice(null);
     try {
       await playVoiceTts(slice, { character, ...(language ? { language } : {}) });
+      assertLanguageRequestCurrent(request);
       setPlayingSlice(slice);
       if (character) {
         try { Analytics.characterVoicePlayed({ character, surface: 'chat' }); } catch { /* best-effort */ }
       }
     } catch (e) {
+      if ((e as Error)?.name === 'AbortError') return;
       const resolved = resolveVoiceUiError(e ?? 'Playback failed');
       if (resolved.action === 'pro_required') {
         onProRequired?.();

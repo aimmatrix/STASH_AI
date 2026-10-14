@@ -3,7 +3,9 @@ import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { formatUiMoney } from '../lib/i18n/formatting';
+import { useUiLanguage } from '../lib/i18n/useUiLanguage';
+import type { LanguageCode } from '../constants/i18n/languages';
 import { budgetPace } from '../lib/budgetPeriod';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { CategoryBudgetStatus, WeeklyBudgetSummary } from '../hooks/useDashboardData';
@@ -35,15 +37,15 @@ function paceColor(spent: number, limit: number, dayFraction: number): string {
 }
 
 /** "Mon 9 – Sun 15 Jun" range label for the active week. */
-function weekRangeLabel(startISO?: string, endISO?: string): string | null {
+function weekRangeLabel(startISO: string | undefined, endISO: string | undefined, language: LanguageCode): string | null {
     if (!startISO || !endISO) return null;
     try {
         const start = new Date(startISO);
         const end = new Date(endISO);
         end.setDate(end.getDate() - 1); // end is exclusive (next Monday) → last day is Sunday
         const opts: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric' };
-        const startStr = start.toLocaleDateString('en-GB', opts);
-        const endStr = end.toLocaleDateString('en-GB', { ...opts, month: 'short' });
+        const startStr = start.toLocaleDateString(language === 'en' ? 'en-GB' : language, opts);
+        const endStr = end.toLocaleDateString(language === 'en' ? 'en-GB' : language, { ...opts, month: 'short' });
         return `${startStr} – ${endStr}`;
     } catch {
         return null;
@@ -51,6 +53,8 @@ function weekRangeLabel(startISO?: string, endISO?: string): string | null {
 }
 
 export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, summary, onEditPress, onEditCategory }: CategoryBudgetProgressProps) {
+    const language = useUiLanguage();
+    const money = (amount: number) => formatUiMoney(amount, currencyCode, language);
     // No budgets yet: don't vanish — EditBudgetModal is only reachable from
     // this card, so without a CTA a new user has no way to create a budget.
     if (!budgets || budgets.length === 0) {
@@ -82,7 +86,7 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
     }
 
     const dayFraction = summary?.dayFraction ?? 1;
-    const range = weekRangeLabel(summary?.weekStartISO, summary?.weekEndISO);
+    const range = weekRangeLabel(summary?.weekStartISO, summary?.weekEndISO, language);
     const daysLeft = summary?.daysLeft;
 
     // Whole-week totals (fall back to summing the chips if no summary passed).
@@ -124,13 +128,12 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                     <View style={styles.summaryTopRow}>
                         <View>
                             <Text style={styles.summarySpent}>
-                                {formatMoney(totalSpent, currencyCode as CurrencyCode)}
-                                <Text style={styles.summaryOf}> of {formatMoney(totalLimit, currencyCode as CurrencyCode)}</Text>
+                                {translateUiString('{spent} of {limit}').replace('{spent}', money(totalSpent)).replace('{limit}', money(totalLimit))}
                             </Text>
                             <Text style={styles.summaryCaption}>
                                 {remaining >= 0
-                                    ? `${formatMoney(remaining, currencyCode as CurrencyCode)} left this week`
-                                    : `${formatMoney(Math.abs(remaining), currencyCode as CurrencyCode)} past the plan`}
+                                    ? translateUiString('{amount} left this week').replace('{amount}', money(remaining))
+                                    : translateUiString('{amount} past the plan').replace('{amount}', money(Math.abs(remaining)))}
                             </Text>
                         </View>
                         {typeof daysLeft === 'number' && (
@@ -171,7 +174,7 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                     const isOverspent = budget.spent > budget.limit;
                     const overage = budget.spent - budget.limit;
                     const monthly = budget.monthlyLimit ?? 0;
-                    const monthlyText = `${formatMoney(monthly, currencyCode as CurrencyCode)} ${translateUiString('a month')}`;
+                    const monthlyText = `${money(monthly)} ${translateUiString('a month')}`;
 
                     return (
                         <Pressable
@@ -180,7 +183,7 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                             onPress={onEditCategory ? () => onEditCategory(budget.category) : onEditPress}
                             accessible={true}
                             accessibilityRole="button"
-                            accessibilityLabel={`${budget.category}: ${formatMoney(budget.spent, currencyCode as CurrencyCode)} ${translateUiString('of')} ${formatMoney(budget.limit, currencyCode as CurrencyCode)} ${translateUiString('this week')}. ${monthlyText}`}
+                            accessibilityLabel={`${translateUiString(budget.category)}: ${money(budget.spent)} ${translateUiString('of')} ${money(budget.limit)} ${translateUiString('this week')}. ${monthlyText}`}
                             accessibilityHint={translateUiString('Opens the budget editor on this category')}
                         >
                             <View style={styles.chipHeader}>
@@ -194,16 +197,16 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                                 <View style={[styles.fill, { width: `${progress}%`, backgroundColor: color }]} />
                             </View>
                             <Text style={[styles.amountText, isOverspent && { color: COLORS.over }]} numberOfLines={1}>
-                                {formatMoney(budget.spent, currencyCode as CurrencyCode)}
-                                <Text style={styles.dimmed}> / {formatMoney(budget.limit, currencyCode as CurrencyCode)}</Text>
+                                {money(budget.spent)}
+                                <Text style={styles.dimmed}> / {money(budget.limit)}</Text>
                             </Text>
                             {isOverspent ? (
                                 <Text style={styles.overageText}>
-                                    +{formatMoney(overage, currencyCode as CurrencyCode)} over
+                                    {translateUiString('{amount} over').replace('{amount}', money(overage))}
                                 </Text>
                             ) : (
                                 <Text style={styles.leftText}>
-                                    {formatMoney(budget.limit - budget.spent, currencyCode as CurrencyCode)} left
+                                    {translateUiString('{amount} left').replace('{amount}', money(budget.limit - budget.spent))}
                                 </Text>
                             )}
                             {/* The bridge to the editor, which works in months. */}

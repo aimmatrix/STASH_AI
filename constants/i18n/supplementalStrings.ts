@@ -17266,7 +17266,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Two coaches, one tap": "Twee coaches, één tik",
     "Tap here to switch between Atlas and Solon anytime.": "Tik hier om altijd te wisselen tussen Atlas en Solon.",
     "Dare you": "Durf jij het?",
-    "Get roasted": "Laat je afkraken",
+    "Get roasted": "Je uitgaven met een knipoog",
     "Atlas reads your real spending back to you — brutally, hilariously, with your actual numbers.": "Atlas leest je echte uitgaven voor — genadeloos, hilarisch, met je eigen cijfers.",
     "Out tonight?": "Vanavond op stap?",
     "Find places to eat that fit your budget": "Vind plekken om te eten die binnen je budget passen",

@@ -228,7 +228,7 @@ export const TOUR_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, stri
     },
     nl: {
         'Example, not your numbers': 'Voorbeeld, niet jouw cijfers',
-        'Roast me now': 'Kraak me nu af',
+        'Roast me now': 'Bekijk mijn uitgaven met een knipoog',
         'Call before you buy': 'Bel voordat je koopt',
         'First call free': 'Eerste gesprek gratis',
         'Eat out, on budget': 'Uit eten, binnen je budget',
@@ -239,7 +239,7 @@ export const TOUR_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, stri
         'Log it. Ten seconds.': 'Noteer het. Tien seconden.',
         'Every spend you log keeps your weekly number true.': 'Elke uitgave die je noteert houdt je weekcijfer kloppend.',
         "Log today's spend": 'Noteer de uitgave van vandaag',
-        'Atlas reads your real spending back to you, with your actual numbers. Brutally.': 'Atlas leest je echte uitgaven aan je voor, met je eigen cijfers. Meedogenloos.',
+        'Atlas reads your real spending back to you, with your actual numbers. Brutally.': 'Atlas bekijkt je uitgaven met je eigen cijfers en een knipoog. Jij kiest hoe scherp de humor is.',
         'Safe to spend today': 'Veilig uit te geven vandaag',
         'Updates every time you log a spend': 'Wordt bijgewerkt bij elke uitgave die je noteert',
         'Bills covered': 'Rekeningen gedekt',

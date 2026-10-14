@@ -3903,7 +3903,7 @@ export default function DashboardScreen() {
               {/* Goals Card — tappable to navigate to Goals. Focused Home hides it
                   while the Top goal card shows the same goal. */}
               {focusedHome && topGoal && displayOrder.includes('topGoal') ? null : (
-              <Pressable ph-label="home.goals-card" style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? `Goals: ${goals[0].name} at ${goals[0].percentage.toFixed(0)}%` : focusedHome ? translateUiString('Goals: No goals yet') : 'Goals: No goals yet. Tap to create one'}>
+              <Pressable ph-label="home.goals-card" style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? translateUiString('Goals: {name} at {percent}%').replace('{name}', goals[0].name).replace('{percent}', goals[0].percentage.toFixed(0)) : focusedHome ? translateUiString('Goals: No goals yet') : 'Goals: No goals yet. Tap to create one'}>
                 <View style={styles.cardHeader}>
                   <Target color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Goals</Text>
@@ -3943,7 +3943,7 @@ export default function DashboardScreen() {
                       ? (focusedHome ? translateUiString('Activity unavailable') : 'Activity unavailable. Tap to retry')
                       : activities.length === 0
                         ? (focusedHome ? translateUiString('Nothing logged yet') : 'No recent activity. Tap to view')
-                        : `Recent activity: ${activities.slice(0, 2).map((a) => a.description).join(', ')}${focusedHome ? '' : '. Tap to view'}`
+                        : translateUiString(focusedHome ? 'Recent activity: {descriptions}' : 'Recent activity: {descriptions}. Tap to view').replace('{descriptions}', activities.slice(0, 2).map((a) => a.description).join(', '))
                 }
               >
                 <View style={styles.cardHeader}>

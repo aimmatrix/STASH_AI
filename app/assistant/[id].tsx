@@ -1,4 +1,5 @@
 import { promptSafeName, resolvePreferredName } from '../../lib/preferredName';
+import { stopVoicePlayback } from '../../lib/voice/tts';
 import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 import { buildSpendingReview, type SpendingReview } from '../../lib/spendingReview';
 import { loadActiveRunwayState } from '../../lib/runwayStore';
@@ -784,6 +785,7 @@ export default function Chat() {
     const refreshContextRef = useRef<(() => Promise<void>) | null>(null);
     useEffect(() => onLanguageChange(() => {
         activeRequestRef.current?.abort();
+        void stopVoicePlayback().catch(() => {});
         contextRequestRef.current = null;
         contextGenRef.current++;
         contextInFlightRef.current = null;
