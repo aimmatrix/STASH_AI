@@ -38,7 +38,8 @@ it('shows a quiet unavailable state without pretending the account is empty or t
     expect(ui.queryByText('Try again')).toBeNull();
     expect(ui.queryByText(/No lists yet/)).toBeNull();
     expect(ui.getByLabelText('New list')).toBeDisabled();
-    expect(ui.getByLabelText('Start with Atlas')).toBeDisabled();
+    // Atlas can't build a list the app can't save, so its link is not offered.
+    expect(ui.queryByLabelText('Build one with Atlas')).toBeNull();
 });
 
 it('returns from the list hub to the dashboard in one back press', async () => {
