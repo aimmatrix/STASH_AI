@@ -1407,6 +1407,10 @@ function SharedGoalDetailScreen() {
                                 target_amount: res.targetAmount,
                                 current_amount: res.currentAmount,
                             } : prev);
+                            // The retention banner reads its own completedAt (loadRetention),
+                            // which loadDetail never refreshes: take the trigger's answer
+                            // so reaching/reopening shows or clears the countdown at once.
+                            setCompletedAt(res.completedAt);
                             // Members, plan and contributors re-read in the background.
                             void loadDetail(true, true);
                         }}
