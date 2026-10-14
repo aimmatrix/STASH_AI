@@ -219,3 +219,47 @@ describe('one batch for files and photos', () => {
         expect(ui.getByTestId('statement-source-photos')).toBeTruthy();
     });
 });
+
+describe('"Just adding transactions? Scan transactions" (2026-10-14)', () => {
+    async function mountWithSwitch(onScanTransactions: () => void) {
+        const ui = render(<BankImportScreen onScanTransactions={onScanTransactions} />);
+        await waitFor(() => expect(ui.queryByText('Add statement')).toBeTruthy());
+        await flush();
+        return ui;
+    }
+
+    it('names the outcome before anything is uploaded', async () => {
+        const ui = await mountScreen();
+        expect(ui.getByText('Analyse a statement')).toBeTruthy();
+        expect(ui.getByText(/get a budget and find your bills/)).toBeTruthy();
+    });
+
+    it('is absent when the host gives no way to the scanner', async () => {
+        const ui = await mountScreen();
+        expect(ui.queryByTestId('statement-scan-transactions-instead')).toBeNull();
+    });
+
+    it('with nothing added, goes straight to the scanner', async () => {
+        const go = jest.fn();
+        const ui = await mountWithSwitch(go);
+        fireEvent.press(ui.getByTestId('statement-scan-transactions-instead'));
+        expect(go).toHaveBeenCalledTimes(1);
+        expect(Alert.alert).not.toHaveBeenCalled();
+    });
+
+    it('with a file added, asks before leaving; Stay keeps the file, Leave goes', async () => {
+        const go = jest.fn();
+        const ui = await mountWithSwitch(go);
+        await addFile(ui, 'march.csv');
+        fireEvent.press(ui.getByTestId('statement-scan-transactions-instead'));
+        expect(go).not.toHaveBeenCalled();
+        const [title, , buttons] = (Alert.alert as jest.Mock).mock.calls.at(-1) as [string, string, { text: string; onPress?: () => void }[]];
+        expect(title).toBe('Leave this statement?');
+        expect(buttons.map((b) => b.text)).toEqual(['Stay here', 'Leave']);
+        buttons[0].onPress?.();
+        expect(go).not.toHaveBeenCalled();
+        expect(ui.getByText('march.csv')).toBeTruthy();
+        buttons[1].onPress?.();
+        expect(go).toHaveBeenCalledTimes(1);
+    });
+});

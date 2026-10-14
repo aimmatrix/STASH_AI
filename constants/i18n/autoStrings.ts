@@ -59,6 +59,7 @@ import { SWIPE_V3_TRANSLATIONS } from './onboardingSwipeV3Strings';
 import { ONBOARDING_SWIPE_TRANSLATIONS } from './onboardingSwipeStrings';
 import { ONBOARDING_WELCOME_TRANSLATIONS } from './onboardingWelcomeStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
+import { SCAN_ROUTE_TRANSLATIONS } from './scanRouteStrings';
 import { SCAN_GIFT_TRANSLATIONS } from './scanGiftStrings';
 import { SOFT_UPDATE_TRANSLATIONS } from './softUpdateStrings';
 import { STORE_BILLED_TRANSLATIONS } from './storeBilledStrings';
@@ -274,6 +275,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, ONBOARDING_WELCOME_TRANSLATIONS[code]);
     // Free screenshot scan line and the Pro screenshot link (W3).
     Object.assign(table, SCAN_ACCESS_TRANSLATIONS[code]);
+    // "Scan transactions" vs "Analyse statement": labels, landing copy and cross-links (2026-10-14).
+    Object.assign(table, SCAN_ROUTE_TRANSLATIONS[code]);
     // The one-time "1 free scan" gift popup on Home.
     Object.assign(table, SCAN_GIFT_TRANSLATIONS[code]);
     // The once-per-release "a new version is ready" prompt on Home.

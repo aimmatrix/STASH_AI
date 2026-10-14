@@ -110,7 +110,7 @@ import { validateCanonical } from '../lib/analyticsCatalogue';
 const { track } = jest.requireMock('../lib/analytics') as { track: jest.Mock };
 
 const SHOT = { uri: 'file:///cache/shot.png', base64: 'AAAA', mimeType: 'image/png' };
-const CHOOSE = 'Choose screenshots to scan';
+const CHOOSE = 'Choose screenshots';
 
 /** A local day key `daysAgo` days back (the scanned rows' dates move with the clock, so `log_delay` stays '1d'). */
 function dayKey(daysAgo: number): string {
@@ -651,9 +651,9 @@ describe('exits', () => {
     it('the statement cross-link: switched_task to statement_import; a scan after coming back is a new journey', async () => {
         await renderScreen();
         await act(async () => {
-            fireEvent.press(screen.getByLabelText('Scan a bank statement for a budget and subscription detection instead'));
+            fireEvent.press(screen.getByTestId('scan-analyse-statement-instead'));
         });
-        expect(mockPush).toHaveBeenCalledWith('/import');
+        expect(mockPush).toHaveBeenCalledWith('/import?from=scan');
         expect(last('expense_journey_ended')).toMatchObject({ outcome: 'abandoned', exit_via: 'switched_task', switched_to: 'statement_import' });
         await pick();
         expect(all('expense_journey_started')).toHaveLength(2);
@@ -661,6 +661,14 @@ describe('exits', () => {
         expect(second.journey_id).not.toBe(first.journey_id);
         expect(last('expense_capture_result')).toMatchObject({ journey_id: second.journey_id });
         expect(last('expense_capture_result')).not.toHaveProperty('after_journey_end');
+    });
+
+    it('Add an expense by hand: switched_task to manual_entry', async () => {
+        await renderScreen();
+        await act(async () => {
+            fireEvent.press(screen.getByTestId('scan-add-by-hand'));
+        });
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'abandoned', exit_via: 'switched_task', switched_to: 'manual_entry' });
     });
 
     it('back on the screen after the statement cross-link: the focus starts a new journey before any scan', async () => {
@@ -673,7 +681,7 @@ describe('exits', () => {
         expect(all('expense_journey_started')).toHaveLength(1);
 
         await act(async () => {
-            fireEvent.press(screen.getByLabelText('Scan a bank statement for a budget and subscription detection instead'));
+            fireEvent.press(screen.getByTestId('scan-analyse-statement-instead'));
         });
         await navigation.fire('blur');
         expect(last('expense_journey_ended')).toMatchObject({ exit_via: 'switched_task', switched_to: 'statement_import' });

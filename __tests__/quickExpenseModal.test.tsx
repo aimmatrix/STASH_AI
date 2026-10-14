@@ -157,7 +157,7 @@ describe('QuickExpenseModal', () => {
         render(<QuickExpenseModal visible onClose={onClose} />);
         await act(async () => {});
         expect(amountInput()).toBeTruthy();
-        fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
+        fireEvent.press(screen.getByRole('button', { name: 'Scan transactions' }));
         expect(onClose).toHaveBeenCalledTimes(1);
         expect(mockPush).toHaveBeenCalledWith('/scan-expenses');
     });
@@ -213,7 +213,7 @@ describe('QuickExpenseModal', () => {
 
     it('logs the scan tap before handing off to the scanner', async () => {
         await open();
-        fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
+        fireEvent.press(screen.getByRole('button', { name: 'Scan transactions' }));
         expect(Analytics.logSheetScanTapped).toHaveBeenCalledTimes(1);
     });
 
@@ -223,7 +223,7 @@ describe('QuickExpenseModal', () => {
     it('keeps both scan cards, inert, while access is still loading and no free scan is known', async () => {
         mockScanAccess = { loading: true, isPro: false, freeLeft: null, canScan: false };
         await open();
-        const bank = screen.getByRole('button', { name: 'Scan bank app' });
+        const bank = screen.getByRole('button', { name: 'Scan transactions' });
         expect(bank.props.accessibilityState.disabled).toBe(true);
         expect(screen.getByRole('button', { name: 'Scan receipt' }).props.accessibilityState.disabled).toBe(true);
         expect(screen.queryByText('Tired of typing? Screenshot it with Pro')).toBeNull();
@@ -235,7 +235,7 @@ describe('QuickExpenseModal', () => {
     it('a free scan known while Pro status loads: the cards work', async () => {
         mockScanAccess = { loading: true, isPro: false, freeLeft: 1, canScan: true };
         await open();
-        expect(screen.getByRole('button', { name: 'Scan bank app' }).props.accessibilityState.disabled).toBe(false);
+        expect(screen.getByRole('button', { name: 'Scan transactions' }).props.accessibilityState.disabled).toBe(false);
     });
 
     // A free scan left is unchanged: both cards (receipt scanning stays Pro,
@@ -245,7 +245,7 @@ describe('QuickExpenseModal', () => {
         await open();
         expect(screen.getByRole('button', { name: 'Scan receipt' })).toBeTruthy();
         expect(screen.queryByText('Tired of typing? Screenshot it with Pro')).toBeNull();
-        fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
+        fireEvent.press(screen.getByRole('button', { name: 'Scan transactions' }));
         expect(mockPush).toHaveBeenCalledWith('/scan-expenses');
         expect(mockOpenGlobalPaywall).not.toHaveBeenCalled();
     });
@@ -261,13 +261,13 @@ describe('QuickExpenseModal', () => {
         mockScanRefresh.mockImplementationOnce(() => new Promise<void>((resolve) => { finishRefresh = resolve; }));
         await open();
         expect(mockReadCachedAllowance).toHaveBeenCalledWith('u1');
-        expect(screen.queryByText('Scan bank app')).toBeNull();
+        expect(screen.queryByText('Scan transactions')).toBeNull();
         expect(screen.queryByText('Scan receipt')).toBeNull();
         expect(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' })).toBeTruthy();
         // The live read agrees; nothing moves.
         mockScanAccess = { loading: false, isPro: false, freeLeft: 0, canScan: false };
         await act(async () => { finishRefresh(); });
-        expect(screen.queryByText('Scan bank app')).toBeNull();
+        expect(screen.queryByText('Scan transactions')).toBeNull();
         expect(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' })).toBeTruthy();
     });
 
@@ -279,7 +279,7 @@ describe('QuickExpenseModal', () => {
         });
         await open();
         await act(async () => {});
-        expect(screen.getByRole('button', { name: 'Scan bank app' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Scan transactions' })).toBeTruthy();
     });
 
     // 2026-09-23: free scan used → no scan cards, only the Pro link, which
@@ -291,7 +291,7 @@ describe('QuickExpenseModal', () => {
         const onClose = jest.fn();
         render(<QuickExpenseModal visible onClose={onClose} />);
         await screen.findByText('Costa Coffee');
-        expect(screen.queryByText('Scan bank app')).toBeNull();
+        expect(screen.queryByText('Scan transactions')).toBeNull();
         expect(screen.queryByText('Scan receipt')).toBeNull();
         fireEvent.press(screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' }));
         expect(Analytics.scanUpsellTapped).toHaveBeenCalledWith({ surface: 'quick_add' });
@@ -1209,9 +1209,9 @@ describe('Quick Expense: the expense journey (analytics)', () => {
         expect(Analytics.transactionLogged).not.toHaveBeenCalled();
     });
 
-    it('Scan bank app hands the journey to the scanner: no end here, the scanner continues it', async () => {
+    it('Scan transactions hands the journey to the scanner: no end here, the scanner continues it', async () => {
         await open();
-        fireEvent.press(screen.getByRole('button', { name: 'Scan bank app' }));
+        fireEvent.press(screen.getByRole('button', { name: 'Scan transactions' }));
         expect(mockPush).toHaveBeenCalledWith('/scan-expenses');
         expect(names()).toEqual(['expense_journey_started']);
         const { beginExpenseJourney } = jest.requireActual('../lib/expenseJourney') as typeof import('../lib/expenseJourney');

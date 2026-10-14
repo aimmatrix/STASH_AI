@@ -126,8 +126,9 @@ describe('Money Scan: a preloaded audit is a fresh result without the scan', () 
     });
 
     it('only the Money Scan route accepts a handed-over audit, and the dashboard modal does not', () => {
-        expect(read('app/(tabs)/import.tsx')).toContain('<BankImportScreen acceptWebAudit />');
-        expect(read('app/(tabs)/index.tsx')).toContain('<BankImportScreen />');
+        expect(read('app/(tabs)/import.tsx')).toContain('<BankImportScreen acceptWebAudit onScanTransactions={handleScanTransactions} />');
+        expect(read('app/(tabs)/index.tsx')).toContain('<BankImportScreen onScanTransactions={handleImportScanTransactions} />');
+        expect(read('app/(tabs)/index.tsx')).not.toContain('<BankImportScreen acceptWebAudit');
         // Not before the Pro check, and not before the account's currency has
         // been read (it reads as GBP until then, which would pass the guard).
         expect(src).toContain('if (!acceptWebAudit || !user?.id || loadingPro || currencyLoading) return;');
