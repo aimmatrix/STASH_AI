@@ -86,3 +86,21 @@ bundle D (= live v191 + three-scans restore + name rule + R9; replies keep the l
 an old proxy ignores the id, a new proxy without the migration falls back to the legacy consume.
 
 Not native-verified: every Atlas change above (needs a signed-in account on the S09 simulators).
+
+## Prepared iOS candidate (14 Oct 2026, owner-requested after their own testing)
+
+| | |
+|---|---|
+| Source commit | `da3748c5` (`codex/session09-integration`), clean tree, no `.env` |
+| Served before prepare | iOS 2.3.3 group `054464c5` @ `ce0278de` (ancestor of the candidate: verified) |
+| Command | `npm run ota:prepare -- --platform ios` (exit 0; EAS production env, dotenv disabled, Metro cache cleared) |
+| Export dir | `dist/ota-8XXoAQ` (80 sealed files, platforms `["ios"]`, runtime 2.3.3) |
+| Launch bundle | `_expo/static/js/ios/index-909b4932ba941e5a2b4dba25bf6981f3.hbc`, sha256 `401f68315ad5911b…` |
+| Receipt | `ota-verified.json` sha256 `bbd1f91b41081abf…`, configuration hash `6d7ada5600b884f3…` |
+| Sentry | source maps uploaded, debug id `d2dd30f8-98e7-40c4-88f1-622dce260b88` |
+| Publish command (only after owner authorization) | `npm run ota:publish -- '/Users/ammad/Downloads/Projects/STASH_AI-session09/dist/ota-8XXoAQ' '<release message>'` |
+
+Before publishing: re-check that iOS still serves `ce0278de` (other sessions hold three-scans and currency OTA
+branches on the same runtime); if anything else was published, rebase and prepare again. Any source/config change
+requires a new preparation. Rollback: republish the previously served group `054464c5` through the authorized
+rollback path in docs/deploy/ota-safety.md. Android 2.3.1 is not covered by this candidate.
