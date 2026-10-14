@@ -9,7 +9,7 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, ShoppingBasket, Sparkles, Target } from 'lucide-react-native';
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronUp, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, ShoppingBasket, Sparkles, Target } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
@@ -59,6 +59,23 @@ import { AffordabilityResultCard } from '../../components/chat/AffordabilityResu
 import { parseAffordabilityResult } from '../../lib/affordabilityResult';
 import { ReplyFeedback } from '../../components/chat/ReplyFeedback';
 import { QueuedAskFooter } from '../../components/chat/QueuedAskFooter';
+import {
+    INITIAL_AUTO_ASK_STATE,
+    arm,
+    begin,
+    canFire,
+    createContextDeadline,
+    keepAsDraft,
+    retryNow,
+    settle,
+    statusFor,
+    type AskSource,
+    type AutoAskState,
+    type SendOutcome,
+} from '../../lib/atlasAutoAsk';
+import { atlasDiag } from '../../lib/atlasDiag';
+import { resolveStarter, startersFor } from '../../lib/atlasStarters';
+import { seedFromHandoffParams } from '../../lib/atlasHandoffSeeds';
 import { SolonVerdictBadge } from '../../components/chat/SolonVerdictBadge';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation, shouldSkipAdoptionReload, shouldWipeOnConversationChange, withOptimisticSend } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
@@ -603,6 +620,10 @@ export default function Chat() {
          * focus_memory_id while the chip is shown. Never auto-sends.
          */
         memory?: string;
+        /** Solon impulse "Discuss" hand-off (JSON); decoded by lib/atlasHandoffSeeds. */
+        solonImpulse?: string;
+        /** Dashboard Solon flag hand-off (JSON); decoded by lib/atlasHandoffSeeds. */
+        solonFlag?: string;
     }>();
     const shoppingListRef = useRef(params.shoppingList);
     shoppingListRef.current = params.shoppingList;
@@ -647,23 +668,69 @@ export default function Chat() {
     const { isOnline } = useNetwork();
     const [messages, setMessages] = useState<Message[]>([]);
     const [inputText, setInputText] = useState('');
-    const [queuedAsk, setQueuedAsk] = useState<string | null>(typeof params.ask === 'string' ? params.ask.trim() || null : null);
     const [contextError, setContextError] = useState(false);
-    // Holds a pending ?ask= deep-link question until it's auto-sent exactly once.
-    const autoAskRef = useRef<string | null>(null);
-    // Arm a one-shot auto-send. The text lives ONLY in queuedAsk (rendered as
-    // a pending user bubble + "Preparing…" footer) — never in the composer.
+    // One-shot question dispatcher (lib/atlasAutoAsk): starter chips, ?ask= deep
+    // links, handoff seeds and tap-to-retry all go through arm() and leave only
+    // via settle() / keepAsDraft(). askStateRef mirrors the state so effects and
+    // async settles read the latest value (setAsk keeps both in step).
+    const [askState, setAskState] = useState<AutoAskState>(() => {
+        const ask = typeof params.ask === 'string' ? params.ask.trim() : '';
+        if (!ask) return INITIAL_AUTO_ASK_STATE;
+        return arm(INITIAL_AUTO_ASK_STATE, { key: 'deep_link:0', text: ask, source: 'deep_link' }, Date.now()).state;
+    });
+    const askStateRef = useRef<AutoAskState>(askState);
+    const askSeqRef = useRef(0);
+    const setAsk = useCallback((next: AutoAskState) => {
+        askStateRef.current = next;
+        setAskState(next);
+    }, []);
+    // The bubble/footer render from the text; the dispatcher owns the lifecycle.
+    const queuedAsk = askState.queued?.text ?? null;
+    // Bumped whenever a send releases isSendingRef, so a 'busy' requeue (which
+    // waits on a ref the render cycle cannot see) always gets another chance.
+    const [sendIdleTick, setSendIdleTick] = useState(0);
+    // The context wait deadline (R3): true once an ask has waited 15 s for it.
+    const [contextSlow, setContextSlow] = useState(false);
+    const [deadlineEpoch, setDeadlineEpoch] = useState(0);
+    // Mirrors of state the stable armAutoAsk needs to read.
+    const inputTextRef = useRef('');
+    inputTextRef.current = inputText;
+    const personaRef = useRef(persona);
+    personaRef.current = persona;
+    // tap -> visible feedback timing (dev/diag only; ids and numbers, no text).
+    const tapMarkRef = useRef<{ intentId: string; t0: number } | null>(null);
+    // Arm a one-shot auto-send. The text lives ONLY in the dispatcher (rendered
+    // as a pending user bubble + status footer) — never in the composer.
     // "Discuss with Atlas" / a chip / a retry is a question the user already
     // asked, not a draft they are still writing; parking it in the input box
     // showed it twice (bubble + composer) until the context finished loading.
-    // The effect below hands it straight to sendMessage(text) once context is
-    // ready; "Keep as draft" is the only path that moves it into the composer.
-    const armAutoAsk = useCallback((text: string) => {
+    // The fire effect hands it to sendMessage(text) once context is ready;
+    // "Keep as draft" is the only path that moves it into the composer. A newer
+    // unsent ask replaces an older one; an ask already in flight is never
+    // replaced: the new text goes to an EMPTY composer, otherwise it is dropped.
+    const armAutoAsk = useCallback((text: string, source: AskSource, intentId?: string) => {
         const trimmed = text.trim();
         if (!trimmed) return;
-        autoAskRef.current = trimmed;
-        setQueuedAsk(trimmed);
-    }, []);
+        const key = `${source}:${++askSeqRef.current}`;
+        const res = arm(askStateRef.current, { key, text: trimmed, source, intentId }, Date.now());
+        if (res.accepted) {
+            setAsk(res.state);
+            atlasDiag('ask.arm', { route: personaRef.current, convId: currentConversationIdRef.current, requestKey: key, intentId });
+            if (res.replaced) {
+                atlasDiag('ask.drop', { route: personaRef.current, requestKey: res.replaced.key, intentId: res.replaced.intentId, outcome: 'replaced' });
+            }
+            return;
+        }
+        atlasDiag('ask.drop', { route: personaRef.current, requestKey: key, intentId, outcome: res.reason ?? 'rejected' });
+        if (res.reason === 'in_flight') {
+            if (!inputTextRef.current.trim()) {
+                setInputText(trimmed);
+                requestAnimationFrame(() => composerRef.current?.focus());
+            } else {
+                void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+            }
+        }
+    }, [setAsk]);
     // The composer, so a Solon starter chip can hand the user the keyboard.
     const composerRef = useRef<TextInput | null>(null);
     const [loading, setLoading] = useState(true);
@@ -691,7 +758,28 @@ export default function Chat() {
             activeRequestRef.current?.abort();
         };
     }, []);
+    const bumpIdle = useCallback(() => {
+        if (isMountedRef.current) setSendIdleTick((n) => n + 1);
+    }, []);
     const [context, setContext] = useState<FinancialContext | null>(null);
+    // Context fetch bookkeeping (see fetchContext): generation counter + the
+    // one in-flight call, so older results are dropped and focus reuses it.
+    const contextGenRef = useRef(0);
+    const contextInFlightRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
+    const contextOwnerRef = useRef<string | null>(null);
+    const contextJsonRef = useRef<string | null>(null);
+    const userId = user?.id ?? null;
+    // Skip the screen-wide setContext when a focus refetch produced identical
+    // data. A different user/persona never skips (owner key differs).
+    const commitContext = useCallback((next: FinancialContext) => {
+        const owner = `${userId}:${persona}`;
+        let json: string | null = null;
+        try { json = JSON.stringify(next); } catch { json = null; }
+        if (json !== null && contextOwnerRef.current === owner && contextJsonRef.current === json) return;
+        contextOwnerRef.current = owner;
+        contextJsonRef.current = json;
+        setContext(next);
+    }, [userId, persona]);
     // A4 — state (not just a ref) so the empty-state ListEmptyComponent
     // re-renders once the synthesized opener message has landed, instead of
     // flashing the persona intro card for one frame before the opener appears.
@@ -1103,9 +1191,13 @@ export default function Chat() {
     };
 
     // Fetch financial context — called on focus and after mutations (e.g. adding a pot)
-    const fetchContext = useCallback(async () => {
-                if (!user) return;
-                setContextError(false);
+    // Implementation. `gen` is the generation this call belongs to: every
+    // state write below goes through live(), so a result from an older call (or
+    // from another user / persona) can never land after a newer one started.
+    const fetchContextImpl = useCallback(async (gen: number) => {
+                if (!userId) return;
+                const live = () => gen === contextGenRef.current && isMountedRef.current;
+                if (live()) setContextError(false);
 
                 // Entitlement resolves independently of the context queries and
                 // gates visible chrome (the Nearby pin's lock). Run it
@@ -1125,7 +1217,7 @@ export default function Chat() {
                             // Not Pro — enforce limits and reset UI
                             const remaining = Math.max(0, atlasStatus.limit - atlasStatus.used);
                             setAtlasRemaining(remaining);
-                            const introSeen = await AsyncStorage.getItem(`${ATLAS_INTRO_KEY}_${user.id}`);
+                            const introSeen = await AsyncStorage.getItem(`${ATLAS_INTRO_KEY}_${userId}`);
                             if (!introSeen) {
                                 setAtlasIntroVisible(true);
                             }
@@ -1157,11 +1249,11 @@ export default function Chat() {
                     historyStart.setMonth(historyStart.getMonth() - 2, 1);
                     historyStart.setHours(0, 0, 0, 0);
                     const enrichment = Promise.all([
-                        fetchCashflowForChatContext(user.id),
-                        fetchNetWorthForChatContext(user.id),
+                        fetchCashflowForChatContext(userId),
+                        fetchNetWorthForChatContext(userId),
                         supabase.from('transactions')
                             .select('amount, category, created_at, merchant, description, currency_code, bank_account_id, exclude_from_budget')
-                            .eq('user_id', user.id).lt('amount', 0).gte('created_at', historyStart.toISOString()),
+                            .eq('user_id', userId).lt('amount', 0).gte('created_at', historyStart.toISOString()),
                     ]);
                     // Fetch all data in parallel
                     const fourteenDaysAgo = new Date();
@@ -1170,12 +1262,12 @@ export default function Chat() {
                         supabase
                             .from('profiles')
                             .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, income_mode')
-                            .eq('id', user.id)
+                            .eq('id', userId)
                             .single(),
                         supabase
                             .from('pots')
                             .select('name, amount_locked')
-                            .eq('user_id', user.id)
+                            .eq('user_id', userId)
                             .neq('goal_type', 'debt_payoff'),
                         // Owned + joined-shared goals (see lib/aiGoalsFetch) — same
                         // fetch as the voice-call context (lib/atlasContext.ts) so
@@ -1189,20 +1281,20 @@ export default function Chat() {
                         // predates the column) and `is_shared` decides whether
                         // it is read from the goal row or the viewer's prefs.
                         fetchGoalsForAiContext<{ id: string; user_id: string; name: string; target_amount: number; current_amount: number; target_date: string | null; is_shared?: boolean | null; priority?: string | null; currency_code?: string | null }>(
-                            user.id,
+                            userId,
                             'id, user_id, name, target_amount, current_amount, target_date, is_shared',
                             ['priority', 'currency_code'],
                         ),
                         supabase
                             .from('obligations')
                             .select('name, total_amount, next_due_date, frequency')
-                            .eq('user_id', user.id)
+                            .eq('user_id', userId)
                             .eq('is_active', true)
                             .order('next_due_date', { ascending: true }),
                         supabase
                             .from('subscriptions')
                             .select('merchant, amount, cycle')
-                            .eq('user_id', user.id)
+                            .eq('user_id', userId)
                             .eq('is_active', true),
                         // Credit cards live in bank_accounts with account_type='CREDIT_CARD'.
                         // We only want non-hidden cards. balance_minor here is DEBT, not cash.
@@ -1212,7 +1304,7 @@ export default function Chat() {
                         supabase
                             .from('bank_accounts')
                             .select('id, account_name, card_name, card_network, account_number_last4, is_manual, currency, balance_minor, credit_limit_minor, available_credit_minor, payment_due_date, minimum_payment_minor, last_statement_balance_minor, last_statement_date, apr')
-                            .eq('user_id', user.id)
+                            .eq('user_id', userId)
                             .eq('account_type', 'CREDIT_CARD')
                             .eq('is_hidden', false),
                         // Active smart card alerts — undismissed, last 14d.
@@ -1221,7 +1313,7 @@ export default function Chat() {
                         supabase
                             .from('card_alerts')
                             .select('alert_type, severity, title, body')
-                            .eq('user_id', user.id)
+                            .eq('user_id', userId)
                             .is('dismissed_at', null)
                             .gte('created_at', fourteenDaysAgo.toISOString())
                             .order('created_at', { ascending: false }),
@@ -1234,7 +1326,7 @@ export default function Chat() {
                         supabase
                             .from('bank_accounts')
                             .select('id, account_name, account_type, account_number_last4, is_manual, currency, balance_minor, overdraft_minor, apr, bank_connections(institution_name)')
-                            .eq('user_id', user.id)
+                            .eq('user_id', userId)
                             .neq('account_type', 'CREDIT_CARD')
                             .neq('account_type', 'DEBIT_CARD')
                             .eq('is_hidden', false),
@@ -1247,7 +1339,7 @@ export default function Chat() {
                         supabase
                             .from('bank_accounts')
                             .select('id, account_name, card_name, card_network, account_number_last4, is_manual, currency, balance_minor, available_balance_minor, bank_connections(institution_name)')
-                            .eq('user_id', user.id)
+                            .eq('user_id', userId)
                             .eq('account_type', 'DEBIT_CARD')
                             .eq('is_hidden', false),
                         // Debt pots — the pots query above deliberately EXCLUDES
@@ -1258,7 +1350,7 @@ export default function Chat() {
                         supabase
                             .from('pots')
                             .select('id, name, amount_locked, interest_rate, minimum_payment, strategy')
-                            .eq('user_id', user.id)
+                            .eq('user_id', userId)
                             .eq('goal_type', 'debt_payoff'),
                     ]);
 
@@ -1364,7 +1456,7 @@ export default function Chat() {
                     // Fails closed like the dashboard: no inputs = no derived figure.
                     let stsInputs: LoadedSafeToSpendInputs | null = null;
                     try {
-                        stsInputs = await loadSafeToSpendInputs(supabase, user.id, { now });
+                        stsInputs = await loadSafeToSpendInputs(supabase, userId, { now });
                     } catch (stsError) {
                         if (__DEV__) console.warn('fetchContext: safe-to-spend inputs failed:', stsError);
                     }
@@ -1386,7 +1478,7 @@ export default function Chat() {
                     // co-members' money — counting it would overstate what THIS
                     // user has put away.
                     const goalContributions = goals
-                        ?.filter(g => g.user_id === user.id)
+                        ?.filter(g => g.user_id === userId)
                         .reduce((sum, g) => sum + g.current_amount, 0) ?? 0;
 
                     // Wallet balance — shared rule (see lib/wallet.ts).
@@ -1406,7 +1498,7 @@ export default function Chat() {
                     // (lib/safeToSpend.ts), identical to the dashboard
                     // (useDashboardData) and useChatContext so Atlas can never
                     // report a different figure than the dashboard.
-                    const activeRunway = await loadActiveRunwayState(user.id, true);
+                    const activeRunway = await loadActiveRunwayState(userId, true);
                     const derivedSafe = activeRunway || !stsInputs
                         ? null
                         : computeSafeToSpend(stsInputs, now);
@@ -1431,7 +1523,7 @@ export default function Chat() {
                     const goalHoldPerDay = goalHoldPerDayForAtlas(derivedSafe, reserveForTargets);
                     // The viewer's accepted goal plans + checked capacity, so Atlas
                     // explains code-computed amounts instead of inventing them.
-                    const goalPlans = await fetchGoalPlans(user.id, (goals ?? []).map((g) => g.id));
+                    const goalPlans = await fetchGoalPlans(userId, (goals ?? []).map((g) => g.id));
                     const goalPlanFacts = goalPlanFactsForAtlas({
                         goals: goals ?? [],
                         plans: goalPlans,
@@ -1523,7 +1615,7 @@ export default function Chat() {
                         const { data: cardTxData } = await supabase
                             .from('transactions')
                             .select('amount, category, bank_account_id')
-                            .eq('user_id', user.id)
+                            .eq('user_id', userId)
                             .in('bank_account_id', allCardIds)
                             .lt('amount', 0)
                             .gte('created_at', thirtyDaysAgo.toISOString());
@@ -1698,7 +1790,8 @@ export default function Chat() {
                         { now },
                     );
 
-                    setContext({
+                    if (!live()) return;
+                    commitContext({
                         spendingReviewThreeMonths: historyResult.error ? undefined : buildSpendingReview(historyTx ?? [], profile?.currency_code ?? 'USD', now, 3),
                         spendingReview: historyResult.error ? undefined : buildSpendingReview(historyTx ?? [], profile?.currency_code ?? 'USD', now),
                         hasActiveRunway: !!activeRunway,
@@ -1786,12 +1879,36 @@ export default function Chat() {
                         merchantAverages,
                     });
                 } catch (error) {
-                    setContextError(true);
+                    if (live()) setContextError(true);
                     if (__DEV__) console.error('Error fetching context:', error);
                 }
 
                 await proRefresh;
-    }, [user, persona]);
+    }, [userId, persona, commitContext]);
+
+    // Single-flight + generation wrapper (R2/R8). A focus (or Retry) while a
+    // fetch for the SAME user+persona is in flight reuses it; a different
+    // user/persona bumps the generation so the older result is discarded.
+    const fetchContext = useCallback((): Promise<void> => {
+        if (!userId) return Promise.resolve();
+        const key = `${userId}:${persona}`;
+        const inflight = contextInFlightRef.current;
+        if (inflight && inflight.key === key) return inflight.promise;
+        const gen = ++contextGenRef.current;
+        const startedAt = Date.now();
+        const promise: Promise<void> = fetchContextImpl(gen)
+            .then(() => {
+                atlasDiag('context.fetch', { route: persona, gen, ms: Date.now() - startedAt, outcome: gen === contextGenRef.current ? 'ok' : 'superseded' });
+            })
+            .catch(() => {
+                atlasDiag('context.fetch', { route: persona, gen, ms: Date.now() - startedAt, outcome: 'error' });
+            })
+            .finally(() => {
+                if (contextInFlightRef.current?.promise === promise) contextInFlightRef.current = null;
+            });
+        contextInFlightRef.current = { key, promise };
+        return promise;
+    }, [userId, persona, fetchContextImpl]);
 
     // Re-fetch whenever the screen gains focus
     useFocusEffect(useCallback(() => { fetchContext(); }, [fetchContext]));
@@ -2364,8 +2481,16 @@ export default function Chat() {
     };
 
     // Core send logic — called both by sendMessage and the last-message confirm modal
-    const executeSend = async (userMessage: string) => {
-        if (!context) { isSendingRef.current = false; return; } // Guard against null context
+    // `onAccepted` runs in the SAME synchronous block that adds the optimistic
+    // bubble, so a queued ask hands over to the real bubble in one render (never
+    // both, never neither).
+    const executeSend = async (userMessage: string, onAccepted?: () => void) => {
+        // Unreachable from sendMessage (it checks first); never a silent no-op.
+        if (!context) {
+            atlasDiag('send.no_context', { route: persona, convId: currentConversationIdRef.current });
+            isSendingRef.current = false; bumpIdle();
+            return;
+        }
         const requestVersion = ++requestVersionRef.current;
         // Consume the roast flag SYNCHRONOUSLY on entry: this turn is (or isn't)
         // a roast, and the next one must not inherit it — even if this send
@@ -2378,7 +2503,7 @@ export default function Chat() {
         // The user left the screen during sendMessage's entitlement preflight
         // (RevenueCat sync + quota check): nothing has been written yet, so
         // there is nothing to do, and above all no AI request to start.
-        if (!isMountedRef.current) { isSendingRef.current = false; return; }
+        if (!isMountedRef.current) { isSendingRef.current = false; bumpIdle(); return; }
         // Register the controller FIRST, before any await below. It used to be
         // created only after the conversation + user-message saves, so an unmount
         // (activeRequestRef was still null) during those saves could not cancel
@@ -2415,7 +2540,7 @@ export default function Chat() {
         // instead of stacking a duplicate next to it.
         if (stillCurrent()) setMessages(prev => withOptimisticSend(prev, optimisticMsg));
 
-        setQueuedAsk(null);
+        onAccepted?.();
 
         let convId = currentConversationId;
         let newlyCreatedConvId: string | null = null;
@@ -3090,7 +3215,7 @@ export default function Chat() {
             if (activeRequestRef.current === requestController) activeRequestRef.current = null;
             setCancellableRequest(current => (current === requestController ? null : current));
             setSending(false);
-            isSendingRef.current = false;
+            isSendingRef.current = false; bumpIdle();
             if (newlyCreatedConvId && stillCurrent()) { adoptedConversationIdRef.current = newlyCreatedConvId; skipReloadConversationIdRef.current = newlyCreatedConvId; setCurrentConversationId(newlyCreatedConvId); setHasMoreOlder(false); }
         }
     };
@@ -3362,9 +3487,9 @@ export default function Chat() {
             appendCheckinBubble(t('checkin_scan_failed'));
         } finally {
             setSending(false);
-            isSendingRef.current = false;
+            isSendingRef.current = false; bumpIdle();
         }
-    }, [sending, appendCheckinBubble, runCheckinAdvice, showCheckinGate, endCheckinInterview, openCamera, t]);
+    }, [sending, appendCheckinBubble, runCheckinAdvice, showCheckinGate, endCheckinInterview, openCamera, t, bumpIdle]);
 
     // Deep link: stashai://assistant/atlas?checkin=<uuid>.
     //
@@ -3496,30 +3621,48 @@ export default function Chat() {
     // `textOverride` is set by the one-shot auto-send (deep link / chip /
     // retry); a typed send reads the composer. The Send button passes the
     // press event here, hence the typeof guard rather than a truthiness check.
-    const sendMessage = useCallback(async (textOverride?: unknown) => {
+    const sendMessage = useCallback(async (textOverride?: unknown, opts?: { askKey?: string }): Promise<SendOutcome> => {
         const fromQueue = typeof textOverride === 'string';
         const userMessage = (fromQueue ? textOverride : inputText).trim();
-        if (!userMessage || sending || !context) return;
+        const done = (outcome: SendOutcome): SendOutcome => {
+            atlasDiag('send.outcome', { route: persona, convId: currentConversationIdRef.current, requestKey: opts?.askKey, outcome });
+            return outcome;
+        };
+        if (!userMessage) return done('empty');
+        if (sending) return done('busy');
+        if (!context) return done('no_context');
         // Pre-flight connectivity check — a known-offline device gets a clear
         // answer with the draft intact, instead of a 30s spinner ending in a
         // string-sniffed network error. Debounced isOnline can read stale-true;
         // that case still lands in the existing error path unchanged.
         if (!isOnline) {
-            // A queued question never touched the composer — put it there so
-            // the alert's "still in the box" is true and nothing is lost.
-            if (fromQueue) setInputText(userMessage);
-            Alert.alert(
-                translateUiString('No internet connection'),
-                translateUiString("Atlas needs a connection to reply. Your message is still in the box — send it once you're back online."),
-            );
-            return;
+            // A queued question stays queued (the footer already says so and
+            // it fires on reconnect): no alert, no draft move. Only the composer
+            // path alerts, where the text is genuinely still in the box.
+            if (!fromQueue) {
+                Alert.alert(
+                    translateUiString('No internet connection'),
+                    translateUiString("Atlas needs a connection to reply. Your message is still in the box — send it once you're back online."),
+                );
+            }
+            return done('offline');
         }
         // A1 — synchronous guard against a fast double-tap. `sending` state
         // hasn't flipped yet at this point (executeSend sets it after two
         // awaits below), so a second tap landing in that window would
         // otherwise slip past the check above.
-        if (isSendingRef.current) return;
+        if (isSendingRef.current) return done('busy');
         isSendingRef.current = true;
+
+        // Settle the queued ask as 'started' the moment the optimistic bubble
+        // is added (executeSend calls this in the same sync block), so the
+        // queued bubble and the real one swap in one render.
+        let accepted = false;
+        const onAccepted = () => {
+            accepted = true;
+            const key = opts?.askKey;
+            if (key && isMountedRef.current) setAsk(settle(askStateRef.current, key, 'started'));
+        };
 
         try {
         // Check-in interview — Atlas asked a question, so this message is the
@@ -3538,19 +3681,19 @@ export default function Chat() {
                 conversation_id: currentConversationIdRef.current ?? undefined,
             }, ...prev]);
             await runCheckinAdvice(interviewCheckin, parseCheckinItems(userMessage), 'text');
-            return;
+            return done('handled_locally');
         }
 
         // Live Pro check — always re-check RevenueCat on every send
         const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
         // Left the screen during the preflight: send nothing (the `finally`
         // below releases the double-tap guard). executeSend re-checks too.
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current) return done('failed');
         setIsPro(liveIsPro);
 
         // Check Atlas message limit for free users
         const atlasCheck = await canUseAtlas();
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current) return done('failed');
         setAtlasResetAt(atlasCheck.resetAt);
         if (!atlasCheck.allowed) {
             // The per-message cap is the most common paywall trigger; instrument
@@ -3565,7 +3708,7 @@ export default function Chat() {
                 setPaywallVisible(true);
             }
             setAtlasRemaining(0);
-            isSendingRef.current = false;
+            isSendingRef.current = false; bumpIdle();
             // Refused send: the composer is about to give way to the Pro panel,
             // so a draft there would be invisible. Hold the question above the
             // panel instead; it sends when they go Pro.
@@ -3574,7 +3717,7 @@ export default function Chat() {
             // This send is abandoned, so the roast flag must not survive into
             // whatever the user types next.
             roastModeRef.current = false;
-            return;
+            return done('refused_quota');
         }
 
         if (atlasCheck.limit !== Infinity) {
@@ -3586,17 +3729,25 @@ export default function Chat() {
             setAtlasRemaining(Math.max(0, remaining - 1));
         }
 
-        await executeSend(userMessage);
+        await executeSend(userMessage, onAccepted);
+        // executeSend only declines before it adds the bubble (screen left, or
+        // the context vanished): report that honestly instead of 'started'.
+        if (!accepted) return done(isMountedRef.current ? 'no_context' : 'failed');
+        return done('started');
+        } catch (error) {
+            // Same as before (the promise rejects); the fire effect turns this
+            // into a recovered draft rather than a silent drop.
+            atlasDiag('send.outcome', { route: persona, convId: currentConversationIdRef.current, requestKey: opts?.askKey, outcome: 'failed' });
+            throw error;
         } finally {
-            setQueuedAsk(null);
             // A rejected RevenueCat sync / quota check above must never leave
             // the double-tap guard latched — that would silently block every
             // future send until remount. Redundant with executeSend's own
             // reset on the happy path; setting false twice is harmless.
-            isSendingRef.current = false;
+            isSendingRef.current = false; bumpIdle();
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [inputText, sending, context, user, messages, currentConversationId, createNewConversation, saveMessage, isOnline, isPro]);
+    }, [inputText, sending, context, user, messages, currentConversationId, createNewConversation, saveMessage, isOnline, isPro, persona, setAsk, bumpIdle]);
 
     // They went Pro with a question held → send it through the normal path.
     // The ref remembers the one we auto-sent, so a second refusal of the same
@@ -3631,76 +3782,132 @@ export default function Chat() {
     // Solon if I should buy this" lands as a real message instead of just
     // opening an empty chat. The composer stays empty throughout.
     //
-    // Capture the param once and clear it from the URL so navigating back
-    // doesn't re-send.
+    // Capture the param and clear it from the URL so navigating back doesn't
+    // re-send. A newer ask replaces an unsent one (newest intent wins). The
+    // initial ?ask= already seeded askState, so the same text is not re-armed.
     useEffect(() => {
         const ask = typeof params.ask === 'string' ? params.ask.trim() : '';
-        if (ask && autoAskRef.current === null) {
-            armAutoAsk(ask);
-            try { router.setParams({ ask: '' } as never); } catch { /* non-fatal */ }
-        }
+        if (!ask) return;
+        const q = askStateRef.current.queued;
+        if (!(q && q.source === 'deep_link' && q.text === ask)) armAutoAsk(ask, 'deep_link');
+        try { router.setParams({ ask: '' } as never); } catch { /* non-fatal */ }
     }, [params.ask, armAutoAsk]);
 
-    // Fire the auto-ask exactly once, after the financial context is ready
-    // (which sendMessage requires). The text goes to sendMessage directly —
-    // never via the composer. sendMessage applies the usual gating, so a free
-    // user over their limit sees the paywall rather than a silent send.
-    // queuedAsk is in the deps so arming (a ref write) re-runs this effect.
+    // Solon hand-offs (R5): the dashboard Solon flags push ?solonFlag=, the
+    // impulse modal's "Discuss" pushes ?solonImpulse=. Decoded into ONE
+    // localized question (needs the currency symbol, so it waits for context
+    // rather than dropping the param), armed once per distinct value, and the
+    // params are cleared so back/forward cannot re-send. Persona stays as routed.
+    const handoffSeenRef = useRef<string | null>(null);
     useEffect(() => {
-        if (autoAskRef.current && context && isOnline && !sending) {
-            const firing = autoAskRef.current;
-            autoAskRef.current = null;
-            // Arm the roast flag in the SAME tick as the send it belongs to, and
-            // only when the text actually going out is the roast seed. The heat
-            // rides along on exactly the same condition — arming it any earlier
-            // would let it survive into a send that isn't the roast.
-            if (pendingRoastSeedRef.current !== null) {
-                const isRoastSeed = pendingRoastSeedRef.current === firing;
-                roastModeRef.current = isRoastSeed;
-                if (isRoastSeed) {
-                    // The pending level is always written alongside the seed; the
-                    // fallback only guards against a future caller breaking that
-                    // invariant — better a default heat than silently reusing the
-                    // previous roast's.
-                    roastLevelRef.current = pendingRoastLevelRef.current ?? DEFAULT_ROAST_LEVEL;
-                }
-                pendingRoastSeedRef.current = null;
-                pendingRoastLevelRef.current = null;
-            }
-            void sendMessage(firing);
+        const impulse = typeof params.solonImpulse === 'string' ? params.solonImpulse : '';
+        const flag = typeof params.solonFlag === 'string' ? params.solonFlag : '';
+        if (!impulse && !flag) return;
+        const sig = `${impulse}\u0000${flag}`;
+        if (handoffSeenRef.current === sig) {
+            try { router.setParams({ solonImpulse: '', solonFlag: '' } as never); } catch { /* non-fatal */ }
+            return;
         }
-    }, [context, isOnline, sending, queuedAsk, sendMessage]);
+        const symbol = context?.currencySymbol;
+        if (!symbol) return; // wait for the context; the param stays until then
+        handoffSeenRef.current = sig;
+        const seeded = seedFromHandoffParams(
+            { solonImpulse: impulse || undefined, solonFlag: flag || undefined },
+            { currencySymbol: symbol },
+        );
+        try { router.setParams({ solonImpulse: '', solonFlag: '' } as never); } catch { /* non-fatal */ }
+        if (seeded) armAutoAsk(seeded.text, 'handoff', seeded.intentId);
+        else atlasDiag('ask.drop', { route: persona, outcome: 'handoff_unparsed' });
+    }, [params.solonImpulse, params.solonFlag, context?.currencySymbol, armAutoAsk, persona]);
 
-    // "Ask your coach" suggested prompts on the empty thread — the persistent
-    // "ask AI for help" habit that keeps users coming back. Tapping one arms the
-    // same one-shot auto-send the ?ask= deep-link uses, so it flows through the
-    // normal gated sendMessage path (free-cap + paywall handled, no raw error).
-    // Two, not three: "Can I afford a night out this weekend?" moved out to
-    // become the "Can I afford…" starter above — Atlas's number-one real
-    // question per the Sep 2026 launch review, so it leads the whole list
-    // instead of hiding in this one. With "Can I afford…", "Find me money"
-    // and "Roast my spending" ahead of these two, the list stays five rows,
-    // which is what fits above the keyboard without scrolling. Every prompt
-    // is fully readable.
-    const coachPromptChips = useMemo(() => [
-        'What can I spend today without breaking anything?',
-        'Give me one money win I can do this week.',
-    ], []);
-    const handlePromptChip = useCallback((chipEn: string, index: number) => {
-        const text = translateUiString(chipEn);
-        try { Analytics.coachEmptyPromptTapped({ chip: chipEn, position: index + 1, persona: 'atlas' }); } catch { /* best-effort */ }
-        armAutoAsk(text);
-    }, [armAutoAsk]);
-    // The new #1 starter: Atlas's most common real question ("can I afford
-    // X") needs the item and the price a chip can't know, so — like Solon's
-    // "Should I buy…" — it hands the user the composer mid-sentence instead
-    // of auto-sending.
-    const handleAffordStarter = useCallback(() => {
-        try { Analytics.coachEmptyPromptTapped({ chip: 'Can I afford…', position: 1, persona: 'atlas' }); } catch { /* best-effort */ }
-        const text = translateUiString('Can I afford ');
-        setInputText(text);
-        requestAnimationFrame(() => composerRef.current?.focus());
-    }, []);
+    // Fire the queued ask once it can go: money context ready, online, no other
+    // send running. The dispatcher HOLDS the ask while it is in flight and only
+    // settle() (by key) removes it, so a refusal ('busy' / 'no_context' /
+    // 'offline') re-queues instead of vanishing. sendIdleTick wakes this up when
+    // a send releases isSendingRef (a ref the render cycle cannot see).
+    // sendMessage applies the usual gating, so a free user over their limit sees
+    // the paywall rather than a silent send.
+    useEffect(() => {
+        const st = askStateRef.current; // ref, not the closure: StrictMode runs this twice
+        const env = { contextReady: !!context, online: isOnline, busy: sending || isSendingRef.current };
+        if (!canFire(st, env)) return;
+        const b = begin(st);
+        if (!b.ask) return;
+        const ask = b.ask;
+        setAsk(b.state);
+        atlasDiag('ask.begin', { route: persona, convId: currentConversationIdRef.current, requestKey: ask.key, intentId: ask.intentId, gen: ask.attempts });
+        // Arm the roast flag in the SAME tick as the send it belongs to, and
+        // only when the text actually going out is the roast seed. The heat
+        // rides along on exactly the same condition — arming it any earlier
+        // would let it survive into a send that isn't the roast.
+        if (pendingRoastSeedRef.current !== null) {
+            const isRoastSeed = pendingRoastSeedRef.current === ask.text;
+            roastModeRef.current = isRoastSeed;
+            if (isRoastSeed) {
+                // The pending level is always written alongside the seed; the
+                // fallback only guards against a future caller breaking that
+                // invariant — better a default heat than silently reusing the
+                // previous roast's.
+                roastLevelRef.current = pendingRoastLevelRef.current ?? DEFAULT_ROAST_LEVEL;
+            }
+            pendingRoastSeedRef.current = null;
+            pendingRoastLevelRef.current = null;
+        }
+        const t0 = Date.now();
+        void (async () => {
+            let outcome: SendOutcome;
+            try {
+                outcome = await sendMessage(ask.text, { askKey: ask.key });
+            } catch {
+                outcome = 'failed';
+            }
+            if (!isMountedRef.current) return; // no setState after unmount
+            const cur = askStateRef.current;
+            const stillOurs = cur.inFlightKey === ask.key;
+            atlasDiag('ask.settle', { route: personaRef.current, requestKey: ask.key, intentId: ask.intentId, outcome, ms: Date.now() - t0 });
+            setAsk(settle(cur, ask.key, outcome));
+            // A throw before the optimistic bubble existed (e.g. the entitlement
+            // check rejected) would otherwise lose the question silently: hand
+            // it back as a draft when the composer is free.
+            if (outcome === 'failed' && stillOurs && !inputTextRef.current.trim()) {
+                setInputText(ask.text);
+            }
+        })();
+    }, [askState, context, isOnline, sending, sendIdleTick, sendMessage, setAsk, persona]);
+
+    // R3: an ask that has waited 15 s for the money context flips the footer to
+    // "could not load" + Retry. Cancelled when the context lands, the ask goes,
+    // or the screen unmounts; a later success still sends without user action.
+    const hasContext = !!context;
+    const hasQueuedAsk = !!askState.queued;
+    useEffect(() => {
+        if (hasContext) { setContextSlow(false); return; }
+        if (!hasQueuedAsk) return;
+        setContextSlow(false);
+        return createContextDeadline(15000, () => setContextSlow(true));
+    }, [hasContext, hasQueuedAsk, deadlineEpoch]);
+
+    const askStatus = statusFor(askState, {
+        contextReady: hasContext,
+        online: isOnline,
+        busy: false,
+        contextError,
+        contextSlow,
+    });
+    const handleAskRetry = useCallback(() => {
+        setContextSlow(false);
+        setDeadlineEpoch((n) => n + 1);
+        setAsk(retryNow(askStateRef.current));
+        void fetchContext();
+    }, [setAsk, fetchContext]);
+    const handleAskKeepDraft = useCallback(() => {
+        const r = keepAsDraft(askStateRef.current);
+        if (r.draft === null) return;
+        setAsk(r.state);
+        atlasDiag('ask.drop', { route: personaRef.current, outcome: 'kept_as_draft' });
+        const draft = r.draft;
+        setInputText((cur) => (cur.trim() ? `${cur.trim()} ${draft}` : draft));
+    }, [setAsk]);
 
     // Tap-to-retry on a failed AI turn. The user's question was already saved
     // before the model call failed, so a naive "put it back in the composer"
@@ -3710,46 +3917,14 @@ export default function Chat() {
     // same one-shot auto-send the deep link and chips use, so the retry still
     // goes through every gate in sendMessage.
     const handleRetryTurn = useCallback((retry: { userMessageId: string; text: string }, errorId: string) => {
-        if (sending) return;
+        if (sending || isSendingRef.current) return;
         try { Analytics.chatRetryTapped({ persona }); } catch { /* best-effort */ }
         setMessages(prev => prev.filter(m => m.id !== errorId && m.id !== retry.userMessageId));
         void supabase.from('chat_history').delete().eq('id', retry.userMessageId).then(({ error }) => {
             if (error && __DEV__) console.warn('[chat] could not delete orphaned user message', error.message);
         });
-        armAutoAsk(retry.text);
+        armAutoAsk(retry.text, 'retry');
     }, [sending, persona, armAutoAsk]);
-
-    // Solon's version of the strip. The persona's whole premise is "run a
-    // spend past me", yet a fresh Solon thread used to offer no way to do that
-    // in one tap. Two kinds of chip: a STARTER drops a half-sentence into the
-    // composer and hands the user the keyboard (Solon needs the item and the
-    // price, and a chip can't know them); a QUESTION is complete and auto-sends
-    // through the same gated path as the Atlas chips.
-    const solonPromptChips = useMemo<readonly { label: string; text: string; starter: boolean }[]>(() => [
-        { label: 'Should I buy…', text: 'Should I buy ', starter: true },
-        { label: 'Talk me out of…', text: 'Talk me out of spending ', starter: true },
-        { label: 'I just spent…', text: 'I just spent ', starter: true },
-        { label: "What's my biggest money leak right now?", text: "What's my biggest money leak right now?", starter: false },
-        { label: 'How am I doing this month?', text: 'How am I doing this month?', starter: false },
-    ], []);
-    // Starters live in the thread body, under the opener, as a quiet list —
-    // not chips pinned to the keyboard. Same visibility rule the strip had:
-    // fresh thread, nothing in flight, nothing typed.
-    const showStarters = !queuedAsk && messages.length <= 1 && !sending && !inputText.trim();
-    const handleSolonChip = useCallback((chip: { label: string; text: string; starter: boolean }, index: number) => {
-        try {
-            Analytics.coachEmptyPromptTapped({ chip: chip.label, position: index + 1, persona: 'solon' });
-        } catch { /* best-effort */ }
-        const text = translateUiString(chip.text);
-        if (chip.starter) {
-            setInputText(text);
-            // Next frame: the composer may still be disabled by `sending` or
-            // an unmounted keyboard; focusing synchronously can be a no-op.
-            requestAnimationFrame(() => composerRef.current?.focus());
-            return;
-        }
-        armAutoAsk(text);
-    }, [armAutoAsk]);
 
     // ── "Find me money" quick action ────────────────────────────────────────
     //
@@ -3798,7 +3973,7 @@ export default function Chat() {
             Alert.alert(translateUiString('Atlas'), t('find_money_failed'));
         } finally {
             setSending(false);
-            isSendingRef.current = false;
+            isSendingRef.current = false; bumpIdle();
             // Free users just spent one of their five — keep the counter honest.
             if (isPro !== true) {
                 try {
@@ -3810,7 +3985,7 @@ export default function Chat() {
                 } catch { /* non-fatal */ }
             }
         }
-    }, [user?.id, currentConversationId, isPro, t]);
+    }, [user?.id, currentConversationId, isPro, t, bumpIdle]);
 
     // Deep link: stashai://assistant/atlas?findMoney=1 (from the hub's CTA).
     // Fires exactly once, and only after the financial context has loaded — the
@@ -3873,7 +4048,7 @@ export default function Chat() {
             const seed = translateUiString('Roast my spending');
             pendingRoastSeedRef.current = seed;
             pendingRoastLevelRef.current = level;
-            armAutoAsk(seed);
+            armAutoAsk(seed, source === 'chat_chip' ? 'starter' : 'deep_link', 'atlas.roast');
         } finally {
             roastPreparingRef.current = false;
             setRoastPreparing(false);
@@ -4032,6 +4207,63 @@ export default function Chat() {
 
     // Roast tail CTAs. No agentic actions system — these are plain navigations
     // and one seeded follow-up question.
+    // ── Starters (R4/R6) ────────────────────────────────────────────────────
+    //
+    // Rows come from the intent registry (lib/atlasStarters): routing and
+    // analytics use the stable id; the label and the text that is inserted or
+    // sent are the English source run through the translation system, so a
+    // Dutch user never sends English. prefill -> composer + keyboard (nothing
+    // sends); send -> the queued, gated path; action -> the dedicated flow.
+    const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+    const starterRows = useMemo(
+        () => startersFor(persona).map((st) => resolveStarter(st)),
+        // `language` re-resolves the labels when the app language changes.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [persona, language],
+    );
+    const handleStarter = useCallback((row: (typeof starterRows)[number], position: number) => {
+        try {
+            // `chip` is the stable intent id (not the localized label).
+            Analytics.coachEmptyPromptTapped({ chip: row.id, position, persona });
+        } catch { /* best-effort */ }
+        setSuggestionsOpen(false);
+        if (row.kind === 'action') {
+            if (row.id === 'atlas.find_money') void handleFindMoney();
+            else if (row.id === 'atlas.roast') void handleRoast('chat_chip');
+            return;
+        }
+        tapMarkRef.current = { intentId: row.id, t0: Date.now() };
+        if (row.kind === 'prefill') {
+            setInputText(row.text);
+            // Next frame: the composer may still be disabled by `sending` or
+            // an unmounted keyboard; focusing synchronously can be a no-op.
+            requestAnimationFrame(() => composerRef.current?.focus());
+            return;
+        }
+        armAutoAsk(row.text, 'starter', row.id);
+    }, [persona, handleFindMoney, handleRoast, armAutoAsk]);
+
+    // First-thread rule: a fresh thread, nothing in flight, nothing typed
+    // shows the list directly. Later in a thread the same list sits behind a
+    // quiet "Suggested questions" disclosure (R6), so users never have to
+    // start a new chat just to see the questions again.
+    const showStarters = !queuedAsk && messages.length <= 1 && !sending && !inputText.trim();
+    const showSuggestionsToggle = !queuedAsk && messages.length > 1 && !sending && !inputText.trim();
+    useEffect(() => { setSuggestionsOpen(false); }, [currentConversationId, persona]);
+    useEffect(() => { if (sending || queuedAsk || inputText.trim()) setSuggestionsOpen(false); }, [sending, queuedAsk, inputText]);
+    const suggestionsExpanded = showSuggestionsToggle && suggestionsOpen;
+
+    // tap -> first visible feedback (the queued bubble, or the prefilled
+    // composer). Ids and milliseconds only, never text. Marks older than 2 s
+    // are discarded so an unrelated later change is not attributed to a tap.
+    useEffect(() => {
+        const mark = tapMarkRef.current;
+        if (!mark || (!queuedAsk && !inputText)) return;
+        tapMarkRef.current = null;
+        const ms = Date.now() - mark.t0;
+        if (ms < 2000) atlasDiag('ux.tap_feedback', { route: persona, intentId: mark.intentId, ms });
+    }, [queuedAsk, inputText, persona]);
+
     const handleRoastBudgetCta = useCallback(() => {
         try { Analytics.roastBudgetCtaTapped(); } catch { /* best-effort */ }
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
@@ -4047,7 +4279,7 @@ export default function Chat() {
         // Deliberately NOT a roast turn — the follow-up should be helpful, not
         // another beating.
         const text = translateUiString('Give me cheaper alternatives for my worst categories.');
-        armAutoAsk(text);
+        armAutoAsk(text, 'starter', 'roast.swaps');
     }, [sending, armAutoAsk]);
 
     const handleRoastScanCta = useCallback(() => {
@@ -4339,6 +4571,60 @@ export default function Chat() {
         );
     };
 
+    // One starter row. The Pressable keeps the long-standing testIDs and
+    // ph-labels; the registry id rides on the label Text as `starter-<id>`.
+    // No numberOfLines: long Dutch / large-text labels must stay fully readable.
+    const renderStarterRow = (row: (typeof starterRows)[number], i: number) => {
+        const solonIndex = persona === 'solon' ? i : -1;
+        const testID =
+            row.id === 'atlas.can_i_afford' ? 'atlas-afford-starter'
+            : row.id === 'atlas.find_money' ? 'atlas-find-money-chip'
+            : row.id === 'atlas.roast' ? 'atlas-roast-chip'
+            : solonIndex >= 0 ? `solon-chip-${solonIndex}`
+            : undefined;
+        const phLabel =
+            row.id === 'atlas.can_i_afford' ? 'atlas.chip-afford'
+            : row.id === 'atlas.find_money' ? 'atlas.chip-find-money'
+            : row.id === 'atlas.roast' ? 'atlas.chip-roast'
+            : persona === 'solon' ? 'atlas.chip-solon'
+            : 'atlas.chip-prompt';
+        return (
+            <Pressable
+                ph-label={phLabel}
+                key={row.id}
+                style={styles.starterRow}
+                onPress={() => handleStarter(row, i + 1)}
+                disabled={row.id === 'atlas.roast' && roastPreparing}
+                accessibilityRole="button"
+                accessibilityLabel={row.label}
+                testID={testID}
+            >
+                <Text style={styles.starterText} testID={`starter-${row.id}`}>{row.label}</Text>
+                <ArrowRight size={16} color={textTok.muted} />
+            </Pressable>
+        );
+    };
+
+    // Memoised list data (R8): a new array identity every render re-diffed the
+    // whole list on each keystroke. The queued row's timestamp is fixed at arm
+    // time, so it does not change either.
+    const queuedItem = useMemo<Message | null>(
+        () => (askState.queued
+            ? {
+                id: 'queued-deep-link',
+                role: 'user' as const,
+                content: askState.queued.text,
+                created_at: new Date(askState.queued.armedAt).toISOString(),
+                localOnly: true,
+            }
+            : null),
+        [askState.queued],
+    );
+    const listData = useMemo<Message[]>(
+        () => (queuedItem ? [queuedItem, ...messages] : messages),
+        [queuedItem, messages],
+    );
+
     const renderMessage = (info: { item: Message; index: number }) => {
         const body = renderMessageBody(info);
         const extras = renderMemoryExtras(info.item);
@@ -4577,15 +4863,21 @@ export default function Chat() {
                         impact_summary={parsed.simulation_data.impact_summary}
                         suggested_action={parsed.simulation_data.suggested_action}
                         onActionPress={() => {
-                            if (parsed!.simulation_data!.suggested_action === 'Create Sinking Fund') {
+                            const action = parsed!.simulation_data!.suggested_action;
+                            if (action === 'Create Sinking Fund') {
                                 handleCreateSinkingFund(parsed!.simulation_data!);
-                            } else {
-                                // 'Adjust Budget' (the only other server-prescribed
-                                // action) → hand off to the dashboard where category
-                                // budgets are edited (EditBudgetModal), instead of a
-                                // placeholder alert.
+                            } else if (action === 'Adjust Budget') {
+                                // The only other server-prescribed action → hand
+                                // off to the dashboard where category budgets are
+                                // edited (EditBudgetModal), instead of a
+                                // placeholder alert. Navigation is model-supplied
+                                // data, so ONLY this exact value may leave the
+                                // chat (R7); anything else is a no-op.
+                                atlasDiag('nav.home', { route: persona, convId: currentConversationIdRef.current, outcome: 'adjust_budget' });
                                 requestBudgetModalOpen();
                                 router.navigate('/(tabs)');
+                            } else {
+                                atlasDiag('nav.home', { route: persona, convId: currentConversationIdRef.current, outcome: 'ignored_unknown_action' });
                             }
                         }}
                     />
@@ -4975,7 +5267,7 @@ export default function Chat() {
 
             {/* Messages with inverted FlatList */}
             <FlatList
-                data={queuedAsk ? [{ id: 'queued-deep-link', role: 'user' as const, content: queuedAsk, created_at: new Date().toISOString(), localOnly: true }, ...messages] : messages}
+                data={listData}
                 // Stable key by id only — message ids are unique (DB UUIDs +
                 // unique opener-/err- prefixes, deduped on insert). The previous
                 // `${id}-${index}` re-keyed every row when a new message prepended
@@ -5001,12 +5293,14 @@ export default function Chat() {
                 onEndReachedThreshold={0.2}
                 ListFooterComponent={
                     queuedAsk ? (
-                        <QueuedAskFooter
-                            offline={!isOnline}
-                            contextError={contextError}
-                            onRetry={() => void fetchContext()}
-                            onKeepDraft={() => { const draft = queuedAsk; autoAskRef.current = null; setQueuedAsk(null); if (draft) setInputText(draft); }}
-                        />
+                        askStatus === 'sending' || askStatus === 'idle' ? null : (
+                            <QueuedAskFooter
+                                status={askStatus}
+                                contextError={contextError}
+                                onRetry={handleAskRetry}
+                                onKeepDraft={handleAskKeepDraft}
+                            />
+                        )
                     ) : loadingOlder ? (
                         <View style={styles.olderLoadingRow}>
                             <ActivityIndicator size="small" color="#10B981" />
@@ -5029,85 +5323,32 @@ export default function Chat() {
                 ListHeaderComponent={
                     showStarters ? (
                         <View style={styles.starterList} testID={persona === 'solon' ? 'solon-prompt-strip' : 'atlas-prompt-strip'}>
-                            {persona === 'atlas' ? (
-                                <>
-                                    {/* Leads the whole list: Atlas's number-one real
-                                        question (Sep 2026 launch review) is "can I
-                                        afford X" — a starter, not an auto-send, since
-                                        it needs the item and the price a chip can't
-                                        know. Same mechanism as Solon's "Should I buy…". */}
-                                    <Pressable
-                                        ph-label="atlas.chip-afford"
-                                        style={styles.starterRow}
-                                        onPress={handleAffordStarter}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={translateUiString('Can I afford…')}
-                                        testID="atlas-afford-starter"
-                                    >
-                                        <Text style={styles.starterText} numberOfLines={2}>{translateUiString('Can I afford…')}</Text>
-                                        <ArrowRight size={16} color={textTok.muted} />
-                                    </Pressable>
-                                    {/* For the no-income cohort this is the only question
-                                        that matters, and it runs a dedicated action
-                                        rather than arming the composer. */}
-                                    <Pressable
-                                        ph-label="atlas.chip-find-money"
-                                        style={styles.starterRow}
-                                        onPress={handleFindMoney}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={translateUiString('Find me money')}
-                                        testID="atlas-find-money-chip"
-                                    >
-                                        <Text style={styles.starterText} numberOfLines={2}>{translateUiString('Find me money')}</Text>
-                                        <ArrowRight size={16} color={textTok.muted} />
-                                    </Pressable>
-                                    {/* Roast Me — the shareable one. Same guarded flow as
-                                        the dashboard popup (thin-data check, fresh thread,
-                                        gated auto-send). */}
-                                    <Pressable
-                                        ph-label="atlas.chip-roast"
-                                        style={styles.starterRow}
-                                        onPress={() => void handleRoast('chat_chip')}
-                                        disabled={roastPreparing}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={translateUiString('Roast my spending')}
-                                        testID="atlas-roast-chip"
-                                    >
-                                        <Text style={styles.starterText} numberOfLines={2}>{translateUiString('Roast my spending')}</Text>
-                                        <ArrowRight size={16} color={textTok.muted} />
-                                    </Pressable>
-                                    {coachPromptChips.map((chip, i) => (
-                                        <Pressable
-                                            ph-label="atlas.chip-prompt"
-                                            key={i}
-                                            style={styles.starterRow}
-                                            onPress={() => handlePromptChip(chip, i + 3)}
-                                            accessibilityRole="button"
-                                            accessibilityLabel={translateUiString(chip)}
-                                        >
-                                            <Text style={styles.starterText} numberOfLines={2}>{translateUiString(chip)}</Text>
-                                            <ArrowRight size={16} color={textTok.muted} />
-                                        </Pressable>
-                                    ))}
-                                </>
-                            ) : (
-                                /* Solon's starters ("Should I buy…") hand over the
-                                   keyboard mid-sentence; the complete questions auto-send. */
-                                solonPromptChips.map((chip, i) => (
-                                    <Pressable
-                                        ph-label="atlas.chip-solon"
-                                        key={chip.label}
-                                        style={styles.starterRow}
-                                        onPress={() => handleSolonChip(chip, i)}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={translateUiString(chip.label)}
-                                        testID={`solon-chip-${i}`}
-                                    >
-                                        <Text style={styles.starterText} numberOfLines={2}>{translateUiString(chip.label)}</Text>
-                                        <ArrowRight size={16} color={textTok.muted} />
-                                    </Pressable>
-                                ))
-                            )}
+                            {starterRows.map((row, i) => renderStarterRow(row, i))}
+                        </View>
+                    ) : showSuggestionsToggle ? (
+                        <View style={styles.suggestionsWrap}>
+                            <Pressable
+                                ph-label="atlas.suggested-questions-toggle"
+                                style={styles.suggestionsToggle}
+                                onPress={() => setSuggestionsOpen((open) => !open)}
+                                accessibilityRole="button"
+                                accessibilityState={{ expanded: suggestionsExpanded }}
+                                accessibilityLabel={translateUiString(suggestionsExpanded ? 'Hide suggested questions' : 'Suggested questions')}
+                                accessibilityHint={translateUiString('Shows questions you can ask Atlas')}
+                                testID="suggested-questions-toggle"
+                            >
+                                <Text style={styles.suggestionsToggleText}>
+                                    {suggestionsExpanded ? 'Hide suggested questions' : 'Suggested questions'}
+                                </Text>
+                                {suggestionsExpanded
+                                    ? <ChevronUp size={16} color={accentTok.light} />
+                                    : <ChevronDown size={16} color={accentTok.light} />}
+                            </Pressable>
+                            {suggestionsExpanded ? (
+                                <View style={styles.suggestionsList} testID="suggested-questions-list">
+                                    {starterRows.map((row, i) => renderStarterRow(row, i))}
+                                </View>
+                            ) : null}
                         </View>
                     ) : sending ? (
                         <View style={styles.typingIndicator} testID="assistant-typing-indicator">
@@ -5905,6 +6146,29 @@ const styles = StyleSheet.create({
         flex: 1,
         color: textTok.primary,
         fontFamily: 'Inter_400Regular',
+    },
+    suggestionsWrap: {
+        paddingHorizontal: spacing.screenH - 16,
+        paddingTop: 8,
+        paddingBottom: 4,
+    },
+    suggestionsToggle: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        gap: 6,
+        minHeight: control.height,
+        paddingHorizontal: 16,
+    },
+    suggestionsToggleText: {
+        ...typeTok.body,
+        color: accentTok.light,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    suggestionsList: {
+        gap: 10,
+        paddingTop: 4,
+        paddingBottom: 8,
     },
     promptStrip: {
         paddingTop: 10,

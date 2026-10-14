@@ -562,6 +562,16 @@ const _parseCache = new Map<string, AtlasResponse>();
 export const safeParseGeminiResponse = (rawResponse: string): AtlasResponse =>
     memoByString(_parseCache, rawResponse, () => computeSafeParse(rawResponse));
 
+/**
+ * Drop every memoised reply (parse + scrub caches). They are keyed by reply
+ * text, so call this on sign-out / account switch: one account's message
+ * content must never outlive its session in memory.
+ */
+export const clearGeminiParseCaches = (): void => {
+    _parseCache.clear();
+    _scrubCache.clear();
+};
+
 const computeSafeParse = (rawResponse: string): AtlasResponse => {
     // If it's not JSON-shaped at all, still scrub it — the model sometimes
     // emits an unquoted/YAML-like envelope (`type: chat, text_reply: ...`)

@@ -36,7 +36,14 @@ export interface InsightActionInput {
 export interface InsightAction {
   type: InsightActionType;
   label: string;
+  /** English seed question (already filled in). Translate it at navigation time. */
   askSeed?: string;
+  /**
+   * Generic-fallback seeds only: the English template + its values, so the
+   * template can be translated and THEN filled with the user-language title.
+   */
+  askTemplate?: string;
+  askVars?: Record<string, string>;
 }
 
 export function buildSubscriptionAlternativeAskSeed(opts: {
@@ -93,34 +100,73 @@ export const DEFAULT_ACTION_LABEL: Record<InsightActionType, string> = {
 
 // ── Atlas seed builder ────────────────────────────────────────────────────────
 
+/** English sources of the five category seeds (each has a translation in constants/i18n/atlasStarterStrings.ts). */
+export const ATLAS_INSIGHT_SEEDS = {
+  food: 'Analyse my food and dining spending over the last 3 months. Where am I overspending and what are 2-3 concrete cuts?',
+  goals: "Review my savings goals — am I on track given what's coming in and going out? Suggest monthly contribution adjustments.",
+  budget: 'Break down my last 30 days by category, find the biggest leak, and tell me exactly how to fix it.',
+  subscriptions: 'Audit my subscriptions — which cost more than I realise and which to cancel or renegotiate?',
+  wealth: "What's my financial health and the single highest-leverage move to improve it this month?",
+} as const;
+
+/** Generic fallback template. {title} is filled AFTER translation. */
+export const ATLAS_INSIGHT_GENERIC_TEMPLATE = '{title}. Give me a specific, actionable plan.';
+
+export const ATLAS_INSIGHT_TITLE_MAX = 120;
+
+/** Trim to <= max chars at a word boundary (never mid-word unless the title is one huge word). */
+export function truncateInsightTitle(title: string, max: number = ATLAS_INSIGHT_TITLE_MAX): string {
+  const clean = (title ?? '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  const head = clean.slice(0, max - 1);
+  // Cut at the last space when the next char would start a new word mid-way.
+  const nextIsBoundary = clean[max - 1] === ' ';
+  const lastSpace = head.lastIndexOf(' ');
+  const cut = nextIsBoundary || lastSpace <= 0 ? head : head.slice(0, lastSpace);
+  return `${cut.replace(/[\s,;:.\-–—]+$/u, '')}…`;
+}
+
+function fillInsightTemplate(template: string, vars: Record<string, string>): string {
+  return template.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? vars[k] : m));
+}
+
+type SeedParts = { seed: string; template?: string; vars?: Record<string, string> };
+
+function pickAtlasSeed(title: string, summary: string | undefined, translate: (en: string) => string): SeedParts {
+  const text = `${title} ${summary ?? ''}`.toLowerCase();
+  const t = (en: string) => translate(en) || en;
+
+  if (/food|dining|restaurant|takeaway|eat/i.test(text)) return { seed: t(ATLAS_INSIGHT_SEEDS.food) };
+  if (/goal|saving|fund|save up/i.test(text)) return { seed: t(ATLAS_INSIGHT_SEEDS.goals) };
+  if (/budget|overspend|category|spending/i.test(text)) return { seed: t(ATLAS_INSIGHT_SEEDS.budget) };
+  if (/subscription|recurring|streaming/i.test(text)) return { seed: t(ATLAS_INSIGHT_SEEDS.subscriptions) };
+  if (/invest|wealth|net worth/i.test(text)) return { seed: t(ATLAS_INSIGHT_SEEDS.wealth) };
+
+  // Generic fallback: only the (word-boundary truncated) title is shown, never the summary.
+  const vars = { title: truncateInsightTitle(title) };
+  const template = ATLAS_INSIGHT_GENERIC_TEMPLATE;
+  return { seed: fillInsightTemplate(t(template), vars), template, vars };
+}
+
 /**
  * Picks a category-specific seed question for Atlas based on keywords in the
- * insight title/summary.  Falls back to a generic question capped at 220 chars.
+ * insight title/summary. `translate` (default: identity = English) is applied to
+ * the template/sources; the user-language title is filled in afterwards.
  */
-export function buildAtlasSeed(title: string, summary?: string): string {
-  const text = `${title} ${summary ?? ''}`.toLowerCase();
+export function buildAtlasSeed(title: string, summary?: string, translate: (en: string) => string = (s) => s): string {
+  return pickAtlasSeed(title, summary, translate).seed;
+}
 
-  if (/food|dining|restaurant|takeaway|eat/i.test(text)) {
-    return 'Analyse my food and dining spending over the last 3 months. Where am I overspending and what are 2-3 concrete cuts?';
+/** Re-render an action's seed through `translate` (navigation time). Falls back to English. */
+export function renderInsightAskSeed(
+  action: Pick<InsightAction, 'askSeed' | 'askTemplate' | 'askVars' | 'label'>,
+  translate: (en: string) => string,
+): string {
+  if (action.askTemplate && action.askVars) {
+    return fillInsightTemplate(translate(action.askTemplate) || action.askTemplate, action.askVars);
   }
-  if (/goal|saving|fund|save up/i.test(text)) {
-    return "Review my savings goals — am I on track given what's coming in and going out? Suggest monthly contribution adjustments.";
-  }
-  if (/budget|overspend|category|spending/i.test(text)) {
-    return 'Break down my last 30 days by category, find the biggest leak, and tell me exactly how to fix it.';
-  }
-  if (/subscription|recurring|streaming/i.test(text)) {
-    return 'Audit my subscriptions — which cost more than I realise and which to cancel or renegotiate?';
-  }
-  if (/invest|wealth|net worth/i.test(text)) {
-    return "What's my financial health and the single highest-leverage move to improve it this month?";
-  }
-
-  // Generic fallback
-  const raw = `${title}${summary ? ` — ${summary}` : ''}. Give me a specific, actionable plan.`
-    .replace(/\s+/g, ' ')
-    .trim();
-  return raw.length > 220 ? raw.slice(0, 217) + '...' : raw;
+  const seed = action.askSeed ?? action.label;
+  return translate(seed) || seed;
 }
 
 // ── Keyword patterns (checked in priority order) ──────────────────────────────
@@ -179,17 +225,48 @@ export function resolveInsightAction(input: InsightActionInput): InsightAction {
       ? input.action.trim()
       : DEFAULT_ACTION_LABEL[type];
 
-  // askSeed: category-specific question for Atlas, capped at 200 chars.
-  const rawSeed = buildAtlasSeed(input.title ?? '', input.summary ?? undefined);
-  const askSeed = rawSeed.length > 200 ? rawSeed.slice(0, 197) + '...' : rawSeed;
+  // askSeed: category-specific question for Atlas (English; translated at navigation time).
+  const parts = pickAtlasSeed(input.title ?? '', input.summary ?? undefined, (s) => s);
 
-  return { type, label, askSeed };
+  return parts.template
+    ? { type, label, askSeed: parts.seed, askTemplate: parts.template, askVars: parts.vars }
+    : { type, label, askSeed: parts.seed };
 }
 
-export function buildInsightDiscussion(item: InsightActionInput, seed: string): string {
-  const detail = [item.title, item.summary, item.action].filter(Boolean).join(' — ').slice(0, 1600);
-  return `${seed}
+/** Discussion wrapper sources (translated in constants/i18n/atlasStarterStrings.ts). Placeholders fill AFTER translation. */
+export const INSIGHT_DISCUSSION_TEMPLATE =
+  '{seed}\n\nI opened this spending-review recommendation: {detail}\n{instructions}';
+export const INSIGHT_DISCUSSION_INSTRUCTIONS =
+  "Explain this specific recommendation using my actual transactions. For a spending breakdown, give each category's amount and share, inspect the merchants within Other rather than only telling me to recategorise, identify a realistic saving opportunity, and suggest a concrete next step with an estimated weekly saving. Distinguish estimates from facts and tell me what data is missing. Do not change my budget without asking.";
+export const INSIGHT_DETAIL_MAX = 1600;
 
-I opened this spending-review recommendation: ${detail}
-Explain this specific recommendation using my actual transactions. For a spending breakdown, give each category's amount and share, inspect the merchants within Other rather than only telling me to recategorise, identify a realistic saving opportunity, and suggest a concrete next step with an estimated weekly saving. Distinguish estimates from facts and tell me what data is missing. Do not change my budget without asking.`;
+/** Cut at a word boundary within `max` chars (hard cut only for one giant word). */
+function capAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const nextIsSpace = /\s/.test(text[max] ?? '');
+  const lastSpace = head.search(/\s\S*$/);
+  const cut = nextIsSpace || lastSpace <= 0 ? head : head.slice(0, lastSpace);
+  return `${cut.trimEnd()}…`;
+}
+
+/**
+ * Seed + the recommendation the user opened. `seed` should already be localized
+ * (renderInsightAskSeed); `translate` localizes the wrapper. `detail` is
+ * server-written text and passes through untouched; all placeholders are filled
+ * in one pass after translation so detail text is never re-expanded.
+ */
+export function buildInsightDiscussion(
+  item: InsightActionInput,
+  seed: string,
+  translate: (en: string) => string = (s) => s,
+): string {
+  const t = (en: string) => translate(en) || en;
+  const detail = capAtWord([item.title, item.summary, item.action].filter(Boolean).join(' — '), INSIGHT_DETAIL_MAX);
+  const vars: Record<string, string> = {
+    seed,
+    detail,
+    instructions: t(INSIGHT_DISCUSSION_INSTRUCTIONS),
+  };
+  return fillInsightTemplate(t(INSIGHT_DISCUSSION_TEMPLATE), vars);
 }

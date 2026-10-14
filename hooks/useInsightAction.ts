@@ -24,7 +24,8 @@ import { isFeatureAvailable } from '../lib/featureGates';
 import { useCallback } from 'react';
 import { useRouter } from 'expo-router';
 import { Analytics } from '../lib/analytics';
-import type { InsightAction } from '../lib/insightActions';
+import { renderInsightAskSeed, type InsightAction } from '../lib/insightActions';
+import { translateUiString } from '../lib/i18n/translationStore';
 
 export function useInsightAction(): (action: InsightAction, source?: string) => void {
   const router = useRouter();
@@ -76,7 +77,7 @@ export function useInsightAction(): (action: InsightAction, source?: string) => 
         case 'ask_atlas':
         default:
           router.push(
-            `/assistant/atlas?ask=${encodeURIComponent(action.askSeed ?? action.label)}` as any,
+            `/assistant/atlas?ask=${encodeURIComponent(renderInsightAskSeed(action, translateUiString))}` as any,
           );
           break;
       }
