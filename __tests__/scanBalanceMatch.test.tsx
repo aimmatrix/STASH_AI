@@ -80,7 +80,12 @@ jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: t
 jest.mock('../hooks/useScanAccess', () => ({ useScanAccess: () => ({ ...mockAccess, refresh: mockRefresh }) }));
 jest.mock('../lib/quickExpenseEvents', () => ({ requestQuickExpenseOpen: () => mockRequestQuickExpenseOpen() }));
 jest.mock('../lib/analytics', () => ({ Analytics: { proGateViewed: jest.fn() } }));
-jest.mock('../lib/accountOptions', () => ({ fetchBankAccountOptions: jest.fn(async () => []), accountDisplayLabel: (a: { name: string }) => a.name }));
+jest.mock('../lib/accountOptions', () => ({
+    fetchBankAccountOptions: jest.fn(async () => []),
+    accountDisplayLabel: (a: { name: string }) => a.name,
+    shortAccountName: (a: { name?: string }) => a?.name ?? null,
+    accountKindLabel: () => 'debit',
+}));
 jest.mock('../lib/walletName', () => ({ getWalletDisplayName: () => 'Wallet', useWalletDisplayName: () => null }));
 jest.mock('../lib/scanSubscriptionActions', () => ({ fetchReconcileSubscriptions: jest.fn(async () => []) }));
 jest.mock('../lib/balanceCheckInSave', () => {
