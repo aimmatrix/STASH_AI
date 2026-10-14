@@ -87,14 +87,14 @@ describe('atlas assistant ask lifecycle', () => {
 });
 
 describe('starter payloads', () => {
-    const nl = (en: string) => (en === 'Give me one money win I can do this week.' ? 'Geef me één geldwinst voor deze week.' : en);
+    const nl = (en: string) => (en === 'Suggest one way I can save money this week.' ? 'Geef me één geldwinst voor deze week.' : en);
     it('the starter id, not the label, drives the payload in en and nl', () => {
         const row = startersFor('atlas').find((s) => s.id === 'atlas.money_win')!;
         const en = resolveStarter(row, (x) => x);
         const dutch = resolveStarter(row, nl);
         expect(en.id).toBe(dutch.id);
         expect(en.kind).toBe('send');
-        expect(en.text).toBe('Give me one money win I can do this week.');
+        expect(en.text).toBe('Suggest one way I can save money this week.');
         expect(dutch.text).toBe('Geef me één geldwinst voor deze week.');
     });
     it('prefill starters end with one space and never send', () => {

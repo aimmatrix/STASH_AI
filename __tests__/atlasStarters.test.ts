@@ -81,7 +81,7 @@ describe('resolveStarter', () => {
             if (s.kind === 'prefill') expect(r.text).toMatch(/[^ ] $/);
         }
         expect(resolveStarter(getStarter('atlas.spend_today')!, nl).text).toBe(
-            'Wat kan ik vandaag uitgeven zonder dat er iets misgaat?',
+            'Hoeveel kan ik vandaag uitgeven?',
         );
     });
 

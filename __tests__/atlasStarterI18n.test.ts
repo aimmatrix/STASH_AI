@@ -52,7 +52,9 @@ describe('atlas starter strings module', () => {
         for (const s of Object.values(ATLAS_INSIGHT_SEEDS)) expect(declared.has(s)).toBe(true);
         expect(declared.has(ATLAS_INSIGHT_GENERIC_TEMPLATE)).toBe(true);
         for (const s of Object.values(HANDOFF_TEMPLATES)) expect(declared.has(s)).toBe(true);
-        expect(declared.has('What can I spend today without breaking anything?')).toBe(true);
-        expect(declared.has('Give me one money win I can do this week.')).toBe(true);
+        // The two send chips use the language session's reviewed wording, owned by
+        // constants/i18n/languageRepairStrings.ts (one translation per source).
+        expect(declared.has('How much can I spend today?')).toBe(false);
+        expect(declared.has('Suggest one way I can save money this week.')).toBe(false);
     });
 });

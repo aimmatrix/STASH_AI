@@ -18,9 +18,7 @@ import type { LanguageCode } from './languages';
 
 /** Every English source string this module translates. */
 export const ATLAS_STARTER_UI_STRINGS = [
-    // Atlas send chips
-    'What can I spend today without breaking anything?',
-    'Give me one money win I can do this week.',
+    // Atlas send chips: wording + translations live in languageRepairStrings.ts.
     // Suggested-questions disclosure
     'Suggested questions',
     'Hide suggested questions',
@@ -44,8 +42,6 @@ export const ATLAS_STARTER_UI_STRINGS = [
 
 export const ATLAS_STARTER_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
     ar: {
-        'What can I spend today without breaking anything?': 'كم يمكنني أن أنفق اليوم دون أن أخلّ بأي شيء؟',
-        'Give me one money win I can do this week.': 'أعطني إنجازًا ماليًا واحدًا يمكنني تحقيقه هذا الأسبوع.',
         'Suggested questions': 'أسئلة مقترحة',
         'Hide suggested questions': 'إخفاء الأسئلة المقترحة',
         'Shows questions you can ask Atlas': 'يعرض أسئلة يمكنك طرحها على أطلس',
@@ -70,8 +66,6 @@ export const ATLAS_STARTER_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         "Explain this specific recommendation using my actual transactions. For a spending breakdown, give each category's amount and share, inspect the merchants within Other rather than only telling me to recategorise, identify a realistic saving opportunity, and suggest a concrete next step with an estimated weekly saving. Distinguish estimates from facts and tell me what data is missing. Do not change my budget without asking.": 'اشرح هذه التوصية تحديدًا باستخدام معاملاتي الفعلية. بالنسبة لتفصيل الإنفاق، اذكر مبلغ كل فئة ونسبتها، وافحص التجار ضمن «أخرى» بدل الاكتفاء بقول إعادة التصنيف، وحدّد فرصة توفير واقعية، واقترح خطوة تالية ملموسة مع تقدير للتوفير الأسبوعي. ميّز بين التقديرات والحقائق وأخبرني ما البيانات الناقصة. لا تغيّر ميزانيتي دون أن تسألني.',
     },
     de: {
-        'What can I spend today without breaking anything?': 'Was kann ich heute ausgeben, ohne dass etwas aus dem Ruder läuft?',
-        'Give me one money win I can do this week.': 'Gib mir einen Geld-Erfolg, den ich diese Woche schaffen kann.',
         'Suggested questions': 'Vorgeschlagene Fragen',
         'Hide suggested questions': 'Vorgeschlagene Fragen ausblenden',
         'Shows questions you can ask Atlas': 'Zeigt Fragen, die du Atlas stellen kannst',
@@ -96,8 +90,6 @@ export const ATLAS_STARTER_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         "Explain this specific recommendation using my actual transactions. For a spending breakdown, give each category's amount and share, inspect the merchants within Other rather than only telling me to recategorise, identify a realistic saving opportunity, and suggest a concrete next step with an estimated weekly saving. Distinguish estimates from facts and tell me what data is missing. Do not change my budget without asking.": 'Erkläre genau diese Empfehlung anhand meiner tatsächlichen Transaktionen. Nenne bei einer Ausgabenaufschlüsselung Betrag und Anteil jeder Kategorie, sieh dir die Händler unter „Sonstiges“ an, statt mir nur zu raten, sie neu zu kategorisieren, finde eine realistische Sparmöglichkeit und schlag einen konkreten nächsten Schritt mit geschätzter wöchentlicher Ersparnis vor. Trenne Schätzungen von Fakten und sag mir, welche Daten fehlen. Ändere mein Budget nicht, ohne vorher zu fragen.',
     },
     fr: {
-        'What can I spend today without breaking anything?': 'Combien puis-je dépenser aujourd’hui sans rien dérégler ?',
-        'Give me one money win I can do this week.': 'Donne-moi une victoire d’argent que je peux obtenir cette semaine.',
         'Suggested questions': 'Questions suggérées',
         'Hide suggested questions': 'Masquer les questions suggérées',
         'Shows questions you can ask Atlas': 'Affiche des questions que tu peux poser à Atlas',
@@ -122,8 +114,6 @@ export const ATLAS_STARTER_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         "Explain this specific recommendation using my actual transactions. For a spending breakdown, give each category's amount and share, inspect the merchants within Other rather than only telling me to recategorise, identify a realistic saving opportunity, and suggest a concrete next step with an estimated weekly saving. Distinguish estimates from facts and tell me what data is missing. Do not change my budget without asking.": 'Explique cette recommandation précise à partir de mes vraies transactions. Pour une répartition des dépenses, donne le montant et la part de chaque catégorie, examine les commerçants classés dans « Autre » au lieu de simplement me dire de les recatégoriser, repère une économie réaliste et propose une prochaine étape concrète avec une économie hebdomadaire estimée. Distingue les estimations des faits et dis-moi quelles données manquent. Ne modifie pas mon budget sans me demander.',
     },
     es: {
-        'What can I spend today without breaking anything?': '¿Cuánto puedo gastar hoy sin romper nada?',
-        'Give me one money win I can do this week.': 'Dame un logro de dinero que pueda conseguir esta semana.',
         'Suggested questions': 'Preguntas sugeridas',
         'Hide suggested questions': 'Ocultar preguntas sugeridas',
         'Shows questions you can ask Atlas': 'Muestra preguntas que puedes hacerle a Atlas',
@@ -148,8 +138,6 @@ export const ATLAS_STARTER_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         "Explain this specific recommendation using my actual transactions. For a spending breakdown, give each category's amount and share, inspect the merchants within Other rather than only telling me to recategorise, identify a realistic saving opportunity, and suggest a concrete next step with an estimated weekly saving. Distinguish estimates from facts and tell me what data is missing. Do not change my budget without asking.": 'Explícame esta recomendación concreta usando mis transacciones reales. Si es un desglose de gastos, da el importe y el porcentaje de cada categoría, revisa los comercios dentro de «Otros» en lugar de limitarte a decirme que los recategorice, identifica un ahorro realista y propón un siguiente paso concreto con un ahorro semanal estimado. Distingue las estimaciones de los hechos y dime qué datos faltan. No cambies mi presupuesto sin preguntarme.',
     },
     it: {
-        'What can I spend today without breaking anything?': 'Quanto posso spendere oggi senza mandare all’aria niente?',
-        'Give me one money win I can do this week.': 'Dammi una vittoria con i soldi che posso ottenere questa settimana.',
         'Suggested questions': 'Domande suggerite',
         'Hide suggested questions': 'Nascondi le domande suggerite',
         'Shows questions you can ask Atlas': 'Mostra domande che puoi fare ad Atlas',
@@ -174,8 +162,6 @@ export const ATLAS_STARTER_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         "Explain this specific recommendation using my actual transactions. For a spending breakdown, give each category's amount and share, inspect the merchants within Other rather than only telling me to recategorise, identify a realistic saving opportunity, and suggest a concrete next step with an estimated weekly saving. Distinguish estimates from facts and tell me what data is missing. Do not change my budget without asking.": 'Spiegami questo consiglio specifico usando le mie transazioni reali. Per una ripartizione delle spese, indica importo e quota di ogni categoria, controlla i commercianti dentro «Altro» invece di dirmi solo di ricategorizzare, individua un risparmio realistico e suggerisci un prossimo passo concreto con un risparmio settimanale stimato. Distingui le stime dai fatti e dimmi quali dati mancano. Non cambiare il mio budget senza chiedermelo.',
     },
     nl: {
-        'What can I spend today without breaking anything?': 'Wat kan ik vandaag uitgeven zonder dat er iets misgaat?',
-        'Give me one money win I can do this week.': 'Geef me één geldwinst die ik deze week kan behalen.',
         'Suggested questions': 'Voorgestelde vragen',
         'Hide suggested questions': 'Voorgestelde vragen verbergen',
         'Shows questions you can ask Atlas': 'Toont vragen die je aan Atlas kunt stellen',
@@ -200,8 +186,6 @@ export const ATLAS_STARTER_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         "Explain this specific recommendation using my actual transactions. For a spending breakdown, give each category's amount and share, inspect the merchants within Other rather than only telling me to recategorise, identify a realistic saving opportunity, and suggest a concrete next step with an estimated weekly saving. Distinguish estimates from facts and tell me what data is missing. Do not change my budget without asking.": 'Leg deze specifieke aanbeveling uit aan de hand van mijn echte transacties. Geef bij een uitgavenoverzicht het bedrag en het aandeel per categorie, bekijk de winkels binnen ‘Overig’ in plaats van me alleen te zeggen dat ik ze opnieuw moet indelen, vind een realistische besparing en stel een concrete volgende stap voor met een geschatte wekelijkse besparing. Maak onderscheid tussen schattingen en feiten en vertel me welke gegevens ontbreken. Pas mijn budget niet aan zonder het te vragen.',
     },
     tr: {
-        'What can I spend today without breaking anything?': 'Bugün hiçbir şeyi aksatmadan ne kadar harcayabilirim?',
-        'Give me one money win I can do this week.': 'Bana bu hafta yapabileceğim bir para kazanımı ver.',
         'Suggested questions': 'Önerilen sorular',
         'Hide suggested questions': 'Önerilen soruları gizle',
         'Shows questions you can ask Atlas': 'Atlas’a sorabileceğin soruları gösterir',
