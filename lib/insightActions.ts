@@ -80,6 +80,9 @@ export function buildSubscriptionAlternativeAskSeed(opts: {
 
 // ── Default labels (English — translateUiString applied at render) ─────────────
 
+/** Stable id for the Smart Swap Atlas question (analytics by id, never by text; same value as main). */
+export const MERCHANT_NUDGE_INTENT_ID = 'insight.merchant_nudge' as const;
+
 export const DEFAULT_ACTION_LABEL: Record<InsightActionType, string> = {
   ask_atlas: 'Ask Atlas about this',
   draft_complaint: 'Draft a complaint',

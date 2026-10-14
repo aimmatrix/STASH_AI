@@ -10,6 +10,7 @@ import { CATEGORY_NAMES } from '../constants/Categories';
 import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import type { NotificationPermissionState } from './notificationPermission';
 import type { CheckInSource } from './balanceCheckIn';
+import type { MERCHANT_NUDGE_INTENT_ID } from './insightActions';
 import { noteAnalyticsEvent } from './analyticsBus';
 import { LEGACY_EVENTS, isCanonicalEvent, validateCanonical, type CanonicalEventName } from './analyticsCatalogue';
 import type { IdentityResetCause } from './analyticsContext';
@@ -1267,8 +1268,9 @@ export const Analytics = {
   // `merchantNudgeDismissed` fires on either dismiss action, keyed by reason.
   merchantNudgeShown: (p: { category: string; est_saving: number }) =>
     track('merchant_nudge_shown', { category: p.category, est_saving_band: amountBand(p.est_saving) }),
-  merchantNudgeClicked: (p: { category: string }) =>
-    track('merchant_nudge_clicked', p),
+  // `intent_id` is the stable Atlas question id (MERCHANT_NUDGE_INTENT_ID).
+  merchantNudgeClicked: (p: { category: string; intent_id: typeof MERCHANT_NUDGE_INTENT_ID }) =>
+    track('merchant_nudge_clicked', { category: p.category, intent_id: p.intent_id }),
   merchantNudgeDismissed: (p: { category: string; reason: 'dismiss' | 'optout' }) =>
     track('merchant_nudge_dismissed', p),
 

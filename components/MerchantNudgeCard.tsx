@@ -17,6 +17,7 @@ import { Text } from './Text';
 import { Pressable } from './Pressable';
 import { Analytics } from '../lib/analytics';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { MERCHANT_NUDGE_INTENT_ID } from '../lib/insightActions';
 import type { MerchantNudgeCandidate } from '../lib/merchantInsights';
 
 export interface MerchantNudgeCardProps {
@@ -76,7 +77,7 @@ export function MerchantNudgeCard({
     };
 
     const handlePress = () => {
-        Analytics.merchantNudgeClicked({ category });
+        Analytics.merchantNudgeClicked({ category, intent_id: MERCHANT_NUDGE_INTENT_ID });
         if (onPress) onPress();
         else router.push({ pathname: '/assistant/atlas', params: { ask: `Help me assess this Smart Swap: ${summary} Explain how the estimate was calculated, whether different basket sizes could explain it, and suggest a realistic one-week experiment with an estimated saving. Do not assume these are like-for-like prices.` } } as never);
     };
