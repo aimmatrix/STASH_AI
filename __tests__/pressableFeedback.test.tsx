@@ -17,7 +17,8 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Pressable } from '../components/Pressable';
 
-jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (s: string) => s }));
+jest.mock('../lib/i18n/translationStore', () => ({
+    ...jest.requireActual('../lib/i18n/translationStore'), translateUiString: (s: string) => s }));
 
 // Pressability calls event.persist(), reads nativeEvent for the touch point, and
 // keeps event.currentTarget as its responder id — it drops RESPONDER_RELEASE

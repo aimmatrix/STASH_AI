@@ -46,13 +46,11 @@ import { SUPPORTED_CURRENCIES } from '../../../constants/Currencies';
 import { HABIT_CARDS, HABIT_SCREEN_ORDER, habitCount, habitRows, isHabitDraft, retuneHabits, syncHabitPayments } from '../../../lib/plan/swipeV3';
 import { HabitCardsScreen, SwipeIntroScreen, SwipeCurrencyScreen, SwipeBalanceScreen, SwipePaydayScreen, SwipePlanScreen } from './screens/SwipeV3Screens';
 import { detectDefaultCurrency } from '../../../lib/regionDetector';
-import {
-    getActiveTranslationLanguage,
-    setActiveTranslationLanguage,
-} from '../../../lib/i18n/translationStore';
 import { isSupportedLanguage } from '../../../constants/i18n/languages';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { supabase } from '../../../lib/supabase';
+import { selectLanguage } from '../../../lib/i18n/selectLanguage';
+import { getLanguageAccount, resolveLanguage, setLanguageAccount, setUserLanguageOverride } from '../../../lib/languageService';
 import { useAuth } from '../../../context/AuthContext';
 import { openGlobalPaywall } from '../../../context/ProStatusContext';
 import {
@@ -71,6 +69,7 @@ import {
 } from '../../../lib/plan/planDraft';
 import { moneyKeptAside, parsePlanBudget } from '../../../lib/plan/planBudget';
 import { savePlan } from '../../../lib/plan/planPersist';
+import { savePreferredNameAfterSignup } from '../../../lib/preferredNameSync';
 import {
     MAX_PLAN_SPENDS,
     defaultIncluded,
@@ -174,7 +173,10 @@ type SheetName = 'locale' | 'addup' | 'date' | 'payment' | 'scan' | 'how' | 'spe
 
 /** English sources for the spend step's scan problems (translated where rendered). */
 const SPEND_SCAN_MESSAGES = {
-    pro_required: 'Your free scan has been used. Type it instead.',
+    // A guest gets one preview scan; the account made next includes 3 in total.
+    pro_required: "You've used your preview scan. Type it in for now — your account includes 3 free scans in total.",
+    // Someone already signed in to a durable account (not a guest) who is out of scans.
+    pro_required_account: "You've used your free scans. Type it in instead.",
     empty: "We couldn't find spending from today or yesterday in those screenshots. Type it instead.",
     busy: 'Scanning is busy right now. Type it instead, or try again later.',
     auth: "We couldn't read those screenshots. Try again, or type it instead.",
@@ -208,9 +210,29 @@ export function __resetPlanScreenTracking(): void {
     lastTrackedScreen = null;
 }
 
+/**
+ * Moves the guest's explicit onboarding language onto the durable account that
+ * just signed up. Only for an account that has not finished onboarding (the
+ * same condition under which savePlan writes the plan): an existing account
+ * keeps its own language. Best-effort and never throws: savePlan itself still
+ * writes profiles.language, this only closes the window before that.
+ */
+async function carryGuestLanguage(userId: string, code: string): Promise<void> {
+    try {
+        if (!isSupportedLanguage(code)) return;
+        const { data, error } = await supabase.from('profiles').select('has_completed_onboarding').eq('id', userId).maybeSingle();
+        if (error || !data || (data as { has_completed_onboarding?: boolean | null }).has_completed_onboarding === true) return;
+        // The auth event normally got here first; if not, a choice made now
+        // would be filed under the guest key again.
+        if (getLanguageAccount() !== userId) setLanguageAccount(userId);
+        // Optimistic display is synchronous; the account save runs behind it.
+        void setUserLanguageOverride(code).catch(() => { /* savePlan writes profiles.language too */ });
+    } catch { /* best-effort */ }
+}
+
 export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const router = useRouter();
-    const { session } = useAuth();
+    const { session, refreshProfile } = useAuth();
 
     /* ------------------------------------------------------------- draft */
 
@@ -224,10 +246,18 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     useEffect(() => {
         let alive = true;
         void (async () => {
-            const stored = await readPlanDraft().catch(() => null);
+            const [storedDraft, resolved] = await Promise.all([readPlanDraft().catch(() => null), resolveLanguage()]);
+            // A durable account that has not chosen a language yet resolves to
+            // the DEVICE language (the guest's choice is filed under the guest
+            // key). A flow remounted by the sign-in must not let that
+            // overwrite the language the guest picked in this draft; the save
+            // path carries it to the new account.
+            const keepGuestChoice = !!storedDraft && isSupportedLanguage(storedDraft.languageCode) &&
+                (resolved.source === 'device_locale' || resolved.source === 'default') &&
+                !!session?.user && session.user.is_anonymous !== true;
+            const stored = storedDraft ? { ...storedDraft, languageCode: keepGuestChoice ? storedDraft.languageCode : resolved.code } : null;
             if (!alive) return;
             if (stored) {
-                if (isSupportedLanguage(stored.languageCode)) setActiveTranslationLanguage(stored.languageCode);
                 // Resume the recorded variant. A flag change must not throw away an in-flight plan.
                 const expired = daysBetweenIso(todayIso(), stored.endDate) <= 0;
                 const resumed = expired && !['welcome', 'swipe', 'currency', 'money'].includes(stored.screen)
@@ -246,7 +276,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 ...emptyDraft({
                     currencyCode: currency.code,
                     currencySymbol: currency.symbol,
-                    languageCode: getActiveTranslationLanguage(),
+                    languageCode: resolved.code,
                     today,
                 }),
                 ...(variant ? { variant, swipeVersion: 3 as const } : {}),
@@ -841,7 +871,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             // busy, auth and unreadable leave the button: the server did not
             // consume the scan, or refunded it. pro_required means it is gone.
             if (res.code === 'pro_required') patch({ spendScanUsed: true });
-            setSpendMessage(SPEND_SCAN_MESSAGES[res.code]);
+            const durableAccount = !!session?.user && session.user.is_anonymous !== true;
+            setSpendMessage(res.code === 'pro_required' && durableAccount
+                ? SPEND_SCAN_MESSAGES.pro_required_account
+                : SPEND_SCAN_MESSAGES[res.code]);
             trackFinished(res.code);
         } finally {
             // An abandoned run already released the button; a newer run owns it now.
@@ -850,7 +883,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 if (mounted.current) setSpendBusy(false);
             }
         }
-    }, [draft, today, patch]);
+    }, [draft, today, patch, session]);
 
     /** The student left a scan that was still starting: drop it and free the button. */
     const abandonSpendScan = useCallback(() => {
@@ -903,9 +936,25 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         // transaction, activate the account or start a streak.
         const written = spends.filter((s) => isValidPlanSpend(s, saveDay)).slice(0, MAX_PLAN_SPENDS);
         try {
+            // The guest chose this language under the guest key; on SIGNED_IN
+            // the language service switched to the account and published the
+            // device language, which would flash (and could render the
+            // username step in the wrong language) until savePlan writes
+            // profiles.language. Carry the explicit choice over now. A NEW
+            // account only: the same not-yet-onboarded check savePlan makes,
+            // so an existing account's own language is never replaced.
+            await carryGuestLanguage(userId, draft.languageCode);
             const saved = await savePlan(userId, toSave, { today: saveDay });
             finished.current = true;
             if (writeTimer.current) clearTimeout(writeTimer.current);
+            // A NEW account only (saved === true): an existing account signing
+            // in with a guest draft must never have its identity overwritten.
+            // The pending record is parked BEFORE the draft is cleared and
+            // onComplete runs; the RPC itself runs in the background and can
+            // never fail or delay the save.
+            if (saved && draft.preferredName?.trim()) {
+                await savePreferredNameAfterSignup(userId, draft.preferredName, () => { void refreshProfile(); });
+            }
             await clearPlanDraft().catch(() => { /* best-effort */ });
             // false = the account had already finished onboarding, so nothing
             // (spends included) was written; there is nothing to count.
@@ -925,7 +974,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             saveInFlight.current = false;
             setSaving(false);
         }
-    }, [draft, goTo, patch, onComplete, creatorOfferBusy, creatorOfferConfirmedFor]);
+    }, [draft, goTo, patch, onComplete, refreshProfile, creatorOfferBusy, creatorOfferConfirmedFor]);
 
     // A session landing on the save screen — from a social sign-in or from the
     // confirm-email deep link routing back here — is the trigger to save.
@@ -1301,6 +1350,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     creatorOfferBlockedSave={creatorGateBlocked}
                     code={draft.creatorCode ?? ''}
                     onChangeCode={value => { patch({ creatorCode: value }); setCreatorOfferConfirmedFor(null); }}
+                    preferredName={draft.preferredName ?? ''}
+                    onChangePreferredName={value => patch({ preferredName: value })}
                     creatorOffer={<CreatorPromoCard
                         code={draft.creatorCode ?? ''}
                         onChangeCode={value => { patch({ creatorCode: value }); setCreatorOfferConfirmedFor(null); }}
@@ -1334,7 +1385,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 onPickCurrency={(code, symbol) => patch({ currencyCode: code, currencySymbol: symbol })}
                 onPickLanguage={(code) => {
                     patch({ languageCode: code });
-                    if (isSupportedLanguage(code)) setActiveTranslationLanguage(code);
+                    if (isSupportedLanguage(code)) void selectLanguage(code);
                 }}
             />
 

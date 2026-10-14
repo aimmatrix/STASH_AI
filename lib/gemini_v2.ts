@@ -1,3 +1,4 @@
+import { resolveReplyLanguage } from '../supabase/functions/_shared/language';
 import { completeSpendingBreakdown, selectSpendingReview, type SpendingReview } from './spendingReview';
 // lib/gemini_v2.ts
 // All Gemini calls routed through the Supabase Edge Function (gemini-proxy).
@@ -10,8 +11,10 @@ import { Platform } from 'react-native';
 import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
 import { formatBalance } from './banking/trueLayer';
+import { STASH_PRO_NAME } from './proFeatures';
 import type { AtlasPlanFacts } from './goalCoach/atlasFacts';
 import { invokeAuthedFunction } from './functionAuth';
+import { captureLanguageRequest, assertLanguageRequestCurrent } from './languageService';
 import { throwIfRequestCancelled } from './requestCancellation';
 import { monthlyAmountOf } from './subscriptionMath';
 import { sanitizeNextStep, sanitizeSubscriptionAlternatives, type SubscriptionAlternative } from './subscriptionAuditParse';
@@ -27,6 +30,7 @@ import type { MerchantAverage } from './merchantAverages';
 import type { RoastLevel } from './roastMode';
 import { memoryPayloadFields, parseMemoryEnvelope, type MemoryEnvelope, type MemoryTurnOptions } from './atlasMemoryParse';
 import type { ShoppingListSnapshot } from './shoppingAtlasContext';
+import { isAtlasRequestId, isAtlasRequestIdRejected, newAtlasRequestId } from './atlasRequest';
 import { parseSolonVerdict, type SolonVerdictSignal } from './solon/verdictSignal';
 import { parseSolonSwearing } from './solonSwearing';
 import {
@@ -122,11 +126,14 @@ function mapProxyHttpError(
  */
 export async function invokeGeminiProxyRaw(action: string, payload: object, signal?: AbortSignal): Promise<{ result: string; data: any }> {
     throwIfRequestCancelled(signal);
+    const languageRequest = await captureLanguageRequest();
+    throwIfRequestCancelled(signal);
     const { data, error } = await invokeAuthedFunction('gemini-proxy', {
-        body: { action, payload },
+        body: { action, payload: { ...payload, language: languageRequest.code } },
         ...(signal ? { signal } : {}),
     });
     throwIfRequestCancelled(signal);
+    assertLanguageRequestCurrent(languageRequest);
     if (error) {
         if (error instanceof FunctionsHttpError) {
             const res = error.context as Response;
@@ -1089,6 +1096,7 @@ const BRAIN_ERROR_KIND_BY_CODE: Record<AtlasErrorCode, AtlasBrainErrorKind> = {
 };
 
 export interface AtlasResponse {
+    reply_language?: string;
     type: 'chat' | 'simulation' | 'cascade' | 'affordability' | 'complaint';
     text_reply: string;
     simulation_data: {
@@ -1259,7 +1267,7 @@ export interface AtlasFinancialContext {
     plans_supported?: boolean;
     upcoming_obligations: { name: string; total_amount: number; next_due_date: string }[];
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
-    subscriptions?: { merchant: string; amount: number; cycle: string }[];
+    subscriptions?: { merchant: string; amount: number; cycle: string; currency_code?: string | null }[];
     user_name?: string;
     // The day's whole allowance before today's spending (lib/safeToSpend.ts or
     // runway dailyAllowance). safe_to_spend_today is what is LEFT today, so the
@@ -1474,6 +1482,55 @@ function plansPayload(context: AtlasFinancialContext, moneyDp: number): Record<s
     return out;
 }
 
+/**
+ * Minor-unit amount in the row's own currency. formatBalance falls back to
+ * GBP for an empty code, which would relabel an unknown-currency amount as
+ * pounds; with no currency we send the bare number instead.
+ */
+function fmtMinor(minor: number | null, currency: string): string {
+    if (!currency) return minor == null ? '—' : (minor / 100).toFixed(2);
+    return formatBalance(minor, currency);
+}
+
+/**
+ * One `active_subscriptions` row labelled with ITS currency's symbol and
+ * precision (not the home symbol). A foreign row also carries `currency`;
+ * the Stash AI Pro row says it is the app-store subscription. Never summed.
+ */
+export function describeSubscriptionRow(
+    s: { merchant: string; amount: number; cycle: string; currency_code?: string | null },
+    homeCode: string,
+    homeSymbol: string,
+): Record<string, unknown> {
+    const rowCode = (s.currency_code || '').trim().toUpperCase();
+    const known = rowCode && Object.prototype.hasOwnProperty.call(SUPPORTED_CURRENCIES, rowCode)
+        ? SUPPORTED_CURRENCIES[rowCode as CurrencyCode]
+        : null;
+    const code = rowCode || (homeCode || '').toUpperCase();
+    const dp = currencyFractionDigits(code);
+    // Known row currency -> its symbol; null/legacy -> home symbol; an
+    // unsupported ISO code is shown as the code itself, never a wrong symbol.
+    const isPro = (s.merchant || '').trim().toLowerCase() === STASH_PRO_NAME.toLowerCase();
+    // A Pro row with no currency holds a placeholder store price, not a charge
+    // in the budgeting currency: it gets no symbol rather than the home one.
+    const marker = known ? known.symbol : (rowCode ? `${rowCode} ` : (isPro ? '' : homeSymbol));
+    const foreign = !!rowCode && rowCode !== (homeCode || '').toUpperCase();
+    return {
+        merchant: s.merchant,
+        amount: `${marker}${Number(s.amount).toFixed(dp)}/${s.cycle}`,
+        ...(foreign ? { currency: rowCode } : {}),
+        ...(isPro
+            ? { what: rowCode
+                ? `${STASH_PRO_NAME} subscription, billed by the app store in ${rowCode}`
+                : `${STASH_PRO_NAME} subscription, billed by the app store; its currency was not recorded` }
+            : {}),
+    };
+}
+
+// Atlas request id helpers live in ./atlasRequest (pure); re-exported so a screen
+// that already imports gemini_v2 mints the id from the same place.
+export { newAtlasRequestId } from './atlasRequest';
+
 export const getAtlasResponse = async (
     history: { role: string; parts: { text: string }[] }[],
     context: AtlasFinancialContext,
@@ -1528,9 +1585,24 @@ export const getAtlasResponse = async (
          * so call sites need no persona guard of their own.
          */
         memory?: MemoryTurnOptions;
+        /**
+         * One uuid v4 per logical user message (newAtlasRequestId()), reused for
+         * every tap-to-retry of that same message. Sent as `atlas_request_id` so
+         * the server charges a free message at most once for it, even when this
+         * call timed out after the server had already counted it. Ignored for a
+         * voice call; absent = today's behaviour (every call charges). An old
+         * server ignores the field.
+         */
+        requestId?: string;
+        /**
+         * false = this turn must not be answered with an affordability card
+         * (e.g. a purchase the user already made). Default: allowed, as before.
+         */
+        affordability?: boolean;
     },
 ): Promise<AtlasReply> => {
     throwIfRequestCancelled(opts?.signal);
+    const turnLanguage = await captureLanguageRequest();
     const cs = context.currency_symbol;
     // Money in contextJSON keeps the currency's own decimals (OMR has 3), so
     // the server never quotes a rounded baisa figure back (review MM-10).
@@ -1759,10 +1831,7 @@ export const getAtlasResponse = async (
                 })() : {}),
                 };
             }),
-        active_subscriptions: (context.subscriptions ?? []).map(s => ({
-            merchant: s.merchant,
-            amount: `${cs}${s.amount.toFixed(moneyDp)}/${s.cycle}`,
-        })),
+        active_subscriptions: (context.subscriptions ?? []).map(s => describeSubscriptionRow(s, context.currency_code, cs)),
         // Credit cards (account_type='CREDIT_CARD' in bank_accounts).
         // balance_minor for cards is DEBT, not cash. All *_minor values are minor units (pence).
         // Rules Atlas should follow:
@@ -1816,16 +1885,16 @@ export const getAtlasResponse = async (
                     // it out of the outbound payload is what lets the privacy
                     // policy say no card identifiers reach the AI provider.
                     currency: cardCs,
-                    balance: c.balance_minor != null ? formatBalance(c.balance_minor, cardCs) : null,
-                    credit_limit: c.credit_limit_minor != null ? formatBalance(c.credit_limit_minor, cardCs) : null,
-                    available_credit: c.available_credit_minor != null ? formatBalance(c.available_credit_minor, cardCs) : null,
+                    balance: c.balance_minor != null ? fmtMinor(c.balance_minor, cardCs) : null,
+                    credit_limit: c.credit_limit_minor != null ? fmtMinor(c.credit_limit_minor, cardCs) : null,
+                    available_credit: c.available_credit_minor != null ? fmtMinor(c.available_credit_minor, cardCs) : null,
                     utilization_pct: c.utilization_pct,
                     apr_pct: c.apr,
-                    statement_balance: c.last_statement_balance_minor != null ? formatBalance(c.last_statement_balance_minor, cardCs) : null,
+                    statement_balance: c.last_statement_balance_minor != null ? fmtMinor(c.last_statement_balance_minor, cardCs) : null,
                     statement_date: c.last_statement_date,
-                    minimum_payment: c.minimum_payment_minor != null ? formatBalance(c.minimum_payment_minor, cardCs) : null,
+                    minimum_payment: c.minimum_payment_minor != null ? fmtMinor(c.minimum_payment_minor, cardCs) : null,
                     payment_due_date: c.payment_due_date,
-                    spend_30d: formatBalance(c.spend_30d_minor, cardCs),
+                    spend_30d: fmtMinor(c.spend_30d_minor, cardCs),
                     top_category_30d: c.top_category_30d,
                 };
             }),
@@ -1842,7 +1911,7 @@ export const getAtlasResponse = async (
             is_manual: a.is_manual,
             // last4 intentionally omitted — see the credit-card map above.
             currency: a.currency,
-            balance: a.balance_minor != null ? formatBalance(a.balance_minor, a.currency) : null,
+            balance: a.balance_minor != null ? fmtMinor(a.balance_minor, a.currency) : null,
         })),
         // Per-debit-card list. Each amount in the card's own currency.
         // balance is CASH (positive = money available, NOT debt).
@@ -1855,9 +1924,9 @@ export const getAtlasResponse = async (
                 is_manual: d.is_manual,
                 // last4 intentionally omitted — see the credit-card map above.
                 currency: cardCs,
-                balance: d.balance_minor != null ? formatBalance(d.balance_minor, cardCs) : null,
-                available_balance: d.available_balance_minor != null ? formatBalance(d.available_balance_minor, cardCs) : null,
-                spend_30d: formatBalance(d.spend_30d_minor, cardCs),
+                balance: d.balance_minor != null ? fmtMinor(d.balance_minor, cardCs) : null,
+                available_balance: d.available_balance_minor != null ? fmtMinor(d.available_balance_minor, cardCs) : null,
+                spend_30d: fmtMinor(d.spend_30d_minor, cardCs),
                 top_category_30d: d.top_category_30d,
             };
         }),
@@ -1966,11 +2035,11 @@ export const getAtlasResponse = async (
                     return {
                         name: a.name,
                         // last4 intentionally omitted — see the credit-card map above.
-                        balance: a.balance_minor != null ? formatBalance(a.balance_minor, accCs) : null,
-                        overdraft_limit: a.overdraft_minor != null ? formatBalance(a.overdraft_minor, accCs) : null,
-                        overdraft_used: usedMinor > 0 ? formatBalance(usedMinor, accCs) : null,
+                        balance: a.balance_minor != null ? fmtMinor(a.balance_minor, accCs) : null,
+                        overdraft_limit: a.overdraft_minor != null ? fmtMinor(a.overdraft_minor, accCs) : null,
+                        overdraft_used: usedMinor > 0 ? fmtMinor(usedMinor, accCs) : null,
                         overdraft_remaining: a.overdraft_minor != null
-                            ? formatBalance(a.overdraft_minor - usedMinor, accCs)
+                            ? fmtMinor(a.overdraft_minor - usedMinor, accCs)
                             : null,
                         ear_pct: a.apr ?? null,
                         // Compound EAR → monthly, precomputed with the SAME lib as
@@ -1979,7 +2048,7 @@ export const getAtlasResponse = async (
                         // credit or the rate is unknown/zero.
                         est_monthly_cost: (() => {
                             const costMinor = overdraftMonthlyCostMinor(a.balance_minor ?? 0, a.apr ?? null);
-                            return costMinor != null && costMinor > 0 ? formatBalance(costMinor, accCs) : null;
+                            return costMinor != null && costMinor > 0 ? fmtMinor(costMinor, accCs) : null;
                         })(),
                     };
                 }),
@@ -2100,7 +2169,8 @@ export const getAtlasResponse = async (
     const memoryTurn = isAtlasTextTurn && opts?.roastMode !== true && opts?.memory?.turnRef ? opts.memory : null;
 
     try {
-        const { result: raw, data: atlasChatData } = await invokeGeminiProxyRaw('atlas_chat', {
+        assertLanguageRequestCurrent(turnLanguage);
+        const sendAtlasTurn = (atlasRequestId: string | null) => invokeGeminiProxyRaw('atlas_chat', {
             history,
             contextJSON,
             ...(isAtlasTextTurn && opts?.shoppingListId ? { shopping_list_id: opts.shoppingListId } : {}),
@@ -2115,7 +2185,7 @@ export const getAtlasResponse = async (
             // Feature A: opt this client into the gated 'affordability' response
             // type (server keeps old clients on chat/simulation/cascade). Off for
             // voice calls — affordability cards can't be spoken.
-            affordability: opts?.voiceCall !== true,
+            affordability: opts?.voiceCall !== true && opts?.affordability !== false,
             // The ISO code alongside the symbol — a destination venue search
             // ("sushi for £20 in Paris") converts FROM it, and "£" isn't a
             // currency. Old servers ignore the extra field.
@@ -2143,7 +2213,26 @@ export const getAtlasResponse = async (
             ...(memoryTurn ? memoryPayloadFields(memoryTurn) : {}),
             // Telemetry only; the server never gates on it.
             client_build: currentClientBuild(),
+            // Free-message idempotency (see lib/atlasRequest.ts). Omitted, not
+            // null, when there is no id, so the payload is byte-identical to
+            // before for old call sites and voice calls.
+            ...(atlasRequestId ? { atlas_request_id: atlasRequestId } : {}),
         }, opts?.signal);
+        const suppliedRequestId = opts?.requestId;
+        const requestId = opts?.voiceCall !== true && isAtlasRequestId(suppliedRequestId) ? suppliedRequestId.trim() : null;
+        let atlasChatCall;
+        try {
+            atlasChatCall = await sendAtlasTurn(requestId);
+        } catch (sendError) {
+            // The server already counted this message under this id but will not
+            // answer it again (replay window/budget spent), or the id was reused
+            // with different text. Neither charged anything. A fresh id is a
+            // genuinely new attempt, so send once more with it.
+            if (!requestId || !isAtlasRequestIdRejected(sendError)) throw sendError;
+            throwIfRequestCancelled(opts?.signal);
+            atlasChatCall = await sendAtlasTurn(newAtlasRequestId());
+        }
+        const { result: raw, data: atlasChatData } = atlasChatCall;
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
         let jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
@@ -2169,6 +2258,7 @@ export const getAtlasResponse = async (
                 places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
                 nearby_free_try: atlasChatData?.nearby_free_try === 'spent' ? 'spent' : null,
                 solon_swearing: persona === 'solon' ? parseSolonSwearing(atlasChatData?.solon_swearing) : null,
+                reply_language: resolveReplyLanguage(turnLanguage.code, userMessage),
             };
         }
 
@@ -2282,11 +2372,13 @@ export const getAtlasResponse = async (
             affordability_result: parsed.affordability_result ?? null,
             // A sibling of the envelope, set by the server (never the model).
             solon_swearing: persona === 'solon' ? parseSolonSwearing(atlasChatData?.solon_swearing) : null,
+            reply_language: resolveReplyLanguage(turnLanguage.code, userMessage),
         };
     } catch (error: any) {
         // A stopped wait is the caller's decision, not a failure: no friendly
         // error reply, no Sentry report.
         throwIfRequestCancelled(opts?.signal);
+        if (error?.name === 'AbortError') throw error;
         if (__DEV__) console.warn(`[${persona === 'solon' ? 'Solon' : 'Atlas'}] Error: ${error.message}`);
         const msg = error.message ?? '';
         // Quota is a control-flow signal the caller unwinds on, not a failure.

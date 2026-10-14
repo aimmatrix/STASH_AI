@@ -9,7 +9,7 @@ import { STARTER_CATEGORIES, type StarterAmounts, type StarterCategory } from '.
 export interface HabitCard extends Omit<SwipeCard, 'paymentKind'> { question: string; paymentKind?: PlanPayment['kind'] }
 const original = (id: string) => SWIPE_CARDS.find(card => card.id === id)!;
 export const HABIT_CARDS: readonly HabitCard[] = [
-    { ...original('going_out'), question: 'Do you eat out or order in?', line: 'Takeaways, cafés, nights out' },
+    { ...original('going_out'), question: 'Do you ever eat out or get takeaway?', line: 'Even now and then counts: cafés, takeaways, nights out' },
     { ...original('groceries'), question: 'Do you buy your own food?' },
     { ...original('transport'), question: 'Do you pay to get around?', line: 'Bus, train or fuel' },
     { id: 'subscriptions', emoji: '🎧', title: 'Subscriptions', line: 'Music, TV, the gym', question: 'Do you pay for apps or streaming?', pence: 1300, kind: 'payment', paymentKind: 'other' },

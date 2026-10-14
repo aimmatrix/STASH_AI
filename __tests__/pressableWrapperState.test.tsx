@@ -26,6 +26,7 @@ import { render } from '@testing-library/react-native';
 import { Pressable } from '../components/Pressable';
 
 jest.mock('../lib/i18n/translationStore', () => ({
+    ...jest.requireActual('../lib/i18n/translationStore'),
     translateUiString: (s: string) => s,
 }));
 

@@ -34,7 +34,11 @@ jest.mock('expo-file-system/legacy', () => ({
     EncodingType: { Base64: 'base64' },
     readAsStringAsync: jest.fn(async () => 'AAAA'),
 }));
-jest.mock('../lib/languageService', () => ({ getCachedLanguage: () => ({ code: 'en' }) }));
+jest.mock('../lib/languageService', () => ({
+    getCachedLanguage: () => ({ code: 'en' }),
+    captureLanguageRequest: async () => ({ code: 'en', accountId: 'fixture', revision: 1 }),
+    assertLanguageRequestCurrent: jest.fn(),
+}));
 jest.mock('../lib/voice/types', () => ({
     checkVoiceSttBudget: jest.fn(async () => ({ allowed: true })),
     commitVoiceSttUsage: jest.fn(async () => {}),

@@ -1025,7 +1025,7 @@ export default function Profile() {
                     <View style={styles.modalContent}>
                         <Text style={styles.modalTitle}>{t('select_language')}</Text>
                         <FlatList
-                            data={LANGUAGES}
+                            data={LANGUAGES.filter(item => !item.rtl)}
                             keyExtractor={(item) => item.code}
                             renderItem={({ item }) => (
                                 <Pressable

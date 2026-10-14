@@ -1,3 +1,4 @@
+import { LANGUAGE_REPAIR_TRANSLATIONS } from './languageRepairStrings';
 // Source(English)-keyed translation tables for the global auto-translator.
 //
 // Built by reverse-mapping the curated key→value dictionary (strings.ts) into
@@ -61,7 +62,9 @@ import { SWIPE_V3_TRANSLATIONS } from './onboardingSwipeV3Strings';
 import { ONBOARDING_SWIPE_TRANSLATIONS } from './onboardingSwipeStrings';
 import { ONBOARDING_WELCOME_TRANSLATIONS } from './onboardingWelcomeStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
+import { SCAN_ROUTE_TRANSLATIONS } from './scanRouteStrings';
 import { SCAN_GIFT_TRANSLATIONS } from './scanGiftStrings';
+import { THREE_FREE_SCANS_TRANSLATIONS } from './threeFreeScansStrings';
 import { SOFT_UPDATE_TRANSLATIONS } from './softUpdateStrings';
 import { STORE_BILLED_TRANSLATIONS } from './storeBilledStrings';
 import { SIGN_OUT_QUEUE_TRANSLATIONS } from './signOutQueueStrings';
@@ -78,6 +81,7 @@ import { PAYWALL_REASON_TRANSLATIONS } from './paywallReasonStrings';
 import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
 import { TOUR_TRANSLATIONS } from './tourStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
+import { ONBOARDING_BANK_INVITE_TRANSLATIONS } from './onboardingBankInviteStrings';
 import { SCORE_V2_TRANSLATIONS } from './scoreV2Strings';
 import { WEEKLY_SAFE_TO_SPEND_TRANSLATIONS } from './weeklySafeToSpendStrings';
 import { WEEKLY_STS_INTRO_TRANSLATIONS } from './weeklyStsIntroStrings';
@@ -92,12 +96,15 @@ import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 import { PRO_UPSELL_TRANSLATIONS } from './proUpsellStrings';
 import { AUDIT_TRANSLATIONS } from './auditStrings';
 import { ATLAS_WAIT_TRANSLATIONS } from './atlasWaitStrings';
+import { ATLAS_STARTER_TRANSLATIONS } from './atlasStarterStrings';
 import { GOAL_OPTIONS_TRANSLATIONS } from './goalOptionsStrings';
 import { WEB_AUDIT_TRANSLATIONS } from './webAuditStrings';
 import { STATEMENT_SCAN_TRANSLATIONS } from './statementScanStrings';
 import { SPEND_PLAN_TRANSLATIONS } from './spendPlanStrings';
 import { PAYDAY_CATCH_UP_TRANSLATIONS } from './paydayCatchUpStrings';
 import { FEEDBACK_PROMPT_TRANSLATIONS } from './feedbackPromptStrings';
+import { ONBOARDING_IDENTITY_TRANSLATIONS } from './onboardingIdentityStrings';
+import { USERNAME_STEP_TRANSLATIONS } from './usernameStepStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -278,8 +285,12 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, ONBOARDING_WELCOME_TRANSLATIONS[code]);
     // Free screenshot scan line and the Pro screenshot link (W3).
     Object.assign(table, SCAN_ACCESS_TRANSLATIONS[code]);
+    // "Scan transactions" vs "Analyse statement": labels, landing copy and cross-links (2026-10-14).
+    Object.assign(table, SCAN_ROUTE_TRANSLATIONS[code]);
     // The one-time "1 free scan" gift popup on Home.
     Object.assign(table, SCAN_GIFT_TRANSLATIONS[code]);
+    // "3 free scans" (2026-10-14): paywall row, scan-used title, pending retry, guest preview lines.
+    Object.assign(table, THREE_FREE_SCANS_TRANSLATIONS[code]);
     // The once-per-release "a new version is ready" prompt on Home.
     Object.assign(table, SOFT_UPDATE_TRANSLATIONS[code]);
     // "Which app is this?" for subscriptions billed as Apple / Google Play / PayPal.
@@ -319,6 +330,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, HOME_ACTIVATION_TRANSLATIONS[code]);
     // Open Banking hidden: Your accounts notes, FAQ and Cards tile (W6).
     Object.assign(table, OPEN_BANKING_HIDE_TRANSLATIONS[code]);
+    // Onboarding bank-link invitation: the step, its linked/sync lines and failures.
+    Object.assign(table, ONBOARDING_BANK_INVITE_TRANSLATIONS[code]);
     // Goals tab: hidden-completed row and the all-reached empty state.
     Object.assign(table, COMPLETED_GOALS_TRANSLATIONS[code]);
     // Goal detail › Edit target: the sheet, its preview and its one-line errors.
@@ -346,6 +359,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // (2026-09-30). Deliberately not the generic "Cancel request", which means
     // withdrawing a friend request.
     Object.assign(table, ATLAS_WAIT_TRANSLATIONS[code]);
+    // Atlas / Solon starter questions, insight seeds, hand-off questions and the
+    // suggested-questions disclosure (2026-10-14). Only sources with no existing
+    // translation; the prefill starters keep their loggingPass/supplemental ones.
+    Object.assign(table, ATLAS_STARTER_TRANSLATIONS[code]);
     // New goal form "More goal options" row and its Personal Goal summary word
     // (2026-09-30). "Shared Goal" is already a generic source.
     Object.assign(table, GOAL_OPTIONS_TRANSLATIONS[code]);
@@ -391,6 +408,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // What-if simulator discovery and guidance (2026-10-14): intro, example,
     // ledger, "How the forecast works", errors and actions. Only new sources.
     Object.assign(table, SIMULATOR_TRANSLATIONS[code]);
+    Object.assign(table, LANGUAGE_REPAIR_TRANSLATIONS[code]);
+    // Onboarding identity (2026-10-14): "What should we call you?" on the
+    // Save screen and the optional username step after sign-up. Only new sources.
+    Object.assign(table, ONBOARDING_IDENTITY_TRANSLATIONS[code]);
+    Object.assign(table, USERNAME_STEP_TRANSLATIONS[code]);
     return table;
 }
 

@@ -51,7 +51,8 @@ const COLORS = {
 const BAR_MAX_HEIGHT = 64;
 
 export default function RunwayScreen() {
-    const { t } = useTranslation();
+    const { t, language } = useTranslation();
+    const formatDay = (value: string) => formatRunwayDay(value, language);
     const router = useRouter();
     const params = useLocalSearchParams<{ amount?: string; setup?: string }>();
     const { user } = useAuth();
@@ -388,10 +389,10 @@ export default function RunwayScreen() {
 }
 
 /** 'YYYY-MM-DD' → a short local date. Never `new Date(str)` (that reads UTC). */
-function formatDay(value: string): string {
+function formatRunwayDay(value: string, language: string): string {
     const d = parseRunwayDate(value);
     if (!d) return value;
-    return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return d.toLocaleDateString(language, { day: 'numeric', month: 'short' });
 }
 
 const styles = StyleSheet.create({

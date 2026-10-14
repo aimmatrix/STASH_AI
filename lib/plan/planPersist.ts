@@ -1,3 +1,4 @@
+import { isSupportedLanguage } from '../../constants/i18n/languages';
 /**
  * lib/plan/planPersist.ts
  *
@@ -287,6 +288,7 @@ export async function savePlan(
                 monthly_budget: monthlyBudget,
                 currency_code: draft.currencyCode,
                 currency_symbol: draft.currencySymbol,
+                ...(isSupportedLanguage(draft.languageCode) ? { language: draft.languageCode } : {}),
                 next_payday: draft.dateMode === 'date' ? draft.endDate : null,
                 stretch_horizon_days: days,
                 income_mode: 'irregular',

@@ -21,6 +21,7 @@
 
 import type { AtlasFinancialContext } from './gemini_v2';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
+import { resolveCurrencyPair } from './currencyPair';
 import { supabase } from './supabase';
 import { fetchGoalsForAiContext } from './aiGoalsFetch';
 import { fetchGoalPriorityPrefs } from './goals';
@@ -42,6 +43,14 @@ import { loadActiveRunwayState } from './runwayStore';
 import type { CashflowSummary } from '../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../hooks/useNetWorth';
 import { manualWalletFromProfile } from './wallet';
+import { promptSafeName, resolvePreferredName } from './preferredName';
+
+/** The name sent to the AI: preferred name, prompt-safe, '' when none. */
+export function aiUserNameFrom(
+    profile: { nickname?: string | null; full_name?: string | null } | null | undefined,
+): string {
+    return promptSafeName(resolvePreferredName(profile)) ?? '';
+}
 
 /* ------------------------------------------------------------------ *
  * Rollup fetchers + 60s caches (copied from app/assistant/[id].tsx so
@@ -99,8 +108,8 @@ async function fetchNetWorthForChatContext(userId: string): Promise<NetWorthResp
  * ------------------------------------------------------------------ */
 
 function minimalContext(
-    currencySymbol = '$',
-    currencyCode = 'USD',
+    currencySymbol = '',
+    currencyCode = '',
     region = 'Unknown',
     userName = '',
     missing: string[] = ['all'],
@@ -184,8 +193,9 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
 
     // Captured from the profile so a mid-gather failure can still honour the
     // user's currency/region in the fallback context.
-    let currencySymbol = '$';
-    let currencyCode = 'USD';
+    // Unknown stays '' (never '$'/'USD'): the server then resolves the profile.
+    let currencySymbol = '';
+    let currencyCode = '';
     let region = 'Unknown';
     let firstName = '';
 
@@ -205,7 +215,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes, cashAccountsRes, debitCardsRes, debtPotsRes] = await Promise.all([
             supabase
                 .from('profiles')
-                .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, income_mode')
+                .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, nickname, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, income_mode')
                 .eq('id', userId)
                 .single(),
             supabase
@@ -387,10 +397,11 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
 
         // Capture currency/region/name as soon as the profile is available so
         // any later failure still degrades to a region-correct fallback.
-        currencySymbol = profile?.currency_symbol ?? '$';
-        currencyCode = profile?.currency_code ?? 'USD';
+        const resolvedCurrency = resolveCurrencyPair(profile?.currency_symbol, profile?.currency_code);
+        currencySymbol = resolvedCurrency.symbol;
+        currencyCode = resolvedCurrency.code;
         region = profile?.region ?? 'Unknown';
-        firstName = ((profile?.full_name ?? '') as string).trim().split(/\s+/)[0] ?? '';
+        firstName = aiUserNameFrom(profile);
 
         // Filter + narrow card alerts to the discriminated-union type
         // we forward to Atlas. Defensive against unexpected DB values.
@@ -829,6 +840,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 merchant: s.merchant,
                 amount: Number(s.amount),
                 cycle: s.cycle || 'monthly',
+                currency_code: (s as { currency_code?: string | null }).currency_code ?? null,
             })),
             user_name: firstName,
             is_irregular_income: isIrregularIncome,

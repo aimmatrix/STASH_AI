@@ -1,3 +1,7 @@
+jest.mock('../lib/languageService', () => ({
+    captureLanguageRequest: async () => ({ code: 'en', accountId: null, revision: 0 }),
+    assertLanguageRequestCurrent: jest.fn(),
+}));
 /**
  * __tests__/proGatedAiErrors.test.ts
  *

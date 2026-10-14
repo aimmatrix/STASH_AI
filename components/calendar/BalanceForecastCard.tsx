@@ -1,3 +1,4 @@
+import { formatUiMoney } from '../../lib/i18n/formatting';
 // components/calendar/BalanceForecastCard.tsx
 //
 // The forward balance line on the calendar — the feature three unrelated
@@ -12,12 +13,14 @@
 
 import { Dimensions, StyleSheet, View } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
-import { formatMoneyWhole, type CurrencyCode } from '../../constants/Currencies';
+import type { LanguageCode } from '../../constants/i18n/languages';
+import { type CurrencyCode } from '../../constants/Currencies';
 import { accent, border, moneyFont, surface, text as textToken } from '../../constants/designTokens';
 import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import type { ForecastCardModel } from '../../lib/forecastCard';
 import { Text } from '../Text';
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 
 const CHART_HEIGHT = 140;
 const AMBER = '#f59e0b';
@@ -28,8 +31,8 @@ interface Props {
     currencyCode: string;
 }
 
-function shortDate(date: Date): string {
-    return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+function shortDate(date: Date, language: string): string {
+    return date.toLocaleDateString(language, { day: 'numeric', month: 'short' });
 }
 
 /** Bidi-safe money for text that can sit inside an RTL sentence (lib/currencyBidi). */
@@ -55,18 +58,18 @@ function zeroLineTop(values: readonly number[], outerHeight: number): number | n
     return null;
 }
 
-function statusLine(model: ForecastCardModel, currencyCode: CurrencyCode): string {
+function statusLine(model: ForecastCardModel, currencyCode: CurrencyCode, language: LanguageCode): string {
     switch (model.status) {
         case 'ok':
             return translateUiString('Still {amount} left on {date} at this pace.')
-                .replace('{amount}', iso(formatMoneyWhole(Math.max(0, model.endExpected), currencyCode)))
-                .replace('{date}', shortDate(model.endDate));
+                .replace('{amount}', iso(formatUiMoney(Math.max(0, model.endExpected), currencyCode, language, true)))
+                .replace('{date}', shortDate(model.endDate, language));
         case 'runs_out':
             return translateUiString('At this pace you hit zero around {date}. Small tweaks now beat big ones later.')
-                .replace('{date}', model.zeroStart ? shortDate(model.zeroStart) : '—');
+                .replace('{date}', model.zeroStart ? shortDate(model.zeroStart, language) : '—');
         case 'zone': {
-            const start = model.zeroStart ? shortDate(model.zeroStart) : '—';
-            const end = model.zeroEnd ? shortDate(model.zeroEnd) : null;
+            const start = model.zeroStart ? shortDate(model.zeroStart, language) : '—';
+            const end = model.zeroEnd ? shortDate(model.zeroEnd, language) : null;
             if (end) {
                 return translateUiString('Could run low between {start} and {end} — the later date assumes expected money lands on time.')
                     .replace('{start}', start)
@@ -82,6 +85,7 @@ function statusLine(model: ForecastCardModel, currencyCode: CurrencyCode): strin
 }
 
 export function BalanceForecastCard({ model, currencyCode }: Props) {
+    const language = useUiLanguage();
     const code = (currencyCode || 'GBP') as CurrencyCode;
     const calm = model.status === 'ok';
     const lineColor = calm ? accent.base : AMBER;
@@ -135,12 +139,12 @@ export function BalanceForecastCard({ model, currencyCode }: Props) {
             {model.student && (
                 <View style={styles.studentBlock}>
                     <Text style={styles.studentAmount} translate={false}>
-                        {iso(formatMoneyWhole(model.student.perWeek, code))}
+                        {iso(formatUiMoney(model.student.perWeek, code, language, true))}
                         <Text style={styles.studentPerWeek}>{'/week'}</Text>
                     </Text>
                     <Text style={styles.studentCaption}>
                         {translateUiString('from current cash after bills, until {date}')
-                            .replace('{date}', shortDate(model.student.instalmentDate))}
+                            .replace('{date}', shortDate(model.student.instalmentDate, language))}
                     </Text>
                 </View>
             )}
@@ -165,7 +169,7 @@ export function BalanceForecastCard({ model, currencyCode }: Props) {
                     <View pointerEvents="none" style={[styles.zeroLine, { top: zeroTop }]}>
                         <View style={styles.zeroRule} />
                         <Text style={styles.zeroLabel} translate={false}>
-                            {formatMoneyWhole(0, code)}
+                            {formatUiMoney(0, code, language, true)}
                         </Text>
                     </View>
                 )}
@@ -181,7 +185,7 @@ export function BalanceForecastCard({ model, currencyCode }: Props) {
                 <Text style={styles.studentCaption}>Scheduled payments only. Everyday spending is not included.</Text>
             )}
             <Text style={styles.statusLine} translate={false}>
-                {statusLine(model, code)}
+                {statusLine(model, code, language)}
             </Text>
 
             {model.upcoming.length > 0 && (
@@ -189,18 +193,17 @@ export function BalanceForecastCard({ model, currencyCode }: Props) {
                     {model.upcoming.map((hit, index) => (
                         <View key={`${hit.label}-${hit.date.getTime()}-${index}`} style={styles.upcomingRow}>
                             <Text style={styles.upcomingDate} translate={false}>
-                                {shortDate(hit.date)}
+                                {shortDate(hit.date, language)}
                             </Text>
-                            {/* App-generated labels ('Payday', 'Income') translate;
-                                user merchant names pass through unmatched. */}
+                            {/* Provenance matters: a user can name an account or merchant 'Save'. */}
                             <Text style={styles.upcomingLabel} numberOfLines={1} translate={false}>
-                                {translateUiString(hit.label)}
+                                {hit.labelIsUiKey ? translateUiString(hit.label) : hit.label}
                             </Text>
                             <Text
                                 style={[styles.upcomingAmount, hit.amount > 0 && styles.upcomingIncome]}
                                 translate={false}
                             >
-                                {iso(`${hit.amount > 0 ? '+' : '−'}${formatMoneyWhole(Math.abs(hit.amount), code)}`)}
+                                {iso(`${hit.amount > 0 ? '+' : '−'}${formatUiMoney(Math.abs(hit.amount), code, language, true)}`)}
                             </Text>
                         </View>
                     ))}

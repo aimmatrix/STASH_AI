@@ -348,6 +348,7 @@ OUTPUT (valid JSON only):
         };
 
     } catch (error: any) {
+        if (error?.name === 'AbortError') throw error;
         if (__DEV__) console.error('[Simulator] Gemini error:', error.message);
 
         if (error.message?.includes('429')) {

@@ -12,6 +12,8 @@ import {
 import { toDateString } from '../../utils/paydayLogic';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
+import { translateUiString } from '../../lib/i18n/translationStore';
 
 // Re-exported so screens can pull the grid and its types from one place.
 export type { MarkKind, MarkMap };
@@ -48,9 +50,10 @@ export default function MonthGrid({
     today,
     testID,
 }: MonthGridProps) {
+    const language = useUiLanguage();
     const cells = useMemo(() => buildMonthCells(viewMonth), [viewMonth]);
     const todayStr = toDateString(today ?? new Date());
-    const monthLabel = viewMonth.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    const monthLabel = viewMonth.toLocaleDateString(language, { month: 'long', year: 'numeric' });
 
     return (
         <View style={styles.card} testID={testID}>
@@ -86,7 +89,7 @@ export default function MonthGrid({
                 {WEEKDAYS.map((w) => (
                     <View key={w.short} style={styles.cell}>
                         {/* The full name is for VoiceOver; sighted users get the abbreviation. */}
-                        <Text style={styles.weekdayText} accessibilityLabel={w.full}>
+                        <Text style={styles.weekdayText} accessibilityLabel={translateUiString(w.full)}>
                             {w.short}
                         </Text>
                     </View>
@@ -102,7 +105,7 @@ export default function MonthGrid({
                     // events belong to a month that isn't on screen.
                     const dots = outside ? [] : selectDots(kinds);
                     const labelKinds = isToday && !kinds.includes('today') ? [...kinds, 'today' as MarkKind] : kinds;
-                    const label = describeDay(dateStr, outside ? [] : labelKinds);
+                    const label = describeDay(dateStr, outside ? [] : labelKinds, language);
 
                     const body = (
                         <>

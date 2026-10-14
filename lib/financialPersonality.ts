@@ -1,3 +1,4 @@
+import { invokeAuthedFunction } from './functionAuth';
 // lib/financialPersonality.ts
 //
 // Client access to the Financial Personality engine (Phase 1: understanding).
@@ -381,7 +382,7 @@ export async function getPersonalitySummaryAI(
     };
 
     try {
-        const { data, error } = await supabase.functions.invoke('gemini-proxy', {
+        const { data, error } = await invokeAuthedFunction('gemini-proxy', {
             body: { action: 'personality_summary', personality_context },
         });
         if (error || !data) return null;

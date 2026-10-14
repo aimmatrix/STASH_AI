@@ -108,7 +108,7 @@ describe('elevenLanguageCode', () => {
     });
 });
 
-describe('the English lock reaches only the spoken surface', () => {
+describe('explicit reply language preserves English finalizer safeguards', () => {
     const proxy = require('fs').readFileSync(
         require('path').join(process.cwd(), 'supabase/functions/gemini-proxy/index.ts'),
         'utf8',
@@ -118,8 +118,9 @@ describe('the English lock reaches only the spoken surface', () => {
         'utf8',
     ) as string;
 
-    it('is applied to a live Solon call only, never to text chat', () => {
-        expect(proxy).toContain('languageDirectiveForUser({ lockEnglish: isSolonVoiceCall })');
+    it('reaches the model for English while preserving the empty finalizer marker', () => {
+        expect(proxy).toContain("atlasReplyLanguage === 'en'");
+        expect(proxy).toContain("atlasRequest.systemInstruction\n                    + (atlasReplyLanguage === 'en' ? await languageDirectiveForUser() : '')");
         expect(proxy).not.toMatch(/lockEnglish: true/);
     });
 

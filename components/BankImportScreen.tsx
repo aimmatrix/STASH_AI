@@ -28,7 +28,7 @@ import { uint8ArrayToBase64 } from '../lib/base64';
 import { deletePickerCacheCopies, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, readCapturedScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
 import { track } from '../lib/analytics';
 import { logDelayBucket, safeEmit } from '../lib/analyticsPolicy';
-import { beginExpenseJourney, classifyExpenseError, type JourneyHandle } from '../lib/expenseJourney';
+import { beginExpenseJourney, classifyExpenseError, noteExpenseEntryPoint, type JourneyHandle } from '../lib/expenseJourney';
 import {
     acknowledgeWebAuditLoaded,
     createAnalysisRunTracker,
@@ -164,7 +164,15 @@ function isQuotaError(parsed: { status?: number; code?: string }): boolean {
  * handed over by lib/webAuditNavigation, the same analysis a fresh upload
  * would have produced. The dashboard's modal copy never takes one.
  */
-export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: boolean } = {}) {
+export function BankImportScreen({ acceptWebAudit = false, onScanTransactions }: {
+    acceptWebAudit?: boolean;
+    /**
+     * "Just adding transactions? Scan transactions": for someone who came here
+     * to log recent transactions. The host owns the navigation (the dashboard
+     * closes its sheet first; the route pushes or goes back). Omitted, no link.
+     */
+    onScanTransactions?: () => void;
+} = {}) {
     const { user } = useAuth();
     const { currencySymbol, currencyCode, loading: currencyLoading } = useCurrency();
     // The dashboard opens this screen inside a native pageSheet Modal, and
@@ -175,7 +183,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
     const [isPro, setIsPro] = useState<boolean | null>(null);
     const [loadingPro, setLoadingPro] = useState(true);
     // Free statement scans left, from the server (lib/freeTries.ts). Null =
-    // unknown, which keeps the old "First scans are free" note.
+    // unknown, which keeps the old "Your first scan is free" note (the server allows one).
     const { tries: freeTries, loading: freeTriesLoading, refresh: refreshFreeTries } = useFreeTries(isPro === false);
 
     const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -2043,6 +2051,29 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
     const batchAccountId = uploadedFiles.length > 0
         ? fileAccountMap[uploadedFiles[0].name] ?? null
         : lastPickedAccountId;
+    // Leaving for the transaction scanner. Files or photos already added would
+    // be lost with this screen, so ask first; nothing added, just go.
+    const handleScanTransactionsInstead = () => {
+        if (!onScanTransactions) return;
+        const go = () => {
+            // Analytics: the scanner journey this opens records the recovery as its entry point.
+            safeEmit(() => noteExpenseEntryPoint('statement_switch'));
+            onScanTransactions();
+        };
+        if (uploadedFiles.length === 0 && screenshots.length === 0) {
+            go();
+            return;
+        }
+        Alert.alert(
+            'Leave this statement?',
+            'The files you added won’t be kept.',
+            [
+                { text: 'Stay here', style: 'cancel' },
+                { text: 'Leave', style: 'destructive', onPress: go },
+            ],
+        );
+    };
+
     // Same words as the screenshot scanner's free-scan line (app/scan-expenses.tsx).
     const freeScansLeft = freeTries?.statementScan ?? 0;
     const freeScanLabel = freeScansLeft === 1
@@ -2055,8 +2086,27 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
         <BottomSheetModalProvider>
             <ScrollView style={styles.container} contentContainerStyle={styles.content}>
                 <View style={styles.header}>
-                    <Text style={styles.title}>Get your real numbers</Text>
-                    <Text style={styles.subtitle}>Two minutes. No bank login needed.</Text>
+                    <Text style={styles.title}>Analyse a statement</Text>
+                    <Text style={styles.subtitle}>See where your money goes, get a budget and find your bills. No bank login needed.</Text>
+                    {/* The quiet way out for someone who only wants to log
+                        transactions (the same screenshots work for both, so the
+                        file never tells us which job it is). Hidden mid-read. */}
+                    {onScanTransactions && !isAnalyzing ? (
+                        <Pressable
+                            ph-label="statement.scan-transactions-instead"
+                            style={importStyles.scanInsteadLink}
+                            onPress={handleScanTransactionsInstead}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${translateUiString('Just adding transactions?')} ${translateUiString('Scan transactions')}`}
+                            testID="statement-scan-transactions-instead"
+                        >
+                            <Text style={importStyles.scanInsteadText}>
+                                <Text style={importStyles.scanInsteadText}>Just adding transactions?</Text>
+                                {' '}
+                                <Text style={importStyles.scanInsteadAction}>Scan transactions</Text>
+                            </Text>
+                        </Pressable>
+                    ) : null}
                 </View>
 
                 {/* Where the results came from, and the way back to them once
@@ -2171,7 +2221,7 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                             <Text style={styles.freeScanNote} translate={false}>{freeScanLabel}</Text>
                         )}
                         {isPro === false && freeTries === null && !freeTriesLoading && !scannedBefore && (
-                            <Text style={styles.freeScanNote}>First scans are free — no card needed.</Text>
+                            <Text style={styles.freeScanNote}>Your first scan is free — no card needed.</Text>
                         )}
                     </>
                 )}
@@ -2629,7 +2679,8 @@ const styles = StyleSheet.create({
     },
     subtitle: {
         fontSize: 16,
-        color: '#666666',
+        lineHeight: 23,
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
     },
     analyzingContainer: {
@@ -2797,6 +2848,22 @@ const styles = StyleSheet.create({
 // Styles for the onboarding-style "Custom Stash Plan" review UI. Kept in a
 // separate StyleSheet so the section stays self-contained and easy to tweak.
 const importStyles = StyleSheet.create({
+    scanInsteadLink: {
+        alignSelf: 'flex-start',
+        minHeight: 44,
+        justifyContent: 'center',
+        marginTop: 4,
+    },
+    scanInsteadText: {
+        color: '#9CA3AF',
+        fontSize: 15,
+        fontFamily: 'Inter_400Regular',
+    },
+    scanInsteadAction: {
+        color: '#10B981',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
     // Staged analysing checklist (canvas 2026-08-27).
     stageList: {
         alignSelf: 'stretch',

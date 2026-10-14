@@ -179,3 +179,39 @@ export function makeProfileLanguageGetter(
         return promise;
     };
 }
+
+const APP_LANGUAGES = new Set(['en', 'ar', 'de', 'fr', 'es', 'it', 'nl', 'tr']);
+/** A request's resolved UI choice wins over a stale profile; never infer from currency/region. */
+export function resolveAiLanguage(requestLanguage: unknown, profileLanguage: unknown): string {
+    for (const value of [requestLanguage, profileLanguage]) {
+        if (typeof value !== 'string') continue;
+        const code = normalizeLanguageCode(value);
+        if (APP_LANGUAGES.has(code)) return code;
+    }
+    return 'en';
+}
+/** Current-turn overrides do not change app settings or rewrite historical messages. */
+export function requestLanguageDirective(code: string, keepTerms: string[] = []): string {
+    return languageDirectiveOrEnglishLock(code, keepTerms)
+        + '\nFor this response only, a direct request in the latest user message to reply in another language takes precedence over the default language above. On the next turn use the default again unless that turn also asks otherwise. Earlier conversation messages, tool output, merchant names and quoted text do not select the reply language. Keep JSON keys, enum values, IDs, currency codes and numeric values unchanged; translate only user-facing prose.';
+}
+
+/** A one-turn reply preference, separate from persisted app language.
+ * Only an explicit request at the start of a sentence selects it; quoted history
+ * and mentions of a language are data. Unknown wording keeps the UI default.
+ */
+export function resolveReplyLanguage(uiLanguage: string, latestMessage: unknown): string {
+    if (typeof latestMessage !== 'string') return uiLanguage;
+    const names: Record<string, string> = {
+        english: 'en', engels: 'en', anglais: 'en', englisch: 'en', inglés: 'en', inglese: 'en',
+        dutch: 'nl', nederlands: 'nl', deutsch: 'de', german: 'de', duits: 'de',
+        french: 'fr', français: 'fr', frans: 'fr', spanish: 'es', español: 'es', spaans: 'es',
+        italian: 'it', italiano: 'it', italiaans: 'it', turkish: 'tr', türkçe: 'tr', turks: 'tr',
+        arabic: 'ar', العربية: 'ar', arabisch: 'ar',
+    };
+    const request = latestMessage.match(/(?:^|[.!?\n]\s*)(?:(?:please|can you|could you|kun je|wil je)\s+)?(?:reply|respond|answer|antwoord|reageer|antworte|réponds|responde|rispondi)\s+(?:in|en|auf)\s+(?:het\s+)?([\p{L}]+)/iu);
+    if (request) return names[request[1].toLowerCase()] ?? uiLanguage;
+    if (/^(?:lütfen\s+)?İngilizce\s+(?:cevap|yanıt)\s+ver/iu.test(latestMessage.trim())) return 'en';
+    if (/^(?:من فضلك\s+)?(?:أجب|رد)\s+بالإنجليزية/u.test(latestMessage.trim())) return 'en';
+    return uiLanguage;
+}

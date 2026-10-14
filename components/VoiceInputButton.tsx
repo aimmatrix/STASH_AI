@@ -17,6 +17,7 @@ import {
 } from '@/lib/voice/whisper';
 import { checkVoiceSttBudget } from '@/lib/voice/types';
 import { normalizeUserFacingError, resolveVoiceUiError } from '@/lib/userFacingError';
+import { translateUiString } from '../lib/i18n/translationStore';
 
 export type VoiceInputButtonProps = {
   onTranscriptReady: (text: string) => void;
@@ -143,7 +144,7 @@ export function VoiceInputButton({
       ) : null}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Hold to speak to Atlas"
+        accessibilityLabel={translateUiString('Hold to speak to Atlas')}
         disabled={disabled}
         onPressIn={onPressIn}
         onPressOut={onPressOut}

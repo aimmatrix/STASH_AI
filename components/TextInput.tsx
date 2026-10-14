@@ -53,6 +53,8 @@ const baseStyles = StyleSheet.create({ input: { letterSpacing: 0 } });
 export const TextInput = forwardRef<React.ComponentRef<typeof RNTextInput>, AppTextInputProps>(
     ({
         placeholder,
+        accessibilityLabel,
+        accessibilityHint,
         translate,
         style,
         doneAccessory,
@@ -93,6 +95,8 @@ export const TextInput = forwardRef<React.ComponentRef<typeof RNTextInput>, AppT
                 <RNTextInput
                     ref={setRefs}
                     placeholder={content}
+                    accessibilityLabel={translate === false || !accessibilityLabel ? accessibilityLabel : translateUiString(accessibilityLabel)}
+                    accessibilityHint={translate === false || !accessibilityHint ? accessibilityHint : translateUiString(accessibilityHint)}
                     style={[baseStyles.input, style]}
                     multiline={multiline}
                     // Multiline keeps the platform default so return still inserts a newline.

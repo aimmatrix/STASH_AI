@@ -190,12 +190,12 @@ describe('app/assistant/[id].tsx wiring (source guards: the screen cannot be ren
         expect(index).toBeGreaterThan(-1);
         return index;
     };
-    const executeSendStart = () => at('const executeSend = async (userMessage: string) => {');
+    const executeSendStart = () => at('const executeSend = async (userMessage: string, onAccepted?: () => void) => {');
     const finallyIndex = () => at('} finally {\n            if (activeRequestRef.current === requestController)', executeSendStart());
 
     it('refuses to start when the screen already unmounted, before any write', () => {
         const start = executeSendStart();
-        const guard = at('if (!isMountedRef.current) { isSendingRef.current = false; return; }', start);
+        const guard = at('if (!isMountedRef.current) { isSendingRef.current = false; bumpIdle(); return; }', start);
         expect(guard).toBeGreaterThan(at('const requestVersion = ++requestVersionRef.current;', start));
         expect(guard).toBeLessThan(at('setSending(true);', start));
         expect(guard).toBeLessThan(at('await prepareAtlasSend', start));
@@ -288,8 +288,8 @@ describe('app/assistant/[id].tsx wiring (source guards: the screen cannot be ren
     it('re-checks the mounted ref after each preflight await in sendMessage', () => {
         const status = at('const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });\n        // Left the screen during the preflight');
         const afterStatus = src.slice(status, at('setIsPro(liveIsPro);', status));
-        expect(afterStatus).toContain('if (!isMountedRef.current) return;');
-        const quota = at('const atlasCheck = await canUseAtlas();\n        if (!isMountedRef.current) return;', status);
+        expect(afterStatus).toContain("if (!isMountedRef.current) return done('failed');");
+        const quota = at('const atlasCheck = await canUseAtlas();\n        if (!isMountedRef.current) return done(\'failed\');', status);
         expect(quota).toBeGreaterThan(status);
     });
 

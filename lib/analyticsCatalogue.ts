@@ -100,6 +100,8 @@ export const ENTRY_POINTS = [
   'atlas_proposal_card',
   'atlas_affordability_card',
   'statement_import_offer',
+  // "Just adding transactions? Scan transactions" on the statement screen (recovery from the wrong route).
+  'statement_switch',
   'unknown',
 ] as const;
 export type EntryPoint = (typeof ENTRY_POINTS)[number];
@@ -209,7 +211,7 @@ export const EXIT_VIA = [
 ] as const;
 export type ExitVia = (typeof EXIT_VIA)[number];
 
-export const SWITCHED_TO = ['add_money', 'statement_import', 'other'] as const;
+export const SWITCHED_TO = ['add_money', 'statement_import', 'manual_entry', 'other'] as const;
 export type SwitchedTo = (typeof SWITCHED_TO)[number];
 
 export const PREFILL_KINDS = ['none', 'receipt', 'recent_chip', 'whisper', 'plan_checkin', 'other'] as const;
@@ -971,6 +973,7 @@ export const LEGACY_EVENTS: readonly string[] = Object.freeze([
   'onboarding_affordability_autostart',
   'onboarding_ask_atlas',
   'onboarding_atlas_autostart',
+  'onboarding_bank_invite',
   'onboarding_completed',
   'onboarding_drop_off',
   'onboarding_login_exit',

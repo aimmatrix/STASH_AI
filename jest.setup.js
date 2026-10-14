@@ -1,3 +1,5 @@
+const { jest } = require('@jest/globals');
+
 // Define React Native globals for the test environment
 global.__DEV__ = true;
 
@@ -10,3 +12,9 @@ global.__DEV__ = true;
 jest.mock('@react-native-async-storage/async-storage', () =>
     require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
+
+// Language requests read the device locale. Individual locale tests override
+// this deterministic device fixture; production still uses the native module.
+jest.mock('expo-localization', () => ({
+    getLocales: () => [{ languageCode: 'en', languageTag: 'en-GB' }],
+}));

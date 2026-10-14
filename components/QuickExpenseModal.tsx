@@ -1,4 +1,4 @@
-import { ExpenseEntry, SAVED_HOLD_MS, entryScanRow, type ExpenseDay } from './ExpenseEntry';
+import { ExpenseEntry, SAVED_HOLD_MS, entryScanCountKnown, entryScanRow, type ExpenseDay } from './ExpenseEntry';
 import { useReceiptExpense } from '../hooks/useReceiptExpense';
 import { useScanAccess } from '../hooks/useScanAccess';
 import { readCachedScanAllowance } from '../lib/scanAllowance';
@@ -1174,7 +1174,9 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                                 // now" (or the fallback link) lands right back on it.
                                 try { Analytics.scanUpsellTapped({ surface: 'quick_add' }); } catch { /* best-effort */ }
                                 Keyboard.dismiss();
-                                proSheet.open('scanReceipts');
+                                // Only a known 0 left says "used"; an unknown count (offline, no
+                                // cache) gets the neutral copy (entryScanCountKnown).
+                                proSheet.open(entryScanCountKnown(scanAccess, cachedFreeLeft) ? 'scanReceipts' : 'scanReceiptsUnknown');
                                 // Analytics: a screenshot attempt the Pro gate stopped; the journey goes on.
                                 journeyRef.current?.beginAttempt('screenshot_scan').captureResult({ outcome: 'blocked', errorCode: 'pro_required' });
                                 return;

@@ -106,6 +106,10 @@ export function decideAuthRoute({
         // and hands off to onboarding by design.
         if (isAnonymous && inAuthGroup && PRE_ONBOARDING_AUTH_ROUTES.has(route)) return null;
         if (inOnboarding) return null;
+        // The bank-link step is mid-onboarding for a real account. If the bank's
+        // redirect lands on the fallback route, bouncing to onboarding would
+        // remount it at step one; the route itself hands back to onboarding.
+        if (!isAnonymous && group === 'truelayer-callback') return null;
         return '/(auth)/onboarding';
     }
 

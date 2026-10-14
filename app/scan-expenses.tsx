@@ -1,18 +1,18 @@
-// app/scan-expenses.tsx — End-of-day screenshot scanner.
+// app/scan-expenses.tsx — "Scan transactions": the bank-app screenshot scanner.
 //
 // Upload screenshots of a banking app's transaction list, let Gemini extract
 // the rows, review/edit them (merchant, amount, category, which account each
 // was paid from), then log everything in one tap. Duplicate-looking rows are
 // flagged and excluded by default. Pro-gated (scanReceipts), except that a free
-// account gets one free scan (useScanAccess). `?from=log` (the "log today"
+// account gets 3 free scans in total (useScanAccess; the server owns the count). `?from=log` (the "log today"
 // reminder) never shows the lock card: without access it hands over to quick add.
 
 import * as Haptics from 'expo-haptics';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-    ArrowDownLeft, ArrowLeft, Camera, Check, CheckCircle2, ChevronDown, Images,
-    ScanLine, ShieldCheck, Sparkles, TriangleAlert, Users, X,
+    ArrowDownLeft, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CreditCard, FileText,
+    Landmark, PenLine, PiggyBank, Plus, TriangleAlert, Users, Wallet, X,
 } from 'lucide-react-native';
 import { NavigationContext } from '@react-navigation/native';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -32,7 +32,8 @@ import { useScanAccess } from '../hooks/useScanAccess';
 import { markScanAllowanceSpent } from '../lib/scanAllowance';
 import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
-import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
+import { requestImportHistoryOpen } from '../lib/dashboardEvents';
+import { accountDisplayLabel, accountKindLabel, fetchBankAccountOptions, shortAccountName, type BankAccountOption } from '../lib/accountOptions';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { type ScanBalance, type ScannedTransaction, looksLikeSubscription, normalizeMerchant, totalOutgoing } from '../lib/scanParsing';
@@ -42,7 +43,8 @@ import {
     scanTransactionScreenshotsWithBalance, type ApplyProgress, type ApplyResult, type PickedScreenshot,
     CAPTURED_TOO_LARGE_MSG, CAPTURED_UNREADABLE_MSG, SCREENSHOT_TOO_LARGE_MSG, SCREENSHOT_UNREADABLE_MSG,
 } from '../lib/scanTransactions';
-import { decideBalanceMatch, shortDayLabel } from '../lib/scanBalanceMatch';
+import { SCAN_EXPIRED_ERROR, classifyScanGateError, mintScanRequestId } from '../lib/scanRequest';
+import { decideBalanceMatch, reviewDayLabel, shortDayLabel } from '../lib/scanBalanceMatch';
 import { PendingSpendsError, saveBalanceCheckIn } from '../lib/balanceCheckInSave';
 import { scanResultCopy } from '../lib/scanResultCopy';
 import { fetchReconcileSubscriptions } from '../lib/scanSubscriptionActions';
@@ -60,21 +62,47 @@ import {
 import { logDelayBucket, safeEmit, type ErrorCode } from '../lib/analyticsPolicy';
 import type { CorrectedField } from '../lib/analyticsCatalogue';
 
+// The navy ramp of constants/designTokens (the "Stash AI Screens" redesign),
+// adopted for the whole scanner when its pick step was redesigned (2026-10-14).
 const COLORS = {
-    bg: '#111827',
-    surface: '#1F2937',
-    field: '#111827',
-    border: '#374151',
+    bg: '#0b1220',
+    surface: '#121b2c',
+    field: '#0b1220',
+    border: 'rgba(148,163,184,0.16)',
     borderSoft: '#222222',
     text: '#FFFFFF',
-    textMuted: '#9CA3AF',
+    textSoft: '#CBD5E1',
+    textMuted: '#94A3B8',
     textFaint: '#666666',
     emerald: '#10B981',
+    emeraldLight: '#34D399',
+    /** Label on a filled emerald surface (designTokens accent.onAccent). */
+    onEmerald: '#04140E',
     amber: '#F59E0B',
     rose: '#EF4444',
 };
 
 type Step = 'pick' | 'scanning' | 'review' | 'saving' | 'done';
+
+/** Today as a LOCAL 'YYYY-MM-DD' (the review's "Today" / "Yesterday" labels). */
+function localTodayISO(now: Date = new Date()): string {
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+/** The account picker's second line, by account kind (English sources; translated at render). */
+const KIND_LABEL: Record<string, string> = {
+    debit: 'Current account',
+    savings: 'Savings account',
+    credit: 'Credit card',
+    loan: 'Loan',
+    account: 'Account',
+};
+
+/** The account picker's id for "Pay everything from" (sets every row). */
+const ALL_ROWS = '__all__';
+
+/** Wait for the pop back to Home before asking Home to present its statement sheet. */
+const STATEMENT_SHEET_AFTER_POP_MS = 450;
 
 /** A scanned row plus the review screen's editable state. */
 interface ReviewRow extends ScannedTransaction {
@@ -129,8 +157,27 @@ interface PendingScan {
     source: 'library' | 'camera';
 }
 
+/** Shown when another scan still holds this account's last free slot (409 free_scan_pending). */
+const SCAN_PENDING_MESSAGE = 'Another scan is still finishing. Try again in a moment.';
+
+/**
+ * Errors where "try again with the same screenshots" is the honest answer: the
+ * request may or may not have reached the server, and the server dedupes on the
+ * request id, so a retry never charges twice. Everything with its own copy
+ * (busy AI, expired session, oversize image, Pro wall) is not one of them.
+ */
+function isRetryableScanError(err: unknown): boolean {
+    const msg = err instanceof Error ? err.message : '';
+    if (classifyScanGateError(err) === 'pending') return true;
+    if (classifyScanGateError(err) !== null) return false;
+    if (msg === SCAN_EXPIRED_ERROR) return false;
+    if (msg === 'RATE_LIMIT' || msg.includes('429') || msg === 'AUTH_ERROR' || msg === 'SERVER_CONFIG' || msg.includes('too large')) return false;
+    return true;
+}
+
 function scanErrorMessage(err: unknown): string {
     const msg = err instanceof Error ? err.message : '';
+    if (classifyScanGateError(err) === 'pending') return SCAN_PENDING_MESSAGE;
     if (msg === 'PRO_REQUIRED') return 'Screenshot scanning requires Stash Pro.';
     if (msg === 'RATE_LIMIT' || msg.includes('429')) return 'The AI is a bit busy right now — try again in a minute.';
     if (msg === 'AUTH_ERROR') return 'Session expired — please sign out and back in.';
@@ -259,15 +306,45 @@ export default function ScanExpensesScreen() {
     const reduceMotion = useReducedMotion();
     const { openPaywall } = useProStatus();
     const access = useScanAccess();
-    const { isPro: accessIsPro, refresh: refreshAccess } = access;
+    const { isPro: accessIsPro, refresh: refreshAccess, applyServerCount } = access;
     const { from } = useLocalSearchParams<{ from?: string }>();
     const fromLog = from === 'log';
+    // Opened from the statement screen's "Just adding transactions?" link: its
+    // own "Analyse statement" link goes back there instead of stacking another.
+    const fromStatement = from === 'statement';
     const leavingRef = useRef(false);
-    // The most free scans this visit can have left, from what the server told
-    // the scan itself: one spent (rows came back) or none (PRO_REQUIRED). The
-    // allowance re-read can fail and fall back to the pre-scan cache, so this
-    // keeps a spent scan from coming back as "1 free scan left".
+    // The count shown is the SERVER's (access.freeLeft): a scan response carries
+    // `free_scan` and the hook takes it as is, so a refund, a charged failure or
+    // a replay can never drift from what the server holds. This ceiling is only
+    // a fallback for two cases where no server number is available: a 402 (none
+    // left) and an older server whose scan response has no `free_scan` (cap 1
+    // there: a scan that returned rows spent it). It is cleared the moment the
+    // server gives a number.
     const [freeLeftCeiling, setFreeLeftCeiling] = useState<number | null>(null);
+    // Bumped whenever a ceiling is set, so a slow re-read can only clear the
+    // ceiling it was started for, never a newer one.
+    const ceilingGenRef = useRef(0);
+    const setCeiling = useCallback((n: number) => {
+        ceilingGenRef.current += 1;
+        setFreeLeftCeiling(n);
+        return ceilingGenRef.current;
+    }, []);
+    // The ceiling is a stand-in until the server speaks. A live re-read that
+    // reached the server and found scans left wins over it (the old proxy's
+    // monthly refund-loop limit answers 402 while scans remain), so the lock
+    // card never claims "used" over a server count.
+    const reReadAfterCeiling = useCallback(async (gen: number) => {
+        const fresh = await refreshAccess();
+        if (fresh && (fresh.freeLeft ?? 0) > 0 && ceilingGenRef.current === gen) setFreeLeftCeiling(null);
+    }, [refreshAccess]);
+    // Synchronous claim for "a scan attempt is running" (the picker included):
+    // `step` is state and lags a same-tick double tap, which would open two
+    // pickers or send two requests.
+    const scanBusyRef = useRef(false);
+    // The images of the last attempt and the request id they were sent under,
+    // kept only while a retry is on offer (network drop, timeout, 5xx, pending).
+    // A retry reuses the SAME id, so the server answers instead of charging again.
+    const pendingScanRef = useRef<{ images: PickedScreenshot[]; requestId: string; source: 'library' | 'camera' } | null>(null);
     const freeLeft = freeLeftCeiling === null
         ? access.freeLeft
         : Math.min(access.freeLeft ?? freeLeftCeiling, freeLeftCeiling);
@@ -397,9 +474,18 @@ export default function ScanExpensesScreen() {
         return account ? accountDisplayLabel(account) : walletLabel;
     }, [bankAccounts, walletLabel]);
 
-    // `resume` scans a pick the paywall interrupted instead of opening the picker.
-    const handlePickAndScan = useCallback(async (source: 'library' | 'camera' = 'library', resume?: PendingScan) => {
+    // `resume` scans a pick the paywall interrupted instead of opening the picker
+    // (a new request id: the 402 charged nothing). `retry` re-sends the SAME images
+    // under the SAME request id after a network drop / pending answer.
+    const handlePickAndScan = useCallback(async (
+        source: 'library' | 'camera' = 'library',
+        resume?: PendingScan,
+        retry?: { images: PickedScreenshot[]; requestId: string },
+    ) => {
         if (!user) return;
+        // A second tap while a scan (or the picker) is already running is ignored.
+        if (scanBusyRef.current) return;
+        scanBusyRef.current = true;
         // Analytics: one attempt per tap. Back here after the journey ended (the
         // statement cross-link pushed /import over this screen) is a new task:
         // the focus listener below starts it, and this covers a missed focus.
@@ -411,11 +497,13 @@ export default function ScanExpensesScreen() {
             Alert.alert('You’re offline', 'Scanning needs an internet connection — reconnect and try again.');
             journey.stage('gate_offline');
             attempt.captureResult({ outcome: 'blocked', errorCode: 'offline' });
+            scanBusyRef.current = false;
             return;
         }
         const isPro = accessIsPro;
         const freeLeftBefore = freeLeft;
         let attempted = false;
+        let requestId = retry?.requestId ?? '';
         // Every file the picker or camera wrote to the cache directory for this
         // scan. The screen promises screenshots are discarded, so the finally
         // below deletes them on every path: success, nothing found, an error,
@@ -432,7 +520,10 @@ export default function ScanExpensesScreen() {
             // Camera path is for a paper statement or another phone's screen;
             // the library path stays the fast route for your own screenshots.
             let picked;
-            if (resume) {
+            if (retry) {
+                // Same images, same request id: the server dedupes the retry.
+                picked = retry.images;
+            } else if (resume) {
                 picked = resume.picked;
             } else if (source === 'camera') {
                 const shots = await openCamera({
@@ -458,6 +549,8 @@ export default function ScanExpensesScreen() {
                 return;
             }
             pickedShots = picked;
+            if (!retry) requestId = mintScanRequestId();
+            pendingScanRef.current = { images: picked, requestId, source };
             setScreenshots(picked);
             setBankBalance(null);
             setStep('scanning');
@@ -467,14 +560,38 @@ export default function ScanExpensesScreen() {
             journey.stage('extracting');
             extractStarted = Date.now();
             imageCount = picked.length;
-            const { rows: scanned, balance, responseShape, droppedInvalid } = await scanTransactionScreenshotsWithBalance(user.id, picked, currencyCode);
+            const { rows: scanned, balance, freeScan, responseShape, droppedInvalid } = await scanTransactionScreenshotsWithBalance(
+                user.id,
+                picked,
+                currencyCode,
+                {
+                    requestId,
+                    onRequestIdChange: (id) => {
+                        requestId = id;
+                        if (pendingScanRef.current) pendingScanRef.current.requestId = id;
+                    },
+                },
+            );
             const extractMs = Date.now() - extractStarted;
-            // The server answered: a kept pick is spent (its copies go in the finally).
+            // The server answered: a kept pick is spent (its copies go in the
+            // finally), and there is nothing to retry.
             if (resume) keepPending(null);
-            // A free scan was spent, or refunded when nothing was found.
+            pendingScanRef.current = null;
+            // A free scan was spent, or refunded when nothing was found: show the
+            // server's own count from the response, never one counted here.
             if (!isPro) {
-                if (scanned.length > 0) setFreeLeftCeiling(Math.max(0, (freeLeftBefore ?? 1) - 1));
-                void refreshAccess();
+                if (freeScan) {
+                    setFreeLeftCeiling(null);
+                    applyServerCount(freeScan.remaining, freeScan.cap);
+                } else {
+                    // Older server (cap 1, no `free_scan`): rows back = the scan was spent.
+                    if (scanned.length > 0) {
+                        const gen = setCeiling(Math.max(0, (freeLeftBefore ?? 1) - 1));
+                        void reReadAfterCeiling(gen);
+                    } else {
+                        void refreshAccess();
+                    }
+                }
             }
             if (scanned.length === 0) {
                 setStep('pick');
@@ -516,12 +633,14 @@ export default function ScanExpensesScreen() {
         } catch (err) {
             setStep('pick');
             setScreenshots([]);
-            if (!isPro && err instanceof Error && err.message === 'PRO_REQUIRED') {
+            const gate = classifyScanGateError(err);
+            if (!isPro && gate === 'exhausted') {
+                pendingScanRef.current = null;
                 // The free scan is used up. They asked to scan, so the paywall is
                 // the intended answer. Behind it: the lock card, or on a "log
                 // today" arrival the hand-off to quick add (the paywall is a
                 // root modal, so it stays on top while this screen pops).
-                setFreeLeftCeiling(0);
+                const ceilingGen = setCeiling(0);
                 // Keep what they picked. Not on a "log today" arrival: that screen
                 // pops behind the paywall, so the copies go in the finally below.
                 if (!fromLog && !unmountedRef.current && pickedShots.length > 0) {
@@ -530,7 +649,7 @@ export default function ScanExpensesScreen() {
                 }
                 // Cached too: the ceiling above lives only while this screen does.
                 await markScanAllowanceSpent(user.id);
-                await refreshAccess();
+                await reReadAfterCeiling(ceilingGen);
                 openPaywall('scanReceipts');
                 attempt.captureResult({ outcome: 'blocked', errorCode: 'pro_required' });
                 return;
@@ -538,9 +657,26 @@ export default function ScanExpensesScreen() {
             // Any other failure leaves a kept pick where it was (same images, copies
             // untouched) so the primary still reads "Scan N screenshots".
             if (resume && !unmountedRef.current && pendingRef.current === resume) keepCopies = true;
-            // The server refunds a scan that failed.
+            // The server refunds a scan that failed (or holds the slot, or charged
+            // it): re-read so the label is the server's number, whichever it was.
             if (attempted && !isPro) void refreshAccess();
-            Alert.alert('Scan failed', scanErrorMessage(err));
+            // A retry is only offered while the same images and request id are
+            // still in memory; anything else starts again from a fresh pick.
+            const keep = attempted && isRetryableScanError(err) ? pendingScanRef.current : null;
+            if (!keep) pendingScanRef.current = null;
+            if (keep) {
+                const isPending = gate === 'pending';
+                Alert.alert(
+                    isPending ? 'Scan still finishing' : 'Scan failed',
+                    scanErrorMessage(err),
+                    [
+                        { text: 'Cancel', style: 'cancel', onPress: () => { if (pendingScanRef.current === keep) pendingScanRef.current = null; } },
+                        { text: 'Try again', onPress: () => { void handlePickAndScanRef.current(keep.source, undefined, keep); } },
+                    ],
+                );
+            } else {
+                Alert.alert('Scan failed', scanErrorMessage(err));
+            }
             // Analytics: only the closed error_code leaves (the message is inspected, never sent).
             safeEmit(() => {
                 if (err instanceof Error && err.message === 'PRO_REQUIRED') {
@@ -557,9 +693,17 @@ export default function ScanExpensesScreen() {
                 });
             });
         } finally {
+            scanBusyRef.current = false;
             if (!keepCopies) void deletePickerCacheCopies(cacheUris);
         }
-    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, openPaywall, startScannerJourney, fromLog, keepPending]);
+    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, reReadAfterCeiling, setCeiling, applyServerCount, openPaywall, startScannerJourney, fromLog, keepPending]);
+    // The retry button lives inside the alert raised by the call it retries.
+    const handlePickAndScanRef = useRef<(
+        source?: 'library' | 'camera',
+        resume?: PendingScan,
+        retry?: { images: PickedScreenshot[]; requestId: string },
+    ) => Promise<void>>(async () => {});
+    handlePickAndScanRef.current = handlePickAndScan;
 
     // The pick step's one primary when a pick is waiting: scan exactly those.
     const scanKeptPick = useCallback(() => {
@@ -866,6 +1010,8 @@ export default function ScanExpensesScreen() {
     // "Used" only when known: a free count of 0 (the server's, or the PRO_REQUIRED
     // ceiling) on an account that was given scans. Unknown (offline, no cache) or
     // a server with no free scans keeps the catalog copy, which claims nothing.
+    // The kept pick, only for the account that picked it.
+    const keptHere = pending && pending.userId === user?.id ? pending : null;
     const usedUp = !access.isPro && freeLeft === 0 && access.cap !== 0;
     const freeLeftLabel = access.isPro ? null : freeScansLeftLabel(freeLeft);
 
@@ -925,6 +1071,71 @@ export default function ScanExpensesScreen() {
         };
     }, [navigation]);
 
+    // Back arrow and Close: back when there is a screen underneath, else Home.
+    // A cold deep link (the "log today" reminder) has nothing to go back to,
+    // and a bare router.back() there does nothing ("GO_BACK was not handled").
+    const leaveScanner = useCallback(() => {
+        if (router.canGoBack()) router.back();
+        else router.replace('/(tabs)');
+    }, [router]);
+
+    // "Add an expense by hand": leave for the expense sheet over the screen
+    // underneath (as the "log today" hand-off does). Offline-safe: the sheet
+    // saves offline. A cold deep link has nothing underneath, so it lands on Home.
+    const handleAddByHand = useCallback(() => {
+        if (leavingRef.current) return;
+        leavingRef.current = true;
+        journeyRef.current?.end({ exitVia: 'switched_task', switchedTo: 'manual_entry' });
+        if (router.canGoBack()) router.back();
+        else router.replace('/(tabs)');
+        requestQuickExpenseOpen({ entry: 'scanner' });
+    }, [router]);
+
+    // "Want a budget from a statement? Analyse statement": back to the statement
+    // screen when that is where this one was opened from (no ping-pong stack).
+    // Otherwise back to Home and open Home's own statement sheet, the same one
+    // the "Analyse statement" pill opens. Pushing the /import tab route from
+    // here would stack a second copy of the whole tab layout over this screen,
+    // and its Back arrow would land on that duplicate Home. dismissTo replaces
+    // this screen with Home when nothing is underneath (a cold link). The sheet
+    // is asked for once the pop has finished: iOS will not present a pageSheet
+    // mid-transition, and the pending flag survives Home mounting late.
+    const handleAnalyseStatementInstead = useCallback(() => {
+        journeyRef.current?.end({ exitVia: 'switched_task', switchedTo: 'statement_import' });
+        if (fromStatement && router.canGoBack()) {
+            router.back();
+            return;
+        }
+        router.dismissTo('/(tabs)');
+        setTimeout(requestImportHistoryOpen, STATEMENT_SHEET_AFTER_POP_MS);
+    }, [fromStatement, router]);
+
+    // Review labels. Template literals never translate (source-keyed i18n), so
+    // each line is a translated template filled after.
+    const todayISO = localTodayISO();
+    const lang = getActiveTranslationLanguage();
+    const dayWords = { today: translateUiString('Today'), yesterday: translateUiString('Yesterday') };
+    const rowDayLabel = (dateISO: string) => reviewDayLabel(dateISO, todayISO, lang, dayWords);
+    // The picker sheet's title, held while it fades out (pickerRow is already null then).
+    const lastPickerRef = useRef<{ id: string; kind: 'account' | 'category' | 'date' } | null>(null);
+    if (pickerRow) lastPickerRef.current = pickerRow;
+    const shownPicker = pickerRow ?? lastPickerRef.current;
+    const pickerTitle = shownPicker?.kind === 'category'
+        ? 'Category'
+        : shownPicker?.kind === 'date'
+            ? 'Date'
+            : shownPicker?.id === ALL_ROWS ? 'Pay everything from' : 'Pay from';
+    // "Pay everything from": the account every row shares, else "Different accounts".
+    const payAllAccountId: string | null | undefined = rows.length > 0 && rows.every((r) => r.bankAccountId === rows[0].bankAccountId)
+        ? rows[0].bankAccountId
+        : undefined;
+    const payAllLabel = payAllAccountId === undefined ? translateUiString('Different accounts') : accountLabelFor(payAllAccountId);
+    const saveLabel = includedRows.length === 0
+        ? translateUiString('Nothing ticked yet')
+        : includedRows.length === 1
+            ? translateUiString('Add 1 transaction')
+            : fillTokens(translateUiString('Add {count} transactions'), { '{count}': String(includedRows.length) });
+
     return (
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
             {/* Header */}
@@ -932,19 +1143,18 @@ export default function ScanExpensesScreen() {
                 <Pressable
                     ph-label="scan.back"
                     onPress={() => {
-                        router.back();
+                        leaveScanner();
                         journeyRef.current?.end({ exitVia: 'header_back' });
                     }}
-                    style={styles.headerBtn}
-                    hitSlop={10}
+                    style={styles.headerBackBtn}
+                    hitSlop={6}
                     accessibilityRole="button"
                     accessibilityLabel="Go back"
                 >
-                    <ArrowLeft color={COLORS.text} size={22} />
+                    <ChevronLeft color={COLORS.text} size={22} />
                 </Pressable>
                 <View style={styles.headerTitleWrap}>
-                    <ScanLine color={COLORS.emerald} size={18} />
-                    <Text style={styles.headerTitle}>Scan Transactions</Text>
+                    <Text style={styles.headerTitle}>Scan transactions</Text>
                 </View>
                 <View style={styles.headerBtn} />
             </View>
@@ -954,87 +1164,92 @@ export default function ScanExpensesScreen() {
                     <ActivityIndicator color={COLORS.emerald} />
                 </View>
             ) : (
+            <>
             <ProGate
                 featureKey="scanReceipts"
                 isPro={scanOpen}
                 title={usedUp ? lockTitle(access.cap ?? null) : undefined}
                 description={usedUp ? translateUiString(LOCK_DESCRIPTION) : undefined}
-                note={pending && pending.userId === user?.id ? pendingKeptLine(pending.picked.length) : undefined}
+                note={keptHere ? pendingKeptLine(keptHere.picked.length) : undefined}
             >
                 {step === 'pick' && (
                     <ScrollView contentContainerStyle={styles.pickContent} showsVerticalScrollIndicator={false}>
-                        <View style={styles.heroRing}>
-                            <Camera color={COLORS.emerald} size={34} strokeWidth={1.6} />
-                        </View>
-                        <Text style={styles.heroTitle}>Catch up in one scan</Text>
-                        <Text style={styles.heroBody}>
-                            Upload screenshots of your bank app’s transaction list at the end of the day.
-                            The AI reads them, you review, and everything lands in your activity with
-                            balances updated.
-                        </Text>
-
-                        <View style={styles.tipCard}>
-                            <View style={styles.tipRow}>
-                                <Images size={15} color={COLORS.emerald} />
-                                <Text style={styles.tipText}>Up to {MAX_SCAN_SCREENSHOTS} screenshots per scan — overlapping scrolls are fine, repeats get spotted.</Text>
-                            </View>
-                            <View style={styles.tipRow}>
-                                <Sparkles size={15} color={COLORS.emerald} />
-                                <Text style={styles.tipText}>Names, amounts and dates are picked out automatically — you can edit anything before saving.</Text>
-                            </View>
-                            <View style={styles.tipRow}>
-                                <ShieldCheck size={15} color={COLORS.emerald} />
-                                <Text style={styles.tipText}>Screenshots are analyzed and discarded — never stored.</Text>
-                            </View>
+                        {/* Design C (2026-10-14): one sentence, then one big tile
+                            that IS the main action, then the other ways in as
+                            equal small tiles. */}
+                        <View style={styles.pickIntro}>
+                            <Text style={styles.heroTitle}>Add transactions from your bank app</Text>
+                            <Text style={styles.heroBody}>
+                                Pick screenshots of the transaction list. You check them before anything is saved.
+                            </Text>
                         </View>
 
-                        {freeLeftLabel && (
-                            <Text style={styles.freeLeft} translate={false}>{freeLeftLabel}</Text>
+                        {/* A pick the paywall interrupted turns the big tile into
+                            "Scan N screenshots": one tap scans exactly those. */}
+                        <Pressable
+                            ph-label={keptHere ? 'scan.kept' : 'scan.choose'}
+                            style={styles.pickTile}
+                            onPress={keptHere ? scanKeptPick : () => guardScan(() => handlePickAndScan('library'))}
+                            accessibilityRole="button"
+                            accessibilityLabel={keptHere ? scanPendingLabel(keptHere.picked.length) : translateUiString('Choose screenshots')}
+                            testID={keptHere ? 'scan-kept-pick' : 'scan-choose-screenshots'}
+                        >
+                            <View style={styles.pickStack} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                                <View style={[styles.pickShot, styles.pickShotLeft]} />
+                                <View style={[styles.pickShot, styles.pickShotFront]}>
+                                    <View style={styles.pickPlus}>
+                                        <Plus size={18} color={COLORS.onEmerald} strokeWidth={3} />
+                                    </View>
+                                </View>
+                                <View style={[styles.pickShot, styles.pickShotRight]} />
+                            </View>
+                            {keptHere ? (
+                                <Text style={styles.pickTileTitle} translate={false}>{scanPendingLabel(keptHere.picked.length)}</Text>
+                            ) : (
+                                <Text style={styles.pickTileTitle}>Choose screenshots</Text>
+                            )}
+                            <Text style={styles.pickTileMeta} translate={false}>
+                                {fillTokens(
+                                    translateUiString('Up to {count} · up to a year back · never stored'),
+                                    { '{count}': String(MAX_SCAN_SCREENSHOTS) },
+                                )}
+                            </Text>
+                        </Pressable>
+
+                        {keptHere && (
+                            <Pressable ph-label="scan.kept-change" style={styles.secondaryBtn} onPress={chooseDifferent} accessibilityRole="button" accessibilityLabel={translateUiString('Choose different screenshots')}>
+                                <Text style={styles.secondaryBtnText}>Choose different screenshots</Text>
+                            </Pressable>
                         )}
-                        {pending && pending.userId === user?.id ? (
-                            <>
-                                <Pressable ph-label="scan.kept" style={styles.primaryBtn} onPress={scanKeptPick} accessibilityRole="button" accessibilityLabel={scanPendingLabel(pending.picked.length)}>
-                                    <Images size={18} color="#000000" />
-                                    <Text style={styles.primaryBtnText} translate={false}>{scanPendingLabel(pending.picked.length)}</Text>
-                                </Pressable>
-                                <Pressable ph-label="scan.kept-change" style={styles.secondaryBtn} onPress={chooseDifferent} accessibilityRole="button" accessibilityLabel="Choose different screenshots">
-                                    <Text style={styles.secondaryBtnText}>Choose different screenshots</Text>
-                                </Pressable>
-                            </>
-                        ) : (
-                            <>
-                                <Pressable ph-label="scan.choose" style={styles.primaryBtn} onPress={() => guardScan(() => handlePickAndScan('library'))} accessibilityRole="button" accessibilityLabel="Choose screenshots to scan">
-                                    <Images size={18} color="#000000" />
-                                    <Text style={styles.primaryBtnText}>Choose Screenshots</Text>
-                                </Pressable>
-                                <Pressable ph-label="scan.camera" style={styles.secondaryBtn} onPress={() => guardScan(() => handlePickAndScan('camera'))} accessibilityRole="button" accessibilityLabel="Photograph a statement with the camera">
-                                    <Text style={styles.secondaryBtnText}>Or photograph a paper statement</Text>
-                                </Pressable>
-                            </>
+
+                        {/* The access rule before any picking: a free user sees
+                            what is left and what happens after it. */}
+                        {freeLeftLabel && (
+                            <Text style={styles.freeLeft} translate={false} testID="scan-free-left">
+                                {`${freeLeftLabel} ${translateUiString('After that, scanning needs Stash Pro.')}`}
+                            </Text>
                         )}
                         {!isOnline && (
                             <Text style={styles.offlineHint}>You’re offline — scanning needs a connection.</Text>
                         )}
 
-                        {/* This screen LOGS transactions. Building a budget and
-                            detecting subscriptions is the statement flow's job —
-                            cross-link so nobody scans here expecting that. */}
-                        <Pressable
-                            ph-label="scan.statement-instead"
-                            style={styles.statementLink}
-                            onPress={() => {
-                                router.push('/import' as never);
-                                journeyRef.current?.end({ exitVia: 'switched_task', switchedTo: 'statement_import' });
-                            }}
-                            accessibilityRole="button"
-                            accessibilityLabel="Scan a bank statement for a budget and subscription detection instead"
-                        >
-                            <Sparkles size={15} color={COLORS.emerald} />
-                            <View style={styles.statementLinkTextWrap}>
-                                <Text style={styles.statementLinkTitle}>After a budget or your subscriptions?</Text>
-                                <Text style={styles.statementLinkBody}>Scan statement screenshots instead — Atlas builds a budget and finds recurring payments.</Text>
-                            </View>
-                        </Pressable>
+                        <View style={styles.optionRow}>
+                            <Pressable ph-label="scan.camera" style={styles.optionTile} onPress={() => guardScan(() => handlePickAndScan('camera'))} accessibilityRole="button" accessibilityLabel={translateUiString('Take a photo')} testID="scan-take-photo">
+                                <Camera size={22} color={COLORS.emeraldLight} />
+                                <Text style={styles.optionLabel}>Take a photo</Text>
+                            </Pressable>
+                            {/* Typing it in is always a way forward, and works offline. */}
+                            <Pressable ph-label="scan.manual" style={styles.optionTile} onPress={handleAddByHand} accessibilityRole="button" accessibilityLabel={translateUiString('Type it in')} testID="scan-add-by-hand">
+                                <PenLine size={22} color={COLORS.textSoft} />
+                                <Text style={styles.optionLabel}>Type it in</Text>
+                            </Pressable>
+                            {/* This screen LOGS transactions; a budget, spending
+                                review and bills are the statement flow's job. */}
+                            <Pressable ph-label="scan.statement-instead" style={styles.optionTile} onPress={handleAnalyseStatementInstead} accessibilityRole="button" accessibilityLabel={translateUiString('Analyse a statement')} testID="scan-analyse-statement-instead">
+                                <FileText size={22} color={COLORS.textSoft} />
+                                <Text style={styles.optionLabel}>Analyse a statement</Text>
+                            </Pressable>
+                        </View>
                     </ScrollView>
                 )}
 
@@ -1060,25 +1275,33 @@ export default function ScanExpensesScreen() {
                                 keyboardShouldPersistTaps="handled"
                                 showsVerticalScrollIndicator={false}
                             >
-                                <Text style={styles.reviewCount}>
-                                    Found {rows.length} transaction{rows.length === 1 ? '' : 's'} — tap any detail to edit.
-                                </Text>
+                                <View style={styles.reviewIntro}>
+                                    <Text style={styles.reviewTitle} accessibilityRole="header">Check what we found</Text>
+                                    <Text style={styles.reviewCount} translate={false}>
+                                        {fillTokens(translateUiString('{count} found. Tap anything to fix it.'), { '{count}': String(rows.length) })}
+                                    </Text>
+                                </View>
 
                                 {/* Default account applied to all expense rows */}
                                 {bankAccounts.length > 0 && (
                                     <View style={styles.allAccountsBlock}>
-                                        <Text style={styles.label}>Pay everything from</Text>
-                                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.accountChipRow} keyboardShouldPersistTaps="handled">
-                                            <Pressable style={styles.accountChip} onPress={() => setAllAccounts(null)} accessibilityRole="button">
-                                                <Text style={styles.accountChipText}>{walletLabel}</Text>
-                                            </Pressable>
-                                            {bankAccounts.map((account) => (
-                                                <Pressable key={account.id} style={styles.accountChip} onPress={() => setAllAccounts(account.id)} accessibilityRole="button">
-                                                    <Text style={styles.accountChipText} numberOfLines={1}>{accountDisplayLabel(account)}</Text>
-                                                </Pressable>
-                                            ))}
-                                        </ScrollView>
-                                        <Text style={styles.allAccountsHint}>Sets every expense at once — you can still change rows individually below.</Text>
+                                        {/* One compact row (2026-10-14): the account every row uses,
+                                            or "Different accounts"; tapping opens the same account list
+                                            as a row's own picker, and a pick sets every row. */}
+                                        <Pressable
+                                            ph-label="scan.pay-all-from"
+                                            style={styles.payAllRow}
+                                            onPress={() => setPickerRow({ id: ALL_ROWS, kind: 'account' })}
+                                            disabled={step !== 'review'}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`${translateUiString('Pay everything from')}: ${payAllLabel}`}
+                                            accessibilityHint={translateUiString('Tap to change')}
+                                            testID="scan-pay-all-from"
+                                        >
+                                            <Text style={styles.payAllLabel}>Pay everything from</Text>
+                                            <Text style={styles.payAllValue} numberOfLines={1} translate={false}>{payAllLabel}</Text>
+                                            <ChevronDown size={16} color={COLORS.textMuted} />
+                                        </Pressable>
                                     </View>
                                 )}
 
@@ -1089,7 +1312,7 @@ export default function ScanExpensesScreen() {
                                         <Animated.View
                                             key={row.id}
                                             entering={reduceMotion ? undefined : FadeInDown.duration(280).delay(rowDelay)}
-                                            style={[styles.rowCard, !row.included && styles.rowCardExcluded]}
+                                            style={[styles.rowCard, !row.included && styles.rowCardExcluded, !row.included && row.duplicate && styles.rowCardDuplicate]}
                                         >
                                             <View style={styles.rowTop}>
                                                 <Pressable
@@ -1105,12 +1328,12 @@ export default function ScanExpensesScreen() {
                                                 >
                                                     {row.included && (
                                                         <Animated.View entering={reduceMotion ? undefined : ZoomIn.springify().stiffness(400).damping(28).mass(0.8)}>
-                                                            <Check size={14} color="#000000" strokeWidth={3} />
+                                                            <Check size={15} color={COLORS.onEmerald} strokeWidth={3.5} />
                                                         </Animated.View>
                                                     )}
                                                 </Pressable>
                                                 <TextInput
-                                                    style={styles.merchantInput}
+                                                    style={[styles.merchantInput, !row.included && styles.mutedText]}
                                                     value={row.merchant}
                                                     onChangeText={(text) => updateRow(row.id, { merchant: text })}
                                                     maxLength={60}
@@ -1133,12 +1356,12 @@ export default function ScanExpensesScreen() {
                                                             ? `${row.merchant}: money in. Tap to mark as money out`
                                                             : `${row.merchant}: money out. Tap to mark as money in`}
                                                     >
-                                                        <Text style={[styles.amountSign, row.direction === 'income' && styles.amountSignIncome]}>
+                                                        <Text style={[styles.amountSign, row.direction === 'income' && styles.amountSignIncome, !row.included && styles.mutedText]}>
                                                             {row.direction === 'income' ? '+' : '−'}{currencySymbol}
                                                         </Text>
                                                     </Pressable>
                                                     <TextInput
-                                                        style={styles.amountInput}
+                                                        style={[styles.amountInput, row.direction === 'income' && styles.amountSignIncome, !row.included && styles.mutedText]}
                                                         value={row.amountText}
                                                         onChangeText={(text) => updateRow(row.id, { amountText: text })}
                                                         keyboardType="decimal-pad"
@@ -1174,9 +1397,9 @@ export default function ScanExpensesScreen() {
                                                     onPress={() => setPickerRow({ id: row.id, kind: 'date' })}
                                                     disabled={step !== 'review'}
                                                     accessibilityRole="button"
-                                                    accessibilityLabel={`${translateUiString('Date:')} ${row.dateISO}. ${translateUiString('Tap to change')}`}
+                                                    accessibilityLabel={`${translateUiString('Date:')} ${rowDayLabel(row.dateISO)}. ${translateUiString('Tap to change')}`}
                                                 >
-                                                    <Text style={styles.metaPillText}>{row.dateISO}</Text>
+                                                    <Text style={styles.metaPillText} translate={false}>{rowDayLabel(row.dateISO)}</Text>
                                                     <ChevronDown size={12} color={COLORS.textMuted} />
                                                 </Pressable>
                                             </View>
@@ -1185,9 +1408,14 @@ export default function ScanExpensesScreen() {
                                                 <View style={styles.dupeStrip}>
                                                     <TriangleAlert size={13} color={COLORS.amber} />
                                                     <Text style={styles.dupeText}>
+                                                        {/* Ticked anyway: say what will happen, not "excluded". */}
                                                         {row.duplicateReason === 'history'
-                                                            ? 'Looks like something you already logged — excluded for now.'
-                                                            : 'Appears twice in your screenshots — excluded for now.'}
+                                                            ? (row.included
+                                                                ? 'Looks like something you already logged — it will be added again.'
+                                                                : 'Looks like something you already logged — excluded for now.')
+                                                            : (row.included
+                                                                ? 'Appears twice in your screenshots — it will be added again.'
+                                                                : 'Appears twice in your screenshots — excluded for now.')}
                                                     </Text>
                                                 </View>
                                             )}
@@ -1216,30 +1444,35 @@ export default function ScanExpensesScreen() {
 
                         {/* Sticky footer CTA */}
                         <View style={styles.footer}>
-                            <View style={styles.footerSummary}>
-                                <Text style={styles.footerCount}>
-                                    {includedRows.length} of {rows.length} selected
-                                </Text>
-                                <Text style={[styles.footerTotal, includedTotal < 0 && { color: COLORS.emerald }]}>
-                                    {includedTotal >= 0 ? '−' : '+'}{currencySymbol}{Math.abs(includedTotal).toFixed(2)}
-                                </Text>
-                            </View>
+                            {includedRows.length === 0 && rows.length > 0 && rows.every((r) => r.duplicate) ? (
+                                <Text style={styles.footerHint}>All of these look already logged. Tick any you still want to add.</Text>
+                            ) : (
+                                <View style={styles.footerSummary}>
+                                    <Text style={styles.footerCount} translate={false}>
+                                        {fillTokens(translateUiString('{selected} of {total} selected'), {
+                                            '{selected}': String(includedRows.length),
+                                            '{total}': String(rows.length),
+                                        })}
+                                    </Text>
+                                    <Text style={[styles.footerTotal, includedTotal < 0 && { color: COLORS.emeraldLight }]}>
+                                        {includedTotal >= 0 ? '−' : '+'}{currencySymbol}{Math.abs(includedTotal).toFixed(2)}
+                                    </Text>
+                                </View>
+                            )}
                             <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(300).delay(lastRowDelay + 200)}>
                                 <Pressable
                                     ph-label="scan.save"
-                                    style={[styles.primaryBtn, (includedRows.length === 0 || saveInFlight) && styles.primaryBtnDisabled]}
+                                    style={[styles.primaryBtn, includedRows.length === 0 && styles.primaryBtnEmpty, saveInFlight && styles.primaryBtnDisabled]}
                                     onPress={handleSave}
                                     disabled={includedRows.length === 0 || saveInFlight}
                                     accessibilityRole="button"
-                                    accessibilityLabel={`${translateUiString('Add')} ${includedRows.length} ${translateUiString('transactions')}`}
+                                    accessibilityLabel={saveLabel}
                                     accessibilityState={{ disabled: includedRows.length === 0 || saveInFlight, busy: saveInFlight }}
                                 >
                                     {saveInFlight ? (
-                                        <ActivityIndicator color="#000000" />
+                                        <ActivityIndicator color={COLORS.onEmerald} />
                                     ) : (
-                                        <Text style={styles.primaryBtnText}>
-                                            Add {includedRows.length} Transaction{includedRows.length === 1 ? '' : 's'}
-                                        </Text>
+                                        <Text style={[styles.primaryBtnText, includedRows.length === 0 && styles.primaryBtnTextEmpty]} translate={false}>{saveLabel}</Text>
                                     )}
                                 </Pressable>
                             </Animated.View>
@@ -1355,7 +1588,7 @@ export default function ScanExpensesScreen() {
 
                         <Pressable
                             style={matchOfferVisible ? styles.secondaryBtn : styles.primaryBtn}
-                            onPress={() => router.back()}
+                            onPress={leaveScanner}
                             accessibilityRole="button"
                         >
                             <Text style={matchOfferVisible ? styles.secondaryBtnText : styles.primaryBtnText}>Close</Text>
@@ -1370,6 +1603,22 @@ export default function ScanExpensesScreen() {
                     </ScrollView>
                 )}
             </ProGate>
+            {/* No scans left: Pro is the offer, typing it in stays the free way
+                forward, so the lock card is never a dead end. */}
+            {lockCardShown && (
+                <View style={styles.lockedManual}>
+                    <Pressable ph-label="scan.locked-manual" style={styles.lockedManualRow} onPress={handleAddByHand} accessibilityRole="button" accessibilityLabel={`${translateUiString('Type it in')}. ${translateUiString('Free, and works offline.')}`} testID="scan-locked-add-by-hand">
+                        <View style={styles.lockedManualIcon}>
+                            <PenLine size={20} color={COLORS.textSoft} />
+                        </View>
+                        <View style={styles.lockedManualText}>
+                            <Text style={styles.optionLabelLeft}>Type it in</Text>
+                            <Text style={styles.lockedManualHint}>Free, and works offline.</Text>
+                        </View>
+                    </Pressable>
+                </View>
+            )}
+            </>
             )}
 
             {/* Per-row category / account picker */}
@@ -1382,70 +1631,135 @@ export default function ScanExpensesScreen() {
             >
                 <Pressable style={styles.pickerBackdrop} onPress={() => setPickerRow(null)} />
                 <View style={styles.pickerSheet}>
+                    <View style={styles.pickerHandle} />
                     <View style={styles.pickerHeader}>
                         <Text style={styles.pickerTitle}>
-                            {pickerRow?.kind === 'category' ? 'Category' : 'Pay from'}
+                            {pickerTitle}
                         </Text>
-                        <Pressable onPress={() => setPickerRow(null)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close picker">
-                            <X size={20} color={COLORS.textMuted} />
+                        <Pressable onPress={() => setPickerRow(null)} hitSlop={8} style={styles.pickerClose} accessibilityRole="button" accessibilityLabel="Close picker">
+                            <X size={18} color={COLORS.textSoft} />
                         </Pressable>
                     </View>
-                    <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+                    <ScrollView style={{ maxHeight: 560 }} showsVerticalScrollIndicator={false}>
                         {pickerRow?.kind === 'date' && activePickerRow && (
+                            // Date (2026-10-14): the two days most scans need as one tap,
+                            // then a full calendar (iOS) instead of a spinning wheel.
                             <View style={styles.datePickerWrap}>
-                                <DateTimePicker
-                                    value={dateFromISO(activePickerRow.dateISO)}
-                                    mode="date"
-                                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                    onChange={(_event, date) => {
-                                        if (Platform.OS === 'android') setPickerRow(null);
-                                        if (date && pickerRow) {
-                                            updateRow(pickerRow.id, { dateISO: isoFromDate(date) });
-                                        }
-                                    }}
-                                    maximumDate={new Date()}
-                                    themeVariant="dark"
-                                />
+                                <View style={styles.dateQuickRow}>
+                                    {[0, 1].map((back) => {
+                                        const d = new Date();
+                                        d.setDate(d.getDate() - back);
+                                        const iso = isoFromDate(d);
+                                        const active = activePickerRow.dateISO === iso;
+                                        const label = back === 0 ? dayWords.today : dayWords.yesterday;
+                                        return (
+                                            <Pressable
+                                                key={iso}
+                                                style={[styles.dateQuick, active && styles.dateQuickActive]}
+                                                onPress={() => {
+                                                    if (pickerRow) updateRow(pickerRow.id, { dateISO: iso });
+                                                    setPickerRow(null);
+                                                    Haptics.selectionAsync().catch(() => {});
+                                                }}
+                                                accessibilityRole="radio"
+                                                accessibilityState={{ selected: active }}
+                                                accessibilityLabel={label}
+                                            >
+                                                {active && <Check size={15} color={COLORS.emeraldLight} strokeWidth={3} />}
+                                                <Text style={[styles.dateQuickText, active && styles.dateQuickTextActive]} translate={false}>{label}</Text>
+                                            </Pressable>
+                                        );
+                                    })}
+                                </View>
+                                <View style={styles.dateCalendarCard}>
+                                    <DateTimePicker
+                                        value={dateFromISO(activePickerRow.dateISO)}
+                                        mode="date"
+                                        display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                                        onChange={(event, date) => {
+                                            if (Platform.OS === 'android') setPickerRow(null);
+                                            if (event.type === 'set' && date && pickerRow) {
+                                                updateRow(pickerRow.id, { dateISO: isoFromDate(date) });
+                                                if (Platform.OS === 'ios') setPickerRow(null);
+                                            }
+                                        }}
+                                        maximumDate={new Date()}
+                                        themeVariant="dark"
+                                        accentColor={COLORS.emerald}
+                                    />
+                                </View>
                             </View>
                         )}
                         {pickerRow?.kind === 'category' && (
-                            <View style={styles.pickerChipsWrap}>
+                            // Category (2026-10-14): a grid of tiles, emoji in a tinted circle,
+                            // the chosen one in its own colour with a tick.
+                            <View style={styles.categoryGrid} accessibilityRole="radiogroup">
                                 {CATEGORIES.map((cat) => {
                                     const active = activePickerRow?.category === cat.name;
                                     return (
                                         <Pressable
                                             key={cat.name}
-                                            style={[styles.pickerChip, active && { backgroundColor: cat.color + '22', borderColor: cat.color }]}
+                                            style={[styles.categoryTile, active && { borderColor: cat.color, backgroundColor: cat.color + '1F' }]}
                                             onPress={() => {
                                                 if (pickerRow) updateRow(pickerRow.id, { category: cat.name });
                                                 setPickerRow(null);
+                                                Haptics.selectionAsync().catch(() => {});
                                             }}
+                                            accessibilityRole="radio"
+                                            accessibilityState={{ selected: active }}
+                                            accessibilityLabel={translateUiString(cat.name)}
                                         >
-                                            <Text style={styles.pickerChipEmoji}>{cat.emoji}</Text>
-                                            <Text style={[styles.pickerChipText, active && { color: cat.color }]}>{cat.name}</Text>
+                                            <View style={[styles.categoryEmojiWrap, { backgroundColor: cat.color + '26' }]}>
+                                                <Text style={styles.categoryEmoji}>{cat.emoji}</Text>
+                                            </View>
+                                            <Text style={[styles.categoryName, active && { color: COLORS.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>{cat.name}</Text>
+                                            {active && (
+                                                <View style={[styles.categoryTick, { backgroundColor: cat.color }]}>
+                                                    <Check size={11} color={COLORS.onEmerald} strokeWidth={3.5} />
+                                                </View>
+                                            )}
                                         </Pressable>
                                     );
                                 })}
                             </View>
                         )}
                         {pickerRow?.kind === 'account' && (
-                            <View style={styles.pickerListWrap}>
-                                {[null, ...bankAccounts.map((a) => a.id)].map((accountId) => {
-                                    const active = activePickerRow?.bankAccountId === accountId;
+                            // One grouped list (2026-10-14): icon, name, kind underneath, a tick
+                            // on the chosen one. Same choices and effect as before.
+                            <View style={styles.pickerGroup} accessibilityRole="radiogroup">
+                                {[null, ...bankAccounts.map((a) => a.id)].map((accountId, index) => {
+                                    const active = pickerRow?.id === ALL_ROWS
+                                        ? payAllAccountId === accountId
+                                        : activePickerRow?.bankAccountId === accountId;
+                                    const account = accountId ? bankAccounts.find((a) => a.id === accountId) : undefined;
+                                    const kind = account ? accountKindLabel(account.account_type) : null;
+                                    const name = account ? (shortAccountName(account) || accountDisplayLabel(account)) : walletLabel;
+                                    const sub = account ? translateUiString(KIND_LABEL[kind ?? 'account'] ?? 'Account') : translateUiString('Main account');
+                                    const Icon = !account ? Wallet : kind === 'savings' ? PiggyBank : kind === 'credit' ? CreditCard : Landmark;
                                     return (
                                         <Pressable
                                             key={accountId ?? 'wallet'}
-                                            style={[styles.pickerListItem, active && styles.pickerListItemActive]}
+                                            style={[styles.pickerRow, index > 0 && styles.pickerRowDivider]}
                                             onPress={() => {
-                                                if (pickerRow) updateRow(pickerRow.id, { bankAccountId: accountId });
+                                                if (pickerRow?.id === ALL_ROWS) setAllAccounts(accountId);
+                                                else if (pickerRow) updateRow(pickerRow.id, { bankAccountId: accountId });
                                                 setPickerRow(null);
                                                 Haptics.selectionAsync().catch(() => {});
                                             }}
+                                            accessibilityRole="radio"
+                                            accessibilityState={{ selected: active }}
+                                            accessibilityLabel={`${name}, ${sub}`}
                                         >
-                                            <Text style={[styles.pickerListText, active && { color: COLORS.emerald }]} numberOfLines={1}>
-                                                {accountLabelFor(accountId)}
-                                            </Text>
-                                            {active && <Check size={16} color={COLORS.emerald} />}
+                                            <View style={[styles.pickerIcon, active && styles.pickerIconActive]}>
+                                                <Icon size={18} color={active ? COLORS.emeraldLight : COLORS.textSoft} />
+                                            </View>
+                                            <View style={styles.pickerRowText}>
+                                                <Text style={styles.pickerRowName} numberOfLines={1} translate={false}>{name}</Text>
+                                                <Text style={styles.pickerRowSub} numberOfLines={1} translate={false}>{sub}</Text>
+                                            </View>
+                                            <View style={[styles.pickerRadio, active && styles.pickerRadioOn]}>
+                                                {active && <Check size={13} color={COLORS.onEmerald} strokeWidth={3.5} />}
+                                            </View>
                                         </Pressable>
                                     );
                                 })}
@@ -1491,65 +1805,79 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         paddingVertical: 10,
     },
-    headerBtn: { width: 40, alignItems: 'flex-start', justifyContent: 'center' },
-    headerTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    headerTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold' },
-
-    // ── Pick step ────────────────────────────────────────────────────────────
-    pickContent: { padding: 24, paddingTop: 36, alignItems: 'center', gap: 16 },
-    heroRing: {
-        width: 84,
-        height: 84,
-        borderRadius: 42,
-        backgroundColor: COLORS.emerald + '15',
+    headerBtn: { width: 44 },
+    headerBackBtn: {
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        backgroundColor: 'rgba(148,163,184,0.07)',
         borderWidth: 1,
-        borderColor: COLORS.emerald + '40',
+        borderColor: 'rgba(148,163,184,0.10)',
         alignItems: 'center',
         justifyContent: 'center',
-        marginBottom: 4,
     },
-    heroTitle: { fontSize: 22, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold', textAlign: 'center' },
-    heroBody: { fontSize: 14, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center', lineHeight: 21 },
-    tipCard: {
-        alignSelf: 'stretch',
-        backgroundColor: COLORS.surface,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: COLORS.border,
-        padding: 16,
+    headerTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    headerTitle: { fontSize: 16, fontWeight: '600', color: COLORS.text, fontFamily: 'Inter_600SemiBold' },
+
+    // ── Pick step ────────────────────────────────────────────────────────────
+    pickContent: { flexGrow: 1, padding: 20, paddingTop: 16, gap: 16 },
+    pickIntro: { gap: 8 },
+    heroTitle: { fontSize: 26, lineHeight: 31, fontWeight: '800', color: COLORS.text, fontFamily: 'Inter_800ExtraBold', letterSpacing: -0.4 },
+    heroBody: { fontSize: 15, lineHeight: 22, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
+    // The big dashed tile is the screen's one main action.
+    pickTile: {
+        flexGrow: 1,
+        minHeight: 260,
+        borderRadius: 24,
+        borderWidth: 1.5,
+        borderStyle: 'dashed',
+        borderColor: 'rgba(16,185,129,0.45)',
+        backgroundColor: 'rgba(16,185,129,0.06)',
+        alignItems: 'center',
+        justifyContent: 'center',
         gap: 12,
-        marginTop: 8,
+        padding: 24,
     },
-    statementLink: {
-        alignSelf: 'stretch',
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 10,
-        backgroundColor: COLORS.surface,
+    pickStack: { flexDirection: 'row', alignItems: 'flex-end', marginBottom: 4 },
+    pickShot: { borderRadius: 12, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: 'rgba(148,163,184,0.18)' },
+    pickShotLeft: { width: 54, height: 92, transform: [{ rotate: '-10deg' }, { translateX: 12 }] },
+    pickShotRight: { width: 54, height: 92, transform: [{ rotate: '10deg' }, { translateX: -12 }] },
+    pickShotFront: { width: 62, height: 108, borderRadius: 14, borderColor: 'rgba(16,185,129,0.40)', zIndex: 1, alignItems: 'center', justifyContent: 'center' },
+    pickPlus: { width: 34, height: 34, borderRadius: 17, backgroundColor: COLORS.emerald, alignItems: 'center', justifyContent: 'center' },
+    pickTileTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold', textAlign: 'center' },
+    pickTileMeta: { fontSize: 13, lineHeight: 18, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center' },
+    optionRow: { flexDirection: 'row', gap: 10 },
+    optionTile: {
+        flex: 1,
+        minHeight: 92,
         borderRadius: 16,
+        backgroundColor: COLORS.surface,
         borderWidth: 1,
         borderColor: COLORS.border,
-        padding: 14,
-        marginTop: 12,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingVertical: 12,
+        paddingHorizontal: 6,
     },
-    statementLinkTextWrap: {
-        flex: 1,
-        gap: 2,
+    optionLabel: { fontSize: 13, lineHeight: 17, fontWeight: '600', color: COLORS.text, fontFamily: 'Inter_600SemiBold', textAlign: 'center' },
+    optionLabelLeft: { fontSize: 15, fontWeight: '600', color: COLORS.text, fontFamily: 'Inter_600SemiBold' },
+    lockedManual: { paddingHorizontal: 16, paddingBottom: 24 },
+    lockedManualRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        minHeight: 64,
+        borderRadius: 16,
+        backgroundColor: COLORS.surface,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        paddingHorizontal: 16,
+        paddingVertical: 12,
     },
-    statementLinkTitle: {
-        color: COLORS.text,
-        fontSize: 13,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    statementLinkBody: {
-        color: COLORS.textMuted,
-        fontSize: 12,
-        lineHeight: 17,
-        fontFamily: 'Inter_400Regular',
-    },
-    tipRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-    tipText: { flex: 1, fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', lineHeight: 19 },
+    lockedManualIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(148,163,184,0.10)', alignItems: 'center', justifyContent: 'center' },
+    lockedManualText: { flex: 1, gap: 2 },
+    lockedManualHint: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
     offlineHint: { fontSize: 13, color: COLORS.amber, fontFamily: 'Inter_400Regular' },
     // Information, not a link: muted body text, never the emerald of the tappable text.
     freeLeft: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center' },
@@ -1559,14 +1887,18 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         gap: 8,
         backgroundColor: COLORS.emerald,
-        borderRadius: 12,
+        borderRadius: 16,
+        minHeight: 56,
         paddingVertical: 16,
         alignItems: 'center',
         justifyContent: 'center',
         marginTop: 8,
     },
     primaryBtnDisabled: { opacity: 0.5 },
-    primaryBtnText: { fontSize: 16, fontWeight: '700', color: '#000000', fontFamily: 'Inter_700Bold' },
+    // Nothing ticked: an outlined, quiet button that says why it does nothing.
+    primaryBtnEmpty: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
+    primaryBtnText: { fontSize: 17, fontWeight: '700', color: COLORS.onEmerald, fontFamily: 'Inter_700Bold' },
+    primaryBtnTextEmpty: { color: COLORS.textMuted },
     secondaryBtn: { paddingVertical: 12, paddingHorizontal: 16 },
     secondaryBtnText: { fontSize: 14, color: COLORS.emerald, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
 
@@ -1586,112 +1918,118 @@ const styles = StyleSheet.create({
 
     // ── Review step ──────────────────────────────────────────────────────────
     reviewContent: { padding: 16, gap: 12, paddingBottom: 24 },
-    reviewCount: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', marginLeft: 4 },
-    label: { fontSize: 13, color: COLORS.text, fontWeight: '600', fontFamily: 'Inter_600SemiBold', marginLeft: 4 },
+    reviewIntro: { gap: 4, paddingHorizontal: 4, marginBottom: 2 },
+    reviewTitle: { fontSize: 24, lineHeight: 30, fontWeight: '800', color: COLORS.text, fontFamily: 'Inter_800ExtraBold', letterSpacing: -0.3 },
+    reviewCount: { fontSize: 14, lineHeight: 20, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
+    label: { fontSize: 13, color: COLORS.textSoft, fontWeight: '600', fontFamily: 'Inter_600SemiBold', marginLeft: 4 },
     allAccountsBlock: { gap: 8 },
-    accountChipRow: { gap: 8, paddingRight: 16 },
-    accountChip: {
-        maxWidth: 220,
+    payAllRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        minHeight: 52,
+        borderRadius: 14,
         backgroundColor: COLORS.surface,
-        borderRadius: 999,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
         borderWidth: 1,
         borderColor: COLORS.border,
+        paddingHorizontal: 14,
     },
-    accountChipText: { color: COLORS.textMuted, fontSize: 13, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
-    allAccountsHint: { fontSize: 11, color: COLORS.textFaint, fontFamily: 'Inter_400Regular', marginLeft: 4 },
+    payAllLabel: { fontSize: 14, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
+    payAllValue: { flex: 1, fontSize: 15, color: COLORS.text, fontWeight: '600', fontFamily: 'Inter_600SemiBold', textAlign: 'right' },
 
     rowCard: {
         backgroundColor: COLORS.surface,
-        borderRadius: 14,
+        borderRadius: 18,
         borderWidth: 1,
         borderColor: COLORS.border,
-        padding: 12,
+        padding: 14,
         gap: 10,
     },
-    rowCardExcluded: { opacity: 0.55 },
-    rowTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    // Left out: same card, quieter text (no opacity, so its note stays readable).
+    rowCardExcluded: { backgroundColor: '#0f1726' },
+    rowCardDuplicate: { borderStyle: 'dashed', borderColor: 'rgba(245,158,11,0.35)' },
+    mutedText: { color: COLORS.textMuted },
+    rowTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     includeToggle: {
-        width: 24,
-        height: 24,
-        borderRadius: 7,
-        borderWidth: 1.5,
-        borderColor: COLORS.border,
+        width: 26,
+        height: 26,
+        borderRadius: 8,
+        borderWidth: 2,
+        borderColor: 'rgba(148,163,184,0.35)',
         alignItems: 'center',
         justifyContent: 'center',
     },
     includeToggleOn: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
     merchantInput: {
         flex: 1,
-        fontSize: 15,
+        fontSize: 16,
         color: COLORS.text,
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
         paddingVertical: Platform.OS === 'ios' ? 4 : 0,
     },
-    amountWrap: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-    signToggle: {
-        backgroundColor: COLORS.rose + '14',
-        borderWidth: 1,
-        borderColor: COLORS.rose + '40',
-        borderRadius: 7,
-        paddingHorizontal: 6,
-        paddingVertical: 2,
-    },
-    signToggleIncome: {
-        backgroundColor: COLORS.emerald + '14',
-        borderColor: COLORS.emerald + '40',
-    },
-    amountSign: { fontSize: 15, color: COLORS.rose, fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
-    amountSignIncome: { color: COLORS.emerald },
+    // The amount reads as one value ("−£4.50"); the sign stays tappable to flip in/out.
+    amountWrap: { flexDirection: 'row', alignItems: 'center' },
+    signToggle: { paddingVertical: 4, paddingLeft: 4 },
+    signToggleIncome: {},
+    amountSign: { fontSize: 16, color: COLORS.text, fontFamily: 'Inter_700Bold', fontWeight: '700' },
+    amountSignIncome: { color: COLORS.emeraldLight },
+    // Left-aligned so the digits sit right after the sign, with no gap.
     amountInput: {
-        minWidth: 56,
-        fontSize: 15,
+        minWidth: 36,
+        fontSize: 16,
         color: COLORS.text,
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
-        textAlign: 'right',
+        fontFamily: 'Inter_700Bold',
+        fontWeight: '700',
+        textAlign: 'left',
         paddingVertical: Platform.OS === 'ios' ? 4 : 0,
     },
-    rowMeta: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+    rowMeta: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingLeft: 38 },
     metaPill: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 4,
-        maxWidth: 180,
-        backgroundColor: COLORS.field,
-        borderRadius: 999,
+        gap: 5,
+        maxWidth: 200,
+        minHeight: 32,
+        backgroundColor: 'rgba(148,163,184,0.08)',
+        borderRadius: 16,
         paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderWidth: 1,
-        borderColor: COLORS.borderSoft,
     },
-    metaPillText: { fontSize: 12, color: COLORS.textMuted, fontFamily: 'Inter_500Medium', fontWeight: '500', flexShrink: 1 },
-    datePickerWrap: { marginTop: 4 },
-    dupeStrip: {
+    metaPillText: { fontSize: 12, color: COLORS.textSoft, fontFamily: 'Inter_500Medium', fontWeight: '500', flexShrink: 1 },
+    datePickerWrap: { gap: 12 },
+    dateQuickRow: { flexDirection: 'row', gap: 8 },
+    dateQuick: {
+        flex: 1,
+        minHeight: 48,
+        borderRadius: 14,
+        backgroundColor: COLORS.surface,
+        borderWidth: 1,
+        borderColor: COLORS.border,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 7,
-        backgroundColor: COLORS.amber + '15',
-        borderRadius: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 7,
+        justifyContent: 'center',
+        gap: 6,
     },
-    dupeText: { flex: 1, fontSize: 12, color: COLORS.amber, fontFamily: 'Inter_400Regular' },
+    dateQuickActive: { borderColor: COLORS.emerald, backgroundColor: 'rgba(16,185,129,0.12)' },
+    dateQuickText: { fontSize: 15, color: COLORS.textSoft, fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
+    dateQuickTextActive: { color: COLORS.text },
+    dateCalendarCard: { borderRadius: 18, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, overflow: 'hidden', paddingHorizontal: 4 },
+    dupeStrip: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingLeft: 38 },
+    dupeText: { flex: 1, fontSize: 13, lineHeight: 18, color: '#FBBF24', fontFamily: 'Inter_400Regular' },
 
     footer: {
         borderTopWidth: 1,
         borderTopColor: COLORS.border,
         backgroundColor: COLORS.bg,
         paddingHorizontal: 16,
-        paddingTop: 10,
+        paddingTop: 12,
         paddingBottom: Platform.OS === 'ios' ? 4 : 10,
         gap: 8,
     },
-    footerSummary: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    footerSummary: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 4 },
     footerCount: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
     footerTotal: { fontSize: 15, color: COLORS.text, fontWeight: '700', fontFamily: 'Inter_700Bold' },
+    footerHint: { fontSize: 13, lineHeight: 19, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center', paddingHorizontal: 8 },
 
     // ── Done step ────────────────────────────────────────────────────────────
     doneContent: { padding: 24, paddingTop: 48, alignItems: 'center', gap: 14 },
@@ -1741,40 +2079,54 @@ const styles = StyleSheet.create({
     // ── Picker modal ─────────────────────────────────────────────────────────
     pickerBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)' },
     pickerSheet: {
-        backgroundColor: COLORS.surface,
-        borderTopLeftRadius: 20,
-        borderTopRightRadius: 20,
+        backgroundColor: COLORS.bg,
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        borderWidth: 1,
+        borderBottomWidth: 0,
+        borderColor: COLORS.border,
         padding: 20,
+        paddingTop: 12,
         paddingBottom: Platform.OS === 'ios' ? 34 : 20,
         gap: 14,
     },
-    pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    pickerTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold' },
-    pickerChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    pickerChip: {
-        flexDirection: 'row',
+    pickerHandle: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: 'rgba(148,163,184,0.30)', marginBottom: 4 },
+    pickerClose: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        backgroundColor: 'rgba(148,163,184,0.10)',
         alignItems: 'center',
-        gap: 5,
-        paddingVertical: 8,
-        paddingHorizontal: 12,
-        borderRadius: 20,
+        justifyContent: 'center',
+    },
+    pickerGroup: { borderRadius: 18, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, overflow: 'hidden' },
+    pickerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: 14, paddingVertical: 10 },
+    pickerRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(148,163,184,0.16)' },
+    pickerIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(148,163,184,0.10)', alignItems: 'center', justifyContent: 'center' },
+    pickerIconActive: { backgroundColor: 'rgba(16,185,129,0.14)' },
+    pickerRowText: { flex: 1, gap: 2 },
+    pickerRowName: { fontSize: 16, color: COLORS.text, fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
+    pickerRowSub: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
+    pickerRadio: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: 'rgba(148,163,184,0.35)', alignItems: 'center', justifyContent: 'center' },
+    pickerRadioOn: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
+    pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    pickerTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold' },
+    categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    categoryTile: {
+        width: '31.6%',
+        minHeight: 88,
+        borderRadius: 16,
+        backgroundColor: COLORS.surface,
         borderWidth: 1,
         borderColor: COLORS.border,
-    },
-    pickerChipEmoji: { fontSize: 14 },
-    pickerChipText: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_500Medium', fontWeight: '500' },
-    pickerListWrap: { gap: 6 },
-    pickerListItem: {
-        flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        backgroundColor: COLORS.field,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: COLORS.borderSoft,
-        paddingHorizontal: 14,
-        paddingVertical: 13,
+        justifyContent: 'center',
+        gap: 8,
+        paddingVertical: 10,
+        paddingHorizontal: 6,
     },
-    pickerListItemActive: { borderColor: COLORS.emerald },
-    pickerListText: { fontSize: 14, color: COLORS.text, fontFamily: 'Inter_500Medium', fontWeight: '500', flexShrink: 1 },
+    categoryEmojiWrap: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+    categoryEmoji: { fontSize: 20 },
+    categoryName: { fontSize: 13, color: COLORS.textSoft, fontFamily: 'Inter_600SemiBold', fontWeight: '600', textAlign: 'center' },
+    categoryTick: { position: 'absolute', top: 8, right: 8, width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
 });

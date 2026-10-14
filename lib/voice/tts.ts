@@ -1,3 +1,4 @@
+import { captureLanguageRequest, assertLanguageRequestCurrent } from '../languageService';
 /**
  * TTS playback for Atlas / Solon messages via the Supabase tts-stream proxy.
  *
@@ -162,6 +163,7 @@ async function synthesizeToFile(
   character?: string,
   opts: { abortOnStop?: boolean; language?: string } = {},
 ): Promise<string> {
+  const requestLanguage = await captureLanguageRequest();
   // One deadline covering the request AND the body read. Without it a socket
   // that connects and then stalls mid-body hangs forever: fetch's promise has
   // already resolved, so nothing downstream ever fires, and a Solon call sits in
@@ -191,7 +193,7 @@ async function synthesizeToFile(
         ...(character && character !== 'solon' ? { character } : {}),
         // Pins the voice to the reply language; the server falls back to the
         // profile when this is absent (older builds), so it only sharpens things.
-        ...(opts.language ? { language: opts.language } : {}),
+        language: opts.language ?? requestLanguage.code,
       }),
       signal: controller.signal,
     });
@@ -219,6 +221,7 @@ async function synthesizeToFile(
     clearTimeout(timer);
     inflightChunkSynths.delete(inflight);
   }
+  assertLanguageRequestCurrent(requestLanguage);
   // Stopped after the body landed: write nothing, register nothing.
   if (inflight.cancelled) throw new Error(VOICE_SYNTH_CANCELLED);
 
@@ -415,6 +418,7 @@ async function playVoiceTtsInternal(text: string, options: PlayVoiceTtsOptions):
     options.model ?? 'tts-1',
     options.keepRecordingMode === true,
     options.character,
+    { language: options.language },
   );
 
   try {

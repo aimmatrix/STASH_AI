@@ -27,7 +27,13 @@ import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BankConnectError, syncBankConnections } from '../lib/banking/trueLayer';
+import { useAuth } from '../context/AuthContext';
+import {
+    BankConnectError,
+    isTrueLayerConnectInFlight,
+    syncBankConnections,
+    wasTrueLayerCallbackHandled,
+} from '../lib/banking/trueLayer';
 import { safeGoBack } from '../lib/navigation';
 import { supabase } from '../lib/supabase';
 import FeatureUnavailable from '../components/FeatureUnavailable';
@@ -43,6 +49,18 @@ function TrueLayerCallbackScreenInner() {
         error_description?: string;
     }>();
     const insets = useSafeAreaInsets();
+    const { hasCompletedOnboarding } = useAuth();
+    // Read at the moment of leaving: the profile can finish loading after mount.
+    const onboardingDone = useRef(hasCompletedOnboarding);
+    onboardingDone.current = hasCompletedOnboarding;
+    // Someone still in onboarding (the bank-link step) is popped back to it so
+    // the step they were on survives; a replace would remount it at step one.
+    // Completed users land on Connected accounts as before.
+    const leave = (result: 'done' | 'owned_elsewhere' = 'done') => {
+        if (onboardingDone.current === false) safeGoBack('/(auth)/onboarding');
+        else if (result === 'owned_elsewhere') safeGoBack('/connected-accounts');
+        else router.replace('/connected-accounts');
+    };
     const [phase, setPhase] = useState<Phase>('processing');
     // If the async callback hangs (network stall, edge fn timeout), reveal a
     // Cancel escape after 15s so the user isn't stuck on a spinner forever.
@@ -57,6 +75,19 @@ function TrueLayerCallbackScreenInner() {
     useEffect(() => {
         if (ran.current) return;
         ran.current = true;
+
+        // The in-app auth session started this link and owns its code: running
+        // the callback again would spend a single-use code twice. It also owns
+        // the redirects it already failed on (denied, state mismatch, missing
+        // code): on Android those reach this route after the flow has settled,
+        // and a second Alert (or a stale code posted again) would only confuse.
+        if (isTrueLayerConnectInFlight() || wasTrueLayerCallbackHandled(
+            typeof params.state === 'string' ? params.state : undefined,
+        )) {
+            leave('owned_elsewhere');
+            setPhase('done');
+            return;
+        }
 
         (async () => {
             try {
@@ -112,12 +143,12 @@ function TrueLayerCallbackScreenInner() {
                     'Bank Connected',
                     `${data.institutionName} linked with ${data.accountCount} account${data.accountCount === 1 ? '' : 's'}.`,
                 );
-                router.replace('/connected-accounts');
+                leave();
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
                 console.error('[truelayer-callback route]', msg);
                 Alert.alert('Connection Failed', msg);
-                router.replace('/connected-accounts');
+                leave();
             } finally {
                 setPhase('done');
             }
@@ -135,7 +166,7 @@ function TrueLayerCallbackScreenInner() {
             </Text>
             {showCancel ? (
                 <Pressable
-                    onPress={() => safeGoBack('/connected-accounts')}
+                    onPress={() => (onboardingDone.current === false ? safeGoBack('/(auth)/onboarding') : safeGoBack('/connected-accounts'))}
                     style={styles.cancelBtn}
                     accessibilityRole="button"
                     accessibilityLabel="Cancel"
@@ -187,6 +218,20 @@ const styles = StyleSheet.create({
 // connect flow no UK bank can finish. The gate lives in this hook-free wrapper
 // so the inner screen never returns early around its hooks.
 export default function TrueLayerCallbackScreen() {
-    if (!isFeatureAvailable('openBanking')) return <FeatureUnavailable />;
+    if (!isFeatureAvailable('openBanking')) return <FlagOffRoute />;
     return <TrueLayerCallbackScreenInner />;
+}
+
+// FeatureUnavailable's exits are "back" (empty stack = replace to Home) and
+// "Back to your money" (replace to Home). For someone still in onboarding both
+// end in the route guard bouncing them to a freshly mounted onboarding at step
+// one, with their place lost. Send them straight back to the step they were on.
+function FlagOffRoute() {
+    const { hasCompletedOnboarding } = useAuth();
+    const inOnboarding = hasCompletedOnboarding === false;
+    useEffect(() => {
+        if (inOnboarding) safeGoBack('/(auth)/onboarding');
+    }, [inOnboarding]);
+    if (inOnboarding) return null;
+    return <FeatureUnavailable />;
 }

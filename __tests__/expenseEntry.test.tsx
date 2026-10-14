@@ -48,7 +48,7 @@ describe('ExpenseEntry', () => {
     it('locked: hides both scan cards and shows one Pro link under Save that calls onScanBankApp', () => {
         const onScanBankApp = jest.fn();
         render(<ExpenseEntry {...base} scanLocked onScanBankApp={onScanBankApp} onScanReceipt={jest.fn()} />);
-        expect(screen.queryByText('Scan bank app')).toBeNull();
+        expect(screen.queryByText('Scan transactions')).toBeNull();
         expect(screen.queryByText('Scan receipt')).toBeNull();
         const link = screen.getByRole('button', { name: 'Tired of typing? Screenshot it with Pro' });
         const buttons = screen.getAllByRole('button');
@@ -73,7 +73,7 @@ describe('ExpenseEntry', () => {
 
     it('unlocked: the scan cards stay and there is no Pro link', () => {
         render(<ExpenseEntry {...base} onScanReceipt={jest.fn()} />);
-        expect(screen.getByRole('button', { name: 'Scan bank app' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Scan transactions' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Scan receipt' })).toBeTruthy();
         expect(screen.queryByText('Tired of typing? Screenshot it with Pro')).toBeNull();
     });
@@ -81,7 +81,7 @@ describe('ExpenseEntry', () => {
     it('pending: both cards keep their place but take no tap, with no offline line and no Pro link', () => {
         const onScanBankApp = jest.fn();
         render(<ExpenseEntry {...base} scanPending onScanBankApp={onScanBankApp} onScanReceipt={jest.fn()} />);
-        const bank = screen.getByRole('button', { name: 'Scan bank app' });
+        const bank = screen.getByRole('button', { name: 'Scan transactions' });
         expect(bank.props.accessibilityState.disabled).toBe(true);
         expect(screen.getByRole('button', { name: 'Scan receipt' }).props.accessibilityState.disabled).toBe(true);
         expect(screen.queryByText('Scanning needs internet.')).toBeNull();
@@ -101,7 +101,7 @@ describe('ExpenseEntry', () => {
 
     it('locked: the scans go but the Speak tile stays', () => {
         render(<ExpenseEntry {...base} scanLocked onSpeakExpense={jest.fn()} onScanReceipt={jest.fn()} />);
-        expect(screen.queryByText('Scan bank app')).toBeNull();
+        expect(screen.queryByText('Scan transactions')).toBeNull();
         expect(screen.getByRole('button', { name: 'Speak it' })).toBeTruthy();
     });
 
