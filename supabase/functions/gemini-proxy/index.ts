@@ -9,6 +9,7 @@ import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
 import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
+import { buildFreeScanReport, hashScanImages, parseScanRequestId, scanOutcomeToHttp, type FreeScanReport } from '../_shared/freeScanRequest.ts';
 import { executeNearbyFoodSearch, NEARBY_FOOD_TOOL, type NearbyPlacesData } from './nearby.ts';
 import { isNearbyFoodRequest, NEARBY_LOCATION_RULES } from '../_shared/nearbyIntent.ts';
 import { resolveNearbyHalal, type HalalProfileReader } from '../_shared/nearbyHalal.ts';
@@ -515,6 +516,14 @@ Deno.serve(async (req: Request) => {
     // screenshot scan. A scan that throws or reads no transactions hands it
     // back (same best-effort, idempotent contract as refundAtlasMessage).
     let refundFreeScan: (() => Promise<void>) | null = null;
+    // Request-id path only: keeps a charged scan (charged -> done) once a usable
+    // result ships. Best-effort, never throws, never set for a replay or Pro.
+    let settleFreeScan: (() => Promise<void>) | null = null;
+    // A free user's scan_transactions 200 carries free_scan: { remaining, cap,
+    // replay }, built from the consume row. Never set for Pro.
+    let freeScanRow: { used_count?: unknown; cap_count?: unknown } | null = null;
+    let freeScanReplay = false;
+    let freeScanRefunded = false;
     // Set once consume_free_try has SPENT a non-Pro user's one lifetime
     // Strategic Audit (AUDIT_FREE_TRY_ACTION). A provider throw, a reply that
     // does not parse, or an audit with nothing from the model in it hands it
@@ -628,28 +637,80 @@ Deno.serve(async (req: Request) => {
             if (!scanIsPro) {
                 const images = parseScanImages(payload);
                 if (!images.ok) return json({ error: images.error }, 400, req);
-                const { data: rows, error } = await authContext.serviceClient
-                    .rpc('consume_free_scan', { p_user_id: authContext.user.id });
-                const row = Array.isArray(rows) ? rows[0] : null;
-                if (error || !row) {
-                    console.error('[gemini-proxy] consume_free_scan failed (fail-closed)', {
-                        userId: authContext.user.id,
-                        message: error?.message ?? 'no row',
-                    });
-                    return json({ error: 'quota_check_unavailable' }, 503, req);
+                // New builds send scan_request_id (one per logical attempt): the
+                // charge is idempotent per (user, request) and a retry of the same
+                // images is a replay, never a second charge. No id (old builds, or
+                // a malformed one) keeps the legacy one-call consume exactly.
+                const scanRequestId = parseScanRequestId(payload);
+                let scanReplay = false;
+                let row: { allowed?: boolean; outcome?: string; used_count?: number; cap_count?: number } | null;
+                if (scanRequestId) {
+                    const payloadHash = await hashScanImages(images.imageParts);
+                    const { data: reqRows, error: reqError } = await authContext.serviceClient
+                        .rpc('consume_free_scan_request', {
+                            p_user_id: authContext.user.id,
+                            p_request_id: scanRequestId,
+                            p_payload_hash: payloadHash,
+                        });
+                    row = Array.isArray(reqRows) ? reqRows[0] : null;
+                    if (reqError || !row) {
+                        console.error('[gemini-proxy] consume_free_scan_request failed (fail-closed)', {
+                            userId: authContext.user.id,
+                            message: reqError?.message ?? 'no row',
+                        });
+                        return json({ error: 'quota_check_unavailable' }, 503, req);
+                    }
+                    const decision = scanOutcomeToHttp(row.outcome);
+                    if (decision.kind === 'reject') return json(decision.body, decision.status, req);
+                    scanReplay = decision.kind === 'replay';
+                } else {
+                    const { data: rows, error } = await authContext.serviceClient
+                        .rpc('consume_free_scan', { p_user_id: authContext.user.id });
+                    row = Array.isArray(rows) ? rows[0] : null;
+                    if (error || !row) {
+                        console.error('[gemini-proxy] consume_free_scan failed (fail-closed)', {
+                            userId: authContext.user.id,
+                            message: error?.message ?? 'no row',
+                        });
+                        return json({ error: 'quota_check_unavailable' }, 503, req);
+                    }
+                    if (!row.allowed) return json({ error: 'free_scan_used', code: 'pro_required' }, 402, req);
                 }
-                if (!row.allowed) return json({ error: 'free_scan_used', code: 'pro_required' }, 402, req);
+                freeScanRow = row;
+                freeScanReplay = scanReplay;
                 let refunded = false;
-                refundFreeScan = async () => {
+                // A replay was already paid for by its first attempt: nothing to
+                // arm, so no failure of this attempt can hand that scan back.
+                if (!scanReplay) refundFreeScan = async () => {
                     if (refunded) return;
                     refunded = true;
                     // Never throws: a failed refund must not turn a 200/429 into a 500.
+                    // free_scan reports the slot back only when the refund really
+                    // landed (the request path also requires the row to have been
+                    // 'charged'), so the app never shows a scan the server kept.
+                    try {
+                        if (scanRequestId) {
+                            const { data: status, error: e } = await authContext.serviceClient
+                                .rpc('refund_free_scan_request', { p_user_id: authContext.user.id, p_request_id: scanRequestId });
+                            if (e) console.warn('[gemini-proxy] free scan refund failed', e.message);
+                            else if (status === 'refunded') freeScanRefunded = true;
+                        } else {
+                            const { error: e } = await authContext.serviceClient
+                                .rpc('refund_free_scan', { p_user_id: authContext.user.id });
+                            if (e) console.warn('[gemini-proxy] free scan refund failed', e.message);
+                            else freeScanRefunded = true;
+                        }
+                    } catch (e) {
+                        console.warn('[gemini-proxy] free scan refund threw', e instanceof Error ? e.message : String(e));
+                    }
+                };
+                if (scanRequestId && !scanReplay) settleFreeScan = async () => {
                     try {
                         const { error: e } = await authContext.serviceClient
-                            .rpc('refund_free_scan', { p_user_id: authContext.user.id });
-                        if (e) console.warn('[gemini-proxy] refund_free_scan failed', e.message);
+                            .rpc('settle_free_scan_request', { p_user_id: authContext.user.id, p_request_id: scanRequestId });
+                        if (e) console.warn('[gemini-proxy] settle_free_scan_request failed', e.message);
                     } catch (e) {
-                        console.warn('[gemini-proxy] refund_free_scan threw', e instanceof Error ? e.message : String(e));
+                        console.warn('[gemini-proxy] settle_free_scan_request threw', e instanceof Error ? e.message : String(e));
                     }
                 };
                 // The per-IP burst limit, AFTER the allowance: only a scan
@@ -673,11 +734,12 @@ Deno.serve(async (req: Request) => {
                     getCorsHeaders(req),
                 );
                 if (ipLimited) {
-                    await refundFreeScan();
+                    if (refundFreeScan) await refundFreeScan();
                     return ipLimited;
                 }
-                // Counts only allowed scans: bounds the refund-on-empty loop.
-                const loopLimited = await assertUserRateLimit(
+                // Counts only newly charged scans: bounds the refund-on-empty
+                // loop. A replay was counted by its first attempt.
+                const loopLimited = scanReplay ? null : await assertUserRateLimit(
                     authContext.serviceClient,
                     authContext.user.id,
                     [{ bucket: 'ai:scan:free:month', limit: 5, windowSecs: 30 * 24 * 3600 }],
@@ -687,14 +749,24 @@ Deno.serve(async (req: Request) => {
                     if (loopLimited.status === 429) {
                         // Over the loop cap: five free scans this window read
                         // nothing usable and were handed back. This one stays
-                        // SPENT (no refund), so get_free_scan_allowance reads 0
-                        // and the app stops offering the scanner, and it is
-                        // answered like any used-up free scan, not with the
-                        // helper's "wait a moment" 429 (the window is 30 days).
+                        // SPENT (no refund) and is answered like any used-up
+                        // free scan, not with the helper's "wait a moment" 429
+                        // (the window is 30 days). On the request path its row
+                        // is marked blocked, so resending the same id can never
+                        // replay past the limit or read as 'pending'.
+                        if (scanRequestId) {
+                            try {
+                                const { error: e } = await authContext.serviceClient
+                                    .rpc('block_free_scan_request', { p_user_id: authContext.user.id, p_request_id: scanRequestId });
+                                if (e) console.warn('[gemini-proxy] block_free_scan_request failed', e.message);
+                            } catch (e) {
+                                console.warn('[gemini-proxy] block_free_scan_request threw', e instanceof Error ? e.message : String(e));
+                            }
+                        }
                         return json({ error: 'free_scan_used', code: 'pro_required' }, 402, req);
                     }
                     // The limiter itself is unavailable (503): transient, hand it back.
-                    await refundFreeScan();
+                    if (refundFreeScan) await refundFreeScan();
                     return loopLimited;
                 }
             }
@@ -3333,6 +3405,7 @@ Rules:
                 // only rows it drops, or unparseable JSON) is handed back: the
                 // student never pays for an empty read.
                 if (refundFreeScan && countUsableScanRows(result) === 0) await refundFreeScan();
+                else if (settleFreeScan) await settleFreeScan();
                 break;
             }
 
@@ -4464,6 +4537,10 @@ RULES
         if (nearbySettle.refund && freeNearby.refund) await freeNearby.refund();
         const body: Record<string, unknown> = atlasPlacesData ? { result, places_data: atlasPlacesData } : { result };
         if (nearbySettle.reportSpent) body.nearby_free_try = 'spent';
+        // Free scan_transactions only: what is left after this request.
+        if (action === 'scan_transactions' && freeScanRow) {
+            body.free_scan = buildFreeScanReport(freeScanRow, freeScanRefunded, freeScanReplay) satisfies FreeScanReport;
+        }
         if (groupPlanGuard) body.plan_guard = groupPlanGuard;
         // Solon only: is this call swearing (stored Roast me + the 18+ switch
         // or the test allowlist)? The app keys the middle finger off it.

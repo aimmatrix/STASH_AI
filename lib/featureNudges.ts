@@ -94,8 +94,18 @@ export const FEEDBACK_PROMPT_STOP_KEY = 'feedback_prompt_stop_v1';
 /** Written when the discovery question is answered or waved away with "Not now". */
 export const FEEDBACK_DISCOVERY_DONE_KEY = 'feedback_discovery_done_v1';
 
-/** Every key hasSeenNudge / markNudgeSeen accept: the tips plus the two feedback rows. */
-export type NudgeStateKey = NudgeKey | typeof FEEDBACK_PROMPT_STOP_KEY | typeof FEEDBACK_DISCOVERY_DONE_KEY;
+/**
+ * One-time "3 free scans" announcement (lib/scanGiftPopup.ts). Outside NUDGE_KEYS
+ * for the same reason as the feedback rows: "Reset tips" must not re-arm it.
+ */
+export const SCAN_ANNOUNCEMENT_NUDGE_KEY = 'scan_allowance_3_v1';
+
+/** Every key hasSeenNudge / markNudgeSeen accept: the tips plus the non-resettable rows. */
+export type NudgeStateKey =
+    | NudgeKey
+    | typeof FEEDBACK_PROMPT_STOP_KEY
+    | typeof FEEDBACK_DISCOVERY_DONE_KEY
+    | typeof SCAN_ANNOUNCEMENT_NUDGE_KEY;
 
 export type NudgeReason = 'dismissed' | 'acted';
 
@@ -156,6 +166,50 @@ export async function markNudgeSeen(
             );
     } catch {
         // best-effort write; worst case the nudge appears once more.
+    }
+}
+
+/**
+ * Like hasSeenNudge but tells "no row" apart from "could not read": `null` on any
+ * error (or missing userId). For callers that must not treat a failed read as a
+ * decision (they cache the answer or promise something based on it).
+ */
+export async function readNudgeSeen(userId: string, key: NudgeStateKey): Promise<boolean | null> {
+    if (!userId) return null;
+    try {
+        const { data, error } = await supabase
+            .from(TABLE)
+            .select('user_id')
+            .eq('user_id', userId)
+            .eq('nudge_key', key)
+            .maybeSingle();
+        if (error) return null;
+        return data != null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Like markNudgeSeen but reports whether the row was really written, so a caller
+ * can keep a pending-sync flag and retry. Same upsert, same idempotence.
+ */
+export async function markNudgeSeenChecked(
+    userId: string,
+    key: NudgeStateKey,
+    reason: NudgeReason,
+): Promise<boolean> {
+    if (!userId) return false;
+    try {
+        const { error } = await supabase
+            .from(TABLE)
+            .upsert(
+                { user_id: userId, nudge_key: key, reason, seen_at: new Date().toISOString() },
+                { onConflict: 'user_id,nudge_key' },
+            );
+        return !error;
+    } catch {
+        return false;
     }
 }
 

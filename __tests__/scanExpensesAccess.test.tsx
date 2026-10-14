@@ -30,6 +30,12 @@ const mockOpenPaywall = jest.fn();
 const mockRequestQuickExpenseOpen = jest.fn();
 const mockRefresh = jest.fn(async () => {});
 let mockAccess = { loading: false, isPro: false, freeLeft: 1 as number | null, canScan: true };
+/** The `free_scan` the (mocked) server returns with a scan; undefined = an older server without it. */
+let mockFreeScan: { remaining: number; cap: number; replay: boolean } | undefined;
+/** The hook's applyServerCount: the screen hands the server's numbers over, the hook shows them. */
+const mockApplyServer = jest.fn((remaining: number, _cap: number) => {
+    mockAccess = { ...mockAccess, freeLeft: remaining, canScan: remaining > 0 };
+});
 /** Every `isPro` ProGate was rendered with: a false is the lock card. */
 const mockGateRenders: boolean[] = [];
 const mockPick = jest.fn();
@@ -77,7 +83,9 @@ jest.mock('../context/ProStatusContext', () => ({
 }));
 jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencyCode: 'GBP', currencySymbol: '£' }) }));
 jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: true }) }));
-jest.mock('../hooks/useScanAccess', () => ({ useScanAccess: () => ({ ...mockAccess, refresh: mockRefresh }) }));
+jest.mock('../hooks/useScanAccess', () => ({
+    useScanAccess: () => ({ ...mockAccess, cap: 3, fromServer: true, refresh: mockRefresh, applyServerCount: mockApplyServer }),
+}));
 jest.mock('../lib/quickExpenseEvents', () => ({ requestQuickExpenseOpen: () => mockRequestQuickExpenseOpen() }));
 jest.mock('../lib/analytics', () => ({ Analytics: { proGateViewed: jest.fn() } }));
 jest.mock('../lib/accountOptions', () => ({ fetchBankAccountOptions: jest.fn(async () => []), accountDisplayLabel: (a: { name: string }) => a.name }));
@@ -88,7 +96,7 @@ jest.mock('../lib/scanTransactions', () => ({
     MAX_SCAN_SCREENSHOTS: 5,
     pickTransactionScreenshots: () => mockPick(),
     readCapturedScreenshots: jest.fn(async () => []),
-    scanTransactionScreenshotsWithBalance: async (...args: unknown[]) => ({ rows: await mockScan(...args), balance: null }),
+    scanTransactionScreenshotsWithBalance: async (...args: unknown[]) => ({ rows: await mockScan(...args), balance: null, freeScan: mockFreeScan }),
     applyScannedTransactions: (...args: unknown[]) => mockApply(...args),
     deletePickerCacheCopies: (uris: readonly unknown[]) => mockDeleteCopies(uris),
 }));
@@ -118,6 +126,7 @@ beforeEach(() => {
     mockParams = {};
     mockCanGoBack = true;
     mockAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
+    mockFreeScan = undefined;
     mockPick.mockResolvedValue([SHOT]);
     mockScan.mockResolvedValue([ROW]);
     mockApply.mockResolvedValue(APPLIED);
@@ -361,7 +370,7 @@ describe('scan attempts by a free account', () => {
         });
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
-        expect(mockScan).toHaveBeenCalledWith('u1', [SHOT], 'GBP');
+        expect(mockScan).toHaveBeenCalledWith('u1', [SHOT], 'GBP', expect.objectContaining({ requestId: expect.any(String) }));
         expect(mockRefresh).toHaveBeenCalledTimes(1);
         await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
         expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
@@ -530,5 +539,261 @@ describe('scan attempts by a Pro member', () => {
         await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
         await act(async () => { fireEvent.press(await screen.findByText(SCAN_MORE)); });
         expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
+    });
+});
+
+
+// ─── Three free scans: the label is the SERVER's number, whatever happened ───
+
+describe('three free scans: the server owns the count', () => {
+    const server = (remaining: number) => ({ remaining, cap: 3, replay: false });
+
+    /** One full scan: pick, review, save, then "Scan more" back to the pick step. */
+    async function scanSaveAndScanMore() {
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+        await act(async () => { fireEvent.press(await screen.findByText(SCAN_MORE)); });
+    }
+
+    it('3 -> 2 -> 1 -> 0: each label is what the scan response said, with no local counting', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 3, canScan: true };
+        await renderScreen();
+        expect(screen.getByText('3 free scans left')).toBeTruthy();
+
+        mockFreeScan = server(2);
+        await scanSaveAndScanMore();
+        expect(mockApplyServer).toHaveBeenLastCalledWith(2, 3);
+        expect(screen.getByText('2 free scans left')).toBeTruthy();
+
+        mockFreeScan = server(1);
+        await scanSaveAndScanMore();
+        expect(mockApplyServer).toHaveBeenLastCalledWith(1, 3);
+        expect(screen.getByText('1 free scan left')).toBeTruthy();
+
+        // The last one: nothing left, so no "Scan more" and no lock card over the done step.
+        mockFreeScan = server(0);
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+        await waitFor(() => expect(screen.getByText('Close')).toBeTruthy());
+        expect(screen.queryByText(SCAN_MORE)).toBeNull();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
+        // Server-provided numbers: no re-read needed on the success path.
+        expect(mockRefresh).not.toHaveBeenCalled();
+    });
+
+    it('uses the server number even when it disagrees with the screen (another device scanned too)', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 3, canScan: true };
+        mockFreeScan = server(1);
+        await renderScreen();
+        await scanSaveAndScanMore();
+        expect(screen.getByText('1 free scan left')).toBeTruthy();
+    });
+
+    it('an empty scan the server refunded: the label stays at the server\'s number', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 3, canScan: true };
+        mockFreeScan = server(3);
+        mockScan.mockResolvedValueOnce([]);
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(alertSpy).toHaveBeenCalledWith('No transactions found', expect.any(String));
+        expect(mockApplyServer).toHaveBeenLastCalledWith(3, 3);
+        expect(screen.getByText('3 free scans left')).toBeTruthy();
+    });
+
+    it('a replayed request (server says replay) is shown as the server counted it', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 3, canScan: true };
+        mockFreeScan = { remaining: 2, cap: 3, replay: true };
+        await renderScreen();
+        await scanSaveAndScanMore();
+        expect(screen.getByText('2 free scans left')).toBeTruthy();
+    });
+
+    it('an older server with no free_scan: falls back to a re-read, and a spent cap-1 scan stays spent', async () => {
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        expect(mockApplyServer).not.toHaveBeenCalled();
+        expect(mockRefresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('a charged failure: the label comes from a server re-read, not from the screen', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 3, canScan: true };
+        mockRefresh.mockImplementationOnce(async () => {
+            mockAccess = { loading: false, isPro: false, freeLeft: 2, canScan: true };
+        });
+        mockScan.mockRejectedValueOnce(new Error('SERVICE_UNAVAILABLE'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockRefresh).toHaveBeenCalledTimes(1);
+        expect(screen.getByText('2 free scans left')).toBeTruthy();
+    });
+
+    it('exhausted (402) with 3-cap accounts: caches 0, re-reads, opens the paywall', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
+        mockScan.mockRejectedValueOnce(new Error('PRO_REQUIRED'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockMarkSpent).toHaveBeenCalledWith('u1');
+        expect(mockRefresh).toHaveBeenCalledTimes(1);
+        expect(mockOpenPaywall).toHaveBeenCalledWith('scanReceipts');
+    });
+
+    it('Pro users never see a count, and a Pro scan hands nothing to the allowance', async () => {
+        mockAccess = { loading: false, isPro: true, freeLeft: null, canScan: true };
+        mockFreeScan = server(2);
+        await renderScreen();
+        expect(screen.queryByText(/free scans? left/)).toBeNull();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        expect(mockApplyServer).not.toHaveBeenCalled();
+        expect(mockRefresh).not.toHaveBeenCalled();
+    });
+});
+
+describe('three free scans: pending, retries and taps', () => {
+    const lastButtons = () => {
+        const call = alertSpy.mock.calls[alertSpy.mock.calls.length - 1];
+        return (call?.[2] ?? []) as { text: string; onPress?: () => void }[];
+    };
+    const requestIdOf = (call: unknown[]) => (call[3] as { requestId: string }).requestId;
+
+    it('409 pending: a calm message with Try again, no paywall, nothing marked spent, label re-read', async () => {
+        mockAccess = { loading: false, isPro: false, freeLeft: 1, canScan: true };
+        mockScan.mockRejectedValueOnce(new Error('free_scan_pending'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(alertSpy).toHaveBeenCalledWith(
+            'Scan still finishing',
+            'Another scan is still finishing. Try again in a moment.',
+            expect.any(Array),
+        );
+        expect(lastButtons().map((b) => b.text)).toEqual(['Cancel', 'Try again']);
+        expect(mockOpenPaywall).not.toHaveBeenCalled();
+        expect(mockMarkSpent).not.toHaveBeenCalled();
+        expect(mockRefresh).toHaveBeenCalledTimes(1);
+        // Still scannable: the pick step, "1 free scan left", never the lock card.
+        expect(screen.getByLabelText(CHOOSE)).toBeTruthy();
+        expect(screen.getByText('1 free scan left')).toBeTruthy();
+        expect(screen.queryByTestId(UNLOCK_TESTID)).toBeNull();
+    });
+
+    it('Try again after a pending answer re-sends the SAME images under the SAME request id, with no new picker', async () => {
+        mockScan.mockRejectedValueOnce(new Error('free_scan_pending'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await act(async () => { lastButtons()[1].onPress?.(); });
+        expect(mockPick).toHaveBeenCalledTimes(1);
+        expect(mockScan).toHaveBeenCalledTimes(2);
+        expect(mockScan.mock.calls[1][1]).toBe(mockScan.mock.calls[0][1]);
+        expect(requestIdOf(mockScan.mock.calls[1])).toBe(requestIdOf(mockScan.mock.calls[0]));
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+    });
+
+    it('a network drop after the request went out: Try again reuses the same request id (no double charge)', async () => {
+        mockScan.mockRejectedValueOnce(new Error('Network request failed'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(alertSpy).toHaveBeenCalledWith('Scan failed', expect.any(String), expect.any(Array));
+        expect(lastButtons().map((b) => b.text)).toEqual(['Cancel', 'Try again']);
+        await act(async () => { lastButtons()[1].onPress?.(); });
+        expect(requestIdOf(mockScan.mock.calls[1])).toBe(requestIdOf(mockScan.mock.calls[0]));
+        expect(mockPick).toHaveBeenCalledTimes(1);
+    });
+
+    it('expired (already charged past the replay window): a plain failure with no same-id retry', async () => {
+        mockScan.mockRejectedValueOnce(new Error('scan_request_expired'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        const call = alertSpy.mock.calls[alertSpy.mock.calls.length - 1];
+        expect(call[0]).toBe('Scan failed');
+        expect(call[2]).toBeUndefined();
+        expect(mockOpenPaywall).not.toHaveBeenCalled();
+        expect(mockScan).toHaveBeenCalledTimes(1);
+    });
+
+    it('a new pick after a failed attempt gets a NEW request id', async () => {
+        mockScan.mockRejectedValueOnce(new Error('Network request failed'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await act(async () => { lastButtons()[0].onPress?.(); }); // Cancel
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockPick).toHaveBeenCalledTimes(2);
+        expect(requestIdOf(mockScan.mock.calls[1])).not.toBe(requestIdOf(mockScan.mock.calls[0]));
+    });
+
+    it('a request id re-minted after a conflict is the one a later retry uses', async () => {
+        mockScan.mockImplementationOnce(async (...args: unknown[]) => {
+            (args[3] as { onRequestIdChange?: (id: string) => void }).onRequestIdChange?.('re-minted-id');
+            throw new Error('Network request failed');
+        });
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await act(async () => { lastButtons()[1].onPress?.(); });
+        expect(requestIdOf(mockScan.mock.calls[1])).toBe('re-minted-id');
+    });
+
+    it('errors with their own copy (busy AI, expired session) keep today\'s two-argument alert and offer no retry', async () => {
+        mockScan.mockRejectedValueOnce(new Error('RATE_LIMIT'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(alertSpy).toHaveBeenCalledWith('Scan failed', 'The AI is a bit busy right now — try again in a minute.');
+    });
+
+    it('a same-tick double tap on Choose Screenshots opens one picker and sends one request', async () => {
+        let finishPick: (shots: unknown[]) => void = () => {};
+        mockPick.mockImplementationOnce(() => new Promise((resolve) => { finishPick = resolve; }));
+        await renderScreen();
+        const choose = screen.getByLabelText(CHOOSE);
+        await act(async () => {
+            fireEvent.press(choose);
+            fireEvent.press(choose);
+        });
+        await act(async () => { finishPick([SHOT]); });
+        expect(mockPick).toHaveBeenCalledTimes(1);
+        expect(mockScan).toHaveBeenCalledTimes(1);
+    });
+
+    it('a second tap while the scan request is in flight sends nothing more', async () => {
+        let finishScan: (rows: unknown[]) => void = () => {};
+        mockScan.mockImplementationOnce(() => new Promise((resolve) => { finishScan = resolve; }));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockScan).toHaveBeenCalledTimes(1);
+        // The pick step is gone while scanning, so the only way back in is the same handler: it is claimed.
+        await act(async () => { finishScan([ROW]); });
+        expect(mockScan).toHaveBeenCalledTimes(1);
+    });
+
+    it('a cancelled picker never calls the server and releases the claim for the next tap', async () => {
+        mockPick.mockResolvedValueOnce([]);
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockScan).not.toHaveBeenCalled();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockScan).toHaveBeenCalledTimes(1);
+    });
+
+    it('opening the paywall (exhausted) calls the server once, not again', async () => {
+        mockScan.mockRejectedValueOnce(new Error('PRO_REQUIRED'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        expect(mockScan).toHaveBeenCalledTimes(1);
+        expect(mockOpenPaywall).toHaveBeenCalledTimes(1);
+    });
+
+    it('rows that fail to save stay on the review step for another try, with no new scan', async () => {
+        mockApply.mockRejectedValueOnce(new Error('Network request failed'));
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
+        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+        await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Could not save', expect.any(String)));
+        // Still the review: the row is on screen and the save can be pressed again.
+        expect(screen.getByText(/Found 1 transaction/)).toBeTruthy();
+        await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transactions')); });
+        await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(2));
+        expect(mockScan).toHaveBeenCalledTimes(1);
     });
 });

@@ -12,9 +12,15 @@
  *     model could not date is parsed as today and shown like any other: the
  *     student confirms every row, and the server kept the scan for it.
  *
- * Order matters for the free scan (one per auth user id): the anonymous
- * session is minted by prepareSpendScan BEFORE the picker opens, so a student
- * never picks screenshots only to hit a session failure.
+ * Order matters for the free scan (per auth user id): the anonymous session is
+ * minted by prepareSpendScan BEFORE the picker opens, so a student never picks
+ * screenshots only to hit a session failure.
+ *
+ * This is a guest PREVIEW: the anonymous session gets 1 scan, and the account
+ * the student creates next gets 3 in total. prepareSpendScan also asks the
+ * server for a hand-off token (lib/scanAllowance beginScanHandoff, best-effort,
+ * fire and forget) so a preview scan already used is counted on that account
+ * instead of being forgotten; nothing here promises a fresh set of scans.
  */
 
 import { StatementScanError } from '../../components/onboarding/plan/types';
@@ -25,6 +31,7 @@ import {
     scanTransactionScreenshots,
     type PickedScreenshot,
 } from '../scanTransactions';
+import { beginScanHandoff } from '../scanAllowance';
 import { supabase } from '../supabase';
 import { spendRowsForReview } from './planSpend';
 import { ensureScanSession } from './statementScan';
@@ -33,6 +40,9 @@ import { ensureScanSession } from './statementScan';
 export async function prepareSpendScan(): Promise<boolean> {
     try {
         await ensureScanSession();
+        // Best-effort and never awaited: the picker must not wait on it. The
+        // token is stored by the call itself, so nothing is lost by not waiting.
+        void Promise.resolve().then(() => beginScanHandoff()).catch(() => {});
         return true;
     } catch {
         return false;
@@ -73,7 +83,8 @@ export function mapScanError(err: unknown): 'pro_required' | 'busy' | 'auth' | '
         : err && typeof err === 'object' ? (err as { message?: unknown }).message : undefined;
     const msg = typeof raw === 'string' ? raw : '';
     if (msg === 'PRO_REQUIRED') return 'pro_required';
-    if (msg === 'RATE_LIMIT' || msg === 'SERVICE_UNAVAILABLE' || msg.includes('429')) return 'busy';
+    // 409 free_scan_pending: another scan still holds the preview slot.
+    if (msg === 'RATE_LIMIT' || msg === 'SERVICE_UNAVAILABLE' || msg === 'free_scan_pending' || msg === 'scan_in_progress' || msg.includes('429')) return 'busy';
     if (msg === 'AUTH_ERROR') return 'auth';
     return 'unreadable';
 }

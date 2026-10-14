@@ -61,6 +61,7 @@ import { ONBOARDING_SWIPE_TRANSLATIONS } from './onboardingSwipeStrings';
 import { ONBOARDING_WELCOME_TRANSLATIONS } from './onboardingWelcomeStrings';
 import { SCAN_ACCESS_TRANSLATIONS } from './scanAccessStrings';
 import { SCAN_GIFT_TRANSLATIONS } from './scanGiftStrings';
+import { THREE_FREE_SCANS_TRANSLATIONS } from './threeFreeScansStrings';
 import { SOFT_UPDATE_TRANSLATIONS } from './softUpdateStrings';
 import { STORE_BILLED_TRANSLATIONS } from './storeBilledStrings';
 import { SIGN_OUT_QUEUE_TRANSLATIONS } from './signOutQueueStrings';
@@ -278,6 +279,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, SCAN_ACCESS_TRANSLATIONS[code]);
     // The one-time "1 free scan" gift popup on Home.
     Object.assign(table, SCAN_GIFT_TRANSLATIONS[code]);
+    // "3 free scans" (2026-10-14): paywall row, scan-used title, pending retry, guest preview lines.
+    Object.assign(table, THREE_FREE_SCANS_TRANSLATIONS[code]);
     // The once-per-release "a new version is ready" prompt on Home.
     Object.assign(table, SOFT_UPDATE_TRANSLATIONS[code]);
     // "Which app is this?" for subscriptions billed as Apple / Google Play / PayPal.

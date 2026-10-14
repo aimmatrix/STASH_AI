@@ -4,7 +4,7 @@
 // the rows, review/edit them (merchant, amount, category, which account each
 // was paid from), then log everything in one tap. Duplicate-looking rows are
 // flagged and excluded by default. Pro-gated (scanReceipts), except that a free
-// account gets one free scan (useScanAccess). `?from=log` (the "log today"
+// account gets 3 free scans in total (useScanAccess; the server owns the count). `?from=log` (the "log today"
 // reminder) never shows the lock card: without access it hands over to quick add.
 
 import * as Haptics from 'expo-haptics';
@@ -42,6 +42,7 @@ import {
     scanTransactionScreenshotsWithBalance, type ApplyProgress, type ApplyResult, type PickedScreenshot,
     CAPTURED_TOO_LARGE_MSG, CAPTURED_UNREADABLE_MSG, SCREENSHOT_TOO_LARGE_MSG, SCREENSHOT_UNREADABLE_MSG,
 } from '../lib/scanTransactions';
+import { SCAN_EXPIRED_ERROR, classifyScanGateError, mintScanRequestId } from '../lib/scanRequest';
 import { decideBalanceMatch, shortDayLabel } from '../lib/scanBalanceMatch';
 import { PendingSpendsError, saveBalanceCheckIn } from '../lib/balanceCheckInSave';
 import { scanResultCopy } from '../lib/scanResultCopy';
@@ -91,8 +92,27 @@ function freeScansLeftLabel(freeLeft: number | null): string | null {
     return fillTokens(translateUiString('{count} free scans left'), { '{count}': String(freeLeft) });
 }
 
+/** Shown when another scan still holds this account's last free slot (409 free_scan_pending). */
+const SCAN_PENDING_MESSAGE = 'Another scan is still finishing. Try again in a moment.';
+
+/**
+ * Errors where "try again with the same screenshots" is the honest answer: the
+ * request may or may not have reached the server, and the server dedupes on the
+ * request id, so a retry never charges twice. Everything with its own copy
+ * (busy AI, expired session, oversize image, Pro wall) is not one of them.
+ */
+function isRetryableScanError(err: unknown): boolean {
+    const msg = err instanceof Error ? err.message : '';
+    if (classifyScanGateError(err) === 'pending') return true;
+    if (classifyScanGateError(err) !== null) return false;
+    if (msg === SCAN_EXPIRED_ERROR) return false;
+    if (msg === 'RATE_LIMIT' || msg.includes('429') || msg === 'AUTH_ERROR' || msg === 'SERVER_CONFIG' || msg.includes('too large')) return false;
+    return true;
+}
+
 function scanErrorMessage(err: unknown): string {
     const msg = err instanceof Error ? err.message : '';
+    if (classifyScanGateError(err) === 'pending') return SCAN_PENDING_MESSAGE;
     if (msg === 'PRO_REQUIRED') return 'Screenshot scanning requires Stash Pro.';
     if (msg === 'RATE_LIMIT' || msg.includes('429')) return 'The AI is a bit busy right now — try again in a minute.';
     if (msg === 'AUTH_ERROR') return 'Session expired — please sign out and back in.';
@@ -221,15 +241,26 @@ export default function ScanExpensesScreen() {
     const reduceMotion = useReducedMotion();
     const { openPaywall } = useProStatus();
     const access = useScanAccess();
-    const { isPro: accessIsPro, refresh: refreshAccess } = access;
+    const { isPro: accessIsPro, refresh: refreshAccess, applyServerCount } = access;
     const { from } = useLocalSearchParams<{ from?: string }>();
     const fromLog = from === 'log';
     const leavingRef = useRef(false);
-    // The most free scans this visit can have left, from what the server told
-    // the scan itself: one spent (rows came back) or none (PRO_REQUIRED). The
-    // allowance re-read can fail and fall back to the pre-scan cache, so this
-    // keeps a spent scan from coming back as "1 free scan left".
+    // The count shown is the SERVER's (access.freeLeft): a scan response carries
+    // `free_scan` and the hook takes it as is, so a refund, a charged failure or
+    // a replay can never drift from what the server holds. This ceiling is only
+    // a fallback for two cases where no server number is available: a 402 (none
+    // left) and an older server whose scan response has no `free_scan` (cap 1
+    // there: a scan that returned rows spent it). It is cleared the moment the
+    // server gives a number.
     const [freeLeftCeiling, setFreeLeftCeiling] = useState<number | null>(null);
+    // Synchronous claim for "a scan attempt is running" (the picker included):
+    // `step` is state and lags a same-tick double tap, which would open two
+    // pickers or send two requests.
+    const scanBusyRef = useRef(false);
+    // The images of the last attempt and the request id they were sent under,
+    // kept only while a retry is on offer (network drop, timeout, 5xx, pending).
+    // A retry reuses the SAME id, so the server answers instead of charging again.
+    const pendingScanRef = useRef<{ images: PickedScreenshot[]; requestId: string; source: 'library' | 'camera' } | null>(null);
     const freeLeft = freeLeftCeiling === null
         ? access.freeLeft
         : Math.min(access.freeLeft ?? freeLeftCeiling, freeLeftCeiling);
@@ -340,8 +371,14 @@ export default function ScanExpensesScreen() {
         return account ? accountDisplayLabel(account) : walletLabel;
     }, [bankAccounts, walletLabel]);
 
-    const handlePickAndScan = useCallback(async (source: 'library' | 'camera' = 'library') => {
+    const handlePickAndScan = useCallback(async (
+        source: 'library' | 'camera' = 'library',
+        retry?: { images: PickedScreenshot[]; requestId: string },
+    ) => {
         if (!user) return;
+        // A second tap while a scan (or the picker) is already running is ignored.
+        if (scanBusyRef.current) return;
+        scanBusyRef.current = true;
         // Analytics: one attempt per tap. Back here after the journey ended (the
         // statement cross-link pushed /import over this screen) is a new task:
         // the focus listener below starts it, and this covers a missed focus.
@@ -353,11 +390,13 @@ export default function ScanExpensesScreen() {
             Alert.alert('You’re offline', 'Scanning needs an internet connection — reconnect and try again.');
             journey.stage('gate_offline');
             attempt.captureResult({ outcome: 'blocked', errorCode: 'offline' });
+            scanBusyRef.current = false;
             return;
         }
         const isPro = accessIsPro;
         const freeLeftBefore = freeLeft;
         let attempted = false;
+        let requestId = retry?.requestId ?? '';
         // Every file the picker or camera wrote to the cache directory for this
         // scan. The screen promises screenshots are discarded, so the finally
         // below deletes them on every path: success, nothing found, an error,
@@ -371,7 +410,10 @@ export default function ScanExpensesScreen() {
             // Camera path is for a paper statement or another phone's screen;
             // the library path stays the fast route for your own screenshots.
             let picked;
-            if (source === 'camera') {
+            if (retry) {
+                // Same images, same request id: the server dedupes the retry.
+                picked = retry.images;
+            } else if (source === 'camera') {
                 const shots = await openCamera({
                     mode: 'statement',
                     subject: 'Statement',
@@ -393,6 +435,8 @@ export default function ScanExpensesScreen() {
                 if (!leavingRef.current) attempt.captureResult({ outcome: 'cancelled', cancelPoint: 'picker', imageSource: source });
                 return;
             }
+            if (!retry) requestId = mintScanRequestId();
+            pendingScanRef.current = { images: picked, requestId, source };
             setScreenshots(picked);
             setBankBalance(null);
             setStep('scanning');
@@ -402,12 +446,32 @@ export default function ScanExpensesScreen() {
             journey.stage('extracting');
             extractStarted = Date.now();
             imageCount = picked.length;
-            const { rows: scanned, balance, responseShape, droppedInvalid } = await scanTransactionScreenshotsWithBalance(user.id, picked, currencyCode);
+            const { rows: scanned, balance, freeScan, responseShape, droppedInvalid } = await scanTransactionScreenshotsWithBalance(
+                user.id,
+                picked,
+                currencyCode,
+                {
+                    requestId,
+                    onRequestIdChange: (id) => {
+                        requestId = id;
+                        if (pendingScanRef.current) pendingScanRef.current.requestId = id;
+                    },
+                },
+            );
             const extractMs = Date.now() - extractStarted;
-            // A free scan was spent, or refunded when nothing was found.
+            // The server answered: nothing to retry.
+            pendingScanRef.current = null;
+            // A free scan was spent, or refunded when nothing was found: show the
+            // server's own count from the response, never one counted here.
             if (!isPro) {
-                if (scanned.length > 0) setFreeLeftCeiling(Math.max(0, (freeLeftBefore ?? 1) - 1));
-                void refreshAccess();
+                if (freeScan) {
+                    setFreeLeftCeiling(null);
+                    applyServerCount(freeScan.remaining, freeScan.cap);
+                } else {
+                    // Older server (cap 1, no `free_scan`): rows back = the scan was spent.
+                    if (scanned.length > 0) setFreeLeftCeiling(Math.max(0, (freeLeftBefore ?? 1) - 1));
+                    void refreshAccess();
+                }
             }
             if (scanned.length === 0) {
                 setStep('pick');
@@ -449,7 +513,9 @@ export default function ScanExpensesScreen() {
         } catch (err) {
             setStep('pick');
             setScreenshots([]);
-            if (!isPro && err instanceof Error && err.message === 'PRO_REQUIRED') {
+            const gate = classifyScanGateError(err);
+            if (!isPro && gate === 'exhausted') {
+                pendingScanRef.current = null;
                 // The free scan is used up. They asked to scan, so the paywall is
                 // the intended answer. Behind it: the lock card, or on a "log
                 // today" arrival the hand-off to quick add (the paywall is a
@@ -462,9 +528,26 @@ export default function ScanExpensesScreen() {
                 attempt.captureResult({ outcome: 'blocked', errorCode: 'pro_required' });
                 return;
             }
-            // The server refunds a scan that failed.
+            // The server refunds a scan that failed (or holds the slot, or charged
+            // it): re-read so the label is the server's number, whichever it was.
             if (attempted && !isPro) void refreshAccess();
-            Alert.alert('Scan failed', scanErrorMessage(err));
+            // A retry is only offered while the same images and request id are
+            // still in memory; anything else starts again from a fresh pick.
+            const keep = attempted && isRetryableScanError(err) ? pendingScanRef.current : null;
+            if (!keep) pendingScanRef.current = null;
+            if (keep) {
+                const isPending = gate === 'pending';
+                Alert.alert(
+                    isPending ? 'Scan still finishing' : 'Scan failed',
+                    scanErrorMessage(err),
+                    [
+                        { text: 'Cancel', style: 'cancel', onPress: () => { if (pendingScanRef.current === keep) pendingScanRef.current = null; } },
+                        { text: 'Try again', onPress: () => { void handlePickAndScanRef.current(keep.source, keep); } },
+                    ],
+                );
+            } else {
+                Alert.alert('Scan failed', scanErrorMessage(err));
+            }
             // Analytics: only the closed error_code leaves (the message is inspected, never sent).
             safeEmit(() => {
                 if (err instanceof Error && err.message === 'PRO_REQUIRED') {
@@ -481,9 +564,13 @@ export default function ScanExpensesScreen() {
                 });
             });
         } finally {
+            scanBusyRef.current = false;
             void deletePickerCacheCopies(cacheUris);
         }
-    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, openPaywall, startScannerJourney]);
+    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, applyServerCount, openPaywall, startScannerJourney]);
+    // The retry button lives inside the alert raised by the call it retries.
+    const handlePickAndScanRef = useRef<(source?: 'library' | 'camera', retry?: { images: PickedScreenshot[]; requestId: string }) => Promise<void>>(async () => {});
+    handlePickAndScanRef.current = handlePickAndScan;
 
     const updateRow = useCallback((id: string, patch: Partial<ReviewRow>) => {
         setRows((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
