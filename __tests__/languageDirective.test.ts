@@ -108,26 +108,33 @@ describe('elevenLanguageCode', () => {
     });
 });
 
-describe('explicit reply language preserves English finalizer safeguards', () => {
+describe('Atlas/Solon keep the live English lock and profile-language replies (v192)', () => {
     const proxy = require('fs').readFileSync(
         require('path').join(process.cwd(), 'supabase/functions/gemini-proxy/index.ts'),
         'utf8',
     ) as string;
-    const atlasResponse = require('fs').readFileSync(
-        require('path').join(process.cwd(), 'supabase/functions/_shared/atlasResponse.ts'),
+    const shared = require('fs').readFileSync(
+        require('path').join(process.cwd(), 'supabase/functions/_shared/language.ts'),
         'utf8',
     ) as string;
 
-    it('reaches the model for English while preserving the empty finalizer marker', () => {
-        expect(proxy).toContain("atlasReplyLanguage === 'en'");
-        expect(proxy).toContain("atlasRequest.systemInstruction\n                    + (atlasReplyLanguage === 'en' ? await languageDirectiveForUser() : '')");
-        expect(proxy).not.toMatch(/lockEnglish: true/);
+    it('builds the Atlas/Solon directive with the English lock, from the profile language only', () => {
+        expect(proxy).toContain('const atlasLanguageDirective = await languageDirectiveForUser({ lockEnglish: true });');
+        expect(proxy).toContain('const getProfileLanguage = makeProfileLanguageGetter(authContext.serviceClient, authContext.user.id);');
+        expect(proxy).toContain('return opts.lockEnglish ? languageDirectiveOrEnglishLock(language, terms) : languageDirective(language, terms);');
+        expect(proxy).toContain('const systemPrompt = atlasRequest.systemInstruction;');
     });
 
-    it('English text chat keeps the empty directive that atlasResponse reads as "English user"', () => {
-        expect(languageDirective('en')).toBe('');
-        expect(languageDirective(null)).toBe('');
-        // Three English-only replies (thin-data caveat, two memory notes) are gated on the directive being empty.
-        expect((atlasResponse.match(/!input\.languageDirective/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    it('has no per-turn "reply in another language" override on the server', () => {
+        for (const name of ['resolveReplyLanguage', 'requestLanguageDirective', 'resolveAiLanguage', 'atlasReplyLanguage']) {
+            expect(proxy).not.toContain(name);
+            expect(shared).not.toContain(name);
+        }
+        // payload.language may still arrive from clients; the server does not read it for the reply.
+        expect(proxy).not.toMatch(/payload\?\.language\b/);
+    });
+
+    it('check-in uses the plain directive for an explicit payload language', () => {
+        expect(proxy).toContain('? languageDirective(ciLangPayload, regionAdviceFor(ciRegionCode).taxTerms)');
     });
 });

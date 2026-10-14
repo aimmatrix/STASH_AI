@@ -1,4 +1,3 @@
-import { resolveReplyLanguage } from '../supabase/functions/_shared/language';
 import { completeSpendingBreakdown, selectSpendingReview, type SpendingReview } from './spendingReview';
 // lib/gemini_v2.ts
 // All Gemini calls routed through the Supabase Edge Function (gemini-proxy).
@@ -2258,7 +2257,7 @@ export const getAtlasResponse = async (
                 places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
                 nearby_free_try: atlasChatData?.nearby_free_try === 'spent' ? 'spent' : null,
                 solon_swearing: persona === 'solon' ? parseSolonSwearing(atlasChatData?.solon_swearing) : null,
-                reply_language: resolveReplyLanguage(turnLanguage.code, userMessage),
+                reply_language: turnLanguage.code,
             };
         }
 
@@ -2372,7 +2371,10 @@ export const getAtlasResponse = async (
             affordability_result: parsed.affordability_result ?? null,
             // A sibling of the envelope, set by the server (never the model).
             solon_swearing: persona === 'solon' ? parseSolonSwearing(atlasChatData?.solon_swearing) : null,
-            reply_language: resolveReplyLanguage(turnLanguage.code, userMessage),
+            // The server answers in the profile language (English lock for
+            // English users) and ignores "reply in X" requests, so the voice
+            // must speak the language the reply is actually written in.
+            reply_language: turnLanguage.code,
         };
     } catch (error: any) {
         // A stopped wait is the caller's decision, not a failure: no friendly
