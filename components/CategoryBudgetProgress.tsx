@@ -1,10 +1,11 @@
-import { Pencil, Sparkles } from 'lucide-react-native';
+import { ChevronRight, Pencil, Sparkles } from 'lucide-react-native';
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { budgetPace } from '../lib/budgetPeriod';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { CategoryBudgetStatus, WeeklyBudgetSummary } from '../hooks/useDashboardData';
 
 interface CategoryBudgetProgressProps {
@@ -14,6 +15,8 @@ interface CategoryBudgetProgressProps {
     /** Whole-week context for the header + pace bar. */
     summary?: WeeklyBudgetSummary;
     onEditPress?: () => void;
+    /** A chip opens the editor on that category (falls back to onEditPress). */
+    onEditCategory?: (category: string) => void;
 }
 
 // No alarm red: a blown weekly budget is a plan problem, not a character
@@ -47,7 +50,7 @@ function weekRangeLabel(startISO?: string, endISO?: string): string | null {
     }
 }
 
-export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, summary, onEditPress }: CategoryBudgetProgressProps) {
+export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, summary, onEditPress, onEditCategory }: CategoryBudgetProgressProps) {
     // No budgets yet: don't vanish — EditBudgetModal is only reachable from
     // this card, so without a CTA a new user has no way to create a budget.
     if (!budgets || budgets.length === 0) {
@@ -92,15 +95,25 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
 
     return (
         <View style={styles.container}>
+            {/* Pencil only, to keep the header compact (owner call, 2026-10-14).
+                It keeps a full 44pt target and a spoken "Edit budget" label;
+                the chips' chevrons are the second cue. */}
             <View style={styles.headerRow}>
                 <View style={styles.headerLeft}>
                     <Text style={styles.headerTitle}>Weekly Budgets</Text>
-                    {range && <Text style={styles.headerRange}>{range}</Text>}
+                    <Text style={styles.headerRange}>
+                        {range ? `${range} · ${translateUiString('from your monthly limits')}` : translateUiString('from your monthly limits')}
+                    </Text>
                 </View>
                 {onEditPress && (
-                    <Pressable onPress={onEditPress} style={styles.editBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Edit budgets">
-                        <Pencil size={14} color="#10B981" />
-                        <Text style={styles.editBtnText}>Edit</Text>
+                    <Pressable
+                        ph-label="home.budgets-edit"
+                        onPress={onEditPress}
+                        style={({ pressed }) => [styles.editBtn, pressed && styles.editBtnPressed]}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Edit budget')}
+                    >
+                        <Pencil size={18} color="#34D399" />
                     </Pressable>
                 )}
             </View>
@@ -157,21 +170,25 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                     const color = paceColor(budget.spent, budget.limit, dayFraction);
                     const isOverspent = budget.spent > budget.limit;
                     const overage = budget.spent - budget.limit;
+                    const monthly = budget.monthlyLimit ?? 0;
+                    const monthlyText = `${formatMoney(monthly, currencyCode as CurrencyCode)} ${translateUiString('a month')}`;
 
                     return (
                         <Pressable
                             key={budget.category}
                             style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
-                            onPress={onEditPress}
+                            onPress={onEditCategory ? () => onEditCategory(budget.category) : onEditPress}
                             accessible={true}
                             accessibilityRole="button"
-                            accessibilityLabel={`${budget.category}: ${formatMoney(budget.spent, currencyCode as CurrencyCode)} of ${formatMoney(budget.limit, currencyCode as CurrencyCode)} weekly. Tap to edit`}
+                            accessibilityLabel={`${budget.category}: ${formatMoney(budget.spent, currencyCode as CurrencyCode)} ${translateUiString('of')} ${formatMoney(budget.limit, currencyCode as CurrencyCode)} ${translateUiString('this week')}. ${monthlyText}`}
+                            accessibilityHint={translateUiString('Opens the budget editor on this category')}
                         >
                             <View style={styles.chipHeader}>
                                 <Text style={styles.emoji}>{budget.emoji}</Text>
                                 <Text style={styles.categoryName} numberOfLines={1} ellipsizeMode="tail">
                                     {budget.category}
                                 </Text>
+                                <ChevronRight size={12} color="#6B7280" />
                             </View>
                             <View style={styles.track}>
                                 <View style={[styles.fill, { width: `${progress}%`, backgroundColor: color }]} />
@@ -189,6 +206,8 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                                     {formatMoney(budget.limit - budget.spent, currencyCode as CurrencyCode)} left
                                 </Text>
                             )}
+                            {/* The bridge to the editor, which works in months. */}
+                            <Text style={styles.monthlyText} numberOfLines={1} translate={false}>{monthlyText}</Text>
                         </Pressable>
                     );
                 })}
@@ -211,10 +230,9 @@ const styles = StyleSheet.create({
         marginBottom: 12,
     },
     headerLeft: {
-        flexDirection: 'row',
-        alignItems: 'baseline',
-        gap: 10,
+        gap: 2,
         flex: 1,
+        minWidth: 0,
     },
     headerTitle: {
         fontSize: 16,
@@ -227,15 +245,17 @@ const styles = StyleSheet.create({
         color: '#6B7280',
         fontFamily: 'Inter_400Regular',
     },
+    // 44pt target; the negative end margin lines the glyph up with the
+    // card edge below instead of floating 12pt inside it.
     editBtn: {
-        flexDirection: 'row',
+        width: 44,
+        height: 44,
         alignItems: 'center',
-        gap: 4,
+        justifyContent: 'center',
+        marginEnd: -12,
     },
-    editBtnText: {
-        fontSize: 13,
-        color: '#10B981',
-        fontFamily: 'Inter_500Medium',
+    editBtnPressed: {
+        opacity: 0.6,
     },
 
     // Empty state
@@ -428,6 +448,11 @@ const styles = StyleSheet.create({
     leftText: {
         fontSize: 10,
         color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
+    },
+    monthlyText: {
+        fontSize: 10,
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
     },
 });
