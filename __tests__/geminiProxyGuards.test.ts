@@ -101,8 +101,13 @@ describe('gemini proxy boundary guards', () => {
         it('validates the images before consuming the free scan', () => {
             const parse = gate.indexOf('parseScanImages(payload)');
             const consume = gate.indexOf("rpc('consume_free_scan'");
+            const consumeReq = gate.indexOf("rpc('consume_free_scan_request'");
             expect(parse).toBeGreaterThan(-1);
             expect(consume).toBeGreaterThan(parse);
+            expect(consumeReq).toBeGreaterThan(parse);
+            // The payload hash is computed from the VALIDATED parts, before the RPC.
+            expect(gate.indexOf('hashScanImages(images.imageParts)')).toBeGreaterThan(parse);
+            expect(gate.indexOf('hashScanImages(images.imageParts)')).toBeLessThan(consumeReq);
             // Module scope, shared with the scan case.
             expect(source.indexOf('function parseScanImages(payload: unknown)')).toBeGreaterThan(-1);
             expect(source.indexOf('function parseScanImages(payload: unknown)')).toBeLessThan(
@@ -116,10 +121,12 @@ describe('gemini proxy boundary guards', () => {
             // After the allowance: a request refused with 402 anyway never
             // uses the IP budget other students behind the same NAT share.
             expect(gate.indexOf('ai:scan:free-ip:min')).toBeGreaterThan(gate.indexOf("if (!row.allowed) return json({ error: 'free_scan_used'"));
+            expect(gate.indexOf('ai:scan:free-ip:min')).toBeGreaterThan(gate.indexOf('scanOutcomeToHttp(row.outcome)'));
             expect(gate.indexOf('ai:scan:free-ip:min')).toBeGreaterThan(gate.indexOf('refundFreeScan = async'));
             expect(gate.indexOf('ai:scan:free-ip:min')).toBeLessThan(gate.indexOf("bucket: 'ai:scan:free:month'"));
             // Over the limit (or the limiter down) hands the scan back.
-            expect(gate).toMatch(/if \(ipLimited\) \{\s*await refundFreeScan\(\);\s*return ipLimited;\s*\}/);
+            // (A replay has nothing armed: the limiter response is returned as is.)
+            expect(gate).toMatch(/if \(ipLimited\) \{\s*if \(refundFreeScan\) await refundFreeScan\(\);\s*return ipLimited;\s*\}/);
             // Not only anonymous sessions: email sign-ups are auto-confirmed.
             expect(gate).not.toContain('is_anonymous');
             // The IP comes from the forgery-resistant helper, never the first XFF hop.
@@ -139,7 +146,7 @@ describe('gemini proxy boundary guards', () => {
             const notPro = blockFrom(gate, gate.indexOf('if (!scanIsPro) {'));
             // The Pro decision comes first, then everything that spends or limits.
             expect(gate.indexOf('const scanIsPro = await reconcileProEntitlement(')).toBeLessThan(gate.indexOf('if (!scanIsPro) {'));
-            for (const piece of ['parseScanImages(payload)', 'hashIpForRateLimit(ip', "rpc('consume_free_scan'", 'refundFreeScan = async', "bucket: 'ai:scan:free:month'"]) {
+            for (const piece of ['parseScanImages(payload)', 'hashIpForRateLimit(ip', "rpc('consume_free_scan'", "rpc('consume_free_scan_request'", 'refundFreeScan = async', 'settleFreeScan = async', "bucket: 'ai:scan:free:month'"]) {
                 expect(notPro).toContain(piece);
                 expect(gate.split(piece).length - 1).toBe(1);
             }
@@ -147,12 +154,54 @@ describe('gemini proxy boundary guards', () => {
             const pro = gate.indexOf('} else if (PRO_ACTIONS.has(action)) {');
             expect(gate.slice(pro)).not.toContain('refundFreeScan');
             expect(gate.slice(pro)).not.toContain('consume_free_scan');
+            expect(gate.slice(pro)).not.toContain('settleFreeScan');
+        });
+
+        it('keeps the legacy one-call path when there is no valid scan_request_id', () => {
+            const notPro = blockFrom(gate, gate.indexOf('if (!scanIsPro) {'));
+            expect(notPro).toContain('const scanRequestId = parseScanRequestId(payload);');
+            expect(notPro).toMatch(/if \(scanRequestId\) \{[\s\S]*\} else \{\s*const \{ data: rows, error \} = await authContext\.serviceClient\s*\.rpc\('consume_free_scan', \{ p_user_id: authContext\.user\.id \}\);/);
+            expect(notPro).toContain("if (!row.allowed) return json({ error: 'free_scan_used', code: 'pro_required' }, 402, req);");
+            expect(notPro).toContain("rpc('refund_free_scan', { p_user_id: authContext.user.id })");
+        });
+
+        it('maps every request-path outcome through scanOutcomeToHttp and fails closed on an RPC error', () => {
+            const notPro = blockFrom(gate, gate.indexOf('if (!scanIsPro) {'));
+            expect(notPro).toContain('if (reqError || !row) {');
+            expect(notPro).toContain("console.error('[gemini-proxy] consume_free_scan_request failed (fail-closed)'");
+            expect(notPro).toContain('if (decision.kind === \'reject\') return json(decision.body, decision.status, req);');
+            expect(notPro).toContain("scanReplay = decision.kind === 'replay';");
+        });
+
+        it('never arms the refund or runs the monthly loop limiter for a replay', () => {
+            const notPro = blockFrom(gate, gate.indexOf('if (!scanIsPro) {'));
+            expect(notPro).toContain('if (!scanReplay) refundFreeScan = async () => {');
+            expect(notPro).toContain('if (scanRequestId && !scanReplay) settleFreeScan = async () => {');
+            expect(notPro).toContain('const loopLimited = scanReplay ? null : await assertUserRateLimit(');
+            // The per-IP limiter still applies to a replay, before the loop limiter.
+            expect(notPro.indexOf('ai:scan:free-ip:min')).toBeLessThan(notPro.indexOf('const loopLimited'));
+            expect(notPro).toContain("rpc('refund_free_scan_request', { p_user_id: authContext.user.id, p_request_id: scanRequestId })");
+            expect(notPro).toContain("rpc('settle_free_scan_request', { p_user_id: authContext.user.id, p_request_id: scanRequestId })");
+        });
+
+        it('settles only after a usable result, never on an empty read, and reports free_scan for free users only', () => {
+            const start = source.indexOf("case 'scan_transactions':");
+            const body = source.slice(start, source.indexOf('\n            case ', start + 10));
+            expect(body).toContain('if (refundFreeScan && countUsableScanRows(result) === 0) await refundFreeScan();\n                else if (settleFreeScan) await settleFreeScan();');
+            expect(source.split('await settleFreeScan()').length - 1).toBe(1);
+            expect(source).toContain("if (action === 'scan_transactions' && freeScanRow) {");
+            expect(source).toContain('body.free_scan = buildFreeScanReport(freeScanRow, freeScanRefunded, freeScanReplay)');
+            // Pro never sets the row, so its response is unchanged.
+            const gateNotPro = gate.slice(gate.indexOf('if (!scanIsPro) {'), gate.indexOf('} else if (PRO_ACTIONS.has(action)) {'));
+            expect(gateNotPro).toContain('freeScanRow = row;');
+            expect(gate.slice(gate.indexOf('} else if (PRO_ACTIONS.has(action)) {'))).not.toContain('freeScanRow');
         });
 
         it('arms the refund only once consume_free_scan has actually spent the scan', () => {
             const notPro = blockFrom(gate, gate.indexOf('if (!scanIsPro) {'));
             const arm = notPro.indexOf('refundFreeScan = async');
             expect(notPro.indexOf('if (error || !row) {')).toBeLessThan(arm);
+            expect(notPro.indexOf('scanOutcomeToHttp(row.outcome)')).toBeLessThan(arm);
             expect(notPro.indexOf("if (!row.allowed) return json({ error: 'free_scan_used'")).toBeLessThan(arm);
             expect(notPro.indexOf("rpc('consume_free_scan'")).toBeLessThan(arm);
             // Armed in exactly one place in the whole function.
@@ -162,6 +211,8 @@ describe('gemini proxy boundary guards', () => {
 
         it('fails closed on an RPC error and answers a spent scan with 402 free_scan_used', () => {
             expect(gate).toContain("return json({ error: 'quota_check_unavailable' }, 503, req);");
+            const freePath = blockFrom(gate, gate.indexOf('if (!scanIsPro) {'));
+            expect(freePath.split("return json({ error: 'quota_check_unavailable' }, 503, req);").length - 1).toBe(2);
             expect(gate).toContain("return json({ error: 'free_scan_used', code: 'pro_required' }, 402, req);");
         });
 
@@ -178,7 +229,7 @@ describe('gemini proxy boundary guards', () => {
             expect(overCap).not.toContain('return loopLimited');
             // Only a limiter outage (503, transient) hands the scan back.
             const rest = loop.slice(loop.indexOf(overCap) + overCap.length);
-            expect(rest).toMatch(/await refundFreeScan\(\);\s*return loopLimited;/);
+            expect(rest).toMatch(/if \(refundFreeScan\) await refundFreeScan\(\);\s*return loopLimited;/);
         });
 
         it('refunds a scan with nothing the app will show, at the end of the scan case', () => {
@@ -188,6 +239,7 @@ describe('gemini proxy boundary guards', () => {
             expect(body).toContain('timeout: GEMINI_VISION_TIMEOUT_MS');
             // One refund, after the model call, keyed on the rows the app keeps.
             expect(body.split('refundFreeScan').length - 1).toBe(2);
+            expect(body.split('settleFreeScan').length - 1).toBe(2);
             expect(body).toContain('if (refundFreeScan && countUsableScanRows(result) === 0) await refundFreeScan();');
             expect(body.indexOf('countUsableScanRows(result)')).toBeGreaterThan(body.indexOf('result = scanRaw'));
         });

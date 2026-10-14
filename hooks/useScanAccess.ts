@@ -6,25 +6,37 @@
  * until the allowance has settled (a cache hit settles it; the live refresh
  * then overwrites). Offline with no cache settles with freeLeft = null.
  *
+ * `cap` is the account's lifetime cap (3 today) and `fromServer` is true only
+ * once the server itself has told this hook instance the count for the CURRENT
+ * user id (a live read, or the count a scan response carried). A cached number
+ * is shown but is not `fromServer`. The count is never derived by counting
+ * scans on the device: after a scan the screen hands the server's own
+ * `free_scan` numbers to `applyServerCount`, or calls `refresh()`.
+ *
  * Effects key on the user id only (never the `user` object, which AuthContext
- * re-issues on token refresh), with an `alive` guard.
+ * re-issues on token refresh), with an `alive` guard; every state write checks
+ * the user id still matches, so account A's count is never shown for account B.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
-import { readCachedScanAllowance, refreshScanAllowance } from '../lib/scanAllowance';
+import { applyServerScanAllowance, readCachedScanAllowance, readLiveScanAllowance } from '../lib/scanAllowance';
 
 export interface ScanAccess {
     loading: boolean;
     isPro: boolean;
     freeLeft: number | null;
-    /** The server's free-scan total (lifetime cap) from the same read; null when unknown. */
+    /** Lifetime free-scan cap for this account; null until known. */
     cap: number | null;
+    /** True only after a live server read (or a server-provided count) for the current user. */
+    fromServer: boolean;
     canScan: boolean;
     refresh: () => Promise<void>;
+    /** Take the count a scan response carried (`free_scan`); the server's number, shown at once. */
+    applyServerCount: (remaining: number, cap: number) => void;
 }
 
-interface Settled { userId: string; freeLeft: number | null; cap: number | null }
+interface Settled { userId: string; freeLeft: number | null; cap: number | null; fromServer: boolean }
 
 export function useScanAccess(): ScanAccess {
     const { user } = useAuth();
@@ -40,10 +52,15 @@ export function useScanAccess(): ScanAccess {
         void (async () => {
             const cached = await readCachedScanAllowance(userId);
             if (!alive) return;
-            if (cached) setSettled({ userId, freeLeft: cached.remaining, cap: cached.cap });
-            const fresh = await refreshScanAllowance(userId);
+            if (cached) setSettled({ userId, freeLeft: cached.remaining, cap: cached.cap, fromServer: false });
+            const { allowance, live } = await readLiveScanAllowance(userId);
             if (!alive) return;
-            setSettled({ userId, freeLeft: fresh ? fresh.remaining : null, cap: fresh ? fresh.cap : null });
+            setSettled({
+                userId,
+                freeLeft: allowance ? allowance.remaining : null,
+                cap: allowance ? allowance.cap : null,
+                fromServer: live && allowance !== null,
+            });
         })();
         return () => {
             alive = false;
@@ -52,25 +69,46 @@ export function useScanAccess(): ScanAccess {
 
     const refresh = useCallback(async () => {
         if (!userId) return;
-        const fresh = await refreshScanAllowance(userId);
+        const { allowance, live } = await readLiveScanAllowance(userId);
         if (userIdRef.current !== userId) return;
-        setSettled({ userId, freeLeft: fresh ? fresh.remaining : null, cap: fresh ? fresh.cap : null });
+        setSettled((prev) => {
+            // A failed re-read must not wipe a server-confirmed count with a
+            // staler cache hit for the same user: keep what the server said last.
+            if (!live && prev && prev.userId === userId && prev.fromServer) return prev;
+            return {
+                userId,
+                freeLeft: allowance ? allowance.remaining : null,
+                cap: allowance ? allowance.cap : null,
+                fromServer: live && allowance !== null,
+            };
+        });
+    }, [userId]);
+
+    const applyServerCount = useCallback((remaining: number, cap: number) => {
+        if (!userId) return;
+        if (!Number.isFinite(remaining) || !Number.isFinite(cap)) return;
+        const r = Math.max(0, Math.floor(remaining));
+        const c = Math.max(0, Math.floor(cap));
+        if (userIdRef.current !== userId) return;
+        setSettled({ userId, freeLeft: Math.min(r, c), cap: c, fromServer: true });
+        void applyServerScanAllowance(userId, { remaining: r, cap: c });
     }, [userId]);
 
     if (!userId) {
-        return { loading: false, isPro: false, freeLeft: null, cap: null, canScan: false, refresh };
+        return { loading: false, isPro: false, freeLeft: null, cap: null, fromServer: false, canScan: false, refresh, applyServerCount };
     }
 
     const current = settled && settled.userId === userId ? settled : null;
     const isPro = viewerIsPro;
     const freeLeft = current ? current.freeLeft : null;
-    const cap = current ? current.cap : null;
     return {
         loading: proStatusLoading || (!isPro && current === null),
         isPro,
         freeLeft,
-        cap,
+        cap: current ? current.cap : null,
+        fromServer: current ? current.fromServer : false,
         canScan: isPro || (freeLeft ?? 0) > 0,
         refresh,
+        applyServerCount,
     };
 }
