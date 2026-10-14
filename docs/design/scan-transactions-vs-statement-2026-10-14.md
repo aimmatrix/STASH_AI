@@ -61,8 +61,8 @@ Added (additive enum values, `lib/analyticsCatalogue.ts`, catalogue.json regener
 - entry point `statement_switch`: a scanner journey opened from the statement screen's link.
 - `switched_to: 'manual_entry'`: the scanner's "Add an expense by hand".
 New ph-labels: `scan.manual`, `scan.locked-manual`, `statement.scan-transactions-instead`.
-`ANALYTICS_SCHEMA` was NOT bumped (A.6 says bump; `ChangeEntry.schema` is typed `2` and a
-test pins it). Decide with the analytics owner before shipping.
+`ANALYTICS_SCHEMA` stays 2: owner decision 2026-10-14 (the two values are additive; old
+values keep their meaning).
 
 Baseline: no PostHog numbers were read in this session. Scanner journeys by entry point and
 `statement_import` switches exist since schema 2 (12 Oct); there is no event for "statement
@@ -77,8 +77,9 @@ the Daily Scan / Scan Statement pills in the "Your money" row; `onDismiss` and
 
 ## Remaining hierarchy conflicts
 
-- Focused Home spec removed the Daily Scan pill on purpose; this restores it as Scan
-  transactions. Owner call if Focused Home should stay at three pills.
+- Focused Home spec removed the Daily Scan pill; this restores it as Scan transactions.
+  Owner decision 2026-10-14: keep four pills (Add income, Scan transactions, Analyse
+  statement, Debt).
 - Scanner pick step has three quiet links under the primary (photo, by hand, statement).
 - Camera overlay still says "Statement" (`openCamera({ subject: 'Statement' })`).
 - `BankImportScreen` copy outside the landing ("Money Scan", "Scan a new statement") is unchanged.
