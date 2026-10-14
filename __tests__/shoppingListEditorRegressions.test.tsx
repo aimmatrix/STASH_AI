@@ -72,7 +72,7 @@ it('05 lets an item Atlas priced at three decimals be re-saved', async () => {
     const ui = render(<ShoppingListEditor />);
     await waitFor(() => expect(ui.getByLabelText('Edit Books')).toBeTruthy());
     fireEvent.press(ui.getByLabelText('Edit Books'));
-    expect(ui.getByLabelText('Estimated price each (GBP)').props.value).toBe('0.33');
+    expect(ui.getByLabelText('Price each (GBP)').props.value).toBe('0.33');
     fireEvent.press(ui.getByLabelText('Save item'));
     expect(ui.queryByText(/Enter the price/)).toBeNull();
 });
@@ -173,8 +173,8 @@ it('15 keeps the last valid budget while a decimal is being typed', async () => 
     const ui = await startDraft();
     fireEvent.changeText(ui.getByLabelText('Budget (GBP)'), '200');
     fireEvent.changeText(ui.getByLabelText('Budget (GBP)'), '200.');
-    expect(ui.getByText(/of £200.00/)).toBeTruthy();
-    expect(ui.queryByText(/of £0.00/)).toBeNull();
+    expect(ui.getByText('Budget £200.00')).toBeTruthy();
+    expect(ui.queryByText('Budget £0.00')).toBeNull();
 });
 it('16 shows one primary action at a time: Save while editing, the next step once saved', async () => {
     mockParams = { id: 'list-1' };
@@ -311,7 +311,7 @@ it('preserves the precise estimated unit price when editing only an item name', 
     const ui = render(<ShoppingListEditor />);
     await waitFor(() => expect(ui.getByLabelText('Edit Books')).toBeTruthy());
     fireEvent.press(ui.getByLabelText('Edit Books'));
-    expect(ui.getByLabelText('Estimated price each (GBP)').props.value).toBe('3.33');
+    expect(ui.getByLabelText('Price each (GBP)').props.value).toBe('3.33');
     fireEvent.changeText(ui.getByLabelText('Name'), 'School books');
     fireEvent.press(ui.getByLabelText('Save item'));
     fireEvent.press(ui.getByLabelText('Save list'));
