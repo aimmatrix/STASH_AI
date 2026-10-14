@@ -48,6 +48,7 @@ import {
     syncBankConnections,
 } from '../lib/banking/trueLayer';
 import { syncEnableBanking } from '../lib/banking/enableBanking';
+import { TRUELAYER_INVITE_COUNTRIES } from '../lib/banking/onboardingBankInvite';
 import { supabase } from '../lib/supabase';
 import { confirmAction } from '../lib/webConfirm';
 import { isBankLinkingEnabled, isEnableBankingEnabled, isOpenBankingEnabled, isPlaidEnabled } from '../lib/featureFlags';
@@ -62,21 +63,7 @@ const CARD_SURFACE = '#23303F';
 // supabase/functions/_shared/trueLayerClient.ts. Keep these two lists in
 // sync; this one is presentation-only (label + ISO code), the server owns
 // the actual provider-token mapping.
-const CONNECT_COUNTRIES: readonly { code: string; label: string }[] = [
-    { code: 'GB', label: 'UK' },
-    { code: 'IE', label: 'Ireland' },
-    { code: 'FR', label: 'France' },
-    { code: 'DE', label: 'Germany' },
-    { code: 'ES', label: 'Spain' },
-    { code: 'IT', label: 'Italy' },
-    { code: 'NL', label: 'Netherlands' },
-    { code: 'PT', label: 'Portugal' },
-    { code: 'PL', label: 'Poland' },
-    { code: 'BE', label: 'Belgium' },
-    { code: 'AT', label: 'Austria' },
-    { code: 'FI', label: 'Finland' },
-    { code: 'LT', label: 'Lithuania' },
-];
+const CONNECT_COUNTRIES = TRUELAYER_INVITE_COUNTRIES;
 
 function utilBarColor(util: number): string {
     if (util < 0.3) return '#10B981';

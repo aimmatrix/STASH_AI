@@ -81,6 +81,7 @@ import { PAYWALL_REASON_TRANSLATIONS } from './paywallReasonStrings';
 import { HOME_ACTIVATION_TRANSLATIONS } from './homeActivationStrings';
 import { TOUR_TRANSLATIONS } from './tourStrings';
 import { OPEN_BANKING_HIDE_TRANSLATIONS } from './openBankingHideStrings';
+import { ONBOARDING_BANK_INVITE_TRANSLATIONS } from './onboardingBankInviteStrings';
 import { SCORE_V2_TRANSLATIONS } from './scoreV2Strings';
 import { WEEKLY_SAFE_TO_SPEND_TRANSLATIONS } from './weeklySafeToSpendStrings';
 import { WEEKLY_STS_INTRO_TRANSLATIONS } from './weeklyStsIntroStrings';
@@ -328,6 +329,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, HOME_ACTIVATION_TRANSLATIONS[code]);
     // Open Banking hidden: Your accounts notes, FAQ and Cards tile (W6).
     Object.assign(table, OPEN_BANKING_HIDE_TRANSLATIONS[code]);
+    // Onboarding bank-link invitation: the step, its linked/sync lines and failures.
+    Object.assign(table, ONBOARDING_BANK_INVITE_TRANSLATIONS[code]);
     // Goals tab: hidden-completed row and the all-reached empty state.
     Object.assign(table, COMPLETED_GOALS_TRANSLATIONS[code]);
     // Goal detail › Edit target: the sheet, its preview and its one-line errors.

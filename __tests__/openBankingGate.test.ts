@@ -31,6 +31,9 @@ import PlaidCallbackRoute from '../app/plaid-callback';
 import PlaidConnectRoute from '../app/plaid-connect';
 import ConnectedAccountsScreen from '../app/connected-accounts';
 
+// The callback route reads onboarding status from AuthContext, which pulls in native auth modules.
+jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ hasCompletedOnboarding: true }) }));
+
 // The route modules above load once, against this config: Open Banking off with
 // every provider flag on. load() below repoints the same mock object at its own
 // config and re-requires featureFlags/featureGates in isolation; the routes keep

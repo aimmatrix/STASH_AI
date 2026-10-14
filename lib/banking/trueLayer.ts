@@ -74,7 +74,12 @@ export interface SyncResult {
 }
 
 export class BankConnectError extends Error {
-    constructor(message: string, public code: 'cancelled' | 'invalid_callback' | 'auth' | 'pro_required' | 'unknown') {
+    constructor(
+        message: string,
+        public code: 'cancelled' | 'invalid_callback' | 'auth' | 'pro_required' | 'unknown',
+        /** The provider's own `?error=` value (e.g. 'access_denied'), when it sent one. */
+        public providerError?: string,
+    ) {
         super(message);
         this.name = 'BankConnectError';
     }
@@ -134,15 +139,43 @@ async function invoke<T>(fn: string, body?: unknown): Promise<T> {
     return data;
 }
 
-/**
- * Kicks off the full TrueLayer connect flow and resolves with the new
- * connection id when the callback function has persisted everything.
- */
-export async function connectTrueLayer(opts?: {
+export interface ConnectTrueLayerOptions {
     providerFilter?: string;
     /** ISO alpha-2 country code (e.g. 'FR'). Undefined lets the server default to UK. */
     country?: string;
-}): Promise<{ connectionId: string; institutionName: string; accountCount: number }> {
+    /** Called just before the bank's page opens (the user-driven part starts). */
+    onBrowserOpen?: () => void;
+    /** Called when the bank's page handed the app a callback (the edge calls resume). */
+    onBrowserReturn?: () => void;
+}
+
+export type ConnectTrueLayerResult = { connectionId: string; institutionName: string; accountCount: number };
+
+// One link at a time. A second call while one is running joins it instead of
+// opening a second bank page: the redirect code is single-use, so two flows
+// could only fight over it.
+let connectInFlight: Promise<ConnectTrueLayerResult> | null = null;
+
+/** True while a connectTrueLayer flow owns the callback (the fallback route must not re-run it). */
+export function isTrueLayerConnectInFlight(): boolean {
+    return connectInFlight !== null;
+}
+
+/**
+ * Kicks off the full TrueLayer connect flow and resolves with the new
+ * connection id when the callback function has persisted everything.
+ * Single-flight: concurrent calls share one flow (and its callbacks/options).
+ */
+export function connectTrueLayer(opts?: ConnectTrueLayerOptions): Promise<ConnectTrueLayerResult> {
+    if (connectInFlight) return connectInFlight;
+    const run: Promise<ConnectTrueLayerResult> = runTrueLayerConnect(opts).finally(() => {
+        if (connectInFlight === run) connectInFlight = null;
+    });
+    connectInFlight = run;
+    return run;
+}
+
+async function runTrueLayerConnect(opts?: ConnectTrueLayerOptions): Promise<ConnectTrueLayerResult> {
     const authUrlBody: { providerFilter?: string; country?: string } = {};
     if (opts?.providerFilter) authUrlBody.providerFilter = opts.providerFilter;
     if (opts?.country) authUrlBody.country = opts.country;
@@ -158,16 +191,15 @@ export async function connectTrueLayer(opts?: {
     const returnUrl = Linking.createURL('truelayer-callback');
 
     if (__DEV__) {
-        console.log('[truelayer] opening auth flow', { authUrl, returnUrl });
+        // No URLs: they carry the state and, on return, the single-use code.
+        console.log('[truelayer] opening auth flow');
     }
 
+    try { opts?.onBrowserOpen?.(); } catch { /* observer only */ }
     const result = await WebBrowser.openAuthSessionAsync(authUrl, returnUrl);
 
     if (__DEV__) {
-        console.log('[truelayer] auth session result', {
-            type: result.type,
-            url: result.type === 'success' ? result.url : undefined,
-        });
+        console.log('[truelayer] auth session result', { type: result.type });
     }
 
     if (result.type === 'cancel' || result.type === 'dismiss') {
@@ -188,6 +220,7 @@ export async function connectTrueLayer(opts?: {
         throw new BankConnectError(
             `TrueLayer returned an error: ${errCode ?? 'unknown'}${errDesc ? ` — ${errDesc}` : ''}`,
             'invalid_callback',
+            errCode ? errCode.slice(0, 64) : undefined,
         );
     }
 
@@ -205,7 +238,8 @@ export async function connectTrueLayer(opts?: {
         throw new BankConnectError('Callback state mismatch — your link request expired or was tampered with. Try again.', 'invalid_callback');
     }
 
-    return invoke<{ connectionId: string; institutionName: string; accountCount: number }>(
+    try { opts?.onBrowserReturn?.(); } catch { /* observer only */ }
+    return invoke<ConnectTrueLayerResult>(
         'truelayer-callback',
         { code, state: callbackState },
     );

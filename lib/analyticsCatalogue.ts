@@ -973,6 +973,7 @@ export const LEGACY_EVENTS: readonly string[] = Object.freeze([
   'onboarding_affordability_autostart',
   'onboarding_ask_atlas',
   'onboarding_atlas_autostart',
+  'onboarding_bank_invite',
   'onboarding_completed',
   'onboarding_drop_off',
   'onboarding_login_exit',
