@@ -82,4 +82,12 @@ describe('SwipePaydayScreen day numbers', () => {
         expect(ten.props.maxFontSizeMultiplier).toBeLessThanOrEqual(1.4);
         expect(ten.props.numberOfLines).toBe(1);
     });
+    it('caps the month labels and weekday letters in the same grid (AX5 showed "no/v")', () => {
+        const screen = render(<SwipePaydayScreen today={TODAY} draft={draftFor('en', 'GBP', '£')} onPick={jest.fn()} onBack={jest.fn()} onMake={jest.fn()} />);
+        const month = screen.getAllByText(/^Nov/)[0];
+        expect(month.props.maxFontSizeMultiplier).toBe(1.3);
+        expect(month.props.numberOfLines).toBe(1);
+        const weekday = screen.getAllByText('M')[0];
+        expect(weekday.props.maxFontSizeMultiplier).toBe(1.3);
+    });
 });

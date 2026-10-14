@@ -117,6 +117,8 @@ export function SwipeBalanceScreen({ value, symbol, currencyCode, onChange, onBa
         {value.trim() !== '' && !ready && <Text style={p.labelDanger}>Enter an amount between 0 and 10,000,000.</Text>}
     </Frame>;
 }
+/** Seven columns on a 390pt phone: past ~1.3x a two-digit date or "okt" wraps (AX5 showed "1/0", "no/v"). */
+const CALENDAR_FONT_CAP = 1.3;
 export function SwipePaydayScreen({ today, draft, onPick, onBack, onMake }: { today: string; draft: PlanDraft; onPick: (date: string) => void; onBack: () => void; onMake: () => void }) {
     const selected = draft.dateMode === 'date' ? draft.endDate : null;
     const [weeks, setWeeks] = React.useState(() => selected ? Math.min(26, Math.max(6, Math.ceil(calendarDaysBetweenKeys(today, selected) / 42) * 6)) : 6);
@@ -126,14 +128,14 @@ export function SwipePaydayScreen({ today, draft, onPick, onBack, onMake }: { to
     const ready = selected !== null && selected > today && selected <= lastDay;
     return <Frame onBack={onBack} footer={<><Text style={[p.label, p.center]} translate={false}>{ready ? tf(calendarDaysBetweenKeys(today, selected) === 1 ? '{date} · in 1 day' : '{date} · in {days} days', { '{date}': formatWeekdayDayMonth(selected, draft.languageCode), '{days}': String(calendarDaysBetweenKeys(today, selected)) }) : ''}</Text><PlanButton title="Make my plan" disabled={!ready} onPress={onMake} /></>}>
         <Text style={s.title}>When do you next get money?</Text><Text style={s.lead}>Your pay, loan or allowance.</Text>
-        <View style={s.calendar}><View style={s.calendarGrid}>{['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(day => <View key={day} style={s.dayCell}><Text style={s.weekday}>{translateUiString(day).slice(0, 1)}</Text></View>)}</View>
+        <View style={s.calendar}><View style={s.calendarGrid}>{['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(day => <View key={day} style={s.dayCell}><Text style={s.weekday} maxFontSizeMultiplier={CALENDAR_FONT_CAP} numberOfLines={1}>{translateUiString(day).slice(0, 1)}</Text></View>)}</View>
             <View style={s.calendarGrid}>{cells.map(iso => {
                 const disabled = iso <= today || iso > lastDay;
                 const date = new Date(`${iso}T12:00:00`);
                 const chosen = iso === selected;
                 const month = date.getDate() === 1 || iso === cells[0] ? new Intl.DateTimeFormat(draft.languageCode, { month: 'short' }).format(date) : '';
-                return <Pressable key={iso} style={[s.dayCell, { minHeight: Math.max(48, 38 * fontScale) }]} disabled={disabled} onPress={() => onPick(iso)} accessibilityRole="button" accessibilityLabel={formatWeekdayDayMonth(iso, draft.languageCode)} accessibilityState={{ selected: chosen, disabled }}>
-                    <View style={[s.dayDisc, chosen && s.dayChosen]}>{month !== '' && <Text translate={false} style={[s.month, chosen && s.selectedText]}>{month}</Text>}<Text translate={false} numberOfLines={1} maxFontSizeMultiplier={1.3} style={[p.labelPrimary, disabled && s.past, chosen && s.selectedText]}>{date.getDate()}</Text></View>
+                return <Pressable key={iso} style={[s.dayCell, { minHeight: Math.max(48, 38 * Math.min(fontScale, CALENDAR_FONT_CAP)) }]} disabled={disabled} onPress={() => onPick(iso)} accessibilityRole="button" accessibilityLabel={formatWeekdayDayMonth(iso, draft.languageCode)} accessibilityState={{ selected: chosen, disabled }}>
+                    <View style={[s.dayDisc, chosen && s.dayChosen]}>{month !== '' && <Text translate={false} numberOfLines={1} maxFontSizeMultiplier={CALENDAR_FONT_CAP} style={[s.month, chosen && s.selectedText]}>{month}</Text>}<Text translate={false} numberOfLines={1} maxFontSizeMultiplier={CALENDAR_FONT_CAP} style={[p.labelPrimary, disabled && s.past, chosen && s.selectedText]}>{date.getDate()}</Text></View>
                 </Pressable>;
             })}</View>
         </View>
