@@ -66,3 +66,23 @@ Not natively testable without a signed-in account (the agent may not type produc
 scan count/announcement/paywall, Solon calls, dashboard/calendar, the what-if simulator, offline manual expense,
 account switch. Next step: the owner signs a free test account and the demo account into `S09 Small 17e` /
 `S09 Large ProMax`, then these flows run the same way.
+
+## Atlas follow-up fixes (14 Oct, after the integration review)
+
+| Item | Commit | Evidence |
+|---|---|---|
+| R9 retry double charge: one `atlas_request_id` per logical message, reused by tap-to-retry; server charges once per (user, request, message hash) | `40754f32` (client + repo proxy + migration), wiring `81019767` | `atlasRequestClient` 14, `atlasRequestProxy` 20, `atlasRequestIdempotencyMigration` 11 incl. PGlite smoke, `atlasRequestWiring` 3 |
+| Subscription-audit / Smart Swap Atlas questions English for everyone | `81019767` | `atlasCardSeeds` 45 (7 languages, no English fragments) |
+| "Ask Atlas..." placeholder, Send and hold-to-speak labels untranslated | `81019767` | `atlasComposerI18n` 71 |
+| Dutch amounts "£23.50" in Atlas seeds/opener | `81019767` | `atlasHandoffSeeds` 34 (nl/de/fr/es/it/tr comma; en/ar dot; OMR 3dp; JPY 0dp) |
+| Solon FLAG hand-off (past spend) answered with an affordability card | `81019767` | `atlasAffordabilityGate` 40 (intent gate + client asks server for none) |
+| Message grouping off by one with the queued row | `81019767` | `chatRunGrouping` 6 |
+
+Full suite on `81019767`: 985 suites, 28,749 passed, 0 failed, 54 skipped; `npm run test:release` 25/25; tsc only
+the 2 pre-existing `groupChatLive.test.ts` errors.
+
+Backend (NOT deployed, owner runs): migration `20261014210000_atlas_request_idempotency.sql`, then gemini-proxy
+bundle D (= live v191 + three-scans restore + name rule + R9; replies keep the live English lock). Any order is safe:
+an old proxy ignores the id, a new proxy without the migration falls back to the legacy consume.
+
+Not native-verified: every Atlas change above (needs a signed-in account on the S09 simulators).
