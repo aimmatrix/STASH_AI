@@ -18,6 +18,7 @@
 
 import React, { useEffect, useRef } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { useProStatus } from '../context/ProStatusContext';
 import { getGateCopy } from '../lib/proFeatures';
@@ -34,12 +35,20 @@ interface ProGateProps {
   description?: string;
   /** Override the viewer's Pro status; falls back to context when omitted. */
   isPro?: boolean;
+  /**
+   * Title override (wins over `feature` and the catalog). With `description`
+   * it lets a caller say something the catalog cannot, such as how many free
+   * uses the account had. Absent: the catalog copy, unchanged.
+   */
+  title?: string;
+  /** One quiet, already-translated line under the panel (not a second CTA). */
+  note?: string;
 }
 
 /** Bar heights (px) for the faded rising-line preview — neutral, not real data. */
 const CHART_BAR_HEIGHTS = [18, 28, 22, 38, 32, 50];
 
-export function ProGate({ children, featureKey, feature, description, isPro }: ProGateProps) {
+export function ProGate({ children, featureKey, feature, description, isPro, title: titleOverride, note }: ProGateProps) {
   const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
   const pro = isPro ?? viewerIsPro;
   // viewerIsPro is `false` while entitlement is still being read — an initial
@@ -50,7 +59,7 @@ export function ProGate({ children, featureKey, feature, description, isPro }: P
   const viewedRef = useRef(false);
 
   const copy = getGateCopy(featureKey);
-  const title = feature ?? copy?.title ?? 'Stash Pro';
+  const title = titleOverride ?? feature ?? copy?.title ?? 'Stash Pro';
   const desc = description ?? copy?.description ?? 'Upgrade to Stash Pro to unlock this feature.';
   const analyticsFeature = featureKey ?? feature ?? title;
 
@@ -104,6 +113,7 @@ export function ProGate({ children, featureKey, feature, description, isPro }: P
           onUpgrade={() => openPaywall(featureKey ?? 'pro_gate')}
           testID="pro-gate"
         />
+        {note ? <Text style={styles.note} testID="pro-gate-note" translate={false}>{note}</Text> : null}
       </View>
     </ScrollView>
   );
@@ -157,6 +167,12 @@ const styles = StyleSheet.create({
     flex: 1,
     borderRadius: 4,
     backgroundColor: accent.base,
+  },
+  note: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#9CA3AF',
+    textAlign: 'center',
   },
   panel: {
     backgroundColor: surface.card,
