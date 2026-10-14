@@ -101,7 +101,7 @@ const ROW = {
     id: 'r1', merchant: 'Tesco', amount: 4.2, category: 'Food', dateISO: '2026-09-23', direction: 'expense',
     confidence: 0.9, duplicate: false,
 };
-const CHOOSE = 'Choose screenshots to scan';
+const CHOOSE = 'Choose screenshots';
 const APPLIED: Record<string, unknown> = {
     inserted: 1, queued: 0, rejected: 0, failed: 0, walletDelta: 4.2, lastError: null,
     walletBalanceAfter: 833.71, walletUpdateFailed: false,

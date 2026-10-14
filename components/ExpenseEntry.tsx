@@ -165,7 +165,7 @@ export function ExpenseEntry({
             {receiptStatus !== 'reading' && (!scanLocked || canSpeak) && <View>
                 <View style={styles.scanRow}>
                     {!scanLocked && <>
-                        <ScanCard ph-label="expense.scan-bank-app" icon={<Smartphone size={18} color={accent.light} />} label="Scan bank app" onPress={onScanBankApp} disabled={!isOnline || scanPending} />
+                        <ScanCard ph-label="expense.scan-bank-app" icon={<Smartphone size={18} color={accent.light} />} label="Scan transactions" onPress={onScanBankApp} disabled={!isOnline || scanPending} />
                         {onScanReceipt ? (
                             <ScanCard ph-label="expense.scan-receipt" icon={<Receipt size={18} color={accent.light} />} label="Scan receipt" onPress={onScanReceipt} disabled={!isOnline || scanPending} />
                         ) : null}
