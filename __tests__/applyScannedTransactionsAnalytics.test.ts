@@ -77,14 +77,14 @@ jest.mock('expo-file-system/legacy', () => ({ readAsStringAsync: jest.fn(), Enco
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: jest.fn() }));
 jest.mock('../lib/cache/persistentCache', () => ({ buildKey: jest.fn(() => 'k'), invalidate: jest.fn() }));
-jest.mock('../lib/gemini_v2', () => ({ invokeGeminiProxy: jest.fn() }));
+jest.mock('../lib/gemini_v2', () => ({ invokeGeminiProxyRaw: jest.fn() }));
 jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundupBatch: jest.fn() }));
 jest.mock('../lib/wallet', () => ({ getManualWalletBalance: jest.fn(async () => 100) }));
 
 import { Analytics } from '../lib/analytics';
 import { getPolicyViolations, isUuid, resetPolicyViolations } from '../lib/analyticsPolicy';
-import { invokeGeminiProxy } from '../lib/gemini_v2';
+import { invokeGeminiProxyRaw } from '../lib/gemini_v2';
 import { SCAN_MAX_ROWS } from '../lib/scanParsing';
 import {
     applyScannedTransactions, scanTransactionScreenshotsWithBalance, type ApplyProgress, type ApplyRow,
@@ -309,7 +309,7 @@ describe('scanTransactionScreenshotsWithBalance: response shape and dropped inva
         ],
     });
     const scan = async (raw: string) => {
-        (invokeGeminiProxy as jest.Mock).mockResolvedValueOnce(raw);
+        (invokeGeminiProxyRaw as jest.Mock).mockResolvedValueOnce({ result: raw, data: {} });
         return scanTransactionScreenshotsWithBalance(USER, [SHOT], 'GBP');
     };
 
@@ -334,7 +334,9 @@ describe('scanTransactionScreenshotsWithBalance: response shape and dropped inva
 
     it('no list in the reply: its shape, and no count', async () => {
         const outcome = await scan('Sorry, I could not read that.');
-        expect(outcome).toEqual({ rows: [], balance: null, responseShape: 'unparseable' });
+        expect(outcome).toEqual({
+            rows: [], balance: null, freeScan: null, requestId: expect.any(String), responseShape: 'unparseable',
+        });
     });
 });
 
