@@ -5,9 +5,14 @@
  * Covers keyword mapping, precedence, fallback, labels, askSeed, buildAtlasSeed.
  */
 
+import { getAutoTranslations } from '../constants/i18n/autoStrings';
 import {
   resolveInsightAction,
   buildAtlasSeed,
+  renderInsightAskSeed,
+  buildInsightDiscussion,
+  INSIGHT_DISCUSSION_TEMPLATE,
+  INSIGHT_DISCUSSION_INSTRUCTIONS,
   buildSubscriptionAlternativeAskSeed,
   DEFAULT_ACTION_LABEL,
   type InsightActionType,
@@ -224,11 +229,12 @@ describe('resolveInsightAction', () => {
     expect(result.askSeed!.length).toBeLessThanOrEqual(200);
   });
 
-  it('askSeed ends with ellipsis when truncated', () => {
-    const longTitle = 'A'.repeat(100);
-    const longSummary = 'B'.repeat(200);
-    const result = resolveInsightAction({ title: longTitle, summary: longSummary });
-    expect(result.askSeed!.endsWith('...')).toBe(true);
+  it('askSeed shortens a long title at a word boundary with an ellipsis, and drops the summary', () => {
+    const longTitle = 'Alpha '.repeat(40).trim();
+    const result = resolveInsightAction({ title: longTitle, summary: 'B'.repeat(200) });
+    expect(result.askSeed).toMatch(/Alpha…\. Give me a specific, actionable plan\.$/);
+    expect(result.askSeed).not.toContain('B');
+    expect(result.askTemplate).toBe('{title}. Give me a specific, actionable plan.');
   });
 
   // ── DEFAULT_ACTION_LABEL completeness ──────────────────────────────────────
@@ -281,10 +287,37 @@ describe('buildAtlasSeed', () => {
     expect(seed).toContain('Excellent financial month');
   });
 
-  it('generic fallback truncated at 220 chars', () => {
-    const seed = buildAtlasSeed('X'.repeat(150), 'Y'.repeat(150));
-    expect(seed.length).toBeLessThanOrEqual(220);
-    expect(seed.endsWith('...')).toBe(true);
+  it('generic fallback no longer includes the summary', () => {
+    const seed = buildAtlasSeed('Excellent financial month', 'You did well');
+    expect(seed).toBe('Excellent financial month. Give me a specific, actionable plan.');
+  });
+
+  it('generic fallback title is cut at a word boundary, never mid-word, within 120 chars', () => {
+    const title = Array.from({ length: 60 }, (_, i) => `word${i}`).join(' ');
+    const seed = buildAtlasSeed(title, 'ignored');
+    const shown = seed.replace('. Give me a specific, actionable plan.', '');
+    expect(shown.length).toBeLessThanOrEqual(120);
+    expect(shown.endsWith('…')).toBe(true);
+    const lastWord = shown.slice(0, -1).split(' ').pop()!;
+    expect(title.split(' ')).toContain(lastWord);
+  });
+
+  it('a single huge word is hard-cut within 120 chars', () => {
+    const seed = buildAtlasSeed('X'.repeat(400));
+    expect(seed.replace('. Give me a specific, actionable plan.', '').length).toBe(120);
+  });
+
+  it('translates the template first and fills the user-language title afterwards', () => {
+    const nl = (s: string) => (s === '{title}. Give me a specific, actionable plan.' ? '{title}. Geef me een plan.' : s);
+    expect(buildAtlasSeed('Mijn {title} is hoog', undefined, nl)).toBe('Mijn {title} is hoog. Geef me een plan.');
+  });
+
+  it('renderInsightAskSeed re-translates category seeds and templates at navigation time', () => {
+    const tr = (s: string) => `NL:${s}`;
+    const generic = resolveInsightAction({ title: 'Excellent month' });
+    expect(renderInsightAskSeed(generic, tr)).toBe('NL:{title}. Give me a specific, actionable plan.'.replace('{title}', 'Excellent month'));
+    const food = resolveInsightAction({ title: 'Food spending is high' });
+    expect(renderInsightAskSeed(food, tr)).toBe(`NL:${food.askSeed}`);
   });
 });
 
@@ -337,5 +370,44 @@ describe('buildSubscriptionAlternativeAskSeed', () => {
     });
     expect(seed).toContain('YouTube Music');
     expect(seed).toContain('Switch to annual before the 12th.');
+  });
+});
+
+describe('buildInsightDiscussion', () => {
+  const item = { title: 'Dining is high', summary: 'You spent £200', action: 'Cut back' };
+  const nlTable = getAutoTranslations('nl');
+  const nl = (en: string) => nlTable[en] ?? en;
+
+  it('English default is the original wording', () => {
+    const t = buildInsightDiscussion(item, 'SEED');
+    expect(t).toBe(
+      `SEED\n\nI opened this spending-review recommendation: Dining is high — You spent £200 — Cut back\n${INSIGHT_DISCUSSION_INSTRUCTIONS}`,
+    );
+    expect(t).toContain('Do not change my budget without asking.');
+  });
+
+  it('nl output has no English template words and keeps seed + detail verbatim', () => {
+    const t = buildInsightDiscussion(item, 'Mijn zaad', nl);
+    expect(t.startsWith('Mijn zaad\n\nIk heb deze aanbeveling')).toBe(true);
+    expect(t).toContain('Dining is high — You spent £200 — Cut back');
+    for (const w of ['I opened', 'Explain this', 'Do not change', 'recommendation:']) expect(t).not.toContain(w);
+    expect(t).not.toMatch(/\{(seed|detail|instructions)\}/);
+  });
+
+  it('placeholders exist once in the template', () => {
+    for (const k of ['{seed}', '{detail}', '{instructions}']) expect(INSIGHT_DISCUSSION_TEMPLATE.split(k)).toHaveLength(2);
+  });
+
+  it('a detail containing {seed} is not re-expanded', () => {
+    const t = buildInsightDiscussion({ title: 'Look at {seed} and {instructions}' }, 'REAL', nl);
+    expect(t).toContain('Look at {seed} and {instructions}');
+    expect(t.split('REAL')).toHaveLength(2);
+  });
+
+  it('caps detail at 1600 chars on a word boundary', () => {
+    const t = buildInsightDiscussion({ title: 'word '.repeat(600) }, 'S');
+    const detail = t.split('recommendation: ')[1].split('\n')[0];
+    expect(detail.length).toBeLessThanOrEqual(1601);
+    expect(detail.endsWith('word…')).toBe(true);
   });
 });

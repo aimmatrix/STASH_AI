@@ -38,6 +38,8 @@ import { decideAuthRoute, isAlreadyAt, type AnonLanding } from '../lib/authRoute
 import { clearDraft, claimDraft } from '../lib/onboardingDraft';
 import { clearPlanDraft } from '../lib/plan/planDraft';
 import { clearPlanHome } from '../lib/plan/planHome';
+import { clearGeminiParseCaches } from '../lib/api/geminiWrapper';
+import { clearAtlasDiag } from '../lib/atlasDiag';
 
 const LAST_KNOWN_ONBOARDING_KEY = (userId: string) => `@stashai:last_known_onboarding:${userId}`;
 
@@ -422,6 +424,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     // next account must never be handed it, nor inherit the
                     // "already handed over" latch. The pending code is untouched.
                     resetWebAuditSessionState();
+                    // Reply text memoised for the previous account, and its Atlas diagnostics.
+                    clearGeminiParseCaches();
+                    clearAtlasDiag();
                 } catch {
                     // Non-critical in-memory cleanup.
                 }
@@ -574,6 +579,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     prevSessionUserIdRef.current = null;
                     try {
                         resetProSyncState();
+                        clearGeminiParseCaches();
+                        clearAtlasDiag();
                     } catch {
                         // Non-critical local cache cleanup.
                     }

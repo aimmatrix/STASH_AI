@@ -94,6 +94,7 @@ import { ATLAS_ACTION_TRANSLATIONS } from './atlasActionStrings';
 import { PRO_UPSELL_TRANSLATIONS } from './proUpsellStrings';
 import { AUDIT_TRANSLATIONS } from './auditStrings';
 import { ATLAS_WAIT_TRANSLATIONS } from './atlasWaitStrings';
+import { ATLAS_STARTER_TRANSLATIONS } from './atlasStarterStrings';
 import { GOAL_OPTIONS_TRANSLATIONS } from './goalOptionsStrings';
 import { WEB_AUDIT_TRANSLATIONS } from './webAuditStrings';
 import { STATEMENT_SCAN_TRANSLATIONS } from './statementScanStrings';
@@ -349,6 +350,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // (2026-09-30). Deliberately not the generic "Cancel request", which means
     // withdrawing a friend request.
     Object.assign(table, ATLAS_WAIT_TRANSLATIONS[code]);
+    // Atlas / Solon starter questions, insight seeds, hand-off questions and the
+    // suggested-questions disclosure (2026-10-14). Only sources with no existing
+    // translation; the prefill starters keep their loggingPass/supplemental ones.
+    Object.assign(table, ATLAS_STARTER_TRANSLATIONS[code]);
     // New goal form "More goal options" row and its Personal Goal summary word
     // (2026-09-30). "Shared Goal" is already a generic source.
     Object.assign(table, GOAL_OPTIONS_TRANSLATIONS[code]);

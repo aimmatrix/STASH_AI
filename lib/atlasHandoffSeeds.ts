@@ -1,0 +1,111 @@
+/**
+ * lib/atlasHandoffSeeds.ts
+ *
+ * Decodes the `solonImpulse` / `solonFlag` route params that the assistant
+ * screen receives from the Solon impulse modal and the dashboard Solon flags,
+ * and builds ONE localized seed question from them. Templates are translated
+ * first, values are filled in afterwards, so user text is never run through
+ * the translator or re-expanded as a placeholder. The reason text, ids and
+ * dates are deliberately never part of the question.
+ *
+ * Pure and tolerant: any malformed input returns null instead of throwing.
+ */
+
+import { translateUiString } from './i18n/translationStore';
+
+export type HandoffIntentId = 'handoff.solon_impulse' | 'handoff.solon_flag';
+
+export const HANDOFF_TEMPLATES = {
+    impulseItem: "I'm thinking of buying {item} for {amount}. What do you reckon?",
+    impulseCategory: "I'm thinking of an impulse purchase: {amount} on {category}. What do you reckon?",
+    flag: 'Solon flagged {merchant} for {amount}. Was that a good call, and what should I do next time?',
+} as const;
+
+const TEXT_MAX = 80;
+const CONTROL_CHARS = new RegExp('[\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]+', 'g');
+
+/** Strip control chars, collapse whitespace, cap length (on a code point boundary). */
+function cleanText(v: unknown): string {
+    if (typeof v !== 'string') return '';
+    const flat = v.replace(CONTROL_CHARS, ' ').replace(/\s+/g, ' ').trim();
+    const chars = Array.from(flat);
+    return chars.length > TEXT_MAX ? `${chars.slice(0, TEXT_MAX - 1).join('').trimEnd()}…` : flat;
+}
+
+/** Accepts an object, a JSON string, a double-encoded JSON string, or an array of those (router repeats). */
+function parseParam(raw: unknown): Record<string, unknown> | null {
+    let v: unknown = Array.isArray(raw) ? raw[0] : raw;
+    for (let i = 0; i < 3; i++) {
+        if (typeof v === 'string') {
+            const str = v.trim();
+            if (!str || str.length > 20000) return null;
+            try {
+                v = JSON.parse(str);
+            } catch {
+                try {
+                    v = JSON.parse(decodeURIComponent(str));
+                } catch {
+                    return null;
+                }
+            }
+        } else break;
+    }
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function fill(template: string, vars: Record<string, string>): string {
+    return template.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? vars[k] : m));
+}
+
+function toAmount(v: unknown): number | null {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+    return Number.isFinite(n) && Math.abs(n) < 1e12 ? Math.abs(n) : null;
+}
+
+export function seedFromHandoffParams(
+    params: { solonImpulse?: unknown; solonFlag?: unknown },
+    opts: { currencySymbol: string; translate?: (en: string) => string; formatAmount?: (n: number) => string },
+): { intentId: HandoffIntentId; text: string } | null {
+    try {
+        const translate = opts.translate ?? translateUiString;
+        const tr = (en: string) => {
+            const out = translate(en);
+            return typeof out === 'string' && out.trim() ? out : en;
+        };
+        const fmt = opts.formatAmount ?? ((n: number) => `${opts.currencySymbol ?? ''}${n.toFixed(2)}`);
+
+        const impulse = parseParam(params?.solonImpulse);
+        if (impulse) {
+            const amount = toAmount(impulse.amount);
+            if (amount === null || amount <= 0) return null;
+            const item = cleanText(impulse.item);
+            const amountText = fmt(amount);
+            if (item) {
+                return {
+                    intentId: 'handoff.solon_impulse',
+                    text: fill(tr(HANDOFF_TEMPLATES.impulseItem), { item, amount: amountText }),
+                };
+            }
+            const rawCategory = cleanText(impulse.category) || 'Other';
+            const category = tr(rawCategory).toLowerCase();
+            return {
+                intentId: 'handoff.solon_impulse',
+                text: fill(tr(HANDOFF_TEMPLATES.impulseCategory), { amount: amountText, category }),
+            };
+        }
+
+        const flag = parseParam(params?.solonFlag);
+        if (flag) {
+            const amount = toAmount(flag.amount);
+            const merchant = cleanText(flag.merchant);
+            if (amount === null || amount <= 0 || !merchant) return null;
+            return {
+                intentId: 'handoff.solon_flag',
+                text: fill(tr(HANDOFF_TEMPLATES.flag), { merchant, amount: fmt(amount) }),
+            };
+        }
+        return null;
+    } catch {
+        return null;
+    }
+}
