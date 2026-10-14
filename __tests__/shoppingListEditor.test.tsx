@@ -35,8 +35,8 @@ it('creates a budgeted list with unknown prices, saves it, then offers Atlas for
     fireEvent.changeText(ui.getByLabelText('Budget (GBP)'), '200');
     fireEvent.changeText(ui.getByLabelText('Add an item'), '2 milk');
     fireEvent.press(ui.getByLabelText('Add to list'));
-    expect(ui.getByText(/1 item still needs an estimate/)).toBeTruthy();
-    expect(ui.getByText('2 · no price yet')).toBeTruthy();
+    expect(ui.getByText(/1 item has no price yet/)).toBeTruthy();
+    expect(ui.getByText('Quantity: 2')).toBeTruthy();
     fireEvent.press(ui.getByLabelText('Save list'));
     await waitFor(() => expect(ui.getByLabelText('Estimate prices with Atlas')).toBeTruthy());
     expect(mockSave.mock.calls[0][2]).toMatchObject({ name: 'Tesco groceries', budget: 200, buffer_percent: 0, items: [expect.objectContaining({ name: 'milk', quantity: 2, estimated_unit_price: null })] });
@@ -51,7 +51,7 @@ it('adds several items at once from commas and lines, each with its own quantity
     fireEvent.changeText(ui.getByLabelText('Add an item'), 'Eggs x12, 6 pack of coke\nBread');
     fireEvent(ui.getByLabelText('Add an item'), 'submitEditing');
     expect(ui.getByText('Eggs')).toBeTruthy();
-    expect(ui.getByText('12 · no price yet')).toBeTruthy();
+    expect(ui.getByText('Quantity: 12')).toBeTruthy();
     expect(ui.getByText('6 pack of coke')).toBeTruthy();
     expect(ui.getByText('Bread')).toBeTruthy();
     expect(ui.getByLabelText('Add an item').props.value).toBe('');
@@ -74,15 +74,15 @@ it('names the one thing wrong in the item sheet instead of a checklist', async (
     const ui = render(<ShoppingListEditor />);
     await waitFor(() => expect(ui.getByLabelText('Edit Books')).toBeTruthy());
     fireEvent.press(ui.getByLabelText('Edit Books'));
-    fireEvent.changeText(ui.getByLabelText('Estimated price each (GBP)'), 'ten');
+    fireEvent.changeText(ui.getByLabelText('Price each (GBP)'), 'ten');
     fireEvent.press(ui.getByLabelText('Save item'));
     expect(ui.getByText('Enter the price as a number, like 2.50, or leave it blank.')).toBeTruthy();
-    fireEvent.changeText(ui.getByLabelText('Estimated price each (GBP)'), '');
+    fireEvent.changeText(ui.getByLabelText('Price each (GBP)'), '');
     fireEvent.press(ui.getByLabelText('One more'));
     expect(ui.getByLabelText('Quantity').props.value).toBe('3');
     fireEvent.press(ui.getByLabelText('Save item'));
     expect(ui.queryByText(/Enter the price/)).toBeNull();
-    expect(ui.getByText('3 · no price yet')).toBeTruthy();
+    expect(ui.getByText('Quantity: 3')).toBeTruthy();
 });
 it('keeps edits visible and does not open Atlas on a failed save', async () => {
     mockSave.mockRejectedValue(new Error('Your list was not saved.'));

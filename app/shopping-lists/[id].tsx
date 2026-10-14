@@ -16,7 +16,8 @@ import { formatMoneyAnyCurrency } from '../../constants/Currencies';
 import { fillTokens, translateUiString as t } from '../../lib/i18n/translationStore';
 import { ShoppingSummary } from '../../components/shopping/ShoppingSummary';
 import { ShoppingCompletionModal, type ShoppingCompletionDetails } from '../../components/shopping/ShoppingCompletionModal';
-import { SC, ss, ShoppingButton, ShoppingField } from '../../components/shopping/ui';
+import { SC, ss, ShoppingButton, ShoppingField, ShoppingLink, useSelectAllOnFocus } from '../../components/shopping/ui';
+import { Disclosure } from '../../components/ui/Disclosure';
 import { completeShoppingList, deleteShoppingList, fetchShoppingList, saveShoppingList } from '../../lib/shoppingListStore';
 import { SHOPPING_STRESS_USER_ID } from '../../lib/shoppingStressFixture';
 import { amountText, mergeShoppingProposal, parseAmountText, parseQuickAdd, parseShoppingProposal, priorityLabel, proposalPlanChanges, SHOPPING_MAX_ITEMS,
@@ -68,6 +69,7 @@ export default function ShoppingListEditor() {
     const [priceText, setPriceText] = useState('');
     const [actualText, setActualText] = useState('');
     const [itemError, setItemError] = useState<string | null>(null);
+    const selectQuantity = useSelectAllOnFocus(quantityText);
     const [leaving, setLeaving] = useState(false);
     const [confirmingDelete, setConfirmingDelete] = useState(false);
     const [finishing, setFinishing] = useState(false);
@@ -236,6 +238,14 @@ export default function ShoppingListEditor() {
     const setPurchased = (row: ShoppingItem, purchased: boolean) =>
         update({ items: plan.items.map(i => i.id === row.id ? { ...i, purchased, actual_total: purchased ? i.actual_total : null } : i) });
     const stepQuantity = (delta: number) => { const n = Number(quantityText) || 1; setQuantityText(String(Math.min(999, Math.max(1, n + delta)))); };
+    // The sheet says the sum out loud, so "price for one" can't be read as the line total.
+    const lineTotalHint = (value: ShoppingItem): { hint?: string; hintTone?: 'mint' | 'amber' } => {
+        const quantity = Number(quantityText);
+        if (!priceText.trim()) return { hint: t('No price yet, so it won’t count in the total.'), hintTone: 'amber' };
+        const price = priceText === amountText(value.estimated_unit_price, plan.currency_code) ? value.estimated_unit_price : amountFromText(priceText);
+        if (price === null || !Number.isInteger(quantity) || quantity < 1) return {};
+        return { hint: fillTokens(t('{count} × {price} = {total}'), { '{count}': String(quantity), '{price}': money(price), '{total}': money(price * quantity) }), hintTone: 'mint' };
+    };
     const commitItem = () => {
         if (!item) return;
         const quantity = Number(quantityText);
@@ -281,6 +291,18 @@ export default function ShoppingListEditor() {
         : summary.purchasedCount === 0 && summary.unknown > 0 ? { label: 'Estimate prices with Atlas', onPress: () => { void askAtlas(shoppingAtlasPrompt); } }
         : plan.items.length > 0 ? { label: 'Mark list as done', onPress: () => setFinishing(true) }
         : null;
+    // At most one quiet alternative under the main button, never a second filled one.
+    // Archived matches the guard on the proposal card: the server refuses Atlas
+    // turns on an archived list, so the link could only ever fail there.
+    const canAskAtlas = !saved?.completed_at && !saved?.archived && summary.unknown > 0;
+    const secondary: { label: string; a11y?: string; onPress: () => void } | null = busy ? null
+        : (dirty || !saved) ? (canAskAtlas ? { label: 'Estimate missing prices with Atlas', onPress: () => { void askAtlas(shoppingAtlasPrompt); } } : null)
+        : saved.archived || saved.completed_at ? null
+        : primary?.label === 'Estimate prices with Atlas' ? { label: 'Finished shopping? Mark list as done', a11y: 'Mark list as done', onPress: () => setFinishing(true) }
+        : canAskAtlas ? { label: 'Estimate missing prices with Atlas', onPress: () => { void askAtlas(shoppingAtlasPrompt); } }
+        : null;
+    const preview = parseQuickAdd(addText);
+    const previewText = preview.map(p => p.quantity > 1 ? `${p.quantity} × ${p.name}` : p.name).join(', ');
     return <SafeAreaView style={ss.screen}>
         <Stack.Screen options={{ headerShown: false, gestureEnabled: !dirty && !busy }} />
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -306,16 +328,11 @@ export default function ShoppingListEditor() {
                 <View pointerEvents={busy ? 'none' : 'auto'} style={{ gap: 20 }}>
                     <ShoppingField disabled={busy || !!saved?.completed_at} large label="List name" maxLength={80} value={plan.name} onChangeText={name => update({ name })} placeholder="e.g. Weekly shop" autoFocus={!saved && !params.proposal} />
                     <ShoppingField disabled={busy || !!saved?.completed_at} label="Budget" suffix={plan.currency_code} value={budgetText} numeric placeholder="e.g. 30"
+                        hint={saved?.completed_at ? undefined : 'What you plan to spend. It doesn’t move any money.'}
                         // Mid-entry text ("200.") keeps the last valid budget instead of flashing the plan to zero.
                         onChangeText={text => { setBudgetText(text); const parsed = amountFromText(text); setPlan(p => ({ ...p, budget: parsed ?? p.budget })); setDirty(true); }} />
                     {!!plan.store && <Text style={ss.body} translate={false}>{plan.store}</Text>}
                     {plan.items.length > 0 && <ShoppingSummary plan={plan} completed={!!saved?.completed_at} />}
-                    {/* Archived matches the guard on the proposal card above: the
-                        server refuses Atlas turns on an archived list, so offering
-                        the button there is a tap that can only ever come back as
-                        "that list is unavailable". */}
-                    {!saved?.completed_at && !saved?.archived && summary.unknown > 0 && (dirty || !saved || summary.purchasedCount > 0) &&
-                        <ShoppingButton label="Estimate missing prices with Atlas" secondary disabled={busy} onPress={() => { void askAtlas(shoppingAtlasPrompt); }} />}
                     {saved?.completed_at && <Text style={ss.body}>{saved.loyalty_used
                         ? fillTokens(t('Loyalty card used{card}'), { '{card}': saved.loyalty_program ? ` · ${saved.loyalty_program}` : '' })
                         : t('No loyalty card used')}</Text>}
@@ -323,41 +340,50 @@ export default function ShoppingListEditor() {
                         <View style={ss.between}><Text style={ss.heading}>Items</Text>
                             {summary.purchasedCount > 0 && <Text style={ss.body}>{fillTokens(t('{bought} of {total} bought'), { '{bought}': String(summary.purchasedCount), '{total}': String(plan.items.length) })}</Text>}</View>
                         {items.map(row => {
-                            const cost = row.purchased && row.actual_total !== null ? row.actual_total : row.estimated_unit_price !== null ? row.estimated_unit_price * row.quantity : null;
-                            const priceLine = row.estimated_unit_price === null ? (row.quantity > 1 ? `${row.quantity} · ${t('no price yet')}` : t('no price yet'))
-                                : row.quantity > 1 ? `${row.quantity} × ${money(row.estimated_unit_price)}` : '';
+                            const paid = row.purchased && row.actual_total !== null;
+                            const cost = paid ? row.actual_total : row.estimated_unit_price !== null ? row.estimated_unit_price * row.quantity : null;
+                            // Price for one, quantity and line total each get their own words,
+                            // and a paid total is never shown as if it were per item.
+                            const priceLine = paid ? (row.quantity > 1 ? fillTokens(t('Paid for all {count}'), { '{count}': String(row.quantity) }) : t('Paid in total'))
+                                : row.estimated_unit_price === null ? (row.quantity > 1 ? fillTokens(t('Quantity: {count}'), { '{count}': String(row.quantity) }) : '')
+                                : row.quantity > 1 ? fillTokens(t('{count} × {price} each'), { '{count}': String(row.quantity), '{price}': money(row.estimated_unit_price) }) : '';
                             const couldWait = !saved?.completed_at && !row.purchased && summary.wait.includes(row.id);
                             const detail = [priceLine, saved?.completed_at && !row.purchased ? t('Not bought') : couldWait ? t('Could wait') : ''].filter(Boolean).join(' · ');
-                            return <View key={row.id} style={ss.itemRow}>
+                            return <View key={row.id} style={[ss.itemRow, row.purchased && { opacity: 0.85 }]}>
                                 {/* One tap marks it bought — the in-store loop. What you paid stays an optional edit. */}
                                 <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: row.purchased, disabled: busy || !!saved?.completed_at }} disabled={busy || !!saved?.completed_at} accessibilityLabel={fillTokens(t(row.purchased ? 'Mark {name} to buy' : 'Mark {name} bought'), { '{name}': row.name })}
-                                    onPress={() => setPurchased(row, !row.purchased)} style={ss.checkHit}><View style={[ss.check, row.purchased && ss.checkOn]}>{row.purchased && <Check size={18} color={SC.onMint} strokeWidth={3} />}</View></Pressable>
+                                    onPress={() => setPurchased(row, !row.purchased)} style={[ss.checkHit, ss.checkDivider]}><View style={[ss.check, row.purchased && ss.checkOn]}>{row.purchased && <Check size={18} color={SC.onMint} strokeWidth={3} />}</View></Pressable>
                                 <Pressable accessibilityRole="button" disabled={busy || !!saved?.completed_at} accessibilityLabel={fillTokens(t('Edit {name}'), { '{name}': row.name })} onPress={() => editItem(row)} style={({ pressed }) => [ss.itemBody, pressed && { opacity: 0.6 }]}>
                                     <View style={{ flex: 1, gap: 2 }}>
                                         <Text style={[ss.itemName, row.purchased && ss.itemDone]} translate={false}>{row.name}</Text>
                                         {!!detail && <Text style={ss.hint} translate={false}>{detail}</Text>}
                                     </View>
-                                    {cost !== null && <Text style={[ss.itemCost, row.purchased && { color: SC.muted }]} translate={false}>{money(cost)}</Text>}
-                                    <ChevronRight size={18} color={SC.muted} />
+                                    {cost !== null ? <Text style={[ss.itemCost, row.purchased && { color: SC.muted }]} translate={false}>{money(cost)}</Text>
+                                        // Missing stays visibly incomplete, never a blank that reads as free.
+                                        : !(saved?.completed_at && !row.purchased) && <Text style={[ss.hint, { color: SC.amber, fontWeight: '600' }]}>No price</Text>}
+                                    {!saved?.completed_at && <ChevronRight size={18} color={SC.muted} />}
                                 </Pressable>
                             </View>;
                         })}
-                        {!saved?.completed_at && <View style={ss.addRow}>
-                            <TextInput accessibilityLabel={t('Add an item')} value={addText} onChangeText={text => { setAddText(text); setDirty(true); }} editable={!busy} placeholder={t('Add an item, e.g. 2 milk')} placeholderTextColor={SC.muted}
-                                style={[ss.input, { flex: 1 }]} maxLength={4000} returnKeyType="done" blurOnSubmit={false} onSubmitEditing={addItems} />
-                            <Pressable accessibilityRole="button" accessibilityLabel={t('Add to list')} disabled={!canAdd} onPress={addItems} style={[ss.addButton, !canAdd && { opacity: 0.45 }]}><Plus color={SC.onMint} strokeWidth={2.5} /></Pressable>
+                        {!saved?.completed_at && <View style={ss.field}>
+                            <View style={ss.addRow}>
+                                <TextInput accessibilityLabel={t('Add an item')} value={addText} onChangeText={text => { setAddText(text); setDirty(true); }} editable={!busy} placeholder={t('Add an item, e.g. 2 milk')} placeholderTextColor={SC.muted}
+                                    style={[ss.input, { flex: 1 }, !!addText.trim() && { borderColor: SC.mint }]} maxLength={4000} returnKeyType="done" blurOnSubmit={false} onSubmitEditing={addItems} />
+                                <Pressable accessibilityRole="button" accessibilityLabel={t('Add to list')} disabled={!canAdd} onPress={addItems} style={[ss.addButton, !canAdd && { opacity: 0.45 }]}><Text style={[ss.buttonText, { fontSize: 15 }]}>Add</Text></Pressable>
+                            </View>
+                            {/* Say how the box was read before it is committed: "2 milk" is two of milk. */}
+                            {preview.length > 0 && <Text style={[ss.hint, { color: SC.mint, fontWeight: '600' }]} translate={false} accessibilityLiveRegion="polite">{fillTokens(t('Adds: {items}'), { '{items}': previewText })}</Text>}
+                            {!plan.items.length && <Text style={ss.hint}>One item per line or comma. Prices are optional.</Text>}
                         </View>}
-                        {!plan.items.length && <Text style={ss.hint}>Type what you need and tap +. Prices are optional. Atlas can fill them in later.</Text>}
                     </View>
                     {saved && !saved.archived && !dirty && <Pressable accessibilityRole="button" accessibilityLabel={t('Archive list')} disabled={busy} onPress={() => { void save(true); }}><Text style={ss.link}>Archive list</Text></Pressable>}
-                    {saved && !saved.archived && !saved.completed_at && !dirty && summary.purchasedCount === 0 && summary.unknown > 0 &&
-                        <Pressable accessibilityRole="button" accessibilityLabel={t('Mark list as done')} disabled={busy} onPress={() => setFinishing(true)}><Text style={ss.link}>Finished shopping? Mark list as done</Text></Pressable>}
                 </View>
             </ScrollView>
             {(error || primary) && <View style={ss.footer}>
                 {error && <Text accessibilityRole="alert" style={ss.error}>{error}</Text>}
                 {error && saved && <ShoppingButton label="Reload saved list" secondary disabled={busy} onPress={() => dirty ? (setReloadRequested(true), setLeaving(true)) : void load(true)} />}
                 {primary && <ShoppingButton label={primary.label} disabled={busy} onPress={primary.onPress} />}
+                {secondary && <View style={{ marginTop: -6 }}><ShoppingLink label={secondary.label} accessibilityLabel={secondary.a11y} onPress={secondary.onPress} /></View>}
             </View>}
         </KeyboardAvoidingView>
         <Modal visible={item !== null} animationType="slide" onRequestClose={() => setItem(null)}>
@@ -366,15 +392,22 @@ export default function ShoppingListEditor() {
                     <ShoppingField label="Name" value={item.name} onChangeText={name => setItem({ ...item, name })} placeholder="e.g. Milk" autoFocus={!item.name} />
                     <View style={ss.field}><Text style={ss.label}>Quantity</Text><View style={ss.row}>
                         <Pressable accessibilityRole="button" accessibilityLabel={t('One fewer')} onPress={() => stepQuantity(-1)} style={ss.step}><Minus color={SC.ink} /></Pressable>
-                        <TextInput accessibilityLabel={t('Quantity')} value={quantityText} onChangeText={setQuantityText} keyboardType="number-pad" maxLength={3} style={[ss.input, ss.stepInput]} />
+                        <TextInput accessibilityLabel={t('Quantity')} value={quantityText} onChangeText={setQuantityText} keyboardType="number-pad" {...selectQuantity} maxLength={3} style={[ss.input, ss.stepInput]} />
                         <Pressable accessibilityRole="button" accessibilityLabel={t('One more')} onPress={() => stepQuantity(1)} style={ss.step}><Plus color={SC.ink} /></Pressable>
                     </View></View>
-                    <ShoppingField label="Estimated price each" suffix={plan.currency_code} value={priceText} numeric onChangeText={setPriceText} placeholder="Optional" hint="Not sure? Leave it blank and Atlas can estimate it." />
-                    <View style={ss.field}><Text style={ss.label}>How important is it?</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{SHOPPING_PRIORITIES.map(priority => <Pressable key={priority} accessibilityRole="radio" accessibilityState={{ checked: item.priority === priority }} style={[ss.chip, item.priority === priority && { borderColor: SC.mint, backgroundColor: SC.card }]} onPress={() => setItem({ ...item, priority })}><Text style={{ color: item.priority === priority ? SC.mint : SC.muted, fontWeight: '600' }}>{priorityLabel[priority]}</Text></Pressable>)}</View></View>
+                    <ShoppingField label="Price each" suffix={plan.currency_code} value={priceText} numeric onChangeText={setPriceText} placeholder="Optional"
+                        {...lineTotalHint(item)} />
                     {item.purchased && <ShoppingField label="Paid in total" suffix={plan.currency_code} value={actualText} numeric onChangeText={setActualText} placeholder="Optional" hint="What you paid for all of them. Leave blank to keep the estimate." />}
+                    {/* Priority quietly orders the list and decides what "could wait"; most items never need it changed. */}
+                    <Disclosure title={t('Priority')} summary={t(priorityLabel[item.priority])}>
+                        <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{SHOPPING_PRIORITIES.map(priority => <Pressable key={priority} accessibilityRole="radio" accessibilityState={{ checked: item.priority === priority }} style={[ss.chip, item.priority === priority && { borderColor: SC.mint, backgroundColor: SC.card }]} onPress={() => setItem({ ...item, priority })}><Text style={{ color: item.priority === priority ? SC.mint : SC.muted, fontWeight: '600' }}>{priorityLabel[priority]}</Text></Pressable>)}</View>
+                    </Disclosure>
                     {itemError && <Text accessibilityRole="alert" style={ss.error}>{itemError}</Text>}
-                    <ShoppingButton label="Save item" onPress={commitItem} /><ShoppingButton label="Cancel" secondary onPress={() => setItem(null)} />
-                    {plan.items.some(i => i.id === item.id) && <Pressable accessibilityRole="button" accessibilityLabel={t('Remove item')} onPress={() => { update({ items: plan.items.filter(i => i.id !== item.id) }); setItem(null); }}><Text style={[ss.link, { color: SC.red }]}>Remove item</Text></Pressable>}
+                    <ShoppingButton label="Save item" onPress={commitItem} />
+                    <View style={[ss.between, { flexWrap: 'wrap', marginTop: -8 }]}>
+                        <ShoppingLink label="Cancel" onPress={() => setItem(null)} />
+                        {plan.items.some(i => i.id === item.id) && <ShoppingLink label="Remove item" danger onPress={() => { update({ items: plan.items.filter(i => i.id !== item.id) }); setItem(null); }} />}
+                    </View>
                 </>}
             </ScrollView></KeyboardAvoidingView></SafeAreaView>
         </Modal>
