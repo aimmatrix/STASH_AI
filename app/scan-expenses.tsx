@@ -88,6 +88,9 @@ function localTodayISO(now: Date = new Date()): string {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
+/** The account picker's id for "Pay everything from" (sets every row). */
+const ALL_ROWS = '__all__';
+
 /** Wait for the pop back to Home before asking Home to present its statement sheet. */
 const STATEMENT_SHEET_AFTER_POP_MS = 450;
 
@@ -891,6 +894,11 @@ export default function ScanExpensesScreen() {
     const lang = getActiveTranslationLanguage();
     const dayWords = { today: translateUiString('Today'), yesterday: translateUiString('Yesterday') };
     const rowDayLabel = (dateISO: string) => reviewDayLabel(dateISO, todayISO, lang, dayWords);
+    // "Pay everything from": the account every row shares, else "Different accounts".
+    const payAllAccountId: string | null | undefined = rows.length > 0 && rows.every((r) => r.bankAccountId === rows[0].bankAccountId)
+        ? rows[0].bankAccountId
+        : undefined;
+    const payAllLabel = payAllAccountId === undefined ? translateUiString('Different accounts') : accountLabelFor(payAllAccountId);
     const saveLabel = includedRows.length === 0
         ? translateUiString('Nothing ticked yet')
         : includedRows.length === 1
@@ -1028,27 +1036,23 @@ export default function ScanExpensesScreen() {
                                 {/* Default account applied to all expense rows */}
                                 {bankAccounts.length > 0 && (
                                     <View style={styles.allAccountsBlock}>
-                                        <Text style={styles.label}>Pay everything from</Text>
-                                        {/* Wraps instead of scrolling off the edge; the account every
-                                            row already uses shows as chosen. */}
-                                        <View style={styles.accountChipRow}>
-                                            {[{ id: null as string | null, label: walletLabel }, ...bankAccounts.map((a) => ({ id: a.id as string | null, label: accountDisplayLabel(a) }))].map((opt) => {
-                                                const chosen = rows.length > 0 && rows.every((r) => r.bankAccountId === opt.id);
-                                                return (
-                                                    <Pressable
-                                                        key={opt.id ?? 'wallet'}
-                                                        style={[styles.accountChip, chosen && styles.accountChipChosen]}
-                                                        onPress={() => setAllAccounts(opt.id)}
-                                                        accessibilityRole="radio"
-                                                        accessibilityState={{ selected: chosen }}
-                                                        accessibilityLabel={opt.label}
-                                                    >
-                                                        {chosen && <Check size={14} color={COLORS.emeraldLight} strokeWidth={3} />}
-                                                        <Text style={[styles.accountChipText, chosen && styles.accountChipTextChosen]} numberOfLines={1}>{opt.label}</Text>
-                                                    </Pressable>
-                                                );
-                                            })}
-                                        </View>
+                                        {/* One compact row (2026-10-14): the account every row uses,
+                                            or "Different accounts"; tapping opens the same account list
+                                            as a row's own picker, and a pick sets every row. */}
+                                        <Pressable
+                                            ph-label="scan.pay-all-from"
+                                            style={styles.payAllRow}
+                                            onPress={() => setPickerRow({ id: ALL_ROWS, kind: 'account' })}
+                                            disabled={step !== 'review'}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`${translateUiString('Pay everything from')}: ${payAllLabel}`}
+                                            accessibilityHint={translateUiString('Tap to change')}
+                                            testID="scan-pay-all-from"
+                                        >
+                                            <Text style={styles.payAllLabel}>Pay everything from</Text>
+                                            <Text style={styles.payAllValue} numberOfLines={1} translate={false}>{payAllLabel}</Text>
+                                            <ChevronDown size={16} color={COLORS.textMuted} />
+                                        </Pressable>
                                     </View>
                                 )}
 
@@ -1380,7 +1384,7 @@ export default function ScanExpensesScreen() {
                 <View style={styles.pickerSheet}>
                     <View style={styles.pickerHeader}>
                         <Text style={styles.pickerTitle}>
-                            {pickerRow?.kind === 'category' ? 'Category' : 'Pay from'}
+                            {pickerRow?.kind === 'category' ? 'Category' : pickerRow?.id === ALL_ROWS ? 'Pay everything from' : 'Pay from'}
                         </Text>
                         <Pressable onPress={() => setPickerRow(null)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close picker">
                             <X size={20} color={COLORS.textMuted} />
@@ -1427,13 +1431,16 @@ export default function ScanExpensesScreen() {
                         {pickerRow?.kind === 'account' && (
                             <View style={styles.pickerListWrap}>
                                 {[null, ...bankAccounts.map((a) => a.id)].map((accountId) => {
-                                    const active = activePickerRow?.bankAccountId === accountId;
+                                    const active = pickerRow?.id === ALL_ROWS
+                                        ? payAllAccountId === accountId
+                                        : activePickerRow?.bankAccountId === accountId;
                                     return (
                                         <Pressable
                                             key={accountId ?? 'wallet'}
                                             style={[styles.pickerListItem, active && styles.pickerListItemActive]}
                                             onPress={() => {
-                                                if (pickerRow) updateRow(pickerRow.id, { bankAccountId: accountId });
+                                                if (pickerRow?.id === ALL_ROWS) setAllAccounts(accountId);
+                                                else if (pickerRow) updateRow(pickerRow.id, { bankAccountId: accountId });
                                                 setPickerRow(null);
                                                 Haptics.selectionAsync().catch(() => {});
                                             }}
@@ -1605,22 +1612,19 @@ const styles = StyleSheet.create({
     reviewCount: { fontSize: 14, lineHeight: 20, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
     label: { fontSize: 13, color: COLORS.textSoft, fontWeight: '600', fontFamily: 'Inter_600SemiBold', marginLeft: 4 },
     allAccountsBlock: { gap: 8 },
-    accountChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    accountChip: {
+    payAllRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
-        maxWidth: 240,
-        minHeight: 36,
+        gap: 10,
+        minHeight: 52,
+        borderRadius: 14,
         backgroundColor: COLORS.surface,
-        borderRadius: 18,
-        paddingHorizontal: 12,
         borderWidth: 1,
         borderColor: COLORS.border,
+        paddingHorizontal: 14,
     },
-    accountChipChosen: { borderColor: COLORS.emerald, backgroundColor: 'rgba(16,185,129,0.12)' },
-    accountChipText: { color: COLORS.textSoft, fontSize: 13, fontWeight: '600', fontFamily: 'Inter_600SemiBold', flexShrink: 1 },
-    accountChipTextChosen: { color: COLORS.text },
+    payAllLabel: { fontSize: 14, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
+    payAllValue: { flex: 1, fontSize: 15, color: COLORS.text, fontWeight: '600', fontFamily: 'Inter_600SemiBold', textAlign: 'right' },
 
     rowCard: {
         backgroundColor: COLORS.surface,

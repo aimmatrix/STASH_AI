@@ -40,10 +40,12 @@ export const SCAN_ROUTE_UI_STRINGS = [
     'All of these look already logged. Tick any you still want to add.',
     'Looks like something you already logged — it will be added again.',
     'Appears twice in your screenshots — it will be added again.',
+    'Different accounts',
 ] as const;
 
 export const SCAN_ROUTE_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
     ar: {
+        'Different accounts': 'حسابات مختلفة',
         'Looks like something you already logged — it will be added again.': 'يبدو أنك سجلت هذا من قبل — ستتم إضافته مرة أخرى.',
         'Appears twice in your screenshots — it will be added again.': 'يظهر مرتين في لقطات الشاشة — ستتم إضافته مرة أخرى.',
         'Check what we found': 'راجع ما وجدناه',
@@ -71,6 +73,7 @@ export const SCAN_ROUTE_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         'Analyse a statement for your spending, budget and bills': 'حلّل كشف حساب لمعرفة إنفاقك وميزانيتك وفواتيرك',
     },
     de: {
+        'Different accounts': 'Verschiedene Konten',
         'Looks like something you already logged — it will be added again.': 'Sieht aus, als hättest du das schon eingetragen — es wird noch einmal hinzugefügt.',
         'Appears twice in your screenshots — it will be added again.': 'Kommt in deinen Screenshots zweimal vor — es wird noch einmal hinzugefügt.',
         'Check what we found': 'Prüf, was wir gefunden haben',
@@ -98,6 +101,7 @@ export const SCAN_ROUTE_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         'Analyse a statement for your spending, budget and bills': 'Einen Kontoauszug für deine Ausgaben, dein Budget und deine Rechnungen analysieren',
     },
     fr: {
+        'Different accounts': 'Comptes différents',
         'Looks like something you already logged — it will be added again.': 'On dirait que tu l’as déjà enregistré — il sera ajouté une nouvelle fois.',
         'Appears twice in your screenshots — it will be added again.': 'Apparaît deux fois dans tes captures — il sera ajouté une nouvelle fois.',
         'Check what we found': 'Vérifie ce qu’on a trouvé',
@@ -125,6 +129,7 @@ export const SCAN_ROUTE_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         'Analyse a statement for your spending, budget and bills': 'Analyser un relevé pour tes dépenses, ton budget et tes factures',
     },
     es: {
+        'Different accounts': 'Cuentas distintas',
         'Looks like something you already logged — it will be added again.': 'Parece algo que ya registraste: se añadirá otra vez.',
         'Appears twice in your screenshots — it will be added again.': 'Aparece dos veces en tus capturas: se añadirá otra vez.',
         'Check what we found': 'Revisa lo que encontramos',
@@ -152,6 +157,7 @@ export const SCAN_ROUTE_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         'Analyse a statement for your spending, budget and bills': 'Analizar un extracto para ver tus gastos, tu presupuesto y tus facturas',
     },
     it: {
+        'Different accounts': 'Conti diversi',
         'Looks like something you already logged — it will be added again.': 'Sembra qualcosa che hai già registrato: verrà aggiunto di nuovo.',
         'Appears twice in your screenshots — it will be added again.': 'Compare due volte nei tuoi screenshot: verrà aggiunto di nuovo.',
         'Check what we found': 'Controlla cosa abbiamo trovato',
@@ -179,6 +185,7 @@ export const SCAN_ROUTE_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         'Analyse a statement for your spending, budget and bills': 'Analizza un estratto conto per spese, budget e bollette',
     },
     nl: {
+        'Different accounts': 'Verschillende rekeningen',
         'Looks like something you already logged — it will be added again.': 'Lijkt op iets wat je al hebt vastgelegd — het wordt nog een keer toegevoegd.',
         'Appears twice in your screenshots — it will be added again.': 'Staat twee keer in je screenshots — het wordt nog een keer toegevoegd.',
         'Check what we found': 'Controleer wat we vonden',
@@ -206,6 +213,7 @@ export const SCAN_ROUTE_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         'Analyse a statement for your spending, budget and bills': 'Analyseer een afschrift voor je uitgaven, budget en rekeningen',
     },
     tr: {
+        'Different accounts': 'Farklı hesaplar',
         'Looks like something you already logged — it will be added again.': 'Bunu zaten kaydetmişsin gibi görünüyor — tekrar eklenecek.',
         'Appears twice in your screenshots — it will be added again.': 'Ekran görüntülerinde iki kez geçiyor — tekrar eklenecek.',
         'Check what we found': 'Bulduklarımızı kontrol et',

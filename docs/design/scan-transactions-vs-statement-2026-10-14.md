@@ -57,8 +57,9 @@ if usability shows people still drift into it, demote that tile to a quiet row.
 
 ## Review step redesign (C style, 14 Oct)
 
-"Check what we found" heading with "{count} found. Tap anything to fix it."; account chips
-wrap and show the chosen account; each amount reads as one value ("−£4.50", the sign still
+"Check what we found" heading with "{count} found. Tap anything to fix it."; "Pay
+everything from" is one row showing the shared account (or "Different accounts") that
+opens the account list, where a pick sets every row; each amount reads as one value ("−£4.50", the sign still
 taps to flip in/out); dates read Today / Yesterday / "Sat 10 Oct" (`reviewDayLabel`,
 calendar-day maths, DST-tested); already-logged rows get a dashed amber card and an
 inline note; a ticked flagged row says "it will be added again" instead of "excluded";
