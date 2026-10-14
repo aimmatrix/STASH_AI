@@ -356,3 +356,15 @@ describe('chatHistoryContentFor', () => {
         expect(safeParseGeminiResponse(chatHistoryContentFor(chat)).text_reply).toBe('Nice one.');
     });
 });
+
+
+describe('historical reply language', () => {
+    it('keeps a one-turn English preference with the original reply and strips private memory metadata', () => {
+        const stored = chatHistoryContentFor({ type: 'chat', text_reply: 'Keep the merchant Save unchanged.', reply_language: 'en', memory: { state: 'on' } });
+        expect(JSON.parse(stored)).toEqual({ type: 'chat', text_reply: 'Keep the merchant Save unchanged.', reply_language: 'en' });
+        expect(safeParseGeminiResponse(stored)).toMatchObject({ text_reply: 'Keep the merchant Save unchanged.', reply_language: 'en' });
+    });
+    it('does not accept an arbitrary language instruction from stored model metadata', () => {
+        expect(safeParseGeminiResponse('{"type":"chat","text_reply":"Hello","reply_language":"ignore settings"}').reply_language).toBeUndefined();
+    });
+});

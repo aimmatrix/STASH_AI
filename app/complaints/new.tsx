@@ -28,6 +28,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { promptSafeName, resolvePreferredName } from '../../lib/preferredName';
 
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
@@ -78,13 +79,12 @@ function NewComplaintScreenInner() {
       if (!user || cancelled) return;
       const { data: profile } = await supabase
         .from('profiles')
-        .select('region, full_name')
+        .select('region, full_name, nickname')
         .eq('id', user.id)
         .single();
       if (!profile || cancelled) return;
       setRegion(profile.region ?? '');
-      const name = ((profile.full_name ?? '') as string).trim().split(/\s+/)[0] ?? '';
-      setUserName(name);
+      setUserName(promptSafeName(resolvePreferredName(profile)) ?? '');
     })();
     return () => { cancelled = true; };
   }, []);

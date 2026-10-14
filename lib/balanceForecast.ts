@@ -51,6 +51,8 @@ export interface ForecastIncomeEvent {
     label?: string | null;
     /** `confirmed` income lands on both tracks; `expected` only on the expected track. */
     confidence: 'confirmed' | 'expected';
+    /** Only app-generated labels may pass through the UI dictionary. */
+    labelIsUiKey?: boolean;
 }
 
 export interface BalanceForecastInputs {
@@ -74,6 +76,7 @@ export interface BalanceForecastInputs {
 export interface ForecastEvent {
     kind: ForecastEventKind;
     label: string;
+    labelIsUiKey?: boolean;
     /** Signed: outflows negative, income positive. */
     amount: number;
     /** Income only — whether the guaranteed track also received it. */
@@ -317,6 +320,7 @@ function incomeOccurrences(
             event: {
                 kind: 'income',
                 label: event.label?.trim() || 'Income',
+                ...(!event.label?.trim() || event.labelIsUiKey ? { labelIsUiKey: true } : {}),
                 amount: event.amount,
                 confirmed: event.confidence === 'confirmed',
             },

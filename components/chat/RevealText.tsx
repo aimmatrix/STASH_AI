@@ -93,7 +93,7 @@ export function RevealText({
     // means no motion, not less of it — and it keeps a single Text node, so
     // selection and VoiceOver behave exactly as they did before this existed.
     if (!animate || reduceMotion) {
-        return <Text style={style}>{text}</Text>;
+        return <Text style={style} translate={false}>{text}</Text>;
     }
 
     // Runs across the whole reply, not per line, so the cascade keeps one

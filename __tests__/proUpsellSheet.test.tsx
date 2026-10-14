@@ -26,6 +26,8 @@ jest.mock('react-native-safe-area-context', () => ({
 import { useProUpsellSheet } from '../components/ProUpsellSheet';
 import { PRO_UPSELL_SHEETS, type ProUpsellSheetKey } from '../lib/proUpsell';
 import { Analytics } from '../lib/analytics';
+import { PAYWALL_REASON_TRANSLATIONS } from '../constants/i18n/paywallReasonStrings';
+import { PRO_UPSELL_TRANSLATIONS } from '../constants/i18n/proUpsellStrings';
 
 let sheet: ReturnType<typeof useProUpsellSheet>;
 function Host({ onUpgrade }: { onUpgrade?: (trigger: string) => void }) {
@@ -84,5 +86,19 @@ it('has title, body and link copy for every key', () => {
     for (const key of Object.keys(PRO_UPSELL_SHEETS) as ProUpsellSheetKey[]) {
         const c = PRO_UPSELL_SHEETS[key];
         expect(c.title && c.body && c.fallbackLabel && c.trigger).toBeTruthy();
+    }
+});
+
+// Review 2026-10-14: the neutral scan sheet (free-scan count unknown) reuses
+// strings that are already translated, so it adds no new i18n source and never
+// claims the scans were used.
+it('scanReceiptsUnknown is neutral and fully translated in every language', () => {
+    const c = PRO_UPSELL_SHEETS.scanReceiptsUnknown;
+    expect(`${c.title} ${c.body}`).not.toMatch(/used/i);
+    expect(c.trigger).toBe(PRO_UPSELL_SHEETS.scanReceipts.trigger);
+    for (const code of ['ar', 'de', 'fr', 'es', 'it', 'nl', 'tr'] as const) {
+        expect(PAYWALL_REASON_TRANSLATIONS[code]?.[c.title]).toBeTruthy();
+        expect(PRO_UPSELL_TRANSLATIONS[code]?.[c.body]).toBeTruthy();
+        expect(PRO_UPSELL_TRANSLATIONS[code]?.[c.fallbackLabel]).toBeTruthy();
     }
 });

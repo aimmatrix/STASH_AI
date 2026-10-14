@@ -17,6 +17,8 @@ import { Text } from './Text';
 import { Pressable } from './Pressable';
 import { Analytics } from '../lib/analytics';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { buildMerchantNudgeAskSeed } from '../lib/insightActions';
+import { formatPlainNumber } from '../lib/atlasHandoffSeeds';
 import type { MerchantNudgeCandidate } from '../lib/merchantInsights';
 
 export interface MerchantNudgeCardProps {
@@ -58,11 +60,11 @@ export function MerchantNudgeCard({
     // e.g. {cheaper} and {symbol}) — String.replace only hits the first match.
     const summary = summaryTemplate
         .split('{category}').join(translateUiString(category))
-        .split('{avgPricier}').join(avgPricier.toFixed(2))
-        .split('{avgCheaper}').join(avgCheaper.toFixed(2))
+        .split('{avgPricier}').join(formatPlainNumber(avgPricier, 2))
+        .split('{avgCheaper}').join(formatPlainNumber(avgCheaper, 2))
         .split('{pricier}').join(pricier)
         .split('{cheaper}').join(cheaper)
-        .split('{saving}').join(estMonthlySaving.toFixed(2))
+        .split('{saving}').join(formatPlainNumber(estMonthlySaving, 2))
         .split('{symbol}').join(currencySymbol);
 
     const handleDismiss = () => {
@@ -78,7 +80,7 @@ export function MerchantNudgeCard({
     const handlePress = () => {
         Analytics.merchantNudgeClicked({ category });
         if (onPress) onPress();
-        else router.push({ pathname: '/assistant/atlas', params: { ask: `Help me assess this Smart Swap: ${summary} Explain how the estimate was calculated, whether different basket sizes could explain it, and suggest a realistic one-week experiment with an estimated saving. Do not assume these are like-for-like prices.` } } as never);
+        else router.push({ pathname: '/assistant/atlas', params: { ask: buildMerchantNudgeAskSeed(summary, translateUiString) } } as never);
     };
 
     return (

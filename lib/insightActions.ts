@@ -14,6 +14,8 @@
  *   action types still exist for explicit dispatch but no free-text insight resolves to them.
  */
 
+import { formatPlainAmount } from './atlasHandoffSeeds';
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 export type InsightActionType =
@@ -36,46 +38,104 @@ export interface InsightActionInput {
 export interface InsightAction {
   type: InsightActionType;
   label: string;
+  /** English seed question (already filled in). Translate it at navigation time. */
   askSeed?: string;
+  /**
+   * Generic-fallback seeds only: the English template + its values, so the
+   * template can be translated and THEN filled with the user-language title.
+   */
+  askTemplate?: string;
+  askVars?: Record<string, string>;
+  /**
+   * Stable analytics id for the Atlas question this action sends (never
+   * translated, never derived from user text). Only set by cards that build a
+   * bespoke seed; the generic category seeds have none.
+   */
+  intentId?: string;
 }
 
+/** Stable ids for the bespoke Atlas questions the cards send (analytics + routing by id, never by text). */
+export const SUBSCRIPTION_AUDIT_INTENT_IDS = {
+  cut: 'insight.sub_audit.cut',
+  renegotiate: 'insight.sub_audit.renegotiate',
+  keep: 'insight.sub_audit.keep',
+} as const;
+export const MERCHANT_NUDGE_INTENT_ID = 'insight.merchant_nudge' as const;
+
+/** English sources of the Subscription-audit seed (translations: constants/i18n/atlasStarterStrings.ts). Values fill AFTER translation. */
+export const SUB_AUDIT_SEED_SOURCES = {
+  paysKnown: 'I pay {amount}/mo for {merchant}.',
+  paysUnknown: 'I pay for {merchant}, but I am not sure how much per month.',
+  category: 'Category: {category}.',
+  reason: 'The audit reason was: "{reason}".',
+  duplicate: 'I may be paying for overlapping or duplicate access too.',
+  options: 'Start with these options and confirm current prices: {options}.',
+  nextStep: 'Suggested next step: {nextStep}',
+  fallbackMerchant: 'this subscription',
+  cut: "Help me cancel it cleanly, check whether I'm owed a refund, tell me what evidence to keep, and suggest a cheaper substitute only if I still need the same benefit.",
+  renegotiate: 'Help me lower this cost. Compare downgrade, annual, student, bundle, family, ad-supported, and competitor options. Tell me the likely monthly savings, trade-offs, and the exact next step I should take.',
+  keep: "Sanity-check whether it's worth keeping, then suggest any meaningfully cheaper alternatives, bundles, or plan changes with estimated monthly savings and the biggest trade-offs.",
+} as const;
+
+/** English source of the Smart Swap seed. {summary} (already in the user's language) fills AFTER translation. */
+export const MERCHANT_NUDGE_SEED_TEMPLATE =
+  'Help me assess this Smart Swap: {summary} Explain how the estimate was calculated, whether different basket sizes could explain it, and suggest a realistic one-week experiment with an estimated saving. Do not assume these are like-for-like prices.';
+
+/**
+ * Atlas question for a Subscription-audit verdict. Every sentence is an English
+ * source translated by `translate` first; merchant, amount, reason and the rest
+ * are filled in afterwards (one pass, so user/server text is never translated
+ * or re-expanded as a placeholder). Default `translate` is identity = English.
+ */
 export function buildSubscriptionAlternativeAskSeed(opts: {
   merchant: string;
   amount?: number | null;
   currencySymbol?: string | null;
+  currencyCode?: string | null;
   category?: string | null;
   verdict: 'keep' | 'cut' | 'renegotiate';
   reason?: string | null;
   hasDuplicate?: boolean;
   alternatives?: { name: string; typicalMonthly?: number | null; saving?: number | null }[] | null;
   nextStep?: string | null;
+  translate?: (en: string) => string;
 }): string {
-  const merchant = opts.merchant.trim() || 'this subscription';
-  const amount =
-    Number.isFinite(Number(opts.amount)) && Number(opts.amount) > 0
-      ? `${opts.currencySymbol ?? ''}${Number(opts.amount).toFixed(2)}/mo`
-      : 'an unknown monthly amount';
-  const category = opts.category?.trim() ? ` in ${opts.category.trim()}` : '';
-  const reason = opts.reason?.trim() ? ` The audit reason was: "${opts.reason.trim()}".` : '';
-  const duplicate = opts.hasDuplicate ? ' I may be paying for overlapping or duplicate access too.' : '';
+  const tr = (en: string) => {
+    const out = opts.translate ? opts.translate(en) : en;
+    return typeof out === 'string' && out.trim() ? out : en;
+  };
+  const merchant = opts.merchant.trim() || tr(SUB_AUDIT_SEED_SOURCES.fallbackMerchant);
+  const hasAmount = Number.isFinite(Number(opts.amount)) && Number(opts.amount) > 0;
+  const parts: string[] = [
+    hasAmount
+      ? fillInsightTemplate(tr(SUB_AUDIT_SEED_SOURCES.paysKnown), {
+          amount: formatPlainAmount(Number(opts.amount), { symbol: opts.currencySymbol, code: opts.currencyCode }),
+          merchant,
+        })
+      : fillInsightTemplate(tr(SUB_AUDIT_SEED_SOURCES.paysUnknown), { merchant }),
+  ];
+  const category = opts.category?.trim();
+  if (category) parts.push(fillInsightTemplate(tr(SUB_AUDIT_SEED_SOURCES.category), { category: tr(category) }));
+  const reason = opts.reason?.trim();
+  if (reason) parts.push(fillInsightTemplate(tr(SUB_AUDIT_SEED_SOURCES.reason), { reason }));
+  if (opts.hasDuplicate) parts.push(tr(SUB_AUDIT_SEED_SOURCES.duplicate));
   const named = (opts.alternatives ?? [])
     .map((a) => a.name?.trim())
     .filter(Boolean)
     .slice(0, 3);
-  const optionLine = named.length > 0
-    ? ` Start with these options and confirm current prices: ${named.join(', ')}.`
-    : '';
-  const next = opts.nextStep?.trim() ? ` Suggested next step: ${opts.nextStep.trim()}` : '';
-
-  if (opts.verdict === 'cut') {
-    return `I pay ${amount} for ${merchant}${category}.${reason}${duplicate}${optionLine} Help me cancel it cleanly, check whether I'm owed a refund, tell me what evidence to keep, and suggest a cheaper substitute only if I still need the same benefit.${next}`;
+  if (named.length > 0) {
+    parts.push(fillInsightTemplate(tr(SUB_AUDIT_SEED_SOURCES.options), { options: named.join(', ') }));
   }
+  parts.push(tr(SUB_AUDIT_SEED_SOURCES[opts.verdict === 'cut' ? 'cut' : opts.verdict === 'renegotiate' ? 'renegotiate' : 'keep']));
+  const next = opts.nextStep?.trim();
+  if (next) parts.push(fillInsightTemplate(tr(SUB_AUDIT_SEED_SOURCES.nextStep), { nextStep: next }));
+  return parts.join(' ');
+}
 
-  if (opts.verdict === 'renegotiate') {
-    return `I pay ${amount} for ${merchant}${category}.${reason}${duplicate}${optionLine} Help me lower this cost. Compare downgrade, annual, student, bundle, family, ad-supported, and competitor options. Tell me the likely monthly savings, trade-offs, and the exact next step I should take.${next}`;
-  }
-
-  return `I pay ${amount} for ${merchant}${category}.${reason}${duplicate}${optionLine} Sanity-check whether it's worth keeping, then suggest any meaningfully cheaper alternatives, bundles, or plan changes with estimated monthly savings and the biggest trade-offs.${next}`;
+/** Atlas question for a Smart Swap nudge. `summary` is the card's own (already localized) sentence. */
+export function buildMerchantNudgeAskSeed(summary: string, translate: (en: string) => string = (s) => s): string {
+  const out = translate(MERCHANT_NUDGE_SEED_TEMPLATE);
+  return fillInsightTemplate(typeof out === 'string' && out.trim() ? out : MERCHANT_NUDGE_SEED_TEMPLATE, { summary });
 }
 
 // ── Default labels (English — translateUiString applied at render) ─────────────
@@ -93,34 +153,73 @@ export const DEFAULT_ACTION_LABEL: Record<InsightActionType, string> = {
 
 // ── Atlas seed builder ────────────────────────────────────────────────────────
 
+/** English sources of the five category seeds (each has a translation in constants/i18n/atlasStarterStrings.ts). */
+export const ATLAS_INSIGHT_SEEDS = {
+  food: 'Analyse my food and dining spending over the last 3 months. Where am I overspending and what are 2-3 concrete cuts?',
+  goals: "Review my savings goals — am I on track given what's coming in and going out? Suggest monthly contribution adjustments.",
+  budget: 'Break down my last 30 days by category, find the biggest leak, and tell me exactly how to fix it.',
+  subscriptions: 'Audit my subscriptions — which cost more than I realise and which to cancel or renegotiate?',
+  wealth: "What's my financial health and the single highest-leverage move to improve it this month?",
+} as const;
+
+/** Generic fallback template. {title} is filled AFTER translation. */
+export const ATLAS_INSIGHT_GENERIC_TEMPLATE = '{title}. Give me a specific, actionable plan.';
+
+export const ATLAS_INSIGHT_TITLE_MAX = 120;
+
+/** Trim to <= max chars at a word boundary (never mid-word unless the title is one huge word). */
+export function truncateInsightTitle(title: string, max: number = ATLAS_INSIGHT_TITLE_MAX): string {
+  const clean = (title ?? '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  const head = clean.slice(0, max - 1);
+  // Cut at the last space when the next char would start a new word mid-way.
+  const nextIsBoundary = clean[max - 1] === ' ';
+  const lastSpace = head.lastIndexOf(' ');
+  const cut = nextIsBoundary || lastSpace <= 0 ? head : head.slice(0, lastSpace);
+  return `${cut.replace(/[\s,;:.\-–—]+$/u, '')}…`;
+}
+
+function fillInsightTemplate(template: string, vars: Record<string, string>): string {
+  return template.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? vars[k] : m));
+}
+
+type SeedParts = { seed: string; template?: string; vars?: Record<string, string> };
+
+function pickAtlasSeed(title: string, summary: string | undefined, translate: (en: string) => string): SeedParts {
+  const text = `${title} ${summary ?? ''}`.toLowerCase();
+  const t = (en: string) => translate(en) || en;
+
+  if (/food|dining|restaurant|takeaway|eat/i.test(text)) return { seed: t(ATLAS_INSIGHT_SEEDS.food) };
+  if (/goal|saving|fund|save up/i.test(text)) return { seed: t(ATLAS_INSIGHT_SEEDS.goals) };
+  if (/budget|overspend|category|spending/i.test(text)) return { seed: t(ATLAS_INSIGHT_SEEDS.budget) };
+  if (/subscription|recurring|streaming/i.test(text)) return { seed: t(ATLAS_INSIGHT_SEEDS.subscriptions) };
+  if (/invest|wealth|net worth/i.test(text)) return { seed: t(ATLAS_INSIGHT_SEEDS.wealth) };
+
+  // Generic fallback: only the (word-boundary truncated) title is shown, never the summary.
+  const vars = { title: truncateInsightTitle(title) };
+  const template = ATLAS_INSIGHT_GENERIC_TEMPLATE;
+  return { seed: fillInsightTemplate(t(template), vars), template, vars };
+}
+
 /**
  * Picks a category-specific seed question for Atlas based on keywords in the
- * insight title/summary.  Falls back to a generic question capped at 220 chars.
+ * insight title/summary. `translate` (default: identity = English) is applied to
+ * the template/sources; the user-language title is filled in afterwards.
  */
-export function buildAtlasSeed(title: string, summary?: string): string {
-  const text = `${title} ${summary ?? ''}`.toLowerCase();
+export function buildAtlasSeed(title: string, summary?: string, translate: (en: string) => string = (s) => s): string {
+  return pickAtlasSeed(title, summary, translate).seed;
+}
 
-  if (/food|dining|restaurant|takeaway|eat/i.test(text)) {
-    return 'Analyse my food and dining spending over the last 3 months. Where am I overspending and what are 2-3 concrete cuts?';
+/** Re-render an action's seed through `translate` (navigation time). Falls back to English. */
+export function renderInsightAskSeed(
+  action: Pick<InsightAction, 'askSeed' | 'askTemplate' | 'askVars' | 'label'>,
+  translate: (en: string) => string,
+): string {
+  if (action.askTemplate && action.askVars) {
+    return fillInsightTemplate(translate(action.askTemplate) || action.askTemplate, action.askVars);
   }
-  if (/goal|saving|fund|save up/i.test(text)) {
-    return "Review my savings goals — am I on track given what's coming in and going out? Suggest monthly contribution adjustments.";
-  }
-  if (/budget|overspend|category|spending/i.test(text)) {
-    return 'Break down my last 30 days by category, find the biggest leak, and tell me exactly how to fix it.';
-  }
-  if (/subscription|recurring|streaming/i.test(text)) {
-    return 'Audit my subscriptions — which cost more than I realise and which to cancel or renegotiate?';
-  }
-  if (/invest|wealth|net worth/i.test(text)) {
-    return "What's my financial health and the single highest-leverage move to improve it this month?";
-  }
-
-  // Generic fallback
-  const raw = `${title}${summary ? ` — ${summary}` : ''}. Give me a specific, actionable plan.`
-    .replace(/\s+/g, ' ')
-    .trim();
-  return raw.length > 220 ? raw.slice(0, 217) + '...' : raw;
+  const seed = action.askSeed ?? action.label;
+  return translate(seed) || seed;
 }
 
 // ── Keyword patterns (checked in priority order) ──────────────────────────────
@@ -179,17 +278,48 @@ export function resolveInsightAction(input: InsightActionInput): InsightAction {
       ? input.action.trim()
       : DEFAULT_ACTION_LABEL[type];
 
-  // askSeed: category-specific question for Atlas, capped at 200 chars.
-  const rawSeed = buildAtlasSeed(input.title ?? '', input.summary ?? undefined);
-  const askSeed = rawSeed.length > 200 ? rawSeed.slice(0, 197) + '...' : rawSeed;
+  // askSeed: category-specific question for Atlas (English; translated at navigation time).
+  const parts = pickAtlasSeed(input.title ?? '', input.summary ?? undefined, (s) => s);
 
-  return { type, label, askSeed };
+  return parts.template
+    ? { type, label, askSeed: parts.seed, askTemplate: parts.template, askVars: parts.vars }
+    : { type, label, askSeed: parts.seed };
 }
 
-export function buildInsightDiscussion(item: InsightActionInput, seed: string): string {
-  const detail = [item.title, item.summary, item.action].filter(Boolean).join(' — ').slice(0, 1600);
-  return `${seed}
+/** Discussion wrapper sources (translated in constants/i18n/atlasStarterStrings.ts). Placeholders fill AFTER translation. */
+export const INSIGHT_DISCUSSION_TEMPLATE =
+  '{seed}\n\nI opened this spending-review recommendation: {detail}\n{instructions}';
+export const INSIGHT_DISCUSSION_INSTRUCTIONS =
+  "Explain this specific recommendation using my actual transactions. For a spending breakdown, give each category's amount and share, inspect the merchants within Other rather than only telling me to recategorise, identify a realistic saving opportunity, and suggest a concrete next step with an estimated weekly saving. Distinguish estimates from facts and tell me what data is missing. Do not change my budget without asking.";
+export const INSIGHT_DETAIL_MAX = 1600;
 
-I opened this spending-review recommendation: ${detail}
-Explain this specific recommendation using my actual transactions. For a spending breakdown, give each category's amount and share, inspect the merchants within Other rather than only telling me to recategorise, identify a realistic saving opportunity, and suggest a concrete next step with an estimated weekly saving. Distinguish estimates from facts and tell me what data is missing. Do not change my budget without asking.`;
+/** Cut at a word boundary within `max` chars (hard cut only for one giant word). */
+function capAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const nextIsSpace = /\s/.test(text[max] ?? '');
+  const lastSpace = head.search(/\s\S*$/);
+  const cut = nextIsSpace || lastSpace <= 0 ? head : head.slice(0, lastSpace);
+  return `${cut.trimEnd()}…`;
+}
+
+/**
+ * Seed + the recommendation the user opened. `seed` should already be localized
+ * (renderInsightAskSeed); `translate` localizes the wrapper. `detail` is
+ * server-written text and passes through untouched; all placeholders are filled
+ * in one pass after translation so detail text is never re-expanded.
+ */
+export function buildInsightDiscussion(
+  item: InsightActionInput,
+  seed: string,
+  translate: (en: string) => string = (s) => s,
+): string {
+  const t = (en: string) => translate(en) || en;
+  const detail = capAtWord([item.title, item.summary, item.action].filter(Boolean).join(' — '), INSIGHT_DETAIL_MAX);
+  const vars: Record<string, string> = {
+    seed,
+    detail,
+    instructions: t(INSIGHT_DISCUSSION_INSTRUCTIONS),
+  };
+  return fillInsightTemplate(t(INSIGHT_DISCUSSION_TEMPLATE), vars);
 }

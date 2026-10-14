@@ -3,7 +3,8 @@ import { fireEvent, render } from '@testing-library/react-native';
 import { Text } from 'react-native';
 import { Pressable } from '../components/Pressable';
 
-jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (s: string) => s }));
+jest.mock('../lib/i18n/translationStore', () => ({
+    ...jest.requireActual('../lib/i18n/translationStore'), translateUiString: (s: string) => s }));
 
 it('resolves hover and press state while forwarding the caller’s handlers', () => {
     const onHoverIn = jest.fn();

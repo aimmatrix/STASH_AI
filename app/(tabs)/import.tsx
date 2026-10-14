@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useCallback } from 'react';
+import { type Href, useRouter } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -16,6 +17,15 @@ import { safeGoBack } from '../../lib/navigation';
 // This is also where a website money check lands (lib/webAuditNavigation):
 // `acceptWebAudit` lets this copy of Money Scan take the handed-over audit.
 export default function ImportTab() {
+    const router = useRouter();
+    // "Just adding transactions? Scan transactions": always open the scanner.
+    // This is a tab, so reaching it from the scanner replaced the scanner
+    // rather than stacking on it (a back() here lands on Home, not the
+    // scanner). `from=statement` lets the scanner's "Analyse statement" come
+    // back here with back(), so the two never pile up.
+    const handleScanTransactions = useCallback(() => {
+        router.push('/scan-expenses?from=statement' as Href);
+    }, [router]);
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
             <View style={styles.header}>
@@ -23,7 +33,7 @@ export default function ImportTab() {
                     <ArrowLeft size={24} color="#FFFFFF" />
                 </Pressable>
             </View>
-            <BankImportScreen acceptWebAudit />
+            <BankImportScreen acceptWebAudit onScanTransactions={handleScanTransactions} />
         </SafeAreaView>
     );
 }

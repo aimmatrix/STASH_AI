@@ -166,3 +166,33 @@ describe('the "Log in" affordance on the onboarding screen', () => {
         expect(handleLogIn.indexOf('signOut')).toBeLessThan(handleLogIn.indexOf('router.replace'));
     });
 });
+
+describe('the bank-link step’s fallback route (truelayer-callback)', () => {
+    // BankLinkStep opens the bank's page in an auth session; if the redirect
+    // lands on the fallback route instead, bouncing a not-yet-onboarded real
+    // user to /(auth)/onboarding would REMOUNT onboarding at step one. The
+    // route itself hands them back.
+    it('lets a real, not-yet-onboarded user stand on it', () => {
+        expect(decideAuthRoute(at('/truelayer-callback'))).toBeNull();
+    });
+
+    it('still sends an anonymous scan session away from it', () => {
+        expect(decideAuthRoute(at('/truelayer-callback', { user: ANON }))).toBe('/(auth)/onboarding');
+    });
+
+    it('still waits for the profile before judging a real user', () => {
+        expect(decideAuthRoute(at('/truelayer-callback', { hasCompletedOnboarding: null }))).toBeNull();
+    });
+
+    it('signed out: unchanged (to the landing screen)', () => {
+        expect(decideAuthRoute(at('/truelayer-callback', { user: null }))).toBe('/(auth)/onboarding');
+    });
+
+    it('an onboarded user is left alone, as before', () => {
+        expect(decideAuthRoute(at('/truelayer-callback', { hasCompletedOnboarding: true }))).toBeNull();
+    });
+
+    it('other app routes still bounce a not-yet-onboarded user', () => {
+        expect(decideAuthRoute(at('/connected-accounts'))).toBe('/(auth)/onboarding');
+    });
+});

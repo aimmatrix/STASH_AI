@@ -1,3 +1,4 @@
+import { useUiLanguage } from '../lib/i18n/useUiLanguage';
 import { useRouter } from 'expo-router';
 /**
  * GoalProgressCard — the goals-list card.
@@ -93,6 +94,7 @@ export function GoalProgressCard({
     // Money is always formatted in the goal's OWN currency — a goal can be
     // denominated differently from the user's display currency.
     const router = useRouter();
+    useUiLanguage(); // Re-render generated copy when the active language changes.
     const goalCurrency = (goal.currency_code ?? currencyCode) as CurrencyCode;
 
     // A goal with a day attached carries a weekly number; recomputed on every
@@ -142,7 +144,7 @@ export function GoalProgressCard({
      * to add, and the row doesn't render: an undated goal has no pace to speak
      * of, and a finished one needs no plan.
      */
-    const atlasLine = useMemo(() => {
+    const atlasLine = (() => {
         // A passed goal's one move is "New date", on the card itself.
         if (completed || passed) return null;
         // Undated: no pace to invent, but a plan is still useful — pick an
@@ -163,7 +165,7 @@ export function GoalProgressCard({
             // telling them off — the tap is there to renegotiate it.
             ? `${formatMoney(perWeek, goalCurrency)}/${translateUiString('week now to make it')}`
             : `${formatMoney(perWeek, goalCurrency)}/${translateUiString('week keeps you on track')}`;
-    }, [completed, passed, eventPace, perWeek, goalCurrency, goal.is_shared]);
+    })();
 
     // A shared goal opens its own group plan (nothing is posted anywhere); a
     // dated personal goal opens the 1:1 chat. lib/goalPlanRoute.ts decides.

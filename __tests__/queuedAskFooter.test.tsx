@@ -19,6 +19,7 @@ const STATUS = {
     offline: 'Your question is queued until you reconnect.',
     error: 'Could not load your money details.',
     preparing: 'Preparing your question with your latest money details…',
+    slow: 'Still loading your money details. Try again in a moment.',
 };
 
 type Node = { type: unknown; props: { style?: unknown; children?: unknown } };
@@ -31,7 +32,7 @@ function renderFooter(props: Partial<React.ComponentProps<typeof QueuedAskFooter
     const onRetry = jest.fn();
     const onKeepDraft = jest.fn();
     const utils = render(
-        <QueuedAskFooter offline={false} contextError={false} onRetry={onRetry} onKeepDraft={onKeepDraft} {...props} />,
+        <QueuedAskFooter status="waiting_context" contextError={false} onRetry={onRetry} onKeepDraft={onKeepDraft} {...props} />,
     );
     return { ...utils, onRetry, onKeepDraft };
 }
@@ -39,9 +40,11 @@ function renderFooter(props: Partial<React.ComponentProps<typeof QueuedAskFooter
 describe('QueuedAskFooter', () => {
     afterEach(() => setActiveTranslationLanguage('en'));
 
-    it.each([
-        ['offline', { offline: true }, STATUS.offline],
-        ['context failed', { contextError: true }, STATUS.error],
+    it.each<[string, Partial<React.ComponentProps<typeof QueuedAskFooter>>, string]>([
+        ['offline', { status: 'offline' }, STATUS.offline],
+        ['context failed', { status: 'context_error', contextError: true }, STATUS.error],
+        ['context slow', { status: 'context_error' }, STATUS.slow],
+        ['stuck', { status: 'stuck' }, STATUS.slow],
         ['preparing', {}, STATUS.preparing],
     ])('%s: the status line is drawn in the muted text colour', (_label, props, status) => {
         const { getByText } = renderFooter(props);
@@ -49,13 +52,13 @@ describe('QueuedAskFooter', () => {
     });
 
     it('Retry and Keep as draft are drawn in the accent interactive-text colour', () => {
-        const { getByText } = renderFooter({ contextError: true });
+        const { getByText } = renderFooter({ status: 'context_error', contextError: true });
         expect(colourOf(getByText('Retry'))).toBe(accent.light);
         expect(colourOf(getByText('Keep as draft'))).toBe(accent.light);
     });
 
     it('no Text in the footer is left without a colour, in any state', () => {
-        for (const props of [{ offline: true }, { contextError: true }, {}]) {
+        for (const props of [{ status: 'offline' }, { status: 'context_error', contextError: true }, { status: 'stuck' }, {}] as const) {
             const { getByTestId, unmount } = renderFooter(props);
             const texts = getByTestId('queued-ask-footer').findAll(
                 (n: Node) => n.type === 'Text' && typeof n.props.children === 'string',
@@ -66,19 +69,34 @@ describe('QueuedAskFooter', () => {
         }
     });
 
-    it('offers Retry only when the money details failed to load, and each action fires its handler', () => {
+    it('offers Retry only for context_error / stuck, and each action fires its handler', () => {
         expect(renderFooter().queryByText('Retry')).toBeNull();
+        expect(renderFooter({ status: 'offline' }).queryByText('Retry')).toBeNull();
+        expect(renderFooter({ status: 'offline' }).queryByText('Keep as draft')).toBeTruthy();
 
-        const { getByTestId, onRetry, onKeepDraft } = renderFooter({ contextError: true });
+        const { getByTestId, onRetry, onKeepDraft } = renderFooter({ status: 'context_error', contextError: true });
         fireEvent.press(getByTestId('queued-ask-retry'));
         fireEvent.press(getByTestId('queued-ask-keep-draft'));
         expect(onRetry).toHaveBeenCalledTimes(1);
         expect(onKeepDraft).toHaveBeenCalledTimes(1);
     });
 
+    it('renders nothing while sending or idle', () => {
+        expect(renderFooter({ status: 'sending' }).queryByTestId('queued-ask-footer')).toBeNull();
+        expect(renderFooter({ status: 'idle' }).queryByTestId('queued-ask-footer')).toBeNull();
+    });
+
+    it('announces the status politely and labels the buttons', () => {
+        const { getByTestId } = renderFooter({ status: 'context_error', contextError: true });
+        expect(getByTestId('queued-ask-status').props.accessibilityLiveRegion).toBe('polite');
+        expect(getByTestId('queued-ask-status').props.accessibilityRole).toBe('text');
+        expect(getByTestId('queued-ask-retry').props.accessibilityLabel).toBe('Retry');
+        expect(getByTestId('queued-ask-keep-draft').props.accessibilityLabel).toBe('Keep as draft');
+    });
+
     it('translates through the global Text translator', () => {
         setActiveTranslationLanguage('de');
-        const { getByText } = renderFooter({ contextError: true });
+        const { getByText } = renderFooter({ status: 'context_error', contextError: true });
         expect(getByText('Deine Finanzdaten konnten nicht geladen werden.')).toBeTruthy();
         expect(getByText('Wiederholen')).toBeTruthy();
         expect(getByText('Als Entwurf behalten')).toBeTruthy();
@@ -89,7 +107,7 @@ describe('assistant screen', () => {
     const SRC = fs.readFileSync(path.join(__dirname, '..', 'app', 'assistant', '[id].tsx'), 'utf8');
 
     it('renders the queued-question footer through QueuedAskFooter', () => {
-        expect(SRC).toMatch(/queuedAsk \? \(\s*<QueuedAskFooter/);
+        expect(SRC).toMatch(/<QueuedAskFooter\s+status=\{askStatus\}/);
     });
 
     it('has no bare, uncoloured <Text>', () => {

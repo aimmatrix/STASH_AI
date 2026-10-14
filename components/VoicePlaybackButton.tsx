@@ -12,6 +12,7 @@ import { playVoiceTts, stopVoicePlayback, subscribeVoicePlaybackEnd } from '@/li
 export type VoicePlaybackButtonProps = {
   /** Plain text inside an Atlas bubble to read aloud */
   messageText: string;
+  language?: string;
   /**
    * Solon character id (lib/solonCharacter). Set ONLY for Solon replies and
    * roast replies — tts-stream picks the matching voice off it. Atlas's own
@@ -28,6 +29,7 @@ export type VoicePlaybackButtonProps = {
  */
 export function VoicePlaybackButton({
   messageText,
+  language,
   character,
   disabled,
   onProRequired,
@@ -68,7 +70,7 @@ export function VoicePlaybackButton({
     setLoading(true);
     setPlayingSlice(null);
     try {
-      await playVoiceTts(slice, { character });
+      await playVoiceTts(slice, { character, ...(language ? { language } : {}) });
       setPlayingSlice(slice);
       if (character) {
         try { Analytics.characterVoicePlayed({ character, surface: 'chat' }); } catch { /* best-effort */ }
@@ -83,7 +85,7 @@ export function VoicePlaybackButton({
     } finally {
       setLoading(false);
     }
-  }, [disabled, loading, isPlayingThis, onError, onProRequired, slice, trimmed, character]);
+  }, [disabled, loading, isPlayingThis, onError, onProRequired, slice, trimmed, character, language]);
 
   return (
     <View style={styles.hitArea}>

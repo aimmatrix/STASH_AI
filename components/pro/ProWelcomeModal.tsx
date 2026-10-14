@@ -1,3 +1,4 @@
+import { useUiLanguage } from '../../lib/i18n/useUiLanguage';
 // A single emerald medallion turns in perspective, catches the light, and settles.
 // One finite UI-thread clock drives the reveal; reduced motion uses a static face.
 
@@ -253,6 +254,7 @@ export function ProWelcomeModal({
     const sheet = useSharedValue(0);   // 0 closed → 1 open
     const exit = useSharedValue(0);    // 0 present → 1 dismissed
 
+    useUiLanguage();
     const [sheetOpen, setSheetOpen] = React.useState(false);
     // Latches the action so the dismiss callback reports what the user actually
     // did, even though both routes end in the same exit animation.
@@ -387,19 +389,12 @@ export function ProWelcomeModal({
 
     /* ------------------------------------------------------------- render */
 
-    const headline = firstName ? (
-        <>
-            <Text translate={false} style={styles.h1}>{firstName}, </Text>
-            <Text style={styles.h1}>you&rsquo;re now a Stash </Text>
-            <Text style={[styles.h1, styles.h1Accent]}>Pro</Text>
-            <Text style={styles.h1}> member</Text>
-        </>
-    ) : (
-        <>
-            <Text style={styles.h1}>You&rsquo;re now a Stash </Text>
-            <Text style={[styles.h1, styles.h1Accent]}>Pro</Text>
-            <Text style={styles.h1}> member</Text>
-        </>
+    const headlineText = `${firstName ? `${firstName} — ` : ''}${translateUiString('You are now a Stash Pro member.')}`;
+    const [beforeBrand, afterBrand] = headlineText.split('Stash Pro');
+    const headline = (
+        <Text translate={false} style={styles.h1}>
+            {beforeBrand}<Text translate={false} style={[styles.h1, styles.h1Accent]}>Stash Pro</Text>{afterBrand}
+        </Text>
     );
 
     return (

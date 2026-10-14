@@ -66,7 +66,7 @@ jest.mock('../components/pro/ProWelcomeModal', () => {
     };
 });
 
-import { ProWelcomeHost } from '../components/pro/ProWelcomeHost';
+import { ProWelcomeHost, chooseProWelcomeName } from '../components/pro/ProWelcomeHost';
 
 async function flush() {
     for (let i = 0; i < 6; i += 1) await act(async () => { await Promise.resolve(); });
@@ -203,5 +203,22 @@ describe('ProWelcomeHost after the first days', () => {
         await flush();
         expect(mockShouldBackfill).toHaveBeenCalledTimes(2);
         expect(mockShouldBackfill).toHaveBeenLastCalledWith('user-2');
+    });
+});
+
+describe('Pro welcome name (one preferred name)', () => {
+    it('nickname wins, capitalised', () => {
+        expect(chooseProWelcomeName({ nickname: 'sunny', full_name: 'Sam Doe' })).toBe('Sunny');
+    });
+    it('falls back to the first word of full_name', () => {
+        expect(chooseProWelcomeName({ nickname: null, full_name: 'sam doe' })).toBe('Sam');
+    });
+    it('keeps the layout guard: names over 14 characters become null', () => {
+        expect(chooseProWelcomeName({ nickname: 'Bartholomew-Alexander' })).toBeNull();
+    });
+    it('gives null for no name, and never reads a username', () => {
+        expect(chooseProWelcomeName({ nickname: null, full_name: null })).toBeNull();
+        expect(chooseProWelcomeName({ nickname: null, full_name: null, username: 'handle' } as never)).toBeNull();
+        expect(chooseProWelcomeName(null)).toBeNull();
     });
 });

@@ -26,6 +26,9 @@ import { Alert } from 'react-native';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 const mockBack = jest.fn();
+const mockDismissTo = jest.fn();
+const mockRequestImportHistoryOpen = jest.fn();
+jest.mock('../lib/dashboardEvents', () => ({ requestImportHistoryOpen: () => mockRequestImportHistoryOpen() }));
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
 const mockOpenPaywall = jest.fn();
@@ -50,7 +53,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 jest.mock('../lib/scanAllowance', () => ({ markScanAllowanceSpent: jest.fn(async () => {}) }));
 jest.mock('expo-router', () => ({
-    useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack, canGoBack: () => true }),
+    useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack, dismissTo: mockDismissTo, canGoBack: () => true }),
     useLocalSearchParams: () => ({}),
 }));
 jest.mock('expo-haptics', () => ({
@@ -84,7 +87,12 @@ jest.mock('../hooks/useScanAccess', () => ({ useScanAccess: () => ({ ...mockAcce
 jest.mock('../lib/quickExpenseEvents', () => ({ requestQuickExpenseOpen: jest.fn() }));
 // The journey tracker requires lib/analytics lazily and sends through track().
 jest.mock('../lib/analytics', () => ({ Analytics: { proGateViewed: jest.fn() }, track: jest.fn() }));
-jest.mock('../lib/accountOptions', () => ({ fetchBankAccountOptions: jest.fn(async () => []), accountDisplayLabel: (a: { name: string }) => a.name }));
+jest.mock('../lib/accountOptions', () => ({
+    fetchBankAccountOptions: jest.fn(async () => []),
+    accountDisplayLabel: (a: { name: string }) => a.name,
+    shortAccountName: (a: { name?: string }) => a?.name ?? null,
+    accountKindLabel: () => 'debit',
+}));
 jest.mock('../lib/walletName', () => ({ getWalletDisplayName: () => 'Wallet', useWalletDisplayName: () => null }));
 jest.mock('../lib/scanSubscriptionActions', () => ({ fetchReconcileSubscriptions: jest.fn(async () => []) }));
 jest.mock('../lib/balanceCheckInSave', () => ({ PendingSpendsError: class extends Error {}, saveBalanceCheckIn: jest.fn() }));
@@ -110,7 +118,7 @@ import { validateCanonical } from '../lib/analyticsCatalogue';
 const { track } = jest.requireMock('../lib/analytics') as { track: jest.Mock };
 
 const SHOT = { uri: 'file:///cache/shot.png', base64: 'AAAA', mimeType: 'image/png' };
-const CHOOSE = 'Choose screenshots to scan';
+const CHOOSE = 'Choose screenshots';
 
 /** A local day key `daysAgo` days back (the scanned rows' dates move with the clock, so `log_delay` stays '1d'). */
 function dayKey(daysAgo: number): string {
@@ -212,7 +220,7 @@ async function renderScreen(ui: React.ReactElement = <ScanExpensesScreen />) {
 }
 const pick = async () => { await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); }); };
 const save = async (count: number) => {
-    await act(async () => { fireEvent.press(screen.getByLabelText(`Add ${count} transactions`)); });
+    await act(async () => { fireEvent.press(screen.getByLabelText(count === 1 ? "Add 1 transaction" : `Add ${count} transactions`)); });
 };
 /** The Pressable's own onPress (the host element under a label only carries responder props). */
 function onPressOf(label: string): () => void {
@@ -246,7 +254,7 @@ describe('one journey per visit', () => {
             surface: 'scanner', entry_point: 'unknown', start_kind: 'user_open', scan_access: 'pro',
         });
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         await save(1);
         await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
         // The journey id rides into the apply (additive); the product options are unchanged.
@@ -291,7 +299,7 @@ describe('one journey per visit', () => {
         ]));
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 3 transactions/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^3 found\. Tap anything to fix it\./)).toBeTruthy());
         // The user fixes one name the AI misread.
         fireEvent.changeText(screen.getByDisplayValue('Tesco r1'), 'Tesco Metro');
         await save(2);
@@ -395,7 +403,7 @@ describe('save tries', () => {
         mockApply.mockImplementationOnce(applyWrites({ throwAfter: 3 })).mockImplementationOnce(applyWrites());
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 5 transactions/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^5 found\. Tap anything to fix it\./)).toBeTruthy());
         await save(5);
         await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Could not save', 'save path blew up'));
         expect(names()).not.toContain('expense_journey_ended');
@@ -431,7 +439,7 @@ describe('save tries', () => {
         });
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 3 transactions/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^3 found\. Tap anything to fix it\./)).toBeTruthy());
         await save(3);
         await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Could not save', 'save path blew up'));
         expect(last('expense_save_result')).toMatchObject({
@@ -450,7 +458,7 @@ describe('save tries', () => {
         mockScanOutcome.mockResolvedValue(outcome([scanned('r1'), scanned('r2', { direction: 'income', category: 'Other' })]));
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 2 transactions/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^2 found\. Tap anything to fix it\./)).toBeTruthy());
         mockApply.mockImplementationOnce(async (_uid: string, rows: { id: string }[], _sym: string, _code: string, options: ApplyOptionsLike) => {
             // One inserted, one refused: both are handled, and which was which is not reported.
             for (const row of rows) options.handledIds?.add(row.id);
@@ -474,7 +482,7 @@ describe('save tries', () => {
     it('validation keeps its alert and is a blocked save try', async () => {
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         fireEvent.changeText(screen.getByDisplayValue('4.20'), 'abc');
         await save(1);
         fireEvent.changeText(screen.getByDisplayValue('abc'), '4.20');
@@ -492,7 +500,7 @@ describe('save tries', () => {
         mockScanOutcome.mockResolvedValue(outcome([scanned('r1', { merchant: 'Netflix', category: 'Subscriptions', isSubscription: true })]));
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         await save(1);
         await waitFor(() => expect(mockReconcileProps).not.toBeNull());
         await act(async () => { mockReconcileProps!.onCancel(); });
@@ -520,15 +528,15 @@ describe('save tries', () => {
         });
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
-        const onPress = onPressOf('Add 1 transactions');
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
+        const onPress = onPressOf('Add 1 transaction');
         await act(async () => {
             onPress();
             onPress();
         });
         // Still in flight: one apply started, and the button says it is busy (label unchanged).
         expect(mockApply).toHaveBeenCalledTimes(1);
-        expect(screen.getByLabelText('Add 1 transactions').props.accessibilityState).toEqual({ disabled: true, busy: true });
+        expect(screen.getByLabelText('Add 1 transaction').props.accessibilityState).toEqual({ disabled: true, busy: true });
         await act(async () => { release(); });
         await waitFor(() => expect(all('expense_journey_ended')).toHaveLength(1));
         expect(mockApply).toHaveBeenCalledTimes(1);
@@ -545,13 +553,13 @@ describe('save tries', () => {
         mockScanOutcome.mockResolvedValue(outcome([scanned('r1', { merchant: 'Netflix', isSubscription: true, suggestedCycle: 'monthly' })]));
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
-        const onPress = onPressOf('Add 1 transactions');
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
+        const onPress = onPressOf('Add 1 transaction');
         await act(async () => {
             onPress();
             onPress();
         });
-        expect(screen.getByLabelText('Add 1 transactions').props.accessibilityState).toMatchObject({ busy: true });
+        expect(screen.getByLabelText('Add 1 transaction').props.accessibilityState).toMatchObject({ busy: true });
         await act(async () => { release(); });
         // One lookup, one reconcile sheet, nothing written yet.
         await waitFor(() => expect(mockReconcileProps).not.toBeNull());
@@ -567,10 +575,10 @@ describe('save tries', () => {
         mockApply.mockImplementationOnce(applyWrites({ throwAfter: 0 })).mockImplementationOnce(applyWrites());
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         await save(1);
         await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Could not save', 'save path blew up'));
-        expect(screen.getByLabelText('Add 1 transactions').props.accessibilityState).toEqual({ disabled: false, busy: false });
+        expect(screen.getByLabelText('Add 1 transaction').props.accessibilityState).toEqual({ disabled: false, busy: false });
         await save(1);
         await waitFor(() => expect(all('expense_journey_ended')).toHaveLength(1));
         expect(mockApply).toHaveBeenCalledTimes(2);
@@ -582,7 +590,7 @@ describe('save tries', () => {
         mockScanOutcome.mockResolvedValue(outcome([scanned('r1'), scanned('r2', { duplicate: true, duplicateReason: 'history' })]));
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 2 transactions/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^2 found\. Tap anything to fix it\./)).toBeTruthy());
         await save(1);
         await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Could not save', 'save path blew up'));
         await save(1);
@@ -600,7 +608,7 @@ describe('save tries', () => {
         }).mockImplementationOnce(applyWrites());
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         await save(1);
         await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Could not save', 'save path blew up'));
         await save(1);
@@ -613,7 +621,7 @@ describe('save tries', () => {
     it('offline at save: everything queued is local_queued (persistence on the end)', async () => {
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         mockApply.mockResolvedValueOnce({
             inserted: 0, queued: 1, rejected: 0, failed: 0, walletDelta: 0, walletBalanceAfter: null, walletUpdateFailed: false,
             savedRows: [], lastError: null,
@@ -626,7 +634,7 @@ describe('save tries', () => {
     it('a server that refuses every row: failed (constraint), shown on the done step', async () => {
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         mockApply.mockResolvedValueOnce({
             inserted: 0, queued: 0, rejected: 1, failed: 0, walletDelta: 0, walletBalanceAfter: null, walletUpdateFailed: false,
             savedRows: [], lastError: 'the server did not accept the row format',
@@ -642,7 +650,7 @@ describe('exits', () => {
     it('header back on the review step: abandoned, header_back', async () => {
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         await act(async () => { fireEvent.press(screen.getByLabelText('Go back')); });
         expect(mockBack).toHaveBeenCalledTimes(1);
         expect(last('expense_journey_ended')).toMatchObject({ outcome: 'abandoned', exit_via: 'header_back', last_stage: 'review' });
@@ -651,9 +659,9 @@ describe('exits', () => {
     it('the statement cross-link: switched_task to statement_import; a scan after coming back is a new journey', async () => {
         await renderScreen();
         await act(async () => {
-            fireEvent.press(screen.getByLabelText('Scan a bank statement for a budget and subscription detection instead'));
+            fireEvent.press(screen.getByTestId('scan-analyse-statement-instead'));
         });
-        expect(mockPush).toHaveBeenCalledWith('/import');
+        expect(mockDismissTo).toHaveBeenCalledWith('/(tabs)');
         expect(last('expense_journey_ended')).toMatchObject({ outcome: 'abandoned', exit_via: 'switched_task', switched_to: 'statement_import' });
         await pick();
         expect(all('expense_journey_started')).toHaveLength(2);
@@ -661,6 +669,14 @@ describe('exits', () => {
         expect(second.journey_id).not.toBe(first.journey_id);
         expect(last('expense_capture_result')).toMatchObject({ journey_id: second.journey_id });
         expect(last('expense_capture_result')).not.toHaveProperty('after_journey_end');
+    });
+
+    it('Type it in: switched_task to manual_entry', async () => {
+        await renderScreen();
+        await act(async () => {
+            fireEvent.press(screen.getByTestId('scan-add-by-hand'));
+        });
+        expect(last('expense_journey_ended')).toMatchObject({ outcome: 'abandoned', exit_via: 'switched_task', switched_to: 'manual_entry' });
     });
 
     it('back on the screen after the statement cross-link: the focus starts a new journey before any scan', async () => {
@@ -673,7 +689,7 @@ describe('exits', () => {
         expect(all('expense_journey_started')).toHaveLength(1);
 
         await act(async () => {
-            fireEvent.press(screen.getByLabelText('Scan a bank statement for a budget and subscription detection instead'));
+            fireEvent.press(screen.getByTestId('scan-analyse-statement-instead'));
         });
         await navigation.fire('blur');
         expect(last('expense_journey_ended')).toMatchObject({ exit_via: 'switched_task', switched_to: 'statement_import' });
@@ -694,7 +710,7 @@ describe('exits', () => {
         const navigation = fakeNavigation();
         await renderScreen(<NavigationContext.Provider value={navigation.value}><ScanExpensesScreen /></NavigationContext.Provider>);
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         await navigation.fire('focus');
         expect(all('expense_journey_started')).toHaveLength(1);
         await save(1);
@@ -714,7 +730,7 @@ describe('exits', () => {
         __resetExpenseJourneysForTests();
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         await save(1);
         await waitFor(() => expect(all('expense_journey_ended')).toHaveLength(1));
         await act(async () => { fireEvent.press(screen.getByText('Close')); });
@@ -725,7 +741,7 @@ describe('exits', () => {
     it('"Scan more" starts a new journey from scan_again', async () => {
         await renderScreen();
         await pick();
-        await waitFor(() => expect(screen.getByText(/Found 1 transaction/)).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
         await save(1);
         await act(async () => { fireEvent.press(await screen.findByText('Scan more screenshots')); });
         const started = all('expense_journey_started');

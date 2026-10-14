@@ -96,6 +96,7 @@ export const FINANCE_PROP_DELAY_MS = 700;
 export type CallState = VoiceCallState;
 
 export interface VoiceTurnResult {
+    reply_language?: string;
     empty: boolean;
     transcript_in: string;
     transcript_out: string;
@@ -475,7 +476,7 @@ export async function brainTurn(
 
     const nextHistory = appendTurn(appendTurn(history, 'user', transcript_in), 'model', reply);
 
-    return { empty: false, transcript_in, transcript_out: reply, history: nextHistory, verdict: resp.verdict ?? null, swearing: resp.solon_swearing ?? null };
+    return { empty: false, transcript_in, transcript_out: reply, history: nextHistory, reply_language: resp.reply_language, verdict: resp.verdict ?? null, swearing: resp.solon_swearing ?? null };
 }
 
 /**

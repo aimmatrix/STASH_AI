@@ -17,31 +17,67 @@ import { StyleSheet, View } from 'react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { accent, text } from '../../constants/designTokens';
+import { translateUiString } from '../../lib/i18n/translationStore';
+import type { AutoAskStatus } from '../../lib/atlasAutoAsk';
 
 interface QueuedAskFooterProps {
-    offline: boolean;
+    /** From statusFor(): which waiting state the queued ask is in. */
+    status: AutoAskStatus;
+    /** The money-details fetch itself failed (vs. merely being slow). */
     contextError: boolean;
     onRetry: () => void;
     onKeepDraft: () => void;
 }
 
-export function QueuedAskFooter({ offline, contextError, onRetry, onKeepDraft }: QueuedAskFooterProps) {
+/** Existing English sources (already translated); never template literals. */
+export function queuedAskStatusText(status: AutoAskStatus, contextError: boolean): string {
+    switch (status) {
+        case 'offline':
+            return 'Your question is queued until you reconnect.';
+        case 'context_error':
+            return contextError
+                ? 'Could not load your money details.'
+                : 'Still loading your money details. Try again in a moment.';
+        case 'stuck':
+            return 'Still loading your money details. Try again in a moment.';
+        default:
+            return 'Preparing your question with your latest money details…';
+    }
+}
+
+export function QueuedAskFooter({ status, contextError, onRetry, onKeepDraft }: QueuedAskFooterProps) {
+    // 'sending' / 'idle' have no footer: the question is going out.
+    if (status === 'sending' || status === 'idle') return null;
+    const canRetry = status === 'context_error' || status === 'stuck';
     return (
         <View style={styles.row} testID="queued-ask-footer">
-            <Text style={styles.status} testID="queued-ask-status">
-                {offline
-                    ? 'Your question is queued until you reconnect.'
-                    : contextError
-                      ? 'Could not load your money details.'
-                      : 'Preparing your question with your latest money details…'}
+            <Text
+                style={styles.status}
+                testID="queued-ask-status"
+                accessibilityRole="text"
+                accessibilityLiveRegion="polite"
+            >
+                {queuedAskStatusText(status, contextError)}
             </Text>
             <View style={styles.actions}>
-                {contextError && (
-                    <Pressable accessibilityRole="button" onPress={onRetry} hitSlop={8} testID="queued-ask-retry">
+                {canRetry && (
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Retry')}
+                        onPress={onRetry}
+                        hitSlop={8}
+                        testID="queued-ask-retry"
+                    >
                         <Text style={styles.action}>Retry</Text>
                     </Pressable>
                 )}
-                <Pressable accessibilityRole="button" onPress={onKeepDraft} hitSlop={8} testID="queued-ask-keep-draft">
+                <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Keep as draft')}
+                    onPress={onKeepDraft}
+                    hitSlop={8}
+                    testID="queued-ask-keep-draft"
+                >
                     <Text style={styles.action}>Keep as draft</Text>
                 </Pressable>
             </View>

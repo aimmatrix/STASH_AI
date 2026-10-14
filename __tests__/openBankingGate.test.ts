@@ -31,6 +31,9 @@ import PlaidCallbackRoute from '../app/plaid-callback';
 import PlaidConnectRoute from '../app/plaid-connect';
 import ConnectedAccountsScreen from '../app/connected-accounts';
 
+// The callback route reads onboarding status from AuthContext, which pulls in native auth modules.
+jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ hasCompletedOnboarding: true }) }));
+
 // The route modules above load once, against this config: Open Banking off with
 // every provider flag on. load() below repoints the same mock object at its own
 // config and re-requires featureFlags/featureGates in isolation; the routes keep
@@ -231,7 +234,9 @@ describe.each(ROUTES)('%s', (file, screen) => {
     it('does it from a hook-free default-export wrapper around the inner screen', () => {
         const wrapper = new RegExp(
             `export default function ${screen}\\(\\) \\{\\s*` +
-                `if \\(!isFeatureAvailable\\('openBanking'\\)\\) return <FeatureUnavailable />;\\s*` +
+                // The TrueLayer route hands the off branch to FlagOffRoute, which renders
+                // FeatureUnavailable (and returns a not-yet-onboarded person to onboarding).
+                `if \\(!isFeatureAvailable\\('openBanking'\\)\\) return <(?:FeatureUnavailable|FlagOffRoute) />;\\s*` +
                 `return <${screen}Inner />;\\s*\\}`,
         );
         expect(src).toMatch(wrapper);

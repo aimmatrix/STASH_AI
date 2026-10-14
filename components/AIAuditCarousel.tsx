@@ -15,7 +15,7 @@ import { Dimensions, FlatList, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
 import { ScoreRing } from './ScoreRing';
-import { buildInsightDiscussion, resolveInsightAction } from '../lib/insightActions';
+import { buildInsightDiscussion, renderInsightAskSeed, resolveInsightAction } from '../lib/insightActions';
 import { useInsightAction } from '../hooks/useInsightAction';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import type { AIAudit, AIInsight, InsightSeverity } from '../lib/gemini_v2';
@@ -196,7 +196,15 @@ function AIAuditCarousel({ audit, audits, breakdown }: AIAuditCarouselProps) {
     const handleAction = useCallback(
         (item: AIInsight) => {
             const action = resolveInsightAction(item);
-            dispatch(action.type === 'ask_atlas' ? { ...action, askSeed: buildInsightDiscussion(item, action.askSeed ?? action.label) } : action, 'audit_insight');
+            if (action.type !== 'ask_atlas') {
+                dispatch(action, 'audit_insight');
+                return;
+            }
+            // Localized seed + localized wrapper; the template fields are dropped so the
+            // hook sends this finished text instead of re-rendering the bare seed.
+            const seed = renderInsightAskSeed(action, translateUiString);
+            const { askTemplate: _t, askVars: _v, ...rest } = action;
+            dispatch({ ...rest, askSeed: buildInsightDiscussion(item, seed, translateUiString) }, 'audit_insight');
         },
         [dispatch],
     );

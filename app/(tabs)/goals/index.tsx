@@ -35,6 +35,7 @@ import { useFeatureNudge } from '../../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../../lib/featureNudges';
 import { fetchGoalPlans } from '../../../lib/goalPlans';
 import { GOALS_CHANGED_EVENT } from '../../../lib/goals';
+import { resolvePreferredName } from '../../../lib/preferredName';
 import type { GoalPlan } from '../../../lib/goalCoach/types';
 
 type GoalRowProps = {
@@ -132,16 +133,21 @@ export default function GoalsScreen() {
     const [firstName, setFirstName] = useState<string>('');
 
     useEffect(() => {
+        // Reset on every account change (including sign-out) so the previous
+        // account's name never heads this one, and ignore a response that
+        // arrives after the account changed.
+        setFirstName('');
         if (!user?.id) return;
+        let alive = true;
         supabase
             .from('profiles')
-            .select('full_name')
+            .select('full_name, nickname')
             .eq('id', user.id)
             .single()
             .then(({ data }) => {
-                const name = (data?.full_name ?? '').trim().split(/\s+/)[0];
-                setFirstName(name);
+                if (alive) setFirstName(resolvePreferredName(data) ?? '');
             });
+        return () => { alive = false; };
     }, [user?.id]);
 
     // Refresh data and handle pending invite codes when screen comes into focus

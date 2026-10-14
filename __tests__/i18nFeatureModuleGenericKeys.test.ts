@@ -66,7 +66,7 @@ describe('i18n feature modules', () => {
         const files = FEATURE_MODULES.map(m => m.file);
         expect(files).toEqual(expect.arrayContaining([
             'shoppingStrings', 'feedbackStrings', 'retentionStrings', 'gapfillStrings',
-            'onboardingSpendStrings', 'scanAccessStrings', 'reminderStrings', 'homeActivationStrings', 'openBankingHideStrings',
+            'onboardingSpendStrings', 'scanAccessStrings', 'reminderStrings', 'homeActivationStrings', 'openBankingHideStrings', 'onboardingBankInviteStrings',
         ]));
         for (const { file, table } of FEATURE_MODULES) expect({ file, isTable: typeof table === 'object' }).toEqual({ file, isTable: true });
     });

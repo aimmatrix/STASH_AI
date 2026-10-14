@@ -67,7 +67,7 @@ function FanCard({ index }: { index: number }) {
     const stamp = useAnimatedStyle(() => ({ opacity: nudge.value }));
     return <Animated.View style={[s.fanCard, index === 2 && s.frontCard, style]}>
         {index === 2 ? <HabitIllustration id="going_out" compact /> : <View style={s.fanMotif}>{[0, 1, 2].map(n => <View key={n} style={[s.fanLine, { width: 56 + n * 12 }]} />)}</View>}
-        {index === 2 && <><Text allowFontScaling={false} style={s.fanQuestion}>Do you eat out?</Text><Animated.View style={[s.fanStamp, stamp]}><Text allowFontScaling={false} style={s.stampText}>Yes</Text></Animated.View></>}
+        {index === 2 && <><Text allowFontScaling={false} style={s.fanQuestion}>Eat out sometimes?</Text><Animated.View style={[s.fanStamp, stamp]}><Text allowFontScaling={false} style={s.stampText}>Yes</Text></Animated.View></>}
     </Animated.View>;
 }
 export function SwipeIntroScreen({ onStart, onLogIn, onOpenLocale, localeLabel }: { onStart: () => void; onLogIn: () => void; onOpenLocale: () => void; localeLabel: string }) {
@@ -200,7 +200,7 @@ function HabitPlanRow({ row, symbol, currencyCode, open, onToggle, onTune, onVal
                 if (valid) { setSliderBase(n); onTune(n); }
             }} /></View>
             {typed.trim() !== '' && (!Number.isFinite(parseMoneyInput(typed, currencyCode)) || parseMoneyInput(typed, currencyCode) < 0 || parseMoneyInput(typed, currencyCode) > inputMax) && <Text style={p.labelDanger} translate={false}>{tf('Enter an amount from {min} to {max}.', { '{min}': formatMoney(0, symbol), '{max}': formatMoney(inputMax, symbol) })}</Text>}
-            <Slider minimumValue={0} maximumValue={max} step={bill && max >= 300 ? 5 : 1} value={Math.min(row.unit ?? 0, max)} onValueChange={value => { setTyped(String(value)); }} onSlidingComplete={value => { setTyped(String(value)); onValid(true); onTune(value); }} minimumTrackTintColor={accent.base} maximumTrackTintColor={surface.track} thumbTintColor={textToken.primary} accessibilityLabel={label} accessibilityValue={{ min: 0, max, now: row.unit ?? 0, text: formatMoney(row.unit, symbol) }} style={s.slider} />
+            <Slider minimumValue={0} maximumValue={max} step={bill && max >= 300 ? 5 : 1} value={Math.min(row.unit ?? 0, max)} onValueChange={value => { setTyped(String(value)); }} onSlidingComplete={value => { setTyped(String(value)); onValid(true); onTune(value); }} minimumTrackTintColor={accent.base} maximumTrackTintColor={surface.track} thumbTintColor={textToken.primary} accessibilityLabel={label} accessibilityValue={{ min: 0, max: Math.round(max), now: Math.round(Math.min(row.unit ?? 0, max)), text: formatMoney(row.unit, symbol) }} style={s.slider} />
         </Disclosure>
     </View>;
 }

@@ -80,6 +80,7 @@ describe('the request', () => {
         expect(name).toBe('gemini-proxy');
         expect(opts.body.action).toBe('ai_insights');
         expect(opts.body.payload).toEqual({
+            language: 'en',
             transactions: [{ merchant: 'Tesco', amount: -12.5, category: 'Food', date: '2026-09-28' }],
             currentBalance: 640.25,
             currencyCode: 'GBP',
@@ -235,7 +236,7 @@ describe('fetchStoredFreeAudit (restore after a reinstall)', () => {
         expect(r).toMatchObject({ status: 'done', audit: { headline: 'Stored', insights: [{ id: 'insight_1', title: 'Food' }] } });
         const payload = invokeMock.mock.calls[0][1].body.payload;
         expect(invokeMock.mock.calls[0][1].body.action).toBe('ai_insights');
-        expect(payload).toEqual({ replay_free_audit: true });
+        expect(payload).toEqual({ replay_free_audit: true, language: 'en' });
     });
 
     it('returns the original write time when the server sends it, and none otherwise', async () => {

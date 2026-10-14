@@ -36,8 +36,49 @@ export function deriveSimulationStatus(isAffordable: boolean, aiWhisper: string)
     return whisper.startsWith('yes, but') || whisper.startsWith('yes but') ? 'yes_but' : 'yes';
 }
 
+const ENGLISH_PURCHASE_INTENT = /\b(?:spend(?:ing)?|pay(?:ing)?|paid|buy(?:ing)?|bought|purchase|purchasing|rent(?:ing)?|book(?:ing)?|order(?:ing)?|cost(?:s|ing)?|afford(?:ing)?)\b/i;
+
+/**
+ * "Can I afford / should I buy" wording in the other app languages. Whole-word
+ * matches only (JS `\b` is ASCII-only, so the text is split on non-letters
+ * instead); nouns that also describe a PAST spend ("dépense", "pago", "uitgave")
+ * are deliberately left out, so a question about something already bought is
+ * never read as a plan to buy.
+ */
+const FOREIGN_PURCHASE_INTENT = new Set<string>([
+    // nl
+    'kopen', 'koop', 'koopt', 'aanschaffen', 'uitgeven', 'besteden', 'betalen', 'betaal', 'veroorloven', 'bestellen', 'boeken', 'kosten',
+    // de
+    'kaufen', 'kaufe', 'kauf', 'anschaffen', 'ausgeben', 'bezahlen', 'zahlen', 'leisten', 'buchen', 'kostet',
+    // fr
+    'acheter', 'achète', 'achete', 'dépenser', 'depenser', 'payer', 'permettre', 'réserver', 'reserver', 'commander', 'coûte', 'coute', 'coûter',
+    // es
+    'comprar', 'compro', 'gastar', 'pagar', 'permitirme', 'reservar', 'cuesta', 'cuestan',
+    // it
+    'comprare', 'acquistare', 'spendere', 'pagare', 'permettermi', 'prenotare', 'ordinare', 'costa', 'costano',
+    // tr
+    'almalı', 'almalıyım', 'almayı', 'almak', 'alsam', 'alayım', 'alabilir', 'alabilirim', 'satın', 'harcamak', 'harcasam', 'harcayabilir', 'ödemek', 'ödesem', 'ödeyebilir', 'karşılayabilir', 'karşılayabilirim', 'sipariş',
+    // ar
+    'شراء', 'اشتري', 'أشتري', 'أشتريه', 'اشتريه', 'أتحمل', 'تحمل', 'أدفع', 'ادفع', 'أنفق', 'انفق',
+]);
+
+/** Lower-cased words of `question`, split on anything that is not a letter or digit (any script, ASCII `\b` not needed). */
+function wordsOf(question: string): string[] {
+    return question
+        .toLowerCase()
+        .split(/[^a-z0-9\u00c0-\u024f\u0300-\u036f\u0400-\u04ff\u0600-\u06ff]+/)
+        .filter(Boolean);
+}
+
+/**
+ * True when the text reads as a PLAN to spend ("can I afford", "should I buy",
+ * "what if I spend"). Keyword-based and intentionally blind to amounts: a
+ * message is not hypothetical just because it contains a figure, and a PAST
+ * spend ("I spent £23.50", a Solon flag) is never one.
+ */
 export function isHypotheticalSpendQuestion(question: string): boolean {
-    return /\b(?:spend(?:ing)?|pay(?:ing)?|paid|buy(?:ing)?|bought|purchase|purchasing|rent(?:ing)?|book(?:ing)?|order(?:ing)?|cost(?:s|ing)?)\b/i.test(question);
+    if (ENGLISH_PURCHASE_INTENT.test(question)) return true;
+    return wordsOf(question).some(word => FOREIGN_PURCHASE_INTENT.has(word));
 }
 
 /**
@@ -79,7 +120,10 @@ export function buildVerifiedPurchaseVerdict(
 }
 
 const parseAmount = (raw: string, suffix?: string): number | null => {
-    const value = Number(raw.replace(/[\s,]/g, ''));
+    // "85,50" is a European decimal (a thousands comma is always followed by
+    // exactly three digits), never eight thousand five hundred and fifty.
+    const decimalComma = /^\d+,\d{1,2}$/.test(raw.trim());
+    const value = Number(decimalComma ? raw.trim().replace(',', '.') : raw.replace(/[\s,]/g, ''));
     const scaled = suffix?.toLowerCase() === 'k' ? value * 1_000 : value;
     if (!Number.isFinite(scaled) || scaled <= 0 || scaled > MAX_HYPOTHETICAL_AMOUNT) return null;
     return scaled;

@@ -12,7 +12,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Linking, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
@@ -122,7 +122,14 @@ import { CoachStylePrompt } from '../../components/CoachStylePrompt';
 import { ScanGiftPopup } from '../../components/ScanGiftPopup';
 import { SoftUpdatePrompt } from '../../components/SoftUpdatePrompt';
 import { useScanAccess } from '../../hooks/useScanAccess';
-import { hasScanToGift, hasSeenScanGift, markScanGiftSeen } from '../../lib/scanGiftPopup';
+import {
+  ackScanAnnouncement,
+  loadScanAnnouncementAck,
+  recordScanAnnouncementShown,
+  scanAnnouncementFor,
+  syncPendingScanAnnouncement,
+  type ScanAnnouncement,
+} from '../../lib/scanGiftPopup';
 import { getSoftUpdatePrompt, markSoftUpdatePrompted, type SoftUpdatePrompt as SoftUpdateTarget } from '../../lib/softUpdatePrompt';
 import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
 import { PlanHomeRow, PlanHomeDateSheet } from '../../components/plan/PlanHomeRow';
@@ -168,7 +175,7 @@ import {
 } from '../../lib/notificationService';
 import { scheduleAllSubscriptionReminders } from '../../lib/subscriptionNotifications';
 import { scheduleAllObligationReminders } from '../../lib/obligationNotifications';
-import { getSubscriptionStatus, ensureStashProSync, canUseSolonCall } from '../../lib/subscription';
+import { getSubscriptionStatus, ensureStashProSync, canUseSolonCall, readLastKnownPro } from '../../lib/subscription';
 import { shouldShowPmfSurvey, recordPmfResponse, dismissPmfSurvey } from '../../lib/pmfSurvey';
 import { clearSampleSubscriptionsIfReal } from '../../lib/onboardingSeed';
 import { useNetwork } from '../../context/NetworkContext';
@@ -468,10 +475,13 @@ export default function DashboardScreen() {
   // inside setTimeout callbacks, same as the recap/tour/roast flags.
   const [bankNameSheetVisible, setBankNameSheetVisible] = useState(false);
   const bankNamePromptVisibleRef = useRef(false);
-  // One-time "you've got 1 free scan" gift (components/ScanGiftPopup). The ref
+  // One-time "3 free scans" announcement (components/ScanGiftPopup). The ref
   // mirrors the state for the same setTimeout reason as the flags above.
   const [scanGiftVisible, setScanGiftVisible] = useState(false);
   const scanGiftVisibleRef = useRef(false);
+  const [scanGiftContent, setScanGiftContent] = useState<ScanAnnouncement>({ variant: 'unlocked', remaining: 3, cap: 3 });
+  const scanGiftContentRef = useRef<ScanAnnouncement | null>(null);
+  const scanGiftActedRef = useRef(false);
   // Once-per-release "a new version is ready" prompt (components/SoftUpdatePrompt).
   // The ref mirrors the state for the same setTimeout reason as the flags above.
   const [softUpdateVisible, setSoftUpdateVisible] = useState(false);
@@ -1581,39 +1591,66 @@ export default function DashboardScreen() {
     };
   }, [user?.id, data, deferSecondaryPrompts, inQuietDays]);
 
-  // ── "You've got 1 free scan" gift ──────────────────────────────────────────
+  // ── "3 free scans" announcement ───────────────────────────────────────────
   //
-  // A free account already has one lifetime scan (useScanAccess) and nobody
-  // knew, so Home says so ONCE and offers to use it. The server's count decides
-  // who is eligible (hasScanToGift: not Pro, one left, count known); the
-  // seen-key decides who has been told. Same discipline as the invites above:
-  // deferred behind the blocking-modal rules, and the key is written when the
-  // popup is SHOWN so an ignored gift is not nagged about.
+  // Free accounts get a lifetime allowance of screenshot scans from the server
+  // (useScanAccess) and nobody knew, so Home says so ONCE. Eligibility is the
+  // pure scanAnnouncementFor(): live server read only, never Pro, cap >= 3, a
+  // scan left, not yet acknowledged (lib/scanGiftPopup.ts). Same discipline as
+  // the invites above: deferred behind the blocking-modal rules. The ack is
+  // written on Not now / X / backdrop / Try a scan, local first then the server
+  // row; a failed server write is retried on later visits.
   //
   // Deliberately NOT behind inQuietDays, unlike the invites above: it is the
   // one popup that helps a new account do the thing we ask of it (log spending),
   // and the first-run chain + deferSecondaryPrompts() still keep it off every
-  // other surface. A free account that has spent its scan never sees it.
+  // other surface.
   const scanGiftAttemptedUserRef = useRef<string | null>(null);
-  const scanGiftEligible = hasScanToGift(scanAccess);
+  const scanGiftPreview = scanAnnouncementFor(scanAccess, 'not_acked');
+  const scanGiftVariant = scanGiftPreview?.variant ?? null;
+  const scanGiftRemaining = scanGiftPreview?.remaining ?? null;
+  const scanGiftCap = scanGiftPreview?.cap ?? null;
+  const scanGiftAccessRef = useRef(scanAccess);
+  scanGiftAccessRef.current = scanAccess;
+
+  // Retry an unsynced acknowledgement on a Home visit (bounded, silent).
   useEffect(() => {
     const userId = user?.id;
-    if (!userId || !data || !isFocused || !scanGiftEligible) return;
+    if (!userId || !isFocused) return;
+    void syncPendingScanAnnouncement(userId);
+  }, [user?.id, isFocused]);
+
+  useEffect(() => {
+    const userId = user?.id;
+    if (!userId || !data || !isFocused || !scanGiftVariant) return;
     if (scanGiftAttemptedUserRef.current === userId) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     (async () => {
       try {
-        if (await hasSeenScanGift(userId) || cancelled) return;
         if (deferSecondaryPrompts()) return; // retry on a later render
+        const ack = await loadScanAnnouncementAck(userId);
+        if (cancelled) return;
+        if (ack === 'acked') { scanGiftAttemptedUserRef.current = userId; return; } // told already: stop re-reading
+        // A failed entitlement refresh reads as "not Pro": never announce free
+        // scans to an account this device last knew as Pro (paid, promo, trial).
+        if (await readLastKnownPro(userId)) return;
+        if (cancelled) return;
+        // Re-derive from the LIVE access: it may have changed while the ack loaded.
+        if (!scanAnnouncementFor(scanGiftAccessRef.current, ack)) return;
         timer = setTimeout(() => {
           if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
           if (deferSecondaryPrompts()) return;
+          const announcement = scanAnnouncementFor(scanGiftAccessRef.current, ack);
+          if (!announcement) return;
           scanGiftAttemptedUserRef.current = userId;
-          void markScanGiftSeen(userId);
+          scanGiftContentRef.current = announcement;
+          scanGiftActedRef.current = false;
+          setScanGiftContent(announcement);
           scanGiftVisibleRef.current = true;
           setScanGiftVisible(true);
-          try { Analytics.scanGiftShown(); } catch { /* best-effort */ }
+          void recordScanAnnouncementShown(userId);
+          try { Analytics.scanGiftShown({ variant: announcement.variant, remaining: announcement.remaining }); } catch { /* best-effort */ }
         }, 2000);
       } catch {
         // ignore: a storage failure just means no popup this session
@@ -1625,7 +1662,7 @@ export default function DashboardScreen() {
     };
     // deferSecondaryPrompts is re-created whenever any blocking surface changes,
     // which is exactly when this should re-evaluate.
-  }, [user?.id, data, isFocused, scanGiftEligible, deferSecondaryPrompts]);
+  }, [user?.id, data, isFocused, scanGiftVariant, scanGiftRemaining, scanGiftCap, deferSecondaryPrompts]);
 
   const closeScanGift = useCallback(() => {
     scanGiftVisibleRef.current = false;
@@ -1633,17 +1670,24 @@ export default function DashboardScreen() {
   }, []);
 
   const handleScanGiftDismiss = useCallback(() => {
+    if (scanGiftActedRef.current) return;
     closeScanGift();
-    try { Analytics.scanGiftDismissed(); } catch { /* best-effort */ }
-  }, [closeScanGift]);
+    const c = scanGiftContentRef.current;
+    if (user?.id) void ackScanAnnouncement(user.id, 'dismissed');
+    try { Analytics.scanGiftDismissed(c ? { variant: c.variant, remaining: c.remaining } : undefined); } catch { /* best-effort */ }
+  }, [closeScanGift, user?.id]);
 
   const handleScanGiftUse = useCallback(() => {
+    if (scanGiftActedRef.current) return; // double tap: open the scanner once
+    scanGiftActedRef.current = true;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     closeScanGift();
-    try { Analytics.scanGiftUsed(); } catch { /* best-effort */ }
+    const c = scanGiftContentRef.current;
+    if (user?.id) void ackScanAnnouncement(user.id, 'acted');
+    try { Analytics.scanGiftUsed(c ? { variant: c.variant, remaining: c.remaining } : undefined); } catch { /* best-effort */ }
     safeEmit(() => noteExpenseEntryPoint('scan_gift'));
     router.push('/scan-expenses' as Href);
-  }, [closeScanGift, router]);
+  }, [closeScanGift, router, user?.id]);
 
   // Once-per-release "a new version is ready" prompt. Last in line: it waits behind every
   // other prompt (deferSecondaryPrompts) and behind the quiet first days, and its stamp is
@@ -2467,6 +2511,22 @@ export default function DashboardScreen() {
   const handleOpenImportSheet = () => {
     setImportModalVisible(true);
   };
+
+  // "Just adding transactions? Scan transactions" inside the statement sheet:
+  // close the sheet, THEN open the scanner, so iOS never stacks a screen
+  // under a pageSheet that is still on its way down. onDismiss runs it on
+  // iOS; the timer covers Android (no onDismiss) and a dismiss that never reports.
+  const afterImportCloseRef = useRef<(() => void) | null>(null);
+  const runAfterImportClose = useCallback(() => {
+    const next = afterImportCloseRef.current;
+    afterImportCloseRef.current = null;
+    next?.();
+  }, []);
+  const handleImportScanTransactions = useCallback(() => {
+    afterImportCloseRef.current = () => router.push('/scan-expenses' as Href);
+    setImportModalVisible(false);
+    setTimeout(runAfterImportClose, Platform.OS === 'ios' ? 700 : 0);
+  }, [router, runAfterImportClose]);
 
   // Listen for cross-component requests to open the Import History modal
   // (e.g. from the empty-state nudge in SubscriptionCarousel).
@@ -3718,15 +3778,19 @@ export default function DashboardScreen() {
                   <Timer size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>{t('runway_widget_title')}</Text>
                 </Pressable>
-                <Pressable ph-label="home.scan-today" style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); safeEmit(() => noteExpenseEntryPoint('home_daily_scan')); router.push('/scan-expenses' as Href); }} accessibilityRole="button" accessibilityLabel="Scan today's transaction screenshots">
-                  <ScanLine size={13} color="#10B981" />
-                  <Text style={[styles.importBtnText, { color: '#10B981' }]}>Daily Scan</Text>
-                </Pressable>
                 </>
                 )}
-                <Pressable ph-label="home.scan-statement" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={handleOpenImportSheet} accessibilityRole="button" accessibilityLabel="Scan bank statement screenshots for a budget and subscriptions">
+                {/* Logging scanned transactions and analysing a statement both
+                    take screenshots, so each pill names its outcome. Both Home
+                    variants show both (ph-labels kept for continuity; the
+                    entry-point enum is still 'home_daily_scan'). */}
+                <Pressable ph-label="home.scan-today" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); safeEmit(() => noteExpenseEntryPoint('home_daily_scan')); router.push('/scan-expenses' as Href); }} accessibilityRole="button" accessibilityLabel={translateUiString('Scan transactions')} accessibilityHint={translateUiString('Scan screenshots of your bank app’s transactions')} testID="home-scan-transactions-pill">
+                  <ScanLine size={13} color="#10B981" />
+                  <Text style={[styles.importBtnText, { color: '#10B981' }]}>Scan transactions</Text>
+                </Pressable>
+                <Pressable ph-label="home.scan-statement" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={handleOpenImportSheet} accessibilityRole="button" accessibilityLabel={translateUiString('Analyse statement')} accessibilityHint={translateUiString('Analyse a statement for your spending, budget and bills')} testID="home-analyse-statement-pill">
                   <Upload size={13} color="#9CA3AF" />
-                  <Text style={styles.importBtnText}>{focusedHome ? 'Scan statement' : 'Scan Statement'}</Text>
+                  <Text style={styles.importBtnText}>Analyse statement</Text>
                 </Pressable>
                 <Pressable ph-label="home.add-debt" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={handleOpenDebtSheet} accessibilityRole="button" accessibilityLabel="Add a debt to track">
                   <Plus size={13} color="#9CA3AF" />
@@ -4048,6 +4112,7 @@ export default function DashboardScreen() {
             animationType="slide"
             presentationStyle="pageSheet"
             onRequestClose={() => setImportModalVisible(false)}
+            onDismiss={runAfterImportClose}
           >
             <View style={{ flex: 1, backgroundColor: '#111827' }}>
               <View style={{ flexDirection: 'row', justifyContent: 'flex-end', padding: 16, paddingTop: 20 }}>
@@ -4055,7 +4120,7 @@ export default function DashboardScreen() {
                   <Text style={{ color: '#10B981', fontSize: 16, fontWeight: '600' }}>Close</Text>
                 </Pressable>
               </View>
-              <BankImportScreen />
+              <BankImportScreen onScanTransactions={handleImportScanTransactions} />
             </View>
           </Modal>
 
@@ -4255,9 +4320,12 @@ export default function DashboardScreen() {
             onDismiss={handleCoachPromptDismiss}
           />
 
-          {/* One-time "You've got 1 free scan" gift for free accounts */}
+          {/* One-time "3 free scans" announcement for free accounts */}
           <ScanGiftPopup
             visible={scanGiftVisible}
+            variant={scanGiftContent.variant}
+            remaining={scanGiftContent.remaining}
+            cap={scanGiftContent.cap}
             onUse={handleScanGiftUse}
             onDismiss={handleScanGiftDismiss}
           />

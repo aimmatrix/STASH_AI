@@ -345,6 +345,34 @@ const ONBOARDING_OFFER_REASONS = [
 ] as const;
 export type OnboardingOfferReason = (typeof ONBOARDING_OFFER_REASONS)[number];
 
+/**
+ * Every `onboarding_bank_invite.reason` (components/onboarding/BankLinkStep.tsx):
+ * why the invitation was not shown, or how a link attempt failed. Closed, so a
+ * bank name, an id or a provider's message can never ride along as a reason.
+ */
+const ONBOARDING_BANK_INVITE_REASONS = [
+  'provider_off',
+  'no_account',
+  'not_new',
+  'not_pro',
+  'offline',
+  'has_connection',
+  'region',
+  'unknown',
+  'timeout',
+  'error',
+  'cancelled',
+  'denied',
+  'expired',
+  'pro_required',
+  'unavailable',
+] as const;
+export type OnboardingBankInviteReason = (typeof ONBOARDING_BANK_INVITE_REASONS)[number];
+
+function isOnboardingBankInviteReason(reason: unknown): reason is OnboardingBankInviteReason {
+  return (ONBOARDING_BANK_INVITE_REASONS as readonly unknown[]).includes(reason);
+}
+
 function isOnboardingOfferReason(reason: unknown): reason is OnboardingOfferReason {
   return (ONBOARDING_OFFER_REASONS as readonly unknown[]).includes(reason);
 }
@@ -470,6 +498,21 @@ export const Analytics = {
     track('onboarding_offer', {
       ...rest,
       ...(isOnboardingOfferReason(reason) ? { reason } : {}),
+      flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions',
+      flow_version: flowVersion(),
+    });
+  },
+
+  // The onboarding "Link your bank?" step. Closed enums only: no bank name,
+  // no ids, no error text.
+  onboardingBankInvite: (props: {
+    action: 'viewed' | 'link_tapped' | 'skipped' | 'linked' | 'failed' | 'not_shown';
+    reason?: OnboardingBankInviteReason;
+  }) => {
+    const { reason, ...rest } = props;
+    track('onboarding_bank_invite', {
+      ...rest,
+      ...(isOnboardingBankInviteReason(reason) ? { reason } : {}),
       flow_variant: onboardingVariant === 'swipe' ? 'swipe' : 'questions',
       flow_version: flowVersion(),
     });
@@ -736,11 +779,12 @@ export const Analytics = {
   atlasLimitReached: () => track('atlas_limit_reached'),
 
   // ── Free scan gift popup (2026-10-07) ──────────────────────────────────────
-  // The one-time Home popup telling a free account it has 1 free scan. Funnel:
-  // shown → used (opened the scanner) | dismissed.
-  scanGiftShown: () => track('scan_gift_shown'),
-  scanGiftUsed: () => track('scan_gift_used'),
-  scanGiftDismissed: () => track('scan_gift_dismissed'),
+  // The one-time Home announcement of the free-scan allowance (campaign
+  // scan_allowance_3_v1). Funnel: shown → used (opened the scanner) | dismissed.
+  // Optional variant ('unlocked' | 'remaining') and remaining-scan count.
+  scanGiftShown: (props?: { variant?: string; remaining?: number }) => track('scan_gift_shown', props),
+  scanGiftUsed: (props?: { variant?: string; remaining?: number }) => track('scan_gift_used', props),
+  scanGiftDismissed: (props?: { variant?: string; remaining?: number }) => track('scan_gift_dismissed', props),
 
   // ── "Roast Me" (2026-08-08) ────────────────────────────────────────────────
   // The shareable Atlas moment: a brutally funny read of the user's real

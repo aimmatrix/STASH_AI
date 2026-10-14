@@ -72,7 +72,7 @@ import {
     THINKING_FILLER_DELAY_MS,
     FINANCE_PROP_DELAY_MS,
 } from '../lib/solonCall';
-import { resolveLanguage } from '../lib/languageService';
+import { resolveLanguage, onLanguageChange, getLanguageAccount } from '../lib/languageService';
 import { DEFAULT_LANGUAGE, type LanguageCode } from '../constants/i18n/languages';
 import {
     buildVoiceAccessibilityAnnouncement,
@@ -93,7 +93,7 @@ import {
     stopVoicePlayback,
     subscribeVoicePlaybackEnd,
 } from '../lib/voice/tts';
-import { makeSpeakable } from '../lib/voice/speakableText';
+import { currencyUnitWordsFor, makeSpeakable } from '../lib/voice/speakableText';
 import { probeVoiceSession } from '../lib/voice/voiceSession';
 import { startEarlyTurn, type EarlyTurn } from '../lib/voice/earlyTurn';
 import { getCallGreeting, getVoiceString } from '../lib/voice/voiceStrings';
@@ -113,14 +113,21 @@ const BACKGROUND_END_MS = 3 * 60 * 1000;
 // middle finger with it, needs a store version rated for it.
 const NATIVE_APP_VERSION = readNativeAppVersion();
 
-/** Merchant names only (see buildVocabularyHint): where they shop first, then subscriptions. */
-function buildMerchantVocabulary(ctx: AtlasFinancialContext | null): string[] {
+/**
+ * STT vocabulary hint: the user's currency unit words in the reply language
+ * ("pounds", "pence") first, so Whisper hears a localized amount correctly,
+ * then merchant names (where they shop first, then subscriptions). Units go
+ * first because the hint is capped at 8 terms; they are code-derived words,
+ * never user data, and add at most two terms.
+ */
+function buildMerchantVocabulary(ctx: AtlasFinancialContext | null, language: LanguageCode): string[] {
     const shops = [...(ctx?.merchant_averages ?? [])]
         .sort((a, b) => (b.visits ?? 0) - (a.visits ?? 0))
         .map((m) => m.merchant);
     const subscriptions = (ctx?.subscriptions ?? []).map((sub) => sub.merchant);
-    return [...shops, ...subscriptions]
+    const merchants = [...shops, ...subscriptions]
         .filter((m): m is string => typeof m === 'string' && m.trim().length > 0);
+    return [...currencyUnitWordsFor(ctx?.currency_code, language), ...merchants];
 }
 
 export default function SolonCall() {
@@ -301,6 +308,7 @@ export default function SolonCall() {
     const maybeShowSolonValuePaywallRef = useRef<() => Promise<boolean>>(async () => false);
 
     type SpeakTextOpts = {
+        replyLanguage?: string;
         isGreeting?: boolean;
         /** Filler / still-there prompts — no turn tally or caption card. */
         isPrompt?: boolean;
@@ -768,14 +776,14 @@ export default function SolonCall() {
         try {
             await playVoiceTtsChunked(
                 makeSpeakable(rawText, {
-                    language: languageRef.current,
+                    language: opts.replyLanguage ?? languageRef.current,
                     currencyCode: ctxRef.current?.currency_code,
                 }),
                 {
                     keepRecordingMode: true,
                     persona: 'solon',
                     character: characterRef.current,
-                    language: languageRef.current,
+                    language: opts.replyLanguage ?? languageRef.current,
                     cacheGreeting: isGreeting,
                     skipIf: opts.skipIf,
                     onChunkStart: onChunkStartTracked,
@@ -856,7 +864,7 @@ export default function SolonCall() {
         const feeling = isGreeting ? null : moodForReply({ text: turn.transcript_out, verdict: turn.verdict });
         if (!isGreeting) fingerGateRef.current.reply({ serverSwearing: turn.swearing, mood: feeling?.mood });
         if (feeling?.cue) cueAvatar(feeling.cue);
-        await speakText(turn.transcript_out, { isGreeting, resumeListeningOnEnd: true, mood: feeling?.mood });
+        await speakText(turn.transcript_out, { replyLanguage: turn.reply_language, isGreeting, resumeListeningOnEnd: true, mood: feeling?.mood });
     }, [appendUserEntry, attachSolonReply, cueAvatar, speakText]);
 
     // Run one turn: STT (once) → context-aware Solon → reply, then speak it. A
@@ -903,7 +911,7 @@ export default function SolonCall() {
             try {
                 stt = await transcribeTurnDetailed(uri, durationMs, {
                     language: languageRef.current,
-                    vocabularyHints: buildMerchantVocabulary(ctxRef.current),
+                    vocabularyHints: buildMerchantVocabulary(ctxRef.current, languageRef.current),
                 });
             } catch (err) {
                 // STT failed → there is nothing to retry with; re-listen.
@@ -1003,7 +1011,7 @@ export default function SolonCall() {
                     if (!ctxRef.current && ctxPromiseRef.current) await ctxPromiseRef.current;
                     return transcribeTurnDetailed(clipUri, clipMs, {
                         language: languageRef.current,
-                        vocabularyHints: buildMerchantVocabulary(ctxRef.current),
+                        vocabularyHints: buildMerchantVocabulary(ctxRef.current, languageRef.current),
                     });
                 },
                 startContinuation: (cb, windowMs) => {
@@ -1339,6 +1347,19 @@ export default function SolonCall() {
     }, [abandonEarlyTurn, clearPlaybackEndSub, clearRetryTimer, maybeShowSolonValuePaywall, navigateOut, persistTranscript]);
 
     useEffect(() => { handleEndCallRef.current = handleEndCall; }, [handleEndCall]);
+    useEffect(() => onLanguageChange(resolved => {
+        if (userId && getLanguageAccount() !== userId) {
+            activeRef.current = false;
+            ctxRef.current = null;
+            navigateOut(); // unmount teardown stops microphone, playback, and old context
+            return;
+        }
+        if (languageRef.current === resolved.code) return;
+        languageRef.current = resolved.code;
+        clearRetryTimer();
+        abandonEarlyTurn();
+        void stopVoicePlayback().catch(() => {});
+    }), [userId, navigateOut, clearRetryTimer, abandonEarlyTurn]);
     useEffect(() => { maybeShowSolonValuePaywallRef.current = maybeShowSolonValuePaywall; }, [maybeShowSolonValuePaywall]);
 
     // Swipe-down modal dismiss runs the same end-of-call paywall path as End call.

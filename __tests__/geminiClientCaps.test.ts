@@ -387,11 +387,11 @@ describe('chat (Whisper) request', () => {
         expect(body.payload.client_build).toEqual(currentClientBuild());
     });
 
-    it('leaves the payday caller payload unchanged (no caps, no build)', async () => {
+    it('adds the resolved language to the payday payload (no caps, no build)', async () => {
         invokeMock.mockResolvedValue({ data: { result: 'Nice payday.' }, error: null } as never);
 
         await getFinancialAdvice([], '', 'The user just received their payday of £500');
 
-        expect(Object.keys(lastBody().payload).sort()).toEqual(['history', 'userContext', 'userMessage']);
+        expect(Object.keys(lastBody().payload).sort()).toEqual(['history', 'language', 'userContext', 'userMessage']);
     });
 });

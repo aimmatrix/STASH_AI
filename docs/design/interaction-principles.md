@@ -30,7 +30,11 @@ everyday task after setup, or recovery when the task is blocked. Read-only detai
 and navigation screens do not need a fabricated submit button. A modal has its
 own action hierarchy while the underlying screen is inaccessible.
 
-Preserve the dashboard's compact horizontal shortcuts. Do not replace them with
+Preserve the dashboard's compact horizontal shortcuts. Two of them take
+screenshots, so each is named for its outcome: **Scan transactions** logs rows
+from bank-app screenshots (`/scan-expenses`), **Analyse statement** reviews
+spending, builds a budget and finds bills (the statement sheet). The how and the
+Pro rule live on the screen each opens, which links quietly to the other. Do not replace them with
 a long expanded "More money tools" menu: the user prefers the previous compact
 layout, which keeps the money overview in view. Use disclosures for optional form
 fields where they shorten the task, rather than collecting every destination in
@@ -41,7 +45,7 @@ one tall list.
 Both logging surfaces render one form, `components/ExpenseEntry.tsx` (design:
 "Add Expense Redesign", option A, 2026-09-19). The amount is the hero and the
 decimal pad is up as soon as the sheet opens, because most logs are one coffee,
-not a batch. Two small cards above it, **Scan bank app** and **Scan receipt**,
+not a batch. Two small cards above it, **Scan transactions** and **Scan receipt**,
 keep the fast path one tap away without competing with **Save expense**, the
 only filled button, at the bottom. The receipt card renders only once a receipt
 scan handler exists. Category and Pay from are rows that show the chosen value

@@ -58,6 +58,7 @@ export type ForecastCardStatus = 'ok' | 'runs_out' | 'zone' | 'below_zero';
 export interface UpcomingHit {
     date: Date;
     label: string;
+    labelIsUiKey?: boolean;
     /** Signed: outflows negative, income positive. */
     amount: number;
 }
@@ -211,7 +212,7 @@ function paydayIncomeEvents(opts: {
         // the same salary twice a few days apart.
         const minGapMs = (CADENCE_DAYS[cycle.cadence] / 2) * MS_PER_DAY;
         if (lastPaydayMs === null || payday.getTime() - lastPaydayMs >= minGapMs) {
-            events.push({ date: payday, amount, label: 'Payday', confidence });
+            events.push({ date: payday, amount, label: 'Payday', labelIsUiKey: true, confidence });
             lastPaydayMs = payday.getTime();
         }
         cursor = addDays(payday, 1);
@@ -306,7 +307,7 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
     const upcoming: UpcomingHit[] = [];
     for (const point of forecast.points) {
         for (const event of point.events) {
-            upcoming.push({ date: point.date, label: event.label, amount: event.amount });
+            upcoming.push({ date: point.date, label: event.label, amount: event.amount, ...(event.labelIsUiKey ? { labelIsUiKey: true } : {}) });
             if (upcoming.length >= MAX_UPCOMING) break;
         }
         if (upcoming.length >= MAX_UPCOMING) break;

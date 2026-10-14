@@ -9,7 +9,7 @@
 // native Pressable, which paints static styles correctly. Drop-in replacement:
 // import { Pressable } from '../components/Pressable' instead of 'react-native'.
 
-import React, { forwardRef, useCallback, useState } from 'react';
+import React, { forwardRef, useCallback, useState, useSyncExternalStore } from 'react';
 import {
     Pressable as RNPressable,
     type GestureResponderEvent,
@@ -17,13 +17,14 @@ import {
     type PressableStateCallbackType,
     type View,
 } from 'react-native';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { translateUiString, subscribeActiveLanguage, getActiveTranslationLanguage } from '../lib/i18n/translationStore';
 
 const trA11y = (s: string | undefined): string | undefined =>
     typeof s === 'string' ? translateUiString(s) : s;
 
 export const Pressable = forwardRef<View, PressableProps>(
-    ({ style, children, onPressIn, onPressOut, onHoverIn, onHoverOut, accessibilityLabel, ...props }, ref) => {
+    ({ style, children, onPressIn, onPressOut, onHoverIn, onHoverOut, accessibilityLabel, accessibilityHint, ...props }, ref) => {
+        useSyncExternalStore(subscribeActiveLanguage, getActiveTranslationLanguage, getActiveTranslationLanguage);
         const [pressed, setPressed] = useState(false);
         const [hovered, setHovered] = useState(false);
 
@@ -72,6 +73,7 @@ export const Pressable = forwardRef<View, PressableProps>(
                 ref={ref}
                 {...props}
                 accessibilityLabel={trA11y(accessibilityLabel)}
+                accessibilityHint={trA11y(accessibilityHint)}
                 style={resolvedStyle}
                 onPressIn={handlePressIn}
                 onPressOut={handlePressOut}

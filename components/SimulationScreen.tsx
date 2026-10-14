@@ -233,6 +233,7 @@ export function SimulationScreen() {
                 affordability_status: deriveSimulationStatus(raw.is_affordable, raw.ai_whisper),
             });
         } catch (caught) {
+            if ((caught as Error)?.name === 'AbortError') return;
             if (id !== requestIdRef.current) return;
             // Keep the question editable; a missing balance, date or failed data
             // load is not a financial verdict and never looks like a shortfall.

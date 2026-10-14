@@ -16,13 +16,14 @@ import { newLocalId } from './expenseJourney';
 import { bumpLoggingStreak } from './loggingStreak';
 import { claimReferrerRewardOnce } from './referral';
 import { buildKey, invalidate } from './cache/persistentCache';
-import { invokeGeminiProxy } from './gemini_v2';
+import { invokeGeminiProxyRaw } from './gemini_v2';
 import { enqueue, flushQueueSafe, isPermanentFailure, type OfflineTransaction } from './offlineQueue';
 import { emitDashboardInvalidate } from './offlineEvents';
 import { flagDuplicates, parseScanResult, parseScanBalance, scanResponseShape, duplicateFetchSinceISO, SCAN_MAX_ROWS, type ScanBalance, type ScanDirection, type ScannedTransaction } from './scanParsing';
 import { advanceSubscriptionIfMatch } from './subscriptionBilling';
 import { maybeSweepRoundupBatch } from './roundupSweep';
 import { deletePickerCacheCopies } from './pickerCache';
+import { classifyScanGateError, mintScanRequestId, parseFreeScanInfo, type FreeScanInfo } from './scanRequest';
 import { supabase } from './supabase';
 import { STATEMENT_SCAN_SOURCE } from './transactionSource';
 import { isDuplicateTxnInsertError, mintTxnExternalId, txnExternalIdForLocalId } from './txnIdempotency';
@@ -30,6 +31,10 @@ import { currencyCodeField, knownWalletCurrency, resolveWalletCurrency } from '.
 import { getManualWalletBalance } from './wallet';
 
 export type { ScanBalance };
+export {
+    SCAN_CONFLICT_ERROR, SCAN_EXPIRED_ERROR, SCAN_PENDING_ERROR, classifyScanGateError, mintScanRequestId, parseFreeScanInfo,
+    type FreeScanInfo, type ScanGateFailure,
+} from './scanRequest';
 
 export const MAX_SCAN_SCREENSHOTS = 6;
 // gemini-proxy rejects images over ~5MB binary (7M base64 chars).
@@ -167,6 +172,10 @@ export interface ScanOutcome {
     rows: ScannedTransaction[];
     /** The balance the screenshot showed, when the model reported one. */
     balance: ScanBalance | null;
+    /** The server's free-scan count after this attempt (free accounts, newer servers only). */
+    freeScan?: FreeScanInfo | null;
+    /** The request id this outcome was produced under (see ScanOptions). */
+    requestId?: string;
     /**
      * Analytics only: how the model's reply looked (lib/scanParsing.ts
      * scanResponseShape), so "nothing found" and "couldn't understand the
@@ -180,26 +189,53 @@ export interface ScanOutcome {
     droppedInvalid?: number;
 }
 
+export interface ScanOptions {
+    /**
+     * The attempt's request id. Reuse the SAME id to retry the same images
+     * (network drop, timeout, 5xx): the server dedupes and never charges twice.
+     * A new pick gets a new id. Minted here when omitted.
+     */
+    requestId?: string;
+    /** Called when a request-id conflict made this call mint a new id, so the caller retries with the new one. */
+    onRequestIdChange?: (requestId: string) => void;
+}
+
 /**
  * Send the screenshots through gemini-proxy and return validated rows with
  * duplicate flags against transactions since DUPLICATE_WINDOW_DAYS before the
  * earliest scanned charge (not a fixed lookback — see duplicateFetchSinceISO),
- * plus the balance shown on the screenshot (null from an older server).
+ * plus the balance shown on the screenshot (null from an older server) and,
+ * for free accounts, the server's free-scan count.
  * Throws gemini_v2 sentinel errors (PRO_REQUIRED / RATE_LIMIT / AUTH_ERROR…)
- * for the screen to map to copy.
+ * for the screen to map to copy; classifyScanGateError names the 402 / 409s.
+ * A 409 request conflict is retried ONCE here under a fresh request id.
  */
 export async function scanTransactionScreenshotsWithBalance(
     userId: string,
     images: PickedScreenshot[],
     currencyCode: string,
+    options: ScanOptions = {},
 ): Promise<ScanOutcome> {
     const todayISO = localTodayISO();
-    const result: unknown = await invokeGeminiProxy('scan_transactions', {
+    let requestId = options.requestId || mintScanRequestId();
+    const send = (id: string) => invokeGeminiProxyRaw('scan_transactions', {
         images: images.map((img) => ({ data: img.base64, mimeType: img.mimeType })),
         currencyCode,
         todayISO,
+        scan_request_id: id,
     });
-    // invokeGeminiProxy returns the model text; tolerate an already-parsed object.
+    let response: { result: string; data: unknown };
+    try {
+        response = await send(requestId);
+    } catch (err) {
+        if (classifyScanGateError(err) !== 'conflict') throw err;
+        requestId = mintScanRequestId();
+        options.onRequestIdChange?.(requestId);
+        response = await send(requestId);
+    }
+    const result: unknown = response.result;
+    const freeScan = parseFreeScanInfo(response.data);
+    // The model text; tolerate an already-parsed object.
     const raw = typeof result === 'string' ? result : result == null ? '' : JSON.stringify(result);
 
     const balance = parseScanBalance(raw);
@@ -217,7 +253,7 @@ export async function scanTransactionScreenshotsWithBalance(
     } catch {
         // stays 'unknown'
     }
-    if (rows.length === 0) return { rows, balance, ...shape };
+    if (rows.length === 0) return { rows, balance, freeScan, requestId, ...shape };
 
     // Best-effort duplicate check against recent history — a fetch failure
     // should never block the scan, it just means no history flags.
@@ -230,9 +266,9 @@ export async function scanTransactionScreenshotsWithBalance(
             .gte('created_at', since)
             .order('created_at', { ascending: false })
             .limit(200);
-        return { rows: flagDuplicates(rows, data ?? []), balance, ...shape };
+        return { rows: flagDuplicates(rows, data ?? []), balance, freeScan, requestId, ...shape };
     } catch {
-        return { rows, balance, ...shape };
+        return { rows, balance, freeScan, requestId, ...shape };
     }
 }
 
@@ -241,8 +277,9 @@ export async function scanTransactionScreenshots(
     userId: string,
     images: PickedScreenshot[],
     currencyCode: string,
+    options: ScanOptions = {},
 ): Promise<ScannedTransaction[]> {
-    return (await scanTransactionScreenshotsWithBalance(userId, images, currencyCode)).rows;
+    return (await scanTransactionScreenshotsWithBalance(userId, images, currencyCode, options)).rows;
 }
 
 export interface ApplyRow extends ScannedTransaction {

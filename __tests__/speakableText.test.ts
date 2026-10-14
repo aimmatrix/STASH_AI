@@ -2,12 +2,14 @@
 // read money correctly (pounds/pence for GBP, not dollars/cents).
 
 import {
+    currencyUnitWordsFor,
     expandCurrencyAmounts,
     expandCurrencyRanges,
     expandPercentages,
     fixMinorUnitWords,
     makeSpeakable,
     normalizeCommaDecimals,
+    normalizeMoneyNotation,
     stripMarkdown,
 } from '../lib/voice/speakableText';
 
@@ -357,5 +359,54 @@ describe('makeSpeakable — percent word survives the minor-unit fix', () => {
         // after it, or "40 pour cent" would become "40 pour penny" for a GBP user.
         expect(makeSpeakable('40%', { language: 'fr', currencyCode: 'GBP' }))
             .toBe('40 pour cent');
+    });
+});
+
+describe('fixMinorUnitWords — other cent-currencies named in the text', () => {
+    it('keeps euro cents for a GBP user', () => {
+        expect(fixMinorUnitWords('The €2.50 item and 20 cents', 'GBP')).toBe('The €2.50 item and 20 cents');
+        expect(fixMinorUnitWords('3 euros and 40 cents', 'GBP')).toBe('3 euros and 40 cents');
+        expect(fixMinorUnitWords('CA$3 and 40 cents', 'GBP')).toBe('CA$3 and 40 cents');
+    });
+
+    it('still rewrites stray cents when nothing else is named', () => {
+        expect(fixMinorUnitWords('£3 and 40 cents', 'GBP')).toBe('£3 and 40 pence');
+    });
+
+    it('the user\'s own cent-currency never blocks the localized word', () => {
+        expect(fixMinorUnitWords('€3 y 40 cents', 'EUR', 'es')).toBe('€3 y 40 céntimos');
+    });
+});
+
+describe('normalizeMoneyNotation', () => {
+    it('writes every form as symbol + dot decimal', () => {
+        expect(normalizeMoneyNotation('EUR 0.86 and 5,99 € and 1.234,56 € and 12.50 euros'))
+            .toBe('€0.86 and €5.99 and €1,234.56 and €12.50');
+    });
+
+    it('is idempotent', () => {
+        const once = normalizeMoneyNotation('GBP 5.99, 5,99 €, OMR 1.250, 10-20 €');
+        expect(normalizeMoneyNotation(once)).toBe(once);
+    });
+});
+
+describe('currencyUnitWordsFor', () => {
+    it('returns plural major + minor words in the reply language', () => {
+        expect(currencyUnitWordsFor('GBP', 'en')).toEqual(['pounds', 'pence']);
+        expect(currencyUnitWordsFor('EUR', 'nl')).toEqual(['euro', 'cent']);
+        expect(currencyUnitWordsFor('GBP', 'nl')).toEqual(['ponden', 'pence']);
+        expect(currencyUnitWordsFor('OMR', 'en')).toEqual(['rials', 'baisa']);
+        expect(currencyUnitWordsFor('egp', 'en')).toEqual(['Egyptian pounds', 'piastres']);
+    });
+
+    it('collapses duplicates and handles missing or unknown codes', () => {
+        expect(currencyUnitWordsFor('NGN', 'en')).toEqual(['naira', 'kobo']);
+        expect(currencyUnitWordsFor('', 'en')).toEqual([]);
+        expect(currencyUnitWordsFor(undefined, 'en')).toEqual([]);
+        expect(currencyUnitWordsFor('XYZ', 'en')).toEqual([]);
+    });
+
+    it('falls back to English for an unsupported language', () => {
+        expect(currencyUnitWordsFor('GBP', 'xx')).toEqual(['pounds', 'pence']);
     });
 });

@@ -40,12 +40,15 @@ function translateChildren(children: React.ReactNode): React.ReactNode {
 export type AppTextProps = TextProps & { translate?: boolean };
 
 export const Text = forwardRef<React.ComponentRef<typeof RNText>, AppTextProps>(
-    ({ children, translate, ...props }, ref) => {
+    ({ children, translate, accessibilityLabel, accessibilityHint, ...props }, ref) => {
         // Re-render this Text whenever the active language changes.
         useSyncExternalStore(subscribeActiveLanguage, getActiveTranslationLanguage, getActiveTranslationLanguage);
         const content = translate === false ? children : translateChildren(children);
         return (
-            <RNText ref={ref} {...props}>
+            <RNText ref={ref} {...props}
+                accessibilityLabel={translate === false || !accessibilityLabel ? accessibilityLabel : translateUiString(accessibilityLabel)}
+                accessibilityHint={translate === false || !accessibilityHint ? accessibilityHint : translateUiString(accessibilityHint)}
+            >
                 {content}
             </RNText>
         );

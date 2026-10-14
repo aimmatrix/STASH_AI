@@ -115,6 +115,18 @@ export function entryScanRow(
     return { scanLocked: true, scanPending: false };
 }
 
+/**
+ * Is the free-scan count known (the cache or this copy of useScanAccess)? The
+ * lock link opens a sheet that says "You've used your free scans" only when it
+ * is: unknown (offline, no cache) is neutral, never "used".
+ */
+export function entryScanCountKnown(
+    access: { freeLeft: number | null },
+    cachedFreeLeft: number | null,
+): boolean {
+    return (cachedFreeLeft ?? access.freeLeft) !== null;
+}
+
 const WALLET_ID = null;
 /** English source key (constants/i18n/scanAccessStrings.ts). */
 const SCAN_WITH_PRO = 'Tired of typing? Screenshot it with Pro';
@@ -165,7 +177,7 @@ export function ExpenseEntry({
             {receiptStatus !== 'reading' && (!scanLocked || canSpeak) && <View>
                 <View style={styles.scanRow}>
                     {!scanLocked && <>
-                        <ScanCard ph-label="expense.scan-bank-app" icon={<Smartphone size={18} color={accent.light} />} label="Scan bank app" onPress={onScanBankApp} disabled={!isOnline || scanPending} />
+                        <ScanCard ph-label="expense.scan-bank-app" icon={<Smartphone size={18} color={accent.light} />} label="Scan transactions" onPress={onScanBankApp} disabled={!isOnline || scanPending} />
                         {onScanReceipt ? (
                             <ScanCard ph-label="expense.scan-receipt" icon={<Receipt size={18} color={accent.light} />} label="Scan receipt" onPress={onScanReceipt} disabled={!isOnline || scanPending} />
                         ) : null}

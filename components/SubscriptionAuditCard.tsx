@@ -17,7 +17,7 @@ import { getSubscriptionStatus } from '../lib/subscription';
 import { Analytics } from '../lib/analytics';
 import { useInsightAction } from '../hooks/useInsightAction';
 import { translateUiString } from '../lib/i18n/translationStore';
-import { buildSubscriptionAlternativeAskSeed, type InsightAction } from '../lib/insightActions';
+import { buildSubscriptionAlternativeAskSeed, SUBSCRIPTION_AUDIT_INTENT_IDS, type InsightAction } from '../lib/insightActions';
 import { isForeignCurrencyRow, monthlyAmountOf, monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
 import { supabase } from '../lib/supabase';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
@@ -59,25 +59,29 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                 merchant: item.merchant,
                 amount: monthlyAmount,
                 currencySymbol,
+                currencyCode,
                 category: item.category,
                 verdict: item.verdict,
                 reason: item.reason,
                 hasDuplicate,
                 alternatives: item.alternatives,
                 nextStep: item.nextStep,
+                // Sentences translate first; merchant, amount and the server's
+                // reason / next step are filled in afterwards.
+                translate: translateUiString,
             });
             const label = isCut
                 ? translateUiString('Help me cancel this')
                 : item.verdict === 'renegotiate'
                     ? translateUiString('Lower this cost')
                     : translateUiString('Check cheaper options');
-            const action: InsightAction = { type: 'ask_atlas', label, askSeed };
+            const action: InsightAction = { type: 'ask_atlas', label, askSeed, intentId: SUBSCRIPTION_AUDIT_INTENT_IDS[item.verdict] };
             // Analytics: both the generic insight_action_tapped (via dispatchInsightAction)
             // and the sub-audit-specific sub_audit_action_tapped.
             Analytics.subAuditActionTapped({ suggestion: item.verdict });
             dispatchInsightAction(action, 'subscription_audit');
         },
-        [dispatchInsightAction, subscriptions, currencySymbol],
+        [dispatchInsightAction, subscriptions, currencySymbol, currencyCode],
     );
 
     useEffect(() => {

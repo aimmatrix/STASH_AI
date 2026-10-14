@@ -1,16 +1,19 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { I18nManager } from 'react-native';
+import { AppState } from 'react-native';
 import { DEFAULT_LANGUAGE, isRtlLanguage, type LanguageCode } from '../constants/i18n/languages';
 import { STRINGS, EN_STRINGS, hasStringKey, type StringKey } from '../constants/i18n/strings';
+import { useNetwork } from './NetworkContext';
 import { useIncomeMode } from '../hooks/useIncomeMode';
 import {
     getCachedLanguage,
     onLanguageChange,
     resolveLanguage,
-    setUserLanguageOverride,
+    setLanguageAccount,
 } from '../lib/languageService';
 import { supabase } from '../lib/supabase';
 import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
+import { subscribeToProfileChanges } from '../lib/profileEvents';
+import { selectLanguage } from '../lib/i18n/selectLanguage';
 import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
 
 // Mirrors context/CurrencyContext.tsx. Holds the active UI language, persists the
@@ -70,6 +73,8 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return initial;
     });
     const [loading, setLoading] = useState(true);
+    const { isOnline } = useNetwork();
+    useEffect(() => { if (isOnline) void resolveLanguage(); }, [isOnline]);
 
     // Resolve on mount (override → profile → device → default) and subscribe to
     // changes published by languageService (e.g. after sign-in re-resolution).
@@ -89,10 +94,16 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // Re-resolve whenever auth state changes so a signed-in user's saved language
     // takes over from the device default (mirrors CurrencyContext.fetchCurrency).
     useEffect(() => {
-        const { data: sub } = supabase.auth.onAuthStateChange(() => {
-            resolveLanguage().catch(() => { /* best-effort */ });
+        const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+            setLanguageAccount(session?.user?.id ?? null, _event === 'SIGNED_IN' || _event === 'SIGNED_OUT');
+            // Supabase warns against awaiting its APIs inside an auth callback.
+            void Promise.resolve().then(() => resolveLanguage());
         });
-        return () => sub.subscription.unsubscribe();
+        const profileChange = subscribeToProfileChanges(() => { void resolveLanguage(); });
+        const foreground = AppState.addEventListener('change', state => {
+            if (state === 'active') void resolveLanguage();
+        });
+        return () => { sub.subscription.unsubscribe(); foreground.remove(); profileChange(); };
     }, []);
 
     // Stable identity: reads only its argument + stable setters.
@@ -106,26 +117,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // time — re-write NOW so the widget switches language with the app
         // instead of on the next dashboard derivation.
         void refreshWidgetSnapshot();
-        try {
-            await setUserLanguageOverride(code);
-
-            const { data: { user } } = await supabase.auth.getUser();
-            if (user) {
-                const { error } = await supabase
-                    .from('profiles')
-                    .update({ language: code })
-                    .eq('id', user.id);
-                if (error) console.error('Error updating language in Supabase:', error);
-            }
-
-            // Note: full RTL layout flip (I18nManager.forceRTL) requires an app
-            // reload to take effect on native, so we do NOT force it live here —
-            // text still renders correctly LTR. Apply forceRTL at startup based on
-            // the resolved language if/when full RTL layout is rolled out.
-            void I18nManager;
-        } catch (error) {
-            console.error('Error setting language:', error);
-        }
+        await selectLanguage(code);
     }, []);
 
     const t = useCallback(

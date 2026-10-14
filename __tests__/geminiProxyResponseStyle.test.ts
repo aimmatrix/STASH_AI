@@ -301,9 +301,18 @@ describe('conversational AI response style', () => {
         expect(assistantSource).toContain("const showStarters = !queuedAsk && messages.length <= 1 && !sending && !inputText.trim();");
         expect(assistantSource).toContain("testID={persona === 'solon' ? 'solon-prompt-strip' : 'atlas-prompt-strip'}");
         // Starters hand over the keyboard mid-sentence; questions auto-send.
-        expect(assistantSource).toContain("{ label: 'Should I buy…', text: 'Should I buy ', starter: true }");
-        expect(assistantSource).toContain("{ label: 'I just spent…', text: 'I just spent ', starter: true }");
-        expect(assistantSource).toContain("{ label: 'How am I doing this month?', text: 'How am I doing this month?', starter: false }");
+        // The rows now live in lib/atlasStarters.ts under stable ids.
+        const { startersFor } = require('../lib/atlasStarters') as typeof import('../lib/atlasStarters');
+        const solon = startersFor('solon');
+        const byId = (id: string) => solon.find((s) => s.id === id);
+        expect(byId('solon.should_i_buy')).toMatchObject({ kind: 'prefill', labelEn: 'Should I buy…', textEn: 'Should I buy ' });
+        expect(byId('solon.just_spent')).toMatchObject({ kind: 'prefill', labelEn: 'I just spent…', textEn: 'I just spent ' });
+        expect(byId('solon.how_am_i_doing')).toMatchObject({
+            kind: 'send',
+            labelEn: 'How am I doing this month?',
+            textEn: 'How am I doing this month?',
+        });
+        // The prefill branch still hands the user the keyboard.
         expect(assistantSource).toContain('requestAnimationFrame(() => composerRef.current?.focus());');
     });
 
