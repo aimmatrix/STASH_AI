@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
-import { resolveLanguage, setUserLanguageOverride, getCachedLanguage, captureLanguageRequest, assertLanguageRequestCurrent, setLanguageAccount } from '../lib/languageService';
+import { resolveLanguage, setUserLanguageOverride, getCachedLanguage, captureLanguageRequest, assertLanguageRequestCurrent, setLanguageAccount, withLanguageRequest } from '../lib/languageService';
 
 jest.mock('../lib/supabase', () => ({ supabase: { auth: { getSession: jest.fn() }, from: jest.fn() } }));
 jest.mock('expo-localization', () => ({ getLocales: () => [{ languageCode: 'en' }] }));
@@ -111,4 +111,26 @@ it('times out a stalled profile save, retains the local choice, and lets a retry
         expect(getCachedLanguage()?.code).toBe('fr');
         expect(await AsyncStorage.getItem('@stashai:language:v2:fixture-a:pending')).toBeNull();
     } finally { jest.useRealTimers(); }
+});
+
+
+it('does not install context built before a same-account reauthentication', async () => {
+    await resolveLanguage();
+    let finish!: () => void;
+    const install = jest.fn();
+    const build = withLanguageRequest(() => new Promise<{ balance: number }>(resolve => {
+        finish = () => resolve({ balance: 123.45 });
+    })).then(install);
+    const rejected = expect(build).rejects.toMatchObject({ name: 'AbortError' });
+    await Promise.resolve();
+    setLanguageAccount('fixture-a', true);
+    finish();
+    await rejected;
+    expect(install).not.toHaveBeenCalled();
+});
+
+it('installs context built wholly within the current account and language', async () => {
+    await resolveLanguage();
+    await expect(withLanguageRequest(async request => ({ accountId: request.accountId, code: request.code, currency: 'GBP', balance: 123.45 })))
+        .resolves.toEqual({ accountId: 'fixture-a', code: 'nl', currency: 'GBP', balance: 123.45 });
 });

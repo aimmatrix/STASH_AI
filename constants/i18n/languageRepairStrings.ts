@@ -290,10 +290,12 @@ export const LANGUAGE_REPAIR_UI_STRINGS = [
   "Tap Forget below to delete it from Atlas memory.",
   "The card covers {first}. Tell me to log {rest} next, or add it with + on the Dashboard.",
   "The card covers {first}. Tell me to log {rest} next, or add them with + on the Dashboard.",
-  "Your {service} username"
+  "Your {service} username",
+  "New to Stash?"
 ] as const;
 export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "New to Stash?": "هل أنت جديد في Stash؟",
     "Goal deadline": "موعد الهدف",
     "Scheduled payments only. Everyday spending is not included.": "الدفعات المجدولة فقط. لا تشمل المصروفات اليومية.",
     "Edit funding dates and rent instalments": "عدّل مواعيد الدخل ودفعات الإيجار",
@@ -586,6 +588,7 @@ export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "Your {service} username": "اسم مستخدمك في {service}"
   },
   "de": {
+    "New to Stash?": "Neu bei Stash?",
     "Goal deadline": "Zieldatum",
     "Scheduled payments only. Everyday spending is not included.": "Nur geplante Zahlungen. Alltagsausgaben sind nicht enthalten.",
     "Edit funding dates and rent instalments": "Einkommenstermine und Mietzahlungen bearbeiten",
@@ -878,6 +881,7 @@ export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "Your {service} username": "Dein Benutzername bei {service}"
   },
   "fr": {
+    "New to Stash?": "Tu découvres Stash ?",
     "Goal deadline": "Date limite de l’objectif",
     "Scheduled payments only. Everyday spending is not included.": "Uniquement les paiements prévus. Les dépenses courantes ne sont pas incluses.",
     "Edit funding dates and rent instalments": "Modifier les dates de revenus et les échéances de loyer",
@@ -1170,6 +1174,7 @@ export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "Your {service} username": "Ton nom d’utilisateur {service}"
   },
   "es": {
+    "New to Stash?": "¿Es tu primera vez en Stash?",
     "Goal deadline": "Fecha límite del objetivo",
     "Scheduled payments only. Everyday spending is not included.": "Solo pagos programados. No incluye los gastos del día a día.",
     "Edit funding dates and rent instalments": "Editar fechas de ingresos y pagos del alquiler",
@@ -1462,6 +1467,7 @@ export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "Your {service} username": "Tu nombre de usuario de {service}"
   },
   "it": {
+    "New to Stash?": "È la tua prima volta su Stash?",
     "Goal deadline": "Scadenza dell’obiettivo",
     "Scheduled payments only. Everyday spending is not included.": "Solo pagamenti programmati. Le spese quotidiane non sono incluse.",
     "Edit funding dates and rent instalments": "Modifica le date delle entrate e le rate dell’affitto",
@@ -1754,6 +1760,7 @@ export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "Your {service} username": "Il tuo nome utente {service}"
   },
   "nl": {
+    "New to Stash?": "Nieuw bij Stash?",
     "Goal deadline": "Einddatum spaardoel",
     "Scheduled payments only. Everyday spending is not included.": "Alleen geplande betalingen. Dagelijkse uitgaven zijn niet meegerekend.",
     "Edit funding dates and rent instalments": "Inkomensdatums en huurtermijnen aanpassen",
@@ -2046,6 +2053,7 @@ export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "Your {service} username": "Je gebruikersnaam voor {service}"
   },
   "tr": {
+    "New to Stash?": "Stash’te yeni misin?",
     "Goal deadline": "Hedef tarihi",
     "Scheduled payments only. Everyday spending is not included.": "Yalnızca planlanmış ödemeler. Günlük harcamalar dahil değildir.",
     "Edit funding dates and rent instalments": "Gelir tarihlerini ve kira taksitlerini düzenle",

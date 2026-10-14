@@ -342,7 +342,7 @@ export function AuthFooter({
 }) {
     return (
         <View style={styles.footer}>
-            <Text style={styles.footerText}>{prompt} </Text>
+            <Text style={styles.footerText}>{prompt}</Text>
             <Pressable onPress={onPress} hitSlop={8} accessibilityRole="link" accessibilityLabel={action}>
                 <Text style={styles.footerLink}>{action}</Text>
             </Pressable>

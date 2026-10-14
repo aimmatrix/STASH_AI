@@ -22,7 +22,7 @@ import { ScreenOverlay } from '../../components/ScreenOverlay';
 import { ProUpsellPanel } from '../../components/ProUpsellPanel';
 import { useProUpsellSheet } from '../../components/ProUpsellSheet';
 import { TextInput } from '../../components/TextInput';
-import { onLanguageChange, captureLanguageRequest, assertLanguageRequestCurrent } from '../../lib/languageService';
+import { onLanguageChange, captureLanguageRequest, assertLanguageRequestCurrent, type LanguageRequest } from '../../lib/languageService';
 import { Text } from '../../components/Text';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { useNetwork } from '../../context/NetworkContext';
@@ -780,8 +780,22 @@ export default function Chat() {
             activeRequestRef.current?.abort();
         };
     }, []);
+    const contextRequestRef = useRef<LanguageRequest | null>(null);
+    const refreshContextRef = useRef<(() => Promise<void>) | null>(null);
     useEffect(() => onLanguageChange(() => {
         activeRequestRef.current?.abort();
+        contextRequestRef.current = null;
+        contextGenRef.current++;
+        contextInFlightRef.current = null;
+        contextOwnerRef.current = null;
+        contextJsonRef.current = null;
+        setContext(null);
+        setGoalRefs([]);
+        setIsPro(null);
+        setAtlasIntroVisible(false);
+        setAtlasIntroChecked(false);
+        setSolonFreeCallAvailable(false);
+        void refreshContextRef.current?.();
     }), []);
     const bumpIdle = useCallback(() => {
         if (isMountedRef.current) setSendIdleTick((n) => n + 1);
@@ -1218,11 +1232,24 @@ export default function Chat() {
     // Fetch financial context — called on focus and after mutations (e.g. adding a pot)
     // Implementation. `gen` is the generation this call belongs to: every
     // state write below goes through live(), so a result from an older call (or
-    // from another user / persona) can never land after a newer one started.
+    // from another user / persona / language) can never land after a newer one.
     const fetchContextImpl = useCallback(async (gen: number) => {
                 if (!userId) return;
-                const live = () => gen === contextGenRef.current && isMountedRef.current;
-                if (live()) setContextError(false);
+                const request = await captureLanguageRequest();
+                const live = () => {
+                    if (gen !== contextGenRef.current || !isMountedRef.current) return false;
+                    try { assertLanguageRequestCurrent(request); } catch { return false; }
+                    return request.accountId === userId;
+                };
+                const assertCurrentContext = () => {
+                    if (!live()) {
+                        const error = new Error('Context belongs to a superseded session');
+                        error.name = 'AbortError';
+                        throw error;
+                    }
+                };
+                if (!live()) return;
+                setContextError(false);
 
                 // Entitlement resolves independently of the context queries and
                 // gates visible chrome (the Nearby pin's lock). Run it
@@ -1232,8 +1259,10 @@ export default function Chat() {
                 const proRefresh = (async () => {
                     try {
                         const { isPro: proStatus } = await getSubscriptionStatus({ forceSync: true });
+                        assertCurrentContext();
                         setIsPro(proStatus);
                         const atlasStatus = await canUseAtlas();
+                        assertCurrentContext();
                         setAtlasResetAt(atlasStatus.resetAt);
                         if (proStatus) {
                             // Pro user — unlimited, clear any banners
@@ -1243,6 +1272,7 @@ export default function Chat() {
                             const remaining = Math.max(0, atlasStatus.limit - atlasStatus.used);
                             setAtlasRemaining(remaining);
                             const introSeen = await AsyncStorage.getItem(`${ATLAS_INTRO_KEY}_${userId}`);
+                            assertCurrentContext();
                             if (!introSeen) {
                                 setAtlasIntroVisible(true);
                             }
@@ -1255,6 +1285,7 @@ export default function Chat() {
                         // Solon persona surfaces the call button + banner.
                         if (persona === 'solon') {
                             const solon = await canUseSolonCall();
+                            assertCurrentContext();
                             const offer = solon.allowed && solon.isFreeCall;
                             setSolonFreeCallAvailable(offer);
                             if (offer && !solonOfferedRef.current) {
@@ -1266,6 +1297,7 @@ export default function Chat() {
                         }
                     } catch { /* non-fatal */ }
                     // A failed entitlement read must not hold the popup back forever.
+                    try { assertCurrentContext(); } catch { return; }
                     setAtlasIntroChecked(true);
                 })();
 
@@ -1386,6 +1418,7 @@ export default function Chat() {
                     const homeCurrency = resolveCurrencyPair(profile?.currency_symbol, profile?.currency_code);
                     const pots = potsRes.data;
                     const goals = goalsRes; // fetchGoalsForAiContext returns rows directly
+                    assertCurrentContext();
                     setGoalRefs(
                         (goals ?? [])
                             .filter(g => typeof g.id === 'string' && typeof g.name === 'string')
@@ -1820,6 +1853,7 @@ export default function Chat() {
                     );
 
                     if (!live()) return;
+                    contextRequestRef.current = request;
                     commitContext({
                         spendingReviewThreeMonths: historyResult.error || !homeCurrency.code ? undefined : buildSpendingReview(historyTx ?? [], homeCurrency.code, now, 3),
                         spendingReview: historyResult.error || !homeCurrency.code ? undefined : buildSpendingReview(historyTx ?? [], homeCurrency.code, now),
@@ -1939,6 +1973,10 @@ export default function Chat() {
         contextInFlightRef.current = { key, promise };
         return promise;
     }, [userId, persona, fetchContextImpl]);
+    useEffect(() => {
+        refreshContextRef.current = fetchContext;
+        return () => { refreshContextRef.current = null; };
+    }, [fetchContext]);
 
     // Re-fetch whenever the screen gains focus
     useFocusEffect(useCallback(() => { fetchContext(); }, [fetchContext]));
@@ -2520,7 +2558,13 @@ export default function Chat() {
     // both, never neither).
     const executeSend = async (userMessage: string, onAccepted?: () => void) => {
         // Unreachable from sendMessage (it checks first); never a silent no-op.
-        if (!context) {
+        // The context must also belong to this account and the current language.
+        const contextRequest = contextRequestRef.current;
+        let contextCurrent = !!context && !!contextRequest && contextRequest.accountId === user?.id;
+        if (contextCurrent && contextRequest) {
+            try { assertLanguageRequestCurrent(contextRequest); } catch { contextCurrent = false; }
+        }
+        if (!contextCurrent) {
             atlasDiag('send.no_context', { route: persona, convId: currentConversationIdRef.current });
             isSendingRef.current = false; bumpIdle();
             return;
@@ -2614,6 +2658,7 @@ export default function Chat() {
         // below (failed save, cancelled, error reply) clears the stop control,
         // `sending` and the double-tap guard in the `finally` at the end.
         try {
+            assertLanguageRequestCurrent(contextRequest);
             const prep = await prepareAtlasSend<Message>({
                 signal: requestController.signal,
                 conversationId: convId,
@@ -2732,6 +2777,7 @@ export default function Chat() {
                 throwIfRequestCancelled(signal);
                 // Unknown month spend (the loader failed) goes as null and is named in
                 // data_incomplete_fields, never as a fake "£0 spent".
+                assertLanguageRequestCurrent(contextRequest);
                 const spendForModel = chatSpendForModel(context!);
                 // From here a chat, or the free Nearby try, could be spent.
                 requestStarted = true;
