@@ -40,6 +40,7 @@ describe('conditional purchase handoff', () => {
         // The avoid-sentence is load-bearing: dropping it brought the formula back in 5 of 7 dev replies.
         expect(text).toMatch(/Avoid the shared "You can, but only if you are ready\/happy\/prepared" formula/);
         expect(text).toMatch(/Use at most two deciding figures/);
+        expect(text).toMatch(/When the check gives a date it fits or a cheaper price, offer that as the way through/);
         expect(text).toMatch(/Size the drop in words/);
         expect(text).toMatch(/avoid the worn idioms "squeeze" and "tighten your belt"/);
         expect(text).toMatch(/Keep the condition attached to any recommendation/);
