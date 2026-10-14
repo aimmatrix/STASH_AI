@@ -50,7 +50,7 @@ import { isSupportedLanguage } from '../../../constants/i18n/languages';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { supabase } from '../../../lib/supabase';
 import { selectLanguage } from '../../../lib/i18n/selectLanguage';
-import { resolveLanguage } from '../../../lib/languageService';
+import { getLanguageAccount, resolveLanguage, setLanguageAccount, setUserLanguageOverride } from '../../../lib/languageService';
 import { useAuth } from '../../../context/AuthContext';
 import { openGlobalPaywall } from '../../../context/ProStatusContext';
 import {
@@ -210,6 +210,26 @@ export function __resetPlanScreenTracking(): void {
     lastTrackedScreen = null;
 }
 
+/**
+ * Moves the guest's explicit onboarding language onto the durable account that
+ * just signed up. Only for an account that has not finished onboarding (the
+ * same condition under which savePlan writes the plan): an existing account
+ * keeps its own language. Best-effort and never throws: savePlan itself still
+ * writes profiles.language, this only closes the window before that.
+ */
+async function carryGuestLanguage(userId: string, code: string): Promise<void> {
+    try {
+        if (!isSupportedLanguage(code)) return;
+        const { data, error } = await supabase.from('profiles').select('has_completed_onboarding').eq('id', userId).maybeSingle();
+        if (error || !data || (data as { has_completed_onboarding?: boolean | null }).has_completed_onboarding === true) return;
+        // The auth event normally got here first; if not, a choice made now
+        // would be filed under the guest key again.
+        if (getLanguageAccount() !== userId) setLanguageAccount(userId);
+        // Optimistic display is synchronous; the account save runs behind it.
+        void setUserLanguageOverride(code).catch(() => { /* savePlan writes profiles.language too */ });
+    } catch { /* best-effort */ }
+}
+
 export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const router = useRouter();
     const { session, refreshProfile } = useAuth();
@@ -227,7 +247,15 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         let alive = true;
         void (async () => {
             const [storedDraft, resolved] = await Promise.all([readPlanDraft().catch(() => null), resolveLanguage()]);
-            const stored = storedDraft ? { ...storedDraft, languageCode: resolved.code } : null;
+            // A durable account that has not chosen a language yet resolves to
+            // the DEVICE language (the guest's choice is filed under the guest
+            // key). A flow remounted by the sign-in must not let that
+            // overwrite the language the guest picked in this draft; the save
+            // path carries it to the new account.
+            const keepGuestChoice = !!storedDraft && isSupportedLanguage(storedDraft.languageCode) &&
+                (resolved.source === 'device_locale' || resolved.source === 'default') &&
+                !!session?.user && session.user.is_anonymous !== true;
+            const stored = storedDraft ? { ...storedDraft, languageCode: keepGuestChoice ? storedDraft.languageCode : resolved.code } : null;
             if (!alive) return;
             if (stored) {
                 // Resume the recorded variant. A flag change must not throw away an in-flight plan.
@@ -908,6 +936,14 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         // transaction, activate the account or start a streak.
         const written = spends.filter((s) => isValidPlanSpend(s, saveDay)).slice(0, MAX_PLAN_SPENDS);
         try {
+            // The guest chose this language under the guest key; on SIGNED_IN
+            // the language service switched to the account and published the
+            // device language, which would flash (and could render the
+            // username step in the wrong language) until savePlan writes
+            // profiles.language. Carry the explicit choice over now. A NEW
+            // account only: the same not-yet-onboarded check savePlan makes,
+            // so an existing account's own language is never replaced.
+            await carryGuestLanguage(userId, draft.languageCode);
             const saved = await savePlan(userId, toSave, { today: saveDay });
             finished.current = true;
             if (writeTimer.current) clearTimeout(writeTimer.current);

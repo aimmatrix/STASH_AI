@@ -1,4 +1,4 @@
-import { seedFromHandoffParams } from '../lib/atlasHandoffSeeds';
+import { formatPlainAmount, seedFromHandoffParams } from '../lib/atlasHandoffSeeds';
 import { getAutoTranslations } from '../constants/i18n/autoStrings';
 
 const nlTable = getAutoTranslations('nl');
@@ -115,5 +115,39 @@ describe('seedFromHandoffParams', () => {
     it('a throwing translate returns null instead of throwing', () => {
         const r = seedFromHandoffParams({ solonFlag: flag({}) }, { currencySymbol: '£', translate: () => { throw new Error('x'); } });
         expect(r).toBeNull();
+    });
+});
+
+// Amounts use the currency's own minor unit, not a hard-coded two decimals,
+// and an unknown currency is spoken without a symbol rather than guessed.
+describe('handoff amounts follow the currency fraction digits', () => {
+    it.each([
+        ['OMR', 'ر.ع.', 12.3456, 'ر.ع.12.346'],
+        ['KWD', 'KD', 12.3456, 'KD12.346'],
+        ['JPY', '¥', 1234.5, '¥1235'],
+        ['GBP', '£', 12.3456, '£12.35'],
+    ])('formatPlainAmount %s', (code, symbol, n, want) => {
+        expect(formatPlainAmount(n, { symbol, code })).toBe(want);
+    });
+
+    it('unknown currency: no symbol, no invented code, two decimals', () => {
+        expect(formatPlainAmount(129, { symbol: '', code: '' })).toBe('129.00');
+        expect(formatPlainAmount(129, {})).toBe('129.00');
+    });
+
+    it('known code but blank symbol still names the currency', () => {
+        expect(formatPlainAmount(129, { symbol: '', code: 'JPY' })).toBe('129 JPY');
+    });
+
+    it('seeds format with the currency code when given', () => {
+        const omr = seedFromHandoffParams({ solonFlag: flag({ amount: 5.1234 }) }, { currencySymbol: 'ر.ع.', currencyCode: 'OMR' });
+        expect(omr?.text).toContain('ر.ع.5.123');
+        const jpy = seedFromHandoffParams({ solonImpulse: impulse({ item: 'bag', amount: 2500 }) }, { currencySymbol: '¥', currencyCode: 'JPY' });
+        expect(jpy?.text).toBe("I'm thinking of buying bag for ¥2500. What do you reckon?");
+    });
+
+    it('an unknown currency (empty symbol and code) still produces a seed', () => {
+        const r = seedFromHandoffParams({ solonFlag: flag({}) }, { currencySymbol: '', currencyCode: '' });
+        expect(r?.text).toBe('Solon flagged Deliveroo for 23.40. Was that a good call, and what should I do next time?');
     });
 });

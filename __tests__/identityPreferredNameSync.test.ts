@@ -11,8 +11,11 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
         removeItem: jest.fn(async (k: string) => { mockStore.delete(k); }),
     },
 }));
+let mockSessionId: string | null = 'user-a';
+const mockGetSession = jest.fn(async () => ({ data: { session: mockSessionId ? { user: { id: mockSessionId } } : null }, error: null }));
 jest.mock('../lib/supabase', () => ({
     supabase: {
+        auth: { getSession: () => mockGetSession(), getUser: jest.fn(() => { throw new Error('getUser is a network call'); }) },
         rpc: (...args: unknown[]) => mockRpc(...args),
         from: () => ({ select: () => ({ eq: (c: string, id: string) => mockEq(c, id) }) }),
     },
@@ -33,6 +36,8 @@ beforeEach(() => {
     mockStore.clear();
     mockRpc.mockReset();
     mockEq.mockClear();
+    mockSessionId = A;
+    mockGetSession.mockClear();
     mockRpc.mockResolvedValue({ data: { ok: true, nickname: 'Zoë' }, error: null });
     mockProfileRead = async () => ({ data: { nickname: null }, error: null });
 });
@@ -125,6 +130,7 @@ describe('savePreferredNameAfterSignup', () => {
 
 describe('flushPendingPreferredName', () => {
     it('applies only the record keyed by that user id', async () => {
+        mockSessionId = B;
         mockStore.set(pendingPreferredNameKey(A), JSON.stringify({ name: 'Alpha', createdAt: 'x' }));
         mockStore.set(pendingPreferredNameKey(B), JSON.stringify({ name: 'Bravo', createdAt: 'x' }));
         expect(await flushPendingPreferredName(B)).toBe(true);
@@ -155,5 +161,45 @@ describe('flushPendingPreferredName', () => {
         mockStore.set(pendingPreferredNameKey(B), '{not json');
         await expect(flushPendingPreferredName(B)).resolves.toBe(false);
         expect(mockRpc).not.toHaveBeenCalled();
+    });
+});
+
+describe('account switch between park and flush', () => {
+    it('does not send A\'s name when the current session is account B, and keeps A\'s record', async () => {
+        mockStore.set(pendingPreferredNameKey(A), JSON.stringify({ name: 'Alpha', createdAt: 'x' }));
+        mockSessionId = B; // account switched while the flush was in flight
+        expect(await flushPendingPreferredName(A)).toBe(false);
+        expect(mockRpc).not.toHaveBeenCalled();
+        expect(mockStore.has(pendingPreferredNameKey(A))).toBe(true);
+    });
+
+    it('re-checks the session AFTER the async profile read (switch mid-flight)', async () => {
+        mockStore.set(pendingPreferredNameKey(A), JSON.stringify({ name: 'Alpha', createdAt: 'x' }));
+        mockProfileRead = async () => { mockSessionId = B; return { data: { nickname: null }, error: null }; };
+        expect(await flushPendingPreferredName(A)).toBe(false);
+        expect(mockRpc).not.toHaveBeenCalled();
+        expect(mockStore.has(pendingPreferredNameKey(A))).toBe(true);
+    });
+
+    it('signed out (no session) keeps the record and makes no RPC', async () => {
+        mockStore.set(pendingPreferredNameKey(A), JSON.stringify({ name: 'Alpha', createdAt: 'x' }));
+        mockSessionId = null;
+        expect(await flushPendingPreferredName(A)).toBe(false);
+        expect(mockRpc).not.toHaveBeenCalled();
+        expect(mockStore.has(pendingPreferredNameKey(A))).toBe(true);
+    });
+
+    it('a failing getSession keeps the record and never throws', async () => {
+        mockStore.set(pendingPreferredNameKey(A), JSON.stringify({ name: 'Alpha', createdAt: 'x' }));
+        mockGetSession.mockRejectedValueOnce(new Error('storage'));
+        await expect(flushPendingPreferredName(A)).resolves.toBe(false);
+        expect(mockRpc).not.toHaveBeenCalled();
+        expect(mockStore.has(pendingPreferredNameKey(A))).toBe(true);
+    });
+
+    it('still applies when the session matches', async () => {
+        mockStore.set(pendingPreferredNameKey(A), JSON.stringify({ name: 'Alpha', createdAt: 'x' }));
+        expect(await flushPendingPreferredName(A)).toBe(true);
+        expect(mockRpc).toHaveBeenCalledWith('set_nickname', { p_nickname: 'Alpha' });
     });
 });

@@ -11,6 +11,7 @@
  * Pure and tolerant: any malformed input returns null instead of throwing.
  */
 
+import { SUPPORTED_CURRENCIES, currencyFractionDigits } from '../constants/Currencies';
 import { translateUiString } from './i18n/translationStore';
 
 export type HandoffIntentId = 'handoff.solon_impulse' | 'handoff.solon_flag';
@@ -53,6 +54,32 @@ function parseParam(raw: unknown): Record<string, unknown> | null {
     return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
 
+/** Minor-unit digits for any ISO 4217 code: the app registry first (OMR keeps 3), then the engine's own table (JPY 0, KWD 3), else 2. */
+function fractionDigitsFor(code: string | null | undefined): number {
+    const c = typeof code === 'string' ? code.trim().toUpperCase() : '';
+    if (!c) return 2;
+    if (Object.prototype.hasOwnProperty.call(SUPPORTED_CURRENCIES, c)) return currencyFractionDigits(c);
+    try {
+        const digits = new Intl.NumberFormat('en', { style: 'currency', currency: c }).resolvedOptions().maximumFractionDigits;
+        return typeof digits === 'number' && digits >= 0 && digits <= 4 ? digits : 2;
+    } catch {
+        return 2;
+    }
+}
+
+/**
+ * Plain "symbol + number" amount in the currency's own minor unit, for chat
+ * text. An unknown currency (no symbol, no code) is spoken as a bare number:
+ * it is never defaulted to a dollar. A code with no symbol is appended.
+ */
+export function formatPlainAmount(n: number, currency: { symbol?: string | null; code?: string | null }): string {
+    const num = (Number.isFinite(n) ? n : 0).toFixed(fractionDigitsFor(currency.code));
+    const symbol = currency.symbol ?? '';
+    if (symbol) return `${symbol}${num}`;
+    const code = typeof currency.code === 'string' ? currency.code.trim().toUpperCase() : '';
+    return code ? `${num} ${code}` : num;
+}
+
 function fill(template: string, vars: Record<string, string>): string {
     return template.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? vars[k] : m));
 }
@@ -64,7 +91,7 @@ function toAmount(v: unknown): number | null {
 
 export function seedFromHandoffParams(
     params: { solonImpulse?: unknown; solonFlag?: unknown },
-    opts: { currencySymbol: string; translate?: (en: string) => string; formatAmount?: (n: number) => string },
+    opts: { currencySymbol: string; currencyCode?: string | null; translate?: (en: string) => string; formatAmount?: (n: number) => string },
 ): { intentId: HandoffIntentId; text: string } | null {
     try {
         const translate = opts.translate ?? translateUiString;
@@ -72,7 +99,7 @@ export function seedFromHandoffParams(
             const out = translate(en);
             return typeof out === 'string' && out.trim() ? out : en;
         };
-        const fmt = opts.formatAmount ?? ((n: number) => `${opts.currencySymbol ?? ''}${n.toFixed(2)}`);
+        const fmt = opts.formatAmount ?? ((n: number) => formatPlainAmount(n, { symbol: opts.currencySymbol, code: opts.currencyCode }));
 
         const impulse = parseParam(params?.solonImpulse);
         if (impulse) {

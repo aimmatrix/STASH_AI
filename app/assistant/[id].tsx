@@ -77,7 +77,8 @@ import {
 } from '../../lib/atlasAutoAsk';
 import { atlasDiag } from '../../lib/atlasDiag';
 import { resolveStarter, startersFor } from '../../lib/atlasStarters';
-import { seedFromHandoffParams } from '../../lib/atlasHandoffSeeds';
+import { formatPlainAmount, seedFromHandoffParams } from '../../lib/atlasHandoffSeeds';
+import { resolveCurrencyPair } from '../../lib/currencyPair';
 import { SolonVerdictBadge } from '../../components/chat/SolonVerdictBadge';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation, shouldSkipAdoptionReload, shouldWipeOnConversationChange, withOptimisticSend } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
@@ -432,7 +433,7 @@ interface FinancialContext {
     plansContext?: AtlasPlansContextFields;
     obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     upcomingObligations: { name: string; total_amount: number; next_due_date: string }[];
-    subscriptions: { merchant: string; amount: number; cycle: string }[];
+    subscriptions: { merchant: string; amount: number; cycle: string; currency_code?: string | null }[];
     currencySymbol: string;
     currencyCode: string;
     region: string;
@@ -1298,7 +1299,7 @@ export default function Chat() {
                             .order('next_due_date', { ascending: true }),
                         supabase
                             .from('subscriptions')
-                            .select('merchant, amount, cycle')
+                            .select('merchant, amount, cycle, currency_code')
                             .eq('user_id', userId)
                             .eq('is_active', true),
                         // Credit cards live in bank_accounts with account_type='CREDIT_CARD'.
@@ -1360,6 +1361,10 @@ export default function Chat() {
                     ]);
 
                     const profile = profileRes.data;
+                    // A supported code wins, else a unique symbol; otherwise the
+                    // currency stays unknown ('' / ''), never '$' or USD, so the
+                    // server resolves the profile itself (lib/atlasContext.ts).
+                    const homeCurrency = resolveCurrencyPair(profile?.currency_symbol, profile?.currency_code);
                     const pots = potsRes.data;
                     const goals = goalsRes; // fetchGoalsForAiContext returns rows directly
                     setGoalRefs(
@@ -1786,7 +1791,7 @@ export default function Chat() {
                         (historyTx ?? []) as { amount: number; category: string | null; created_at: string }[],
                         now,
                         3,
-                        profile?.currency_code ?? 'USD',
+                        homeCurrency.code,
                     );
                     // Atlas Nearby — repeat-merchant grounding, built from the SAME
                     // 3-month fetch above (see lib/merchantAverages.ts).
@@ -1797,8 +1802,8 @@ export default function Chat() {
 
                     if (!live()) return;
                     commitContext({
-                        spendingReviewThreeMonths: historyResult.error ? undefined : buildSpendingReview(historyTx ?? [], profile?.currency_code ?? 'USD', now, 3),
-                        spendingReview: historyResult.error ? undefined : buildSpendingReview(historyTx ?? [], profile?.currency_code ?? 'USD', now),
+                        spendingReviewThreeMonths: historyResult.error || !homeCurrency.code ? undefined : buildSpendingReview(historyTx ?? [], homeCurrency.code, now, 3),
+                        spendingReview: historyResult.error || !homeCurrency.code ? undefined : buildSpendingReview(historyTx ?? [], homeCurrency.code, now),
                         hasActiveRunway: !!activeRunway,
                         runwayNote: runwayAiContextLine(activeRunway),
                         walletBalance,
@@ -1848,9 +1853,10 @@ export default function Chat() {
                             merchant: s.merchant,
                             amount: Number(s.amount),
                             cycle: s.cycle || 'monthly',
+                            currency_code: (s as { currency_code?: string | null }).currency_code ?? null,
                         })),
-                        currencySymbol: profile?.currency_symbol ?? '$',
-                        currencyCode: profile?.currency_code ?? 'USD',
+                        currencySymbol: homeCurrency.symbol,
+                        currencyCode: homeCurrency.code,
                         region: profile?.region ?? 'Unknown',
                         firstName: promptSafeName(resolvePreferredName(profile)) ?? '',
                         isIrregularIncome,
@@ -2299,7 +2305,9 @@ export default function Chat() {
 
         hasFetchedOpener.current = true;
 
-        const sym = context.currencySymbol;
+        // Amounts in the currency's own minor unit (OMR 3dp); an unknown
+        // currency is a bare number, never a guessed symbol.
+        const money = (n: number) => formatPlainAmount(n, { symbol: context.currencySymbol, code: context.currencyCode });
         const safe = context.safeToSpend;
         const week = context.safeToSpendWeek ?? null;
         const name = context.firstName;
@@ -2318,10 +2326,10 @@ export default function Chat() {
             : week
                 // The home hero headlines the week, so that is the number Atlas opens with.
                 ? (week.left > 0
-                    ? `👋 ${personalPrefix}${fill("Your safe-to-spend this week is {amount}.", { '{amount}': `${sym}${week.left.toFixed(2)}` })}`
+                    ? `👋 ${personalPrefix}${fill("Your safe-to-spend this week is {amount}.", { '{amount}': money(week.left) })}`
                     : `👋 ${personalPrefix}${translateUiString('Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"')}`)
             : safe > 0
-                ? `👋 ${personalPrefix}${fill("Your safe-to-spend today is {amount}.", { '{amount}': `${sym}${safe.toFixed(2)}` })}`
+                ? `👋 ${personalPrefix}${fill("Your safe-to-spend today is {amount}.", { '{amount}': money(safe) })}`
                 : `👋 ${personalPrefix}${translateUiString('Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"')}`;
 
         const openerMsg: Message = {
@@ -3815,17 +3823,21 @@ export default function Chat() {
             try { router.setParams({ solonImpulse: '', solonFlag: '' } as never); } catch { /* non-fatal */ }
             return;
         }
+        // Wait for the context itself, not for a non-empty symbol: an unknown
+        // currency has no symbol and must not block hand-offs forever. The
+        // param stays until the context lands.
         const symbol = context?.currencySymbol;
-        if (!symbol) return; // wait for the context; the param stays until then
+        if (!context) return;
         handoffSeenRef.current = sig;
         const seeded = seedFromHandoffParams(
             { solonImpulse: impulse || undefined, solonFlag: flag || undefined },
-            { currencySymbol: symbol },
+            { currencySymbol: symbol ?? '', currencyCode: context.currencyCode },
         );
         try { router.setParams({ solonImpulse: '', solonFlag: '' } as never); } catch { /* non-fatal */ }
         if (seeded) armAutoAsk(seeded.text, 'handoff', seeded.intentId);
         else atlasDiag('ask.drop', { route: persona, outcome: 'handoff_unparsed' });
-    }, [params.solonImpulse, params.solonFlag, context?.currencySymbol, armAutoAsk, persona]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `context` is read only for readiness; its symbol/code are the deps that matter
+    }, [params.solonImpulse, params.solonFlag, !!context, context?.currencySymbol, context?.currencyCode, armAutoAsk, persona]);
 
     // Fire the queued ask once it can go: money context ready, online, no other
     // send running. The dispatcher HOLDS the ask while it is in flight and only

@@ -53,11 +53,21 @@ jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn(async () =
 jest.mock('../lib/timezoneSync', () => ({ getDeviceTimezone: () => 'Europe/London' }));
 jest.mock('../lib/regionDetector', () => ({ detectDefaultCurrency: () => ({ code: 'GBP', symbol: '£' }) }));
 const mockRpc = jest.fn();
+let mockProfileRow: { nickname: null; has_completed_onboarding: boolean } | null = { nickname: null, has_completed_onboarding: false };
+const mockSetLanguageOverride = jest.fn(async (_code: unknown) => {});
+const mockSetLanguageAccount = jest.fn();
+let mockLanguageAccount: string | null = null;
+jest.mock('../lib/languageService', () => ({
+    ...jest.requireActual('../lib/languageService'),
+    setUserLanguageOverride: (code: unknown) => mockSetLanguageOverride(code),
+    setLanguageAccount: (id: string | null) => { mockLanguageAccount = id; mockSetLanguageAccount(id); },
+    getLanguageAccount: () => mockLanguageAccount,
+}));
 jest.mock('../lib/supabase', () => ({
     supabase: {
-        auth: { signOut: jest.fn(async () => ({ error: null })), resend: jest.fn(async () => ({ error: null })) },
+        auth: { getSession: async () => ({ data: { session: mockSession }, error: null }), signOut: jest.fn(async () => ({ error: null })), resend: jest.fn(async () => ({ error: null })) },
         rpc: (...args: unknown[]) => mockRpc(...args),
-        from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { nickname: null }, error: null }) }) }) }),
+        from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: mockProfileRow, error: null }) }) }) }),
     },
 }));
 jest.mock('../lib/referral', () => ({ getPendingReferralCode: async () => null, capturePendingReferralCode: jest.fn() }));
@@ -95,6 +105,9 @@ beforeEach(async () => {
     await AsyncStorage.clear();
     __resetPlanScreenTracking();
     mockSession = REAL;
+    mockProfileRow = { nickname: null, has_completed_onboarding: false };
+    mockLanguageAccount = 'user-1';
+    mockSetLanguageOverride.mockImplementation(async () => {});
     mockRpc.mockResolvedValue({ data: { ok: true }, error: null });
 });
 
@@ -155,9 +168,62 @@ describe('runSave preferred name', () => {
         const button = await waitFor(() => ui.getByText('Save my plan'));
         fireEvent.press(button);
         fireEvent.press(button);
+        // The new-account language carry reads the profile before savePlan.
+        await waitFor(() => expect(mockSavePlan).toHaveBeenCalledTimes(1));
         release(true);
         await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
         await waitFor(() => expect(mockRpc).toHaveBeenCalledTimes(1));
         expect(mockSavePlan).toHaveBeenCalledTimes(1);
+    });
+});
+
+// A guest picks a language in onboarding; the guest key is not the account key,
+// so SIGNED_IN publishes the device language until savePlan writes
+// profiles.language. The explicit choice must follow the NEW account, and only
+// the new account.
+describe('runSave guest language carry', () => {
+    it('new account: carries the onboarding language to the account before savePlan', async () => {
+        mockSavePlan.mockResolvedValue(true);
+        const onComplete = jest.fn();
+        await renderFlow(storedDraft({ autoSaveOnSignIn: true, languageCode: 'es' }), onComplete);
+        await waitFor(() => expect(onComplete).toHaveBeenCalledWith(true));
+        expect(mockSetLanguageOverride).toHaveBeenCalledWith('es');
+        expect(mockSetLanguageOverride.mock.invocationCallOrder[0]).toBeLessThan(mockSavePlan.mock.invocationCallOrder[0]);
+    });
+
+    it('binds the language service to the durable account first when the auth event has not landed yet', async () => {
+        mockSavePlan.mockResolvedValue(true);
+        mockLanguageAccount = null; // still the guest key
+        const onComplete = jest.fn();
+        await renderFlow(storedDraft({ autoSaveOnSignIn: true, languageCode: 'es' }), onComplete);
+        await waitFor(() => expect(onComplete).toHaveBeenCalledWith(true));
+        expect(mockSetLanguageAccount).toHaveBeenCalledWith('user-1');
+        expect(mockSetLanguageAccount.mock.invocationCallOrder[0]).toBeLessThan(mockSetLanguageOverride.mock.invocationCallOrder[0]);
+    });
+
+    it('existing onboarded account: never imports the guest choice', async () => {
+        mockProfileRow = { nickname: null, has_completed_onboarding: true };
+        mockSavePlan.mockResolvedValue(false);
+        const onComplete = jest.fn();
+        await renderFlow(storedDraft({ autoSaveOnSignIn: true, languageCode: 'es' }), onComplete);
+        await waitFor(() => expect(onComplete).toHaveBeenCalledWith(false));
+        expect(mockSetLanguageOverride).not.toHaveBeenCalled();
+    });
+
+    it('missing profile row: nothing is carried', async () => {
+        mockProfileRow = null;
+        mockSavePlan.mockResolvedValue(true);
+        const onComplete = jest.fn();
+        await renderFlow(storedDraft({ autoSaveOnSignIn: true, languageCode: 'es' }), onComplete);
+        await waitFor(() => expect(onComplete).toHaveBeenCalled());
+        expect(mockSetLanguageOverride).not.toHaveBeenCalled();
+    });
+
+    it('a failing language save never blocks the plan save', async () => {
+        mockSetLanguageOverride.mockRejectedValue(new Error('LANGUAGE_PROFILE_SAVE_FAILED'));
+        mockSavePlan.mockResolvedValue(true);
+        const onComplete = jest.fn();
+        await renderFlow(storedDraft({ autoSaveOnSignIn: true, languageCode: 'es' }), onComplete);
+        await waitFor(() => expect(onComplete).toHaveBeenCalledWith(true));
     });
 });

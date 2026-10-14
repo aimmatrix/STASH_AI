@@ -81,6 +81,23 @@ async function apply(userId: string): Promise<boolean> {
         return false;
     }
 
+    // set_nickname acts as the CURRENT session user. If the account switched
+    // since this record was parked (the sign-in flush and the profile read
+    // above are both async), A's name would land on B. Verify immediately
+    // before the RPC; on mismatch keep A's record for A's next session.
+    // getSession reads local storage; getUser is a network call that returns
+    // null on any fetch failure, so it must not decide identity here.
+    try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData?.session?.user?.id !== userId) {
+            logOutcome('session is not this user; kept for retry');
+            return false;
+        }
+    } catch {
+        logOutcome('session read threw; kept for retry');
+        return false;
+    }
+
     try {
         const { data, error } = await supabase.rpc('set_nickname', { p_nickname: checked.value });
         if (error) { logOutcome('rpc error; kept for retry'); return false; }

@@ -133,15 +133,21 @@ export default function GoalsScreen() {
     const [firstName, setFirstName] = useState<string>('');
 
     useEffect(() => {
+        // Reset on every account change (including sign-out) so the previous
+        // account's name never heads this one, and ignore a response that
+        // arrives after the account changed.
+        setFirstName('');
         if (!user?.id) return;
+        let alive = true;
         supabase
             .from('profiles')
             .select('full_name, nickname')
             .eq('id', user.id)
             .single()
             .then(({ data }) => {
-                setFirstName(resolvePreferredName(data) ?? '');
+                if (alive) setFirstName(resolvePreferredName(data) ?? '');
             });
+        return () => { alive = false; };
     }, [user?.id]);
 
     // Refresh data and handle pending invite codes when screen comes into focus

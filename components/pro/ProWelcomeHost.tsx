@@ -134,6 +134,12 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
     // the moment they paid for, so the modal shows on its own schedule and the
     // name simply lands when it lands (well before the headline reveals at
     // 1840ms).
+    // The host outlives sign-out: a name resolved for the previous account
+    // must never head the next account's celebration.
+    React.useEffect(() => {
+        setFirstName(null);
+    }, [userId]);
+
     React.useEffect(() => {
         if (!pending || !userId) return;
         let alive = true;
