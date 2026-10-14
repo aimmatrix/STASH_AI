@@ -81,7 +81,7 @@ account switch. Next step: the owner signs a free test account and the demo acco
 Full suite on `81019767`: 985 suites, 28,749 passed, 0 failed, 54 skipped; `npm run test:release` 25/25; tsc only
 the 2 pre-existing `groupChatLive.test.ts` errors.
 
-Backend (NOT deployed, owner runs): migration `20261014210000_atlas_request_idempotency.sql`, then gemini-proxy
+Backend (NOT deployed, owner runs): migration `20261014204055_atlas_request_idempotency.sql`, then gemini-proxy
 bundle D (= live v191 + three-scans restore + name rule + R9; replies keep the live English lock). Any order is safe:
 an old proxy ignores the id, a new proxy without the migration falls back to the legacy consume.
 

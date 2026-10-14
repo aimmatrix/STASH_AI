@@ -1,5 +1,5 @@
 /**
- * Guards + PGlite smoke for 20261014210000_atlas_request_idempotency.sql.
+ * Guards + PGlite smoke for 20261014204055_atlas_request_idempotency.sql.
  * The SQL is applied by name through MCP, never from this repo. Text guards
  * always run; the PGlite smoke executes the SQL when PGLITE_MODULE is set
  * (REQUIRE_SQL_SMOKE=1 turns a missing module into a failure, not a skip):
@@ -15,7 +15,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { pathToFileURL } from 'url';
 
-const MIGRATION = join(__dirname, '../supabase/migrations/20261014210000_atlas_request_idempotency.sql');
+const MIGRATION = join(__dirname, '../supabase/migrations/20261014204055_atlas_request_idempotency.sql');
 const raw = readFileSync(MIGRATION, 'utf8');
 const sql = raw
     .split('\n')
@@ -103,7 +103,7 @@ describe('atlas request idempotency migration (text guards)', () => {
     });
 
     it('documents order, smoke command, verify and rollback', () => {
-        expect(raw).toMatch(/^-- STAGED 2026-10-14/);
+        expect(raw).toMatch(/^-- APPLIED 2026-10-14 as version 20261014204055/);
         expect(raw).toContain('apply_migration');
         expect(raw).toContain('never `supabase db push`');
         expect(raw).toContain('apply this migration FIRST, then deploy gemini-proxy');

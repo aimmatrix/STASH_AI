@@ -9,7 +9,7 @@
 // runs again, nothing is charged). A different message under the same id is a
 // conflict. The SQL side is consume_atlas_message_request /
 // refund_atlas_message_request
-// (migration 20261014210000_atlas_request_idempotency.sql).
+// (migration 20261014204055_atlas_request_idempotency.sql).
 // ============================================================================
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

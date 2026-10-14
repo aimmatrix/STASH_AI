@@ -1,4 +1,4 @@
--- STAGED 2026-10-14 (session 09, Atlas reliability R9). NOT APPLIED.
+-- APPLIED 2026-10-14 as version 20261014204055 (name atlas_request_idempotency), verified: service-only, RLS on, 0 policies.
 -- Apply by NAME through MCP apply_migration (name: atlas_request_idempotency),
 -- never `supabase db push` (221 local migrations have no remote row here).
 --
