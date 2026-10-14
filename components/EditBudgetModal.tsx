@@ -673,7 +673,9 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
 
     const suggestNoteText = suggestNote ? fillBuildNote(suggestNote, translateUiString) : null;
     const suggestionNoteText = suggestion ? fillBuildNote(suggestion.note, translateUiString) : null;
-    const deltaLabel = change.totalDelta === 0
+    // An unreadable field counts as 0 in the sums, so a "−£139 a month" pill
+    // would claim a cut nobody made; say nothing until every field reads.
+    const deltaLabel = change.totalDelta === 0 || invalid.length > 0
         ? null
         : tr(change.totalDelta > 0 ? '+{amount} a month' : '−{amount} a month', { '{amount}': money(Math.abs(change.totalDelta)) });
 
