@@ -239,6 +239,16 @@ describe('a scan the user left the screen on comes back as it was', () => {
         expect(mockSheetExpand).toHaveBeenCalled();
     });
 
+    it('a seen scan with no score still gets the row back to its results', async () => {
+        // No spending to score: the scan has bills and an income but no score.
+        await saveLastScan(USER, { data: payload({ observed_spending: [], suggested_budget: null }) as any, profile: PROFILE, currencyCode: 'GBP', seen: true });
+        const ui = await mountScreen();
+        await waitFor(() => expect(ui.queryByText('Scan a new statement')).toBeTruthy());
+        expect(ui.queryByText('Your Spending Score')).toBeNull();
+        // The screen row (a button labelled with the line), not just the sheet's caption.
+        expect(ui.getAllByLabelText(/^Your last scan, /)).toHaveLength(1);
+    });
+
     it('"Scan a new statement" clears it and returns to the upload state; a later visit finds nothing', async () => {
         await saveLastScan(USER, { data: payload() as any, profile: PROFILE, currencyCode: 'GBP', seen: true });
         const ui = await mountScreen();

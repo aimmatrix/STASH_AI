@@ -2055,8 +2055,10 @@ export function BankImportScreen({ acceptWebAudit = false }: { acceptWebAudit?: 
                 ) : null}
 
                 {/* A scan brought back from the device: one quiet line, and the way
-                    back to its results once the sheet has been closed. */}
-                {restoredLine && !webAuditOrigin && (statementScore || scoreV2) ? (
+                    back to its results once the sheet has been closed. Shown even
+                    without a score: an already-seen scan no longer opens itself,
+                    so this row is the only way back to it. */}
+                {restoredLine && !webAuditOrigin ? (
                     <Pressable
                         style={importStyles.webAuditRow}
                         onPress={() => reviewSheetRef.current?.expand()}
