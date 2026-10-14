@@ -18,6 +18,7 @@ import { targetEndDate } from './planMath';
 import { MAX_PLAN_SPENDS, isValidPlanSpend } from './planSpend';
 import { sanitizeSwipeAnswers } from './swipeCards';
 import { HABIT_CARDS, habitCount } from './swipeV3';
+import { normalizePreferredName, PREFERRED_NAME_MAX } from '../preferredName';
 import { TXN_EXTERNAL_ID_PREFIX } from '../txnIdempotency';
 import type { ScannedTransaction } from '../scanParsing';
 
@@ -54,6 +55,13 @@ export function clampCodeInput(raw: string): string {
 function safeCreatorCode(value: unknown): string | undefined {
     if (typeof value !== 'string') return undefined;
     return clampCodeInput(value);
+}
+
+/** Sanitises a held preferred name; anything that is not a usable string is dropped. */
+function safePreferredName(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const cleaned = Array.from(normalizePreferredName(value)).slice(0, PREFERRED_NAME_MAX).join('').trim();
+    return cleaned === '' ? undefined : cleaned;
 }
 
 export function emptyDraft(defaults: {
@@ -100,6 +108,8 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
         // whole draft for it, or a stray character throws away the balance,
         // dates, payments and statement scan the student already typed in.
         parsed.creatorCode = safeCreatorCode(parsed.creatorCode);
+        // Optional and cosmetic like the code: clamp or drop, never null the draft.
+        parsed.preferredName = safePreferredName(parsed.preferredName);
         if (parsed.buildBudget !== undefined && typeof parsed.buildBudget !== 'boolean') return null;
         if (parsed.categoryBudget !== undefined && !isStarterAmounts(parsed.categoryBudget)) return null;
         if (parsed.budgetText !== undefined && typeof parsed.budgetText !== 'string') return null;

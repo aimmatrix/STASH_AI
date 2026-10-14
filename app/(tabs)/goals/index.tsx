@@ -35,6 +35,7 @@ import { useFeatureNudge } from '../../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../../lib/featureNudges';
 import { fetchGoalPlans } from '../../../lib/goalPlans';
 import { GOALS_CHANGED_EVENT } from '../../../lib/goals';
+import { resolvePreferredName } from '../../../lib/preferredName';
 import type { GoalPlan } from '../../../lib/goalCoach/types';
 
 type GoalRowProps = {
@@ -135,12 +136,11 @@ export default function GoalsScreen() {
         if (!user?.id) return;
         supabase
             .from('profiles')
-            .select('full_name')
+            .select('full_name, nickname')
             .eq('id', user.id)
             .single()
             .then(({ data }) => {
-                const name = (data?.full_name ?? '').trim().split(/\s+/)[0];
-                setFirstName(name);
+                setFirstName(resolvePreferredName(data) ?? '');
             });
     }, [user?.id]);
 

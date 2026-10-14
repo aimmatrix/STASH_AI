@@ -88,3 +88,23 @@ test('spending creates category lines without taking away from the daily hero', 
     const plan = computePlan({ today: TODAY, balance: 10000, endDate: d.endDate, dateMode: 'date', payments: syncHabitPayments(d, TODAY), paymentsMode: 'added' });
     expect(plan.daily).toBe(Math.floor((10000 - habitRows(d, TODAY).filter(row => row.card.kind === 'payment').reduce((sum, row) => sum + row.total, 0)) * 100 / 31) / 100);
 });
+
+// Copy contract for the dining card: the question must read as "ever", not "always", so a Yes clearly
+// includes eating out only now and then. The answer stays binary and the stored shape/budget mapping is unchanged.
+test('the dining card asks whether you EVER eat out, and Yes stays a plain {yes:true}', () => {
+    const card = HABIT_CARDS[0]!;
+    expect(card.id).toBe('going_out');
+    expect(card.question).toBe('Do you ever eat out or get takeaway?');
+    expect(card.question).toMatch(/\bever\b/i);
+    expect(card.line).toMatch(/now and then/i);
+    expect(card.question).not.toMatch(/\balways\b/i);
+    expect(draft().swipeAnswers?.going_out).toEqual({ yes: true });
+});
+test('the dining category budget still follows the binary answer', () => {
+    const yes = habitCategoryBudget(draft(31), TODAY);
+    const no = habitCategoryBudget(draft(31, { swipeAnswers: { ...(draft().swipeAnswers ?? {}), going_out: { yes: false } } }), TODAY);
+    const goingOutKey = Object.keys(yes).find(key => yes[key as keyof typeof yes] !== no[key as keyof typeof no]);
+    expect(goingOutKey).toBeDefined();
+    expect(no[goingOutKey as keyof typeof no]).toBe(0);
+    expect(yes[goingOutKey as keyof typeof yes]).toBeGreaterThan(0);
+});
