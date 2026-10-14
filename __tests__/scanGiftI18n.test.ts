@@ -1,14 +1,6 @@
 /**
- * __tests__/scanGiftI18n.test.ts
- *
- * Copy for the one-time "1 free scan" gift popup must be translated in every
- * supported non-English language. Source-keyed i18n fails silently (the English
- * key renders), so this guards:
- *   - every source string has a non-empty, different translation in all 7;
- *   - the brand name Stash survives untranslated;
- *   - the module holds no stray keys the popup never renders;
- *   - each source string is really what the popup renders, and the two generic
- *     strings it reuses ("Maybe later", "Close") are translated elsewhere.
+ * Copy for the one-time "3 free scans" announcement must be translated in every
+ * supported non-English language (source-keyed i18n fails silently otherwise).
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,7 +11,7 @@ import { SCAN_GIFT_TRANSLATIONS, SCAN_GIFT_UI_STRINGS } from '../constants/i18n/
 const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en');
 const popup = readFileSync(join(__dirname, '..', 'components/ScanGiftPopup.tsx'), 'utf8');
 
-describe.each(NON_ENGLISH)('scan gift copy is translated in %s', lang => {
+describe.each(NON_ENGLISH)('scan announcement copy is translated in %s', lang => {
     const dict = SCAN_GIFT_TRANSLATIONS[lang] ?? {};
 
     it.each(SCAN_GIFT_UI_STRINGS)('%s', src => {
@@ -27,8 +19,7 @@ describe.each(NON_ENGLISH)('scan gift copy is translated in %s', lang => {
         expect(typeof translated).toBe('string');
         expect(translated.trim().length).toBeGreaterThan(0);
         expect(translated).not.toBe(src);
-        if (/\bStash\b/.test(src)) expect(translated).toContain('Stash');
-        // Reaches the app through the merged table, not just this module.
+        if (/\{count\}/.test(src)) expect(translated).toContain('{count}');
         expect(getAutoTranslations(lang)?.[src]).toBe(translated);
     });
 
@@ -37,21 +28,24 @@ describe.each(NON_ENGLISH)('scan gift copy is translated in %s', lang => {
         expect(Object.keys(dict).filter(k => !known.has(k))).toEqual([]);
     });
 
-    it.each(['Maybe later', 'Close'])('the reused generic "%s" is translated', src => {
+    it.each(['Not now', 'Try a scan', 'Close'])('the reused generic "%s" is translated', src => {
         expect(((getAutoTranslations(lang)?.[src]) ?? '').trim().length).toBeGreaterThan(0);
     });
 });
 
 describe('source strings match what the popup renders', () => {
-    it('every source string is rendered by the popup', () => {
-        for (const src of SCAN_GIFT_UI_STRINGS) {
-            // JSX text keeps apostrophes as typed; strings in the popup are plain JSX children.
-            expect({ src, used: popup.includes(src) }).toEqual({ src, used: true });
-        }
+    it('every source string is wired into the popup', () => {
+        const names = ['SCAN_UNLOCKED_TITLE', 'SCAN_REMAINING_TITLE', 'SCAN_REMAINING_TITLE_ONE', 'SCAN_ANNOUNCEMENT_BODY', 'SCAN_ANNOUNCEMENT_DETAIL'];
+        for (const n of names) expect({ n, used: popup.includes(n) }).toEqual({ n, used: true });
     });
 
     it('does not redeclare the generic strings', () => {
-        expect(SCAN_GIFT_UI_STRINGS as readonly string[]).not.toContain('Maybe later');
-        expect(SCAN_GIFT_UI_STRINGS as readonly string[]).not.toContain('Close');
+        for (const g of ['Not now', 'Try a scan', 'Close', 'Maybe later']) {
+            expect(SCAN_GIFT_UI_STRINGS as readonly string[]).not.toContain(g);
+        }
+    });
+
+    it('the old inaccurate copy is gone', () => {
+        expect(popup).not.toMatch(/paper statement|A gift from Stash|1 free scan"/);
     });
 });

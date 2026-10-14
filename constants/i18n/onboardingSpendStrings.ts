@@ -55,7 +55,6 @@ export const ONBOARDING_SPEND_UI_STRINGS = [
     'Going out & fun',
     'Other spending',
     // Scan problems
-    'Your free scan has been used. Type it instead.',
     "We couldn't find spending from today or yesterday in those screenshots. Type it instead.",
     'Scanning is busy right now. Type it instead, or try again later.',
     "We couldn't read those screenshots. Try again, or type it instead.",
@@ -146,7 +145,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Getting around': 'التنقل',
         'Going out & fun': 'الخروج والترفيه',
         'Other spending': 'نفقات أخرى',
-        'Your free scan has been used. Type it instead.': 'تم استخدام المسح المجاني. اكتبه بدلًا من ذلك.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             'لم نجد إنفاقًا من اليوم أو أمس في لقطات الشاشة هذه. اكتبه بدلًا من ذلك.',
         'Scanning is busy right now. Type it instead, or try again later.':
@@ -242,7 +240,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Getting around': 'Unterwegs',
         'Going out & fun': 'Ausgehen & Spaß',
         'Other spending': 'Sonstige Ausgaben',
-        'Your free scan has been used. Type it instead.': 'Dein kostenloser Scan ist aufgebraucht. Tipp es lieber ein.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             'Wir haben in diesen Screenshots keine Ausgaben von heute oder gestern gefunden. Tipp sie lieber ein.',
         'Scanning is busy right now. Type it instead, or try again later.':
@@ -341,7 +338,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Getting around': 'Transporte',
         'Going out & fun': 'Salir y ocio',
         'Other spending': 'Otros gastos',
-        'Your free scan has been used. Type it instead.': 'Ya has usado tu escaneo gratis. Escríbelo a mano.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             'No encontramos gastos de hoy ni de ayer en esas capturas. Escríbelos a mano.',
         'Scanning is busy right now. Type it instead, or try again later.':
@@ -438,7 +434,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Getting around': 'Déplacements',
         'Going out & fun': 'Sorties & loisirs',
         'Other spending': 'Autres dépenses',
-        'Your free scan has been used. Type it instead.': 'Ton scan gratuit a été utilisé. Saisis-le plutôt.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             "Nous n'avons trouvé aucune dépense d'aujourd'hui ou d'hier sur ces captures d'écran. Saisis-les plutôt.",
         'Scanning is busy right now. Type it instead, or try again later.':
@@ -535,7 +530,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Getting around': 'Spostamenti',
         'Going out & fun': 'Uscite e svago',
         'Other spending': 'Altre spese',
-        'Your free scan has been used. Type it instead.': 'Hai già usato la tua scansione gratuita. Scrivilo invece.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             'Non abbiamo trovato spese di oggi o di ieri in questi screenshot. Scrivile invece.',
         'Scanning is busy right now. Type it instead, or try again later.':
@@ -632,7 +626,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Getting around': 'Vervoer',
         'Going out & fun': 'Uitgaan & plezier',
         'Other spending': 'Overige uitgaven',
-        'Your free scan has been used. Type it instead.': 'Je gratis scan is gebruikt. Typ het liever in.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             'We vonden in die screenshots geen uitgaven van vandaag of gisteren. Typ ze liever in.',
         'Scanning is busy right now. Type it instead, or try again later.':
@@ -729,7 +722,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         'Getting around': 'Ulaşım',
         'Going out & fun': 'Dışarı çıkma ve eğlence',
         'Other spending': 'Diğer harcamalar',
-        'Your free scan has been used. Type it instead.': 'Ücretsiz taramanı kullandın. Bunun yerine yaz.',
         "We couldn't find spending from today or yesterday in those screenshots. Type it instead.":
             'Bu ekran görüntülerinde bugüne veya düne ait harcama bulamadık. Bunun yerine yaz.',
         'Scanning is busy right now. Type it instead, or try again later.':

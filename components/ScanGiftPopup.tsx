@@ -1,28 +1,49 @@
 // components/ScanGiftPopup.tsx
 //
-// The one-time "you've got 1 free scan" gift, shown on Home to a free account
-// that still has its lifetime scan (lib/scanGiftPopup.ts decides who). One
-// message, one button: "Use my free scan" opens the scanner, "Maybe later" (or
-// the X, or a tap outside) closes it for good.
+// The one-time "3 free scans" announcement, shown on Home to a free account
+// whose server allowance is live (lib/scanGiftPopup.ts decides who and which
+// variant). One message, one button: "Try a scan" opens the scanner, "Not now"
+// (or the X, or a tap outside) closes it for good. No price, trial or card.
 //
 // Presentational only, like RoastMeModal: the dashboard owns the scheduling,
-// the seen-key and the navigation, so the sequencing stays in one place.
+// the acknowledgement and the navigation, so the sequencing stays in one place.
 // Rendered through ScreenOverlay (never a native Modal) because it is
 // auto-presented — see components/ScreenOverlay.tsx.
 
 import { Gift, ScanLine, X } from 'lucide-react-native';
 import { useEffect, useRef } from 'react';
-import { AccessibilityInfo, Animated, Easing, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, findNodeHandle, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import {
+    SCAN_ANNOUNCEMENT_BODY,
+    SCAN_ANNOUNCEMENT_DETAIL,
+    SCAN_REMAINING_TITLE,
+    SCAN_REMAINING_TITLE_ONE,
+    SCAN_UNLOCKED_TITLE,
+} from '../constants/i18n/scanGiftStrings';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import type { ScanAnnouncementVariant } from '../lib/scanGiftPopup';
 import { Pressable } from './Pressable';
 import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
 
 interface Props {
     visible: boolean;
-    /** "Use my free scan": the dashboard opens the scanner. */
+    variant: ScanAnnouncementVariant;
+    /** Free scans left right now. */
+    remaining: number;
+    /** Lifetime total (3). */
+    cap: number;
+    /** "Try a scan": the dashboard opens the scanner. */
     onUse: () => void;
-    /** Backdrop, X, or "Maybe later". */
+    /** Backdrop, X, or "Not now". */
     onDismiss: () => void;
+}
+
+/** Translated, token-filled title for a variant (exported for tests). */
+export function scanAnnouncementTitle(variant: ScanAnnouncementVariant, remaining: number, cap: number): string {
+    if (variant === 'unlocked') return fillTokens(translateUiString(SCAN_UNLOCKED_TITLE), { '{count}': String(cap) });
+    if (remaining === 1) return translateUiString(SCAN_REMAINING_TITLE_ONE);
+    return fillTokens(translateUiString(SCAN_REMAINING_TITLE), { '{count}': String(remaining) });
 }
 
 const GREEN = '#10B981';
@@ -90,7 +111,27 @@ function ScanArt({ visible }: { visible: boolean }) {
     );
 }
 
-export function ScanGiftPopup({ visible, onUse, onDismiss }: Props) {
+export function ScanGiftPopup({ visible, variant, remaining, cap, onUse, onDismiss }: Props) {
+    const { height } = useWindowDimensions();
+    const cardRef = useRef<View>(null);
+    const notNow = translateUiString('Not now');
+    const tryScan = translateUiString('Try a scan');
+
+    // Move screen-reader focus into the card when it appears.
+    useEffect(() => {
+        if (!visible) return;
+        const id = setTimeout(() => {
+            try {
+                const node = findNodeHandle(cardRef.current);
+                if (node) AccessibilityInfo.setAccessibilityFocus(node);
+            } catch { /* best-effort */ }
+        }, 350);
+        return () => clearTimeout(id);
+    }, [visible]);
+
+    const title = scanAnnouncementTitle(variant, remaining, cap);
+    const detail = fillTokens(translateUiString(SCAN_ANNOUNCEMENT_DETAIL), { '{count}': String(cap) });
+
     return (
         // In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class).
         <ScreenOverlay visible={visible} animationType="fade" onRequestClose={onDismiss}>
@@ -98,44 +139,51 @@ export function ScanGiftPopup({ visible, onUse, onDismiss }: Props) {
                 style={styles.backdrop}
                 onPress={onDismiss}
                 accessibilityRole="button"
-                accessibilityLabel="Maybe later"
+                accessibilityLabel={notNow}
             />
             <View style={styles.wrap} pointerEvents="box-none">
-                <View style={styles.card}>
+                <View ref={cardRef} style={[styles.card, { maxHeight: height * 0.9 }]} accessible={false}>
                     <Pressable
                         style={styles.close}
                         onPress={onDismiss}
                         accessibilityRole="button"
-                        accessibilityLabel="Close"
+                        accessibilityLabel={translateUiString('Close')}
                     >
                         <X size={18} color="#8A8A8A" strokeWidth={2} />
                     </Pressable>
 
-                    <ScanArt visible={visible} />
-
-                    <Text style={styles.eyebrow}>A gift from Stash</Text>
-                    <Text style={styles.title} accessibilityRole="header">You've got 1 free scan</Text>
-                    <Text style={styles.body}>Screenshot your bank app or snap a paper statement, and Stash logs the spending for you.</Text>
-
-                    <Pressable
-                        ph-label="scan-gift.use"
-                        style={styles.primaryBtn}
-                        onPress={onUse}
-                        accessibilityRole="button"
-                        accessibilityLabel="Use my free scan"
+                    <ScrollView
+                        style={styles.scroll}
+                        contentContainerStyle={styles.scrollContent}
+                        showsVerticalScrollIndicator={false}
+                        bounces={false}
                     >
-                        <ScanLine size={20} color="#000000" strokeWidth={2.2} />
-                        <Text style={styles.primaryBtnText}>Use my free scan</Text>
-                    </Pressable>
-                    <Pressable
-                        ph-label="scan-gift.later"
-                        style={styles.laterBtn}
-                        onPress={onDismiss}
-                        accessibilityRole="button"
-                        accessibilityLabel="Maybe later"
-                    >
-                        <Text style={styles.laterText}>Maybe later</Text>
-                    </Pressable>
+                        <ScanArt visible={visible} />
+
+                        <Text translate={false} style={styles.title} accessibilityRole="header">{title}</Text>
+                        <Text style={styles.body}>{SCAN_ANNOUNCEMENT_BODY}</Text>
+                        <Text translate={false} style={styles.detail}>{detail}</Text>
+
+                        <Pressable
+                            ph-label="scan-gift.use"
+                            style={styles.primaryBtn}
+                            onPress={onUse}
+                            accessibilityRole="button"
+                            accessibilityLabel={tryScan}
+                        >
+                            <ScanLine size={20} color="#000000" strokeWidth={2.2} />
+                            <Text style={styles.primaryBtnText}>Try a scan</Text>
+                        </Pressable>
+                        <Pressable
+                            ph-label="scan-gift.later"
+                            style={styles.laterBtn}
+                            onPress={onDismiss}
+                            accessibilityRole="button"
+                            accessibilityLabel={notNow}
+                        >
+                            <Text style={styles.laterText}>Not now</Text>
+                        </Pressable>
+                    </ScrollView>
                 </View>
             </View>
         </ScreenOverlay>
@@ -160,6 +208,12 @@ const styles = StyleSheet.create({
         borderRadius: 28,
         borderWidth: 1,
         borderColor: '#1F1F1F',
+        overflow: 'hidden',
+    },
+    scroll: {
+        flexGrow: 0,
+    },
+    scrollContent: {
         paddingTop: 28,
         paddingHorizontal: 24,
         paddingBottom: 20,
@@ -247,7 +301,7 @@ const styles = StyleSheet.create({
     },
     giftBadge: {
         position: 'absolute',
-        right: 2,
+        end: 2,
         bottom: 0,
         width: 44,
         height: 44,
@@ -257,12 +311,6 @@ const styles = StyleSheet.create({
         borderColor: '#0A0A0A',
         alignItems: 'center',
         justifyContent: 'center',
-    },
-    eyebrow: {
-        fontFamily: 'Inter_600SemiBold',
-        fontSize: 13,
-        color: GREEN,
-        marginBottom: 8,
     },
     title: {
         fontFamily: 'Inter_800ExtraBold',
@@ -279,11 +327,21 @@ const styles = StyleSheet.create({
         color: '#A3A3A3',
         textAlign: 'center',
         maxWidth: 290,
-        marginBottom: 24,
+        marginBottom: 10,
+    },
+    detail: {
+        fontFamily: 'Inter_500Medium',
+        fontSize: 13,
+        lineHeight: 18,
+        color: GREEN,
+        textAlign: 'center',
+        marginBottom: 22,
     },
     primaryBtn: {
         width: '100%',
-        height: 54,
+        minHeight: 54,
+        paddingVertical: 12,
+        paddingHorizontal: 12,
         borderRadius: 16,
         backgroundColor: GREEN,
         flexDirection: 'row',
@@ -295,10 +353,13 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
         fontSize: 16,
         color: '#000000',
+        flexShrink: 1,
+        textAlign: 'center',
     },
     laterBtn: {
         marginTop: 6,
-        height: 44,
+        minHeight: 44,
+        paddingVertical: 8,
         alignSelf: 'stretch',
         alignItems: 'center',
         justifyContent: 'center',

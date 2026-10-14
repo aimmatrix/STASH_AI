@@ -54,7 +54,7 @@ export interface DashboardModalBlockingState {
     /** The expired weekly plan's end-date sheet. */
     planDateSheetVisible?: boolean;
     /**
-     * One-time "you've got 1 free scan" gift popup (components/ScanGiftPopup).
+     * One-time "3 free scans" announcement (components/ScanGiftPopup).
      * OPTIONAL for the same back-compat reason as the flags above.
      */
     scanGiftVisible?: boolean;

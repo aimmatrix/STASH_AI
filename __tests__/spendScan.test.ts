@@ -17,8 +17,10 @@ const mockGetSession = jest.fn();
 const mockDeleteAsync = jest.fn();
 const mockReadAsString = jest.fn();
 const mockLaunchLibrary = jest.fn();
+const mockBeginHandoff = jest.fn();
 const mockRequestLibraryPermission = jest.fn();
 
+jest.mock('../lib/scanAllowance', () => ({ beginScanHandoff: (...a: unknown[]) => mockBeginHandoff(...a) }));
 jest.mock('../lib/plan/statementScan', () => ({
     ensureScanSession: (...a: unknown[]) => mockEnsureScanSession(...a),
 }));
@@ -59,6 +61,8 @@ jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jes
 jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundupBatch: jest.fn() }));
 jest.mock('../lib/wallet', () => ({ getManualWalletBalance: jest.fn().mockResolvedValue(100) }));
 
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import {
     mapScanError,
     pickSpendScreenshots,
@@ -105,6 +109,30 @@ beforeEach(() => {
 });
 
 describe('prepareSpendScan', () => {
+    beforeEach(() => {
+        mockBeginHandoff.mockReset();
+        mockBeginHandoff.mockResolvedValue('tok-1');
+    });
+
+    it('asks for a guest hand-off token once the session exists, without waiting for it', async () => {
+        mockEnsureScanSession.mockResolvedValue(undefined);
+        mockBeginHandoff.mockReturnValue(new Promise(() => {}));
+        expect(await prepareSpendScan()).toBe(true);
+        expect(mockBeginHandoff).toHaveBeenCalledTimes(1);
+    });
+
+    it('a failing hand-off never fails the scan', async () => {
+        mockEnsureScanSession.mockResolvedValue(undefined);
+        mockBeginHandoff.mockRejectedValue(new Error('offline'));
+        expect(await prepareSpendScan()).toBe(true);
+    });
+
+    it('no session, no hand-off request', async () => {
+        mockEnsureScanSession.mockRejectedValue(new StatementScanError('auth', 'no session'));
+        expect(await prepareSpendScan()).toBe(false);
+        expect(mockBeginHandoff).not.toHaveBeenCalled();
+    });
+
     it('is true once a session exists', async () => {
         mockEnsureScanSession.mockResolvedValue(undefined);
         expect(await prepareSpendScan()).toBe(true);
@@ -342,5 +370,30 @@ describe('pickTransactionScreenshotsWithStatus', () => {
                 requestMediaLibraryPermissionsAsync: (...a: unknown[]) => mockRequestLibraryPermission(...a),
             }));
         }
+    });
+});
+
+
+describe('guest preview honesty', () => {
+    it('a pending answer (409) reads as busy, never as the scan being used up', () => {
+        expect(mapScanError(new Error('free_scan_pending'))).toBe('busy');
+        expect(mapScanError(new Error('scan_in_progress'))).toBe('busy');
+        expect(mapScanError(new Error('PRO_REQUIRED'))).toBe('pro_required');
+    });
+
+    it('the used-up copy names the preview and the account\'s 3 scans, and promises nothing unlocked', () => {
+        const flow = readFileSync(join(__dirname, '../components/onboarding/plan/PlanOnboardingFlow.tsx'), 'utf8');
+        const block = flow.slice(flow.indexOf('const SPEND_SCAN_MESSAGES'), flow.indexOf('} as const;'));
+        expect(block).toContain("You've used your preview scan. Type it in for now — your account includes 3 free scans in total.");
+        expect(block).not.toMatch(/unlock/i);
+        expect(block).not.toContain('Your free scan has been used');
+        // Never a paywall in onboarding.
+        expect(block).not.toMatch(/paywall/i);
+    });
+
+    it('a signed-in account that is out of scans gets plain "free scans" copy, not the guest preview line', () => {
+        const flow = readFileSync(join(__dirname, '../components/onboarding/plan/PlanOnboardingFlow.tsx'), 'utf8');
+        expect(flow).toContain("pro_required_account: \"You've used your free scans. Type it in instead.\"");
+        expect(flow).toContain("res.code === 'pro_required' && durableAccount");
     });
 });

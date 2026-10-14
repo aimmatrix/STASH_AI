@@ -174,7 +174,10 @@ type SheetName = 'locale' | 'addup' | 'date' | 'payment' | 'scan' | 'how' | 'spe
 
 /** English sources for the spend step's scan problems (translated where rendered). */
 const SPEND_SCAN_MESSAGES = {
-    pro_required: 'Your free scan has been used. Type it instead.',
+    // A guest gets one preview scan; the account made next includes 3 in total.
+    pro_required: "You've used your preview scan. Type it in for now — your account includes 3 free scans in total.",
+    // Someone already signed in to a durable account (not a guest) who is out of scans.
+    pro_required_account: "You've used your free scans. Type it in instead.",
     empty: "We couldn't find spending from today or yesterday in those screenshots. Type it instead.",
     busy: 'Scanning is busy right now. Type it instead, or try again later.',
     auth: "We couldn't read those screenshots. Try again, or type it instead.",
@@ -841,7 +844,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             // busy, auth and unreadable leave the button: the server did not
             // consume the scan, or refunded it. pro_required means it is gone.
             if (res.code === 'pro_required') patch({ spendScanUsed: true });
-            setSpendMessage(SPEND_SCAN_MESSAGES[res.code]);
+            const durableAccount = !!session?.user && session.user.is_anonymous !== true;
+            setSpendMessage(res.code === 'pro_required' && durableAccount
+                ? SPEND_SCAN_MESSAGES.pro_required_account
+                : SPEND_SCAN_MESSAGES[res.code]);
             trackFinished(res.code);
         } finally {
             // An abandoned run already released the button; a newer run owns it now.
@@ -850,7 +856,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 if (mounted.current) setSpendBusy(false);
             }
         }
-    }, [draft, today, patch]);
+    }, [draft, today, patch, session]);
 
     /** The student left a scan that was still starting: drop it and free the button. */
     const abandonSpendScan = useCallback(() => {
