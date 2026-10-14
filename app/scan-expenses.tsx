@@ -32,6 +32,7 @@ import { useScanAccess } from '../hooks/useScanAccess';
 import { markScanAllowanceSpent } from '../lib/scanAllowance';
 import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
+import { requestImportHistoryOpen } from '../lib/dashboardEvents';
 import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
@@ -75,6 +76,9 @@ const COLORS = {
 };
 
 type Step = 'pick' | 'scanning' | 'review' | 'saving' | 'done';
+
+/** Wait for the pop back to Home before asking Home to present its statement sheet. */
+const STATEMENT_SHEET_AFTER_POP_MS = 450;
 
 /** A scanned row plus the review screen's editable state. */
 interface ReviewRow extends ScannedTransaction {
@@ -831,6 +835,14 @@ export default function ScanExpensesScreen() {
         };
     }, [navigation]);
 
+    // Back arrow and Close: back when there is a screen underneath, else Home.
+    // A cold deep link (the "log today" reminder) has nothing to go back to,
+    // and a bare router.back() there does nothing ("GO_BACK was not handled").
+    const leaveScanner = useCallback(() => {
+        if (router.canGoBack()) router.back();
+        else router.replace('/(tabs)');
+    }, [router]);
+
     // "Add an expense by hand": leave for the expense sheet over the screen
     // underneath (as the "log today" hand-off does). Offline-safe: the sheet
     // saves offline. A cold deep link has nothing underneath, so it lands on Home.
@@ -844,12 +856,22 @@ export default function ScanExpensesScreen() {
     }, [router]);
 
     // "Want a budget from a statement? Analyse statement": back to the statement
-    // screen when that is where this one was opened from (no ping-pong stack),
-    // else push it, telling it where it came from.
+    // screen when that is where this one was opened from (no ping-pong stack).
+    // Otherwise back to Home and open Home's own statement sheet, the same one
+    // the "Analyse statement" pill opens. Pushing the /import tab route from
+    // here would stack a second copy of the whole tab layout over this screen,
+    // and its Back arrow would land on that duplicate Home. dismissTo replaces
+    // this screen with Home when nothing is underneath (a cold link). The sheet
+    // is asked for once the pop has finished: iOS will not present a pageSheet
+    // mid-transition, and the pending flag survives Home mounting late.
     const handleAnalyseStatementInstead = useCallback(() => {
         journeyRef.current?.end({ exitVia: 'switched_task', switchedTo: 'statement_import' });
-        if (fromStatement && router.canGoBack()) router.back();
-        else router.push('/import?from=scan' as never);
+        if (fromStatement && router.canGoBack()) {
+            router.back();
+            return;
+        }
+        router.dismissTo('/(tabs)');
+        setTimeout(requestImportHistoryOpen, STATEMENT_SHEET_AFTER_POP_MS);
     }, [fromStatement, router]);
 
     return (
@@ -859,7 +881,7 @@ export default function ScanExpensesScreen() {
                 <Pressable
                     ph-label="scan.back"
                     onPress={() => {
-                        router.back();
+                        leaveScanner();
                         journeyRef.current?.end({ exitVia: 'header_back' });
                     }}
                     style={styles.headerBtn}
@@ -1261,7 +1283,7 @@ export default function ScanExpensesScreen() {
 
                         <Pressable
                             style={matchOfferVisible ? styles.secondaryBtn : styles.primaryBtn}
-                            onPress={() => router.back()}
+                            onPress={leaveScanner}
                             accessibilityRole="button"
                         >
                             <Text style={matchOfferVisible ? styles.secondaryBtnText : styles.primaryBtnText}>Close</Text>

@@ -26,8 +26,15 @@ statement". The transaction scanner was reachable from Home only through Add exp
 Navigation rules:
 - Dashboard sheet → scanner: sheet closes first; the push runs on iOS `onDismiss` (700 ms
   timer fallback; Android runs at once). No native modal stacking.
-- `/(tabs)/import?from=scan` → "Scan transactions" goes **back**; otherwise pushes
-  `/scan-expenses?from=statement`, whose "Analyse statement" then goes back. No ping-pong stack.
+- Scanner → "Analyse statement": `dismissTo('/(tabs)')`, then Home's own statement sheet
+  opens (`requestImportHistoryOpen`, after the pop). Pushing the `/import` tab route from a
+  stack screen mounted a second tab layout whose Back landed on a duplicate Home
+  (seen on the simulator 14 Oct). With nothing underneath (cold link), dismissTo replaces.
+- Statement route (`/(tabs)/import`) → "Scan transactions": always pushes
+  `/scan-expenses?from=statement`, whose "Analyse statement" goes back to it. (A
+  `from=scan` back() was removed: the tab route replaces the scanner, so back() went Home.)
+- Scanner back arrow and Close: back when there is a screen underneath, else Home (a bare
+  back() from a cold link did nothing: "GO_BACK was not handled").
 - Leaving the statement screen with files/photos added asks "Leave this statement? / The
   files you added won't be kept." (Stay here / Leave). Nothing added: leaves at once.
 - "Add an expense by hand" goes back (or to Home on a cold deep link) and opens the
@@ -91,9 +98,14 @@ the Daily Scan / Scan Statement pills in the "Your money" row; `onDismiss` and
   link tests in `bankImportBatchUpload`, landing/locked/link tests in `scanExpensesAccess`,
   manual-entry journey in `scanExpensesJourney`.
 - `tsc`: no new errors (2 pre-existing in `groupChatLive.test.ts`). ESLint: 0 errors.
-- NOT verified on a simulator/device: no simulator here is signed in, and signing in needs
-  the owner. Owed: on a signed-in sim, Home → Analyse statement → Scan transactions (sheet
-  closes, scanner opens, Back returns to Home); `/import` → link → Back; large text; Arabic RTL; VoiceOver.
+- Simulator (iPhone 17 Pro, iOS 26.4, dev build of this branch, demo account, 14 Oct):
+  walked Home → Scan transactions → Analyse statement → sheet → Scan transactions → Back;
+  Home → Analyse statement → Scan transactions; statement route → Scan transactions →
+  Analyse statement (goes back); Add expense sheet card; cold-link Back. The walk found
+  the three navigation bugs above; all fixed and re-walked. Journey map with the real
+  screenshots: the "Journey" artboard on the design canvas.
+- Still owed: free-user states on a device (demo account is Pro), large text, Arabic RTL,
+  VoiceOver, and the leave-with-files prompt on a real upload.
 
 ## Uncoached usability script (founder, with the two users)
 
