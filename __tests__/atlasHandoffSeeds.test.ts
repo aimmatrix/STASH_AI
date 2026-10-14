@@ -1,4 +1,5 @@
 import { formatPlainAmount, seedFromHandoffParams } from '../lib/atlasHandoffSeeds';
+import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
 import { getAutoTranslations } from '../constants/i18n/autoStrings';
 
 const nlTable = getAutoTranslations('nl');
@@ -149,5 +150,40 @@ describe('handoff amounts follow the currency fraction digits', () => {
     it('an unknown currency (empty symbol and code) still produces a seed', () => {
         const r = seedFromHandoffParams({ solonFlag: flag({}) }, { currencySymbol: '', currencyCode: '' });
         expect(r?.text).toBe('Solon flagged Deliveroo for 23.40. Was that a good call, and what should I do next time?');
+    });
+});
+
+// Amounts in the chat text follow the ACTIVE UI language's decimal mark ("£23,50"
+// in Dutch), not a hard-coded dot. Arabic keeps its current form; the currency
+// symbol placement and the minor-unit digits are unchanged.
+describe('handoff amounts use the active language decimal separator', () => {
+    afterEach(() => setActiveTranslationLanguage('en'));
+
+    it.each([
+        ['nl', '£23,50'],
+        ['de', '£23,50'],
+        ['fr', '£23,50'],
+        ['es', '£23,50'],
+        ['it', '£23,50'],
+        ['tr', '£23,50'],
+        ['en', '£23.50'],
+        ['ar', '£23.50'],
+    ] as const)('%s -> %s', (lang, want) => {
+        setActiveTranslationLanguage(lang);
+        expect(formatPlainAmount(23.5, { symbol: '£', code: 'GBP' })).toBe(want);
+    });
+
+    it('keeps OMR at 3 decimals and JPY at 0 in a comma language', () => {
+        setActiveTranslationLanguage('nl');
+        expect(formatPlainAmount(12.3456, { symbol: 'ر.ع.', code: 'OMR' })).toBe('ر.ع.12,346');
+        expect(formatPlainAmount(1234.5, { symbol: '¥', code: 'JPY' })).toBe('¥1235');
+        expect(formatPlainAmount(129, { symbol: '', code: 'JPY' })).toBe('129 JPY');
+        expect(formatPlainAmount(129, {})).toBe('129,00');
+    });
+
+    it('the Dutch flag hand-off seed carries the comma amount (merchant text untouched)', () => {
+        setActiveTranslationLanguage('nl');
+        const r = seedFromHandoffParams({ solonFlag: flag({ merchant: 'Deliveroo 1.5', amount: 23.5 }) }, { currencySymbol: '£', currencyCode: 'GBP', translate: nl });
+        expect(r?.text).toBe('Solon markeerde Deliveroo 1.5 voor £23,50. Was dat terecht en wat moet ik de volgende keer doen?');
     });
 });

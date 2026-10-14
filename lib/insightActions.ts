@@ -14,6 +14,8 @@
  *   action types still exist for explicit dispatch but no free-text insight resolves to them.
  */
 
+import { formatPlainAmount } from './atlasHandoffSeeds';
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 export type InsightActionType =
@@ -44,45 +46,96 @@ export interface InsightAction {
    */
   askTemplate?: string;
   askVars?: Record<string, string>;
+  /**
+   * Stable analytics id for the Atlas question this action sends (never
+   * translated, never derived from user text). Only set by cards that build a
+   * bespoke seed; the generic category seeds have none.
+   */
+  intentId?: string;
 }
 
+/** Stable ids for the bespoke Atlas questions the cards send (analytics + routing by id, never by text). */
+export const SUBSCRIPTION_AUDIT_INTENT_IDS = {
+  cut: 'insight.sub_audit.cut',
+  renegotiate: 'insight.sub_audit.renegotiate',
+  keep: 'insight.sub_audit.keep',
+} as const;
+export const MERCHANT_NUDGE_INTENT_ID = 'insight.merchant_nudge' as const;
+
+/** English sources of the Subscription-audit seed (translations: constants/i18n/atlasStarterStrings.ts). Values fill AFTER translation. */
+export const SUB_AUDIT_SEED_SOURCES = {
+  paysKnown: 'I pay {amount}/mo for {merchant}.',
+  paysUnknown: 'I pay for {merchant}, but I am not sure how much per month.',
+  category: 'Category: {category}.',
+  reason: 'The audit reason was: "{reason}".',
+  duplicate: 'I may be paying for overlapping or duplicate access too.',
+  options: 'Start with these options and confirm current prices: {options}.',
+  nextStep: 'Suggested next step: {nextStep}',
+  fallbackMerchant: 'this subscription',
+  cut: "Help me cancel it cleanly, check whether I'm owed a refund, tell me what evidence to keep, and suggest a cheaper substitute only if I still need the same benefit.",
+  renegotiate: 'Help me lower this cost. Compare downgrade, annual, student, bundle, family, ad-supported, and competitor options. Tell me the likely monthly savings, trade-offs, and the exact next step I should take.',
+  keep: "Sanity-check whether it's worth keeping, then suggest any meaningfully cheaper alternatives, bundles, or plan changes with estimated monthly savings and the biggest trade-offs.",
+} as const;
+
+/** English source of the Smart Swap seed. {summary} (already in the user's language) fills AFTER translation. */
+export const MERCHANT_NUDGE_SEED_TEMPLATE =
+  'Help me assess this Smart Swap: {summary} Explain how the estimate was calculated, whether different basket sizes could explain it, and suggest a realistic one-week experiment with an estimated saving. Do not assume these are like-for-like prices.';
+
+/**
+ * Atlas question for a Subscription-audit verdict. Every sentence is an English
+ * source translated by `translate` first; merchant, amount, reason and the rest
+ * are filled in afterwards (one pass, so user/server text is never translated
+ * or re-expanded as a placeholder). Default `translate` is identity = English.
+ */
 export function buildSubscriptionAlternativeAskSeed(opts: {
   merchant: string;
   amount?: number | null;
   currencySymbol?: string | null;
+  currencyCode?: string | null;
   category?: string | null;
   verdict: 'keep' | 'cut' | 'renegotiate';
   reason?: string | null;
   hasDuplicate?: boolean;
   alternatives?: { name: string; typicalMonthly?: number | null; saving?: number | null }[] | null;
   nextStep?: string | null;
+  translate?: (en: string) => string;
 }): string {
-  const merchant = opts.merchant.trim() || 'this subscription';
-  const amount =
-    Number.isFinite(Number(opts.amount)) && Number(opts.amount) > 0
-      ? `${opts.currencySymbol ?? ''}${Number(opts.amount).toFixed(2)}/mo`
-      : 'an unknown monthly amount';
-  const category = opts.category?.trim() ? ` in ${opts.category.trim()}` : '';
-  const reason = opts.reason?.trim() ? ` The audit reason was: "${opts.reason.trim()}".` : '';
-  const duplicate = opts.hasDuplicate ? ' I may be paying for overlapping or duplicate access too.' : '';
+  const tr = (en: string) => {
+    const out = opts.translate ? opts.translate(en) : en;
+    return typeof out === 'string' && out.trim() ? out : en;
+  };
+  const merchant = opts.merchant.trim() || tr(SUB_AUDIT_SEED_SOURCES.fallbackMerchant);
+  const hasAmount = Number.isFinite(Number(opts.amount)) && Number(opts.amount) > 0;
+  const parts: string[] = [
+    hasAmount
+      ? fillInsightTemplate(tr(SUB_AUDIT_SEED_SOURCES.paysKnown), {
+          amount: formatPlainAmount(Number(opts.amount), { symbol: opts.currencySymbol, code: opts.currencyCode }),
+          merchant,
+        })
+      : fillInsightTemplate(tr(SUB_AUDIT_SEED_SOURCES.paysUnknown), { merchant }),
+  ];
+  const category = opts.category?.trim();
+  if (category) parts.push(fillInsightTemplate(tr(SUB_AUDIT_SEED_SOURCES.category), { category: tr(category) }));
+  const reason = opts.reason?.trim();
+  if (reason) parts.push(fillInsightTemplate(tr(SUB_AUDIT_SEED_SOURCES.reason), { reason }));
+  if (opts.hasDuplicate) parts.push(tr(SUB_AUDIT_SEED_SOURCES.duplicate));
   const named = (opts.alternatives ?? [])
     .map((a) => a.name?.trim())
     .filter(Boolean)
     .slice(0, 3);
-  const optionLine = named.length > 0
-    ? ` Start with these options and confirm current prices: ${named.join(', ')}.`
-    : '';
-  const next = opts.nextStep?.trim() ? ` Suggested next step: ${opts.nextStep.trim()}` : '';
-
-  if (opts.verdict === 'cut') {
-    return `I pay ${amount} for ${merchant}${category}.${reason}${duplicate}${optionLine} Help me cancel it cleanly, check whether I'm owed a refund, tell me what evidence to keep, and suggest a cheaper substitute only if I still need the same benefit.${next}`;
+  if (named.length > 0) {
+    parts.push(fillInsightTemplate(tr(SUB_AUDIT_SEED_SOURCES.options), { options: named.join(', ') }));
   }
+  parts.push(tr(SUB_AUDIT_SEED_SOURCES[opts.verdict === 'cut' ? 'cut' : opts.verdict === 'renegotiate' ? 'renegotiate' : 'keep']));
+  const next = opts.nextStep?.trim();
+  if (next) parts.push(fillInsightTemplate(tr(SUB_AUDIT_SEED_SOURCES.nextStep), { nextStep: next }));
+  return parts.join(' ');
+}
 
-  if (opts.verdict === 'renegotiate') {
-    return `I pay ${amount} for ${merchant}${category}.${reason}${duplicate}${optionLine} Help me lower this cost. Compare downgrade, annual, student, bundle, family, ad-supported, and competitor options. Tell me the likely monthly savings, trade-offs, and the exact next step I should take.${next}`;
-  }
-
-  return `I pay ${amount} for ${merchant}${category}.${reason}${duplicate}${optionLine} Sanity-check whether it's worth keeping, then suggest any meaningfully cheaper alternatives, bundles, or plan changes with estimated monthly savings and the biggest trade-offs.${next}`;
+/** Atlas question for a Smart Swap nudge. `summary` is the card's own (already localized) sentence. */
+export function buildMerchantNudgeAskSeed(summary: string, translate: (en: string) => string = (s) => s): string {
+  const out = translate(MERCHANT_NUDGE_SEED_TEMPLATE);
+  return fillInsightTemplate(typeof out === 'string' && out.trim() ? out : MERCHANT_NUDGE_SEED_TEMPLATE, { summary });
 }
 
 // ── Default labels (English — translateUiString applied at render) ─────────────

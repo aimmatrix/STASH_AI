@@ -1580,6 +1580,11 @@ export const getAtlasResponse = async (
          * server ignores the field.
          */
         requestId?: string;
+        /**
+         * false = this turn must not be answered with an affordability card
+         * (e.g. a purchase the user already made). Default: allowed, as before.
+         */
+        affordability?: boolean;
     },
 ): Promise<AtlasReply> => {
     throwIfRequestCancelled(opts?.signal);
@@ -2166,7 +2171,7 @@ export const getAtlasResponse = async (
             // Feature A: opt this client into the gated 'affordability' response
             // type (server keeps old clients on chat/simulation/cascade). Off for
             // voice calls — affordability cards can't be spoken.
-            affordability: opts?.voiceCall !== true,
+            affordability: opts?.voiceCall !== true && opts?.affordability !== false,
             // The ISO code alongside the symbol — a destination venue search
             // ("sushi for £20 in Paris") converts FROM it, and "£" isn't a
             // currency. Old servers ignore the extra field.

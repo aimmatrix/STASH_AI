@@ -77,11 +77,12 @@ import {
 } from '../../lib/atlasAutoAsk';
 import { atlasDiag } from '../../lib/atlasDiag';
 import { resolveStarter, startersFor } from '../../lib/atlasStarters';
-import { formatPlainAmount, seedFromHandoffParams } from '../../lib/atlasHandoffSeeds';
+import { affordabilityAllowedForIntent, formatPlainAmount, seedFromHandoffParams, suppressAffordabilityForIntent } from '../../lib/atlasHandoffSeeds';
+import { runBoundariesAt } from '../../lib/chatRunGrouping';
 import { resolveCurrencyPair } from '../../lib/currencyPair';
 import { SolonVerdictBadge } from '../../components/chat/SolonVerdictBadge';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation, shouldSkipAdoptionReload, shouldWipeOnConversationChange, withOptimisticSend } from '../../lib/chatSession';
-import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
+import { AtlasResponse, getAtlasResponse, isAtlasErrorReply, newAtlasRequestId } from '../../lib/gemini_v2';
 import { runCancellableRequest, throwIfRequestCancelled } from '../../lib/requestCancellation';
 import { prepareAtlasSend } from '../../lib/atlasSendFlow';
 import { canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
@@ -636,6 +637,10 @@ export default function Chat() {
     // One turn ref per user message, reused on a retry so the server can never
     // process (or re-save a forgotten memory from) the same message twice.
     const memoryTurnRefs = useRef(createTurnRefStore(() => Crypto.randomUUID()));
+    // R9: one request id per logical user message (every persona, roast too: they
+    // all spend a free message), reused by tap-to-retry so a retry after a timeout
+    // the server already answered is never charged twice. Settled like the memory ref.
+    const atlasRequestIds = useRef(createTurnRefStore(() => newAtlasRequestId()));
     const memoryParam = typeof params.memory === 'string' && isMemoryUuid(params.memory) ? params.memory : null;
     const [focusMemory, setFocusMemory] = useState<{ id: string; fact: string } | null>(null);
     // A REF too: executeSend is captured by the sendMessage useCallback, so state
@@ -702,6 +707,18 @@ export default function Chat() {
     personaRef.current = persona;
     // tap -> visible feedback timing (dev/diag only; ids and numbers, no text).
     const tapMarkRef = useRef<{ intentId: string; t0: number } | null>(null);
+    // The stable intent id of the queued ask that is going out RIGHT NOW, paired
+    // with its text. Armed in the fire effect in the same tick as the send it
+    // belongs to and consumed (once, only for the same text) on entry to
+    // executeSend, so a typed message can never inherit it. Today it is how a
+    // Solon FLAG hand-off (a purchase already made) is kept from growing an
+    // affordability card; routing is by id, never by the localized text.
+    const sendIntentRef = useRef<{ text: string; intentId: string } | null>(null);
+    const consumeSendIntent = (text: string): string | undefined => {
+        const cur = sendIntentRef.current;
+        sendIntentRef.current = null;
+        return cur && cur.text === text ? cur.intentId : undefined;
+    };
     // Arm a one-shot auto-send. The text lives ONLY in the dispatcher (rendered
     // as a pending user bubble + status footer) — never in the composer.
     // "Discuss with Atlas" / a chip / a retry is a question the user already
@@ -2507,6 +2524,7 @@ export default function Chat() {
             return;
         }
         const requestVersion = ++requestVersionRef.current;
+        const turnIntentId = consumeSendIntent(userMessage);
         // Consume the roast flag SYNCHRONOUSLY on entry: this turn is (or isn't)
         // a roast, and the next one must not inherit it — even if this send
         // fails, times out, or the user navigates away mid-flight.
@@ -2677,7 +2695,7 @@ export default function Chat() {
             // after the saves above, so it never shows over a save that would
             // ignore it.
             setCancellableRequest(requestController);
-            const atlasResponse = await runCancellableRequest(async (signal) => {
+            const atlasReply = await runCancellableRequest(async (signal) => {
                 // The location service shares pending fixes and falls back only to
                 // a recent OS fix after checking permission on every send.
                 let nearbyForSend: NearbyCoords | null = null;
@@ -2794,6 +2812,10 @@ export default function Chat() {
                         roastLevel: roastLevelForTurn,
                         // Atlas text turns only (getAtlasResponse ignores it for
                         // Solon, voice and roast). Never memory text: ids only.
+                        requestId: atlasRequestIds.current.refFor(userMessage, convId),
+                        // A purchase already made (Solon flag) is never offered an
+                        // affordability card; the reply suppressor below backs this up.
+                        affordability: affordabilityAllowedForIntent(turnIntentId),
                         memory: persona === 'atlas' && !roastTurn
                             ? {
                                 turnRef: memoryTurnRefs.current.refFor(userMessage, convId),
@@ -2810,6 +2832,12 @@ export default function Chat() {
             setCancellableRequest(current => (current === requestController ? null : current));
             if (activeRequestRef.current === requestController) activeRequestRef.current = null;
 
+            // A question about a purchase the user already made (a Solon flag) is
+            // never answered with a "can I afford it" card or a what-if
+            // projection, whatever type the model picked: by intent id, so it
+            // holds in every language. The reply text is kept.
+            const atlasResponse = suppressAffordabilityForIntent(atlasReply, turnIntentId);
+
             // Don't persist transient error fallbacks — they clutter conversation history
             // and appear as stale messages on next reload.
             if (isAtlasErrorReply(atlasResponse)) {
@@ -2822,7 +2850,10 @@ export default function Chat() {
                     || atlasResponse.code === 'UNKNOWN';
                 // A final failure (Pro gate, dead session) is a settled turn; only a
                 // retryable one keeps its ref for the tap-to-retry resend.
-                if (!retryable) memoryTurnRefs.current.settle(userMessage, convId);
+                if (!retryable) {
+                    memoryTurnRefs.current.settle(userMessage, convId);
+                    atlasRequestIds.current.settle(userMessage, convId);
+                }
                 const localErrMsg: Message = {
                     id: `err-${Date.now()}`,
                     role: 'assistant',
@@ -2842,6 +2873,7 @@ export default function Chat() {
             // The reply arrived: this message is settled, so the next identical
             // message is a new one and gets a new ref.
             memoryTurnRefs.current.settle(userMessage, convId);
+            atlasRequestIds.current.settle(userMessage, convId);
 
             if (atlasResponse.places_data?.halal_filter === true) {
                 track('halal_search_shown', { surface: 'atlas' });
@@ -3875,6 +3907,7 @@ export default function Chat() {
             pendingRoastLevelRef.current = null;
         }
         const t0 = Date.now();
+        sendIntentRef.current = ask.intentId ? { text: ask.text, intentId: ask.intentId } : null;
         void (async () => {
             let outcome: SendOutcome;
             try {
@@ -3882,6 +3915,8 @@ export default function Chat() {
             } catch {
                 outcome = 'failed';
             }
+            // A refused send ('busy' / 'offline' / 'no_context') never reached executeSend: drop its intent.
+            if (sendIntentRef.current?.text === ask.text) sendIntentRef.current = null;
             if (!isMountedRef.current) return; // no setState after unmount
             const cur = askStateRef.current;
             const stillOurs = cur.inFlightKey === ask.key;
@@ -4666,17 +4701,11 @@ export default function Chat() {
         // split over two bubbles read as two separate answers.
         //
         // The list is inverted, so "older" is index+1 and the run ENDS at the
-        // newer end — same convention as the group chat.
-        const olderMsg = messages[index + 1];
-        const newerMsg = messages[index - 1];
-        const near = (other?: Message) =>
-            !!other &&
-            other.role === item.role &&
-            Math.abs(
-                new Date(item.created_at).getTime() - new Date(other.created_at).getTime(),
-            ) <= GROUP_WINDOW_MS;
-        const startsRun = !near(olderMsg);
-        const endsRun = !near(newerMsg);
+        // newer end — same convention as the group chat. `index` is the position
+        // in the RENDERED list (listData, which has the queued-ask row prepended
+        // while a question waits), so neighbours come from that same array:
+        // `messages[index ± 1]` was off by one whenever the queued row existed.
+        const { startsRun, endsRun } = runBoundariesAt(listData, index, GROUP_WINDOW_MS);
         const wrapSpacing = startsRun ? styles.turnWrapper : styles.runWrapper;
         const tail = endsRun ? (isUser ? styles.tailUser : styles.tailAtlas) : null;
 
@@ -5597,7 +5626,7 @@ export default function Chat() {
                             disabled={!inputText.trim() || sending || nearbyRequesting || !context}
                             accessible={true}
                             accessibilityRole="button"
-                            accessibilityLabel="Send message"
+                            accessibilityLabel={translateUiString('Send message')}
                         >
                             {sending ? (
                                 <ActivityIndicator size="small" color={accentTok.onAccent} />

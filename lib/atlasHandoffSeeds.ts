@@ -12,7 +12,7 @@
  */
 
 import { SUPPORTED_CURRENCIES, currencyFractionDigits } from '../constants/Currencies';
-import { translateUiString } from './i18n/translationStore';
+import { getActiveTranslationLanguage, translateUiString } from './i18n/translationStore';
 
 export type HandoffIntentId = 'handoff.solon_impulse' | 'handoff.solon_flag';
 
@@ -67,13 +67,26 @@ function fractionDigitsFor(code: string | null | undefined): number {
     }
 }
 
+/** UI languages whose decimal mark is a comma. Arabic keeps the dot form chat text has always used. */
+const COMMA_DECIMAL_LANGUAGES: ReadonlySet<string> = new Set(['nl', 'de', 'fr', 'es', 'it', 'tr']);
+
+/**
+ * `n` with a fixed number of decimals, using the ACTIVE UI language's decimal
+ * mark (read synchronously from the translation store). No thousands
+ * separators. Display-only: it does not touch the app-wide money formatter.
+ */
+export function formatPlainNumber(n: number, digits: number): string {
+    const fixed = (Number.isFinite(n) ? n : 0).toFixed(digits);
+    return COMMA_DECIMAL_LANGUAGES.has(getActiveTranslationLanguage()) ? fixed.replace('.', ',') : fixed;
+}
+
 /**
  * Plain "symbol + number" amount in the currency's own minor unit, for chat
  * text. An unknown currency (no symbol, no code) is spoken as a bare number:
  * it is never defaulted to a dollar. A code with no symbol is appended.
  */
 export function formatPlainAmount(n: number, currency: { symbol?: string | null; code?: string | null }): string {
-    const num = (Number.isFinite(n) ? n : 0).toFixed(fractionDigitsFor(currency.code));
+    const num = formatPlainNumber(n, fractionDigitsFor(currency.code));
     const symbol = currency.symbol ?? '';
     if (symbol) return `${symbol}${num}`;
     const code = typeof currency.code === 'string' ? currency.code.trim().toUpperCase() : '';
@@ -135,4 +148,28 @@ export function seedFromHandoffParams(
     } catch {
         return null;
     }
+}
+
+/**
+ * A Solon FLAG hand-off asks about a purchase the user ALREADY made, so it must
+ * never grow a "can I afford it" card or a what-if projection. The IMPULSE
+ * hand-off ("I'm thinking of buying") and everything else may. Decided by the
+ * stable intent id, never by the (localized) question text.
+ */
+export function affordabilityAllowedForIntent(intentId?: string | null): boolean {
+    return intentId !== 'handoff.solon_flag';
+}
+
+/**
+ * For a send whose intent forbids it, turn an affordability / simulation reply
+ * into a plain chat reply (the text stays; every card payload is dropped, so no
+ * verdict is computed or shown). Any other reply, intent or error shape comes
+ * back untouched (same object). Never mutates its input.
+ */
+export function suppressAffordabilityForIntent<T>(reply: T, intentId?: string | null): T {
+    if (affordabilityAllowedForIntent(intentId) || !reply || typeof reply !== 'object') return reply;
+    const r = reply as unknown as { type?: unknown; affordability_result?: unknown };
+    const carriesCard = r.type === 'affordability' || r.type === 'simulation' || r.affordability_result != null;
+    if (!carriesCard) return reply;
+    return { ...reply, type: 'chat', simulation_data: null, affordability_data: null, affordability_result: null } as T;
 }

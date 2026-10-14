@@ -36,7 +36,11 @@ export function useInsightAction(): (action: InsightAction, source?: string) => 
       try {
         const analyticsAny = Analytics as any;
         if (typeof analyticsAny.insightActionTapped === 'function') {
-          analyticsAny.insightActionTapped({ type: action.type, source: source ?? 'unknown' });
+          analyticsAny.insightActionTapped({
+            type: action.type,
+            source: source ?? 'unknown',
+            ...(action.intentId ? { intent_id: action.intentId } : {}),
+          });
         }
       } catch {
         // swallow

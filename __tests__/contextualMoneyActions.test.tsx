@@ -13,7 +13,7 @@ jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: mockUser })
 jest.mock('../context/ProStatusContext', () => ({ useProStatus: () => ({ viewerIsPro: true }) }));
 jest.mock('../lib/financialPersonality', () => ({ fetchPersonalityDrift: () => mockDrifts(), setDriftStatus: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../lib/analytics', () => ({ Analytics: { habitChangeShown: jest.fn(), habitChangeExplored: jest.fn(), habitChangeDismissed: jest.fn(), merchantNudgeShown: jest.fn(), merchantNudgeClicked: jest.fn(), merchantNudgeDismissed: jest.fn() } }));
-jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (value: string) => value }));
+jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (value: string) => value, getActiveTranslationLanguage: () => 'en' }));
 jest.mock('../components/Pressable', () => ({ Pressable: require('react-native').Pressable }));
 jest.mock('../components/Text', () => ({ Text: require('react-native').Text }));
 import { HabitChangeCard } from '../components/HabitChangeCard';
