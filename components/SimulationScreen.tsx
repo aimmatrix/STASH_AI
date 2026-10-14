@@ -1,119 +1,317 @@
 import BottomSheet from '@gorhom/bottom-sheet';
 import { ArrowUp, ChevronLeft, Info } from 'lucide-react-native';
-import React, { useEffect, useRef, useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput as RNTextInput, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
+import { Disclosure } from './ui/Disclosure';
 import { SimulatorForecast } from './animations/SimulatorForecast';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
+import { useNetwork } from '../context/NetworkContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { ProGate } from './ProGate';
-import { simulatePurchase, type SimulationResult as SimulatorResult } from '../lib/simulator';
-import { deriveSimulationStatus, extractHypotheticalAmount, type SimulationStatus } from '../lib/simulationProjection';
+import { SimulationNeedsBalanceError, simulatePurchase, type SimulationResult as SimulatorResult } from '../lib/simulator';
+import {
+    MAX_HYPOTHETICAL_AMOUNT,
+    deriveSimulationStatus,
+    extractHypotheticalAmount,
+    type SimulationStatus,
+} from '../lib/simulationProjection';
+import { clearSimulatorDraft, getSimulatorDraft, setSimulatorDraft } from '../lib/simulatorDraft';
+import { SIMULATOR_EXAMPLE_TEMPLATE, buildSimulatorExample, exceedsMaxSimulationAmount, hasCommaDecimal } from '../lib/simulatorExample';
+import { requestBalanceCheckInOpen } from '../lib/balanceCheckInEvents';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GoalBottomSheet } from './GoalBottomSheet';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { accent, border, control, moneyFont, radius, surface, text, type, spacing } from '../constants/designTokens';
 import { C } from './chat/chatTokens';
 
-type SimulationViewResult = Omit<SimulatorResult, 'impact_summary'> & {
+type SimulationViewResult = SimulatorResult & {
     affordability_status: SimulationStatus;
-    impact_summary: string[];
 };
+
+type ScreenError = { kind: 'validation' | 'needs_balance' | 'failed'; message: string };
+
+// Large text: the header must stay one row (the back button collapsed beside a
+// wrapped title at the largest size), and the pinned composer must not eat the
+// screen. Body copy and the forecast rows scale freely.
+const HEADER_MAX_SCALE = 1.3;
+const COMPOSER_MAX_SCALE = 1.6;
+
+/** A forecast that has not answered in this long is treated as failed. */
+const REQUEST_TIMEOUT_MS = 45_000;
+
+class ForecastTimeoutError extends Error {
+    constructor() {
+        super('The forecast took too long. Check your connection and try again.');
+        this.name = 'ForecastTimeoutError';
+    }
+}
+
+const isNeedsBalanceError = (error: unknown): boolean =>
+    error instanceof SimulationNeedsBalanceError
+    || (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'needs_balance');
+
+/** 'YYYY-MM-DD' parsed as a LOCAL calendar date (new Date('YYYY-MM-DD') is UTC). */
+function parseLocalYmd(ymd: string): Date | null {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+    if (!m) return null;
+    const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function localTodayYmd(now = new Date()): string {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function formatShortDate(ymd: string): string {
+    const date = parseLocalYmd(ymd);
+    if (!date) return ymd;
+    const lang = getActiveTranslationLanguage();
+    return date.toLocaleDateString(lang === 'en' ? undefined : lang, { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+const fill = (template: string, vars: Record<string, string>) =>
+    Object.entries(vars).reduce((acc, [token, value]) => acc.split(`{${token}}`).join(value), template);
+
+/** The named explanation. In the result view it also carries the generated impact prose. */
+function ForecastExplainer({ impact }: { impact?: string }) {
+    return (
+        <Disclosure title="How the forecast works">
+            <View style={styles.explainer}>
+                <Text style={styles.explainerLine}>It starts from your spendable cash: your wallet plus linked current accounts.</Text>
+                <Text style={styles.explainerLine}>It takes off bills due before the date you mention, or in the next 30 days.</Text>
+                <Text style={styles.explainerLine}>Savings pots, goal money and credit limits are left out.</Text>
+                <Text style={styles.explainerLine}>Future salary is not added. Money coming in only counts if you write it, like “if I get paid 500”.</Text>
+                <Text style={styles.explainerLine}>Dates and income are read in English, like “next Friday” or “in 2 weeks”. Without a date, the forecast is for today.</Text>
+                <Text style={styles.explainerLine}>This is an estimate, not a promise.</Text>
+                {!!impact && <Text style={styles.explainerLine} translate={false}>{impact}</Text>}
+            </View>
+        </Disclosure>
+    );
+}
 
 export function SimulationScreen() {
     const { user } = useAuth();
     const { currencyCode, currencySymbol } = useCurrency();
     const { viewerIsPro } = useProStatus();
+    const { isOnline } = useNetwork();
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const goalSheetRef = useRef<BottomSheet>(null);
+    const inputRef = useRef<RNTextInput>(null);
     // Opened as a pushed screen from the Chat hub (tab header hidden), so render
     // our own back affordance. Fall back to the Chat hub for deep-link entry.
     const handleBack = () => {
         if (router.canGoBack()) router.back();
         else router.replace('/chat' as never);
     };
-    const [query, setQuery] = useState('');
-    const [inputError, setInputError] = useState<string | null>(null);
+    const userId = user?.id ?? null;
+    const [query, setQuery] = useState(() => (userId ? getSimulatorDraft(userId) : ''));
+    const [error, setError] = useState<ScreenError | null>(null);
     const [isSimulating, setIsSimulating] = useState(false);
-    const [loadingText, setLoadingText] = useState('Checking obligations...');
     const [result, setResult] = useState<SimulationViewResult | null>(null);
 
-    const animationTexts = [
-        'Checking obligations...',
-        'Calculating pot impacts...',
-        'Peering into the future...',
-        'Synthesizing insights...',
-    ];
+    // Latest-request-wins: every run, Cancel, Start over, account switch and
+    // unmount bumps the id, and a response applies only if its id is current.
+    const requestIdRef = useRef(0);
+    const inFlightRef = useRef(false);
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const pendingFocusRef = useRef(false);
+    const lastUserIdRef = useRef<string | null>(userId);
 
-    // Cycle loading text
-    useEffect(() => {
-        let interval: ReturnType<typeof setInterval>;
-        if (isSimulating) {
-            let i = 0;
-            interval = setInterval(() => {
-                i = (i + 1) % animationTexts.length;
-                setLoadingText(animationTexts[i]);
-            }, 2000);
+    const clearTimer = () => {
+        if (timerRef.current) {
+            clearTimeout(timerRef.current);
+            timerRef.current = null;
         }
-        return () => clearInterval(interval);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isSimulating]);
+    };
 
-    const handleSimulate = async () => {
-        if (!viewerIsPro) return;
-        if (!query.trim() || !user) return;
+    /** Invalidate whatever is running and make sure nothing stays "loading". */
+    const abandonRequest = useCallback(() => {
+        requestIdRef.current += 1;
+        inFlightRef.current = false;
+        if (timerRef.current) {
+            clearTimeout(timerRef.current);
+            timerRef.current = null;
+        }
+        setIsSimulating(false);
+    }, []);
 
-        const amount = extractHypotheticalAmount(query, currencySymbol, currencyCode);
-        if (amount === null) {
+    useEffect(() => () => {
+        requestIdRef.current += 1;
+        inFlightRef.current = false;
+        if (timerRef.current) clearTimeout(timerRef.current);
+    }, []);
+
+    // Account switch: show that user's draft, never the previous user's.
+    useEffect(() => {
+        // A momentary null during token refresh is not an account switch: keep
+        // the shown result / in-flight request and remember the previous id.
+        if (userId === null) return;
+        const previous = lastUserIdRef.current;
+        if (previous === userId) return;
+        lastUserIdRef.current = userId;
+        if (previous === null) {
+            // First id after mounting before auth loaded: load that user's draft
+            // unless something has already been typed.
+            setQuery(current => current || getSimulatorDraft(userId));
+            return;
+        }
+        abandonRequest();
+        setResult(null);
+        setError(null);
+        setQuery(getSimulatorDraft(userId));
+    }, [userId, abandonRequest]);
+
+    const currencyExample = `${currencySymbol}120`;
+    const exampleText = buildSimulatorExample(
+        translateUiString(SIMULATOR_EXAMPLE_TEMPLATE),
+        currencySymbol,
+        currencyCode,
+    );
+
+    const runSimulation = async (rawText: string) => {
+        if (!viewerIsPro || !user || !isOnline) return;
+        const question = rawText.trim();
+        if (!question || inFlightRef.current) return;
+
+        const showValidation = (message: string) => {
             Keyboard.dismiss();
-            setInputError('Add the purchase price so I can verify the forecast — for example, “spend 5000 on a car”.');
+            setError({ kind: 'validation', message });
+        };
+        const missingPriceMessage = () =>
+            fill(translateUiString('Add the price with your currency sign, like {example}.'), { example: currencyExample });
+
+        // '€12,50' would be read as 1250 (commas are thousands separators), so ask first.
+        if (hasCommaDecimal(question)) {
+            showValidation(fill(translateUiString('Use a full stop for decimals, like {example}.'), { example: `${currencySymbol}12.50` }));
+            return;
+        }
+        // A priced question wins even if it also holds a long number (phone or order no.).
+        if (extractHypotheticalAmount(question, currencySymbol, currencyCode) === null) {
+            if (exceedsMaxSimulationAmount(question)) {
+                showValidation(fill(translateUiString('Enter an amount under {max}.'), {
+                    max: formatMoneyAnyCurrency(MAX_HYPOTHETICAL_AMOUNT, currencyCode),
+                }));
+            } else {
+                showValidation(missingPriceMessage());
+            }
             return;
         }
 
         Keyboard.dismiss();
-        setInputError(null);
+        const id = ++requestIdRef.current;
+        inFlightRef.current = true;
+        setError(null);
         setIsSimulating(true);
         setResult(null);
 
         try {
-            const raw = await simulatePurchase(user.id, query);
-
-            const affordability_status = deriveSimulationStatus(raw.is_affordable, raw.ai_whisper);
-
-            setResult({
-                is_affordable: raw.is_affordable,
-                affordability_status,
-                impact_summary: [raw.impact_summary],
-                ai_whisper: raw.ai_whisper,
-                projection: raw.projection,
-                currency_code: raw.currency_code,
+            const timeout = new Promise<never>((_, reject) => {
+                timerRef.current = setTimeout(() => reject(new ForecastTimeoutError()), REQUEST_TIMEOUT_MS);
             });
-        } catch (error) {
-            // Keep the question editable; a missing date or failed data load is
-            // not a financial verdict and should never look like a shortfall.
+            const raw = await Promise.race([simulatePurchase(user.id, question), timeout]);
+            if (id !== requestIdRef.current) return;
+            if (raw.projection == null) {
+                // No numbers means no verdict: never show a shortfall we cannot back up.
+                setResult(null);
+                setError({
+                    kind: 'validation',
+                    message: fill(translateUiString('Add the price with your currency sign, like {example}.'), { example: currencyExample }),
+                });
+                return;
+            }
+            setResult({
+                ...raw,
+                affordability_status: deriveSimulationStatus(raw.is_affordable, raw.ai_whisper),
+            });
+        } catch (caught) {
+            if (id !== requestIdRef.current) return;
+            // Keep the question editable; a missing balance, date or failed data
+            // load is not a financial verdict and never looks like a shortfall.
             setResult(null);
-            setInputError(error instanceof Error ? error.message : 'Could not load the forecast. Please try again.');
+            if (isNeedsBalanceError(caught)) {
+                setError({
+                    kind: 'needs_balance',
+                    message: translateUiString('Add your current balance first so the forecast starts from real numbers.'),
+                });
+            } else if (caught instanceof ForecastTimeoutError) {
+                setError({ kind: 'failed', message: translateUiString(caught.message) });
+            } else {
+                setError({
+                    kind: 'failed',
+                    message: caught instanceof Error && caught.message
+                        ? translateUiString(caught.message)
+                        : translateUiString('Could not load the forecast. Please try again.'),
+                });
+            }
         } finally {
-            setIsSimulating(false);
+            if (id === requestIdRef.current) {
+                clearTimer();
+                inFlightRef.current = false;
+                setIsSimulating(false);
+            }
         }
     };
 
-    const handleCreateSinkingFund = () => {
+    const handleSimulate = () => { void runSimulation(query); };
+
+    const handleTryExample = () => {
+        setQuery(exampleText);
+        if (userId) setSimulatorDraft(userId, exampleText);
+        void runSimulation(exampleText);
+    };
+
+    const handleChangeText = (value: string) => {
+        setQuery(value);
+        if (userId) setSimulatorDraft(userId, value);
+        if (error) setError(null);
+    };
+
+    const handleCancel = () => {
+        abandonRequest();
+        setError(null);
+    };
+
+    const handleChangeScenario = () => {
+        pendingFocusRef.current = true;
+        setResult(null);
+        setError(null);
+    };
+
+    const handleStartOver = () => {
+        abandonRequest();
+        setResult(null);
+        setQuery('');
+        setError(null);
+        if (userId) clearSimulatorDraft(userId);
+    };
+
+    // Opens the balance check-in and clears the notice, so the send button is
+    // active again when the user comes back.
+    const handleAddBalance = () => {
+        requestBalanceCheckInOpen('link');
+        setError(null);
+    };
+
+    const handleSaveUp = () => {
         goalSheetRef.current?.expand();
     };
 
-    const resetSimulation = () => {
-        setResult(null);
-        setQuery('');
-        setInputError(null);
-    };
+    // Back to the composer from a result: put the caret in the field.
+    useEffect(() => {
+        if (!result && !isSimulating && pendingFocusRef.current) {
+            pendingFocusRef.current = false;
+            inputRef.current?.focus();
+        }
+    }, [result, isSimulating]);
 
     // The verdict is the one coloured line on the screen.
     const getStatusColor = (status: SimulationStatus) => {
@@ -134,7 +332,148 @@ export function SimulationScreen() {
         }
     };
 
-    const canRun = !!query.trim() && !isSimulating;
+    useEffect(() => {
+        if (!result) return;
+        AccessibilityInfo.announceForAccessibility(translateUiString(getStatusTitle(result.affordability_status)));
+    }, [result]);
+
+    const canRun = !!query.trim() && !isSimulating && isOnline && error?.kind !== 'needs_balance';
+    const showComposer = viewerIsPro && !result && !isSimulating;
+    const showIntro = !result && !isSimulating;
+    const showExampleButton = viewerIsPro && showIntro && query.trim().length === 0;
+
+    // Ledger rows for the result card, in reading order.
+    const buildLedger = (r: SimulationViewResult) => {
+        const p = r.projection;
+        if (!p) return [];
+        const money = (n: number) => formatMoneyAnyCurrency(n, r.currency_code);
+        const rows: { key: string; label: string; value: string; negative?: boolean }[] = [];
+        if (p.baseline_cash !== undefined) {
+            rows.push({ key: 'baseline', label: translateUiString('Spendable cash now'), value: money(p.baseline_cash) });
+        }
+        if (p.hypothetical_income && p.hypothetical_income > 0) {
+            rows.push({ key: 'income', label: translateUiString('Money coming in you mentioned'), value: `+${money(p.hypothetical_income)}` });
+        }
+        rows.push({ key: 'purchase', label: translateUiString('This purchase'), value: `−${money(Math.abs(p.purchase_amount))}` });
+        rows.push({
+            key: 'after',
+            label: translateUiString('Cash after the purchase'),
+            value: money(p.wallet_after_purchase),
+            negative: p.wallet_after_purchase < 0,
+        });
+        if (p.bills_reserved !== undefined && p.bills_through) {
+            const date = formatShortDate(p.bills_through);
+            if (p.bills_reserved > 0) {
+                rows.push({
+                    key: 'bills',
+                    label: fill(translateUiString('Bills due by {date}'), { date }),
+                    value: `−${money(p.bills_reserved)}`,
+                });
+            } else {
+                rows.push({
+                    key: 'bills',
+                    label: fill(translateUiString('No bills due by {date}'), { date }),
+                    value: money(0),
+                });
+            }
+        }
+        rows.push({
+            key: 'left',
+            label: translateUiString('Left after bills'),
+            value: money(p.safe_to_spend_after_purchase),
+            negative: p.safe_to_spend_after_purchase < 0,
+        });
+        return rows;
+    };
+
+    const renderResult = (r: SimulationViewResult) => {
+        const p = r.projection;
+        const rows = buildLedger(r);
+        const scenarioDate = p?.scenario_date;
+        const isToday = !scenarioDate || scenarioDate === localTodayYmd();
+        const cardTitle = isToday
+            ? translateUiString('Forecast for today')
+            : fill(translateUiString('Forecast for {date}'), { date: formatShortDate(scenarioDate as string) });
+        let consequence: string | null = null;
+        if (p) {
+            if (p.wallet_after_purchase < 0) {
+                consequence = fill(translateUiString("You'd be {amount} short on the day you buy it."), {
+                    amount: formatMoneyAnyCurrency(p.unfunded_amount, r.currency_code),
+                });
+            } else if (p.safe_to_spend_after_purchase < 0) {
+                consequence = fill(translateUiString("You'd be {amount} short when your bills are due."), {
+                    amount: formatMoneyAnyCurrency(p.obligation_shortfall, r.currency_code),
+                });
+            }
+        }
+        return (
+            <Animated.View entering={FadeInDown.springify()} style={styles.resultsContainer}>
+                <Text style={[styles.verdict, { color: getStatusColor(r.affordability_status) }]}>
+                    {getStatusTitle(r.affordability_status)}
+                </Text>
+
+                {p && (
+                    <View style={styles.projectionContainer}>
+                        <Text style={styles.cardTitle} translate={false} accessibilityRole="header">{cardTitle}</Text>
+                        {rows.map((row, index) => (
+                            <View
+                                key={row.key}
+                                style={[styles.projectionRow, index === rows.length - 1 && styles.projectionRowLast]}
+                                accessible
+                                accessibilityLabel={`${row.label}, ${row.value}`}
+                            >
+                                <Text style={styles.projectionLabel} translate={false}>{row.label}</Text>
+                                <Text style={[styles.projectionValue, row.negative && styles.projectionValueNegative]} translate={false}>
+                                    {row.value}
+                                </Text>
+                            </View>
+                        ))}
+                    </View>
+                )}
+
+                {!!consequence && (
+                    <Text style={styles.consequence} translate={false}>{consequence}</Text>
+                )}
+                {!!r.ai_whisper && (
+                    <Text style={styles.adviceText}>{r.ai_whisper}</Text>
+                )}
+
+                <ForecastExplainer impact={r.impact_summary} />
+
+                <View style={styles.actionsContainer}>
+                    <Pressable
+                        style={styles.primaryActionBtn}
+                        onPress={handleChangeScenario}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Change this scenario')}
+                    >
+                        <Text style={styles.primaryActionText}>Change this scenario</Text>
+                    </Pressable>
+                    {!!p && (
+                        <>
+                            <Pressable
+                                style={styles.secondaryActionBtn}
+                                onPress={handleSaveUp}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Save up for this')}
+                            >
+                                <Text style={styles.secondaryActionText}>Save up for this</Text>
+                            </Pressable>
+                            <Text style={styles.actionNote}>Opens a savings goal form. Nothing is saved until you tap Create Goal.</Text>
+                        </>
+                    )}
+                    <Pressable
+                        style={styles.secondaryActionBtn}
+                        onPress={handleStartOver}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Start over')}
+                    >
+                        <Text style={styles.secondaryActionText}>Start over</Text>
+                    </Pressable>
+                </View>
+            </Animated.View>
+        );
+    };
 
     return (
         <KeyboardAvoidingView
@@ -158,7 +497,7 @@ export function SimulationScreen() {
                 </View>
                 <View style={styles.headerCenter}>
                     <View style={styles.personaDot} />
-                    <Text style={styles.headerTitle}>Simulator</Text>
+                    <Text style={styles.headerTitle} numberOfLines={1} maxFontSizeMultiplier={HEADER_MAX_SCALE}>What-if simulator</Text>
                 </View>
                 <View style={styles.headerSide} />
             </View>
@@ -173,6 +512,33 @@ export function SimulationScreen() {
                     <Text style={styles.sandboxNoteText}>Forecast only. This never moves or spends real money.</Text>
                 </View>
 
+                {/* Intro: what this is, one example, one start button. Shown to
+                    everyone; non-Pro users get the gate below instead of a button. */}
+                {showIntro && (
+                    <View style={styles.intro}>
+                        <Text style={styles.introHeading} accessibilityRole="header">Try a purchase before you make it</Text>
+                        <Text style={styles.introBody}>Type something you might buy and its price. You'll see your spendable cash now, after the purchase, and after the bills due before then.</Text>
+                        <View style={styles.exampleBox}>
+                            <Text style={styles.exampleLabel}>EXAMPLE</Text>
+                            <Text style={styles.exampleText} translate={false}>{exampleText}</Text>
+                            <Text style={styles.exampleNote}>The amount is made up. Your real balance is used for the forecast.</Text>
+                        </View>
+                        {showExampleButton && (
+                            <Pressable
+                                style={[styles.primaryActionBtn, !isOnline && styles.primaryActionBtnDisabled]}
+                                onPress={handleTryExample}
+                                disabled={!isOnline}
+                                accessibilityRole="button"
+                                accessibilityState={{ disabled: !isOnline }}
+                                accessibilityLabel={translateUiString('Try this example')}
+                            >
+                                <Text style={styles.primaryActionText}>Try this example</Text>
+                            </Pressable>
+                        )}
+                        <ForecastExplainer />
+                    </View>
+                )}
+
                 {/* Whole feature is Pro-only */}
                 {!viewerIsPro && <ProGate featureKey="simulator" />}
 
@@ -181,7 +547,7 @@ export function SimulationScreen() {
                 {viewerIsPro && (isSimulating || result) && !!query.trim() && (
                     <View style={styles.userRow}>
                         <View style={styles.userBubble}>
-                            <Text style={styles.userText}>{query.trim()}</Text>
+                            <Text style={styles.userText} translate={false}>{query.trim()}</Text>
                         </View>
                     </View>
                 )}
@@ -194,117 +560,63 @@ export function SimulationScreen() {
                         style={styles.loadingContainer}
                     >
                         <SimulatorForecast />
-                        <Text style={styles.loadingText}>{loadingText}</Text>
+                        <Text style={styles.loadingText} accessibilityLiveRegion="polite">Checking your balance and bills…</Text>
+                        <Pressable
+                            style={styles.secondaryActionBtn}
+                            onPress={handleCancel}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Cancel')}
+                        >
+                            <Text style={styles.secondaryActionText}>Cancel</Text>
+                        </Pressable>
                     </Animated.View>
                 )}
 
                 {/* Result */}
-                {viewerIsPro && result && !isSimulating && (
-                    <Animated.View entering={FadeInDown.springify()} style={styles.resultsContainer}>
-                        <Text style={[styles.verdict, { color: getStatusColor(result.affordability_status) }]}>
-                            {getStatusTitle(result.affordability_status)}
-                        </Text>
-
-                        {result.projection && (
-                            <View style={styles.projectionContainer}>
-                                <Text style={styles.projectionLabel}>Forecast {result.projection.scenario_label ?? 'today'}</Text>
-                                {!!result.projection.hypothetical_income && <View style={styles.projectionRow}>
-                                    <Text style={styles.projectionLabel}>Hypothetical income</Text>
-                                    <Text style={styles.projectionValue}>{formatMoneyAnyCurrency(result.projection.hypothetical_income, result.currency_code)}</Text>
-                                </View>}
-                                <View
-                                    style={styles.projectionRow}
-                                    accessible
-                                    accessibilityLabel={`Purchase ${formatMoneyAnyCurrency(result.projection.purchase_amount, result.currency_code)}`}
-                                >
-                                    <Text style={styles.projectionLabel} numberOfLines={1}>Planned spending</Text>
-                                    <Text style={styles.projectionValue} numberOfLines={1}>
-                                        {formatMoneyAnyCurrency(result.projection.purchase_amount, result.currency_code)}
-                                    </Text>
-                                </View>
-                                <View style={[
-                                    styles.projectionRow,
-                                    result.projection.obligation_shortfall <= 0 && result.projection.unfunded_amount <= 0 && styles.projectionRowLast,
-                                ]} accessible accessibilityLabel={`Cash after this scenario ${formatMoneyAnyCurrency(result.projection.wallet_after_purchase, result.currency_code)}`}>
-                                    <Text style={styles.projectionLabel} numberOfLines={1}>Cash after this scenario</Text>
-                                    <Text style={[
-                                        styles.projectionValue,
-                                        result.projection.wallet_after_purchase < 0 && styles.projectionValueNegative,
-                                    ]} numberOfLines={1}>
-                                        {formatMoneyAnyCurrency(result.projection.wallet_after_purchase, result.currency_code)}
-                                    </Text>
-                                </View>
-                                {result.projection.unfunded_amount > 0 && (
-                                    <View style={[
-                                        styles.projectionRow,
-                                        result.projection.obligation_shortfall <= 0 && styles.projectionRowLast,
-                                    ]} accessible accessibilityLabel={`Money not available yet ${formatMoneyAnyCurrency(result.projection.unfunded_amount, result.currency_code)}`}>
-                                        <Text style={styles.projectionLabel} numberOfLines={1}>Money not available yet</Text>
-                                        <Text style={[styles.projectionValue, styles.projectionValueNegative]} numberOfLines={1}>
-                                            {formatMoneyAnyCurrency(result.projection.unfunded_amount, result.currency_code)}
-                                        </Text>
-                                    </View>
-                                )}
-                                {result.projection.obligation_shortfall > 0 && (
-                                    <View style={[styles.projectionRow, styles.projectionRowLast]} accessible accessibilityLabel={`Shortfall after bills ${formatMoneyAnyCurrency(result.projection.obligation_shortfall, result.currency_code)}`}>
-                                        <Text style={styles.projectionLabel} numberOfLines={1}>Shortfall after bills</Text>
-                                        <Text style={[styles.projectionValue, styles.projectionValueNegative]} numberOfLines={1}>
-                                            {formatMoneyAnyCurrency(result.projection.obligation_shortfall, result.currency_code)}
-                                        </Text>
-                                    </View>
-                                )}
-                            </View>
-                        )}
-
-                        {/* Impact + advice: two plain paragraphs. No heading, no
-                            bullets, no glowing callout. */}
-                        {result.impact_summary.map((point, index) => (
-                            <Text key={index} style={styles.replyText}>{point}</Text>
-                        ))}
-                        {!!result.ai_whisper && (
-                            <Text style={styles.adviceText}>{result.ai_whisper}</Text>
-                        )}
-
-                        <View style={styles.actionsContainer}>
-                            {result.projection && (
-                                <Pressable
-                                    style={styles.primaryActionBtn}
-                                    onPress={handleCreateSinkingFund}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={translateUiString('Create a savings goal for this purchase')}
-                                >
-                                    <Text style={styles.primaryActionText}>Create a Sinking Fund for this</Text>
-                                </Pressable>
-                            )}
-                            <Pressable
-                                style={styles.secondaryActionBtn}
-                                onPress={resetSimulation}
-                                accessibilityRole="button"
-                                accessibilityLabel={translateUiString('Ask another question')}
-                            >
-                                <Text style={styles.secondaryActionText}>Ask another question</Text>
-                            </Pressable>
-                        </View>
-                    </Animated.View>
-                )}
+                {viewerIsPro && result && !isSimulating && renderResult(result)}
             </ScrollView>
 
             {/* Composer — the same single 52pt field as the Atlas thread. */}
-            {viewerIsPro && !result && !isSimulating && (
+            {showComposer && (
                 <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 8 }]}>
-                    {inputError && (
-                        <Text style={styles.inputError} accessibilityRole="alert">{inputError}</Text>
+                    {!isOnline && (
+                        <Text style={styles.offlineLine}>The simulator needs internet. Your question is kept.</Text>
                     )}
-                    <View style={[styles.composerField, isSimulating && styles.composerFieldDisabled]}>
+                    {error && (
+                        <View style={styles.errorBlock}>
+                            <Text style={styles.inputError} accessibilityRole="alert" translate={false}>{error.message}</Text>
+                            {error.kind === 'needs_balance' && (
+                                <Pressable
+                                    style={styles.primaryActionBtn}
+                                    onPress={handleAddBalance}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Add my balance')}
+                                >
+                                    <Text style={styles.primaryActionText}>Add my balance</Text>
+                                </Pressable>
+                            )}
+                            {error.kind === 'failed' && (
+                                <Pressable
+                                    style={styles.errorRetryBtn}
+                                    onPress={handleSimulate}
+                                    disabled={!isOnline}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Try again')}
+                                >
+                                    <Text style={styles.secondaryActionText}>Try again</Text>
+                                </Pressable>
+                            )}
+                        </View>
+                    )}
+                    <View style={styles.composerField}>
                         <TextInput
+                            ref={inputRef}
                             style={styles.textInput}
+                            maxFontSizeMultiplier={COMPOSER_MAX_SCALE}
                             placeholder={translateUiString('What if I…')}
                             placeholderTextColor={text.muted}
                             value={query}
-                            onChangeText={(t) => {
-                                setQuery(t);
-                                if (inputError) setInputError(null);
-                            }}
+                            onChangeText={handleChangeText}
                             multiline
                             maxLength={150}
                             editable={!isSimulating}
@@ -317,7 +629,8 @@ export function SimulationScreen() {
                                 onPress={handleSimulate}
                                 disabled={!canRun}
                                 accessibilityRole="button"
-                                accessibilityLabel={translateUiString('Run simulation')}
+                                accessibilityState={{ disabled: !canRun }}
+                                accessibilityLabel={translateUiString('Get forecast')}
                             >
                                 <ArrowUp size={18} color={accent.onAccent} strokeWidth={2.5} />
                             </Pressable>
@@ -358,6 +671,7 @@ const styles = StyleSheet.create({
     headerButton: {
         width: 36,
         height: 36,
+        flexShrink: 0,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -366,6 +680,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 6,
         paddingHorizontal: 8,
+        flexShrink: 1,
     },
     personaDot: {
         width: 6,
@@ -450,10 +765,12 @@ const styles = StyleSheet.create({
     },
     projectionRow: {
         minHeight: 48,
+        paddingVertical: 8,
         flexDirection: 'row',
+        flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: 12,
+        columnGap: 12,
         borderBottomWidth: 1,
         borderBottomColor: border.divider,
     },
@@ -463,6 +780,9 @@ const styles = StyleSheet.create({
     projectionLabel: {
         ...type.label,
         flexShrink: 1,
+        flexGrow: 1,
+        minWidth: 0,
+        flexBasis: 140,
         color: text.secondary,
         fontFamily: 'Inter_400Regular',
     },
@@ -472,16 +792,103 @@ const styles = StyleSheet.create({
         color: text.bright,
         fontFamily: moneyFont,
         textAlign: 'right',
+        flexShrink: 1,
+        minWidth: 0,
     },
     projectionValueNegative: {
         color: C.danger,
     },
-    replyText: {
+    cardTitle: {
+        ...type.label,
+        paddingTop: 12,
+        paddingBottom: 4,
+        color: text.primary,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    consequence: {
+        fontSize: 15,
+        lineHeight: 22,
+        color: C.danger,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    intro: {
+        marginTop: 8,
+        gap: 14,
+    },
+    introHeading: {
+        fontSize: 22,
+        lineHeight: 28,
+        color: text.primary,
+        fontFamily: 'Inter_700Bold',
+    },
+    introBody: {
+        fontSize: 16,
+        lineHeight: 23,
+        color: text.secondary,
+        fontFamily: 'Inter_400Regular',
+    },
+    exampleBox: {
+        borderRadius: radius.panel,
+        padding: 16,
+        gap: 6,
+        backgroundColor: surface.card,
+        borderWidth: 1,
+        borderColor: border.hairline,
+    },
+    exampleLabel: {
+        fontSize: 11,
+        lineHeight: 14,
+        letterSpacing: 0.8,
+        color: text.muted,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    exampleText: {
         fontSize: 16,
         lineHeight: 23,
         color: text.primary,
         fontFamily: 'Inter_400Regular',
-        maxWidth: '86%',
+    },
+    exampleNote: {
+        fontSize: 12,
+        lineHeight: 17,
+        color: text.weekday,
+        fontFamily: 'Inter_400Regular',
+    },
+    explainer: {
+        gap: 10,
+    },
+    explainerLine: {
+        fontSize: 14,
+        lineHeight: 20,
+        color: text.secondary,
+        fontFamily: 'Inter_400Regular',
+    },
+    actionNote: {
+        fontSize: 12,
+        lineHeight: 17,
+        color: text.weekday,
+        textAlign: 'center',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 8,
+    },
+    offlineLine: {
+        ...type.label,
+        color: C.amber,
+        fontFamily: 'Inter_400Regular',
+        paddingHorizontal: 8,
+        paddingBottom: 8,
+    },
+    errorBlock: {
+        gap: 8,
+        paddingBottom: 8,
+    },
+    errorRetryBtn: {
+        minHeight: control.height,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    primaryActionBtnDisabled: {
+        opacity: 0.5,
     },
     adviceText: {
         ...type.body,
@@ -526,7 +933,6 @@ const styles = StyleSheet.create({
         color: C.danger,
         fontFamily: 'Inter_400Regular',
         paddingHorizontal: 8,
-        paddingBottom: 8,
     },
     composerField: {
         flexDirection: 'row',
@@ -538,9 +944,6 @@ const styles = StyleSheet.create({
         borderColor: border.hairline,
         paddingLeft: 12,
         paddingRight: 4,
-    },
-    composerFieldDisabled: {
-        opacity: 0.5,
     },
     textInput: {
         flex: 1,

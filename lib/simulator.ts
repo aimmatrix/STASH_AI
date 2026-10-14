@@ -38,9 +38,20 @@ export interface PotSnapshot {
     amount_locked: number;
 }
 
+/** Thrown when the user has never recorded a balance: a forecast would start from a made-up 0. */
+export class SimulationNeedsBalanceError extends Error {
+    readonly code = 'needs_balance' as const;
+    constructor() {
+        super('Add your current balance first so the forecast starts from real numbers.');
+        this.name = 'SimulationNeedsBalanceError';
+    }
+}
+
 /** The assembled financial picture passed to Gemini */
 export interface FinancialContext {
     wallet_balance: number;
+    /** False when no balance was ever recorded (wallet_balance is then a placeholder 0). */
+    wallet_known: boolean;
     monthly_income: number;
     currency_symbol: string;
     currency_code: string;
@@ -63,10 +74,16 @@ export interface SimulationResult {
 
 /** Returned when we can compute the math locally before Gemini responds */
 export interface SimulationMeta {
+    /** End of the bill-reserve horizon actually used. */
+    horizon: Date;
     true_safe_to_spend: number;
     upcoming_obligations_total: number;
     upcoming_obligations: Pick<ObligationSnapshot, 'name' | 'total_amount' | 'next_due_date'>[];
 }
+
+/** Local calendar date as YYYY-MM-DD (never toISOString: that shifts by UTC offset). */
+const toLocalDateKey = (d: Date): string =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 const finiteMoney = (value: unknown): number => {
     const numeric = Number(value);
@@ -120,10 +137,12 @@ export async function fetchUserFinancialContext(userId: string): Promise<Financi
         walletBalance: manualWalletFromProfile(profile),
         transactions: null,
     });
-    const walletBalance = deriveLiquidCash({ profile, cashAccounts: cashRes.data ?? [], homeCurrency: profile.currency_code ?? 'GBP', walletKnown }) ?? 0;
+    const liquidCash = deriveLiquidCash({ profile, cashAccounts: cashRes.data ?? [], homeCurrency: profile.currency_code ?? 'GBP', walletKnown });
+    const walletBalance = liquidCash ?? 0;
 
     return {
         wallet_balance:  walletBalance,
+        wallet_known:    liquidCash !== null,
         billSchedule,
         monthly_income:  finiteMoney(profile?.monthly_income),
         currency_symbol: profile?.currency_symbol ?? '£',
@@ -169,6 +188,7 @@ function buildSimulationMeta(context: FinancialContext, scenarioDate: Date): Sim
     const upcomingTotal = reserveBills(context.billSchedule, context.currency_code, horizon, today).reserved;
 
     return {
+        horizon,
         true_safe_to_spend:          context.wallet_balance - upcomingTotal,
         upcoming_obligations_total:  upcomingTotal,
         upcoming_obligations:        upcoming.map(o => ({
@@ -192,6 +212,7 @@ export async function simulatePurchase(
 ): Promise<SimulationResult> {
     // ── 1. Fetch live data ────────────────────────────────────────────────
     const context = await fetchUserFinancialContext(userId);
+    if (!context.wallet_known) throw new SimulationNeedsBalanceError();
     const scenario = resolveSimulationScenario(userQuestion, context.currency_symbol, context.currency_code);
     const hypotheticalIncome = scenario.incomeBeforeSpend;
     const meta = buildSimulationMeta(context, scenario.date);
@@ -224,6 +245,9 @@ export async function simulatePurchase(
     projection.hypothetical_income = hypotheticalIncome;
     projection.scenario_label = scenario.label;
     projection.bills_reserved = meta.upcoming_obligations_total;
+    projection.baseline_cash = context.wallet_balance;
+    projection.bills_through = toLocalDateKey(meta.horizon);
+    projection.scenario_date = toLocalDateKey(scenario.date);
     // This is a cash-flow scenario, not a spending recommendation. A fixed
     // percentage-of-salary cap would label a fully funded scenario a shortfall.
     const verifiedVerdict = {
@@ -231,7 +255,7 @@ export async function simulatePurchase(
         impact_summary: '',
     };
 
-    verifiedVerdict.impact_summary = `${scenario.label === 'today' ? 'Today' : scenario.label}: ${money(context.wallet_balance)} spendable cash + ${money(hypotheticalIncome)} hypothetical income − ${money(projection.purchase_amount)} planned spending = ${money(projection.wallet_after_purchase)} cash. After reserving ${money(meta.upcoming_obligations_total)} for unpaid bills through ${new Date(Math.max(scenario.date.getTime(), Date.now() + 30 * 86400000)).toLocaleDateString()}, ${money(projection.safe_to_spend_after_purchase)} remains. This is a balance forecast, not your daily allowance. Savings pots, goal savings and credit limits are kept separate. Future salary and other unmentioned spending are not assumed.${scenario.incomeAfterSpend > 0 ? ` The ${money(scenario.incomeAfterSpend)} arriving later is not available for this purchase.` : hypotheticalIncome > 0 ? ' This assumes the stated income arrives before the spending.' : ''}`;
+    verifiedVerdict.impact_summary = `${scenario.label === 'today' ? 'Today' : scenario.label}: ${money(context.wallet_balance)} spendable cash + ${money(hypotheticalIncome)} hypothetical income − ${money(projection.purchase_amount)} planned spending = ${money(projection.wallet_after_purchase)} cash. After reserving ${money(meta.upcoming_obligations_total)} for unpaid bills through ${meta.horizon.toLocaleDateString()}, ${money(projection.safe_to_spend_after_purchase)} remains. This is a balance forecast, not your daily allowance. Savings pots, goal savings and credit limits are kept separate. Future salary and other unmentioned spending are not assumed.${scenario.incomeAfterSpend > 0 ? ` The ${money(scenario.incomeAfterSpend)} arriving later is not available for this purchase.` : hypotheticalIncome > 0 ? ' This assumes the stated income arrives before the spending.' : ''}`;
 
     // ── 2. Build the Gemini prompt ────────────────────────────────────────
     const contextBlock = JSON.stringify(

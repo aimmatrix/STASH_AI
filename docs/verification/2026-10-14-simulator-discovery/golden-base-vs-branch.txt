@@ -1,0 +1,61 @@
+=== BASE commit 3a9cca39 (new contract describe skipped) ===
+3a9cca39 Merge pull request #113 from aimmatrix/feat/edit-budget-redesign
+?? __tests__/simulatorProjectionGolden.test.ts
+PASS __tests__/simulatorProjectionGolden.test.ts
+  simulatePurchase golden projections
+    ✓ sufficient funds today (57 ms)
+    ✓ insufficient cash leaves an unfunded amount (2 ms)
+    ✓ cash ok but bills cause a shortfall (1 ms)
+    ✓ income before the spend is counted
+    ✓ income after the spend is not counted
+    ✓ a date beyond 30 days extends the bill horizon (1 ms)
+    ✓ decimal amount is exact (1 ms)
+    ✓ large amount 99,999,999
+    ✓ a known zero balance (empty linked current account) still forecasts from 0 (1 ms)
+    ✓ missing amount returns the null-projection path without calling the model (1 ms)
+  calculateHypotheticalProjection
+    ✓ positive baseline (1 ms)
+    ✓ shortfall only after bills
+    ✓ negative baseline (2 ms)
+    ✓ zero baseline and decimal
+  new contract fields
+    ○ skipped fetchUserFinancialContext reports wallet_known
+    ○ skipped rejects with SimulationNeedsBalanceError and never calls the model when no balance is recorded
+    ○ skipped exposes baseline_cash, bills_through and scenario_date (local dates)
+    ○ skipped bills_through follows a scenario beyond 30 days
+    ○ skipped baseline_cash excludes hypothetical income
+Test Suites: 1 passed, 1 total
+Tests:       5 skipped, 14 passed, 19 total
+Snapshots:   0 total
+Time:        2.626 s
+Ran all test suites matching /__tests__\/simulatorProjectionGolden.test.ts/i.
+
+=== BRANCH (all tests) ===
+PASS __tests__/simulatorProjectionGolden.test.ts
+  simulatePurchase golden projections
+    ✓ sufficient funds today (27 ms)
+    ✓ insufficient cash leaves an unfunded amount (2 ms)
+    ✓ cash ok but bills cause a shortfall (1 ms)
+    ✓ income before the spend is counted
+    ✓ income after the spend is not counted
+    ✓ a date beyond 30 days extends the bill horizon
+    ✓ decimal amount is exact (1 ms)
+    ✓ large amount 99,999,999
+    ✓ a known zero balance (empty linked current account) still forecasts from 0 (1 ms)
+    ✓ missing amount returns the null-projection path without calling the model (1 ms)
+  calculateHypotheticalProjection
+    ✓ positive baseline
+    ✓ shortfall only after bills (1 ms)
+    ✓ negative baseline
+    ✓ zero baseline and decimal
+  new contract fields
+    ✓ fetchUserFinancialContext reports wallet_known (1 ms)
+    ✓ rejects with SimulationNeedsBalanceError and never calls the model when no balance is recorded
+    ✓ exposes baseline_cash, bills_through and scenario_date (local dates) (1 ms)
+    ✓ bills_through follows a scenario beyond 30 days
+    ✓ baseline_cash excludes hypothetical income (1 ms)
+Test Suites: 1 passed, 1 total
+Tests:       19 passed, 19 total
+Snapshots:   0 total
+Time:        0.54 s, estimated 1 s
+Ran all test suites matching /__tests__\/simulatorProjectionGolden.test.ts/i.

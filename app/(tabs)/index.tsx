@@ -3558,11 +3558,13 @@ export default function DashboardScreen() {
                 ['/runway', 'Make money last', 'home.chip-make-money-last'],
                 ['/money-plan', 'Money dates', 'home.chip-money-dates'],
                 ['/split-bill', 'Split with housemates', 'home.chip-split-housemates'],
+                ['/simulator', 'Try a what-if', 'home.chip-what-if'],
                 ...(incomeMode === 'student' ? [['/student-support', 'Student support', 'home.chip-student-support']] as const : []),
               ] as const : [
                 ['/(tabs)/audit', 'Spending review & swaps', undefined],
                 ['/money-plan', 'Money dates', undefined],
                 ['/split-bill', 'Split with housemates', undefined],
+                ['/simulator', 'Try a what-if', 'home.chip-what-if'],
                 ...(incomeMode === 'student' ? [['/student-support', 'Student support', undefined]] as const : []),
               ] as const).map(([href, label, chipPh]) => (
                 <Pressable
