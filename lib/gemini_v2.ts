@@ -30,6 +30,7 @@ import type { MerchantAverage } from './merchantAverages';
 import type { RoastLevel } from './roastMode';
 import { memoryPayloadFields, parseMemoryEnvelope, type MemoryEnvelope, type MemoryTurnOptions } from './atlasMemoryParse';
 import type { ShoppingListSnapshot } from './shoppingAtlasContext';
+import { isAtlasRequestId, isAtlasRequestIdRejected, newAtlasRequestId } from './atlasRequest';
 import { parseSolonVerdict, type SolonVerdictSignal } from './solon/verdictSignal';
 import { parseSolonSwearing } from './solonSwearing';
 import {
@@ -1512,6 +1513,10 @@ export function describeSubscriptionRow(
     };
 }
 
+// Atlas request id helpers live in ./atlasRequest (pure); re-exported so a screen
+// that already imports gemini_v2 mints the id from the same place.
+export { newAtlasRequestId } from './atlasRequest';
+
 export const getAtlasResponse = async (
     history: { role: string; parts: { text: string }[] }[],
     context: AtlasFinancialContext,
@@ -1566,6 +1571,15 @@ export const getAtlasResponse = async (
          * so call sites need no persona guard of their own.
          */
         memory?: MemoryTurnOptions;
+        /**
+         * One uuid v4 per logical user message (newAtlasRequestId()), reused for
+         * every tap-to-retry of that same message. Sent as `atlas_request_id` so
+         * the server charges a free message at most once for it, even when this
+         * call timed out after the server had already counted it. Ignored for a
+         * voice call; absent = today's behaviour (every call charges). An old
+         * server ignores the field.
+         */
+        requestId?: string;
     },
 ): Promise<AtlasReply> => {
     throwIfRequestCancelled(opts?.signal);
@@ -2137,7 +2151,7 @@ export const getAtlasResponse = async (
 
     try {
         assertLanguageRequestCurrent(turnLanguage);
-        const { result: raw, data: atlasChatData } = await invokeGeminiProxyRaw('atlas_chat', {
+        const sendAtlasTurn = (atlasRequestId: string | null) => invokeGeminiProxyRaw('atlas_chat', {
             history,
             contextJSON,
             ...(isAtlasTextTurn && opts?.shoppingListId ? { shopping_list_id: opts.shoppingListId } : {}),
@@ -2180,7 +2194,26 @@ export const getAtlasResponse = async (
             ...(memoryTurn ? memoryPayloadFields(memoryTurn) : {}),
             // Telemetry only; the server never gates on it.
             client_build: currentClientBuild(),
+            // Free-message idempotency (see lib/atlasRequest.ts). Omitted, not
+            // null, when there is no id, so the payload is byte-identical to
+            // before for old call sites and voice calls.
+            ...(atlasRequestId ? { atlas_request_id: atlasRequestId } : {}),
         }, opts?.signal);
+        const suppliedRequestId = opts?.requestId;
+        const requestId = opts?.voiceCall !== true && isAtlasRequestId(suppliedRequestId) ? suppliedRequestId.trim() : null;
+        let atlasChatCall;
+        try {
+            atlasChatCall = await sendAtlasTurn(requestId);
+        } catch (sendError) {
+            // The server already counted this message under this id but will not
+            // answer it again (replay window/budget spent), or the id was reused
+            // with different text. Neither charged anything. A fresh id is a
+            // genuinely new attempt, so send once more with it.
+            if (!requestId || !isAtlasRequestIdRejected(sendError)) throw sendError;
+            throwIfRequestCancelled(opts?.signal);
+            atlasChatCall = await sendAtlasTurn(newAtlasRequestId());
+        }
+        const { result: raw, data: atlasChatData } = atlasChatCall;
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
         let jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();

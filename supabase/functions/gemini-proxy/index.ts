@@ -10,6 +10,7 @@ import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthentic
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
 import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
 import { buildFreeScanReport, hashScanImages, parseScanRequestId, scanOutcomeToHttp, type FreeScanReport } from '../_shared/freeScanRequest.ts';
+import { atlasOutcomeToHttp, hashAtlasMessage, isMissingRpcError, parseAtlasRequestId } from '../_shared/atlasRequest.ts';
 import { executeNearbyFoodSearch, NEARBY_FOOD_TOOL, type NearbyPlacesData } from './nearby.ts';
 import { isNearbyFoodRequest, NEARBY_LOCATION_RULES } from '../_shared/nearbyIntent.ts';
 import { resolveNearbyHalal, type HalalProfileReader } from '../_shared/nearbyHalal.ts';
@@ -1004,8 +1005,41 @@ Deno.serve(async (req: Request) => {
             // don't list here. Fails CLOSED on any error (503); only an explicit
             // allowed:false (quota spent) blocks.
             try {
-                const { data, error } = await authContext.serviceClient
-                    .rpc('consume_atlas_message', { p_user_id: authContext.user.id });
+                // R9: a new build sends atlas_request_id (one per logical user
+                // message, reused on tap-to-retry). The charge is then idempotent
+                // per (user, request): a retry of a message the server already
+                // counted is a replay and counts nothing. No valid id (old
+                // builds, group_chat, find_money) keeps the legacy consume.
+                let atlasRequestId = action === 'atlas_chat' ? parseAtlasRequestId(payload) : null;
+                let atlasReplay = false;
+                let data: unknown = null;
+                let error: { message?: string } | null = null;
+                if (atlasRequestId) {
+                    const requested = await authContext.serviceClient
+                        .rpc('consume_atlas_message_request', {
+                            p_user_id: authContext.user.id,
+                            p_request_id: atlasRequestId,
+                            p_payload_hash: await hashAtlasMessage(payload?.userMessage),
+                        });
+                    if (requested.error && isMissingRpcError(requested.error)) {
+                        // Migration not applied yet: the legacy consume still
+                        // enforces the cap, only the retry idempotency is off.
+                        console.warn('[gemini-proxy] consume_atlas_message_request missing, using legacy consume');
+                        atlasRequestId = null;
+                    } else if (requested.error) {
+                        error = requested.error;
+                    } else {
+                        const requestRow = Array.isArray(requested.data) ? requested.data[0] : requested.data;
+                        const decision = atlasOutcomeToHttp(requestRow?.outcome);
+                        if (decision.kind === 'reject') return json(decision.body, decision.status, req);
+                        atlasReplay = decision.kind === 'replay';
+                        data = requestRow;
+                    }
+                }
+                if (!atlasRequestId) {
+                    ({ data, error } = await authContext.serviceClient
+                        .rpc('consume_atlas_message', { p_user_id: authContext.user.id }));
+                }
                 if (error) {
                     console.error('[gemini-proxy] atlas quota consume RPC error (fail-closed)', {
                         userId: authContext.user.id,
@@ -1016,7 +1050,9 @@ Deno.serve(async (req: Request) => {
                         reason: 'Unable to verify Atlas message quota',
                     }, 503, req);
                 }
-                const quota = Array.isArray(data) ? data[0] : data;
+                const quota = (Array.isArray(data) ? data[0] : data) as
+                    | { allowed?: boolean; used?: unknown; msg_limit?: unknown; reset_at?: unknown }
+                    | null | undefined;
                 // A counted free-tier turn: allowed, something was actually
                 // consumed, and the cap is a real free-tier cap. The LIVE
                 // consume_atlas_message returns msg_limit 2147483647 (int4 max)
@@ -1026,8 +1062,11 @@ Deno.serve(async (req: Request) => {
                 // 5; anything above 1000 is the "unlimited" sentinel.
                 const quotaUsed = Number(quota?.used);
                 const quotaLimit = Number(quota?.msg_limit);
+                // A replay was counted by its first attempt: arming a refund here
+                // would hand that message back although it may already have been
+                // answered (the first attempt keeps its own refund).
                 if (
-                    quota && quota.allowed !== false &&
+                    quota && quota.allowed !== false && !atlasReplay &&
                     Number.isFinite(quotaUsed) && quotaUsed > 0 &&
                     Number.isFinite(quotaLimit) && quotaLimit <= 1000
                 ) {
@@ -1036,8 +1075,16 @@ Deno.serve(async (req: Request) => {
                         if (refunded) return;
                         refunded = true;
                         try {
-                            const { error: refundError } = await authContext.serviceClient
-                                .rpc('refund_atlas_message', { p_user_id: authContext.user.id });
+                            // The request row is flipped charged -> refunded and the
+                            // message handed back in ONE transaction, exactly once.
+                            const { error: refundError } = atlasRequestId
+                                ? await authContext.serviceClient
+                                    .rpc('refund_atlas_message_request', {
+                                        p_user_id: authContext.user.id,
+                                        p_request_id: atlasRequestId,
+                                    })
+                                : await authContext.serviceClient
+                                    .rpc('refund_atlas_message', { p_user_id: authContext.user.id });
                             if (refundError) {
                                 console.error('[gemini-proxy] atlas message refund failed', {
                                     userId: authContext.user.id,
