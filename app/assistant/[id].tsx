@@ -2561,12 +2561,13 @@ export default function Chat() {
     const executeSend = async (userMessage: string, onAccepted?: () => void) => {
         // Unreachable from sendMessage (it checks first); never a silent no-op.
         // The context must also belong to this account and the current language.
-        const contextRequest = contextRequestRef.current;
-        let contextCurrent = !!context && !!contextRequest && contextRequest.accountId === user?.id;
-        if (contextCurrent && contextRequest) {
-            try { assertLanguageRequestCurrent(contextRequest); } catch { contextCurrent = false; }
-        }
-        if (!contextCurrent) {
+        const contextRequest = ((): LanguageRequest | null => {
+            const held = contextRequestRef.current;
+            if (!context || !held || held.accountId !== user?.id) return null;
+            try { assertLanguageRequestCurrent(held); } catch { return null; }
+            return held;
+        })();
+        if (!contextRequest) {
             atlasDiag('send.no_context', { route: persona, convId: currentConversationIdRef.current });
             isSendingRef.current = false; bumpIdle();
             return;
