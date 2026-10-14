@@ -109,6 +109,7 @@ This change covers the app's **financial** "what if I buy this" simulator (`/sim
 | Home button during calculation → foreground → result applied, not stuck | Pass (`14`) |
 | Largest text: header, composer, wrapping ledger, reachable button | Pass after the cap fix (`ax-*`) |
 | Comma decimal guard (repaired build) | Pass (`r3`) |
+| Dutch (`nl`), set by a local-only AsyncStorage override, then removed (no `profiles.language` write) | Pass: Dutch intro, the translated example parsed to £120, identical figures, Dutch dates ("vr 13 nov"), "vaste lasten" (`nl-01`, `nl-02`) |
 | Cancel on device | **Not proven.** The real response returned in about 1–2 s, before a tool tap could land (`17`–`19`). It is covered by Jest only. |
 
 **Timing:** in about 10 native runs, each result appeared within the fixed 6–9 s capture wait, and one appeared in under about 3 s. That figure is network plus Gemini latency, not UI time. No precise per-run timing was measured.
@@ -116,8 +117,7 @@ This change covers the app's **financial** "what if I buy this" simulator (`/sim
 ## Not done or blocked (exact next step)
 - **Small-phone and Pro Max sizes:** only the iPhone 17 Pro is signed in to the demo account. The agent may not type passwords into the other simulators (prod backend). **Next step:** the owner signs in on iPhone 17e (smallest available; no SE-size runtime is installed for this purpose) and on 17 Pro Max. Then repeat the flows in the table above.
 - **Hardware keyboard:** the simulator had one attached, so only the keyboard accessory bar showed, not the full software keyboard.
-- **Android:** not run. The change is shared JS and uses no platform APIs beyond `KeyboardAvoidingView`, whose behaviour is unchanged. Needs an Android check on 2.3.1 before an Android OTA.
-- **Dutch on a device:** strings were reviewed in code. Dutch uses "vaste lasten" for bills and "betaalrekeningen" for accounts. Not viewed natively, because switching the demo account's language writes `profiles.language` in prod.
+- **Android:** not run, because this Mac has no Android SDK, emulator or `adb`. The change is shared JS and uses no platform APIs beyond `KeyboardAvoidingView`, whose behaviour is unchanged. **Next step:** check on an Android 2.3.1 device or emulator before any Android OTA.
 - **Offline and needs-balance on a device:** covered by Jest only. The demo account has a balance, and the simulator can't be taken offline per app without affecting the host.
 - **Participant study:** none. These were agent reviews only. Usability is a design claim, not user-tested.
 
@@ -134,6 +134,7 @@ This change covers the app's **financial** "what if I buy this" simulator (`/sim
   - "next Friday" means the coming Friday.
   - Natural-language dates and income are English-only.
 - **"Spendable cash now" differs from the dashboard's single-account figure:** £1,103.12 versus Revolut £1,148.32 on the demo account. This is the existing `deriveLiquidCash` baseline, shared with the dashboard's safe-to-spend math, and was not changed here.
+- **Advice line in other languages:** it begins with English ("Yes, but…") because the `gemini-proxy` simulate prompt requires an English verdict word. The verdict line and ledger above it are fully translated.
 - **Stale comments:** in `app/simulator.tsx` and `app/(tabs)/chat.tsx`, the comments still say "Time Travel Simulator".
 
 ## Integration and release (session 09)
