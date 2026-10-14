@@ -12,6 +12,7 @@ import { StyleSheet, View } from 'react-native';
 import Animated, {
     Easing,
     useAnimatedStyle,
+    useReducedMotion,
     useSharedValue,
     withRepeat,
     withTiming,
@@ -20,6 +21,8 @@ import Animated, {
 import { Text } from '../Text';
 
 const LOOP = 3200;
+// Static frame for Reduce Motion: past the line/tick fades-in, portal open.
+const STATIC_T = 2300;
 const TICKS = [40, 116, 192, 268];
 const TY = 150;
 const EM = '#10B981';
@@ -54,11 +57,18 @@ function Tick({ t, i }: { t: SharedValue<number>; i: number }) {
 }
 
 export function SimulatorForecast() {
-    const t = useSharedValue(0);
+    const reduceMotion = useReducedMotion();
+    // Reduce Motion: no loop. A fixed mid-state frame (line drawn, ticks in,
+    // portal open) so the stage still reads as a timeline.
+    const t = useSharedValue(reduceMotion ? STATIC_T : 0);
     React.useEffect(() => {
+        if (reduceMotion) {
+            t.value = STATIC_T;
+            return;
+        }
         t.value = withRepeat(withTiming(LOOP, { duration: LOOP, easing: Easing.linear }), -1, false);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [reduceMotion]);
 
     const lineStyle = useAnimatedStyle(() => {
         const fade = clamp(seg(t.value, 0, 460), 0, 1) * (1 - clamp(seg(t.value, 3050, 200), 0, 1));

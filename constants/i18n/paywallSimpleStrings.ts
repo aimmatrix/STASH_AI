@@ -15,9 +15,9 @@ import type { LanguageCode } from './languages';
 
 /** Every English source string this module translates. */
 export const PAYWALL_SIMPLE_UI_STRINGS = [
-    'Ask Atlas anything, as often as you like',
-    'Your bank statement, checked and scored',
-    'See where your money went, month by month',
+    'Atlas, your AI money coach, with no daily chat limit',
+    "Scan bank-app screenshots, then check each payment before it's saved",
+    'The full breakdown of your statement score, with a fix for each issue',
     'Save {percent}%',
     '{price} a month',
     'a year',
@@ -56,9 +56,9 @@ export const PAYWALL_SIMPLE_UI_STRINGS = [
 
 export const PAYWALL_SIMPLE_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
     ar: {
-        'Ask Atlas anything, as often as you like': 'اسأل Atlas عن أي شيء، كلما أردت',
-        'Your bank statement, checked and scored': 'كشف حسابك البنكي، مُراجَع ومُقيَّم',
-        'See where your money went, month by month': 'اعرف أين ذهبت أموالك، شهرًا بشهر',
+        "Atlas, your AI money coach, with no daily chat limit": "Atlas، مدرّبك الذكي للمال، بلا حد يومي للمحادثة",
+        "Scan bank-app screenshots, then check each payment before it's saved": "امسح لقطات شاشة من تطبيق بنكك، ثم راجِع كل دفعة قبل حفظها",
+        "The full breakdown of your statement score, with a fix for each issue": "التفاصيل الكاملة لدرجة كشف حسابك، مع حل لكل مشكلة",
         'Save {percent}%': 'وفّر {percent}%',
         '{price} a month': '{price} في الشهر',
         'a year': 'في السنة',
@@ -95,9 +95,9 @@ export const PAYWALL_SIMPLE_TRANSLATIONS: Partial<Record<LanguageCode, Record<st
         'Payment will be charged to your Google Play account at confirmation of purchase. This is a one-time purchase, not a subscription: it does not renew and there is nothing to cancel. Restore Purchases brings it to your other devices.': 'سيتم خصم الدفعة من حساب Google Play الخاص بك عند تأكيد عملية الشراء. هذه عملية شراء لمرة واحدة وليست اشتراكًا: لا تتجدد ولا يوجد ما يُلغى. زر استعادة الشراء ينقلها إلى أجهزتك الأخرى.',
     },
     de: {
-        'Ask Atlas anything, as often as you like': 'Frag Atlas alles, so oft du willst',
-        'Your bank statement, checked and scored': 'Dein Kontoauszug, geprüft und bewertet',
-        'See where your money went, month by month': 'Sieh, wohin dein Geld ging, Monat für Monat',
+        "Atlas, your AI money coach, with no daily chat limit": "Atlas, dein KI-Geldcoach, ohne tägliches Chat-Limit",
+        "Scan bank-app screenshots, then check each payment before it's saved": "Scanne Screenshots deiner Bank-App und prüfe jede Zahlung, bevor sie gespeichert wird",
+        "The full breakdown of your statement score, with a fix for each issue": "Die volle Auswertung deines Kontoauszug-Scores, mit einer Lösung für jedes Problem",
         'Save {percent}%': 'Spare {percent}%',
         '{price} a month': '{price} pro Monat',
         'a year': 'pro Jahr',
@@ -134,9 +134,9 @@ export const PAYWALL_SIMPLE_TRANSLATIONS: Partial<Record<LanguageCode, Record<st
         'Payment will be charged to your Google Play account at confirmation of purchase. This is a one-time purchase, not a subscription: it does not renew and there is nothing to cancel. Restore Purchases brings it to your other devices.': 'Der Betrag wird bei Kaufbestätigung deinem Google Play-Konto belastet. Dies ist ein einmaliger Kauf, kein Abonnement: Er verlängert sich nicht und es gibt nichts zu kündigen. Mit „Kauf wiederherstellen“ bekommst du ihn auf deine anderen Geräte.',
     },
     fr: {
-        'Ask Atlas anything, as often as you like': 'Demande tout à Atlas, aussi souvent que tu veux',
-        'Your bank statement, checked and scored': 'Ton relevé bancaire, vérifié et noté',
-        'See where your money went, month by month': 'Vois où est passé ton argent, mois par mois',
+        "Atlas, your AI money coach, with no daily chat limit": "Atlas, ton coach d'argent IA, sans limite de chat par jour",
+        "Scan bank-app screenshots, then check each payment before it's saved": "Scanne des captures de ton appli bancaire, puis vérifie chaque paiement avant son enregistrement",
+        "The full breakdown of your statement score, with a fix for each issue": "Le détail complet de ton score de relevé, avec une solution pour chaque problème",
         'Save {percent}%': 'Économise {percent} %',
         '{price} a month': '{price} par mois',
         'a year': 'par an',
@@ -173,9 +173,9 @@ export const PAYWALL_SIMPLE_TRANSLATIONS: Partial<Record<LanguageCode, Record<st
         'Payment will be charged to your Google Play account at confirmation of purchase. This is a one-time purchase, not a subscription: it does not renew and there is nothing to cancel. Restore Purchases brings it to your other devices.': 'Le paiement sera prélevé sur ton compte Google Play lors de la confirmation de l’achat. Il s’agit d’un achat unique, pas d’un abonnement : il ne se renouvelle pas et il n’y a rien à résilier. Restaurer l’achat le récupère sur tes autres appareils.',
     },
     es: {
-        'Ask Atlas anything, as often as you like': 'Pregúntale a Atlas lo que quieras, tantas veces como quieras',
-        'Your bank statement, checked and scored': 'Tu extracto bancario, revisado y puntuado',
-        'See where your money went, month by month': 'Mira a dónde se fue tu dinero, mes a mes',
+        "Atlas, your AI money coach, with no daily chat limit": "Atlas, tu coach de dinero con IA, sin límite diario de chat",
+        "Scan bank-app screenshots, then check each payment before it's saved": "Escanea capturas de la app de tu banco y revisa cada pago antes de guardarlo",
+        "The full breakdown of your statement score, with a fix for each issue": "El desglose completo de la puntuación de tu extracto, con una solución para cada problema",
         'Save {percent}%': 'Ahorra un {percent}%',
         '{price} a month': '{price} al mes',
         'a year': 'al año',
@@ -212,9 +212,9 @@ export const PAYWALL_SIMPLE_TRANSLATIONS: Partial<Record<LanguageCode, Record<st
         'Payment will be charged to your Google Play account at confirmation of purchase. This is a one-time purchase, not a subscription: it does not renew and there is nothing to cancel. Restore Purchases brings it to your other devices.': 'El pago se cargará a tu cuenta de Google Play al confirmar la compra. Es una compra única, no una suscripción: no se renueva y no hay nada que cancelar. Restaurar compra la lleva a tus otros dispositivos.',
     },
     it: {
-        'Ask Atlas anything, as often as you like': 'Chiedi ad Atlas qualsiasi cosa, tutte le volte che vuoi',
-        'Your bank statement, checked and scored': 'Il tuo estratto conto, controllato e valutato',
-        'See where your money went, month by month': 'Scopri dove sono finiti i tuoi soldi, mese per mese',
+        "Atlas, your AI money coach, with no daily chat limit": "Atlas, il tuo coach AI per i soldi, senza limite giornaliero di chat",
+        "Scan bank-app screenshots, then check each payment before it's saved": "Scansiona gli screenshot della tua app bancaria, poi rivedi ogni pagamento prima che venga salvato",
+        "The full breakdown of your statement score, with a fix for each issue": "Il dettaglio completo del punteggio del tuo estratto conto, con una soluzione per ogni problema",
         'Save {percent}%': 'Risparmia il {percent}%',
         '{price} a month': '{price} al mese',
         'a year': 'all’anno',
@@ -251,9 +251,9 @@ export const PAYWALL_SIMPLE_TRANSLATIONS: Partial<Record<LanguageCode, Record<st
         'Payment will be charged to your Google Play account at confirmation of purchase. This is a one-time purchase, not a subscription: it does not renew and there is nothing to cancel. Restore Purchases brings it to your other devices.': 'Il pagamento verrà addebitato sul tuo account Google Play al momento della conferma dell’acquisto. È un acquisto una tantum, non un abbonamento: non si rinnova e non c’è nulla da annullare. Ripristina acquisto lo porta sugli altri tuoi dispositivi.',
     },
     nl: {
-        'Ask Atlas anything, as often as you like': 'Vraag Atlas alles, zo vaak als je wilt',
-        'Your bank statement, checked and scored': 'Je bankafschrift, gecontroleerd en beoordeeld',
-        'See where your money went, month by month': 'Zie waar je geld heen ging, maand na maand',
+        "Atlas, your AI money coach, with no daily chat limit": "Atlas, je AI-geldcoach, zonder dagelijkse chatlimiet",
+        "Scan bank-app screenshots, then check each payment before it's saved": "Scan screenshots van je bank-app en kijk elke betaling na voordat hij wordt opgeslagen",
+        "The full breakdown of your statement score, with a fix for each issue": "De volledige uitleg van je afschriftscore, met een oplossing voor elk probleem",
         'Save {percent}%': 'Bespaar {percent}%',
         '{price} a month': '{price} per maand',
         'a year': 'per jaar',
@@ -290,9 +290,9 @@ export const PAYWALL_SIMPLE_TRANSLATIONS: Partial<Record<LanguageCode, Record<st
         'Payment will be charged to your Google Play account at confirmation of purchase. This is a one-time purchase, not a subscription: it does not renew and there is nothing to cancel. Restore Purchases brings it to your other devices.': 'Het bedrag wordt bij bevestiging van de aankoop in rekening gebracht op je Google Play-account. Dit is een eenmalige aankoop, geen abonnement: het wordt niet verlengd en er valt niets op te zeggen. Met Aankoop herstellen zet je het op je andere apparaten.',
     },
     tr: {
-        'Ask Atlas anything, as often as you like': 'Atlas’a istediğini, istediğin kadar sor',
-        'Your bank statement, checked and scored': 'Banka ekstren, kontrol edilmiş ve puanlanmış',
-        'See where your money went, month by month': 'Paranın nereye gittiğini ay ay gör',
+        "Atlas, your AI money coach, with no daily chat limit": "Atlas, yapay zekâ para koçun, günlük sohbet sınırı olmadan",
+        "Scan bank-app screenshots, then check each payment before it's saved": "Banka uygulamandan ekran görüntüleri tara, sonra her ödemeyi kaydedilmeden önce gözden geçir",
+        "The full breakdown of your statement score, with a fix for each issue": "Ekstre puanının tam dökümü, her sorun için bir çözümle",
         'Save {percent}%': '%{percent} tasarruf et',
         '{price} a month': 'ayda {price}',
         'a year': 'yıllık',

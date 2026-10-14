@@ -33,6 +33,7 @@ import {
 } from '../../lib/onboardingOffer';
 import { getStudentStatus, type StudentStatus } from '../../lib/studentVerification';
 import { getSubscriptionStatus, purchasePackage } from '../../lib/subscription';
+import { GENERIC_PAYWALL_BENEFITS } from '../../lib/paywallReasons';
 import { trialEndLabel } from '../../lib/trialDates';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
@@ -48,11 +49,9 @@ import { planStyles as p } from './plan/ui/planStyles';
 const LOAD_DEADLINE_MS = 6000;
 const DAY_MS = 86_400_000;
 
-const BENEFITS = [
-    'Ask Atlas anything, as often as you like',
-    'Your bank statement, checked and scored',
-    'See where your money went, month by month',
-] as const;
+// The same three lines as the generic paywall (lib/paywallReasons.ts), so the
+// offer and the paywall never describe Pro differently.
+const BENEFITS = GENERIC_PAYWALL_BENEFITS;
 
 export interface OfferResult {
     /** Free days the purchase started, or null when it was a paid start. */
