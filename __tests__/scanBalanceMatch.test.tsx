@@ -224,6 +224,8 @@ describe('Match my bank card', () => {
         await renderScreen();
         await act(async () => { fireEvent.press(screen.getByLabelText(CHOOSE)); });
         await waitFor(() => expect(screen.getByText(/^1 found\. Tap anything to fix it\./)).toBeTruthy());
+        // "Pay everything from" opens the account list; Monzo there sets every row.
+        await act(async () => { fireEvent.press(screen.getByTestId('scan-pay-all-from')); });
         await act(async () => { fireEvent.press(screen.getByText('Monzo')); });
         await act(async () => { fireEvent.press(screen.getByLabelText('Add 1 transaction')); });
         await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
