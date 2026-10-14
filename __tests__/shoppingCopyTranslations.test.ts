@@ -1,16 +1,26 @@
 import { SHOPPING_TRANSLATIONS } from '../constants/i18n/shoppingStrings';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
 
+// Shopping-list copy the redesigned first-use flow depends on.
 const estimateFlowCopy = [
-    'Build a list with Atlas',
-    'Start with Atlas',
+    'Build one with Atlas',
     'Estimate prices with Atlas',
     'Estimate missing prices with Atlas',
-    'Estimated price each',
-    'estimated so far of {budget}',
-    '{amount} available before missing estimates',
-    '1 item still needs an estimate. Add your own or ask Atlas.',
-    '{count} items still need estimates. Add your own or ask Atlas.',
+    'Price each',
+    'Up to {amount} left',
+    'Estimated cost {amount}',
+    'Paid {amount}',
+    'Bought {paid} · still to buy {pending}',
+    '1 item has no price yet, so the total is not complete.',
+    '{count} items have no price yet, so the total is not complete.',
+    'What you plan to spend. It doesn’t move any money.',
+    'Adds: {items}',
+    'One item per line or comma. Prices are optional.',
+    '{count} × {price} each',
+    'No price',
+    'Paid for all {count}',
+    '{count} × {price} = {total}',
+    'No price yet, so it won’t count in the total.',
     'This Atlas suggestion is out of date. Your latest saved list is shown below.',
     'This Atlas suggestion could not be applied. Your saved list is shown below.',
     'This Atlas suggestion could not be opened. Your saved list is shown below.',
