@@ -31,8 +31,8 @@ it('does not present unknown item costs as money definitely left to spend', () =
         { ...plan.items[0], id: 'bread', name: 'Bread', purchased: false, estimated_unit_price: null },
     ] };
     const ui = render(<ShoppingSummary plan={unknown} />);
-    expect(ui.getByText('estimated so far of £30.00')).toBeTruthy();
-    expect(ui.getByText('£30.00 available before missing estimates')).toBeTruthy();
-    expect(ui.getByText('2 items still need estimates. Add your own or ask Atlas.')).toBeTruthy();
+    expect(ui.getByText('Up to £30.00 left')).toBeTruthy();
+    expect(ui.getByText('Estimated cost £0.00')).toBeTruthy();
+    expect(ui.getByText('2 items have no price yet, so the total is not complete.')).toBeTruthy();
     expect(ui.queryByText('£30.00 left')).toBeNull();
 });
