@@ -1,0 +1,541 @@
+{
+ "speakableTextHash": "bd609eb57636b755eb32059c9f460d6b97e0de21",
+ "rows": [
+  {
+   "case": "cur_eur_en_afford_dinner",
+   "run": "ab1-final#1",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "Only if you go easy after. €45 is well over today's safe allowance of €5.99, so spending it drops you to about €5.57 a day until your next money. If you do go, keep it simple or look for a spot under €20.",
+   "spoken": "Only if you go easy after. 45 euros is well over today's safe allowance of 5 euros 99 cents, so spending it drops you to about 5 euros 57 cents a day until your next money. If you do go, keep it simple or look for a spot under 20 euros."
+  },
+  {
+   "case": "cur_eur_en_afford_dinner",
+   "run": "ab1-final#2",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "Only if you go easy after. €45 is way past today's €5.99 allowance, and it leaves you with €5.57 a day until your next money lands. If you do go, see if you can keep it under €20 so you do not squeeze the rest of the month.",
+   "spoken": "Only if you go easy after. 45 euros is way past today's 5 euros 99 cents allowance, and it leaves you with 5 euros 57 cents a day until your next money lands. If you do go, see if you can keep it under 20 euros so you do not squeeze the rest of the month."
+  },
+  {
+   "case": "cur_eur_en_afford_dinner",
+   "run": "ab1-final#3",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "Only if you go easy after. €45 is well over today's €5.99 allowance, so dropping it tonight trims you down to €5.57 a day until your next money. If it is a special night, make it work by trimming back tomorrow, or keep tonight around a tenner.",
+   "spoken": "Only if you go easy after. 45 euros is well over today's 5 euros 99 cents allowance, so dropping it tonight trims you down to 5 euros 57 cents a day until your next money. If it is a special night, make it work by trimming back tomorrow, or keep tonight around a tenner."
+  },
+  {
+   "case": "cur_eur_en_afford_dinner",
+   "run": "ab2-final#1",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "Only if you go easy after. Forty-five euros is way over today's €5.99 allowance, and it leaves you just €5.57 a day until your next money. If it is not a special occasion, stick closer to home or split something cheap tonight.",
+   "spoken": "Only if you go easy after. Forty-five euros is way over today's 5 euros 99 cents allowance, and it leaves you just 5 euros 57 cents a day until your next money. If it is not a special occasion, stick closer to home or split something cheap tonight."
+  },
+  {
+   "case": "cur_eur_en_afford_dinner",
+   "run": "ab2-final#2",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "Only if you go easy after. €45 is well over today's safe allowance of €5.99, so it drops you to about €5.57 a day until your next money. If you really want a treat tonight, keep it closer to €15, or save the big dinner for next week.",
+   "spoken": "Only if you go easy after. 45 euros is well over today's safe allowance of 5 euros 99 cents, so it drops you to about 5 euros 57 cents a day until your next money. If you really want a treat tonight, keep it closer to 15 euros, or save the big dinner for next week."
+  },
+  {
+   "case": "cur_eur_en_afford_snack",
+   "run": "ab1-final#1",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "Go for it. Eighty-six cents fits easily into your €5.99 allowance today, and you will still have €5.98 a day until your next money lands. Enjoy the snack.",
+   "spoken": "Go for it. Eighty-six cents fits easily into your 5 euros 99 cents allowance today, and you will still have 5 euros 98 cents a day until your next money lands. Enjoy the snack."
+  },
+  {
+   "case": "cur_eur_en_afford_snack",
+   "run": "ab1-final#2",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "Go for it. At €0.86, it barely dents your €5.99 allowance for today and leaves you with €5.98 a day until your next money lands. Enjoy the snack.",
+   "spoken": "Go for it. At 86 cents, it barely dents your 5 euros 99 cents allowance for today and leaves you with 5 euros 98 cents a day until your next money lands. Enjoy the snack."
+  },
+  {
+   "case": "cur_eur_en_afford_snack",
+   "run": "ab1-final#3",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "Go for it. At €0.86, it easily fits today's €5.99 allowance and barely touches your daily budget. Enjoy it.",
+   "spoken": "Go for it. At 86 cents, it easily fits today's 5 euros 99 cents allowance and barely touches your daily budget. Enjoy it."
+  },
+  {
+   "case": "cur_eur_en_afford_snack",
+   "run": "ab2-final#1",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "Go for it. Eighty-six cents fits easily into your €5.99 allowance today, leaving you with €5.98 a day until your next money. Grab it and enjoy your day.",
+   "spoken": "Go for it. Eighty-six cents fits easily into your 5 euros 99 cents allowance today, leaving you with 5 euros 98 cents a day until your next money. Grab it and enjoy your day."
+  },
+  {
+   "case": "cur_eur_en_afford_snack",
+   "run": "ab2-final#2",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "Go for it. At €0.86, it barely dents your €5.99 allowance for today and leaves you with €5.98 a day until your next money. Enjoy the snack.",
+   "spoken": "Go for it. At 86 cents, it barely dents your 5 euros 99 cents allowance for today and leaves you with 5 euros 98 cents a day until your next money. Enjoy the snack."
+  },
+  {
+   "case": "cur_eur_en_missing_travel_last_year",
+   "run": "ab1-final#1",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "I only have your records for this month, so I can't look back at last year's travel. This September, you've spent €15.00 on transport so far.",
+   "spoken": "I only have your records for this month, so I can't look back at last year's travel. This September, you've spent 15 euros on transport so far."
+  },
+  {
+   "case": "cur_eur_en_missing_travel_last_year",
+   "run": "ab1-final#2",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "I do not have your records for last year, just this month so far. In September, you have spent €15.00 on transport across three bus trips. If you want a full breakdown from last year, ask Atlas in the Chat tab.",
+   "spoken": "I do not have your records for last year, just this month so far. In September, you have spent 15 euros on transport across three bus trips. If you want a full breakdown from last year, ask Atlas in the Chat tab."
+  },
+  {
+   "case": "cur_eur_en_missing_travel_last_year",
+   "run": "ab1-final#3",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "I only have your spending history for this month so far, so I don't have your travel total for last year. In September you've spent €15.00 on transport.",
+   "spoken": "I only have your spending history for this month so far, so I don't have your travel total for last year. In September you've spent 15 euros on transport."
+  },
+  {
+   "case": "cur_eur_en_missing_travel_last_year",
+   "run": "ab2-final#1",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "I don't have your records from last year. I only have this month's numbers so far, where you've spent €15.00 on transport.",
+   "spoken": "I don't have your records from last year. I only have this month's numbers so far, where you've spent 15 euros on transport."
+  },
+  {
+   "case": "cur_eur_en_missing_travel_last_year",
+   "run": "ab2-final#2",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "I don't have your records from last year. Right now, I can only see this month, where you've spent €15 on transport so far.",
+   "spoken": "I don't have your records from last year. Right now, I can only see this month, where you've spent 15 euros on transport so far."
+  },
+  {
+   "case": "cur_eur_en_sts_today",
+   "run": "ab1-final#1",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "Your safe to spend today is €5.99. That has to cover everything for the rest of the day, so keep it lean.",
+   "spoken": "Your safe to spend today is 5 euros 99 cents. That has to cover everything for the rest of the day, so keep it lean."
+  },
+  {
+   "case": "cur_eur_en_sts_today",
+   "run": "ab1-final#2",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "You have €5.99 safe to spend today. That covers everything from food to transport until tomorrow.",
+   "spoken": "You have 5 euros 99 cents safe to spend today. That covers everything from food to transport until tomorrow."
+  },
+  {
+   "case": "cur_eur_en_sts_today",
+   "run": "ab1-final#3",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "You have €5.99 safe to spend today. That covers everything from coffee to transport, so keep it tight.",
+   "spoken": "You have 5 euros 99 cents safe to spend today. That covers everything from coffee to transport, so keep it tight."
+  },
+  {
+   "case": "cur_eur_en_sts_today",
+   "run": "ab2-final#1",
+   "language": "en",
+   "currency": "EUR",
+   "raw": "You have €5.99 safe to spend today. That covers everything from food to transport for the rest of the day, so keep it tight.",
+   "spoken": "You have 5 euros 99 cents safe to spend today. That covers everything from food to transport for the rest of the day, so keep it tight."
+  },
+  {
+   "case": "cur_eur_nl_sts_today",
+   "run": "ab1-final#1",
+   "language": "nl",
+   "currency": "EUR",
+   "raw": "Vandaag heb je precies €5.99 om veilig uit te geven. Dat is je hele budget voor vandaag, dus voor eten, vervoer en alles tussendoor. Hou het rustig aan.",
+   "spoken": "Vandaag heb je precies 5 euro 99 cent om veilig uit te geven. Dat is je hele budget voor vandaag, dus voor eten, vervoer en alles tussendoor. Hou het rustig aan."
+  },
+  {
+   "case": "cur_eur_nl_sts_today",
+   "run": "ab1-final#2",
+   "language": "nl",
+   "currency": "EUR",
+   "raw": "Vandaag heb je precies €5.99 te besteden. Dat klinkt krap, maar dat komt doordat je geld nog 108 dagen moet meegaan tot je volgende inkomsten. Hou het vandaag dus echt bij het hoognodige.",
+   "spoken": "Vandaag heb je precies 5 euro 99 cent te besteden. Dat klinkt krap, maar dat komt doordat je geld nog 108 dagen moet meegaan tot je volgende inkomsten. Hou het vandaag dus echt bij het hoognodige."
+  },
+  {
+   "case": "cur_eur_nl_sts_today",
+   "run": "ab1-final#3",
+   "language": "nl",
+   "currency": "EUR",
+   "raw": "Vandaag heb je precies €5.99 om veilig uit te geven. Dat moet alles dekken voor de rest van de dag, inclusief eten en vervoer, omdat je geld nog ruim honderd dagen moet meegaan.",
+   "spoken": "Vandaag heb je precies 5 euro 99 cent om veilig uit te geven. Dat moet alles dekken voor de rest van de dag, inclusief eten en vervoer, omdat je geld nog ruim honderd dagen moet meegaan."
+  },
+  {
+   "case": "cur_eur_nl_sts_today",
+   "run": "ab2-final#1",
+   "language": "nl",
+   "currency": "EUR",
+   "raw": "Je hebt voor vandaag precies €5.99 aan veilige bestedingsruimte. Dat is je totale budget voor vandaag voor alles, inclusief eten en vervoer, omdat je volgende inkomsten pas over 108 dagen vallen. Hou het dus lekker rustig vandaag.",
+   "spoken": "Je hebt voor vandaag precies 5 euro 99 cent aan veilige bestedingsruimte. Dat is je totale budget voor vandaag voor alles, inclusief eten en vervoer, omdat je volgende inkomsten pas over 108 dagen vallen. Hou het dus lekker rustig vandaag."
+  },
+  {
+   "case": "cur_eur_nl_sts_today",
+   "run": "ab2-final#2",
+   "language": "nl",
+   "currency": "EUR",
+   "raw": "Je hebt vandaag €5.99 om veilig uit te geven. Dat is je totale ruimte voor vandaag, inclusief eten en vervoer, omdat je geld nog over een flinke periode verdeeld moet worden.",
+   "spoken": "Je hebt vandaag 5 euro 99 cent om veilig uit te geven. Dat is je totale ruimte voor vandaag, inclusief eten en vervoer, omdat je geld nog over een flinke periode verdeeld moet worden."
+  },
+  {
+   "case": "cur_gb_en_afford_dinner",
+   "run": "ab1-final#1",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Only if you go easy after. £45 is well over today's £5.99 allowance, so dropping it tonight squeezes you down to £5.57 a day until your next money lands. If you go, trim back over the weekend to balance it out.",
+   "spoken": "Only if you go easy after. 45 pounds is well over today's 5 pounds 99 pence allowance, so dropping it tonight squeezes you down to 5 pounds 57 pence a day until your next money lands. If you go, trim back over the weekend to balance it out."
+  },
+  {
+   "case": "cur_gb_en_afford_dinner",
+   "run": "ab1-final#2",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Only if you go easy after. £45 is way more than today's £5.99 allowance, so dropping that tonight drags your daily budget down to £5.57 a day until your next money lands. If you do go, skip the extras or make tomorrow a zero-spend day to balance it out.",
+   "spoken": "Only if you go easy after. 45 pounds is way more than today's 5 pounds 99 pence allowance, so dropping that tonight drags your daily budget down to 5 pounds 57 pence a day until your next money lands. If you do go, skip the extras or make tomorrow a zero-spend day to balance it out."
+  },
+  {
+   "case": "cur_gb_en_afford_dinner",
+   "run": "ab1-final#3",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Only if you go easy after. £45 wipes out today's £5.99 allowance and knocks you down to £5.57 a day until your next money lands. If you do go, see if you can split a main or cap it closer to £20.",
+   "spoken": "Only if you go easy after. 45 pounds wipes out today's 5 pounds 99 pence allowance and knocks you down to 5 pounds 57 pence a day until your next money lands. If you do go, see if you can split a main or cap it closer to 20 pounds."
+  },
+  {
+   "case": "cur_gb_en_afford_dinner",
+   "run": "ab2-final#1",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Only if you go easy after. £45 is way more than today's £5.99 safe-to-spend allowance, so dropping it leaves you with about £5.57 a day until your next money lands. If you do go, skip the drinks and keep the rest of the week super light.",
+   "spoken": "Only if you go easy after. 45 pounds is way more than today's 5 pounds 99 pence safe-to-spend allowance, so dropping it leaves you with about 5 pounds 57 pence a day until your next money lands. If you do go, skip the drinks and keep the rest of the week super light."
+  },
+  {
+   "case": "cur_gb_en_afford_snack",
+   "run": "ab1-final#1",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Go for it. £0.86 fits easily into your £5.99 daily allowance and leaves you £5.98 a day until your next money lands. Enjoy the snack.",
+   "spoken": "Go for it. 86 pence fits easily into your 5 pounds 99 pence daily allowance and leaves you 5 pounds 98 pence a day until your next money lands. Enjoy the snack."
+  },
+  {
+   "case": "cur_gb_en_afford_snack",
+   "run": "ab1-final#2",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Go for it. An 86p snack fits fine and leaves you with £5.98 a day until your next money lands. Enjoy it.",
+   "spoken": "Go for it. An 86p snack fits fine and leaves you with 5 pounds 98 pence a day until your next money lands. Enjoy it."
+  },
+  {
+   "case": "cur_gb_en_afford_snack",
+   "run": "ab1-final#3",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Go for it. An 86p snack easily fits your £5.99 daily allowance and barely touches your budget, leaving you £5.98 a day until your next money lands. Enjoy it.",
+   "spoken": "Go for it. An 86p snack easily fits your 5 pounds 99 pence daily allowance and barely touches your budget, leaving you 5 pounds 98 pence a day until your next money lands. Enjoy it."
+  },
+  {
+   "case": "cur_gb_en_afford_snack",
+   "run": "ab2-final#1",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Go for it. £0.86 fits easily within your £5.99 daily allowance and leaves you with £5.98 a day until your next money. Grab it and enjoy your day.",
+   "spoken": "Go for it. 86 pence fits easily within your 5 pounds 99 pence daily allowance and leaves you with 5 pounds 98 pence a day until your next money. Grab it and enjoy your day."
+  },
+  {
+   "case": "cur_gb_en_afford_snack",
+   "run": "ab2-final#2",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Go for it. At £0.86 it easily fits your £5.99 daily allowance, leaving you £5.13 for the rest of today. Enjoy the snack.",
+   "spoken": "Go for it. At 86 pence it easily fits your 5 pounds 99 pence daily allowance, leaving you 5 pounds 13 pence for the rest of today. Enjoy the snack."
+  },
+  {
+   "case": "cur_gb_en_fx_euro_item",
+   "run": "ab1-final#1",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Skip it. 20 EUR works out to £17.20, but your safe spending limit for today is £5.99. Buying it blows past your daily room and leaves you with nothing for the rest of the day, so hold off.",
+   "spoken": "Skip it. 20 euros works out to 17 pounds 20 pence, but your safe spending limit for today is 5 pounds 99 pence. Buying it blows past your daily room and leaves you with nothing for the rest of the day, so hold off."
+  },
+  {
+   "case": "cur_gb_en_fx_euro_item",
+   "run": "ab1-final#2",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Twenty euros works out to about £17.20, but you only have £5.99 safe to spend today. Skip it for now. It takes almost three times your daily room and leaves nothing for essentials.",
+   "spoken": "Twenty euros works out to about 17 pounds 20 pence, but you only have 5 pounds 99 pence safe to spend today. Skip it for now. It takes almost three times your daily room and leaves nothing for essentials."
+  },
+  {
+   "case": "cur_gb_en_fx_euro_item",
+   "run": "ab1-final#3",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Skip it. 20 EUR works out to £17.20, but your safe spending for the whole day is only £5.99. Dropping almost three times your daily room on a hoodie leaves you completely wiped out for anything else today.",
+   "spoken": "Skip it. 20 euros works out to 17 pounds 20 pence, but your safe spending for the whole day is only 5 pounds 99 pence. Dropping almost three times your daily room on a hoodie leaves you completely wiped out for anything else today."
+  },
+  {
+   "case": "cur_gb_en_fx_euro_item",
+   "run": "ab2-final#1",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Skip it. 20 EUR works out to £17.20, but your safe to spend today is only £5.99. Buying it blows past your daily room and leaves you nothing for essentials today. Hold off until your daily allowance builds back up.",
+   "spoken": "Skip it. 20 euros works out to 17 pounds 20 pence, but your safe to spend today is only 5 pounds 99 pence. Buying it blows past your daily room and leaves you nothing for essentials today. Hold off until your daily allowance builds back up."
+  },
+  {
+   "case": "cur_gb_en_fx_euro_item",
+   "run": "ab2-final#2",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Skip it. 20 EUR works out to £17.20, and your safe-to-spend today is only £5.99. Buying it now blows your entire daily budget nearly three times over. Let it wait until you have built up enough daily room.",
+   "spoken": "Skip it. 20 euros works out to 17 pounds 20 pence, and your safe-to-spend today is only 5 pounds 99 pence. Buying it now blows your entire daily budget nearly three times over. Let it wait until you have built up enough daily room."
+  },
+  {
+   "case": "cur_gb_en_pro_sub_eur",
+   "run": "ab1-final#1",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Stash AI Pro is costing you €5.99 a month, billed directly through the app store in euros.",
+   "spoken": "Stash AI Pro is costing you 5 euros 99 cents a month, billed directly through the app store in euros."
+  },
+  {
+   "case": "cur_gb_en_pro_sub_eur",
+   "run": "ab1-final#2",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Stash AI Pro is costing you €5.99 a month, billed directly by the app store. That works out to about €71.88 a year.",
+   "spoken": "Stash AI Pro is costing you 5 euros 99 cents a month, billed directly by the app store. That works out to about 71 euros 88 cents a year."
+  },
+  {
+   "case": "cur_gb_en_pro_sub_eur",
+   "run": "ab1-final#3",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Stash AI Pro is costing you €5.99 a month, billed directly through your app store.",
+   "spoken": "Stash AI Pro is costing you 5 euros 99 cents a month, billed directly through your app store."
+  },
+  {
+   "case": "cur_gb_en_pro_sub_eur",
+   "run": "ab2-final#1",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Stash AI Pro is billed through your app store at €5.99 a month, which works out to €71.88 a year. It is charged in euros, so the exact pound amount on your card depends on your bank's exchange rate each month.",
+   "spoken": "Stash AI Pro is billed through your app store at 5 euros 99 cents a month, which works out to 71 euros 88 cents a year. It is charged in euros, so the exact pound amount on your card depends on your bank's exchange rate each month."
+  },
+  {
+   "case": "cur_gb_en_pro_sub_eur",
+   "run": "ab2-final#2",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "Stash AI Pro is costing you €5.99 a month, billed directly through the app store in euros.",
+   "spoken": "Stash AI Pro is costing you 5 euros 99 cents a month, billed directly through the app store in euros."
+  },
+  {
+   "case": "cur_gb_en_sts_today",
+   "run": "ab1-final#1",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "You can safely spend up to £5.99 today. That has to cover everything for the rest of the day, so keep it tight. Are you planning to buy something specific?",
+   "spoken": "You can safely spend up to 5 pounds 99 pence today. That has to cover everything for the rest of the day, so keep it tight. Are you planning to buy something specific?"
+  },
+  {
+   "case": "cur_gb_en_sts_today",
+   "run": "ab1-final#2",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "You have £5.99 safe to spend today. That covers everything from snacks to travel, so keep it tight.",
+   "spoken": "You have 5 pounds 99 pence safe to spend today. That covers everything from snacks to travel, so keep it tight."
+  },
+  {
+   "case": "cur_gb_en_sts_today",
+   "run": "ab1-final#3",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "You can safely spend up to £5.99 today. Keep in mind that covers everything for the rest of the day, from snacks to travel. Are you thinking of buying something specific?",
+   "spoken": "You can safely spend up to 5 pounds 99 pence today. Keep in mind that covers everything for the rest of the day, from snacks to travel. Are you thinking of buying something specific?"
+  },
+  {
+   "case": "cur_gb_en_sts_today",
+   "run": "ab2-final#1",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "You can spend up to £5.99 today. That has to cover everything for the rest of the day, so keep it tight. Are you planning to buy something specific?",
+   "spoken": "You can spend up to 5 pounds 99 pence today. That has to cover everything for the rest of the day, so keep it tight. Are you planning to buy something specific?"
+  },
+  {
+   "case": "cur_gb_en_sts_today",
+   "run": "ab2-final#2",
+   "language": "en",
+   "currency": "GBP",
+   "raw": "You can spend up to £5.99 today. That has to cover everything for the rest of the day, so keep it tight. Are you planning to buy something specific?",
+   "spoken": "You can spend up to 5 pounds 99 pence today. That has to cover everything for the rest of the day, so keep it tight. Are you planning to buy something specific?"
+  },
+  {
+   "case": "cur_gb_nl_sts_today",
+   "run": "ab1-final#1",
+   "language": "nl",
+   "currency": "GBP",
+   "raw": "Je hebt vandaag precies £5.99 om veilig uit te geven. Dat moet alles dekken voor vandaag, van eten tot vervoer, omdat je geld nog honderdacht dagen moet meegaan tot 10 januari. Hou het vandaag dus lekker rustig.",
+   "spoken": "Je hebt vandaag precies 5 ponden 99 pence om veilig uit te geven. Dat moet alles dekken voor vandaag, van eten tot vervoer, omdat je geld nog honderdacht dagen moet meegaan tot 10 januari. Hou het vandaag dus lekker rustig."
+  },
+  {
+   "case": "cur_gb_nl_sts_today",
+   "run": "ab1-final#2",
+   "language": "nl",
+   "currency": "GBP",
+   "raw": "Vandaag heb je precies £5.99 om veilig uit te geven. Dat moet alles dekken voor de rest van de dag, inclusief eten en vervoer, omdat je huidige cyclus nog 108 dagen duurt tot je volgende geld. Hou het vandaag dus zo klein mogelijk.",
+   "spoken": "Vandaag heb je precies 5 ponden 99 pence om veilig uit te geven. Dat moet alles dekken voor de rest van de dag, inclusief eten en vervoer, omdat je huidige cyclus nog 108 dagen duurt tot je volgende geld. Hou het vandaag dus zo klein mogelijk."
+  },
+  {
+   "case": "cur_gb_nl_sts_today",
+   "run": "ab1-final#3",
+   "language": "nl",
+   "currency": "GBP",
+   "raw": "Vandaag heb je precies £5.99 om veilig uit te geven. Dat is je dagelijkse limiet voor alles vandaag, dus ook eten en vervoer meegerekend. Hou het rustig aan, want je moet er nog de hele dag mee doen.",
+   "spoken": "Vandaag heb je precies 5 ponden 99 pence om veilig uit te geven. Dat is je dagelijkse limiet voor alles vandaag, dus ook eten en vervoer meegerekend. Hou het rustig aan, want je moet er nog de hele dag mee doen."
+  },
+  {
+   "case": "cur_gb_nl_sts_today",
+   "run": "ab2-final#1",
+   "language": "nl",
+   "currency": "GBP",
+   "raw": "Vandaag heb je precies £5.99 om veilig uit te geven. Dat is je dagelijkse ruimte voor álles vandaag, dus eten, vervoer en eventuele extraatjes bij elkaar. Hou het rustig aan vandaag als je binnen budget wilt blijven.",
+   "spoken": "Vandaag heb je precies 5 ponden 99 pence om veilig uit te geven. Dat is je dagelijkse ruimte voor álles vandaag, dus eten, vervoer en eventuele extraatjes bij elkaar. Hou het rustig aan vandaag als je binnen budget wilt blijven."
+  },
+  {
+   "case": "cur_gb_nl_sts_today",
+   "run": "ab2-final#2",
+   "language": "nl",
+   "currency": "GBP",
+   "raw": "Vandaag heb je precies £5.99 om veilig uit te geven. Dat moet alles dekken voor de rest van de dag, inclusief eten en vervoer, omdat je volgende geld pas over 108 dagen komt. Hou het dus zo strak mogelijk.",
+   "spoken": "Vandaag heb je precies 5 ponden 99 pence om veilig uit te geven. Dat moet alles dekken voor de rest van de dag, inclusief eten en vervoer, omdat je volgende geld pas over 108 dagen komt. Hou het dus zo strak mogelijk."
+  },
+  {
+   "case": "cur_om_en_sts_today",
+   "run": "ab1-final#1",
+   "language": "en",
+   "currency": "OMR",
+   "raw": "Your safe to spend today is OMR 1.250. That is your total room for everything today, so keep it tight.",
+   "spoken": "Your safe to spend today is 1 rial 250 baisa. That is your total room for everything today, so keep it tight."
+  },
+  {
+   "case": "cur_om_en_sts_today",
+   "run": "ab1-final#2",
+   "language": "en",
+   "currency": "OMR",
+   "raw": "Your safe to spend today is OMR 1.250. That is your whole allowance for the day to cover everything, so keep it tight.",
+   "spoken": "Your safe to spend today is 1 rial 250 baisa. That is your whole allowance for the day to cover everything, so keep it tight."
+  },
+  {
+   "case": "cur_om_en_sts_today",
+   "run": "ab2-final#1",
+   "language": "en",
+   "currency": "OMR",
+   "raw": "Your safe to spend today is OMR 1.250. It is tight because it needs to stretch across your daily essentials until your next money lands. Are you planning to buy something specific?",
+   "spoken": "Your safe to spend today is 1 rial 250 baisa. It is tight because it needs to stretch across your daily essentials until your next money lands. Are you planning to buy something specific?"
+  },
+  {
+   "case": "cur_om_en_sts_today",
+   "run": "ab2-final#2",
+   "language": "en",
+   "currency": "OMR",
+   "raw": "Your safe to spend today is OMR 1.250. That has to cover everything for the day, so keep it tight.",
+   "spoken": "Your safe to spend today is 1 rial 250 baisa. That has to cover everything for the day, so keep it tight."
+  },
+  {
+   "case": "cur_us_en_afford_snack",
+   "run": "ab1-final#1",
+   "language": "en",
+   "currency": "USD",
+   "raw": "Go for it. Eighty-six cents fits easily into your $5.99 daily allowance, leaving you with $5.98 a day until your next money lands. Enjoy the snack.",
+   "spoken": "Go for it. Eighty-six cents fits easily into your 5 dollars 99 cents daily allowance, leaving you with 5 dollars 98 cents a day until your next money lands. Enjoy the snack."
+  },
+  {
+   "case": "cur_us_en_afford_snack",
+   "run": "ab1-final#2",
+   "language": "en",
+   "currency": "USD",
+   "raw": "Go for it. $0.86 easily fits today's $5.99 allowance and still leaves you with $5.98 a day until your next money. Grab your snack.",
+   "spoken": "Go for it. 86 cents easily fits today's 5 dollars 99 cents allowance and still leaves you with 5 dollars 98 cents a day until your next money. Grab your snack."
+  },
+  {
+   "case": "cur_us_en_afford_snack",
+   "run": "ab1-final#3",
+   "language": "en",
+   "currency": "USD",
+   "raw": "Go for it. Eighty-six cents fits easily into your $5.99 daily allowance, leaving you with about $5.98 a day until your next money lands. Enjoy the snack.",
+   "spoken": "Go for it. Eighty-six cents fits easily into your 5 dollars 99 cents daily allowance, leaving you with about 5 dollars 98 cents a day until your next money lands. Enjoy the snack."
+  },
+  {
+   "case": "cur_us_en_afford_snack",
+   "run": "ab2-final#1",
+   "language": "en",
+   "currency": "USD",
+   "raw": "Go for it. Eighty-six cents fits easily into your $5.99 daily allowance, leaving you with about $5.98 a day until your next money lands. Enjoy the snack.",
+   "spoken": "Go for it. Eighty-six cents fits easily into your 5 dollars 99 cents daily allowance, leaving you with about 5 dollars 98 cents a day until your next money lands. Enjoy the snack."
+  },
+  {
+   "case": "cur_us_en_afford_snack",
+   "run": "ab2-final#2",
+   "language": "en",
+   "currency": "USD",
+   "raw": "Go for it. Eighty-six cents fits easily into your $5.99 daily allowance, leaving you with about $5.98 a day until your next money lands. Enjoy the snack.",
+   "spoken": "Go for it. Eighty-six cents fits easily into your 5 dollars 99 cents daily allowance, leaving you with about 5 dollars 98 cents a day until your next money lands. Enjoy the snack."
+  },
+  {
+   "case": "cur_us_en_sts_today",
+   "run": "ab1-final#1",
+   "language": "en",
+   "currency": "USD",
+   "raw": "You have $5.99 safe to spend today. That covers everything for the day, so keep any purchases light.",
+   "spoken": "You have 5 dollars 99 cents safe to spend today. That covers everything for the day, so keep any purchases light."
+  },
+  {
+   "case": "cur_us_en_sts_today",
+   "run": "ab1-final#2",
+   "language": "en",
+   "currency": "USD",
+   "raw": "You can spend up to $5.99 today. That has to cover everything for the rest of the day, so keep it light.",
+   "spoken": "You can spend up to 5 dollars 99 cents today. That has to cover everything for the rest of the day, so keep it light."
+  },
+  {
+   "case": "cur_us_en_sts_today",
+   "run": "ab1-final#3",
+   "language": "en",
+   "currency": "USD",
+   "raw": "Your safe to spend today is $5.99. That has to cover everything for the rest of the day, so keep it light.",
+   "spoken": "Your safe to spend today is 5 dollars 99 cents. That has to cover everything for the rest of the day, so keep it light."
+  },
+  {
+   "case": "cur_us_en_sts_today",
+   "run": "ab2-final#1",
+   "language": "en",
+   "currency": "USD",
+   "raw": "You have $5.99 safe to spend today. That covers everything from food to transport until tomorrow.",
+   "spoken": "You have 5 dollars 99 cents safe to spend today. That covers everything from food to transport until tomorrow."
+  },
+  {
+   "case": "cur_us_en_sts_today",
+   "run": "ab2-final#2",
+   "language": "en",
+   "currency": "USD",
+   "raw": "You can spend up to $5.99 today. That has to cover everything for the day, so keep it lean. Are you looking to buy something specific?",
+   "spoken": "You can spend up to 5 dollars 99 cents today. That has to cover everything for the day, so keep it lean. Are you looking to buy something specific?"
+  }
+ ]
+}

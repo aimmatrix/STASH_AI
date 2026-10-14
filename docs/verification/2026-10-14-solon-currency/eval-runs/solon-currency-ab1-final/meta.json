@@ -1,0 +1,47 @@
+{
+ "label": "solon-currency-ab1-final",
+ "started": "2026-10-14T17:00:03.113Z",
+ "head": "3a9cca3999014eec90a5ac0dda3bf5c9472beb43",
+ "args": {
+  "regrade": "/var/folders/1y/m11fyrhs6b7cfpvhw9z9k8g80000gn/T//stash-ai-eval/solon-currency-ab1/results.jsonl",
+  "extra-cases": "scripts/ai-eval/cases-currency.json",
+  "label": "solon-currency-ab1-final",
+  "cases": "cur_gb_en_sts_today,cur_gb_en_afford_snack,cur_gb_en_afford_dinner,cur_gb_en_pro_sub_eur,cur_gb_en_fx_euro_item,cur_gb_nl_sts_today,cur_eur_en_sts_today,cur_eur_en_afford_dinner,cur_eur_en_afford_snack,cur_eur_nl_sts_today,cur_eur_en_missing_travel_last_year,cur_us_en_sts_today,cur_us_en_afford_snack,cur_om_en_sts_today",
+  "clients": "legacy_no_caps"
+ },
+ "cases": 14,
+ "itemsPerRun": 14,
+ "runs": 3,
+ "clients": [
+  "legacy_no_caps"
+ ],
+ "configs": [],
+ "builders": [
+  {
+   "sha": "3a9cca3999014eec90a5ac0dda3bf5c9472beb43",
+   "short": "3a9cca39",
+   "worktree": true,
+   "note": "worktree has uncommitted changes in the builder paths: supabase/functions/_shared/atlasPrompt.ts, supabase/functions/_shared/personaCore.ts, supabase/functions/_shared/spokenMoney.ts"
+  }
+ ],
+ "deadline": "prod budgets (text 12 s, voice 7.5 s, tools 16 s per attempt)",
+ "baseline": "gemini-3.8-flash:low@3a9cca39",
+ "drift": {
+  "regexes": 123,
+  "fx_checked": 90,
+  "purchase_checked": 0,
+  "fallback_strings": 11,
+  "prompt": {
+   "3a9cca39": {
+    "min": 28947,
+    "median": 29228,
+    "max": 29490
+   }
+  }
+ },
+ "driftWarnings": [
+  "G5 clients.main_v2.payload.client_caps differs from lib/gemini_v2.ts ATLAS_CLIENT_CAPS: only in the client [proposal.add_planned_bill], only in the fixture []"
+ ],
+ "regraded_from": "/var/folders/1y/m11fyrhs6b7cfpvhw9z9k8g80000gn/T/stash-ai-eval/solon-currency-ab1/results.jsonl",
+ "finished": "2026-10-14T17:00:03.125Z"
+}

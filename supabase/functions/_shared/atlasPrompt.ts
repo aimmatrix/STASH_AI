@@ -29,6 +29,7 @@ import {
 } from './conversationStyle.ts';
 import { DEFAULT_GEMINI_MODEL, FALLBACK_LITE_GEMINI_MODEL, GEMINI_SAFETY_SETTINGS, generationConfigFor, modelGeneration, type ThinkingLevel } from './geminiModel.ts';
 import { actionProposalRule, personaCore, personaIdentity } from './personaCore.ts';
+import { spokenMoneyRule } from './spokenMoney.ts';
 import { RECAP_REPETITION_RULE, characterIntensityBlock, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from './solonCharacters.ts';
 import { extractStandingRequests, hasAddressBan, standingRequestsBlock, type HistoryTurn } from './standingRequests.ts';
 import type { ShoppingContextResolution } from './shoppingPlan.ts';
@@ -985,13 +986,13 @@ OUTPUT (always this exact shape):
     // The model has no other way to tell a live call from text chat,
     // and the two need different behaviour (see Solon's SCOPE rules).
     const modeLine = isSolonVoiceCall
-        ? '\n\nMODE: You are on a live VOICE CALL right now (not text chat). Spoken replies feel long fast: aim for 60 words or fewer, and answer a hello or a thanks in one short sentence.'
+        ? '\n\nMODE: You are on a live VOICE CALL right now (not text chat). Spoken replies feel long fast: aim for 60 words or fewer, and answer a hello or a thanks in one short sentence.' + `\n\n${spokenMoneyRule(input.currencyCode)}`
         : `\n\nMODE: This is TEXT chat. Plain sentences only — no markdown, bullets, or headings (the bubble renders none of them). Digits are fine here ("${cs}20", "40%").`;
 
     const perUser = `${sharedPersonaCore}
 
 CURRENCY EXCHANGE: ${exchangeRateNote
-    ? `A live exchange rate is available as LIVE_EXCHANGE_RATE in context. Use only that rate if conversion comes up.`
+    ? `A live exchange rate is available as LIVE_EXCHANGE_RATE in context. Use only that rate if conversion comes up.${isSolonVoiceCall ? ' State the converted amount with both currencies, never the bare rate.' : ''}`
     : `If asked about exchange rates, say you don't have live rate data and to ask Atlas or check XE.com.`}${solonToneBlockText}`;
 
     const solonSystemPrompt = `${staticCore}${modeLine}
