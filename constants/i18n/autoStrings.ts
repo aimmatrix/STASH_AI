@@ -45,6 +45,7 @@ import { RETENTION_TRANSLATIONS } from './retentionStrings';
 import { GAPFILL_TRANSLATIONS } from './gapfillStrings';
 import { SCAN_REVIEW_TRANSLATIONS } from './scanReviewStrings';
 import { BUDGET_EDIT_TRANSLATIONS } from './budgetEditStrings';
+import { SIMULATOR_TRANSLATIONS } from './simulatorStrings';
 import { ONBOARDING_REWARD_TRANSLATIONS } from './onboardingRewardStrings';
 import { ONBOARDING_CLARITY_TRANSLATIONS } from './onboardingClarityStrings';
 import { ONBOARDING_STATEMENT_TRANSLATIONS } from './onboardingStatementStrings';
@@ -371,6 +372,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // and EditBudgetModal's period line, row consequences, errors and
     // suggestions. Only new sources.
     Object.assign(table, BUDGET_EDIT_TRANSLATIONS[code]);
+    // What-if simulator discovery and guidance (2026-10-14): intro, example,
+    // ledger, "How the forecast works", errors and actions. Only new sources.
+    Object.assign(table, SIMULATOR_TRANSLATIONS[code]);
     return table;
 }
 

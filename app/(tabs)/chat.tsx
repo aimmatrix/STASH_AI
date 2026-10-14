@@ -161,7 +161,7 @@ const ToolsSection = memo(function ToolsSection({ onSimulator }: { onSimulator: 
                 ph-label="chats.simulator"
                 onPress={onSimulator}
                 accessibilityRole="button"
-                accessibilityLabel={translateUiString('Open Time Travel Simulator')}
+                accessibilityLabel={translateUiString('Open the what-if simulator')}
                 style={styles.rowTouch}
             >
                 <View style={styles.row}>
@@ -172,11 +172,11 @@ const ToolsSection = memo(function ToolsSection({ onSimulator }: { onSimulator: 
                     </View>
                     <View style={styles.rowContent}>
                         <Text style={styles.rowTitle} numberOfLines={1}>
-                            {translateUiString('Time Travel Simulator')}
+                            {translateUiString('What-if simulator')}
                         </Text>
                         <View style={styles.statusRow}>
                             <Text style={[styles.statusLabel, styles.statusLabelDelivered]} numberOfLines={1}>
-                                {translateUiString('Try any spend, even before you have the money')}
+                                {translateUiString('See your balance after a purchase')}
                             </Text>
                         </View>
                     </View>

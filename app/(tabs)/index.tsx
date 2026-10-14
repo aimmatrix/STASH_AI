@@ -3186,6 +3186,7 @@ export default function DashboardScreen() {
                 ['/(tabs)/audit', 'Spending review & swaps'],
                 ['/money-plan', 'Money dates'],
                 ['/split-bill', 'Split with housemates'],
+                ['/simulator', 'Try a what-if'],
                 ...(incomeMode === 'student' ? [['/student-support', 'Student support']] as const : []),
               ] as const).map(([href, label]) => (
                 <Pressable
