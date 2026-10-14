@@ -87,7 +87,12 @@ jest.mock('../hooks/useScanAccess', () => ({ useScanAccess: () => ({ ...mockAcce
 jest.mock('../lib/quickExpenseEvents', () => ({ requestQuickExpenseOpen: jest.fn() }));
 // The journey tracker requires lib/analytics lazily and sends through track().
 jest.mock('../lib/analytics', () => ({ Analytics: { proGateViewed: jest.fn() }, track: jest.fn() }));
-jest.mock('../lib/accountOptions', () => ({ fetchBankAccountOptions: jest.fn(async () => []), accountDisplayLabel: (a: { name: string }) => a.name }));
+jest.mock('../lib/accountOptions', () => ({
+    fetchBankAccountOptions: jest.fn(async () => []),
+    accountDisplayLabel: (a: { name: string }) => a.name,
+    shortAccountName: (a: { name?: string }) => a?.name ?? null,
+    accountKindLabel: () => 'debit',
+}));
 jest.mock('../lib/walletName', () => ({ getWalletDisplayName: () => 'Wallet', useWalletDisplayName: () => null }));
 jest.mock('../lib/scanSubscriptionActions', () => ({ fetchReconcileSubscriptions: jest.fn(async () => []) }));
 jest.mock('../lib/balanceCheckInSave', () => ({ PendingSpendsError: class extends Error {}, saveBalanceCheckIn: jest.fn() }));
