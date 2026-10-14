@@ -133,7 +133,7 @@ export function SwipePaydayScreen({ today, draft, onPick, onBack, onMake }: { to
                 const chosen = iso === selected;
                 const month = date.getDate() === 1 || iso === cells[0] ? new Intl.DateTimeFormat(draft.languageCode, { month: 'short' }).format(date) : '';
                 return <Pressable key={iso} style={[s.dayCell, { minHeight: Math.max(48, 38 * fontScale) }]} disabled={disabled} onPress={() => onPick(iso)} accessibilityRole="button" accessibilityLabel={formatWeekdayDayMonth(iso, draft.languageCode)} accessibilityState={{ selected: chosen, disabled }}>
-                    <View style={[s.dayDisc, chosen && s.dayChosen]}>{month !== '' && <Text translate={false} style={[s.month, chosen && s.selectedText]}>{month}</Text>}<Text translate={false} style={[p.labelPrimary, disabled && s.past, chosen && s.selectedText]}>{date.getDate()}</Text></View>
+                    <View style={[s.dayDisc, chosen && s.dayChosen]}>{month !== '' && <Text translate={false} style={[s.month, chosen && s.selectedText]}>{month}</Text>}<Text translate={false} numberOfLines={1} maxFontSizeMultiplier={1.3} style={[p.labelPrimary, disabled && s.past, chosen && s.selectedText]}>{date.getDate()}</Text></View>
                 </Pressable>;
             })}</View>
         </View>
@@ -153,7 +153,7 @@ export function SwipePlanScreen({ draft, today, result, moneyCheck, onTune, onBa
     const [invalid, setInvalid] = React.useState<Record<string, boolean>>({});
     const rows = habitRows(draft, today);
     const pending = rows.some(row => row.unit === null);
-    const money = (n: number) => formatMoney(n, draft.currencySymbol);
+    const money = (n: number) => formatMoney(n, draft.currencySymbol, draft.languageCode);
     return <Frame onBack={onBack} footer={<>{pending && <Text style={p.label}>Add the amounts you pay to finish your plan.</Text>}{!pending && Object.values(invalid).some(Boolean) && <Text style={p.labelDanger}>Check the amount you entered.</Text>}<PlanButton title="Save my plan" disabled={pending || Object.values(invalid).some(Boolean)} onPress={onSave} /></>}>
         <Text style={s.title}>Here’s your plan.</Text>
         {rows.length > 0 && <Text style={p.label}>Estimates you can change.</Text>}
@@ -171,11 +171,11 @@ export function SwipePlanScreen({ draft, today, result, moneyCheck, onTune, onBa
         {rows.length === 0 && <Text style={s.lead}>Your balance is ready to plan.</Text>}
         {(['payment', 'spending'] as const).map(kind => {
             const group = rows.filter(row => row.card.kind === kind);
-            return group.length > 0 && <View key={kind} style={p.stack10}><Text style={p.label}>{kind === 'payment' ? 'Bills first' : 'Spending until payday'}</Text><View style={p.card}>{group.map(row => <HabitPlanRow key={row.card.id} row={row} symbol={draft.currencySymbol} currencyCode={draft.currencyCode} open={open === row.card.id} onToggle={() => setOpen(open === row.card.id ? null : row.card.id)} onTune={value => onTune(row.card.id, value)} onValid={valid => setInvalid(previous => ({ ...previous, [row.card.id]: !valid }))} />)}</View></View>;
+            return group.length > 0 && <View key={kind} style={p.stack10}><Text style={p.label}>{kind === 'payment' ? 'Bills first' : 'Spending until payday'}</Text><View style={p.card}>{group.map(row => <HabitPlanRow key={row.card.id} row={row} symbol={draft.currencySymbol} currencyCode={draft.currencyCode} language={draft.languageCode} open={open === row.card.id} onToggle={() => setOpen(open === row.card.id ? null : row.card.id)} onTune={value => onTune(row.card.id, value)} onValid={valid => setInvalid(previous => ({ ...previous, [row.card.id]: !valid }))} />)}</View></View>;
         })}
     </Frame>;
 }
-function HabitPlanRow({ row, symbol, currencyCode, open, onToggle, onTune, onValid }: { row: HabitRow; symbol: string; currencyCode?: string; open: boolean; onToggle: () => void; onTune: (value: number) => void; onValid: (valid: boolean) => void }) {
+function HabitPlanRow({ row, symbol, currencyCode, language, open, onToggle, onTune, onValid }: { row: HabitRow; symbol: string; currencyCode?: string; language: string; open: boolean; onToggle: () => void; onTune: (value: number) => void; onValid: (valid: boolean) => void }) {
     const [typed, setTyped] = React.useState(row.unit === null ? '' : String(row.unit));
     const bill = row.card.kind === 'payment';
     // Manual foreign-currency entry must not be bounded by its own partial
@@ -188,9 +188,9 @@ function HabitPlanRow({ row, symbol, currencyCode, open, onToggle, onTune, onVal
     const label = tf(bill ? '{name} each month' : '{name} until payday', { '{name}': translateUiString(row.card.title) });
     return <View style={s.planRow}>
         <Disclosure title={translateUiString(row.card.title)} expanded={open} onExpandedChange={onToggle}
-            summary={row.unit === null ? translateUiString('Add amount') : formatMoney(row.total, symbol)}>
-            {bill && row.count > 1 && row.unit !== null && <Text style={p.label} translate={false}>{tf('{count} payments of {amount}', { '{count}': String(row.count), '{amount}': formatMoney(row.unit, symbol) })}</Text>}
-            {row.typical !== null && <Text style={p.label} translate={false}>{tf(bill ? 'Typical cost: {amount} a month' : 'Typical cost: {amount} until payday', { '{amount}': formatMoney(row.typical, symbol) })}</Text>}
+            summary={row.unit === null ? translateUiString('Add amount') : formatMoney(row.total, symbol, language)}>
+            {bill && row.count > 1 && row.unit !== null && <Text style={p.label} translate={false}>{tf('{count} payments of {amount}', { '{count}': String(row.count), '{amount}': formatMoney(row.unit, symbol, language) })}</Text>}
+            {row.typical !== null && <Text style={p.label} translate={false}>{tf(bill ? 'Typical cost: {amount} a month' : 'Typical cost: {amount} until payday', { '{amount}': formatMoney(row.typical, symbol, language) })}</Text>}
             <Text style={p.label} translate={false}>{label}</Text>
             <View style={p.field}><Text style={p.labelPrimary} translate={false}>{symbol}</Text><TextInput style={[p.fieldInput, p.moneySmall]} accessibilityLabel={label} placeholder={translateUiString('Enter amount')} placeholderTextColor={textToken.muted} keyboardType="decimal-pad" value={typed} onChangeText={value => {
                 setTyped(value);
@@ -199,8 +199,8 @@ function HabitPlanRow({ row, symbol, currencyCode, open, onToggle, onTune, onVal
                 onValid(valid);
                 if (valid) { setSliderBase(n); onTune(n); }
             }} /></View>
-            {typed.trim() !== '' && (!Number.isFinite(parseMoneyInput(typed, currencyCode)) || parseMoneyInput(typed, currencyCode) < 0 || parseMoneyInput(typed, currencyCode) > inputMax) && <Text style={p.labelDanger} translate={false}>{tf('Enter an amount from {min} to {max}.', { '{min}': formatMoney(0, symbol), '{max}': formatMoney(inputMax, symbol) })}</Text>}
-            <Slider minimumValue={0} maximumValue={max} step={bill && max >= 300 ? 5 : 1} value={Math.min(row.unit ?? 0, max)} onValueChange={value => { setTyped(String(value)); }} onSlidingComplete={value => { setTyped(String(value)); onValid(true); onTune(value); }} minimumTrackTintColor={accent.base} maximumTrackTintColor={surface.track} thumbTintColor={textToken.primary} accessibilityLabel={label} accessibilityValue={{ min: 0, max: Math.round(max), now: Math.round(Math.min(row.unit ?? 0, max)), text: formatMoney(row.unit, symbol) }} style={s.slider} />
+            {typed.trim() !== '' && (!Number.isFinite(parseMoneyInput(typed, currencyCode)) || parseMoneyInput(typed, currencyCode) < 0 || parseMoneyInput(typed, currencyCode) > inputMax) && <Text style={p.labelDanger} translate={false}>{tf('Enter an amount from {min} to {max}.', { '{min}': formatMoney(0, symbol, language), '{max}': formatMoney(inputMax, symbol, language) })}</Text>}
+            <Slider minimumValue={0} maximumValue={max} step={bill && max >= 300 ? 5 : 1} value={Math.min(row.unit ?? 0, max)} onValueChange={value => { setTyped(String(value)); }} onSlidingComplete={value => { setTyped(String(value)); onValid(true); onTune(value); }} minimumTrackTintColor={accent.base} maximumTrackTintColor={surface.track} thumbTintColor={textToken.primary} accessibilityLabel={label} accessibilityValue={{ min: 0, max: Math.round(max), now: Math.round(Math.min(row.unit ?? 0, max)), text: formatMoney(row.unit, symbol, language) }} style={s.slider} />
         </Disclosure>
     </View>;
 }
