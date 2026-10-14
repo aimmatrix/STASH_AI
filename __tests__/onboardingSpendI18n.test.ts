@@ -20,6 +20,7 @@ import * as ts from 'typescript';
 import { join } from 'node:path';
 import { AUTO_TRANSLATIONS } from '../constants/i18n/autoStrings';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
+import { THREE_FREE_SCANS_UI_STRINGS } from '../constants/i18n/threeFreeScansStrings';
 import {
     ONBOARDING_SPEND_TRANSLATIONS,
     ONBOARDING_SPEND_UI_STRINGS,
@@ -147,9 +148,11 @@ test('the spend step scan problems are the module strings', () => {
     const flow = read(`${PLAN}/PlanOnboardingFlow.tsx`);
     const block = flow.slice(flow.indexOf('const SPEND_SCAN_MESSAGES'), flow.indexOf('} as const;'));
     const messages = [...block.matchAll(/:\s*(['"])(.+?)\1,/g)].map(m => m[2]);
-    // pro_required, empty, busy, auth, unreadable, start (the session could
-    // not be made, before any picker) and unavailable.
-    expect(messages.length).toBe(7);
-    const mine = new Set<string>(ONBOARDING_SPEND_UI_STRINGS);
+    // pro_required (the guest preview line), pro_required_account (a signed-in
+    // account out of scans, 2026-10-14), empty, busy, auth, unreadable, start
+    // (the session could not be made, before any picker) and unavailable.
+    expect(messages.length).toBe(8);
+    // The two used-up lines live in constants/i18n/threeFreeScansStrings.ts.
+    const mine = new Set<string>([...ONBOARDING_SPEND_UI_STRINGS, ...THREE_FREE_SCANS_UI_STRINGS]);
     for (const message of messages) expect({ message, known: mine.has(message) }).toEqual({ message, known: true });
 });

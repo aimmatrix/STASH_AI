@@ -736,11 +736,12 @@ export const Analytics = {
   atlasLimitReached: () => track('atlas_limit_reached'),
 
   // ── Free scan gift popup (2026-10-07) ──────────────────────────────────────
-  // The one-time Home popup telling a free account it has 1 free scan. Funnel:
-  // shown → used (opened the scanner) | dismissed.
-  scanGiftShown: () => track('scan_gift_shown'),
-  scanGiftUsed: () => track('scan_gift_used'),
-  scanGiftDismissed: () => track('scan_gift_dismissed'),
+  // The one-time Home announcement of the free-scan allowance (campaign
+  // scan_allowance_3_v1). Funnel: shown → used (opened the scanner) | dismissed.
+  // Optional variant ('unlocked' | 'remaining') and remaining-scan count.
+  scanGiftShown: (props?: { variant?: string; remaining?: number }) => track('scan_gift_shown', props),
+  scanGiftUsed: (props?: { variant?: string; remaining?: number }) => track('scan_gift_used', props),
+  scanGiftDismissed: (props?: { variant?: string; remaining?: number }) => track('scan_gift_dismissed', props),
 
   // ── "Roast Me" (2026-08-08) ────────────────────────────────────────────────
   // The shareable Atlas moment: a brutally funny read of the user's real

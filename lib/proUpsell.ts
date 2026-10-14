@@ -30,7 +30,7 @@ export const PRO_UPSELL_SHEETS = {
     scanReceipts: {
         trigger: 'scanReceipts',
         icon: 'phone',
-        title: "You've used your free scan",
+        title: "You've used your free scans",
         body: 'Go Pro to scan your bank app any time. Screenshot the list and every payment is logged for you.',
         fallbackLabel: 'Type it in instead',
     },
