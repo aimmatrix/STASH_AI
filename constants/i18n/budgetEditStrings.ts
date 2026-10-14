@@ -6,7 +6,8 @@
 // directory: the English string in the code IS the lookup key, so these must
 // stay byte-identical to what the components render. Templates carry
 // {amount}/{income}/{spend}/{savings}/{count} tokens, filled after lookup.
-// Generic sources the editor reuses ("Try again", "Save budget", "Edit budget",
+// Sources owned elsewhere ("Was {amount}" is goalTargetStrings) and generic ones
+// the editor reuses ("Try again", "Save budget", "Edit budget",
 // "Discard", "Keep editing", "{amount} left") are NOT redefined here.
 
 import type { LanguageCode } from './languages';
@@ -44,7 +45,6 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Your limits saved, but the total didn't update. Tap Save budget to finish.": 'حُفظت حدودك، لكن الإجمالي لم يُحدَّث. اضغط حفظ الميزانية للإكمال.',
         "You're offline. Budget changes need internet to save.": 'أنت غير متصل. تحتاج تغييرات الميزانية إلى الإنترنت لحفظها.',
         "Spending you've already recorded stays as it is.": 'يبقى الإنفاق الذي سجّلته كما هو.',
-        'Was {amount}': 'كان {amount}',
         'Was no limit': 'لم يكن هناك حد',
         '{amount} last month': '{amount} الشهر الماضي',
         '{amount} a week set aside': '{amount} أسبوعيًا مُدّخرة',
@@ -92,7 +92,6 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Your limits saved, but the total didn't update. Tap Save budget to finish.": 'Deine Limits sind gespeichert, aber die Summe wurde nicht aktualisiert. Tippe auf Budget speichern, um abzuschließen.',
         "You're offline. Budget changes need internet to save.": 'Du bist offline. Budgetänderungen brauchen Internet zum Speichern.',
         "Spending you've already recorded stays as it is.": 'Bereits erfasste Ausgaben bleiben, wie sie sind.',
-        'Was {amount}': 'Vorher {amount}',
         'Was no limit': 'Vorher kein Limit',
         '{amount} last month': '{amount} letzten Monat',
         '{amount} a week set aside': '{amount} pro Woche zurückgelegt',
@@ -140,7 +139,6 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Your limits saved, but the total didn't update. Tap Save budget to finish.": 'Tes limites sont enregistrées, mais le total n’a pas été mis à jour. Touche Enregistrer le budget pour terminer.',
         "You're offline. Budget changes need internet to save.": 'Tu es hors ligne. Les changements de budget ont besoin d’internet pour être enregistrés.',
         "Spending you've already recorded stays as it is.": 'Les dépenses déjà enregistrées restent telles quelles.',
-        'Was {amount}': 'Avant {amount}',
         'Was no limit': 'Avant sans limite',
         '{amount} last month': '{amount} le mois dernier',
         '{amount} a week set aside': '{amount} par semaine mis de côté',
@@ -188,7 +186,6 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Your limits saved, but the total didn't update. Tap Save budget to finish.": 'Tus límites se guardaron, pero el total no se actualizó. Toca Guardar presupuesto para terminar.',
         "You're offline. Budget changes need internet to save.": 'Estás sin conexión. Los cambios del presupuesto necesitan internet para guardarse.',
         "Spending you've already recorded stays as it is.": 'Los gastos que ya registraste se quedan como están.',
-        'Was {amount}': 'Antes {amount}',
         'Was no limit': 'Antes sin límite',
         '{amount} last month': '{amount} el mes pasado',
         '{amount} a week set aside': '{amount} a la semana apartados',
@@ -236,7 +233,6 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Your limits saved, but the total didn't update. Tap Save budget to finish.": 'I tuoi limiti sono salvati, ma il totale non si è aggiornato. Tocca Salva budget per finire.',
         "You're offline. Budget changes need internet to save.": 'Sei offline. Le modifiche al budget richiedono internet per essere salvate.',
         "Spending you've already recorded stays as it is.": 'Le spese che hai già registrato restano come sono.',
-        'Was {amount}': 'Prima {amount}',
         'Was no limit': 'Prima nessun limite',
         '{amount} last month': '{amount} il mese scorso',
         '{amount} a week set aside': '{amount} a settimana messi da parte',
@@ -284,7 +280,6 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Your limits saved, but the total didn't update. Tap Save budget to finish.": 'Je limieten zijn opgeslagen, maar het totaal is niet bijgewerkt. Tik op Budget opslaan om af te ronden.',
         "You're offline. Budget changes need internet to save.": 'Je bent offline. Budgetwijzigingen hebben internet nodig om op te slaan.',
         "Spending you've already recorded stays as it is.": 'Uitgaven die je al hebt vastgelegd blijven zoals ze zijn.',
-        'Was {amount}': 'Was {amount}',
         'Was no limit': 'Was geen limiet',
         '{amount} last month': '{amount} vorige maand',
         '{amount} a week set aside': '{amount} per week opzij gezet',
@@ -332,7 +327,6 @@ export const BUDGET_EDIT_TRANSLATIONS: Partial<Record<LanguageCode, Record<strin
         "Your limits saved, but the total didn't update. Tap Save budget to finish.": 'Limitlerin kaydedildi ama toplam güncellenmedi. Bitirmek için Bütçeyi kaydet’e dokun.',
         "You're offline. Budget changes need internet to save.": 'Çevrimdışısın. Bütçe değişikliklerinin kaydedilmesi için internet gerekir.',
         "Spending you've already recorded stays as it is.": 'Kaydettiğin harcamalar olduğu gibi kalır.',
-        'Was {amount}': 'Önceden {amount}',
         'Was no limit': 'Önceden limit yoktu',
         '{amount} last month': 'Geçen ay {amount}',
         '{amount} a week set aside': 'Haftada {amount} ayrıldı',
