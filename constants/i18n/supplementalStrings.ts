@@ -19497,7 +19497,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // "Roast Me" + Atlas chat-history coach-mark (2026-08-08)
     "Think you can handle it?": "Denk je dat je dit aankunt?",
     "Let Atlas roast your spending. Real numbers, no mercy, zero judgement afterwards.": "Laat Atlas je uitgaven afkraken. Echte cijfers, geen genade, achteraf geen oordeel.",
-    "Roast me": "Kraak me af",
+    "Roast me": "Met een knipoog",
     "Not today": "Vandaag niet",
     "I'd love to roast you, but I can barely see your spending — there's almost nothing logged in the last few months. Scan a bank statement and I'll have plenty of material.": "Ik zou je graag afkraken, maar ik zie je uitgaven amper — de afgelopen maanden is er bijna niets vastgelegd. Scan een bankafschrift, dan heb ik materiaal genoeg.",
     "Roast my spending": "Bekijk mijn uitgaven met een knipoog",

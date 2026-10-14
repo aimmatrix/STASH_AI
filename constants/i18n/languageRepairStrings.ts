@@ -291,10 +291,16 @@ export const LANGUAGE_REPAIR_UI_STRINGS = [
   "The card covers {first}. Tell me to log {rest} next, or add it with + on the Dashboard.",
   "The card covers {first}. Tell me to log {rest} next, or add them with + on the Dashboard.",
   "Your {service} username",
-  "New to Stash?"
+  "New to Stash?",
+  "Ask Atlas...",
+  "Ask Solon...",
+  "Friends: split bills and share goals"
 ] as const;
 export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "Ask Atlas...": "اسأل Atlas...",
+    "Ask Solon...": "اسأل Solon...",
+    "Friends: split bills and share goals": "الأصدقاء: قسّم الفواتير وشارك الأهداف",
     "New to Stash?": "هل أنت جديد في Stash؟",
     "Goal deadline": "موعد الهدف",
     "Scheduled payments only. Everyday spending is not included.": "الدفعات المجدولة فقط. لا تشمل المصروفات اليومية.",
@@ -588,6 +594,9 @@ export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "Your {service} username": "اسم مستخدمك في {service}"
   },
   "de": {
+    "Ask Atlas...": "Frag Atlas...",
+    "Ask Solon...": "Frag Solon...",
+    "Friends: split bills and share goals": "Freunde: Rechnungen teilen und Ziele gemeinsam verfolgen",
     "New to Stash?": "Neu bei Stash?",
     "Goal deadline": "Zieldatum",
     "Scheduled payments only. Everyday spending is not included.": "Nur geplante Zahlungen. Alltagsausgaben sind nicht enthalten.",
@@ -881,6 +890,9 @@ export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "Your {service} username": "Dein Benutzername bei {service}"
   },
   "fr": {
+    "Ask Atlas...": "Demande à Atlas...",
+    "Ask Solon...": "Demande à Solon...",
+    "Friends: split bills and share goals": "Amis : partager les factures et les objectifs",
     "New to Stash?": "Tu découvres Stash ?",
     "Goal deadline": "Date limite de l’objectif",
     "Scheduled payments only. Everyday spending is not included.": "Uniquement les paiements prévus. Les dépenses courantes ne sont pas incluses.",
@@ -1174,6 +1186,9 @@ export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "Your {service} username": "Ton nom d’utilisateur {service}"
   },
   "es": {
+    "Ask Atlas...": "Pregunta a Atlas...",
+    "Ask Solon...": "Pregunta a Solon...",
+    "Friends: split bills and share goals": "Amigos: dividir cuentas y compartir metas",
     "New to Stash?": "¿Es tu primera vez en Stash?",
     "Goal deadline": "Fecha límite del objetivo",
     "Scheduled payments only. Everyday spending is not included.": "Solo pagos programados. No incluye los gastos del día a día.",
@@ -1467,6 +1482,9 @@ export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "Your {service} username": "Tu nombre de usuario de {service}"
   },
   "it": {
+    "Ask Atlas...": "Chiedi ad Atlas...",
+    "Ask Solon...": "Chiedi a Solon...",
+    "Friends: split bills and share goals": "Amici: dividere le spese e condividere gli obiettivi",
     "New to Stash?": "È la tua prima volta su Stash?",
     "Goal deadline": "Scadenza dell’obiettivo",
     "Scheduled payments only. Everyday spending is not included.": "Solo pagamenti programmati. Le spese quotidiane non sono incluse.",
@@ -1760,6 +1778,9 @@ export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "Your {service} username": "Il tuo nome utente {service}"
   },
   "nl": {
+    "Ask Atlas...": "Vraag het Atlas...",
+    "Ask Solon...": "Vraag het Solon...",
+    "Friends: split bills and share goals": "Vrienden: rekeningen splitsen en doelen delen",
     "New to Stash?": "Nieuw bij Stash?",
     "Goal deadline": "Einddatum spaardoel",
     "Scheduled payments only. Everyday spending is not included.": "Alleen geplande betalingen. Dagelijkse uitgaven zijn niet meegerekend.",
@@ -2053,6 +2074,9 @@ export const LANGUAGE_REPAIR_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "Your {service} username": "Je gebruikersnaam voor {service}"
   },
   "tr": {
+    "Ask Atlas...": "Atlas’a sor...",
+    "Ask Solon...": "Solon’a sor...",
+    "Friends: split bills and share goals": "Arkadaşlar: faturaları bölüş ve hedefleri paylaş",
     "New to Stash?": "Stash’te yeni misin?",
     "Goal deadline": "Hedef tarihi",
     "Scheduled payments only. Everyday spending is not included.": "Yalnızca planlanmış ödemeler. Günlük harcamalar dahil değildir.",

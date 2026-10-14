@@ -20,7 +20,7 @@ describe('Atlas chat → memory popup wiring', () => {
         // Inside the try, once the intro question is answered ...
         expect(screen).toMatch(/setAtlasIntroVisible\(true\);\s*\}\s*\}[\s\S]{0,260}setAtlasIntroChecked\(true\);/);
         // ... and after the catch, so a failed read cannot hold the popup back forever.
-        expect(screen).toMatch(/\} catch \{ \/\* non-fatal \*\/ \}\s*\/\/[^\n]*\n\s*setAtlasIntroChecked\(true\);/);
+        expect(screen).toMatch(/\} catch \{ \/\* non-fatal \*\/ \}\s*\/\/[^\n]*\n\s*try \{ assertCurrentContext\(\); \} catch \{ return; \}\s*setAtlasIntroChecked\(true\);/);
         expect(count(/setAtlasIntroChecked\(true\)/g)).toBe(2);
     });
 

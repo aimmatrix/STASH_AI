@@ -260,7 +260,7 @@ describe('app/assistant/[id].tsx wiring (source guards: the screen cannot be ren
 
     it('holds everything under ONE try/finally, so no early return can leave the stop control or `sending` stuck', () => {
         const start = executeSendStart();
-        const tryIndex = at('try {\n            const prep = await prepareAtlasSend', start);
+        const tryIndex = at('try {\n            assertLanguageRequestCurrent(contextRequest);\n            const prep = await prepareAtlasSend', start);
         expect(tryIndex).toBeGreaterThan(at('activeRequestRef.current = requestController;', start));
         // Nothing between the try and the `finally` resets sending by hand any more.
         const inTry = src.slice(tryIndex, finallyIndex());
@@ -275,7 +275,7 @@ describe('app/assistant/[id].tsx wiring (source guards: the screen cannot be ren
 
     it('marks the request as started only where it can reach the server, and gates the free-try refresh on it', () => {
         expect(src).toMatch(/requestStarted = true;\s*return getAtlasResponse\(/);
-        const handler = src.slice(at('const handleStoppedWait = () => {'), at('try {\n            const prep = await prepareAtlasSend'));
+        const handler = src.slice(at('const handleStoppedWait = () => {'), at('try {\n            assertLanguageRequestCurrent(contextRequest);\n            const prep = await prepareAtlasSend'));
         expect(handler).toContain('void reconcileAtlasCounter();');
         expect(handler).toContain('if (requestStarted) void refreshFreeTries();');
         expect(handler).not.toMatch(/(^|\n)\s*void refreshFreeTries\(\);/);

@@ -1026,7 +1026,8 @@ export default function Profile() {
 
             {/* Language */}
             <ScreenOverlay visible={languageModalVisible} animationType="fade" onRequestClose={() => setLanguageModalVisible(false)}>
-                <Pressable style={styles.modalOverlay} onPress={() => setLanguageModalVisible(false)} accessible={true} accessibilityRole="button" accessibilityLabel="Close modal">
+                <View style={styles.modalOverlay}>
+                    <Pressable style={StyleSheet.absoluteFill} onPress={() => setLanguageModalVisible(false)} accessibilityRole="button" accessibilityLabel="Close modal" />
                     <View style={styles.modalContent}>
                         <Text style={styles.modalTitle}>{t('select_language')}</Text>
                         <FlatList
@@ -1052,7 +1053,7 @@ export default function Profile() {
                             )}
                         />
                     </View>
-                </Pressable>
+                </View>
             </ScreenOverlay>
 
             <CoachStylePrompt
