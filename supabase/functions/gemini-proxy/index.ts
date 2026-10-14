@@ -78,7 +78,7 @@ import { COACH_NOTE_VERSION, buildCoachNotePrompt, buildCoachNoteSystemInstructi
 import { normalizeSolonCharacter, type SolonCharacter } from '../_shared/solonCharacters.ts';
 import { ATLAS_CODE_HELP_MODEL, buildAtlasRequest, deriveAtlasTurn, type AtlasTurnInput } from '../_shared/atlasPrompt.ts';
 import { isCodeHelpRequest } from '../_shared/atlasIntent.ts';
-import { CANONICAL_CATEGORIES, finalizeAtlasResponse, purchaseFallbackEnvelope, sliceJsonEnvelope } from '../_shared/atlasResponse.ts';
+import { CANONICAL_CATEGORIES, finalizeAtlasResponse, purchaseFallbackEnvelope, sliceJsonEnvelope, smallTalkFallbackEnvelope } from '../_shared/atlasResponse.ts';
 import { resolveGroundedLinks } from '../_shared/grounding.ts';
 import { sanitizeCaps } from '../_shared/clientCaps.ts';
 import {
@@ -2536,8 +2536,9 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     }
                     // The model failed (timeout, 5xx, block) but Stash already
                     // knows the answer to a purchase question: say it, rather
-                    // than turning a solved turn into an error bubble.
-                    const fallback = purchaseFallbackEnvelope(atlasTurn);
+                    // than turning a solved turn into an error bubble. A thank-you or greeting
+                    // has nothing to solve, so it gets a short in-character line.
+                    const fallback = purchaseFallbackEnvelope(atlasTurn) ?? smallTalkFallbackEnvelope(atlasTurn);
                     if (!fallback) throw modelError;
                     console.error('[gemini-proxy] atlas model failed — answering from the purchase check', {
                         userId: authContext.user.id,

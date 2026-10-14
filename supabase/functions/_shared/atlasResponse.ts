@@ -10,6 +10,7 @@ import { parseShoppingProposal, parseShoppingProposalForContext, type ShoppingCo
 import { guardNearbyReply, type NearbyReplyState } from './nearbyReplyGuard.ts';
 import { withStrippedAddressTerms } from './replyAddressStrip.ts';
 import { deriveAtlasTurn, type AtlasTurnDerived, type AtlasTurnInput } from './atlasPrompt.ts';
+import type { SolonCharacter } from './solonCharacters.ts';
 import { MANUAL_ACTION_DIRECTIONS } from './personaCore.ts';
 import { MEMORY_WORDING_RE, forgetPendingSentence, isForgetClaimSentence, isMemoryClaimSentence, matchExistingRecord, recordsHeldForMemories, type SelectedMemory } from './atlasMemory.ts';
 import { isConfirmation } from './atlasIntent.ts';
@@ -1390,4 +1391,38 @@ export function purchaseFallbackEnvelope(input: AtlasTurnInput): string | null {
         if (result) env.affordability_result = result;
     }
     return JSON.stringify(env);
+}
+
+// A thank-you or greeting that the model could not answer (timeout, 5xx, block). No
+// number or decision is involved, so a short in-character line is always safe and
+// beats an error bubble. English only (the lines are English), no term of address
+// (a banned nickname must stay banned), no emoji (the same line serves a call), and
+// nothing a roast or a "no jokes" preference could object to.
+const SMALL_TALK_FALLBACK: Record<SolonCharacter, { thanks: readonly string[]; greeting: readonly string[] }> = {
+    solon: { thanks: ['Anytime.', 'Glad that helped.', 'No problem at all.'], greeting: ['Hey, how are you doing?', 'Hi there. How is your day going?'] },
+    african_mum: { thanks: ['You are welcome. Go well.', 'You are welcome. I am glad it helped.'], greeting: ['Hello. How are you today?', 'Good to hear from you. How are you?'] },
+    desi_aunty: { thanks: ['You are very welcome. I am glad it helped.', 'Of course. Happy to help.'], greeting: ['Hello, and how are you today?', 'Hello! How have you been?'] },
+    posh_banker: { thanks: ['A pleasure.', 'Not at all.', 'Quite all right.'], greeting: ['Good day. How are you?', 'Hello. I trust you are well.'] },
+    gen_z_bestie: { thanks: ['Of course, anytime!', 'Got you, always.'], greeting: ['Heyyy, how are you?', 'Hey! How is it going?'] },
+    wise_shifu: { thanks: ['Always a pleasure. Go gently.', 'Glad it helped.'], greeting: ['Hello. How are you today?', 'Good to see you. How are you?'] },
+    recap: { thanks: ['Anytime! Glad it clicked.', 'You got it!'], greeting: ['Hey! How are you doing?', 'Hi! How is your day so far?'] },
+};
+
+/**
+ * The fallback for a Solon thank-you or greeting when the model failed and there
+ * is no purchase check to answer from. Null for anything else (an error is then
+ * the honest outcome) and for any non-English turn.
+ */
+export function smallTalkFallbackEnvelope(input: AtlasTurnInput): string | null {
+    if (input.persona !== 'solon' || input.languageDirective) return null;
+    const d = deriveAtlasTurn(input);
+    if (d.purchaseCheck) return null;
+    const kind = solonConversationalTurnKind(input.userMessage);
+    if (kind !== 'thanks' && kind !== 'greeting') return null;
+    const lines = SMALL_TALK_FALLBACK[input.solonCharacter]?.[kind];
+    if (!lines?.length) return null;
+    // Stable per message, so a retry repeats itself but different turns vary.
+    let h = input.history.length;
+    for (const ch of input.userMessage) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return JSON.stringify({ type: 'chat', text_reply: lines[h % lines.length], verdict: null, action_proposal: null });
 }

@@ -108,7 +108,11 @@ async function loadCaseSets(which) {
         const f3 = await import('../ai-eval/solon-conversation/fresh3-cases.mjs');
         sets.push({ cases: f3.FRESH3_CASES, contexts: f3.CONTEXTS_FRESH3 });
     }
-    if (!sets.length) throw new Error(`--set must be dev, heldout, fresh, fresh2, fresh3 or all (got ${which})`);
+    if (which === 'fresh4' || which === 'all') {
+        const f4 = await import('../ai-eval/solon-conversation/fresh4-cases.mjs');
+        sets.push({ cases: f4.FRESH4_CASES, contexts: f4.CONTEXTS_FRESH4 });
+    }
+    if (!sets.length) throw new Error(`--set must be dev, heldout, fresh, fresh2, fresh3, fresh4 or all (got ${which})`);
     const contexts = Object.assign({}, ...sets.map((s) => s.contexts));
     return { cases: sets.flatMap((s) => s.cases), contexts };
 }
@@ -417,6 +421,7 @@ async function cmdRun(args) {
         fresh_sha256: fileSha('../ai-eval/solon-conversation/fresh-cases.mjs'),
         fresh2_sha256: fileSha('../ai-eval/solon-conversation/fresh2-cases.mjs'),
         fresh3_sha256: fileSha('../ai-eval/solon-conversation/fresh3-cases.mjs'),
+        fresh4_sha256: fileSha('../ai-eval/solon-conversation/fresh4-cases.mjs'),
         dev_sha256: fileSha('../ai-eval/solon-conversation/dev-cases.mjs'),
         scoring_sha256: fileSha('../ai-eval/solon-conversation/scoring.mjs'),
         runner_sha256: fileSha('./solon-conv-eval.mjs'),
