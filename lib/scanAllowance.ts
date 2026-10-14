@@ -278,8 +278,13 @@ export function claimPendingScanHandoff(userId: string): Promise<ScanHandoffClai
 
 /**
  * Read the live allowance and cache it. `live` is true only when the server
- * answered this call (a cache fallback or null is never live). A pending guest
- * hand-off is claimed first so the count already includes it. Never throws.
+ * answered this call AND no guest hand-off is still waiting to be claimed (a
+ * cache fallback or null is never live). A pending guest hand-off is claimed
+ * first so the count already includes it; if that claim did not reach a
+ * terminal outcome (network, timeout, RPC error: the token is retried up to
+ * SCAN_HANDOFF_MAX_ATTEMPTS times) the number can still drop when it finally
+ * lands, so it is returned (the scanner may show it) but not as `live`, and
+ * the one-time announcement defers. Never throws.
  */
 export async function readLiveScanAllowance(userId: string): Promise<{ allowance: ScanAllowance | null; live: boolean }> {
     if (!userId) return { allowance: null, live: false };
@@ -288,12 +293,21 @@ export async function readLiveScanAllowance(userId: string): Promise<{ allowance
     } catch {
         // best-effort
     }
+    // A token still stored after the attempt is unclaimed (terminal outcomes,
+    // the attempt cap and the age cap all delete it).
+    let handoffPending = false;
+    try {
+        handoffPending = (await readHandoff()) !== null;
+    } catch {
+        handoffPending = false;
+    }
     try {
         const { data, error } = await supabase.rpc('get_free_scan_allowance');
         if (error) {
             const code = (error as { code?: unknown }).code;
             if (typeof code === 'string' && FUNCTION_MISSING_CODES.has(code)) {
-                // No allowance function means no free scan on this server.
+                // No allowance function means no free scan on this server (a
+                // hand-off cannot change that).
                 const none: ScanAllowance = { remaining: 0, cap: 0, fetchedAt: new Date().toISOString() };
                 await writeCache(userId, none);
                 return { allowance: none, live: true };
@@ -306,7 +320,7 @@ export async function readLiveScanAllowance(userId: string): Promise<{ allowance
         if (remaining === null || cap === null) return { allowance: await readCachedScanAllowance(userId), live: false };
         const allowance: ScanAllowance = { remaining, cap, fetchedAt: new Date().toISOString() };
         await writeCache(userId, allowance);
-        return { allowance, live: true };
+        return { allowance, live: !handoffPending };
     } catch {
         return { allowance: await readCachedScanAllowance(userId), live: false };
     }

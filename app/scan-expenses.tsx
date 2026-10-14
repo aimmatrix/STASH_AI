@@ -321,6 +321,22 @@ export default function ScanExpensesScreen() {
     // there: a scan that returned rows spent it). It is cleared the moment the
     // server gives a number.
     const [freeLeftCeiling, setFreeLeftCeiling] = useState<number | null>(null);
+    // Bumped whenever a ceiling is set, so a slow re-read can only clear the
+    // ceiling it was started for, never a newer one.
+    const ceilingGenRef = useRef(0);
+    const setCeiling = useCallback((n: number) => {
+        ceilingGenRef.current += 1;
+        setFreeLeftCeiling(n);
+        return ceilingGenRef.current;
+    }, []);
+    // The ceiling is a stand-in until the server speaks. A live re-read that
+    // reached the server and found scans left wins over it (the old proxy's
+    // monthly refund-loop limit answers 402 while scans remain), so the lock
+    // card never claims "used" over a server count.
+    const reReadAfterCeiling = useCallback(async (gen: number) => {
+        const fresh = await refreshAccess();
+        if (fresh && (fresh.freeLeft ?? 0) > 0 && ceilingGenRef.current === gen) setFreeLeftCeiling(null);
+    }, [refreshAccess]);
     // Synchronous claim for "a scan attempt is running" (the picker included):
     // `step` is state and lags a same-tick double tap, which would open two
     // pickers or send two requests.
@@ -569,8 +585,12 @@ export default function ScanExpensesScreen() {
                     applyServerCount(freeScan.remaining, freeScan.cap);
                 } else {
                     // Older server (cap 1, no `free_scan`): rows back = the scan was spent.
-                    if (scanned.length > 0) setFreeLeftCeiling(Math.max(0, (freeLeftBefore ?? 1) - 1));
-                    void refreshAccess();
+                    if (scanned.length > 0) {
+                        const gen = setCeiling(Math.max(0, (freeLeftBefore ?? 1) - 1));
+                        void reReadAfterCeiling(gen);
+                    } else {
+                        void refreshAccess();
+                    }
                 }
             }
             if (scanned.length === 0) {
@@ -620,7 +640,7 @@ export default function ScanExpensesScreen() {
                 // the intended answer. Behind it: the lock card, or on a "log
                 // today" arrival the hand-off to quick add (the paywall is a
                 // root modal, so it stays on top while this screen pops).
-                setFreeLeftCeiling(0);
+                const ceilingGen = setCeiling(0);
                 // Keep what they picked. Not on a "log today" arrival: that screen
                 // pops behind the paywall, so the copies go in the finally below.
                 if (!fromLog && !unmountedRef.current && pickedShots.length > 0) {
@@ -629,7 +649,7 @@ export default function ScanExpensesScreen() {
                 }
                 // Cached too: the ceiling above lives only while this screen does.
                 await markScanAllowanceSpent(user.id);
-                await refreshAccess();
+                await reReadAfterCeiling(ceilingGen);
                 openPaywall('scanReceipts');
                 attempt.captureResult({ outcome: 'blocked', errorCode: 'pro_required' });
                 return;
@@ -676,7 +696,7 @@ export default function ScanExpensesScreen() {
             scanBusyRef.current = false;
             if (!keepCopies) void deletePickerCacheCopies(cacheUris);
         }
-    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, applyServerCount, openPaywall, startScannerJourney, fromLog, keepPending]);
+    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, reReadAfterCeiling, setCeiling, applyServerCount, openPaywall, startScannerJourney, fromLog, keepPending]);
     // The retry button lives inside the alert raised by the call it retries.
     const handlePickAndScanRef = useRef<(
         source?: 'library' | 'camera',

@@ -34,6 +34,16 @@ export const PRO_UPSELL_SHEETS = {
         body: 'Go Pro to scan your bank app any time. Screenshot the list and every payment is logged for you.',
         fallbackLabel: 'Type it in instead',
     },
+    // Same as scanReceipts, for when the free-scan count is unknown (offline,
+    // no cache): claims nothing about scans being used. Every string here is
+    // already translated (paywallReasons headline, scanReceipts body/link).
+    scanReceiptsUnknown: {
+        trigger: 'scanReceipts',
+        icon: 'phone',
+        title: "Scan your bank app's payments with Pro.",
+        body: 'Go Pro to scan your bank app any time. Screenshot the list and every payment is logged for you.',
+        fallbackLabel: 'Type it in instead',
+    },
     statementScan: {
         trigger: 'statementScan',
         icon: 'statement',
