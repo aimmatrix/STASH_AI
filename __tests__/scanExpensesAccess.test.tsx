@@ -161,7 +161,7 @@ describe('scanner access', () => {
         const flat = Object.assign({}, ...style);
         expect(flat.fontFamily).toBe('Inter_400Regular');
         expect(flat.color).not.toBe('#10B981');
-        const linkStyle = Object.assign({}, ...[screen.getByText('Take a photo instead').props.style].flat());
+        const linkStyle = Object.assign({}, ...[screen.getByText('Take a photo').props.style].flat());
         expect(flat.color).not.toBe(linkStyle.color);
     });
 
@@ -537,15 +537,26 @@ describe('scan attempts by a Pro member', () => {
 });
 
 describe('"Scan transactions" landing: the ways on (2026-10-14)', () => {
-    it('says what goes in and what comes out, and Choose screenshots is the one button', async () => {
+    it('says what goes in and what comes out, and the big tile is the main action', async () => {
         await renderScreen();
         expect(screen.getByText('Scan transactions')).toBeTruthy();
-        expect(screen.getByText(/Choose screenshots of your bank app’s transaction list/)).toBeTruthy();
+        expect(screen.getByText(/Pick screenshots of the transaction list/)).toBeTruthy();
+        expect(screen.getByText('Up to 5 · up to a year back · never stored')).toBeTruthy();
         expect(screen.queryByText(/end of the day/)).toBeNull();
         expect(screen.getByTestId('scan-choose-screenshots')).toBeTruthy();
+        // The other ways in are equal tiles, not green text links.
+        expect(screen.getByTestId('scan-take-photo')).toBeTruthy();
+        expect(screen.getByLabelText('Type it in')).toBeTruthy();
+        expect(screen.getByLabelText('Analyse a statement')).toBeTruthy();
     });
 
-    it('Add an expense by hand goes back and opens the expense sheet', async () => {
+    it('Take a photo opens the camera path, not the photo library', async () => {
+        await renderScreen();
+        await act(async () => { fireEvent.press(screen.getByTestId('scan-take-photo')); });
+        expect(mockPick).not.toHaveBeenCalled();
+    });
+
+    it('Type it in goes back and opens the expense sheet', async () => {
         await renderScreen();
         fireEvent.press(screen.getByTestId('scan-add-by-hand'));
         expect(mockBack).toHaveBeenCalledTimes(1);
