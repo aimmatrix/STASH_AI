@@ -339,6 +339,48 @@ WHERE ${win(30)}
   AND ${notInternal}`.trim();
 }
 
+/**
+ * Active people per region (GB / NG / US / other) in four rolling 7-day
+ * windows (row 0 = last 7 days). A person counts once per window, in the
+ * country most of their events came from that week.
+ */
+function regionByWeekSql({ notInternal }) {
+  return `
+WITH pw AS (
+  SELECT
+    person_id AS pid,
+    intDiv(dateDiff('second', timestamp, now()), 7 * 86400) AS weeks_ago,
+    topK(1)(${H.regionExpr()})[1] AS region
+  FROM events
+  WHERE ${win(28)}
+    AND ${H.baseEventFilterSql()}
+    AND event NOT IN ${H.sqlArray(NON_ACTIVITY_EVENTS)}
+    AND ${notInternal}
+  GROUP BY pid, weeks_ago
+)
+SELECT weeks_ago, region, uniq(pid) AS people
+FROM pw
+WHERE weeks_ago < 4
+GROUP BY weeks_ago, region
+ORDER BY weeks_ago ASC, region ASC`.trim();
+}
+
+/**
+ * How many store test devices (H.storeTestDeviceSql) the digest left out:
+ * last 7 days and the 7 before, among app persons that are not internal.
+ */
+function storeTestDevicesSql() {
+  return `
+SELECT
+  uniqIf(person_id, timestamp >= now() - INTERVAL 7 DAY) AS test_devices_7d,
+  uniqIf(person_id, timestamp >= now() - INTERVAL 14 DAY AND timestamp < now() - INTERVAL 7 DAY) AS test_devices_prev_7d
+FROM events
+WHERE ${win(14)}
+  AND ${H.appSql()}
+  AND ${H.notInternalSql()}
+  AND ${H.storeTestDeviceSql()}`.trim();
+}
+
 // ─── B. What they do ─────────────────────────────────────────────────────────
 
 /** Top screens by unique users, last 14 days vs the 14 before, one pass. */
@@ -788,7 +830,7 @@ function launchDashboardPlan({ registry, notInternal }) {
     key: 'launch',
     name: LAUNCH_DASHBOARD_NAME,
     description:
-      'Six questions about what students do in the app: where they spend time, what they do, what they tap, what they skip, what helps, what is not helping. Read top to bottom. Internal accounts excluded.',
+      'Six questions about what students do in the app: where they spend time, what they do, what they tap, what they skip, what helps, what is not helping. Read top to bottom. Real people in the app only: internal accounts, store test devices, development builds and the web Lab excluded.',
     pinned: true,
     items: [
       {
@@ -864,7 +906,7 @@ function launchDashboardPlan({ registry, notInternal }) {
       {
         name: 'Launch · Registered screens nobody opened (30d)',
         description:
-          'Routes in the feature registry with zero real screen views in 30 days (dev and internal accounts excluded). Each seen screen counts toward its longest matching route. Some are deep links or flows reached only from a push or email.',
+          'Routes in the feature registry with zero real screen views in 30 days (internal accounts, store test devices and dev builds excluded). Each seen screen counts toward its longest matching route. Some are deep links or flows reached only from a push or email.',
         hogql: unusedRoutesSql(p),
       },
       {
@@ -921,6 +963,8 @@ module.exports = {
   timeOnScreenSql,
   sessionsByWeekSql,
   headlineSql,
+  regionByWeekSql,
+  storeTestDevicesSql,
   topScreensSql,
   topEventsSql,
   tapHotspotsSql,

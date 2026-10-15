@@ -118,7 +118,8 @@ on 1 Oct 2026.
 21. Promo-expiry banner → Keep Pro → paid (30d) — funnel `promo_expiry_banner_shown → promo_expiry_keep_pro_tapped → paywall_viewed → subscription_started`.
 
 **Dashboard: Launch — what students do (start here)** (pinned, id 982022) — six questions, each headed by a
-markdown text tile; read top to bottom. Built from `launchQueries.cjs`, so `digest.mjs` runs the same SQL.
+markdown text tile; read top to bottom. Built from `launchQueries.cjs`, so `digest.mjs` runs the same SQL (on a
+narrower population, see "The weekly digest").
 Tap-based tiles use `$autocapture`; the tap "element" is the app's `ph-label` (`tab.home`, `paywall.purchase`)
 when the chain has one (lowercase, dotted), else the first meaningful component name, else `(unlabelled)`.
 Screen paths are normalised (`/goals/<uuid>` -> `/goals/:id`).
@@ -151,9 +152,19 @@ node scripts/posthog/digest.mjs --out digest.md        # markdown to a file
 ```
 
 Read-only (only POSTs HogQL). Needs `POSTHOG_PERSONAL_API_KEY`. Runs the dashboard's queries and writes headline
-numbers (active people, sessions per person, median session, week over week) plus five short sections: Doing, Not
-doing, Clicking / rage taps, Helping, Fix / Remove / Improve. Counts only, never ids or emails; any number backed by
-fewer than 10 people is tagged "small sample". Exit code 2 = some queries failed (listed in the file).
+numbers (active people, sessions per person, median session, active people by region, week over week) plus five
+short sections: Doing, Not doing, Clicking / rage taps, Helping, Fix / Remove / Improve. Counts only, never ids or
+emails; any number backed by fewer than 10 people is tagged "small sample". Exit code 2 = some queries failed (listed
+in the file); the heavy retention query can time out when PostHog is busy, so re-run before reading a gap.
+
+**Population (`lib.cjs` `digestPopulationSql`).** The digest and the launch dashboard tiles count the same people;
+the other dashboards still filter on `is_internal` only. It keeps app events (`$lib = posthog-react-native`, so no web Lab), production or
+pre-v2 builds (no development or emulator events), non-internal people, and drops **store test devices**: persons whose
+app events all come from US IP addresses, active on one day only, who never signed in (no `$identify` or `$set`).
+Those are App Review and Play pre-launch devices; they made a release week read as a 39% drop (15 Oct 2026,
+`docs/insights/behaviour-report-2026-10-15.md` §0). The headline says how many were left out. A US person who signs
+in or comes back on a second day always counts. The rule reads event GeoIP, so it stops matching if GeoIP is dropped
+at ingestion.
 
 Rules (all in `digestRules.cjs` `RULES`, unit tested in `__tests__/posthogDigest.test.ts`):
 - **Remove**: under 5% of active people and first seen 30+ days ago (younger = "too new", never used = "check it is live").

@@ -20,6 +20,7 @@ const d = require('../scripts/posthog/digestRules.cjs') as {
   classifyExit: (a: { exitRatio: number; sessionsEnded: number }) => string | null;
   classifyOneAndDone: (a: { feature: string; reachPct: number; pctOneAndDone: number }) => string | null;
   classifyLift: (a: { feature: string; vsBaseline: number }) => string | null;
+  regionLine: (rows: { weeks_ago: number; region: string; people: number }[] | undefined) => string | null;
   biggestOnboardingDrop: (rows: Array<{ step: string; users: number }>) => {
     from: string;
     to: string;
@@ -282,6 +283,75 @@ describe('toObjects + buildDigest', () => {
     const md = d.buildDigest(data, { date: '2026-09-29' });
     expect(md).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
     expect(md).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  });
+});
+
+describe('regions and store test devices', () => {
+  const regions = [
+    { weeks_ago: 0, region: 'GB', people: 22 },
+    { weeks_ago: 0, region: 'NG', people: 19 },
+    { weeks_ago: 0, region: 'US', people: 10 },
+    { weeks_ago: 1, region: 'GB', people: 35 },
+    { weeks_ago: 1, region: 'NG', people: 19 },
+    { weeks_ago: 1, region: 'US', people: 28 },
+    { weeks_ago: 1, region: 'other', people: 8 },
+  ];
+
+  it('compares each region week over week, naming a missing region as zero', () => {
+    expect(d.regionLine(regions)).toBe(
+      '- By region, last 7 days vs the 7 before: UK down 37% (22 vs 35); Nigeria flat (19 vs 19); US down 64% (10 vs 28); other down 100% (0 vs 8).',
+    );
+    expect(d.regionLine([])).toBeNull();
+    expect(d.regionLine(undefined)).toBeNull();
+  });
+
+  it('puts the region split and the excluded test devices under Headlines', () => {
+    const md = d.buildDigest(
+      {
+        headline: { active_users_7d: 57, active_users_prev_7d: 90, active_users_30d: 200 },
+        regions,
+        testDevices: { test_devices_7d: 3, test_devices_prev_7d: 25 },
+      },
+      { date: '2026-10-15' },
+    );
+    const head = md.slice(md.indexOf('## Headlines'), md.indexOf('## Doing'));
+    expect(head).toContain('UK down 37% (22 vs 35)');
+    expect(head).toContain('Store test devices left out: 3 this week, 25 the week before');
+    expect(md).toContain('store test devices, development builds and the web Lab excluded');
+  });
+
+  it('leaves both lines out when their queries did not load', () => {
+    const md = d.buildDigest({}, { date: '2026-10-15' });
+    expect(md).not.toContain('By region');
+    expect(md).not.toContain('Store test devices');
+  });
+});
+
+describe('digest population SQL (scripts/posthog/lib.cjs)', () => {
+  const lib = require('../scripts/posthog/lib.cjs') as Record<string, () => string>;
+
+  it('keeps app events from production builds and drops internal people and store test devices', () => {
+    const sql = lib.digestPopulationSql();
+    expect(sql).toContain("properties.$lib = 'posthog-react-native'");
+    expect(sql).toContain('app_environment');
+    expect(sql).toContain('$is_emulator');
+    expect(sql).toContain(lib.notInternalSql());
+    expect(sql).toContain(lib.notStoreTestDeviceSql());
+  });
+
+  it('only calls a person a test device if never signed in, US only and active one day', () => {
+    const sql = lib.storeTestDeviceSql();
+    expect(sql.startsWith('person_id IN (SELECT person_id FROM events')).toBe(true);
+    expect(sql).toContain("countIf(event IN ('$identify', '$set')) = 0");
+    expect(sql).toMatch(/min\(coalesce\(toString\(properties\.\$geoip_country_code\), ''\)\) = 'US'/);
+    expect(sql).toMatch(/max\(coalesce\(toString\(properties\.\$geoip_country_code\), ''\)\) = 'US'/);
+    expect(sql).toContain('uniq(toDate(timestamp)) = 1');
+    expect(lib.notStoreTestDeviceSql()).toBe(sql.replace('person_id IN', 'person_id NOT IN'));
+  });
+
+  it('buckets regions as GB / NG / US / other', () => {
+    const expr = lib.regionExpr();
+    for (const r of ["'GB'", "'NG'", "'US'", "'other'"]) expect(expr).toContain(r);
   });
 });
 
