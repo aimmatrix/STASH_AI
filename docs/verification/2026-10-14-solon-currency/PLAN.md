@@ -1,5 +1,11 @@
 # Solon currency correctness and understandable money answers: plan and evidence matrix
 
+> **Final status (15 Oct 2026): shipped.** Client half is live in the combined session09 OTAs (iOS `287dc5bb`,
+> Android `77f6963d`). Server half is live in `gemini-proxy` (first as v191, then carried by v192/v193; the live
+> function was v196 with `verify_jwt` off when last read on 15 Oct). The server source, tests and this evidence
+> reached main in PR #125. The "Handoff" and "Server deploy" sections below were written on 14 Oct and the deploy
+> section is corrected: v191 was a mistake that later deploys repaired. Worktrees and branches named below are deleted.
+
 Session: Solon currency/units workstream (14 Oct 2026). Worktree `../STASH_AI-solon-currency`,
 branch `codex/solon-currency-units`, base `origin/main` @ `3a9cca39` (fetched 14 Oct 2026).
 `node_modules` is a symlink to `../STASH_AI-scan-discovery/node_modules`: identical `package-lock.json`,
@@ -56,7 +62,7 @@ payload first, then profile. This workstream keeps that contract and adds:
   reachable when neither payload nor profile has a code. It is documented as a follow-up, not changed,
   because it is shared by every action.
 
-## Handoff (14 Oct 2026)
+## Handoff (14 Oct 2026, written before shipping; superseded by the final status above)
 
 State: implemented and tested, **not committed, not deployed, no OTA**. Worktree `../STASH_AI-solon-currency`, branch `codex/solon-currency-units` off `origin/main` 3a9cca39.
 
@@ -81,18 +87,38 @@ Follow-ups (not changed):
 - `lib/gemini_v2.ts` `generateSubscriptionAudit` sums subscription rows across currencies.
 - Fallback `'GBP'` in `lib/atlasContext.ts` (safe-to-spend home currency) and `lib/gemini_v2.ts` (overdraft display code).
 
-## Server deploy: DONE 14 Oct 2026 17:58 UTC (`gemini-proxy` v191)
+## Server deploy history (14-15 Oct 2026)
 
-- Base was the LIVE source (v189 = `fix/solon-responses-v2` @6ba4de79 + the deployed-only group-plan guard in
-  `index.ts`/`groupPlanReply.ts`), not main. Bundle = live v189 + `spokenMoney.ts` + the `atlasPrompt.ts` /
-  `personaCore.ts` edits (3-way merge; two conflicts resolved to the live wording plus the money rule).
-- Pre-deploy: prompt tests on that exact bundle (worktree at 6ba4de79 + bundle): 549 passed, 3 skipped; only the 4
-  voice snapshots changed, by the money block and SPOKEN REPLY wording.
-- Deployed by the owner from the staged bundle (`supabase functions deploy gemini-proxy --use-api`). The dashboard shows
-  v191; no record of another deploy in between (v190 is presumed a CLI artefact of the same deploy, not verified).
-- After deploy: live source downloaded and identical to the bundle, file for file. No errors in function logs; no
-  traffic had hit it yet when checked, so live behaviour is NOT yet verified.
-- **Rollback target: v189**, saved at `STASH_AI-deployed-snapshots/gemini-proxy-v189-pre-currency-2026-10-14/`.
-- Any next `gemini-proxy` deploy must start from the live source (it carries unmerged `fix/solon-responses-v2`
-  work, the group-plan guard and this change).
-- Client half (OTA) not prepared or published: needs a release-device test first.
+What was deployed, and the mistake in it:
+
+- The bundle was the LIVE source at the time of download (v189 = `fix/solon-responses-v2` @6ba4de79 + the
+  deployed-only group-plan guard in `index.ts`/`groupPlanReply.ts`), not main, plus `spokenMoney.ts` and the
+  `atlasPrompt.ts` / `personaCore.ts` edits (3-way merge; two conflicts resolved to the live wording plus the money rule).
+- Pre-deploy, prompt tests on that exact bundle: 549 passed, 3 skipped; only the 4 voice snapshots changed.
+- The owner deployed it at 17:58 UTC and the dashboard showed **v191**. After the deploy, the live source matched the
+  bundle file for file, and no errors appeared in the function logs.
+
+**What went wrong (found afterwards):**
+
+1. **v191 overwrote a deploy made eight minutes earlier.** The three-free-scans session deployed v190 at 17:50 UTC.
+   The bundle for v191 came from a v189 download taken before that, and the live source was not re-downloaded
+   immediately before deploying, so v191 dropped the three-scans server change. An earlier version of this section
+   called v190 "a CLI artefact"; that was wrong, it was another session's deploy.
+2. **v191 turned the login-token check back on.** The deploy command had no `--no-verify-jwt`, so `verify_jwt` became
+   true. `supabase/config.toml` says false (the function authenticates itself). The logs checked at the time showed no
+   rejected traffic, but that was not established beyond a quick look.
+
+**Repair:** a bundle of v190 plus the three currency files (v192 candidate) was prepared, then superseded by later
+deploys from the integration session (v192 session09 bundle, v193 on 15 Oct). The v193 deploy record in
+`proxy-deploys/` contains both `spokenMoney.ts` and `freeScanRequest.ts`. On 15 Oct the live function was v196 with
+`verify_jwt` false, read from the Supabase API.
+
+**Client half:** shipped inside the session09 combined OTAs. Two OTAs prepared separately from this work were built on
+older commits (they would have rolled back later OTAs), were never published, and were deleted.
+
+**Lessons for the next `gemini-proxy` deploy (from any session):**
+
+- Download the live source immediately before building the bundle, and re-compare it with the live source again right
+  before deploying.
+- Always pass `--no-verify-jwt` and the import map for this function.
+- Start from the live source, not from main: production carries work that main may not have yet.
