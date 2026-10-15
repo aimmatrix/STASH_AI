@@ -1,7 +1,5 @@
 import {
-    RECAP_REPETITION_RULE,
     SOLON_CHARACTER_IDS,
-    SOLON_RECAP_REPETITION_RULE,
     characterIntensityBlock,
     solonCharacterBlock,
     solonCharacterTail,
@@ -169,7 +167,7 @@ describe('Solon characters — insult-the-decision licence', () => {
             // Condescension is the default register, carried in each character's own voice, as attitudes and never lines.
             expect(direct).toContain('CONDESCENSION IS THE DEFAULT REGISTER of every roast on a decision: talk down to them, each in this character\'s own voice');
             for (const shape of ['mock-patience, humouring someone who will not keep up', 'as if they could not follow them alone', 'faux-sympathy that turns into the insult', 'sarcastic praise for the bare minimum', 'open doubt about their intelligence and judgment', 'unhurried superiority']) expect(direct).toContain(shape);
-            for (const voice of ['the banker is icy and patient', 'the aunty is sweet-poison', 'the mum is the long-suffering disappointed lecture', 'the bestie is the brutal group-chat drag', 'the shifu is serene, amused disdain', 'Recap is the play-by-play']) expect(direct).toContain(voice);
+            for (const voice of ['the banker is icy and patient', 'the aunty is sweet-poison', 'the mum is the long-suffering disappointed lecture', 'the bestie is the brutal group-chat drag', 'the shifu is serene, amused disdain']) expect(direct).toContain(voice);
             expect(direct).toContain('Attitude, not lines — write your own words every time');
             expect(direct).toContain('Exaggerate your outrage, NEVER the number');
             // The floor: never-roasted list, no swearing, never worthless, hardship, tap-out.
@@ -225,37 +223,10 @@ describe('Solon characters — insult-the-decision licence', () => {
             expect(direct).toContain('Go as hard as the CHARACTER INTENSITY block says — at the spending, never at them.');
             for (const level of ['gentle', 'balanced', 'direct'] as const) {
                 expect(solonCharacterTail(character, level)).not.toContain('They chose Roast me');
-                // (Recap's Roast me rule is only in the roast tail; every other level carries the original.)
                 expect(solonCharacterTail(character, level)).not.toContain('Roast me');
             }
             expect(solonCharacterTail(character, 'gentle')).toContain('tease, do not maul');
         }
-    });
-
-    it('Recap at Roast me roasts them as a play-by-play; everywhere else (gentle, balanced, plain direct, the Atlas roast) the old warm rule holds', () => {
-        for (const surface of SOLON_SURFACES) {
-            const b = solonCharacterBlock('recap', surface, ROAST_ME);
-            expect(b.endsWith(SOLON_RECAP_REPETITION_RULE)).toBe(true);
-            expect(b).toContain('At Roast me (see CHARACTER INTENSITY) the recap itself is the roast');
-            expect(b).toContain('a live play-by-play of their own bad decision');
-            expect(b).toContain('a little more condescending than the last');
-            expect(b).toContain('At Gentle and Balanced, use warm theatrical disbelief');
-            expect(b).toContain('never scolding, mockery or shaming');
-            expect(b).toContain('VERDICT PLACEMENT, Recap only');
-            expect(b).not.toContain('Even at Direct intensity');
-        }
-        for (const surface of SURFACES) {
-            const b = solonCharacterBlock('recap', surface);
-            expect(b.endsWith(RECAP_REPETITION_RULE)).toBe(true);
-            expect(b).toContain('Even at Direct intensity');
-            expect(b).not.toContain('Roast me');
-        }
-        expect(solonCharacterBlock('recap', 'roast', ROAST_ME).endsWith(RECAP_REPETITION_RULE)).toBe(true);
-        expect(solonCharacterTail('recap', 'roast').endsWith(SOLON_RECAP_REPETITION_RULE)).toBe(true);
-        for (const level of ['gentle', 'balanced', 'direct'] as const) expect(solonCharacterTail('recap', level).endsWith(RECAP_REPETITION_RULE)).toBe(true);
-        // The two rules differ only in that one sentence; the verdict-placement bullet is shared.
-        expect(SOLON_RECAP_REPETITION_RULE).not.toBe(RECAP_REPETITION_RULE);
-        expect(SOLON_RECAP_REPETITION_RULE.split('VERDICT PLACEMENT, Recap only')[1]).toBe(RECAP_REPETITION_RULE.split('VERDICT PLACEMENT, Recap only')[1]);
     });
 
     it('the roast surface states which dial wins when a coaching style is stacked', () => {

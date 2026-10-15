@@ -38,10 +38,4 @@ describe('native call visual integration', () => {
         const q = render(<SolonCallVisual character="desi_aunty" state="processing" checkingFinances reduceMotion/>);
         expect(q.getByTestId('solon-finance-desi_aunty', hidden)).toBeTruthy();
     });
-    it('keeps Recap’s existing orb and mute behavior', () => {
-        const q = render(<SolonCallVisual character="recap" state="speaking" muted/>);
-        expect(q.getByTestId('fallback-orb-speaking')).toBeTruthy();
-        q.rerender(<SolonCallVisual character="recap" state="listening" muted/>);
-        expect(q.getByTestId('fallback-orb-idle')).toBeTruthy();
-    });
 });

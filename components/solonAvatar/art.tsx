@@ -933,8 +933,8 @@ const wiseShifu: CharacterArt = {
 };
 
 /**
- * Characters with drawn art. Recap has none yet, so callers fall back to the
- * orb for it (see hasCharacterArt).
+ * Characters with drawn art; callers fall back to the orb for any without
+ * (see hasCharacterArt).
  */
 export const CHARACTER_ART: Partial<Record<SolonCharacter, CharacterArt>> = {
     solon,

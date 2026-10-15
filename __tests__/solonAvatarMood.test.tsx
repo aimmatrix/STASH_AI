@@ -180,7 +180,7 @@ describe('reactions', () => {
     });
 
     it('gives each character its own habit', () => {
-        const moves = new Set(SOLON_CHARACTER_ORDER.filter(c => c !== 'recap').map(c => reactionSpec('quirk', c).move));
+        const moves = new Set(SOLON_CHARACTER_ORDER.map(c => reactionSpec('quirk', c).move));
         expect(moves.size).toBeGreaterThanOrEqual(5);
         expect(reactionSpec('quirk', 'wise_shifu').phases[0].face.marks).toContain('zzz');
     });
