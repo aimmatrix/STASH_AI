@@ -323,7 +323,25 @@ function headlineLines(data) {
     `- Median session: **${fmt(cur.median_session_minutes, 2)} min**, ${weekOverWeek(cur.median_session_minutes, prev.median_session_minutes, ' min')}.`,
     `- Sessions this week: **${num(cur.sessions)}**, ${weekOverWeek(cur.sessions, prev.sessions)}.`,
   ];
+  const region = regionLine(data.regions);
+  if (region) lines.push(region);
+  const t = data.testDevices;
+  if (t) {
+    lines.push(
+      `- Store test devices left out: ${num(t.test_devices_7d)} this week, ${num(t.test_devices_prev_7d)} the week before (App Review / Play pre-launch: never signed in, US only, active one day).`,
+    );
+  }
   return lines;
+}
+
+const REGIONS = Object.freeze([['GB', 'UK'], ['NG', 'Nigeria'], ['US', 'US'], ['other', 'other']]);
+
+/** "- By region, ...: UK down 37% (22 vs 35); Nigeria flat (19 vs 19); ..." or null with no rows. */
+function regionLine(rows) {
+  if (!rows || !rows.length) return null;
+  const count = (code, week) => num((rows.find((r) => r.region === code && num(r.weeks_ago) === week) || {}).people);
+  const parts = REGIONS.map(([code, name]) => `${name} ${weekOverWeek(count(code, 0), count(code, 1))}`);
+  return `- By region, last 7 days vs the 7 before: ${parts.join('; ')}.`;
 }
 
 function doingLines(data) {
@@ -478,7 +496,7 @@ function buildDigest(data, { date, failures = [] } = {}) {
   const out = [
     `# Launch digest, ${date}`,
     '',
-    '_Real people only (internal accounts excluded). "Small sample" means fewer than 10 people are behind a number: treat it as a hint._',
+    '_Real people in the app only (internal accounts, store test devices, development builds and the web Lab excluded). "Small sample" means fewer than 10 people are behind a number: treat it as a hint._',
     '',
     '## Headlines',
     ...headlineLines(data),
@@ -512,6 +530,7 @@ module.exports = {
   classifyOneAndDone,
   classifyLift,
   biggestOnboardingDrop,
+  regionLine,
   unusedFinding,
   rageFinding,
   exitFinding,

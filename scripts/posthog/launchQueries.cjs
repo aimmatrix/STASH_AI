@@ -339,6 +339,48 @@ WHERE ${win(30)}
   AND ${notInternal}`.trim();
 }
 
+/**
+ * Active people per region (GB / NG / US / other) in four rolling 7-day
+ * windows (row 0 = last 7 days). A person counts once per window, in the
+ * country most of their events came from that week.
+ */
+function regionByWeekSql({ notInternal }) {
+  return `
+WITH pw AS (
+  SELECT
+    person_id AS pid,
+    intDiv(dateDiff('second', timestamp, now()), 7 * 86400) AS weeks_ago,
+    topK(1)(${H.regionExpr()})[1] AS region
+  FROM events
+  WHERE ${win(28)}
+    AND ${H.baseEventFilterSql()}
+    AND event NOT IN ${H.sqlArray(NON_ACTIVITY_EVENTS)}
+    AND ${notInternal}
+  GROUP BY pid, weeks_ago
+)
+SELECT weeks_ago, region, uniq(pid) AS people
+FROM pw
+WHERE weeks_ago < 4
+GROUP BY weeks_ago, region
+ORDER BY weeks_ago ASC, region ASC`.trim();
+}
+
+/**
+ * How many store test devices (H.storeTestDeviceSql) the digest left out:
+ * last 7 days and the 7 before, among app persons that are not internal.
+ */
+function storeTestDevicesSql() {
+  return `
+SELECT
+  uniqIf(person_id, timestamp >= now() - INTERVAL 7 DAY) AS test_devices_7d,
+  uniqIf(person_id, timestamp >= now() - INTERVAL 14 DAY AND timestamp < now() - INTERVAL 7 DAY) AS test_devices_prev_7d
+FROM events
+WHERE ${win(14)}
+  AND ${H.appSql()}
+  AND ${H.notInternalSql()}
+  AND ${H.storeTestDeviceSql()}`.trim();
+}
+
 // ─── B. What they do ─────────────────────────────────────────────────────────
 
 /** Top screens by unique users, last 14 days vs the 14 before, one pass. */
@@ -921,6 +963,8 @@ module.exports = {
   timeOnScreenSql,
   sessionsByWeekSql,
   headlineSql,
+  regionByWeekSql,
+  storeTestDevicesSql,
   topScreensSql,
   topEventsSql,
   tapHotspotsSql,

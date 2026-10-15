@@ -474,6 +474,52 @@ function prodAnySql() {
   return "coalesce(nullIf(toString(properties.app_environment), ''), 'pre_v2') IN ('production', 'pre_v2') AND coalesce(toString(properties.$is_emulator), 'false') != 'true'";
 }
 
+/**
+ * Persons that look like App Store review or Google Play pre-launch devices:
+ * app events only from US IP addresses, active on a single day, and never
+ * signed in (no `$identify`, no `$set` from the signed-in traits stamp).
+ * `is_internal` cannot catch them because they never have an account.
+ *
+ * Found 15 Oct 2026 (docs/insights/behaviour-report-2026-10-15.md §0): 88 such
+ * persons in 180 days, in bursts on store-submission days, and they made a
+ * release week read as a 39% drop in active people. Conservative on purpose:
+ * a US person who signs in or comes back on a second day always counts. Reads
+ * event GeoIP, so it stops matching if GeoIP is dropped at ingestion.
+ */
+function storeTestDeviceIdsSql(lookbackDays = 180) {
+  const cc = "coalesce(toString(properties.$geoip_country_code), '')";
+  return [
+    'SELECT person_id FROM events',
+    `WHERE timestamp >= now() - INTERVAL ${lookbackDays} DAY AND ${appSql()}`,
+    'GROUP BY person_id',
+    `HAVING countIf(event IN ('$identify', '$set')) = 0 AND min(${cc}) = 'US' AND max(${cc}) = 'US' AND uniq(toDate(timestamp)) = 1`,
+  ].join(' ');
+}
+
+/** NOT_STORE_TEST: drop the persons `storeTestDeviceIdsSql` finds. */
+function notStoreTestDeviceSql() {
+  return `person_id NOT IN (${storeTestDeviceIdsSql()})`;
+}
+
+/** STORE_TEST: only those persons (to report how many were dropped). */
+function storeTestDeviceSql() {
+  return `person_id IN (${storeTestDeviceIdsSql()})`;
+}
+
+/**
+ * The digest's people: app events (no web Lab), production or pre-v2 builds
+ * (no development or emulator events), not internal, not a store test device.
+ */
+function digestPopulationSql() {
+  return [appSql(), prodAnySql(), notInternalSql(), notStoreTestDeviceSql()].join(' AND ');
+}
+
+/** REGION: GB / NG / US / other, from the event's GeoIP country. */
+function regionExpr() {
+  const cc = "coalesce(toString(properties.$geoip_country_code), '')";
+  return `multiIf(${cc} = 'GB', 'GB', ${cc} = 'NG', 'NG', ${cc} = 'US', 'US', 'other')`;
+}
+
 /** LT: canonical local time of the occurrence (UTC timestamp + the device offset then). */
 function localTimeExpr() {
   return "addMinutes(toTimeZone(timestamp, 'UTC'), toInt(properties.utc_offset_min))";
@@ -740,6 +786,10 @@ module.exports = {
   v2Sql,
   prodV2Sql,
   prodAnySql,
+  notStoreTestDeviceSql,
+  storeTestDeviceSql,
+  digestPopulationSql,
+  regionExpr,
   localTimeExpr,
   clockOkSql,
   rcProdSql,

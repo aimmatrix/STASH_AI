@@ -43,7 +43,9 @@ if (!API_KEY) {
 
 const client = createClient({ host: HOST, projectId: PROJECT_ID, apiKey: API_KEY });
 const registry = H.loadRegistry(REPO_ROOT);
-const p = { registry, notInternal: H.notInternalSql() };
+// The dashboard tiles still filter on is_internal only; the digest also drops
+// store test devices, development/emulator builds and the web Lab.
+const p = { registry, notInternal: H.digestPopulationSql() };
 
 /**
  * Feature availability ({ featureId: 'live' | 'off' | 'unavailable' }). A
@@ -59,6 +61,8 @@ const AVAILABILITY = JSON.parse(
 const QUERIES = {
   headline: L.headlineSql(p),
   sessions: L.sessionsByWeekSql(p),
+  regions: L.regionByWeekSql(p),
+  testDevices: L.storeTestDevicesSql(),
   topScreens: L.topScreensSql(p),
   topEvents: L.topEventsSql(p),
   timeOnScreen: L.timeOnScreenSql(p),
@@ -103,6 +107,8 @@ async function main() {
   const data = {
     headline: (rows.headline || [])[0],
     sessions: rows.sessions,
+    regions: rows.regions,
+    testDevices: (rows.testDevices || [])[0],
     topScreens: rows.topScreens,
     topEvents: rows.topEvents,
     timeOnScreen: rows.timeOnScreen,
