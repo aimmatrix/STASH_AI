@@ -77,7 +77,7 @@ Only 1 new UK person in 41 came back during their second week.
 
 | # | Work | Why | Type | First step |
 |---|---|---|---|---|
-| 1 | **Exclude test devices from all reporting** | Every headline above moved once they were removed | Script change (done for the digest, §0.4); dashboards pending | The digest is done. Still to do: the launch dashboard tiles (`setup.mjs --apply` writes to PostHog). The 11 Oct G1 filter alone would not work (see §0.4). |
+| 1 | **Exclude test devices from all reporting** | Every headline above moved once they were removed | Script change (done for the digest, §0.4); dashboards pending | Done 16 Oct: the digest and the launch dashboard tiles. The 11 Oct G1 filter alone would not work (see §0.4). |
 | 2 | **Week-one return for new UK people** | 1 of 41 back in week 2; this is the north-star blocker | Product experiment (OTA) | Write one brief: in the first session, steer people to set one budget or one nudge (the best repeat use, and about 1.5x return). Success = UK day 7–30 return above 30% on the next 40 new UK people. The link is weak and correlation-based, so it is a test, not a fix. |
 | 3 | **Tour tap-to-advance** | 13 people tapping a slide that ignores them | JS fix (OTA) | In `FeatureTourModal`, tapping the right part of a slide goes to the next slide and the left part goes back, matching the stories pattern the progress bar already suggests. |
 | 4 | **Dashboard cards that look tappable but do nothing** | 280 taps from 20 people | Device review, then JS fix (OTA) | On a spare simulator, tap every Home card and list the dead ones. Either make each one open its detail screen or remove the tappable look (`docs/design/PRINCIPLES.md`: tappable things look tappable). |
@@ -96,7 +96,7 @@ Dropped from the original list: the welcome → swipe redesign (test-device arte
 - **Non-internal people**, as before.
 - **People who are not store test devices.** A store test device is a person whose app events all come from US IP addresses, who was active on a single day, and who never signed in (no `$identify` and no `$set`). That matched 88 persons in 180 days: 66 on Android builds 15–21 and 22 on iOS builds 140–145. A US person who signs in or returns on a second day always counts.
 
-The headline now adds a region line (UK / Nigeria / US / other, week over week) and the number of test devices left out. The 11 Oct G1 filter (`app_environment = production AND $is_emulator != true`) could not do this alone: those properties arrive with the schema-2 bundle, which reached iOS users on 15 Oct and is not on Android yet, so they are empty on nearly every event. The rule reads event GeoIP, so it stops matching if GeoIP is dropped at ingestion (11 Oct backlog item A5). The live dashboards are unchanged until `setup.mjs --apply` is run.
+The headline now adds a region line (UK / Nigeria / US / other, week over week) and the number of test devices left out. The 11 Oct G1 filter (`app_environment = production AND $is_emulator != true`) could not do this alone: those properties arrive with the schema-2 bundle, which reached iOS users on 15 Oct and is not on Android yet, so they are empty on nearly every event. The rule reads event GeoIP, so it stops matching if GeoIP is dropped at ingestion (11 Oct backlog item A5). The launch dashboard (982022) was switched to the same population with `setup.mjs --apply` on 16 Oct; the other dashboards still filter on `is_internal` only.
 
 ---
 

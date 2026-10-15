@@ -157,8 +157,8 @@ short sections: Doing, Not doing, Clicking / rage taps, Helping, Fix / Remove / 
 emails; any number backed by fewer than 10 people is tagged "small sample". Exit code 2 = some queries failed (listed
 in the file); the heavy retention query can time out when PostHog is busy, so re-run before reading a gap.
 
-**Population (`lib.cjs` `digestPopulationSql`).** The digest counts fewer people than the dashboard tiles, which
-still filter on `is_internal` only. It keeps app events (`$lib = posthog-react-native`, so no web Lab), production or
+**Population (`lib.cjs` `digestPopulationSql`).** The digest and the launch dashboard tiles count the same people;
+the other dashboards still filter on `is_internal` only. It keeps app events (`$lib = posthog-react-native`, so no web Lab), production or
 pre-v2 builds (no development or emulator events), non-internal people, and drops **store test devices**: persons whose
 app events all come from US IP addresses, active on one day only, who never signed in (no `$identify` or `$set`).
 Those are App Review and Play pre-launch devices; they made a release week read as a 39% drop (15 Oct 2026,
