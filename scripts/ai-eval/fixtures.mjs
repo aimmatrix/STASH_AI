@@ -37,6 +37,28 @@ export function mergePatch(target, patch) {
     return out;
 }
 
+/**
+ * Opt-in extra fixtures (run.mjs --extra-cases): personas, cases and regex_library
+ * entries are appended to the base set. A duplicate id or key is an error, so an
+ * extra file can never change an existing case.
+ */
+export function mergeExtraCases(cases, file) {
+    const extra = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const p of extra.personas ?? []) {
+        if (cases.personas.some((x) => x.id === p.id)) throw new Error(`extra persona ${p.id} already exists`);
+        cases.personas.push(p);
+    }
+    for (const c of extra.cases ?? []) {
+        if (cases.cases.some((x) => x.id === c.id)) throw new Error(`extra case ${c.id} already exists`);
+        cases.cases.push(c);
+    }
+    for (const [k, v] of Object.entries(extra.regex_library ?? {})) {
+        if (k in cases.regex_library) throw new Error(`extra regex ${k} already exists`);
+        cases.regex_library[k] = v;
+    }
+    return cases;
+}
+
 /** The persona as this case sees it (persona_patch applied). */
 export function personaFor(cases, caseDef) {
     const base = cases.personas.find((p) => p.id === caseDef.persona);
@@ -159,7 +181,12 @@ export function buildTurn(cases, caseDef, client, helpers = {}) {
         shoppingContext: null,
         coachIntensity: normalizeCoach(prof.coach_intensity),
         solonCharacter: 'solon',
-        languageDirective: '',
+        // Cases without `language` keep the historical empty directive. A case with
+        // `language` gets what gemini-proxy builds: voice = languageDirectiveOrEnglishLock
+        // (English/unset get the English lock), text = languageDirective.
+        languageDirective: caseDef.language !== undefined && helpers.languageDirectiveFor
+            ? helpers.languageDirectiveFor(caseDef.language, voice, prof.region_code)
+            : '',
         now,
         // The main client sends caps on Atlas text turns only (lib/gemini_v2.ts: voice omits them).
         clientCaps: voice ? null : (cl.payload.client_caps ?? null),

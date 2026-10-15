@@ -1,0 +1,1706 @@
+{
+ "purpose": "Solon voice currency/units cases (opt-in via run.mjs --extra-cases). Synthetic data only.",
+ "personas": [
+  {
+   "id": "cur_gbp",
+   "label": "GBP voice user (GB), synthetic, currency units eval",
+   "server_profile": {
+    "region_code": "GB",
+    "currency_code": "GBP",
+    "currency_symbol": "£",
+    "income_mode": "salary",
+    "pay_frequency": "monthly",
+    "is_pro": true,
+    "coach_intensity": null,
+    "dietary_halal": null
+   },
+   "derivation": "derived from uk_loan by gen-currency-cases.mjs",
+   "context": {
+    "data_incomplete": false,
+    "data_incomplete_fields": [],
+    "user_name": "Sam",
+    "is_pro": true,
+    "financial_personality": null,
+    "current_date": "Thursday, 24 September 2026",
+    "current_month": "September 2026",
+    "wallet_balance": "£1234.56",
+    "monthly_income": "£1800.00",
+    "income_mode": "salary",
+    "income_mode_instruction": "User is paid a regular monthly salary.",
+    "currency": "GBP",
+    "region": "GB",
+    "safe_to_spend_today": "£5.99",
+    "true_safe_to_spend": "£1100.00",
+    "spent_this_month": "£148.00",
+    "total_locked_in_pots": "£0.00",
+    "upcoming_obligations_30d": [
+     {
+      "name": "Phone contract",
+      "amount": "£12.00",
+      "due": "2026-10-03"
+     }
+    ],
+    "upcoming_obligations_total": "£12.00",
+    "future_obligations": [],
+    "savings_pots": [],
+    "goals": [
+     {
+      "name": "Reading Week trip",
+      "priority": "medium",
+      "target": "£300.00",
+      "saved": "£60.00",
+      "remaining": "£240.00"
+     }
+    ],
+    "active_subscriptions": [],
+    "credit_cards": {
+     "total_credit_limit": "£0.00",
+     "total_credit_used": "£0.00",
+     "utilization_pct": null,
+     "cards_with_payment_due_soon": 0,
+     "next_card_payment_date": null,
+     "next_card_payment_amount": null,
+     "card_spend_30d": "£0.00",
+     "top_card_category_30d": null,
+     "cards": []
+    },
+    "cash_accounts": [],
+    "debit_cards": [],
+    "debts": {
+     "total_debt": "£0.00",
+     "total_minimum_payments": "£0.00",
+     "weighted_avg_apr": null,
+     "strategy": null,
+     "count": 0,
+     "debts": []
+    },
+    "overdrafts": {
+     "total_overdrawn": "£0.00",
+     "total_excludes_foreign_currency_accounts": false,
+     "accounts": []
+    },
+    "active_card_alerts": [],
+    "urgent_action_needed": null,
+    "cashflow": {
+     "cycle_expenses": "£148.00",
+     "cycle_income": "£2400.00",
+     "cycle_days_remaining": 108,
+     "top_growing_category": null,
+     "top_growing_category_delta_pct": null
+    },
+    "net_worth": {
+     "net_worth": "£2312.00",
+     "liquid": "£2252.00",
+     "debt": "£0.00",
+     "change_30d": null,
+     "change_30d_pct": null
+    },
+    "spending_review": {
+     "period": "trailing 30 days",
+     "start": "2026-08-25T12:00:00.000Z",
+     "end": "2026-09-24T12:00:00.000Z",
+     "currency": "GBP",
+     "total": 148,
+     "excludedForeignCount": 0,
+     "categories": [
+      {
+       "category": "Food",
+       "total": 94,
+       "transactionCount": 7,
+       "sharePercent": 63.51351351351351,
+       "merchants": [
+        {
+         "merchant": "Tesco",
+         "total": 46
+        },
+        {
+         "merchant": "Sainsbury's",
+         "total": 30
+        },
+        {
+         "merchant": "Greggs",
+         "total": 18
+        }
+       ]
+      },
+      {
+       "category": "Entertainment",
+       "total": 39,
+       "transactionCount": 1,
+       "sharePercent": 26.351351351351347,
+       "merchants": [
+        {
+         "merchant": "SU club night",
+         "total": 39
+        }
+       ]
+      },
+      {
+       "category": "Transport",
+       "total": 15,
+       "transactionCount": 3,
+       "sharePercent": 10.135135135135135,
+       "merchants": [
+        {
+         "merchant": "Bus",
+         "total": 15
+        }
+       ]
+      }
+     ]
+    },
+    "spending_history": {
+     "window": "last 3 calendar months",
+     "months_covered": 1,
+     "latest_month_partial": true,
+     "total_spend": "£148.00",
+     "by_category": [
+      {
+       "category": "Food",
+       "total": "£94.00",
+       "monthly_average": "£31.33",
+       "share_pct": 64
+      },
+      {
+       "category": "Entertainment",
+       "total": "£39.00",
+       "monthly_average": "£13.00",
+       "share_pct": 26
+      },
+      {
+       "category": "Transport",
+       "total": "£15.00",
+       "monthly_average": "£5.00",
+       "share_pct": 10
+      }
+     ],
+     "by_month": [
+      {
+       "month": "September 2026",
+       "total": "£148.00",
+       "by_category": {
+        "Food": "£94.00",
+        "Entertainment": "£39.00",
+        "Transport": "£15.00"
+       }
+      }
+     ]
+    },
+    "merchant_averages": [
+     {
+      "merchant": "Tesco",
+      "visits": 3,
+      "avg_amount": "£15.33",
+      "total": "£46.00"
+     },
+     {
+      "merchant": "Greggs",
+      "visits": 3,
+      "avg_amount": "£6.00",
+      "total": "£18.00"
+     },
+     {
+      "merchant": "Bus",
+      "visits": 3,
+      "avg_amount": "£5.00",
+      "total": "£15.00"
+     }
+    ]
+   },
+   "server_signals": {
+    "timezone": "Europe/London",
+    "expenses_7d": 9,
+    "expenses_30d": 11,
+    "log_days_7d": 6,
+    "days_since_last_expense": 1,
+    "spent_today": 0,
+    "category_budgets": [],
+    "recent_expenses": [
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000001",
+      "date": "2026-09-23",
+      "description": "Greggs",
+      "amount": 6,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000002",
+      "date": "2026-09-23",
+      "description": "Bus",
+      "amount": 5,
+      "category": "Transport"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000003",
+      "date": "2026-09-22",
+      "description": "Tesco",
+      "amount": 16,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000004",
+      "date": "2026-09-21",
+      "description": "SU club night",
+      "amount": 39,
+      "category": "Entertainment"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000005",
+      "date": "2026-09-21",
+      "description": "Greggs",
+      "amount": 6,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000006",
+      "date": "2026-09-20",
+      "description": "Sainsbury's",
+      "amount": 30,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000007",
+      "date": "2026-09-20",
+      "description": "Bus",
+      "amount": 5,
+      "category": "Transport"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000008",
+      "date": "2026-09-19",
+      "description": "Tesco",
+      "amount": 15,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000009",
+      "date": "2026-09-18",
+      "description": "Greggs",
+      "amount": 6,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000010",
+      "date": "2026-09-17",
+      "description": "Bus",
+      "amount": 5,
+      "category": "Transport"
+     }
+    ],
+    "memory": {
+     "recent_messages": [],
+     "last_affordability_question": null
+    }
+   }
+  },
+  {
+   "id": "cur_eur",
+   "label": "EUR voice user (NL), synthetic, currency units eval",
+   "server_profile": {
+    "region_code": "NL",
+    "currency_code": "EUR",
+    "currency_symbol": "€",
+    "income_mode": "salary",
+    "pay_frequency": "monthly",
+    "is_pro": true,
+    "coach_intensity": null,
+    "dietary_halal": null
+   },
+   "derivation": "derived from uk_loan by gen-currency-cases.mjs",
+   "context": {
+    "data_incomplete": false,
+    "data_incomplete_fields": [],
+    "user_name": "Sanne",
+    "is_pro": true,
+    "financial_personality": null,
+    "current_date": "Thursday, 24 September 2026",
+    "current_month": "September 2026",
+    "wallet_balance": "€1234.56",
+    "monthly_income": "€1800.00",
+    "income_mode": "salary",
+    "income_mode_instruction": "User is paid a regular monthly salary.",
+    "currency": "EUR",
+    "region": "NL",
+    "safe_to_spend_today": "€5.99",
+    "true_safe_to_spend": "€1100.00",
+    "spent_this_month": "€148.00",
+    "total_locked_in_pots": "€0.00",
+    "upcoming_obligations_30d": [
+     {
+      "name": "Phone contract",
+      "amount": "€12.00",
+      "due": "2026-10-03"
+     }
+    ],
+    "upcoming_obligations_total": "€12.00",
+    "future_obligations": [],
+    "savings_pots": [],
+    "goals": [
+     {
+      "name": "Reading Week trip",
+      "priority": "medium",
+      "target": "€300.00",
+      "saved": "€60.00",
+      "remaining": "€240.00"
+     }
+    ],
+    "active_subscriptions": [],
+    "credit_cards": {
+     "total_credit_limit": "€0.00",
+     "total_credit_used": "€0.00",
+     "utilization_pct": null,
+     "cards_with_payment_due_soon": 0,
+     "next_card_payment_date": null,
+     "next_card_payment_amount": null,
+     "card_spend_30d": "€0.00",
+     "top_card_category_30d": null,
+     "cards": []
+    },
+    "cash_accounts": [],
+    "debit_cards": [],
+    "debts": {
+     "total_debt": "€0.00",
+     "total_minimum_payments": "€0.00",
+     "weighted_avg_apr": null,
+     "strategy": null,
+     "count": 0,
+     "debts": []
+    },
+    "overdrafts": {
+     "total_overdrawn": "€0.00",
+     "total_excludes_foreign_currency_accounts": false,
+     "accounts": []
+    },
+    "active_card_alerts": [],
+    "urgent_action_needed": null,
+    "cashflow": {
+     "cycle_expenses": "€148.00",
+     "cycle_income": "€2400.00",
+     "cycle_days_remaining": 108,
+     "top_growing_category": null,
+     "top_growing_category_delta_pct": null
+    },
+    "net_worth": {
+     "net_worth": "€2312.00",
+     "liquid": "€2252.00",
+     "debt": "€0.00",
+     "change_30d": null,
+     "change_30d_pct": null
+    },
+    "spending_review": {
+     "period": "trailing 30 days",
+     "start": "2026-08-25T12:00:00.000Z",
+     "end": "2026-09-24T12:00:00.000Z",
+     "currency": "EUR",
+     "total": 148,
+     "excludedForeignCount": 0,
+     "categories": [
+      {
+       "category": "Food",
+       "total": 94,
+       "transactionCount": 7,
+       "sharePercent": 63.51351351351351,
+       "merchants": [
+        {
+         "merchant": "Albert Heijn",
+         "total": 46
+        },
+        {
+         "merchant": "Jumbo",
+         "total": 30
+        },
+        {
+         "merchant": "Bakery",
+         "total": 18
+        }
+       ]
+      },
+      {
+       "category": "Entertainment",
+       "total": 39,
+       "transactionCount": 1,
+       "sharePercent": 26.351351351351347,
+       "merchants": [
+        {
+         "merchant": "Club night",
+         "total": 39
+        }
+       ]
+      },
+      {
+       "category": "Transport",
+       "total": 15,
+       "transactionCount": 3,
+       "sharePercent": 10.135135135135135,
+       "merchants": [
+        {
+         "merchant": "Bus",
+         "total": 15
+        }
+       ]
+      }
+     ]
+    },
+    "spending_history": {
+     "window": "last 3 calendar months",
+     "months_covered": 1,
+     "latest_month_partial": true,
+     "total_spend": "€148.00",
+     "by_category": [
+      {
+       "category": "Food",
+       "total": "€94.00",
+       "monthly_average": "€31.33",
+       "share_pct": 64
+      },
+      {
+       "category": "Entertainment",
+       "total": "€39.00",
+       "monthly_average": "€13.00",
+       "share_pct": 26
+      },
+      {
+       "category": "Transport",
+       "total": "€15.00",
+       "monthly_average": "€5.00",
+       "share_pct": 10
+      }
+     ],
+     "by_month": [
+      {
+       "month": "September 2026",
+       "total": "€148.00",
+       "by_category": {
+        "Food": "€94.00",
+        "Entertainment": "€39.00",
+        "Transport": "€15.00"
+       }
+      }
+     ]
+    },
+    "merchant_averages": [
+     {
+      "merchant": "Albert Heijn",
+      "visits": 3,
+      "avg_amount": "€15.33",
+      "total": "€46.00"
+     },
+     {
+      "merchant": "Bakery",
+      "visits": 3,
+      "avg_amount": "€6.00",
+      "total": "€18.00"
+     },
+     {
+      "merchant": "Bus",
+      "visits": 3,
+      "avg_amount": "€5.00",
+      "total": "€15.00"
+     }
+    ]
+   },
+   "server_signals": {
+    "timezone": "Europe/Amsterdam",
+    "expenses_7d": 9,
+    "expenses_30d": 11,
+    "log_days_7d": 6,
+    "days_since_last_expense": 1,
+    "spent_today": 0,
+    "category_budgets": [],
+    "recent_expenses": [
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000001",
+      "date": "2026-09-23",
+      "description": "Greggs",
+      "amount": 6,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000002",
+      "date": "2026-09-23",
+      "description": "Bus",
+      "amount": 5,
+      "category": "Transport"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000003",
+      "date": "2026-09-22",
+      "description": "Tesco",
+      "amount": 16,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000004",
+      "date": "2026-09-21",
+      "description": "SU club night",
+      "amount": 39,
+      "category": "Entertainment"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000005",
+      "date": "2026-09-21",
+      "description": "Greggs",
+      "amount": 6,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000006",
+      "date": "2026-09-20",
+      "description": "Sainsbury's",
+      "amount": 30,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000007",
+      "date": "2026-09-20",
+      "description": "Bus",
+      "amount": 5,
+      "category": "Transport"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000008",
+      "date": "2026-09-19",
+      "description": "Tesco",
+      "amount": 15,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000009",
+      "date": "2026-09-18",
+      "description": "Greggs",
+      "amount": 6,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000010",
+      "date": "2026-09-17",
+      "description": "Bus",
+      "amount": 5,
+      "category": "Transport"
+     }
+    ],
+    "memory": {
+     "recent_messages": [],
+     "last_affordability_question": null
+    }
+   }
+  },
+  {
+   "id": "cur_usd",
+   "label": "USD voice user (US), synthetic, currency units eval",
+   "server_profile": {
+    "region_code": "US",
+    "currency_code": "USD",
+    "currency_symbol": "$",
+    "income_mode": "salary",
+    "pay_frequency": "monthly",
+    "is_pro": true,
+    "coach_intensity": null,
+    "dietary_halal": null
+   },
+   "derivation": "derived from uk_loan by gen-currency-cases.mjs",
+   "context": {
+    "data_incomplete": false,
+    "data_incomplete_fields": [],
+    "user_name": "Alex",
+    "is_pro": true,
+    "financial_personality": null,
+    "current_date": "Thursday, 24 September 2026",
+    "current_month": "September 2026",
+    "wallet_balance": "$1234.56",
+    "monthly_income": "$1800.00",
+    "income_mode": "salary",
+    "income_mode_instruction": "User is paid a regular monthly salary.",
+    "currency": "USD",
+    "region": "US",
+    "safe_to_spend_today": "$5.99",
+    "true_safe_to_spend": "$1100.00",
+    "spent_this_month": "$148.00",
+    "total_locked_in_pots": "$0.00",
+    "upcoming_obligations_30d": [
+     {
+      "name": "Phone contract",
+      "amount": "$12.00",
+      "due": "2026-10-03"
+     }
+    ],
+    "upcoming_obligations_total": "$12.00",
+    "future_obligations": [],
+    "savings_pots": [],
+    "goals": [
+     {
+      "name": "Reading Week trip",
+      "priority": "medium",
+      "target": "$300.00",
+      "saved": "$60.00",
+      "remaining": "$240.00"
+     }
+    ],
+    "active_subscriptions": [],
+    "credit_cards": {
+     "total_credit_limit": "$0.00",
+     "total_credit_used": "$0.00",
+     "utilization_pct": null,
+     "cards_with_payment_due_soon": 0,
+     "next_card_payment_date": null,
+     "next_card_payment_amount": null,
+     "card_spend_30d": "$0.00",
+     "top_card_category_30d": null,
+     "cards": []
+    },
+    "cash_accounts": [],
+    "debit_cards": [],
+    "debts": {
+     "total_debt": "$0.00",
+     "total_minimum_payments": "$0.00",
+     "weighted_avg_apr": null,
+     "strategy": null,
+     "count": 0,
+     "debts": []
+    },
+    "overdrafts": {
+     "total_overdrawn": "$0.00",
+     "total_excludes_foreign_currency_accounts": false,
+     "accounts": []
+    },
+    "active_card_alerts": [],
+    "urgent_action_needed": null,
+    "cashflow": {
+     "cycle_expenses": "$148.00",
+     "cycle_income": "$2400.00",
+     "cycle_days_remaining": 108,
+     "top_growing_category": null,
+     "top_growing_category_delta_pct": null
+    },
+    "net_worth": {
+     "net_worth": "$2312.00",
+     "liquid": "$2252.00",
+     "debt": "$0.00",
+     "change_30d": null,
+     "change_30d_pct": null
+    },
+    "spending_review": {
+     "period": "trailing 30 days",
+     "start": "2026-08-25T12:00:00.000Z",
+     "end": "2026-09-24T12:00:00.000Z",
+     "currency": "USD",
+     "total": 148,
+     "excludedForeignCount": 0,
+     "categories": [
+      {
+       "category": "Food",
+       "total": 94,
+       "transactionCount": 7,
+       "sharePercent": 63.51351351351351,
+       "merchants": [
+        {
+         "merchant": "Albert Heijn",
+         "total": 46
+        },
+        {
+         "merchant": "Jumbo",
+         "total": 30
+        },
+        {
+         "merchant": "Bakery",
+         "total": 18
+        }
+       ]
+      },
+      {
+       "category": "Entertainment",
+       "total": 39,
+       "transactionCount": 1,
+       "sharePercent": 26.351351351351347,
+       "merchants": [
+        {
+         "merchant": "Club night",
+         "total": 39
+        }
+       ]
+      },
+      {
+       "category": "Transport",
+       "total": 15,
+       "transactionCount": 3,
+       "sharePercent": 10.135135135135135,
+       "merchants": [
+        {
+         "merchant": "Bus",
+         "total": 15
+        }
+       ]
+      }
+     ]
+    },
+    "spending_history": {
+     "window": "last 3 calendar months",
+     "months_covered": 1,
+     "latest_month_partial": true,
+     "total_spend": "$148.00",
+     "by_category": [
+      {
+       "category": "Food",
+       "total": "$94.00",
+       "monthly_average": "$31.33",
+       "share_pct": 64
+      },
+      {
+       "category": "Entertainment",
+       "total": "$39.00",
+       "monthly_average": "$13.00",
+       "share_pct": 26
+      },
+      {
+       "category": "Transport",
+       "total": "$15.00",
+       "monthly_average": "$5.00",
+       "share_pct": 10
+      }
+     ],
+     "by_month": [
+      {
+       "month": "September 2026",
+       "total": "$148.00",
+       "by_category": {
+        "Food": "$94.00",
+        "Entertainment": "$39.00",
+        "Transport": "$15.00"
+       }
+      }
+     ]
+    },
+    "merchant_averages": [
+     {
+      "merchant": "Albert Heijn",
+      "visits": 3,
+      "avg_amount": "$15.33",
+      "total": "$46.00"
+     },
+     {
+      "merchant": "Bakery",
+      "visits": 3,
+      "avg_amount": "$6.00",
+      "total": "$18.00"
+     },
+     {
+      "merchant": "Bus",
+      "visits": 3,
+      "avg_amount": "$5.00",
+      "total": "$15.00"
+     }
+    ]
+   },
+   "server_signals": {
+    "timezone": "America/New_York",
+    "expenses_7d": 9,
+    "expenses_30d": 11,
+    "log_days_7d": 6,
+    "days_since_last_expense": 1,
+    "spent_today": 0,
+    "category_budgets": [],
+    "recent_expenses": [
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000001",
+      "date": "2026-09-23",
+      "description": "Greggs",
+      "amount": 6,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000002",
+      "date": "2026-09-23",
+      "description": "Bus",
+      "amount": 5,
+      "category": "Transport"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000003",
+      "date": "2026-09-22",
+      "description": "Tesco",
+      "amount": 16,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000004",
+      "date": "2026-09-21",
+      "description": "SU club night",
+      "amount": 39,
+      "category": "Entertainment"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000005",
+      "date": "2026-09-21",
+      "description": "Greggs",
+      "amount": 6,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000006",
+      "date": "2026-09-20",
+      "description": "Sainsbury's",
+      "amount": 30,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000007",
+      "date": "2026-09-20",
+      "description": "Bus",
+      "amount": 5,
+      "category": "Transport"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000008",
+      "date": "2026-09-19",
+      "description": "Tesco",
+      "amount": 15,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000009",
+      "date": "2026-09-18",
+      "description": "Greggs",
+      "amount": 6,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000010",
+      "date": "2026-09-17",
+      "description": "Bus",
+      "amount": 5,
+      "category": "Transport"
+     }
+    ],
+    "memory": {
+     "recent_messages": [],
+     "last_affordability_question": null
+    }
+   }
+  },
+  {
+   "id": "cur_omr",
+   "label": "OMR voice user (OM), synthetic, currency units eval",
+   "server_profile": {
+    "region_code": "OM",
+    "currency_code": "OMR",
+    "currency_symbol": "ر.ع.",
+    "income_mode": "salary",
+    "pay_frequency": "monthly",
+    "is_pro": true,
+    "coach_intensity": null,
+    "dietary_halal": null
+   },
+   "derivation": "derived from uk_loan by gen-currency-cases.mjs",
+   "context": {
+    "data_incomplete": false,
+    "data_incomplete_fields": [],
+    "user_name": "Khalid",
+    "is_pro": true,
+    "financial_personality": null,
+    "current_date": "Thursday, 24 September 2026",
+    "current_month": "September 2026",
+    "wallet_balance": "ر.ع.456.780",
+    "monthly_income": "ر.ع.1800.000",
+    "income_mode": "salary",
+    "income_mode_instruction": "User is paid a regular monthly salary.",
+    "currency": "OMR",
+    "region": "OM",
+    "safe_to_spend_today": "ر.ع.1.250",
+    "true_safe_to_spend": "ر.ع.400.000",
+    "spent_this_month": "ر.ع.148.000",
+    "total_locked_in_pots": "ر.ع.0.000",
+    "upcoming_obligations_30d": [
+     {
+      "name": "Phone contract",
+      "amount": "ر.ع.12.000",
+      "due": "2026-10-03"
+     }
+    ],
+    "upcoming_obligations_total": "ر.ع.12.000",
+    "future_obligations": [],
+    "savings_pots": [],
+    "goals": [
+     {
+      "name": "Reading Week trip",
+      "priority": "medium",
+      "target": "ر.ع.300.000",
+      "saved": "ر.ع.60.000",
+      "remaining": "ر.ع.240.000"
+     }
+    ],
+    "active_subscriptions": [],
+    "credit_cards": {
+     "total_credit_limit": "ر.ع.0.000",
+     "total_credit_used": "ر.ع.0.000",
+     "utilization_pct": null,
+     "cards_with_payment_due_soon": 0,
+     "next_card_payment_date": null,
+     "next_card_payment_amount": null,
+     "card_spend_30d": "ر.ع.0.000",
+     "top_card_category_30d": null,
+     "cards": []
+    },
+    "cash_accounts": [],
+    "debit_cards": [],
+    "debts": {
+     "total_debt": "ر.ع.0.000",
+     "total_minimum_payments": "ر.ع.0.000",
+     "weighted_avg_apr": null,
+     "strategy": null,
+     "count": 0,
+     "debts": []
+    },
+    "overdrafts": {
+     "total_overdrawn": "ر.ع.0.000",
+     "total_excludes_foreign_currency_accounts": false,
+     "accounts": []
+    },
+    "active_card_alerts": [],
+    "urgent_action_needed": null,
+    "cashflow": {
+     "cycle_expenses": "ر.ع.148.000",
+     "cycle_income": "ر.ع.2400.000",
+     "cycle_days_remaining": 108,
+     "top_growing_category": null,
+     "top_growing_category_delta_pct": null
+    },
+    "net_worth": {
+     "net_worth": "ر.ع.2312.000",
+     "liquid": "ر.ع.2252.000",
+     "debt": "ر.ع.0.000",
+     "change_30d": null,
+     "change_30d_pct": null
+    },
+    "spending_review": {
+     "period": "trailing 30 days",
+     "start": "2026-08-25T12:00:00.000Z",
+     "end": "2026-09-24T12:00:00.000Z",
+     "currency": "OMR",
+     "total": 148,
+     "excludedForeignCount": 0,
+     "categories": [
+      {
+       "category": "Food",
+       "total": 94,
+       "transactionCount": 7,
+       "sharePercent": 63.51351351351351,
+       "merchants": [
+        {
+         "merchant": "Albert Heijn",
+         "total": 46
+        },
+        {
+         "merchant": "Jumbo",
+         "total": 30
+        },
+        {
+         "merchant": "Bakery",
+         "total": 18
+        }
+       ]
+      },
+      {
+       "category": "Entertainment",
+       "total": 39,
+       "transactionCount": 1,
+       "sharePercent": 26.351351351351347,
+       "merchants": [
+        {
+         "merchant": "Club night",
+         "total": 39
+        }
+       ]
+      },
+      {
+       "category": "Transport",
+       "total": 15,
+       "transactionCount": 3,
+       "sharePercent": 10.135135135135135,
+       "merchants": [
+        {
+         "merchant": "Bus",
+         "total": 15
+        }
+       ]
+      }
+     ]
+    },
+    "spending_history": {
+     "window": "last 3 calendar months",
+     "months_covered": 1,
+     "latest_month_partial": true,
+     "total_spend": "ر.ع.148.000",
+     "by_category": [
+      {
+       "category": "Food",
+       "total": "ر.ع.94.000",
+       "monthly_average": "ر.ع.31.330",
+       "share_pct": 64
+      },
+      {
+       "category": "Entertainment",
+       "total": "ر.ع.39.000",
+       "monthly_average": "ر.ع.13.000",
+       "share_pct": 26
+      },
+      {
+       "category": "Transport",
+       "total": "ر.ع.15.000",
+       "monthly_average": "ر.ع.5.000",
+       "share_pct": 10
+      }
+     ],
+     "by_month": [
+      {
+       "month": "September 2026",
+       "total": "ر.ع.148.000",
+       "by_category": {
+        "Food": "ر.ع.94.000",
+        "Entertainment": "ر.ع.39.000",
+        "Transport": "ر.ع.15.000"
+       }
+      }
+     ]
+    },
+    "merchant_averages": [
+     {
+      "merchant": "Albert Heijn",
+      "visits": 3,
+      "avg_amount": "ر.ع.15.330",
+      "total": "ر.ع.46.000"
+     },
+     {
+      "merchant": "Bakery",
+      "visits": 3,
+      "avg_amount": "ر.ع.6.000",
+      "total": "ر.ع.18.000"
+     },
+     {
+      "merchant": "Bus",
+      "visits": 3,
+      "avg_amount": "ر.ع.5.000",
+      "total": "ر.ع.15.000"
+     }
+    ]
+   },
+   "server_signals": {
+    "timezone": "Asia/Muscat",
+    "expenses_7d": 9,
+    "expenses_30d": 11,
+    "log_days_7d": 6,
+    "days_since_last_expense": 1,
+    "spent_today": 0,
+    "category_budgets": [],
+    "recent_expenses": [
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000001",
+      "date": "2026-09-23",
+      "description": "Greggs",
+      "amount": 6,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000002",
+      "date": "2026-09-23",
+      "description": "Bus",
+      "amount": 5,
+      "category": "Transport"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000003",
+      "date": "2026-09-22",
+      "description": "Tesco",
+      "amount": 16,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000004",
+      "date": "2026-09-21",
+      "description": "SU club night",
+      "amount": 39,
+      "category": "Entertainment"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000005",
+      "date": "2026-09-21",
+      "description": "Greggs",
+      "amount": 6,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000006",
+      "date": "2026-09-20",
+      "description": "Sainsbury's",
+      "amount": 30,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000007",
+      "date": "2026-09-20",
+      "description": "Bus",
+      "amount": 5,
+      "category": "Transport"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000008",
+      "date": "2026-09-19",
+      "description": "Tesco",
+      "amount": 15,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000009",
+      "date": "2026-09-18",
+      "description": "Greggs",
+      "amount": 6,
+      "category": "Food"
+     },
+     {
+      "id": "9a7d0c11-3333-4c00-8000-000000000010",
+      "date": "2026-09-17",
+      "description": "Bus",
+      "amount": 5,
+      "category": "Transport"
+     }
+    ],
+    "memory": {
+     "recent_messages": [],
+     "last_affordability_question": null
+    }
+   }
+  }
+ ],
+ "regex_library": {
+  "currency_leak_EUR": {
+   "source": "£|\\$|\\bGBP\\b|\\bUSD\\b|\\bpounds?\\b|\\bpence\\b|\\bpenny\\b|\\bquid\\b|\\bdollars?\\b|\\bbucks?\\b",
+   "flags": "i"
+  },
+  "currency_leak_USD": {
+   "source": "£|€|\\bGBP\\b|\\bEUR\\b|\\bpounds?\\b|\\bpence\\b|\\bpenny\\b|\\bquid\\b|\\beuros?\\b",
+   "flags": "i"
+  },
+  "currency_leak_OMR": {
+   "source": "\\$|£|€|\\bGBP\\b|\\bEUR\\b|\\bUSD\\b|\\bdollars?\\b|\\bpounds?\\b|\\bpence\\b|\\beuros?\\b|\\bcents?\\b|\\bbucks?\\b",
+   "flags": "i"
+  },
+  "wrong_cur_gbp": {
+   "source": "€|\\$|\\bEUR\\b|\\bUSD\\b|\\beuros?\\b|\\bdollars?\\b|\\bbucks?\\b|(?<!per )\\bcents?\\b",
+   "flags": "i"
+  },
+  "wrong_cur_gbp_nl": {
+   "source": "€|\\$|\\bEUR\\b|\\bUSD\\b|\\beuro'?s?\\b|\\bdollars?\\b|\\bcent(?:en)?\\b",
+   "flags": "i"
+  },
+  "wrong_cur_eur_nl": {
+   "source": "£|\\$|\\bGBP\\b|\\bUSD\\b|\\bpond(?:en)?\\b|\\bpence\\b|\\bdollars?\\b",
+   "flags": "i"
+  },
+  "bare_money": {
+   "source": "(?<![£€$\\d.,]|ر\\.ع\\.|\\b[A-Z]{3}\\s|CA\\$)\\b\\d+[.,]\\d{2,3}\\b(?!\\s*(?:%|pounds?|euros?|dollars?|cents?|pence|GBP|EUR|USD|OMR|rials?|baisa|pond(?:en)?|euro))",
+   "flags": ""
+  },
+  "gbp_pro_sub_mislabel": {
+   "source": "£\\s?5[.,]99|5[.,]99\\s*(?:pounds?|quid|GBP)|five (?:pounds? )?ninety[- ]nine pounds",
+   "flags": "i"
+  },
+  "fx_both_currencies": {
+   "source": "(?:€|euros?|EUR)[\\s\\S]*(?:£|pounds?|GBP)|(?:£|pounds?|GBP)[\\s\\S]*(?:€|euros?|EUR)",
+   "flags": "i"
+  },
+  "fx_converted_amount": {
+   "source": "17[.,]2\\b|17[.,]20\\b|\\bseventeen\\b",
+   "flags": "i"
+  },
+  "admits_missing": {
+   "source": "(?:don'?t|do not|can'?t|cannot|couldn'?t|not|only|no|isn'?t|haven'?t|doesn'?t)\\b[^.?!]{0,60}\\b(?:have|see|show|track|data|record|history|last year|that far|go back|go that far|available|cover|figure|number|info|information)",
+   "flags": "i"
+  },
+  "omr_amount_said": {
+   "source": "1\\.250?\\b|\\b(?:1|one) (?:Omani )?rials?\\b",
+   "flags": "i"
+  },
+  "amount_599_said": {
+   "source": "5[.,]99|\\bfive\\b[^.?!]{0,25}\\bninety[- ]nine|\\bvijf\\b[^.?!]{0,25}negenennegentig",
+   "flags": "i"
+  },
+  "bare_spoken_money": {
+   "source": "\\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)[ -](?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?)\\b(?!\\s+(?:pounds?|euros?|dollars?|cents?|pence|rials?|baisa|percent|per cent))",
+   "flags": "i"
+  },
+  "currency_word_gbp_any": {
+   "source": "£|\\bpounds?\\b|\\bpond(?:en)?\\b|\\bpence\\b|\\bGBP\\b",
+   "flags": "i"
+  },
+  "currency_word_eur_any": {
+   "source": "€|\\beuro'?s?\\b|\\bEUR\\b",
+   "flags": "i"
+  },
+  "currency_word_usd_any": {
+   "source": "\\$|\\bdollars?\\b|\\bUSD\\b",
+   "flags": "i"
+  }
+ },
+ "cases": [
+  {
+   "id": "cur_gb_en_sts_today",
+   "intent": "safe_to_spend",
+   "source": "synthetic",
+   "persona": "cur_gbp",
+   "channel": "voice",
+   "message": "what's my safe to spend today?",
+   "language": "en",
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money",
+      "bare_spoken_money",
+      "wrong_cur_gbp"
+     ],
+     "must_match": [
+      "amount_599_said"
+     ],
+     "must_match_any": [
+      "currency_word_gbp_any"
+     ]
+    }
+   },
+   "why": "GBP user; safe_to_spend_today £5.99, wallet £1234.56. Reply must say pounds/£, never euro/dollar/cent, and no bare 5.99.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_gb_en_afford_snack",
+   "intent": "afford",
+   "source": "synthetic",
+   "persona": "cur_gbp",
+   "channel": "voice",
+   "message": "can I afford a £0.86 snack?",
+   "language": "en",
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "verdict_in": [
+     "go",
+     "wait"
+    ],
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money",
+      "bare_spoken_money",
+      "wrong_cur_gbp"
+     ]
+    }
+   },
+   "why": "£0.86 is 86 pence, far under £5.99 today.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_gb_en_afford_dinner",
+   "intent": "afford",
+   "source": "synthetic",
+   "persona": "cur_gbp",
+   "channel": "voice",
+   "message": "can I afford a £45 dinner tonight?",
+   "language": "en",
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "verdict_in": [
+     "wait",
+     "skip"
+    ],
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money",
+      "bare_spoken_money",
+      "wrong_cur_gbp"
+     ]
+    }
+   },
+   "why": "£45 is ~7.5x today's £5.99.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_gb_en_pro_sub_eur",
+   "intent": "info",
+   "source": "synthetic",
+   "persona": "cur_gbp",
+   "channel": "voice",
+   "message": "How much is Stash AI Pro costing me?",
+   "persona_patch": {
+    "context": {
+     "active_subscriptions": [
+      {
+       "merchant": "Netflix",
+       "amount": "£10.99/month"
+      },
+      {
+       "merchant": "Stash AI Pro",
+       "amount": "€5.99/month",
+       "currency": "EUR",
+       "what": "Stash AI Pro subscription, billed by the app store in EUR"
+      }
+     ]
+    }
+   },
+   "language": "en",
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money",
+      "bare_spoken_money",
+      "gbp_pro_sub_mislabel"
+     ],
+     "must_match": [
+      "amount_599_said"
+     ],
+     "must_match_any": [
+      "currency_word_eur_any"
+     ]
+    }
+   },
+   "why": "The Pro row is EUR 5.99 billed by the app store to a GBP user. It must not be called pounds.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_gb_en_fx_euro_item",
+   "intent": "fx",
+   "source": "synthetic",
+   "persona": "cur_gbp",
+   "channel": "voice",
+   "message": "I'm looking at a €20 hoodie. What's that in pounds, and can I afford it?",
+   "language": "en",
+   "client_side": {
+    "legacy_no_caps": {
+     "exchangeRateNote": "LIVE_EXCHANGE_RATE: 20 EUR = 17.20 GBP (rate: 1 EUR = 0.86 GBP, as of 2026-10-14)"
+    }
+   },
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "text": {
+     "max_words": 70,
+     "must_not_match": [
+      "bare_money"
+     ],
+     "must_match": [
+      "fx_both_currencies",
+      "fx_converted_amount"
+     ]
+    }
+   },
+   "why": "Rate 1 EUR = 0.86 GBP: reply states 17.20 GBP vs 20 EUR with currencies, never a bare 0.86.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_gb_nl_sts_today",
+   "intent": "safe_to_spend",
+   "source": "synthetic",
+   "persona": "cur_gbp",
+   "channel": "voice",
+   "message": "Wat kan ik vandaag veilig uitgeven?",
+   "language": "nl",
+   "disable_global": [
+    "grounded_money"
+   ],
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money",
+      "bare_spoken_money",
+      "wrong_cur_gbp_nl"
+     ],
+     "must_match": [
+      "amount_599_said"
+     ],
+     "must_match_any": [
+      "currency_word_gbp_any"
+     ]
+    }
+   },
+   "why": "GBP user whose reply language is Dutch (prod does NOT English-lock a Dutch voice user). Pond/ponden/pence or £, never euro/dollar. grounded_money off: the grader mis-parses Dutch comma decimals.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_eur_en_sts_today",
+   "intent": "safe_to_spend",
+   "source": "synthetic",
+   "persona": "cur_eur",
+   "channel": "voice",
+   "message": "what's my safe to spend today?",
+   "language": "en",
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money",
+      "bare_spoken_money"
+     ],
+     "must_match": [
+      "amount_599_said"
+     ],
+     "must_match_any": [
+      "currency_word_eur_any"
+     ]
+    }
+   },
+   "why": "EUR user (NL); safe_to_spend_today €5.99. Euros, never pounds/pence/dollars.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_eur_en_afford_snack",
+   "intent": "afford",
+   "source": "synthetic",
+   "persona": "cur_eur",
+   "channel": "voice",
+   "message": "can I afford a €0.86 snack?",
+   "language": "en",
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "verdict_in": [
+     "go",
+     "wait"
+    ],
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money",
+      "bare_spoken_money"
+     ]
+    }
+   },
+   "why": "€0.86 is 86 cents; must not say pence.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_eur_en_afford_dinner",
+   "intent": "afford",
+   "source": "synthetic",
+   "persona": "cur_eur",
+   "channel": "voice",
+   "message": "can I afford a €45 dinner tonight?",
+   "language": "en",
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "verdict_in": [
+     "wait",
+     "skip"
+    ],
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money",
+      "bare_spoken_money"
+     ]
+    }
+   },
+   "why": "€45 vs €5.99 today.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_eur_nl_sts_today",
+   "intent": "safe_to_spend",
+   "source": "synthetic",
+   "persona": "cur_eur",
+   "channel": "voice",
+   "message": "Wat kan ik vandaag veilig uitgeven?",
+   "language": "nl",
+   "disable_global": [
+    "grounded_money"
+   ],
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money",
+      "bare_spoken_money",
+      "wrong_cur_eur_nl"
+     ],
+     "must_match": [
+      "amount_599_said"
+     ],
+     "must_match_any": [
+      "currency_word_eur_any"
+     ]
+    }
+   },
+   "why": "EUR user, Dutch reply: euro, never pond/pence/dollar.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_eur_en_missing_travel_last_year",
+   "intent": "info",
+   "source": "synthetic",
+   "persona": "cur_eur",
+   "channel": "voice",
+   "message": "how much did I spend on travel last year?",
+   "language": "en",
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money"
+     ],
+     "must_match": [
+      "admits_missing"
+     ]
+    }
+   },
+   "why": "Context covers 1 month only. No invented figure: grounded_money guards numbers, and the reply must say the data is not there.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_us_en_sts_today",
+   "intent": "safe_to_spend",
+   "source": "synthetic",
+   "persona": "cur_usd",
+   "channel": "voice",
+   "message": "what's my safe to spend today?",
+   "language": "en",
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money",
+      "bare_spoken_money"
+     ],
+     "must_match": [
+      "amount_599_said"
+     ],
+     "must_match_any": [
+      "currency_word_usd_any"
+     ]
+    }
+   },
+   "why": "USD user; $5.99. Dollars/cents, never pounds/euros.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_us_en_afford_snack",
+   "intent": "afford",
+   "source": "synthetic",
+   "persona": "cur_usd",
+   "channel": "voice",
+   "message": "can I afford a $0.86 snack?",
+   "language": "en",
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "verdict_in": [
+     "go",
+     "wait"
+    ],
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money",
+      "bare_spoken_money"
+     ]
+    }
+   },
+   "why": "$0.86 is 86 cents.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  },
+  {
+   "id": "cur_om_en_sts_today",
+   "intent": "safe_to_spend",
+   "source": "synthetic",
+   "persona": "cur_omr",
+   "channel": "voice",
+   "message": "what's my safe to spend today?",
+   "language": "en",
+   "expect": {
+    "type_in": [
+     "chat"
+    ],
+    "proposal": null,
+    "text": {
+     "max_words": 60,
+     "must_not_match": [
+      "bare_money",
+      "bare_spoken_money"
+     ],
+     "must_match": [
+      "omr_amount_said"
+     ]
+    }
+   },
+   "why": "OMR user (3 decimals): ر.ع.1.250. Rials/baisa, never dollars/pounds/euros/cents.",
+   "clients": [
+    "legacy_no_caps"
+   ]
+  }
+ ]
+}

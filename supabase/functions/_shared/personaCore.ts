@@ -67,7 +67,7 @@ export function dataIncompleteNotice(): string {
 }
 
 export function spokenReplyRule(): string {
-    return `SPOKEN REPLY: this reply WILL be read aloud by text-to-speech on a live voice call. Plain conversational prose only: no markdown, bullet points, emoji, headings, URLs, or parenthetical asides. Say amounts as words a person would say ("twelve pounds fifty", "about forty percent"). Keep it to what a person would say in one breath or two.`;
+    return `SPOKEN REPLY: this reply WILL be read aloud by text-to-speech on a live voice call. Plain conversational prose only: no markdown, bullet points, emoji, headings, URLs, or parenthetical asides. Write amounts as digits with the currency symbol exactly as the context shows them (the app reads them aloud in the user's own currency units), and say percentages as words ("about forty percent"). Keep it to what a person would say in one breath or two.`;
 }
 
 /**

@@ -180,7 +180,8 @@ export async function runDriftGuards({ cases, items, head, builders, workDir }) 
         const fixture = cases.clients.main_v2?.payload?.client_caps ?? [];
         if (!sent) errors.push('G5 lib/gemini_v2.ts has no ATLAS_CLIENT_CAPS');
         else if (JSON.stringify([...sent].sort()) !== JSON.stringify([...fixture].sort())) {
-            errors.push(`G5 clients.main_v2.payload.client_caps differs from lib/gemini_v2.ts ATLAS_CLIENT_CAPS: only in the client [${sent.filter((c) => !fixture.includes(c))}], only in the fixture [${fixture.filter((c) => !sent.includes(c))}]`);
+            // Only a main_v2 item sends these caps; a voice-only / legacy-only run is unaffected, so it warns.
+            (items.some((i) => i.client === 'main_v2') ? errors : warnings).push(`G5 clients.main_v2.payload.client_caps differs from lib/gemini_v2.ts ATLAS_CLIENT_CAPS: only in the client [${sent.filter((c) => !fixture.includes(c))}], only in the fixture [${fixture.filter((c) => !sent.includes(c))}]`);
         }
     } catch (e) {
         errors.push(`G5 could not read ATLAS_CLIENT_CAPS: ${e.message}`);

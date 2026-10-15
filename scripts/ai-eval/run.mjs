@@ -9,8 +9,9 @@
 
 import fs from 'node:fs';
 import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { REPO, buildTurn, loadBuilder, loadCases } from './fixtures.mjs';
+import { REPO, buildTurn, loadBuilder, loadCases, mergeExtraCases } from './fixtures.mjs';
 import { gradeItem, groundedAllowlist } from './grade.mjs';
 import { runDriftGuards } from './drift.mjs';
 
@@ -28,6 +29,7 @@ const HELP = `Usage: node scripts/ai-eval/run.mjs [options]
         @ref: grade that commit's builder (e.g. @ce17c926 = prod before brain v2); @worktree = this tree
   --runs N                 runs per item (default 3)
   --clients a,b            legacy_no_caps,main_v2 (default both)
+  --extra-cases <file>     append opt-in personas/cases/regexes (e.g. cases-currency.json); never changes existing cases
   --cases id,id | /regex/  case filter;  --intents afford,log;  --limit N
   --builder-ref <sha>      default builder for configs without @ref
   --concurrency N          parallel calls, ≤ 6 (default 4); --per-model N (default 4)
@@ -43,7 +45,7 @@ const HELP = `Usage: node scripts/ai-eval/run.mjs [options]
   --regrade <results.jsonl> re-grade stored envelopes with the current grader and cases (no model calls)`;
 
 const BOOLEAN_FLAGS = ['quick', 'dry-run', 'no-probe', 'selftest', 'help'];
-const VALUE_FLAGS = ['configs', 'runs', 'clients', 'cases', 'intents', 'limit', 'builder-ref', 'concurrency', 'per-model', 'deadline-ms', 'baseline', 'label', 'out', 'base-dir', 'cases-file', 'regrade'];
+const VALUE_FLAGS = ['configs', 'runs', 'clients', 'cases', 'intents', 'limit', 'builder-ref', 'concurrency', 'per-model', 'deadline-ms', 'baseline', 'label', 'out', 'base-dir', 'cases-file', 'extra-cases', 'regrade'];
 
 function parseArgs(argv) {
     const out = {};
@@ -332,6 +334,7 @@ async function main() {
         return 0;
     }
     const cases = loadCases(args['cases-file'] ? path.resolve(args['cases-file']) : undefined);
+    if (args['extra-cases']) mergeExtraCases(cases, path.resolve(args['extra-cases']));
     if (args.selftest) {
         const { selfTest } = await import('./grade.mjs');
         const errs = selfTest(cases);
@@ -401,11 +404,19 @@ async function main() {
     const builders = [...new Set(builderByRef.values())];
     for (const b of builders) if (b.note) process.stderr.write(`note: ${b.note}\n`);
 
+    // gemini-proxy's languageDirectiveForUser, from this worktree's language.ts / regionAdvice.ts.
+    const langMod = await import(pathToFileURL(path.join(head.root, 'supabase/functions/_shared/language.ts')).href);
+    const regionMod = await import(pathToFileURL(path.join(head.root, 'supabase/functions/_shared/regionAdvice.ts')).href);
+    const languageDirectiveFor = (lang, voice, region) => {
+        const terms = regionMod.regionAdviceFor(region).taxTerms;
+        return voice ? langMod.languageDirectiveOrEnglishLock(lang, terms) : langMod.languageDirective(lang, terms);
+    };
+
     // Items (the same inputs for every config).
     const items = [];
     for (const caseDef of selected) {
         for (const client of caseDef.clients.filter((c) => clients.includes(c))) {
-            const turn = buildTurn(cases, caseDef, client, { normalizeCoachIntensity: head.normalizeCoachIntensity });
+            const turn = buildTurn(cases, caseDef, client, { normalizeCoachIntensity: head.normalizeCoachIntensity, languageDirectiveFor });
             items.push({ caseDef, client, turn });
         }
     }

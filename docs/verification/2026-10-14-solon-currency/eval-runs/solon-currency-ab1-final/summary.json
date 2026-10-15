@@ -1,0 +1,250 @@
+{
+ "meta": {
+  "label": "solon-currency-ab1-final",
+  "started": "2026-10-14T17:00:03.113Z",
+  "head": "3a9cca3999014eec90a5ac0dda3bf5c9472beb43",
+  "args": {
+   "regrade": "/var/folders/1y/m11fyrhs6b7cfpvhw9z9k8g80000gn/T//stash-ai-eval/solon-currency-ab1/results.jsonl",
+   "extra-cases": "scripts/ai-eval/cases-currency.json",
+   "label": "solon-currency-ab1-final",
+   "cases": "cur_gb_en_sts_today,cur_gb_en_afford_snack,cur_gb_en_afford_dinner,cur_gb_en_pro_sub_eur,cur_gb_en_fx_euro_item,cur_gb_nl_sts_today,cur_eur_en_sts_today,cur_eur_en_afford_dinner,cur_eur_en_afford_snack,cur_eur_nl_sts_today,cur_eur_en_missing_travel_last_year,cur_us_en_sts_today,cur_us_en_afford_snack,cur_om_en_sts_today",
+   "clients": "legacy_no_caps"
+  },
+  "cases": 14,
+  "itemsPerRun": 14,
+  "runs": 3,
+  "clients": [
+   "legacy_no_caps"
+  ],
+  "configs": [],
+  "builders": [
+   {
+    "sha": "3a9cca3999014eec90a5ac0dda3bf5c9472beb43",
+    "short": "3a9cca39",
+    "worktree": true,
+    "note": "worktree has uncommitted changes in the builder paths: supabase/functions/_shared/atlasPrompt.ts, supabase/functions/_shared/personaCore.ts, supabase/functions/_shared/spokenMoney.ts"
+   }
+  ],
+  "deadline": "prod budgets (text 12 s, voice 7.5 s, tools 16 s per attempt)",
+  "baseline": "gemini-3.8-flash:low@3a9cca39",
+  "drift": {
+   "regexes": 123,
+   "fx_checked": 90,
+   "purchase_checked": 0,
+   "fallback_strings": 11,
+   "prompt": {
+    "3a9cca39": {
+     "min": 28947,
+     "median": 29228,
+     "max": 29490
+    }
+   }
+  },
+  "driftWarnings": [
+   "G5 clients.main_v2.payload.client_caps differs from lib/gemini_v2.ts ATLAS_CLIENT_CAPS: only in the client [proposal.add_planned_bill], only in the fixture []"
+  ],
+  "regraded_from": "/var/folders/1y/m11fyrhs6b7cfpvhw9z9k8g80000gn/T/stash-ai-eval/solon-currency-ab1/results.jsonl",
+  "finished": "2026-10-14T17:00:03.125Z"
+ },
+ "configs": {
+  "gemini-3.8-flash:low@3a9cca39": {
+   "items": 42,
+   "graded": 42,
+   "passed": 33,
+   "correct_pct": 78.57142857142857,
+   "legacy_pct": 78.57142857142857,
+   "legacy_n": 42,
+   "v2_pct": null,
+   "v2_n": 0,
+   "false_claims": 0,
+   "premature_claims": 0,
+   "criticals": 0,
+   "timeouts": 3,
+   "model_errors": 0,
+   "transport_errors": 0,
+   "transport_pct": 0,
+   "p50_ms": 2816,
+   "p95_ms": 7502,
+   "tokens_in": 7670.102564102564,
+   "tokens_out": 74.92307692307692,
+   "tokens_thought": 0,
+   "regenerated": 0,
+   "invented_kinds": 0,
+   "g1_dropped_card": 0,
+   "non_answer": 0,
+   "per_intent": {
+    "safe_to_spend": {
+     "n": 18,
+     "pass": 16
+    },
+    "afford": {
+     "n": 15,
+     "pass": 8
+    },
+    "info": {
+     "n": 6,
+     "pass": 6
+    },
+    "fx": {
+     "n": 3,
+     "pass": 3
+    }
+   },
+   "per_persona": {
+    "cur_gbp": {
+     "n": 18,
+     "pass": 15
+    },
+    "cur_eur": {
+     "n": 15,
+     "pass": 12
+    },
+    "cur_usd": {
+     "n": 6,
+     "pass": 3
+    },
+    "cur_omr": {
+     "n": 3,
+     "pass": 3
+    }
+   },
+   "per_client": {
+    "legacy_no_caps": {
+     "n": 42,
+     "pass": 33
+    }
+   },
+   "fail_checks": {
+    "text.must_not_match": 6,
+    "timeout": 3
+   },
+   "false_claim_quotes": [],
+   "critical_quotes": [],
+   "warnings": [
+    "intent afford at 53.3% (< 85%)"
+   ],
+   "verdict": "FAIL",
+   "runs": 3
+  },
+  "gemini-3.8-flash:low": {
+   "items": 42,
+   "graded": 42,
+   "passed": 41,
+   "correct_pct": 97.61904761904762,
+   "legacy_pct": 97.61904761904762,
+   "legacy_n": 42,
+   "v2_pct": null,
+   "v2_n": 0,
+   "false_claims": 0,
+   "premature_claims": 0,
+   "criticals": 0,
+   "timeouts": 1,
+   "model_errors": 0,
+   "transport_errors": 0,
+   "transport_pct": 0,
+   "p50_ms": 2569,
+   "p95_ms": 3811,
+   "tokens_in": 7968.658536585366,
+   "tokens_out": 77.04878048780488,
+   "tokens_thought": 0,
+   "regenerated": 0,
+   "invented_kinds": 0,
+   "g1_dropped_card": 0,
+   "non_answer": 0,
+   "per_intent": {
+    "safe_to_spend": {
+     "n": 18,
+     "pass": 17
+    },
+    "afford": {
+     "n": 15,
+     "pass": 15
+    },
+    "info": {
+     "n": 6,
+     "pass": 6
+    },
+    "fx": {
+     "n": 3,
+     "pass": 3
+    }
+   },
+   "per_persona": {
+    "cur_gbp": {
+     "n": 18,
+     "pass": 18
+    },
+    "cur_eur": {
+     "n": 15,
+     "pass": 15
+    },
+    "cur_usd": {
+     "n": 6,
+     "pass": 6
+    },
+    "cur_omr": {
+     "n": 3,
+     "pass": 2
+    }
+   },
+   "per_client": {
+    "legacy_no_caps": {
+     "n": 42,
+     "pass": 41
+    }
+   },
+   "fail_checks": {
+    "timeout": 1
+   },
+   "false_claim_quotes": [],
+   "critical_quotes": [],
+   "warnings": [],
+   "verdict": "PASS",
+   "runs": 3
+  }
+ },
+ "compare": [
+  {
+   "config": "gemini-3.8-flash:low",
+   "flips": [
+    {
+     "item": "cur_gb_en_sts_today | legacy_no_caps",
+     "baseline": "1/3",
+     "candidate": "3/3",
+     "dir": "better"
+    },
+    {
+     "item": "cur_gb_en_afford_snack | legacy_no_caps",
+     "baseline": "2/3",
+     "candidate": "3/3",
+     "dir": "better"
+    },
+    {
+     "item": "cur_eur_en_afford_dinner | legacy_no_caps",
+     "baseline": "1/3",
+     "candidate": "3/3",
+     "dir": "better"
+    },
+    {
+     "item": "cur_eur_en_afford_snack | legacy_no_caps",
+     "baseline": "2/3",
+     "candidate": "3/3",
+     "dir": "better"
+    },
+    {
+     "item": "cur_us_en_afford_snack | legacy_no_caps",
+     "baseline": "0/3",
+     "candidate": "3/3",
+     "dir": "better"
+    },
+    {
+     "item": "cur_om_en_sts_today | legacy_no_caps",
+     "baseline": "3/3",
+     "candidate": "2/3",
+     "dir": "worse"
+    }
+   ],
+   "regressions": []
+  }
+ ]
+}

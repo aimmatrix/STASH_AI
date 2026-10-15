@@ -1,0 +1,20 @@
+{
+ "ok": true,
+ "errors": [],
+ "warnings": [
+  "G5 clients.main_v2.payload.client_caps differs from lib/gemini_v2.ts ATLAS_CLIENT_CAPS: only in the client [proposal.add_planned_bill], only in the fixture []"
+ ],
+ "info": {
+  "regexes": 123,
+  "fx_checked": 90,
+  "purchase_checked": 0,
+  "fallback_strings": 11,
+  "prompt": {
+   "3a9cca39": {
+    "min": 28947,
+    "median": 29228,
+    "max": 29490
+   }
+  }
+ }
+}
