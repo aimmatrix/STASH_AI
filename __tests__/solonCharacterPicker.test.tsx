@@ -81,8 +81,8 @@ describe('SolonCharacterPickerSheet', () => {
                 onDismiss={jest.fn()}
             />,
         );
-        fireEvent.press(getByTestId('solon-character-card-recap'));
-        expect(onSelect).toHaveBeenCalledWith('recap');
+        fireEvent.press(getByTestId('solon-character-card-wise_shifu'));
+        expect(onSelect).toHaveBeenCalledWith('wise_shifu');
     });
 
     it('marks only the current value selected, and Done dismisses', () => {
@@ -149,7 +149,7 @@ describe('SolonCharacterPickerSheet', () => {
             );
             rerender(
                 <SolonCharacterPickerSheet
-                    visible value="recap" source="chat"
+                    visible value="wise_shifu" source="chat"
                     onSelect={jest.fn()} onDismiss={jest.fn()}
                 />,
             );

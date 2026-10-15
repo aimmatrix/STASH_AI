@@ -124,7 +124,6 @@ const PERSONALITY = {
     posh_banker: { beat: 1150, nod: 1.1, sway: 0.35 },
     gen_z_bestie: { beat: 420, nod: 3.8, sway: 1.8 },
     wise_shifu: { beat: 1250, nod: 1.8, sway: 0.6 },
-    recap: { beat: 450, nod: 3.4, sway: 1.6 },
 } as const;
 const LOOK = { damping: 14, stiffness: 120 };
 /** Taps lower than this share of the box land on the body (ticklish). */

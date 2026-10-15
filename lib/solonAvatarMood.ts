@@ -350,11 +350,6 @@ const QUIRKS: Record<SolonCharacter, ReactionSpec> = {
         move: 'doze',
         haptic: null,
     },
-    recap: {
-        phases: [{ ms: 1200, face: face({ brows: 'skeptic', mouth: 'smirk' }) }],
-        move: 'nod',
-        haptic: null,
-    },
 };
 
 export function reactionSpec(reaction: AvatarReaction, character: SolonCharacter): ReactionSpec {

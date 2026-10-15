@@ -28,14 +28,6 @@ describe('ShareCardSolon character', () => {
         expect(queryByText(SOLON_CHARACTER_META[character].emoji)).toBeNull();
     });
 
-    it.each(SOLON_CHARACTER_ORDER.filter(c => !hasCharacterArt(c)))('keeps the emoji for %s, which has no art yet', (character) => {
-        const { queryByTestId, queryByText } = render(
-            <ShareCardSolon text="You can afford this." character={character} />,
-        );
-        expect(queryByTestId(`solon-avatar-${character}-idle`, { includeHiddenElements: true })).toBeNull();
-        expect(queryByText(SOLON_CHARACTER_META[character].emoji)).toBeTruthy();
-    });
-
     it('quotes the reply verbatim next to the character', () => {
         const { getByText } = render(<ShareCardSolon text="That's £41.20 you didn't need." character="wise_shifu" />);
         expect(getByText("That's £41.20 you didn't need.")).toBeTruthy();

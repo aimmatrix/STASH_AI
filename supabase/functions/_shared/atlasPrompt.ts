@@ -29,7 +29,7 @@ import {
 } from './conversationStyle.ts';
 import { DEFAULT_GEMINI_MODEL, FALLBACK_LITE_GEMINI_MODEL, GEMINI_SAFETY_SETTINGS, generationConfigFor, modelGeneration, type ThinkingLevel } from './geminiModel.ts';
 import { actionProposalRule, personaCore, personaIdentity } from './personaCore.ts';
-import { RECAP_REPETITION_RULE, characterIntensityBlock, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from './solonCharacters.ts';
+import { characterIntensityBlock, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from './solonCharacters.ts';
 import { extractStandingRequests, hasAddressBan, standingRequestsBlock, type HistoryTurn } from './standingRequests.ts';
 import type { ShoppingContextResolution } from './shoppingPlan.ts';
 import { BUDGET_MEALS_TOOL, isBudgetMealsRequest } from '../gemini-proxy/budgetMeals.ts';
@@ -744,7 +744,6 @@ TROUBLESHOOTING (use this when the user reports a problem):
 
     const roastCharacterBlock = roastMode
         ? solonCharacterBlock(solonCharacter, 'roast', characterOpts) + characterIntensityBlock(coachIntensity, 'roast')
-            + (solonCharacter === 'recap' ? RECAP_REPETITION_RULE : '')
         : '';
 
     const typeUnion = complaint ? '"chat" | "complaint"' : '"chat"';

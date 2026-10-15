@@ -50,9 +50,9 @@ describe('SolonCharacterAvatar', () => {
 
     const poses: AvatarPose[] = ['idle', 'listening', 'thinking', 'talking', 'offline'];
 
-    it('has art for every character except Recap', () => {
+    it('has art for every character', () => {
         for (const id of SOLON_CHARACTER_ORDER) {
-            expect(hasCharacterArt(id)).toBe(id !== 'recap');
+            expect(hasCharacterArt(id)).toBe(true);
         }
     });
 
@@ -83,11 +83,6 @@ describe('SolonCharacterAvatar', () => {
         const listening = getByTestId('solon-avatar-wise_shifu-listening', { includeHiddenElements: true });
         expect(listening.props.pointerEvents).toBe('box-only');
         expect(listening.props.onTouchStart).toBeDefined();
-    });
-
-    it('renders nothing for a character without art, so callers keep the orb', () => {
-        const { toJSON } = render(<SolonCharacterAvatar character="recap" pose="idle" />);
-        expect(toJSON()).toBeNull();
     });
 
     // The avatar's own timers: the 140 ms mouth frame and the 3.5 s+ blink wait.
