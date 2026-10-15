@@ -19,6 +19,11 @@ interface CategoryBudgetProgressProps {
     onEditPress?: () => void;
     /** A chip opens the editor on that category (falls back to onEditPress). */
     onEditCategory?: (category: string) => void;
+    /** The home hero's weekly safe-to-spend (lib/weeklySafeToSpend.ts). The category
+     *  bars only compare this week's spend with a flat share of each monthly limit,
+     *  so they can show room the pay cycle no longer has. When the hero's figure is
+     *  the lower one, the card says so instead of contradicting it. */
+    safeWeek?: { left: number; noAllowance: boolean } | null;
 }
 
 // No alarm red: a blown weekly budget is a plan problem, not a character
@@ -52,7 +57,7 @@ function weekRangeLabel(startISO: string | undefined, endISO: string | undefined
     }
 }
 
-export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, summary, onEditPress, onEditCategory }: CategoryBudgetProgressProps) {
+export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, summary, safeWeek, onEditPress, onEditCategory }: CategoryBudgetProgressProps) {
     const language = useUiLanguage();
     const money = (amount: number) => formatUiMoney(amount, currencyCode, language);
     // No budgets yet: don't vanish — EditBudgetModal is only reachable from
@@ -96,6 +101,11 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
     const expectedPct = Math.min(dayFraction * 100, 100);
     const totalColor = paceColor(totalSpent, totalLimit, dayFraction);
     const remaining = totalLimit - totalSpent;
+    // The hero is the one that decides what is safe to spend; the bars never overrule it.
+    const safeLeft = safeWeek && Number.isFinite(safeWeek.left)
+        ? (safeWeek.noAllowance ? 0 : Math.max(0, safeWeek.left))
+        : null;
+    const showSafeNote = safeLeft != null && remaining > 0 && safeLeft + 0.005 < remaining;
 
     return (
         <View style={styles.container}>
@@ -135,6 +145,11 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                                     ? translateUiString('{amount} left this week').replace('{amount}', money(remaining))
                                     : translateUiString('{amount} past the plan').replace('{amount}', money(Math.abs(remaining)))}
                             </Text>
+                            {showSafeNote && safeLeft != null ? (
+                                <Text style={styles.safeNote}>
+                                    {`${translateUiString('Weekly Safe to Spend')}: ${money(safeLeft)}`}
+                                </Text>
+                            ) : null}
                         </View>
                         {typeof daysLeft === 'number' && (
                             <View style={styles.daysPill}>
@@ -335,6 +350,12 @@ const styles = StyleSheet.create({
         color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
         marginTop: 3,
+    },
+    safeNote: {
+        fontSize: 12.5,
+        color: COLORS.on,
+        fontFamily: 'Inter_500Medium',
+        marginTop: 2,
     },
     daysPill: {
         alignItems: 'center',

@@ -3217,6 +3217,7 @@ export default function DashboardScreen() {
             currencySymbol={currencySymbol}
             currencyCode={currencyCode}
             summary={d.weeklyBudget}
+            safeWeek={d.weekly}
             onEditPress={handleOpenBudgetModal}
             onEditCategory={handleEditBudgetCategory}
           />
