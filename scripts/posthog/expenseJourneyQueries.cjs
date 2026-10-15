@@ -489,8 +489,8 @@ FROM (
     durability AS state,
     uniq(pid) AS people,
     count() AS n,
-    toUInt64(0) AS rows_lost_events,
-    toUInt64(0) AS sign_outs
+    toInt(0) AS rows_lost_events,
+    toInt(0) AS sign_outs
   FROM folded
   WHERE outcome IN ${SAVED}
   GROUP BY kind, state

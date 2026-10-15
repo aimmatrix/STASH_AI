@@ -830,7 +830,7 @@ function launchDashboardPlan({ registry, notInternal }) {
     key: 'launch',
     name: LAUNCH_DASHBOARD_NAME,
     description:
-      'Six questions about what students do in the app: where they spend time, what they do, what they tap, what they skip, what helps, what is not helping. Read top to bottom. Internal accounts excluded.',
+      'Six questions about what students do in the app: where they spend time, what they do, what they tap, what they skip, what helps, what is not helping. Read top to bottom. Real people in the app only: internal accounts, store test devices, development builds and the web Lab excluded.',
     pinned: true,
     items: [
       {
@@ -906,7 +906,7 @@ function launchDashboardPlan({ registry, notInternal }) {
       {
         name: 'Launch · Registered screens nobody opened (30d)',
         description:
-          'Routes in the feature registry with zero real screen views in 30 days (dev and internal accounts excluded). Each seen screen counts toward its longest matching route. Some are deep links or flows reached only from a push or email.',
+          'Routes in the feature registry with zero real screen views in 30 days (internal accounts, store test devices and dev builds excluded). Each seen screen counts toward its longest matching route. Some are deep links or flows reached only from a push or email.',
         hogql: unusedRoutesSql(p),
       },
       {

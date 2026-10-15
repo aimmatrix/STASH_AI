@@ -785,12 +785,12 @@ const LEGACY_TILES = {
  * analytics_schema 2 too; its queries stay, its descriptions get the prefix
  * here so launchQueries.cjs is unchanged.
  */
-const NO_LABELS_LAUNCH = 'internal filter only, with no app, environment, emulator or population labels (C5)';
+const NO_LABELS_LAUNCH = 'filters to app, production and real people (no store test devices), but has no population labels (C5)';
 const LAUNCH_LEGACY_TILES = {
   'Launch · Time on screen (14d)': [NO_LABELS_LAUNCH, SEE_HEALTH],
   'Launch · Sessions per week (last 4 weeks)': ['sessions count SDK lifecycle events as activity and differ in population from the headline (C20)', SEE_HEALTH],
   'Launch · Top screens by people (14d vs prior 14d)': [NO_LABELS_LAUNCH, SEE_HEALTH],
-  'Launch · Top events by people (14d)': ['counts server and web events beside app events, with no environment or population labels (C4, C5)', SEE_HEALTH],
+  'Launch · Top events by people (14d)': ['counts exposure events as use, with no population labels (C4, C5)', SEE_HEALTH],
   'Launch · Tap hotspots (14d)': [NO_LABELS_LAUNCH, SEE_HEALTH],
   'Launch · Rage taps (14d)': [NO_LABELS_LAUNCH, SEE_HEALTH],
   'Launch · Taps per screen view (14d)': [NO_LABELS_LAUNCH, SEE_HEALTH],
@@ -896,7 +896,9 @@ const V2_DASHBOARDS = [
  * create/verify paths already understand.
  */
 function launchDashboard() {
-  const plan = L.launchDashboardPlan({ registry, notInternal: NOT_INTERNAL });
+  // Same people as the weekly digest: also drops store test devices, dev builds
+  // and the web Lab (lib.cjs digestPopulationSql). Other dashboards keep NOT_INTERNAL.
+  const plan = L.launchDashboardPlan({ registry, notInternal: H.digestPopulationSql() });
   const tiles = plan.items.map((item) =>
     item.text ? { text: item.text } : { ...item, query: table(item.hogql) },
   );
