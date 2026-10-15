@@ -106,12 +106,29 @@ describe('the journey fold', () => {
   });
 
   it('decides offline durability from the final state per qk (res_n, then time) and items_queued', () => {
-    const j5 = EJ.CHARTS.J5();
+    // The full fold (J1-J4 and the scorecard).
+    const j2 = EJ.CHARTS.J2();
     expect(EJ.RESOLUTION_KEY).toBe('tuple(ifNull(toInt(properties.res_n), 0), timestamp)');
-    expect(j5).toContain(`argMax(coalesce(toString(properties.resolution), ''), ${EJ.RESOLUTION_KEY}) AS final_resolution`);
-    expect(j5).toContain("r.final_ts <= s.start_ts + INTERVAL 7 DAY");
-    expect(j5).toContain("ifNull(r.ok_n, 0) >= greatest(ifNull(e.end_items_queued, 0), 1), 'durable'");
-    expect(j5).toContain("s.start_ts > now() - INTERVAL 7 DAY, 'pending'");
+    expect(j2).toContain(`argMax(coalesce(toString(properties.resolution), ''), ${EJ.RESOLUTION_KEY}) AS final_resolution`);
+    expect(j2).toContain("r.final_ts <= s.start_ts + INTERVAL 7 DAY");
+    expect(j2).toContain("ifNull(r.ok_n, 0) >= greatest(ifNull(e.end_items_queued, 0), 1), 'durable'");
+    expect(j2).toContain("s.start_ts > now() - INTERVAL 7 DAY, 'pending'");
+  });
+
+  it('J5 folds durability in one scan with the same terminal, final state and ladder', () => {
+    const j5 = EJ.CHARTS.J5();
+    // One canonical events scan for the journeys (the full fold makes five).
+    expect(j5).not.toContain('FROM starts');
+    expect(j5.split('FROM events')).toHaveLength(5); // start_ids, jrows, disc, so
+    expect(j5).toContain(`argMinIf(coalesce(toString(properties.outcome), ''), ${EJ.TERMINAL_KEY}, event = 'expense_journey_ended') AS end_outcome`);
+    expect(j5).toContain(`argMaxIf(coalesce(toString(properties.resolution), ''), ${EJ.RESOLUTION_KEY}, event = 'offline_record_resolved') AS final_resolution`);
+    expect(j5).toContain('argMinIf(person_id, timestamp, event = \'expense_journey_started\' AND timestamp >= now() - INTERVAL 29 DAY AND timestamp < now() - INTERVAL 1 DAY) AS pid');
+    expect(j5).toContain("arrayCount(ts -> ts <= start_ts + INTERVAL 7 DAY, synced_ts) >= greatest(end_items_queued, 1), 'durable'");
+    expect(j5).toContain("start_ts > now() - INTERVAL 7 DAY, 'pending'");
+    // The population is a canonical start in the matured window, as in the full fold.
+    expect(j5).toContain("HAVING max(if(qk = '' AND starts_n > 0, 1, 0)) = 1");
+    // UNION ALL needs one type per column: Int64 `toInt(0)` against UInt64 counts fails (HTTP 500).
+    expect(j5).not.toContain('toInt(0)');
     // Discards are per sign-out, never joined to journeys.
     expect(j5).toContain("event = 'offline_queue_discarded'");
     expect(j5).toContain("event = 'sign_out'");

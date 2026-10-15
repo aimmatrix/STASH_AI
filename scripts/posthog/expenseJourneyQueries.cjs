@@ -35,6 +35,9 @@ const WINDOW_DAYS = 28;
 const SAVED = "('saved', 'partially_saved')";
 const ASSISTED = "('screenshot_scan', 'receipt_scan', 'voice_dictation')";
 const NOT_A_FAILURE = "('saved', 'partially_saved', 'duplicates_only')";
+/** Final resolutions of a queued row: on the server, or parked/removed on the device. */
+const SYNCED = "('synced', 'already_on_server')";
+const PARKED = "('parked', 'removed_by_user')";
 
 const prop = (name) => `toString(properties.${name})`;
 const propOr = (name, dflt = '') => `coalesce(toString(properties.${name}), ${H.sqlStr(dflt)})`;
@@ -201,8 +204,8 @@ function resolutionCtes(win) {
     `res AS (
   SELECT
     r.jid AS jid,
-    countIf(r.final_resolution IN ('synced', 'already_on_server') AND r.final_ts <= s.start_ts + INTERVAL 7 DAY) AS ok_n,
-    countIf(r.final_resolution IN ('parked', 'removed_by_user') AND r.origin != 'scanner_rejected') AS lost_n
+    countIf(r.final_resolution IN ${SYNCED} AND r.final_ts <= s.start_ts + INTERVAL 7 DAY) AS ok_n,
+    countIf(r.final_resolution IN ${PARKED} AND r.origin != 'scanner_rejected') AS lost_n
   FROM res_qk AS r
   INNER JOIN starts AS s ON s.jid = r.jid
   GROUP BY r.jid
@@ -211,14 +214,28 @@ function resolutionCtes(win) {
 }
 
 /**
- * One row per matured journey with its folded outcome and durability:
+ * A journey's durability:
  *   durable     saved/partially_saved AND (server_confirmed, or every queued
  *               row synced within 7 days and at least `items_queued` of them)
  *   pending     queued, nothing lost, unresolved, started < 7 days ago
  *   lost        a row parked/removed, or still unresolved at 7 days
  *   unknown     saved but persistence not reported
  *   not_saved   any other outcome (incl. abandoned_unreported)
+ * Every argument is a HogQL expression over the caller's columns, so the full
+ * fold and J5's single-scan fold share one ladder.
  */
+function durabilityExpr({ ended, outcome, persistence, lostN, okN, itemsQueued, startTs }) {
+  return `multiIf(
+      NOT (${ended}) OR ${outcome} NOT IN ${SAVED}, 'not_saved',
+      ${persistence} = 'server_confirmed', 'durable',
+      ${persistence} NOT IN ('local_queued', 'mixed'), 'unknown',
+      ${lostN} > 0, 'lost',
+      ${okN} >= greatest(${itemsQueued}, 1), 'durable',
+      ${startTs} > now() - INTERVAL 7 DAY, 'pending',
+      'lost')`;
+}
+
+/** One row per matured journey with its folded outcome and durability (`durabilityExpr`). */
 function foldedCte() {
   const ended = 'ifNull(e.has_end, 0) = 1';
   return `folded AS (
@@ -234,14 +251,15 @@ function foldedCte() {
     if(${ended}, e.end_method, '') AS method,
     if(${ended}, e.end_persistence, 'none') AS persistence,
     if(${ended}, '', multiIf(ifNull(t.has_save, 0) = 1, 'saving', ifNull(t.has_capture, 0) = 1, 'capture', 'entry')) AS furthest_stage,
-    multiIf(
-      NOT (${ended}) OR e.end_outcome NOT IN ${SAVED}, 'not_saved',
-      e.end_persistence = 'server_confirmed', 'durable',
-      e.end_persistence NOT IN ('local_queued', 'mixed'), 'unknown',
-      ifNull(r.lost_n, 0) > 0, 'lost',
-      ifNull(r.ok_n, 0) >= greatest(ifNull(e.end_items_queued, 0), 1), 'durable',
-      s.start_ts > now() - INTERVAL 7 DAY, 'pending',
-      'lost') AS durability
+    ${durabilityExpr({
+      ended,
+      outcome: 'e.end_outcome',
+      persistence: 'e.end_persistence',
+      lostN: 'ifNull(r.lost_n, 0)',
+      okN: 'ifNull(r.ok_n, 0)',
+      itemsQueued: 'ifNull(e.end_items_queued, 0)',
+      startTs: 's.start_ts',
+    })} AS durability
   FROM starts AS s
   LEFT JOIN ends AS e ON e.jid = s.jid
   LEFT JOIN touch AS t ON t.jid = s.jid
@@ -252,6 +270,91 @@ function foldedCte() {
 /** Every CTE of the fold, in dependency order. */
 function foldCtes(win, opts = {}) {
   return [startsCte(win, opts), endsCte(win), touchCte(win), ...resolutionCtes(win), foldedCte()];
+}
+
+/**
+ * The fold J5 needs (jid, pid, outcome, persistence, durability) in ONE scan of
+ * events instead of `foldCtes`' five. HogQL inlines a CTE at every reference,
+ * so the full fold re-runs `starts` (a scan plus the persons subquery of the
+ * canonical filter) for each lookup and join; on 16 Oct 2026 that put J5 at
+ * PostHog's ~11 s limit with only 40 journey events in the window.
+ *
+ * Same definitions as `foldCtes`: starts in the matured window, the terminal by
+ * TERMINAL_KEY, each qk's final state by RESOLUTION_KEY, all through the
+ * canonical filter. `start_ids` only narrows the lookup scan; the population
+ * is the HAVING (a canonical start in the window), as `starts` is in the fold.
+ * Stage 1 groups by (jid, qk): started/ended rows share qk '', every queued
+ * row its own qk. Stage 2 folds those groups into one row per journey.
+ */
+function durabilityFoldCtes(win) {
+  const W = windows(win);
+  const started = `event = 'expense_journey_started' AND ${W.start}`;
+  const ended = "event = 'expense_journey_ended'";
+  const resolved = "event = 'offline_record_resolved'";
+  const term = (expr, alias) => `argMinIf(${expr}, ${TERMINAL_KEY}, ${ended}) AS ${alias}`;
+  const fin = (expr, alias) => `argMaxIf(${expr}, ${RESOLUTION_KEY}, ${resolved}) AS ${alias}`;
+  const own = (cond) => `qk = '' AND ${cond} > 0`;
+  return [
+    `start_ids AS (
+  SELECT ${prop('journey_id')} AS jid
+  FROM events
+  WHERE event = 'expense_journey_started'
+    AND ${W.start}
+    AND notEmpty(${propOr('journey_id')})
+)`,
+    `jrows AS (
+  SELECT
+    ${prop('journey_id')} AS jid,
+    if(${resolved}, ${prop('qk')}, '') AS qk,
+    countIf(${started}) AS starts_n,
+    argMinIf(person_id, timestamp, ${started}) AS pid,
+    minIf(timestamp, ${started}) AS start_ts,
+    countIf(${ended}) AS ends_n,
+    ${term(propOr('outcome'), 'end_outcome')},
+    ${term(propOr('persistence'), 'end_persistence')},
+    ${term(propInt('items_queued', 0), 'end_items_queued')},
+    ${fin(propOr('resolution'), 'final_resolution')},
+    ${fin(propOr('origin'), 'origin')},
+    ${fin('timestamp', 'final_ts')}
+  FROM events
+  WHERE (event IN ('expense_journey_started', 'expense_journey_ended') OR (${resolved} AND notEmpty(${propOr('qk')})))
+    AND ${W.lookup(`${prop('journey_id')} IN (SELECT jid FROM start_ids)`)}
+    AND ${H.canonicalFilterSql()}
+  GROUP BY jid, qk
+)`,
+    `journeys AS (
+  SELECT
+    jid,
+    anyIf(pid, ${own('starts_n')}) AS pid,
+    anyIf(start_ts, ${own('starts_n')}) AS start_ts,
+    max(if(${own('ends_n')}, 1, 0)) AS has_end,
+    anyIf(end_outcome, ${own('ends_n')}) AS end_outcome,
+    anyIf(end_persistence, ${own('ends_n')}) AS end_persistence,
+    anyIf(end_items_queued, ${own('ends_n')}) AS end_items_queued,
+    groupArrayIf(final_ts, qk != '' AND final_resolution IN ${SYNCED}) AS synced_ts,
+    countIf(qk != '' AND final_resolution IN ${PARKED} AND origin != 'scanner_rejected') AS lost_n
+  FROM jrows
+  GROUP BY jid
+  HAVING max(if(${own('starts_n')}, 1, 0)) = 1
+)`,
+    `folded AS (
+  SELECT
+    jid,
+    pid,
+    if(has_end = 1, end_outcome, 'abandoned_unreported') AS outcome,
+    if(has_end = 1, end_persistence, 'none') AS persistence,
+    ${durabilityExpr({
+      ended: 'has_end = 1',
+      outcome: 'end_outcome',
+      persistence: 'end_persistence',
+      lostN: 'lost_n',
+      okN: 'arrayCount(ts -> ts <= start_ts + INTERVAL 7 DAY, synced_ts)',
+      itemsQueued: 'end_items_queued',
+      startTs: 'start_ts',
+    })} AS durability
+  FROM journeys
+)`,
+  ];
 }
 
 const withCtes = (ctes) => `WITH\n${ctes.join(',\n')}`;
@@ -456,11 +559,14 @@ LIMIT 200`;
 /**
  * J5: offline durability of saved journeys (people and journeys per state),
  * plus queue discards per sign-out (discards are not joined to journeys).
+ * Reads the single-scan `durabilityFoldCtes`, not the full fold (see there).
+ * The zero literals stay plain `0`: `toInt(0)` is Int64, which has no common
+ * type with the discard side's UInt64 counts, and the UNION fails (HTTP 500).
  */
 function offlineDurabilitySql() {
   const W = maturedWindowSql();
   return `${withCtes([
-    ...foldCtes(),
+    ...durabilityFoldCtes(),
     `disc AS (
   SELECT
     ${propOr('reason')} AS reason,
@@ -489,8 +595,8 @@ FROM (
     durability AS state,
     uniq(pid) AS people,
     count() AS n,
-    toInt(0) AS rows_lost_events,
-    toInt(0) AS sign_outs
+    0 AS rows_lost_events,
+    0 AS sign_outs
   FROM folded
   WHERE outcome IN ${SAVED}
   GROUP BY kind, state
@@ -1050,6 +1156,7 @@ module.exports = {
   maturedWindowSql,
   lookupWindowSql,
   foldCtes,
+  durabilityFoldCtes,
   completionByEntrySql,
   outcomeFoldSql,
   failuresByErrorCodeSql,
