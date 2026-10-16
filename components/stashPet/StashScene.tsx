@@ -11,6 +11,7 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef,
 import { AppState, NativeModules, StyleSheet, TurboModuleRegistry, UIManager, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Text } from '../Text';
 import type { StashLife, StashLook, StashMood, StashStage } from '../../lib/stashPet/catalog';
+import type { StashBody } from '../../lib/stashPet/habits';
 import { STASH_SCENE_HTML } from '../../lib/stashPet/sceneHtml.generated';
 import { StashFlat } from './StashFlat';
 
@@ -23,7 +24,7 @@ export type StashSceneEvent =
     | { type: 'error'; reason: string };
 
 export interface StashSceneHandle {
-    /** One-off effect: buy, earn, cheer, wave, spin, surprise, shake. */
+    /** One-off effect: buy, earn, cheer, wave, spin, surprise, shake, dance, gym, munch, cross, buzz, flex, bags. */
     fx: (name: string, extra?: Record<string, unknown>) => void;
     focus: (kind: 'all' | 'head' | 'body' | 'back') => void;
     requestFaceThumbs: (led: string) => void;
@@ -32,6 +33,8 @@ export interface StashSceneHandle {
 interface Props {
     look: StashLook;
     status: StashSceneStatus;
+    /** How the user's spending habits show on Stash (lib/stashPet/habits.ts). */
+    body?: StashBody;
     /** Which slot was just changed, so the camera glides to it. */
     lastSlot?: string | null;
     lastKind?: string | null;
@@ -71,7 +74,7 @@ export function canShowStash3D(): boolean {
 }
 
 export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScene(
-    { look, status, lastSlot, lastKind, sound = true, onEvent, style, accessibilityLabel },
+    { look, status, body, lastSlot, lastKind, sound = true, onEvent, style, accessibilityLabel },
     ref,
 ) {
     const WebView = loadWebView();
@@ -81,8 +84,8 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     const [ready, setReady] = useState(false);
     const [failed, setFailed] = useState(false);
     const focused = useIsFocused();
-    const latest = useRef({ look, status, sound });
-    latest.current = { look, status, sound };
+    const latest = useRef({ look, status, sound, body });
+    latest.current = { look, status, sound, body };
 
     const send = useCallback((msg: Record<string, unknown>) => {
         if (!booted.current || !web.current) { queue.current.push(msg); return; }
@@ -107,6 +110,12 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         if (firstStatus.current) { firstStatus.current = false; return; }
         send({ type: 'status', status });
     }, [status.stage, status.life, status.mood, send]); // eslint-disable-line react-hooks/exhaustive-deps
+    const firstBody = useRef(true);
+    useEffect(() => {
+        if (firstBody.current) { firstBody.current = false; return; }
+        if (body) send({ type: 'body', body });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [JSON.stringify(body)]);
     useEffect(() => { send({ type: 'sound', on: sound }); }, [sound, send]);
 
     // Stop drawing when nobody can see it: off screen or the app in the background.
@@ -121,9 +130,9 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         try { msg = JSON.parse(e.nativeEvent.data); } catch { return; }
         if (msg.type === 'booted') {
             booted.current = true;
-            const { look: l, status: s, sound: so } = latest.current;
-            web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'init', look: l, status: s, sound: so })});true;`);
-            const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status');
+            const { look: l, status: s, sound: so, body: b } = latest.current;
+            web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'init', look: l, status: s, sound: so, body: b })});true;`);
+            const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status' && m.type !== 'body');
             pending.forEach((m) => web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify(m)});true;`));
             return;
         }

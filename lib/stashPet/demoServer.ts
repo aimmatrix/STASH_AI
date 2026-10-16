@@ -4,7 +4,8 @@
 // (lib/stashPet/api.ts); a release build never reaches it. The real rules live
 // in supabase/migrations/20261016120000_stash_pet.sql and its smoke test.
 //
-// EXPO_PUBLIC_STASH_PET_DEMO = 1 | baby | low | glitch | critical | dead | new
+// EXPO_PUBLIC_STASH_PET_DEMO = 1 | baby | low | glitch | critical | dead | new | foodie | saver
+//   foodie: eats out a lot, buys coffee, over budget; saver: saving, under budget
 
 import { ALL_ITEMS, itemKey, stageForLifetime, type StashStage } from './catalog';
 
@@ -31,9 +32,16 @@ function state(extra: Row = {}): Row {
     return {
         balance: pet.balance, lifetime: pet.lifetime, stage: stageForLifetime(pet.lifetime), look: pet.look,
         dead: pet.dead, days_since_log: pet.days, reboots: pet.reboots, owned: [...pet.owned],
-        logged_today: pet.loggedToday, goal_today: false, ...extra,
+        logged_today: pet.loggedToday, goal_today: false, habits: { ...habits }, ...extra,
     };
 }
+
+// Spending habits (stash_pet_habits in 20261016140000_stash_pet_habits.sql), per scenario.
+const habits = scenario === 'foodie'
+    ? { meals_out: 12, coffees: 8, shopping: 4, going_out: 3, subs: 5, saves: 0, gym_week: 0, gym_today: false, week_spent: 164, week_budget: 120, week_days: 5 }
+    : scenario === 'saver'
+        ? { meals_out: 1, coffees: 1, shopping: 0, going_out: 1, subs: 2, saves: 5, gym_week: 0, gym_today: false, week_spent: 38, week_budget: 120, week_days: 5 }
+        : { meals_out: 6, coffees: 4, shopping: 3, going_out: 2, subs: 4, saves: 2, gym_week: 0, gym_today: false, week_spent: 88, week_budget: 120, week_days: 5 };
 
 let synced = false;
 export async function demoRpc(fn: string, args?: Row): Promise<Row> {
@@ -55,6 +63,14 @@ export async function demoRpc(fn: string, args?: Row): Promise<Row> {
         return { ok: true, price: p, ...state() };
     }
     if (fn === 'stash_pet_set_look') { pet.look = (args?.p_look as Row) ?? pet.look; return { ok: true, ...state() }; }
+    if (fn === 'stash_pet_gym') {
+        if (pet.dead) return { ok: false, error: 'shut_down' };
+        if (stageForLifetime(pet.lifetime) === 'baby') return { ok: false, error: 'too_young', needs: 'kid' };
+        if (habits.gym_today) return { ok: false, error: 'already_today', ...state() };
+        if (pet.balance < 25) return { ok: false, error: 'not_enough_points', short_by: 25 - pet.balance };
+        pet.balance -= 25; habits.gym_week += 1; habits.gym_today = true;
+        return { ok: true, price: 25, ...state() };
+    }
     if (fn === 'stash_pet_reboot') {
         if (!pet.dead) return { ok: false, error: 'not_shut_down', ...state() };
         const lost = pet.balance;

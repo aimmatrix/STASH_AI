@@ -784,6 +784,18 @@ export const CANONICAL_EVENTS = {
       reboots: { t: 'int', min: 1, max: 1000, req: true },
     },
   },
+  stash_gym: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q3', 'Q5'],
+    decision: 'Do people spend points working off their eating-out habit, and does eating out then fall',
+    fires_on: 'The server confirmed a gym session (25 points, once a day).',
+    props: {
+      stage: { t: 'enum', values: STASH_STAGES, req: true },
+      meals_out: { t: 'int', min: 0, max: 200, req: true },
+    },
+  },
 } as const satisfies { readonly [name: string]: CanonicalSpec };
 
 export type CanonicalEventName = keyof typeof CANONICAL_EVENTS;

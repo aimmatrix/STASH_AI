@@ -279,7 +279,8 @@ function drawFace(c, W, H, p) {
   const openSmile = (w, d) => { c.beginPath(); c.moveTo(mx - w * u, my - 8 * u); c.quadraticCurveTo(mx, my + d * u, mx + w * u, my - 8 * u); c.closePath(); c.fill(); };
   const arcEye = (x, y, r, lw) => { c.lineWidth = lw * u; c.beginPath(); c.arc(x, y + r * 0.45 * u, r * u, Math.PI * 1.12, Math.PI * 1.88); c.stroke(); };
   const hl = (x, y, r) => { c.save(); c.shadowBlur = 0; c.fillStyle = 'rgba(255,255,255,0.92)'; circ(x * u, y * u, r * u); c.restore(); };
-  const cheeks = (a = 0.42) => { c.save(); c.shadowBlur = 0; c.fillStyle = `rgba(251,113,133,${a})`; c.beginPath(); c.ellipse(90 * u + ox * 0.5, 240 * u + oy * 0.5, 34 * u, 18 * u, 0, 0, Math.PI * 2); c.ellipse(422 * u + ox * 0.5, 240 * u + oy * 0.5, 34 * u, 18 * u, 0, 0, Math.PI * 2); c.fill(); c.restore(); };
+  const ch = 1 + (p.chub || 0) * 0.7; // eating out puffs the cheeks out
+  const cheeks = (a = 0.42) => { c.save(); c.shadowBlur = 0; c.fillStyle = `rgba(251,113,133,${Math.min(0.85, a * (1 + (p.chub || 0) * 0.5))})`; c.beginPath(); c.ellipse(90 * u + ox * 0.5, 240 * u + oy * 0.5, 34 * u * ch, 18 * u * ch, 0, 0, Math.PI * 2); c.ellipse(422 * u + ox * 0.5, 240 * u + oy * 0.5, 34 * u * ch, 18 * u * ch, 0, 0, Math.PI * 2); c.fill(); c.restore(); };
   const cracks = (a) => { c.save(); c.shadowBlur = 0; c.strokeStyle = `rgba(226,232,240,${a})`; c.lineWidth = 5 * u; c.beginPath(); c.moveTo(430 * u, 0); c.lineTo(388 * u, 72 * u); c.lineTo(428 * u, 124 * u); c.lineTo(356 * u, 206 * u); c.lineTo(386 * u, 300 * u); c.moveTo(388 * u, 72 * u); c.lineTo(318 * u, 60 * u); c.moveTo(428 * u, 124 * u); c.lineTo(500 * u, 150 * u); c.moveTo(356 * u, 206 * u); c.lineTo(300 * u, 236 * u); c.stroke(); c.restore(); };
 
 
@@ -417,6 +418,19 @@ function drawFace(c, W, H, p) {
     case 'surprised':
       eye(x1, ey - 6 * u, () => { circ(0, 0, 40 * u); hl(-12, -14, 11); }); eye(x2, ey - 6 * u, () => { circ(0, 0, 40 * u); hl(-12, -14, 11); });
       c.lineWidth = 14 * u; c.beginPath(); c.ellipse(mx, my + 12 * u, 20 * u, 26 * u, 0, 0, Math.PI * 2); c.stroke(); break;
+    case 'angry': // brows down in a V, narrowed eyes, a frown
+      c.lineWidth = 17 * u; c.beginPath(); c.moveTo(x1 - 46 * u, ey - 44 * u); c.lineTo(x1 + 36 * u, ey - 12 * u); c.moveTo(x2 + 46 * u, ey - 44 * u); c.lineTo(x2 - 36 * u, ey - 12 * u); c.stroke();
+      [x1, x2].forEach((x) => { c.beginPath(); c.arc(x, ey + 8 * u, 30 * u, 0, Math.PI); c.closePath(); c.fill(); });
+      c.lineWidth = 18 * u; c.beginPath(); c.moveTo(mx - 50 * u, my + 26 * u); c.quadraticCurveTo(mx, my - 18 * u, mx + 50 * u, my + 26 * u); c.stroke(); break;
+    case 'stuffed': // so full: eyes shut happy, cheeks puffed out, a tiny 'o'
+      c.lineWidth = 18 * u; [x1, x2].forEach((x) => { c.beginPath(); c.arc(x, ey + 18 * u, 34 * u, Math.PI * 1.15, Math.PI * 1.85); c.stroke(); });
+      c.lineWidth = 12 * u; c.beginPath(); c.ellipse(mx, my + 8 * u, 13 * u, 15 * u, 0, 0, Math.PI * 2); c.stroke();
+      c.save(); c.shadowBlur = 0; c.fillStyle = 'rgba(251,113,133,0.75)'; c.beginPath(); c.ellipse(96 * u, 236 * u, 48 * u, 30 * u, 0, 0, Math.PI * 2); c.ellipse(416 * u, 236 * u, 48 * u, 30 * u, 0, 0, Math.PI * 2); c.fill(); c.restore(); break;
+    case 'buzzed': { // too much coffee: huge eyes with tiny pupils that won't sit still, a wobbly grin
+      const jx = Math.sin((p.t || 0) * 61) * 4 * u, jy = Math.cos((p.t || 0) * 53) * 3 * u;
+      [x1, x2].forEach((x) => { c.lineWidth = 12 * u; c.beginPath(); c.arc(x + jx, ey + jy, 46 * u, 0, Math.PI * 2); c.stroke(); circ(x + jx * 2, ey + jy * 2, 13 * u); });
+      c.lineWidth = 12 * u; c.beginPath(); for (let i = 0; i <= 8; i++) { const xx = mx - 56 * u + i * 14 * u, yy = my + 8 * u + (i % 2 ? -9 : 9) * u; if (i) c.lineTo(xx, yy); else c.moveTo(xx, yy); } c.stroke(); break;
+    }
     default: // dots
       eye(x1, ey, () => circ(0, 0, 36 * u)); eye(x2, ey, () => circ(0, 0, 36 * u)); smile(52, 42, 20); cheeks();
   }
@@ -1435,7 +1449,8 @@ function applyLook() {
   lookTargets.sleeve = new THREE.Color(sleeve || sd.shell);
   lookTargets.fore = new THREE.Color(longSleeve ? sleeve : sd.shell); lookTargets.longSleeve = longSleeve;
   setFabric(M.sleeve, !!sleeve); setFabric(M.fore, longSleeve);
-  [armL, armR].forEach((a) => { const k = sleeve ? 1.13 : 1, k2 = longSleeve ? 1.1 : 1; a.upper.scale.set(k, 1, k); a.fore.scale.set(k2, 1, k2); });
+  const k = sleeve ? 1.13 : 1, k2 = longSleeve ? 1.1 : 1; state._armK = { k, k2 }; // arm thickness; saving thickens it further in updateBody
+  [armL, armR].forEach((a) => { a.upper.scale.set(k, 1, k); a.fore.scale.set(k2, 1, k2); });
   lookTargets.leg = new THREE.Color(sd.shade);
   // antenna hidden by some hats
   const hatId = usable('hat') ? state.wear.hat : null;
@@ -1538,6 +1553,12 @@ const SFX = {
   boot() { [262, 392, 523, 784].forEach((f, i) => tone(f, 0.2, { vol: 0.08, delay: 0.2 + i * 0.13 })); },
   charge() { tone(200, 1.2, { type: 'sawtooth', vol: 0.03, slide: 4.5 }); },
   snore() { tone(130, 0.7, { vol: 0.05, slide: 0.8, attack: 0.2 }); },
+  grr() { tone(110, 0.32, { type: 'sawtooth', vol: 0.05, slide: 0.8 }); tone(140, 0.22, { type: 'sawtooth', vol: 0.035, delay: 0.12, slide: 0.7 }); },
+  thud() { tone(70, 0.18, { type: 'sine', vol: 0.12, slide: 0.6 }); },
+  burp() { tone(120, 0.26, { type: 'sawtooth', vol: 0.05, slide: 0.65 }); tone(95, 0.18, { type: 'triangle', vol: 0.05, delay: 0.1, slide: 0.8 }); },
+  chomp() { tone(260, 0.05, { type: 'square', vol: 0.03 }); tone(200, 0.06, { type: 'square', vol: 0.025, delay: 0.06 }); },
+  ding() { tone(1568, 0.12, { type: 'sine', vol: 0.03 }); tone(2093, 0.16, { type: 'sine', vol: 0.025, delay: 0.08 }); },
+  lift() { tone(330, 0.1, { type: 'triangle', vol: 0.05, slide: 1.4 }); },
   shutter() { tone(2600, 0.025, { type: 'square', vol: 0.05 }); tone(900, 0.05, { type: 'square', vol: 0.045, delay: 0.05, slide: 0.6 }); },
   giggle() { [700, 820, 700, 900].forEach((f, i) => tone(f, 0.07, { type: 'triangle', vol: 0.06, delay: i * 0.075 })); },
   whoosh() { tone(300, 0.5, { type: 'sine', vol: 0.05, slide: 3 }); },
@@ -1575,6 +1596,7 @@ const POSES = {
   hold: { lz: -0.5, lx: -0.2, lez: 0.08, lex: -1.25 },
   holdLow: { lz: -0.5, lx: -0.08, lez: 0.08, lex: -0.9 },
   cheer: { lz: -2.0, lx: 0, lez: -0.4, lex: 0, rz: 2.0, rx: 0, rez: 0.4, rex: 0, swing: 0.14 },
+  hips: { lz: -0.95, lx: 0.12, lez: 1.75, lex: 0.25, rz: 0.95, rx: 0.12, rez: -1.75, rex: 0.25 },
   worried: { lz: -0.25, lx: -0.6, lez: 0.5, lex: -0.7, rz: 0.25, rx: -0.6, rez: -0.5, rex: -0.7 },
   low: { lz: -0.36, lx: 0.06, lez: 0.14, lex: 0, rz: 0.36, rx: 0.06, rez: -0.14, rex: 0 },
   critical: { lz: -0.38, lx: 0, lez: 0.16, lex: -0.05, rz: 0.6, rx: 0.12, rez: -0.25, rex: 0 },
@@ -1594,6 +1616,7 @@ function poseTarget(t) {
   else if (L === 'low') p = { ...P('low'), lean: 0, headZ: 0.05 * Math.sin(t * 0.8), headX: 0.16 };
   else if (state.mood === 'cheer') { const w = Math.sin(t * 9) * POSES.cheer.swing; p = { ...P('cheer'), lean: 0, headZ: Math.sin(t * 4.5) * 0.05, headX: -0.06 }; p.lz -= w; p.lez += w; p.rz += w; p.rez -= w; }
   else if (state.mood === 'worried') p = { ...P('worried'), lean: 0, headZ: Math.sin(t * 13) * 0.012, headX: 0.06 };
+  else if (state.mood === 'angry') p = { ...P('hips'), lean: 0, headZ: Math.sin(t * 1.6) * 0.025, headX: 0.09 }; // hands on hips
   else if (stage === 'teen' || stage === 'grown') { const w = POSES.wave; p.rz = w.rz; p.rx = w.rx; p.rez = w.rez + Math.sin(t * 7.5) * w.swing; p.rex = w.rex; }
   if (hold) Object.assign(p, L === 'low' || L === 'critical' ? POSES.holdLow : POSES.hold);
   if (anim.wave > 0 && !decay) { const w = POSES.wave; p.rz = w.rz; p.rx = w.rx; p.rez = w.rez + Math.sin(t * 15) * (w.swing + 0.06); p.rex = w.rex; }
@@ -1619,6 +1642,7 @@ function faceParams(t) {
   if (act.face && L === 'ok') return { expr: act.face, col: led, glow: 1.1, blink: act.face === 'sip' || act.face === 'content' || act.face === 'yawn' ? 0 : anim.blink, lx: anim.look.x, ly: anim.look.y, t };
   if (L === 'low') return { expr: 'sleepy', col: mixHex(led, '#0b1220', 0.45), glow: 0.5, lx: anim.look.x * 0.4, ly: anim.look.y * 0.4, t };
   if (state.mood === 'worried') { expr = 'worried'; led = '#fbbf24'; }
+  else if (state.mood === 'angry') { expr = 'angry'; led = '#fb923c'; }
   else if (state.mood === 'cheer') expr = 'cheer';
   else if (anim.idleFace && anim.idleFaceT > 0) expr = anim.idleFace; // a little flash of personality
   // animated faces redraw every frame tick
@@ -1632,6 +1656,8 @@ function effectiveLed() {
   if (L === 'critical') return '#f87171';
   if (L === 'glitch') return '#fbbf24';
   if (state.mood === 'worried' && L !== 'low') return '#fbbf24';
+  if (state.mood === 'angry' && L === 'ok') return '#fb923c'; // cross: an orange-red glow
+  if (L === 'ok' && bodyNow.party > 0.3) return mixHex(ledHex(), '#' + new THREE.Color().setHSL((anim.t * 0.35) % 1, 0.9, 0.6).getHexString(), Math.min(1, bodyNow.party)); // party lights
   return ledHex();
 }
 
@@ -1647,7 +1673,7 @@ function setStatus(next, quiet) {
   const prevStage = state.stage, prevLife = state.life;
   const stage = STAGES.includes(next.stage) ? next.stage : prevStage;
   const life = LIVES.includes(next.life) ? next.life : prevLife;
-  const mood = ['happy', 'worried', 'cheer'].includes(next.mood) ? next.mood : state.mood;
+  const mood = ['happy', 'worried', 'cheer', 'angry'].includes(next.mood) ? next.mood : state.mood;
   state.stage = stage; state.life = life; state.mood = life === 'dead' ? 'happy' : mood;
   anim.crt = 0; anim.crtOn = false;
   if (quiet) { if (life === 'dead') { anim.plant = 1; anim.deadAt = -10; } applyLook(); return; }
@@ -1678,6 +1704,8 @@ const act = { name: null, t: 0, dur: 0, rightUpright: 0, fired: {}, lastBeat: -1
 const smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 const window01 = (u, a, b) => (u <= a || u >= b ? 0 : 1); // inside [a, b]
 const envelope = (u, a = 0.18, b = 0.2) => (u < a ? smooth(u / a) : u > 1 - b ? smooth((1 - u) / b) : 1);
+const tummyReach = () => -0.8 - 0.45 * bodyNow.round - (state.wear.bag === 'bumbag' ? 0.35 : 0) - (state.wear.top && TOPS[state.wear.top] && TOPS[state.wear.top].puffy ? 0.15 : 0);
+const freeArms = (q) => { if (!state._held) return q; const o = { ...q }; ['lz', 'lx', 'lez', 'lex'].forEach((k) => delete o[k]); return o; }; // the holding arm keeps its hold
 const mixPose = (p, q, e) => { for (const k in q) if (typeof q[k] === 'number' && typeof p[k] === 'number') p[k] = lerp(p[k], q[k], e); };
 const DRINKS = new Set(['matcha', 'boba', 'coffee']);
 const ACTIONS = {
@@ -1812,6 +1840,98 @@ const ACTIONS = {
     },
     end: () => { const ph = built.get('phone'); if (ph) { ph.userData.took = false; if (ph.userData.drawScreen) ph.userData.drawScreen(0); } },
   },
+  // a meal out: grab a burger, chomp it down, rub the belly, burp
+  munch: {
+    dur: 4.4,
+    pose: (u, p) => {
+      const e = envelope(u, 0.14, 0.18), eating = u < 0.64, rub = smooth((u - 0.66) / 0.1) * e;
+      mixPose(p, { rz: 0.2, rx: -1.72, rez: -0.5, rex: -0.62, headX: 0.24, headZ: -0.08 }, e * (eating ? 1 : 0));
+      mixPose(p, { rz: 0.42, rx: tummyReach(), rez: -0.7, rex: -0.35, headX: 0.04 }, rub);
+      if (eating) p.rex += Math.sin(act.t * 20) * 0.04 * e; // little bites
+      act.rightUpright = eating ? e : 0;
+      if (act.once('grab', u > 0.05)) { setGrip(armR, 'pinch', 0.09, { dy: 0.035 }); burger.scale.setScalar(1); burger.visible = true; } // held up between thumb and fingers
+      const bite = Math.floor(act.t / 0.42);
+      if (u > 0.24 && eating && act.once('bite' + bite, true)) { SFX.chomp(); burger.scale.multiplyScalar(0.85); burger.getWorldPosition(tmpV); for (let i = 0; i < 3; i++) emit('glow', tmpV.clone(), { v: new THREE.Vector3(rand(-0.3, 0.3), rand(0, 0.3), rand(0.1, 0.4)), g: 1.6, size: 0.025, life: 0.7, color: 0xf59e0b }); }
+      if (act.once('gone', u > 0.64)) { burger.visible = false; setGrip(armR, 'open'); }
+      if (act.once('burp', u > 0.84)) { SFX.burp(); anim.puff = 1; headG.getWorldPosition(tmpV); emit('glow', tmpV.clone().add(new THREE.Vector3(0, -0.1, 0.6)), { v: new THREE.Vector3(0, 0.3, 0.2), size: 0.16, grow: 1.6, life: 1, color: 0xe2e8f0 }); }
+      act.face = u < 0.2 ? 'big' : eating ? 'kawaii' : 'stuffed';
+    },
+    cleanup: () => { if (burger.visible) { burger.visible = false; setGrip(armR, 'open'); } },
+  },
+  // saving makes Stash strong: a double biceps flex
+  flex: {
+    dur: 2.4,
+    pose: (u, p) => {
+      const e = envelope(u, 0.2, 0.25);
+      mixPose(p, freeArms({ lz: -1.3, lx: -0.25, lez: -1.75, lex: -0.2, rz: 1.3, rx: -0.25, rez: 1.75, rex: -0.2, headX: -0.06 }), e);
+      act.rightUpright = e;
+      act.face = u > 0.18 && u < 0.86 ? 'smirk' : null;
+      if (act.once('pow', u > 0.32)) { SFX.up(); burst('star', 8); anim.bounceV += 0.6; }
+    },
+  },
+  // the gym: sweatband on, hammer curls with a dumbbell in each hand, sweat, then a flex
+  gym: {
+    dur: 7,
+    pose: (u, p) => {
+      const e = envelope(u, 0.08, 0.12), work = u < 0.8 ? 1 : 0, show = smooth((u - 0.8) / 0.06) * e;
+      const rep = Math.sin(act.t * 4.4), cl = Math.max(0, rep) * work, cr = Math.max(0, -rep) * work;
+      mixPose(p, { lz: -0.46, lx: -0.12 - 0.5 * cl, lez: 0.14, lex: -0.2 - 1.75 * cl, rz: 0.46, rx: -0.12 - 0.5 * cr, rez: -0.14, rex: -0.2 - 1.75 * cr, headX: 0.06, headZ: (cr - cl) * 0.05 }, e * (1 - show));
+      mixPose(p, { lz: -1.3, lx: -0.25, lez: -1.75, lex: -0.2, rz: 1.3, rx: -0.25, rez: 1.75, rex: -0.2, headX: -0.06 }, show);
+      act.rightUpright = e;
+      act.bob = -0.015 * (cl + cr) * e;
+      if (act.once('kit', u > 0.03)) gymKit(true);
+      const n = Math.floor((act.t * 4.4) / Math.PI);
+      if (work && u > 0.08 && act.once('rep' + n, true)) { SFX.lift(); if (n % 2 && n > 2) sweat(); }
+      act.face = u < 0.3 ? 'calm' : u < 0.8 ? 'squint' : 'smirk';
+      if (act.once('pow', u > 0.84)) { SFX.up(); burst('star', 10); anim.bounceV += 0.7; }
+    },
+    cleanup: () => { if (dumbbells[0].visible) gymKit(false); }, // also when the gym is cut short
+  },
+  // a full belly gets a pat
+  belly: {
+    dur: 2.6,
+    pose: (u, p, t) => {
+      const e = envelope(u, 0.2, 0.25), held = !!state._held;
+      const fw = tummyReach(); // a rounder tummy (or a belt bag) sits further forward
+      mixPose(p, { rz: 0.42, rx: fw, rez: -0.7 + Math.sin(t * 9) * 0.1, rex: -0.35, headX: 0.12 }, e);
+      if (!held) mixPose(p, { lz: -0.42, lx: fw, lez: 0.7 - Math.sin(t * 9) * 0.1, lex: -0.35 }, e);
+      act.face = u > 0.15 && u < 0.85 ? 'stuffed' : null;
+      if (act.once('burp', u > 0.6) && Math.random() < 0.6) SFX.burp();
+    },
+  },
+  // over budget: a cross little stomp, with steam
+  stomp: {
+    dur: 1.8,
+    pose: (u, p, t) => {
+      const e = envelope(u, 0.1, 0.25);
+      mixPose(p, freeArms({ lz: -0.66, lx: 0.08, lez: 0.32, lex: -0.12, rz: 0.66, rx: 0.08, rez: -0.32, rex: -0.12, headX: 0.12, headZ: Math.sin(t * 14) * 0.05 }), e); // fists out by its sides
+      act.face = 'angry';
+      if (act.once('hop', u > 0.12)) anim.bounceV += 1.2;
+      if (act.once('thud', u > 0.42)) { SFX.thud(); SFX.grr(); headG.getWorldPosition(tmpV); [-1, 1].forEach((s) => { for (let i = 0; i < 3; i++) emit('glow', tmpV.clone().add(new THREE.Vector3(s * 0.62, 0.3, 0)), { v: new THREE.Vector3(s * rand(0.2, 0.5), rand(0.4, 0.8), 0), size: 0.13, grow: 1.5, life: 1, color: 0xe2e8f0 }); }); }
+    },
+  },
+  // too much coffee: a jittery buzz and a look round
+  buzz: {
+    dur: 1.8,
+    pose: (u, p, t) => {
+      const e = envelope(u, 0.1, 0.2);
+      mixPose(p, { headZ: Math.sin(t * 38) * 0.06, headX: -0.04 }, e);
+      root.position.x += Math.sin(t * 70) * 0.012 * e;
+      anim.lookTarget.set(Math.sin(t * 9) * 0.8, 0.1); anim.lastPointer = anim.t;
+      act.face = 'buzzed';
+      if (act.once('zip', u > 0.1)) tone(880, 0.25, { type: 'square', vol: 0.025, slide: 1.6 });
+    },
+  },
+  // subscriptions keep pinging: swat one away
+  swat: {
+    dur: 1.6,
+    pose: (u, p) => {
+      const e = envelope(u, 0.15, 0.3), sw = Math.sin(clamp(u / 0.5, 0, 1) * Math.PI);
+      mixPose(p, { rz: 1.5 + sw * 0.4, rx: -0.3, rez: 0.5 + sw * 0.8, rex: 0, headZ: -0.06 }, e);
+      act.face = u < 0.4 ? 'worried' : 'squint';
+      if (act.once('hit', u > 0.3)) { const pg = pings.find((x) => x.s.visible); if (pg) { pg.pop = 1.4; SFX.ding(); emit('spark', pg.s.position.clone(), { size: 0.12, life: 0.4, add: true }); } }
+    },
+  },
   // lick the ice cream; the scoops squash a little
   lick: {
     dur: 3.0,
@@ -1902,6 +2022,124 @@ const ACTIONS = {
     },
   },
 };
+/* =====================================================================
+   Habits: Stash wears how you spend (host message 'body', from
+   lib/stashPet/habits.ts). Every dial eases in, so a change in your
+   spending shows as Stash slowly changing shape, never a jump.
+     round  eating out: a rounder, wider body, arms and feet spread
+     jitter coffee runs: a buzz in its whole body, wide eyes
+     bags   shopping: paper bags piling up at its feet
+     pings  subscriptions: notification bubbles buzzing round its head
+     party  nights out: party lights in the antenna, more dancing
+     buff   saving: stronger arms
+   ===================================================================== */
+state.body = { round: 0, jitter: 0, bags: 0, pings: 0, party: 0, buff: 0 };
+const bodyNow = { round: 0, jitter: 0, party: 0, buff: 0 };
+function setBody(b, quiet) {
+  if (!b || typeof b !== 'object') return;
+  const n = (v, max = 1) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, 0, max) : 0);
+  state.body = { round: n(b.round), jitter: n(b.jitter), bags: Math.round(n(b.bags, 3)), pings: Math.round(n(b.pings, 5)), party: n(b.party), buff: n(b.buff) };
+  if (quiet) Object.assign(bodyNow, { round: state.body.round, jitter: state.body.jitter, party: state.body.party, buff: state.body.buff });
+}
+
+// shopping bags on the floor, each with the Stash mark
+const shopBags = grp(scene);
+const BAG_SPOTS = [[0.62, 0.58, -0.45], [-0.6, 0.66, 0.4], [0.94, -0.14, -0.9]]; // clear of the held thing (left hand) and the money sack
+const bagMeshes = BAG_SPOTS.map(([x, z, ry], i) => {
+  const g = grp(shopBags, x, 0, z); g.rotation.y = ry;
+  const c = ['#f472b6', '#fbbf24', '#60a5fa'][i], paper = col(c, { roughness: 0.85, clearcoat: 0 });
+  const box = mesh(new RoundedBoxGeometry(0.22, 0.26, 0.11, 2, 0.012), paper, g, 'item'); box.position.y = 0.13;
+  const rim = mesh(new RoundedBoxGeometry(0.225, 0.03, 0.115, 2, 0.008), col(mixHex(c, '#000000', 0.18), { roughness: 0.8 }), g, 'item'); rim.position.y = 0.25;
+  const rope = mesh(new THREE.TorusGeometry(0.055, 0.008, 6, 20, Math.PI), col('#f8fafc', { roughness: 0.9 }), g, 'item'); rope.position.set(0, 0.26, 0.0);
+  const badge = logoBadge(g, 0.1, { bg: '#ffffff', fg: c, dot: '#22c55e', size: 0.78 }); badge.position.set(0, 0.13, 0.0565);
+  g.scale.setScalar(0.001); g.visible = false; return g;
+});
+
+// notification bubbles for subscriptions
+const pingTex = canvasTex(128, 128, (x, W) => {
+  x.fillStyle = '#ef4444'; x.beginPath(); x.arc(W / 2, W / 2, W * 0.42, 0, 7); x.fill();
+  x.fillStyle = '#ffffff'; x.beginPath(); x.moveTo(W * 0.32, W * 0.62); x.quadraticCurveTo(W * 0.32, W * 0.3, W / 2, W * 0.3); x.quadraticCurveTo(W * 0.68, W * 0.3, W * 0.68, W * 0.62); x.lineTo(W * 0.74, W * 0.68); x.lineTo(W * 0.26, W * 0.68); x.closePath(); x.fill();
+  x.beginPath(); x.arc(W / 2, W * 0.74, W * 0.06, 0, 7); x.fill();
+});
+const pings = Array.from({ length: 5 }, (_, i) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: pingTex, transparent: true, depthWrite: false })); s.userData.noHit = true; s.scale.setScalar(0.001); s.visible = false; scene.add(s); return { s, pop: 0, k: 0, ph: i * 1.7 }; });
+
+// gym kit: a dumbbell for each hand (held upright, hammer curls) and a sweatband
+function makeDumbbell() {
+  const g = grp(null); const iron = col('#334155', { roughness: 0.35, metalness: 0.6 });
+  mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.17, 12), M.silver, g, 'item');
+  [-1, 1].forEach((s) => { const w = mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.04, 24), iron, g, 'item'); w.position.y = s * 0.085; });
+  g.visible = false; return g;
+}
+const dumbbells = [armL, armR].map((a) => { const d = makeDumbbell(); a.holdFix.add(d); return d; });
+const sweatband = (() => { const g = grp(null); g.visible = false; return g; })(); hatAnchor.add(sweatband);
+let sweatFit = '';
+function showSweatband(on) {
+  const fit = hatFit(stageOf());
+  if (on && sweatFit !== fit.key) { sweatband.clear(); const b = hatShell(fit, { yb: () => fit.screenTop + 0.02, yt: () => fit.screenTop + 0.1, off: 0.03, m: 4 }); const m = mesh(b.geo, col('#ef4444', { roughness: 0.9, clearcoat: 0, side: THREE.DoubleSide }), sweatband, 'item'); m.position.y = -fit.half[1]; sweatFit = fit.key; }
+  const hat = state.wear.hat; sweatband.visible = on && !(hat && (HIDES_ANTENNA.has(hat) || hat === 'crown' || hat === 'flowercrown')); // fits under a bow or a party hat
+}
+
+// a burger, for munching
+const burger = (() => {
+  const g = grp(null); const bun = col('#f59e0b', { roughness: 0.55 });
+  const bot = mesh(new THREE.CylinderGeometry(0.068, 0.062, 0.03, 24), bun, g, 'item'); bot.position.y = -0.04;
+  const patty = mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.026, 24), col('#78350f', { roughness: 0.8 }), g, 'item'); patty.position.y = -0.013;
+  const cheese = mesh(new THREE.BoxGeometry(0.11, 0.006, 0.11), col('#facc15', { roughness: 0.5 }), g, 'item'); cheese.position.y = 0.003; cheese.rotation.y = 0.4;
+  const leaf = mesh(new THREE.CylinderGeometry(0.076, 0.07, 0.008, 18), col('#22c55e', { roughness: 0.6 }), g, 'item'); leaf.position.y = 0.011;
+  const top = dome(0.07, 0.05, 0.07, bun, g); top.position.y = 0.015;
+  for (let i = 0; i < 7; i++) { const a = (i / 7) * Math.PI * 2; const seed = mesh(new THREE.SphereGeometry(0.005, 6, 4), col('#fef3c7'), g, 'item'); seed.position.set(Math.cos(a) * 0.035, 0.055, Math.sin(a) * 0.035); seed.scale.set(1.6, 0.6, 1); }
+  g.visible = false; armR.holdFix.add(g); return g;
+})();
+
+function stashGround() { return Math.max(0, anim.bounceY || 0); }
+function updateBody(dt, t) {
+  const L = state.life, alive = L !== 'dead', stage = stageOf(), baby = stage === 'baby';
+  const b = state.body;
+  bodyNow.round = damp(bodyNow.round, alive ? b.round : b.round * 0.6, 1.4, dt);
+  bodyNow.jitter = damp(bodyNow.jitter, alive && L === 'ok' ? b.jitter : 0, 2, dt);
+  bodyNow.party = damp(bodyNow.party, alive && L === 'ok' ? b.party : 0, 2, dt);
+  bodyNow.buff = damp(bodyNow.buff, b.buff, 1.4, dt);
+  const r = bodyNow.round, puff = anim.puff || 0;
+  // rounder: wider and deeper, a little squash, a belly jiggle when it lands
+  const jig = 1 + clamp(-anim.bounceV * 0.012, -0.03, 0.05) * r;
+  const sx = (1 + 0.5 * r + 0.06 * puff) * jig, sz = 1 + 0.62 * r + 0.1 * puff;
+  if (!baby) bodyG.scale.set(sx, bodyG.scale.y * (1 + 0.07 * r), sz); // y already carries the breathing
+  // arms and feet move out with the body, so nothing sinks in
+  const sw = shirt.visible ? shirt.scale.x : 1, ax = (0.45 + 0.205 * r + 0.025 * puff) * sw + 0.05 * bodyNow.buff; // a puffer and big arms need more room
+  armL.g.position.x = -ax; armR.g.position.x = ax;
+  legs.forEach((lg, i) => { lg.position.x = (i ? 1 : -1) * (0.14 + 0.08 * r); });
+  // stronger arms from saving
+  const bf = 1 + 0.6 * bodyNow.buff;
+  [armL, armR].forEach((a) => { const k = state._armK || { k: 1, k2: 1 }; a.upper.scale.set(k.k * bf, 1, k.k * bf); a.fore.scale.set(k.k2 * (1 + 0.32 * bodyNow.buff), 1, k.k2 * (1 + 0.32 * bodyNow.buff)); });
+  // coffee: a buzz
+  const j = bodyNow.jitter;
+  if (j > 0.01) { root.position.x += Math.sin(t * 57) * 0.008 * j; headPivot.rotation.z += Math.sin(t * 43) * 0.022 * j;
+    if (alive && t > (anim.nextZap || 0)) { anim.nextZap = t + rand(1.2, 2.6) / Math.max(0.3, j); emit('spark', tmpV.clone().add(new THREE.Vector3(rand(-0.5, 0.5), 0.75 * anim.scale, rand(0, 0.3))), { v: new THREE.Vector3(rand(-0.4, 0.4), 0.5, 0), size: 0.09, life: 0.4, add: true }); } }
+  // shopping bags
+  bagMeshes.forEach((g, i) => { const on = alive && i < b.bags; const k = damp(g.scale.x, on ? 1 : 0.001, 6, dt); g.scale.setScalar(k); g.visible = k > 0.01; });
+  // subscription pings orbit the head and buzz now and then
+  headG.getWorldPosition(tmpV);
+  pings.forEach((p, i) => {
+    const on = alive && i < b.pings; p.k = damp(p.k, on ? 1 : 0, 5, dt);
+    p.s.visible = p.k > 0.02; if (!p.s.visible) return;
+    const n = Math.max(1, b.pings), a = t * 0.55 + (i / n) * Math.PI * 2;
+    if (on && Math.random() < dt * 0.12) { p.pop = 1; if (i === 0) SFX.ding(); }
+    p.pop = Math.max(0, p.pop - dt * 3);
+    p.s.position.set(tmpV.x + Math.cos(a) * 0.98 * anim.scale, tmpV.y + (0.38 + Math.sin(t * 2.2 + p.ph) * 0.06) * anim.scale, tmpV.z + Math.sin(a) * 0.62 * anim.scale + 0.05);
+    p.s.scale.setScalar((0.22 + p.pop * 0.09 + Math.sin(t * 9 + p.ph) * 0.006) * p.k * anim.scale);
+  });
+  // party: the antenna and halo flash party colours, confetti now and then
+  if (bodyNow.party > 0.3 && alive) {
+    if (t > (anim.nextConfetti || 0)) { anim.nextConfetti = t + rand(4, 7); for (let i = 0; i < 10; i++) emit('glow', tmpV.clone().add(new THREE.Vector3(rand(-0.6, 0.6), 0.9, rand(0, 0.4))), { v: new THREE.Vector3(rand(-0.3, 0.3), rand(-0.2, 0.3), rand(-0.1, 0.2)), g: 0.8, size: 0.05, life: 1.6, add: true, color: new THREE.Color().setHSL(Math.random(), 0.9, 0.6).getHex() }); }
+  }
+  // cross: steam out of the sides of the head
+  if (state.mood === 'angry' && alive && L === 'ok' && t > (anim.nextSteam2 || 0)) {
+    anim.nextSteam2 = t + 0.45; const s = Math.random() < 0.5 ? -1 : 1;
+    emit('glow', tmpV.clone().add(new THREE.Vector3(s * 0.62 * anim.scale, 0.3 * anim.scale, 0)), { v: new THREE.Vector3(s * 0.25, 0.5, 0), size: 0.12, grow: 1.4, life: 0.9, color: 0xe2e8f0, wob: 0.2 });
+  }
+  anim.puff = Math.max(0, puff - dt * 0.6);
+}
+
 // Actions that use the held thing only run while Stash holds that kind of thing (a sip needs a drink).
 const NEEDS = { sip: 'drink', flip: 'coin', tug: 'balloon', scroll: 'phone', selfie: 'phone', lick: 'icecream', shake: 'piggy', read: 'receipt' };
 function startAction(name, force) {
@@ -1915,6 +2153,7 @@ function startAction(name, force) {
 function endAction(quiet) {
   const a = ACTIONS[act.name];
   if (a && a.end && !quiet) a.end();
+  if (a && a.cleanup) a.cleanup(); // props away, however the action ended
   Object.assign(act, { name: null, face: null, headY: null, item: null, rightUpright: 0, bob: 0, sway: 0, walkX: 0, facing: 0, stepAmp: 0, legX: 0 });
   setGrip(armR, 'open');
 }
@@ -1932,8 +2171,21 @@ function idleActions() {
   if (kind) out.push(...Array(3).fill({ drink: 'sip', coin: 'flip', balloon: 'tug', phone: 'scroll', icecream: 'lick', piggy: 'shake', receipt: 'read' }[kind]).filter(Boolean));
   if (kind === 'phone') out.push('selfie', 'selfie');
   if (state.wear.watch) out.push('wrist', 'wrist');
+  // habits show in what Stash does on its own
+  const b = state.body || {};
+  if (b.round > 0.3) out.push('belly', 'belly', 'munch');
+  if (b.party > 0.3) out.push('dance', 'dance');
+  if (b.jitter > 0.3) out.push('buzz', 'buzz');
+  if (b.pings > 0) out.push('swat');
+  if (b.buff > 0.3) out.push('flex', 'flex');
   return out;
 }
+function gymKit(on) {
+  const held = state._held && built.get(state._held);
+  if (on) { if (held) held.visible = false; setGrip(armL, 'fist'); setGrip(armR, 'fist'); dumbbells.forEach((d) => { d.visible = true; }); showSweatband(true); }
+  else { dumbbells.forEach((d) => { d.visible = false; }); showSweatband(false); applyLook(); }
+}
+function sweat() { headG.getWorldPosition(tmpV); const s = Math.random() < 0.5 ? -1 : 1; emit('glow', tmpV.clone().add(new THREE.Vector3(s * 0.5, 0.25, 0.35)), { v: new THREE.Vector3(s * 0.2, 0.2, 0.1), g: 2.2, size: 0.05, life: 0.8, add: true, color: 0x7dd3fc }); }
 // The camera flash: a burst of light at the phone that lights Stash's face, a blink of the whole picture, and the photo pops out.
 const flashLight = new THREE.PointLight(0xffffff, 0, 2.6, 2); scene.add(flashLight);
 function cameraFlash() {
@@ -2053,7 +2305,8 @@ function update(dt) {
   anim.nextIdle -= dt;
   if (anim.nextIdle <= 0) {
     anim.nextIdle = rand(8, 15);
-    if (L === 'ok' && state.mood === 'happy' && !reduceMotion) {
+    if (L === 'ok' && state.mood === 'angry' && !reduceMotion && stage !== 'baby' && !act.name) startAction(Math.random() < 0.6 ? 'stomp' : pick(idleActions()));
+    else if (L === 'ok' && state.mood === 'happy' && !reduceMotion) {
       const r = Math.random();
       if (stage !== 'baby' && !act.name && r < 0.55) startAction(pick(idleActions()));
       else if (r < 0.66) anim.squint = 0.9;
@@ -2111,6 +2364,7 @@ function update(dt) {
   anim.legX = damp(anim.legX || 0, act.legX || 0, 6, dt);
   legs.forEach((lg, i) => { lg.rotation.x = Math.sin((act.step || 0) + i * Math.PI) * (act.stepAmp || 0) + anim.legX; });
   torso.rotation.y = act.sway || 0;
+  updateBody(dt, t);
   // the held thing: rest pose plus whatever the action does with it
   const held = state._held && built.get(state._held);
   if (held) {
@@ -2156,7 +2410,8 @@ function update(dt) {
 
   // face
   const fp = faceParams(t);
-  const key2 = [fp.expr, fp.col, (fp.glow || 0).toFixed(2), Math.round((fp.lx || 0) * 30), Math.round((fp.ly || 0) * 30), Math.round((fp.blink || 0) * 12), fp.crt ? fp.crt.toFixed(3) : 0, fp.progress ? fp.progress.toFixed(2) : 0, fp.expr === 'glitch' || fp.expr === 'dizzy' ? fp.t.toFixed(2) : 0, fp.mask || '', fp.fangs ? 1 : 0].join('|');
+  fp.chub = Math.round(bodyNow.round * 10) / 10; // eating out shows in the cheeks too
+  const key2 = [fp.chub, fp.expr, fp.col, (fp.glow || 0).toFixed(2), Math.round((fp.lx || 0) * 30), Math.round((fp.ly || 0) * 30), Math.round((fp.blink || 0) * 12), fp.crt ? fp.crt.toFixed(3) : 0, fp.progress ? fp.progress.toFixed(2) : 0, fp.expr === 'glitch' || fp.expr === 'dizzy' || fp.expr === 'buzzed' ? fp.t.toFixed(2) : 0, fp.mask || '', fp.fangs ? 1 : 0].join('|');
   if (key2 !== faceKey) { faceKey = key2; drawFace(faceCtx, FW, FH, fp); faceTex.needsUpdate = true; }
 
   // shut-down plant + grass
@@ -2338,15 +2593,22 @@ const FX = {
   spin: () => { anim.spin = 1; anim.dizzy = 1.4; SFX.whoosh(); setTimeout(() => SFX.giggle(), 500); },
   surprise: () => { anim.spin = 1; burst('star', 14); SFX.up(); anim.bounceV += 1.3; },
   dance: () => startAction('dance', true),
+  cross: () => startAction('stomp', true),
+  munch: () => startAction('munch', true),
+  buzz: () => startAction('buzz', true),
+  flex: () => startAction('flex', true),
+  gym: () => startAction('gym', true),
+  bags: () => { anim.bounceV += 0.6; SFX.thud(); },
   act: (o) => o && startAction(o.action, true),
   shake: () => { anim.bounceV += 0.5; tone(300, 0.12, { type: 'triangle', vol: 0.05, slide: 0.7 }); }
 };
 function handle(msg) {
   if (!msg || typeof msg !== 'object') return;
   switch (msg.type) {
-    case 'init': if (typeof msg.sound === 'boolean') soundOn = msg.sound; if (msg.status) setStatus(msg.status, true); setLookFromHost(msg.look, { quiet: true }); if (msg.focus) focusOn(msg.focus); break;
+    case 'init': if (msg.body) setBody(msg.body, true); if (typeof msg.sound === 'boolean') soundOn = msg.sound; if (msg.status) setStatus(msg.status, true); setLookFromHost(msg.look, { quiet: true }); if (msg.focus) focusOn(msg.focus); break;
     case 'look': setLookFromHost(msg.look, msg); break;
     case 'status': setStatus(msg.status || {}, !!msg.quiet); break;
+    case 'body': setBody(msg.body, !!msg.quiet); break;
     case 'focus': focusOn(msg.kind || 'all'); break;
     case 'fx': if (FX[msg.name]) FX[msg.name](msg); break;
     case 'sound': soundOn = !!msg.on; if (soundOn) SFX.pick(); break;
@@ -2369,7 +2631,7 @@ window.StashScene = {
   drawFace, ledHex, state,
   debug: {
     clipReport, simulate, setStatus, setLookFromHost, focusOn, built, act, startAction: (n) => startAction(n, true),
-    render: () => draw(), ACTIONS, GRIPS, NEEDS, armL, setGrip, applyLook,
+    render: () => draw(), ACTIONS, GRIPS, NEEDS, setBody, bodyNow, armL, armR, setGrip, applyLook, poseTarget,
     bloom: (on) => { if (!on) { composer = null; bloomComposer = null; } return !!composer; },
     pause: (on) => handle({ type: "pause", on: !!on }),
     cam: () => ({ pos: camera.position.toArray().map((v) => +v.toFixed(2)), target: controls.target.toArray().map((v) => +v.toFixed(2)), baseDist, min: controls.minDistance }),

@@ -223,6 +223,7 @@ kind ∈ {shell, led, face, hat, top, neck, hand, back, bag, glasses, watch}.
 | `stash_battery_state` | The screen saw the battery move to a new state | R `battery`, R `days` int 0–7 | SDK uuid | Q4/Q7 (drain, nudge recovery) |
 | `stash_shut_down` | The screen first showed a shut-down pet | R `reboots` int 0–1,000 | SDK uuid | Q4 (is 7 days too harsh) |
 | `stash_rebooted` | The server confirmed a reboot | R `points_lost` int 0–1,000,000, R `reboots` int 1–1,000 | SDK uuid | Q4/Q7 (do rebooted users return) |
+| `stash_gym` | The server confirmed a gym session (25 points, once a day) | R `stage`, R `meals_out` int 0–200 (eating-out count, last 14 days) | SDK uuid | Q3/Q5 (do people work off the habit, and does eating out fall) |
 
 ### A.4 Legacy events: additive properties (meaning unchanged)
 

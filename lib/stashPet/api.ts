@@ -15,6 +15,7 @@ import {
     type StashLook,
     type StashStage,
 } from './catalog';
+import { parseHabits, type StashHabits } from './habits';
 
 export type StashEarnReason = 'welcome' | 'daily_log' | 'goal_deposit' | 'week_under_budget';
 
@@ -30,6 +31,8 @@ export interface StashPetState {
     loggedToday: boolean;
     goalToday: boolean;
     reboots: number;
+    /** What the last 14 days of spending look like to Stash (null until the habits migration is live). */
+    habits: StashHabits | null;
     /** Points this sync paid out, with why (for the celebration). */
     earned: number;
     events: { reason: StashEarnReason; points: number }[];
@@ -78,6 +81,7 @@ export function parseState(raw: unknown): StashPetState | null {
         loggedToday: r.logged_today === true,
         goalToday: r.goal_today === true,
         reboots: num(r.reboots),
+        habits: parseHabits(r.habits),
         earned: Math.max(0, num(r.earned)),
         events,
         created: r.created === true,
@@ -149,4 +153,18 @@ export async function fetchStashPrices(): Promise<Map<string, { price: number; m
     } catch {
         return null;
     }
+}
+
+export type GymFailure = 'not_enough_points' | 'too_young' | 'shut_down' | 'already_today' | StashPetError;
+
+/** Take Stash to the gym: 25 points, once a day, works off some eating out. */
+export async function stashGym(): Promise<{ ok: true; state: StashPetState } | { ok: false; reason: GymFailure; shortBy?: number }> {
+    const r = await call('stash_pet_gym');
+    if (!r.ok) return { ok: false, reason: r.error };
+    if (r.value.ok !== true) {
+        const reason = (['not_enough_points', 'too_young', 'shut_down', 'already_today'] as const).find((x) => x === r.value.error);
+        return { ok: false, reason: reason ?? 'unknown', shortBy: num(r.value.short_by) || undefined };
+    }
+    const s = parseState(r.value);
+    return s ? { ok: true, state: s } : { ok: false, reason: 'unknown' };
 }

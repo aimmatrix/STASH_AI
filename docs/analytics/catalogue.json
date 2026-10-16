@@ -1795,6 +1795,35 @@
       "since": 2,
       "status": "canonical"
     },
+    "stash_gym": {
+      "decision": "Do people spend points working off their eating-out habit, and does eating out then fall",
+      "evidence": "observed",
+      "fires_on": "The server confirmed a gym session (25 points, once a day).",
+      "props": {
+        "meals_out": {
+          "max": 200,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "stage": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "baby",
+            "kid",
+            "teen",
+            "grown"
+          ]
+        }
+      },
+      "questions": [
+        "Q3",
+        "Q5"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "stash_item_bought": {
       "decision": "Which items and prices people want; candidates for Pro-only items",
       "evidence": "observed",
@@ -2687,6 +2716,17 @@
       ],
       "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
       "event": "stash_rebooted",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "stage",
+        "meals_out"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_gym",
       "kind": "added",
       "removed_props": [],
       "schema": 2

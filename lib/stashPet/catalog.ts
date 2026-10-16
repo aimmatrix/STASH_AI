@@ -9,7 +9,7 @@
 
 export type StashStage = 'baby' | 'kid' | 'teen' | 'grown';
 export type StashLife = 'ok' | 'low' | 'glitch' | 'critical' | 'dead';
-export type StashMood = 'happy' | 'worried' | 'cheer';
+export type StashMood = 'happy' | 'worried' | 'cheer' | 'angry';
 export type StashSlot = 'hat' | 'top' | 'neck' | 'hand' | 'back' | 'bag' | 'glasses' | 'watch';
 export type StashKind = 'shell' | 'led' | 'face' | StashSlot;
 

@@ -14,6 +14,8 @@ import {
     fetchStashPrices,
     rebootStashPet,
     saveStashLook,
+    stashGym,
+    type GymFailure,
     syncStashPet,
     type BuyFailure,
     type StashPetError,
@@ -99,6 +101,13 @@ export function useStashPet() {
         return r.ok;
     }, [commit]);
 
+    const gym = useCallback(async (): Promise<{ ok: true } | { ok: false; reason: GymFailure; shortBy?: number }> => {
+        const r = await stashGym();
+        if (!r.ok) return r;
+        commit({ ...r.state, earned: 0, events: [], created: false });
+        return { ok: true };
+    }, [commit]);
+
     const reboot = useCallback(async () => {
         const r = await rebootStashPet();
         if (!r.ok) return null;
@@ -106,5 +115,5 @@ export function useStashPet() {
         return r.value.pointsLost;
     }, [commit]);
 
-    return { state, previous, loading, error, refresh, buy, saveLook, reboot, priceOf, minStageOf };
+    return { state, previous, loading, error, refresh, buy, saveLook, reboot, gym, priceOf, minStageOf };
 }

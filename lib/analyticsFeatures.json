@@ -394,7 +394,8 @@
     "stash_tapped": "stash_pet",
     "stash_battery_state": "stash_pet",
     "stash_shut_down": "stash_pet",
-    "stash_rebooted": "stash_pet"
+    "stash_rebooted": "stash_pet",
+    "stash_gym": "stash_pet"
   },
   "screens": [
     [

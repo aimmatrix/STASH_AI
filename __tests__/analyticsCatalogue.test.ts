@@ -291,6 +291,7 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     stash_battery_state: { battery: 'R enum', days: 'R int 0-7' },
     stash_shut_down: { reboots: 'R int 0-1000' },
     stash_rebooted: { points_lost: 'R int 0-1000000', reboots: 'R int 1-1000' },
+    stash_gym: { stage: 'R enum', meals_out: 'R int 0-200' },
 };
 
 /** The enums §A.2/§A.3 spell out inline for one event (literal design values). */
@@ -363,7 +364,7 @@ function describeProp(p: PropSpec): string {
 }
 
 describe('(a) catalogue integrity', () => {
-    it('is schema 2 with exactly the 22 events of final_design.md §A.2/§A.3/§A.3b', () => {
+    it('is schema 2 with exactly the 23 events of final_design.md §A.2/§A.3/§A.3b', () => {
         expect(ANALYTICS_SCHEMA).toBe(2);
         expect(NAMES).toEqual([
             'expense_journey_started',
@@ -388,6 +389,7 @@ describe('(a) catalogue integrity', () => {
             'stash_battery_state',
             'stash_shut_down',
             'stash_rebooted',
+            'stash_gym',
         ]);
         expect(new Set(NAMES).size).toBe(NAMES.length);
     });
