@@ -422,6 +422,12 @@ function drawFace(c, W, H, p) {
       c.lineWidth = 17 * u; c.beginPath(); c.moveTo(x1 - 46 * u, ey - 44 * u); c.lineTo(x1 + 36 * u, ey - 12 * u); c.moveTo(x2 + 46 * u, ey - 44 * u); c.lineTo(x2 - 36 * u, ey - 12 * u); c.stroke();
       [x1, x2].forEach((x) => { c.beginPath(); c.arc(x, ey + 8 * u, 30 * u, 0, Math.PI); c.closePath(); c.fill(); });
       c.lineWidth = 18 * u; c.beginPath(); c.moveTo(mx - 50 * u, my + 26 * u); c.quadraticCurveTo(mx, my - 18 * u, mx + 50 * u, my + 26 * u); c.stroke(); break;
+    case 'pant': // out of breath: eyes squeezed, mouth open, a bead of sweat
+      c.lineWidth = 16 * u; [x1, x2].forEach((x, i) => { const s = i ? -1 : 1; c.beginPath(); c.moveTo(x - 30 * u * s, ey - 16 * u); c.lineTo(x + 18 * u * s, ey + 4 * u); c.lineTo(x - 30 * u * s, ey + 22 * u); c.stroke(); });
+      c.beginPath(); c.ellipse(mx, my + 14 * u, 26 * u, 22 * u + Math.sin((p.t || 0) * 12) * 6 * u, 0, 0, Math.PI * 2); c.fill();
+      c.save(); c.shadowBlur = 0; c.fillStyle = '#0b1220'; c.beginPath(); c.ellipse(mx, my + 16 * u, 15 * u, 12 * u + Math.sin((p.t || 0) * 12) * 4 * u, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#7dd3fc'; c.beginPath(); c.moveTo(452 * u, 56 * u); c.quadraticCurveTo(474 * u, 92 * u, 452 * u, 100 * u); c.quadraticCurveTo(430 * u, 92 * u, 452 * u, 56 * u); c.fill(); c.restore();
+      cheeks(0.7); break;
     case 'stuffed': // so full: eyes shut happy, cheeks puffed out, a tiny 'o'
       c.lineWidth = 18 * u; [x1, x2].forEach((x) => { c.beginPath(); c.arc(x, ey + 18 * u, 34 * u, Math.PI * 1.15, Math.PI * 1.85); c.stroke(); });
       c.lineWidth = 12 * u; c.beginPath(); c.ellipse(mx, my + 8 * u, 13 * u, 15 * u, 0, 0, Math.PI * 2); c.stroke();
@@ -1041,6 +1047,13 @@ const BUILD = {
       const c = headG.worldToLocal(world[N].clone().add(new THREE.Vector3(0, 0.23 * root.scale.y, 0)));
       const gap = sdRoundBox(c, HEAD, HEAD_R) - 0.26;
       if (gap < 0) { const pushed = c.clone().addScaledVector(sdfNormal(headSdf(HEADFIT.full), c), -gap); world[N].add(headG.localToWorld(pushed).sub(headG.localToWorld(c.clone()))); }
+      // and off its (maybe round) body and its ear pods
+      if (visibleChain(body)) [[0.23, 0.27], [0, 0.07]].forEach(([up, rad]) => { // the ball, then the knot under it
+        const bc = body.worldToLocal(world[N].clone().add(new THREE.Vector3(0, up * root.scale.y, 0)));
+        const bg = sdRoundBox(bc, BODY, BODY_R) - (rad + 0.04) / Math.max(1e-3, Math.min(bodyG.scale.x, bodyG.scale.y, bodyG.scale.z) * root.scale.x); // a top sits a little proud of the body
+        if (bg < 0) { const sdfB = (q) => sdRoundBox(q, BODY, BODY_R); const pushed = bc.clone().addScaledVector(sdfNormal(sdfB, bc), -bg); world[N].add(body.localToWorld(pushed).sub(body.localToWorld(bc.clone()))); }
+      });
+      pods.forEach((pd) => { if (!visibleChain(pd)) return; pd.getWorldPosition(tmp); const ball = world[N].clone().add(new THREE.Vector3(0, 0.23 * root.scale.y, 0)); const d = ball.distanceTo(tmp), min = (0.135 + 0.26) * root.scale.y; if (d < min) world[N].add(ball.sub(tmp).multiplyScalar((min - d) / Math.max(d, 1e-4))); });
       const inv = new THREE.Matrix4().copy(g.matrixWorld).invert(); const p = geo.attributes.position;
       for (let i = 0; i <= N; i++) { tmp.copy(world[i]).applyMatrix4(inv); p.setXYZ(i, tmp.x, tmp.y, tmp.z); }
       p.needsUpdate = true; geo.computeBoundingSphere();
@@ -1554,6 +1567,8 @@ const SFX = {
   charge() { tone(200, 1.2, { type: 'sawtooth', vol: 0.03, slide: 4.5 }); },
   snore() { tone(130, 0.7, { vol: 0.05, slide: 0.8, attack: 0.2 }); },
   grr() { tone(110, 0.32, { type: 'sawtooth', vol: 0.05, slide: 0.8 }); tone(140, 0.22, { type: 'sawtooth', vol: 0.035, delay: 0.12, slide: 0.7 }); },
+  thudStep() { tone(85, 0.12, { type: 'sine', vol: 0.09, slide: 0.7 }); },
+  puff() { [0, 0.35, 0.7].forEach((d) => tone(240, 0.16, { type: 'triangle', vol: 0.035, delay: d, slide: 0.6 })); },
   thud() { tone(70, 0.18, { type: 'sine', vol: 0.12, slide: 0.6 }); },
   burp() { tone(120, 0.26, { type: 'sawtooth', vol: 0.05, slide: 0.65 }); tone(95, 0.18, { type: 'triangle', vol: 0.05, delay: 0.1, slide: 0.8 }); },
   chomp() { tone(260, 0.05, { type: 'square', vol: 0.03 }); tone(200, 0.06, { type: 'square', vol: 0.025, delay: 0.06 }); },
@@ -2008,17 +2023,38 @@ const ACTIONS = {
   },
   // a short stroll round the stage and back
   walk: {
+    // how Stash walks follows its habits: a round Stash waddles (slow, short steps, side to side,
+    // feet out, arms wide) and stops halfway to catch its breath; coffee makes it quick and twitchy;
+    // saving gives it a proud strut
     dur: 6,
     pose: (u, p, t) => {
+      const r = bodyNow.round, j = bodyNow.jitter, b = bodyNow.buff;
       const e = envelope(u, 0.1, 0.14);
-      const x = Math.sin(u * Math.PI * 2) * 0.5;               // out to one side, over, and home
-      const dx = Math.cos(u * Math.PI * 2);
-      act.walkX = x * e; act.facing = Math.atan2(dx, 0.35) * 0.9 * e * (dx === 0 ? 0 : 1);
-      act.step = t * 10; act.stepAmp = 0.42 * e;
-      mixPose(p, { lz: -0.38 + Math.sin(t * 10) * 0.25, rz: 0.38 + Math.sin(t * 10) * 0.25 }, state._held ? 0 : e);
-      if (!state._held) mixPose(p, { lx: Math.sin(t * 10) * 0.45 }, e);
-      mixPose(p, { rx: -Math.sin(t * 10) * 0.45 }, e);
-      if (act.beat(0.31)) SFX.step();
+      const rest = r > 0.45 && u > 0.42 && u < 0.6; // catching its breath
+      const s = r > 0.45 ? (u < 0.42 ? u : u < 0.6 ? 0.42 : u - 0.18) / 0.82 : u;
+      const x = Math.sin(s * Math.PI * 2) * 0.5 * (1 - 0.3 * r);
+      const dx = Math.cos(s * Math.PI * 2);
+      const cadence = 10 * (1 - 0.42 * r) * (1 + 0.55 * j);
+      act.walkX = x * e; act.facing = rest ? 0 : Math.atan2(dx, 0.35) * 0.9 * e * (dx === 0 ? 0 : 1); // turns to you to pant
+      const dtp = clamp(t - (act.lastT ?? t), 0, 0.1); act.lastT = t; // the pose has no dt; measure it
+      if (!rest) act.step = (act.step || 0) + cadence * dtp;
+      const st = act.step, amp = rest ? 0 : (0.42 * (1 - 0.38 * r) + 0.08 * b) * e;
+      act.stepAmp = amp;
+      const ph = Math.sin(st);
+      // waddle: lean over the foot that's down, bob down on every step
+      p.lean += ph * (0.035 + 0.13 * r) * e * (rest ? 0 : 1);
+      act.bob = -Math.abs(ph) * (0.012 + 0.04 * r) * e * (rest ? 0 : 1) + (j > 0.3 ? Math.abs(Math.sin(st * 2)) * 0.02 * j * e : 0);
+      const wide = 0.32 * r; // a round Stash holds its arms out
+      mixPose(p, { lz: -0.38 - wide + ph * 0.25 * (1 - 0.5 * r), rz: 0.38 + wide + ph * 0.25 * (1 - 0.5 * r) }, state._held ? 0 : e);
+      if (!state._held) mixPose(p, { lx: ph * (0.45 + 0.2 * b) * (1 - 0.4 * r) }, e);
+      mixPose(p, { rx: -ph * (0.45 + 0.2 * b) * (1 - 0.4 * r), headX: -0.07 * b + 0.08 * r }, e);
+      if (rest) {
+        mixPose(p, { headX: 0.18, rz: 0.42, rx: -0.75, rez: -0.7, rex: -0.35 }, e); // hand on the tummy
+        act.face = 'pant';
+        if (act.once('puff', true)) { SFX.puff(); sweat(); }
+      } else act.face = j > 0.5 ? 'buzzed' : b > 0.5 ? 'smirk' : null;
+      const n = Math.floor(st / Math.PI);
+      if (!rest && act.once('step' + n, true)) { if (r > 0.35) SFX.thudStep(); else SFX.step(); if (r > 0.5) anim.bounceV -= 0.15; }
     },
   },
 };
@@ -2061,6 +2097,9 @@ const pingTex = canvasTex(128, 128, (x, W) => {
   x.fillStyle = '#ffffff'; x.beginPath(); x.moveTo(W * 0.32, W * 0.62); x.quadraticCurveTo(W * 0.32, W * 0.3, W / 2, W * 0.3); x.quadraticCurveTo(W * 0.68, W * 0.3, W * 0.68, W * 0.62); x.lineTo(W * 0.74, W * 0.68); x.lineTo(W * 0.26, W * 0.68); x.closePath(); x.fill();
   x.beginPath(); x.arc(W / 2, W * 0.74, W * 0.06, 0, 7); x.fill();
 });
+// a belly button that shows on a round tummy
+const bellyDot = grp(bodyG, 0, 0.36, surfZ(BODY, BODY_R, 0, 0.36 - BODY_Y) - 0.004); bellyDot.visible = false;
+const bellyButton = mesh(new THREE.SphereGeometry(0.024, 16, 12), M.shade, bellyDot, 'body'); bellyButton.scale.set(1, 1.3, 0.35);
 const pings = Array.from({ length: 5 }, (_, i) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: pingTex, transparent: true, depthWrite: false })); s.userData.noHit = true; s.scale.setScalar(0.001); s.visible = false; scene.add(s); return { s, pop: 0, k: 0, ph: i * 1.7 }; });
 
 // gym kit: a dumbbell for each hand (held upright, hammer curls) and a sweatband
@@ -2102,15 +2141,16 @@ function updateBody(dt, t) {
   const r = bodyNow.round, puff = anim.puff || 0;
   // rounder: wider and deeper, a little squash, a belly jiggle when it lands
   const jig = 1 + clamp(-anim.bounceV * 0.012, -0.03, 0.05) * r;
-  const sx = (1 + 0.5 * r + 0.06 * puff) * jig, sz = 1 + 0.62 * r + 0.1 * puff;
-  if (!baby) bodyG.scale.set(sx, bodyG.scale.y * (1 + 0.07 * r), sz); // y already carries the breathing
+  const sx = (1 + 0.72 * r + 0.06 * puff) * jig, sz = 1 + 0.86 * r + 0.1 * puff; // at full, wider than the head
+  if (!baby) bodyG.scale.set(sx, bodyG.scale.y * (1 + 0.1 * r), sz); // y already carries the breathing
   // arms and feet move out with the body, so nothing sinks in
-  const sw = shirt.visible ? shirt.scale.x : 1, ax = (0.45 + 0.205 * r + 0.025 * puff) * sw + 0.05 * bodyNow.buff; // a puffer and big arms need more room
+  const sw = shirt.visible ? shirt.scale.x : 1, ax = (0.45 + 0.31 * r + 0.025 * puff) * sw + 0.05 * bodyNow.buff; // a puffer and big arms need more room
   armL.g.position.x = -ax; armR.g.position.x = ax;
-  legs.forEach((lg, i) => { lg.position.x = (i ? 1 : -1) * (0.14 + 0.08 * r); });
+  legs.forEach((lg, i) => { const sd = i ? 1 : -1; lg.position.x = sd * (0.14 + 0.13 * r); lg.scale.set(1 + 0.5 * r, 1 - 0.14 * r, 1 + 0.4 * r); lg.rotation.y = sd * 0.32 * r; }); // chubby little legs, feet turned out
+  bellyDot.visible = !baby && r > 0.2 && !shirt.visible; bellyButton.scale.setScalar(clamp((r - 0.2) * 2, 0.001, 1));
   // stronger arms from saving
-  const bf = 1 + 0.6 * bodyNow.buff;
-  [armL, armR].forEach((a) => { const k = state._armK || { k: 1, k2: 1 }; a.upper.scale.set(k.k * bf, 1, k.k * bf); a.fore.scale.set(k.k2 * (1 + 0.32 * bodyNow.buff), 1, k.k2 * (1 + 0.32 * bodyNow.buff)); });
+  const bf = (1 + 0.6 * bodyNow.buff) * (1 + 0.28 * r); // stronger from saving, chubbier from eating out
+  [armL, armR].forEach((a) => { const k = state._armK || { k: 1, k2: 1 }; a.upper.scale.set(k.k * bf, 1, k.k * bf); const ff = (1 + 0.32 * bodyNow.buff) * (1 + 0.22 * r); a.fore.scale.set(k.k2 * ff, 1, k.k2 * ff); });
   // coffee: a buzz
   const j = bodyNow.jitter;
   if (j > 0.01) { root.position.x += Math.sin(t * 57) * 0.008 * j; headPivot.rotation.z += Math.sin(t * 43) * 0.022 * j;
@@ -2327,12 +2367,13 @@ function update(dt) {
   anim.bounceV += -anim.bounceY * 160 * dt; anim.bounceV *= Math.exp(-7 * dt); anim.bounceY += anim.bounceV * dt;
   const cheerHop = state.mood === 'cheer' && L !== 'dead' && !isDecay() ? Math.abs(Math.sin(t * 4.5)) * 0.12 : 0;
   const hoverT = state._hover && L !== 'dead' ? 0.16 + Math.sin(t * 2.2) * 0.05 : 0; anim.hoverY = damp(anim.hoverY, hoverT, 3, dt);
-  const breathe = Math.sin(t * (L === 'low' ? 1.2 : 2.1)) * (reduceMotion ? 0.004 : 0.012);
+  const br = bodyNow.round; // a round Stash breathes slower and deeper
+  const breathe = Math.sin(t * (L === 'low' ? 1.2 : 2.1 - 0.7 * br)) * (reduceMotion ? 0.004 : 0.012 + 0.018 * br);
   const squash = 1 - clamp(anim.bounceV * 0.02, -0.06, 0.06);
   root.scale.set(anim.scale / Math.sqrt(squash), anim.scale * squash, anim.scale / Math.sqrt(squash));
   root.position.y = Math.max(0, anim.bounceY) + cheerHop + anim.hoverY;
   root.rotation.y = (anim.spin > 0 ? (1 - anim.spin) * Math.PI * 2 : 0) + (anim.facing || 0);
-  bodyG.scale.y = 1 + breathe; headPivot.position.y = (stage === 'baby' ? 0.1 : 0.74) + breathe * 0.6;
+  bodyG.scale.y = 1 + breathe; headPivot.position.y = (stage === 'baby' ? 0.1 : 0.74 - 0.07 * br) + breathe * 0.6; // no neck when round: the head rests on the tummy
 
   // action clock
   if (act.name) { act.t += dt; if (act.t >= act.dur || L !== 'ok') endAction(L !== 'ok'); }
@@ -2411,7 +2452,7 @@ function update(dt) {
   // face
   const fp = faceParams(t);
   fp.chub = Math.round(bodyNow.round * 10) / 10; // eating out shows in the cheeks too
-  const key2 = [fp.chub, fp.expr, fp.col, (fp.glow || 0).toFixed(2), Math.round((fp.lx || 0) * 30), Math.round((fp.ly || 0) * 30), Math.round((fp.blink || 0) * 12), fp.crt ? fp.crt.toFixed(3) : 0, fp.progress ? fp.progress.toFixed(2) : 0, fp.expr === 'glitch' || fp.expr === 'dizzy' || fp.expr === 'buzzed' ? fp.t.toFixed(2) : 0, fp.mask || '', fp.fangs ? 1 : 0].join('|');
+  const key2 = [fp.chub, fp.expr, fp.col, (fp.glow || 0).toFixed(2), Math.round((fp.lx || 0) * 30), Math.round((fp.ly || 0) * 30), Math.round((fp.blink || 0) * 12), fp.crt ? fp.crt.toFixed(3) : 0, fp.progress ? fp.progress.toFixed(2) : 0, fp.expr === 'glitch' || fp.expr === 'dizzy' || fp.expr === 'buzzed' || fp.expr === 'pant' ? fp.t.toFixed(2) : 0, fp.mask || '', fp.fangs ? 1 : 0].join('|');
   if (key2 !== faceKey) { faceKey = key2; drawFace(faceCtx, FW, FH, fp); faceTex.needsUpdate = true; }
 
   // shut-down plant + grass
