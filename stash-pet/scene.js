@@ -70,18 +70,20 @@ const FACES = [
 ];
 const SLOTS = [['hat', 'Hats'], ['top', 'Tops'], ['neck', 'Neck'], ['hand', 'Hand'], ['back', 'Back'], ['bag', 'Bags'], ['glasses', 'Glasses'], ['watch', 'Watches']];
 const ITEMS = {
-  hat: [{ id: 'bow', name: 'Bow', price: 60 }, { id: 'beanie', name: 'Beanie', price: 80 }, { id: 'cap', name: 'Cap', price: 100 }, { id: 'bucket', name: 'Bucket hat', price: 120 }, { id: 'headphones', name: 'Headphones', price: 150 }, { id: 'crown', name: 'Crown', price: 600 }, { id: 'party', name: 'Party hat', price: 70 }, { id: 'beret', name: 'Beret', price: 90 }, { id: 'chef', name: 'Chef hat', price: 110 }, { id: 'tophat', name: 'Top hat', price: 140 }, { id: 'flowercrown', name: 'Flower crown', price: 160 }],
-  top: [{ id: 'tee', name: 'Coin tee', price: 60 }, { id: 'stripes', name: 'Stripes', price: 90 }, { id: 'hawaiian', name: 'Hawaiian', price: 120 }, { id: 'hoodie', name: 'Hoodie', price: 150 }, { id: 'varsity', name: 'Varsity', price: 200 }, { id: 'suit', name: 'Suit', price: 250 }, { id: 'tiedye', name: 'Tie-dye', price: 110 }, { id: 'football', name: 'Football shirt', price: 140 }, { id: 'denim', name: 'Denim jacket', price: 180 }, { id: 'puffer', name: 'Puffer jacket', price: 220 }],
+  hat: [{ id: 'bow', name: 'Bow', price: 60 }, { id: 'beanie', name: 'Beanie', price: 80 }, { id: 'cap', name: 'Cap', price: 100 }, { id: 'bucket', name: 'Bucket hat', price: 120 }, { id: 'headphones', name: 'Headphones', price: 150 }, { id: 'crown', name: 'Crown', price: 600 }, { id: 'party', name: 'Party hat', price: 70 }, { id: 'beret', name: 'Beret', price: 90 }, { id: 'chef', name: 'Chef hat', price: 110 }, { id: 'tophat', name: 'Top hat', price: 140 }, { id: 'flowercrown', name: 'Flower crown', price: 160 }, { id: 'foundercap', name: 'Founder cap', price: 100000, founder: true }],
+  top: [{ id: 'tee', name: 'Coin tee', price: 60 }, { id: 'stripes', name: 'Stripes', price: 90 }, { id: 'hawaiian', name: 'Hawaiian', price: 120 }, { id: 'hoodie', name: 'Hoodie', price: 150 }, { id: 'varsity', name: 'Varsity', price: 200 }, { id: 'suit', name: 'Suit', price: 250 }, { id: 'tiedye', name: 'Tie-dye', price: 110 }, { id: 'football', name: 'Football shirt', price: 140 }, { id: 'denim', name: 'Denim jacket', price: 180 }, { id: 'puffer', name: 'Puffer jacket', price: 220 }, { id: 'founderjacket', name: 'Founder jacket', price: 100000, founder: true }],
   neck: [{ id: 'bowtie', name: 'Bow tie', price: 50 }, { id: 'scarf', name: 'Scarf', price: 100 }, { id: 'chain', name: 'Gold chain', price: 180 }, { id: 'chain67', name: '67 chain', price: 67 }, { id: 'bandana', name: 'Bandana', price: 70 }, { id: 'medal', name: 'Gold medal', price: 120 }, { id: 'pearls', name: 'Pearls', price: 160 }],
   hand: [{ id: 'matcha', name: 'Iced matcha', price: 90 }, { id: 'boba', name: 'Boba tea', price: 90 }, { id: 'coin', name: 'Gold coin', price: 50 }, { id: 'balloon', name: 'Balloon', price: 70 }, { id: 'receipt', name: 'Receipt', price: 40 }, { id: 'icecream', name: 'Ice cream', price: 60 }, { id: 'coffee', name: 'Coffee', price: 80 }, { id: 'piggy', name: 'Piggy bank', price: 100 }, { id: 'phone', name: 'Phone', price: 130 }],
   back: [{ id: 'backpack', name: 'Backpack', price: 150 }, { id: 'cape', name: 'Cape', price: 300 }, { id: 'wings', name: 'Wings', price: 350 }, { id: 'jetpack', name: 'Jetpack', price: 400 }, { id: 'skateboard', name: 'Skateboard', price: 220 }, { id: 'guitar', name: 'Guitar', price: 280 }],
   bag: [{ id: 'bumbag', name: 'Bum bag', price: 90 }, { id: 'crossbody', name: 'Crossbody', price: 120 }, { id: 'moneysack', name: 'Money sack', price: 200 }, { id: 'tote', name: 'Tote bag', price: 100 }],
-  glasses: [{ id: 'round', name: 'Round specs', price: 90 }, { id: 'star', name: 'Star specs', price: 120 }, { id: 'shades', name: 'Shades', price: 150 }, { id: 'visor', name: 'Cyber visor', price: 200 }, { id: 'hearts', name: 'Heart specs', price: 110 }, { id: 'goggles', name: 'Ski goggles', price: 170 }],
+  glasses: [{ id: 'round', name: 'Round specs', price: 90 }, { id: 'star', name: 'Star specs', price: 120 }, { id: 'shades', name: 'Shades', price: 150 }, { id: 'visor', name: 'Cyber visor', price: 200 }, { id: 'hearts', name: 'Heart specs', price: 110 }, { id: 'goggles', name: 'Ski goggles', price: 170 }, { id: 'foundershades', name: 'Founder shades', price: 100000, founder: true }],
   watch: [{ id: 'sport', name: 'Sport', price: 80 }, { id: 'classic', name: 'Classic', price: 120 }, { id: 'smart', name: 'Smart', price: 150 }, { id: 'diamond', name: 'Diamond', price: 500 }, { id: 'beads', name: 'Bead bracelet', price: 60 }, { id: 'fitband', name: 'Fitness band', price: 160 }]
 };
+// founder: true = the founder's own set. Never sold or shown in a shop; the server grants it to one account
+// (supabase/migrations/20261016150000_stash_pet_founder.sql), and the app lists it only once it is owned.
 // Hats and glasses fit a Baby. Everything else needs arms and a body (Kid and up).
 const BABY_OK = new Set(['hat', 'glasses']);
-const HIDES_ANTENNA = new Set(['beanie', 'cap', 'bucket', 'headphones', 'tophat', 'beret', 'chef']); // hats over the crown cover the stalk; the crown, bow, party hat and flowers leave it standing
+const HIDES_ANTENNA = new Set(['beanie', 'cap', 'foundercap', 'bucket', 'headphones', 'tophat', 'beret', 'chef']); // hats over the crown cover the stalk; the crown, bow, party hat and flowers leave it standing
 // Growth (stage) and battery (life) are separate: a Teen can be low on battery.
 const STAGES = ['baby', 'kid', 'teen', 'grown'];
 const LIVES = ['ok', 'low', 'glitch', 'critical', 'dead'];
@@ -134,7 +136,7 @@ const darkMat = new THREE.MeshBasicMaterial({ color: 0x000000 }), darkLine = new
 const swapped = new Map();
 const glows = (o) => {
   const m = o.material; if (!m || Array.isArray(m)) return false;
-  if (m === screenMat) return true;
+  if (m === screenMat || o.userData.glow) return true;
   return !!(m.emissive && (m.emissiveIntensity || 0) * Math.max(m.emissive.r, m.emissive.g, m.emissive.b) > 0.9);
 };
 try {
@@ -437,10 +439,49 @@ function drawFace(c, W, H, p) {
       [x1, x2].forEach((x) => { c.lineWidth = 12 * u; c.beginPath(); c.arc(x + jx, ey + jy, 46 * u, 0, Math.PI * 2); c.stroke(); circ(x + jx * 2, ey + jy * 2, 13 * u); });
       c.lineWidth = 12 * u; c.beginPath(); for (let i = 0; i <= 8; i++) { const xx = mx - 56 * u + i * 14 * u, yy = my + 8 * u + (i % 2 ? -9 : 9) * u; if (i) c.lineTo(xx, yy); else c.moveTo(xx, yy); } c.stroke(); break;
     }
+    // Working out (not for sale: the gym picks these)
+    case 'strain': { // mid-lift: eyes squeezed shut, teeth gritted, red in the face, effort marks
+      const k = 1 + Math.sin((p.t || 0) * 30) * 0.04; // a tremble
+      c.lineWidth = 21 * u; [x1, x2].forEach((x, i) => { const s = i ? -1 : 1; c.beginPath(); c.moveTo(x - 38 * u * s, ey - 26 * u * k); c.lineTo(x + 20 * u * s, ey + 2 * u); c.lineTo(x - 38 * u * s, ey + 28 * u * k); c.stroke(); });
+      c.lineWidth = 12 * u; rr(c, mx - 62 * u, my - 14 * u, 124 * u, 50 * u, 18 * u); c.stroke();
+      c.save(); c.shadowBlur = 0; c.globalAlpha = 0.9; rr(c, mx - 56 * u, my - 8 * u, 112 * u, 38 * u, 14 * u); c.fill(); c.globalAlpha = 1;
+      c.fillStyle = '#0b1220'; c.fillRect(mx - 56 * u, my + 9 * u, 112 * u, 4 * u); [-28, 0, 28].forEach((dx) => c.fillRect(mx + (dx - 2) * u, my - 8 * u, 4 * u, 38 * u)); c.restore();
+      cheeks(0.85);
+      c.save(); c.shadowBlur = 0; c.strokeStyle = 'rgba(248,113,113,0.9)'; c.lineWidth = 7 * u; [[60, 70, -1], [452, 70, 1]].forEach(([x, y, s]) => { for (let j = 0; j < 3; j++) { c.beginPath(); c.moveTo((x + s * j * 4) * u, (y + j * 22) * u); c.lineTo((x + s * (26 + j * 4)) * u, (y + j * 22 - 8) * u); c.stroke(); } }); c.restore();
+      break; }
+    case 'puff': // holding a breath through the hard part: eyes shut tight, cheeks blown out, lips pressed
+      c.lineWidth = 18 * u; [x1, x2].forEach((x) => { c.beginPath(); c.moveTo(x - 40 * u, ey + 4 * u); c.quadraticCurveTo(x, ey - 18 * u, x + 40 * u, ey + 4 * u); c.stroke(); });
+      c.lineWidth = 14 * u; c.beginPath(); c.moveTo(mx - 22 * u, my + 10 * u); c.lineTo(mx + 22 * u, my + 10 * u); c.stroke();
+      c.save(); c.shadowBlur = 0; c.fillStyle = 'rgba(251,113,133,0.8)'; c.beginPath(); c.ellipse(104 * u, 236 * u, 56 * u, 40 * u, 0, 0, Math.PI * 2); c.ellipse(408 * u, 236 * u, 56 * u, 40 * u, 0, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = C; c.lineWidth = 8 * u; c.beginPath(); c.arc(104 * u, 236 * u, 56 * u, Math.PI * 0.75, Math.PI * 1.25); c.stroke(); c.beginPath(); c.arc(408 * u, 236 * u, 56 * u, -Math.PI * 0.25, Math.PI * 0.25); c.stroke(); c.restore();
+      break;
+    case 'focus': // locked in: brows down flat over half-closed eyes, mouth set
+      [x1, x2].forEach((x, i) => { const s = i ? -1 : 1; c.save(); c.beginPath(); c.moveTo(x - 50 * u, ey - 12 * u - s * 10 * u); c.lineTo(x + 50 * u, ey - 12 * u + s * 10 * u); c.lineTo(x + 50 * u, ey + 60 * u); c.lineTo(x - 50 * u, ey + 60 * u); c.closePath(); c.clip(); eye(x, ey + 6 * u, () => circ(0, 0, 34 * u)); c.restore();
+        c.lineWidth = 15 * u; c.beginPath(); c.moveTo(x - 46 * u, ey - 22 * u - s * 12 * u); c.lineTo(x + 40 * u, ey - 22 * u + s * 12 * u); c.stroke(); });
+      c.lineWidth = 16 * u; c.beginPath(); c.moveTo(mx - 34 * u, my + 14 * u); c.quadraticCurveTo(mx, my + 6 * u, mx + 34 * u, my + 14 * u); c.stroke();
+      cheeks(0.5); break;
+    case 'phew': // done: happy shut eyes, a big breath out
+      c.lineWidth = 18 * u; [x1, x2].forEach((x) => { c.beginPath(); c.arc(x, ey + 18 * u, 36 * u, Math.PI * 1.15, Math.PI * 1.85); c.stroke(); });
+      c.beginPath(); c.ellipse(mx, my + 14 * u, 22 * u, 26 * u, 0, 0, Math.PI * 2); c.fill();
+      c.save(); c.shadowBlur = 0; c.fillStyle = '#0b1220'; c.beginPath(); c.ellipse(mx, my + 16 * u, 12 * u, 16 * u, 0, 0, Math.PI * 2); c.fill(); c.restore();
+      cheeks(0.75); break;
     default: // dots
       eye(x1, ey, () => circ(0, 0, 36 * u)); eye(x2, ey, () => circ(0, 0, 36 * u)); smile(52, 42, 20); cheeks();
   }
   c.restore();
+  // sweat: beads that roll down the glass, more of them the harder Stash works
+  if (p.sweat > 0.05 && p.expr !== 'off') {
+    c.save(); c.shadowBlur = 0;
+    const n = Math.min(4, 1 + Math.floor(p.sweat * 4));
+    for (let i = 0; i < n; i++) {
+      const side = i % 2 ? 1 : -1, sp = 0.32 + 0.11 * i, k = (((p.t || 0) * sp + i * 0.37) % 1);
+      const x = (256 + side * (196 + (i >> 1) * 26)) * u, y = (28 + k * 250) * u, r = (9 + 3 * p.sweat) * u, a = Math.min(1, 1.6 - k * 1.6) * Math.min(1, p.sweat * 3);
+      c.globalAlpha = a; c.strokeStyle = 'rgba(186,230,253,0.35)'; c.lineWidth = 4 * u; c.beginPath(); c.moveTo(x, y - r * 4); c.lineTo(x, y - r); c.stroke();
+      c.fillStyle = '#7dd3fc'; c.beginPath(); c.moveTo(x, y - r * 1.9); c.quadraticCurveTo(x + r * 1.1, y - r * 0.2, x, y + r); c.quadraticCurveTo(x - r * 1.1, y - r * 0.2, x, y - r * 1.9); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.9)'; c.beginPath(); c.arc(x - r * 0.3, y - r * 0.1, r * 0.28, 0, 7); c.fill();
+    }
+    c.restore();
+  }
 
   if (p.crt) { c.save(); c.globalAlpha = Math.min(1, p.crt * 2) * (1 - Math.max(0, p.crt - 0.85) * 6); c.fillStyle = '#e2e8f0'; c.fillRect(W * 0.1, H / 2 - 2 * u, W * 0.8 * (p.crt > 0.8 ? Math.max(0, 1 - (p.crt - 0.8) * 5) : 1), 4 * u); c.restore(); }
   // glass sheen + scanlines
@@ -665,6 +706,33 @@ const flowerDraw = (x, W, H) => {
 };
 function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
+// Falling code, Matrix style: columns of mirrored katakana and digits, a bright head, a fading green tail.
+// Drawn on black, so it can light things up (an emissive map) or float in the air (additive blending).
+const GLYPHS = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789£$';
+function codeRain(w, h, cell, o = {}) {
+  const tex = canvasTex(w, h, (x) => { x.fillStyle = '#000'; x.fillRect(0, 0, w, h); }, o.repeat ? { repeat: o.repeat } : {});
+  const cv = tex.image, x = cv.getContext('2d'), cols = Math.floor(w / cell), rows = Math.ceil(h / cell);
+  const rnd = mulberry(o.seed || 17), drops = Array.from({ length: cols }, () => ({ y: -rnd() * rows, v: 0.5 + rnd() * 0.9 }));
+  let acc = 0;
+  const step = (dt) => {
+    acc += dt; if (acc < 1 / 18) return; const d = acc; acc = 0; // about 18 updates a second
+    x.fillStyle = `rgba(0,0,0,${o.fade ?? 0.16})`; x.fillRect(0, 0, w, h);
+    x.font = `700 ${cell * 0.92}px 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Noto Sans JP', 'MS Gothic', monospace`; x.textAlign = 'center'; x.textBaseline = 'middle';
+    drops.forEach((dr, i) => {
+      const prev = Math.floor(dr.y); dr.y += dr.v * d * 18 * (o.speed || 1); const row = Math.floor(dr.y);
+      if (row < 0 || row === prev) return;
+      const cx = i * cell + cell / 2, cy = row * cell + cell / 2, g = GLYPHS[Math.floor(Math.random() * GLYPHS.length)];
+      x.save(); x.translate(cx, cy - cell); x.scale(-1, 1); x.fillStyle = o.tail || '#16a34a'; x.fillText(g, 0, 0); x.restore(); // the one behind the head dims to green
+      x.save(); x.translate(cx, cy); x.scale(-1, 1); x.fillStyle = o.head || '#dcfce7'; x.fillText(GLYPHS[Math.floor(Math.random() * GLYPHS.length)], 0, 0); x.restore();
+      if (row > rows + 4 && Math.random() < 0.08) { dr.y = -Math.random() * 6; dr.v = 0.5 + Math.random() * 0.9; }
+    });
+    tex.needsUpdate = true;
+  };
+  for (let i = 0; i < 90; i++) step(1 / 17); // start mid-fall, not on an empty screen
+  return { tex, step };
+}
+const founderCode = codeRain(256, 256, 16, { seed: 1, fade: 0.14 }); // one stream runs down the jacket, the shades and the cap
+
 const TOPS = {
   tee: { base: '#10b981', sleeve: '#10b981', hem: '#047857', front: (x, W, H) => coinDraw(x, W * 0.5, H * 0.46, H * 0.2) },
   stripes: { base: '#f8fafc', sleeve: '#f8fafc', hem: '#1e3a8a', all: stripeDraw },
@@ -675,6 +743,16 @@ const TOPS = {
   denim: { base: '#3b6ea5', sleeve: '#3b6ea5', long: true, hem: '#284f78', all: (x, W, H) => { x.strokeStyle = 'rgba(255,255,255,0.08)'; x.lineWidth = 2; for (let i = -H; i < W; i += 6) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + H, H); x.stroke(); } }, front: (x, W, H) => { x.strokeStyle = '#f59e0b'; x.setLineDash([6, 5]); x.lineWidth = 3; [[0.28, 0.25], [0.6, 0.25]].forEach(([px, py]) => { x.strokeRect(W * px, H * py, W * 0.12, H * 0.2); }); x.beginPath(); x.moveTo(W * 0.5, 0); x.lineTo(W * 0.5, H); x.stroke(); x.setLineDash([]); x.fillStyle = '#d1d5db'; [0.2, 0.45, 0.7].forEach((ty) => { x.beginPath(); x.arc(W * 0.52, H * ty, 6, 0, 7); x.fill(); }); } },
   football: { base: '#16a34a', sleeve: '#f8fafc', hem: '#f8fafc', all: (x, W, H) => { x.fillStyle = '#15803d'; for (let i = 0; i < W; i += 40) x.fillRect(i, 0, 20, H); }, front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.font = `800 ${H * 0.55}px -apple-system, Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('10', W * 0.5, H * 0.5); }, back: (x, W, H) => { x.fillStyle = '#f8fafc'; x.font = `800 ${H * 0.25}px -apple-system, Arial`; x.textAlign = 'center'; x.fillText('STASH', W / 2, H * 0.3); x.font = `800 ${H * 0.5}px -apple-system, Arial`; x.fillText('10', W / 2, H * 0.75); } },
   tiedye: { base: '#f472b6', sleeve: '#f472b6', hem: '#be185d', all: (x, W, H) => { const cs = ['#f472b6', '#fde047', '#60a5fa', '#a78bfa', '#34d399']; for (let r = Math.max(W, H); r > 0; r -= 18) { x.fillStyle = cs[Math.floor(r / 18) % cs.length]; x.beginPath(); for (let a = 0; a < Math.PI * 2; a += 0.1) { const rr2 = r + Math.sin(a * 6 + r * 0.05) * 10; x.lineTo(W / 2 + Math.cos(a) * rr2, H * 0.45 + Math.sin(a) * rr2 * 0.8); } x.fill(); } } },
+  // the founder's jacket: long black leather, code running down it, FOUNDER across the back
+  founderjacket: { base: '#0a0d0b', sleeve: '#0a0d0b', long: true, hem: '#000000', code: true, extra: 'founder_collar',
+    all: (x, W, H) => { const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, 'rgba(255,255,255,0.06)'); g.addColorStop(0.5, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(255,255,255,0.04)'); x.fillStyle = g; x.fillRect(0, 0, W, H); },
+    front: (x, W, H) => {
+      x.fillStyle = '#000000'; x.beginPath(); x.moveTo(W * 0.34, 0); x.lineTo(W * 0.5, H * 0.62); x.lineTo(W * 0.42, 0); x.closePath(); x.fill(); x.beginPath(); x.moveTo(W * 0.66, 0); x.lineTo(W * 0.5, H * 0.62); x.lineTo(W * 0.58, 0); x.closePath(); x.fill(); // lapels
+      x.strokeStyle = '#94a3b8'; x.lineWidth = 3; x.beginPath(); x.moveTo(W * 0.5, H * 0.6); x.lineTo(W * 0.5, H); x.stroke(); // the zip
+      x.fillStyle = '#fbbf24'; rr(x, W * 0.62, H * 0.3, W * 0.14, H * 0.16, 6); x.fill(); x.fillStyle = '#78350f'; x.font = `800 ${H * 0.11}px 'DM Sans', Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('001', W * 0.69, H * 0.385); // founder no. 001
+      drawLogo(x, W * 0.31, H * 0.38, H * 0.16, { fg: '#22c55e', dot: '#dcfce7' });
+    },
+    back: (x, W, H) => { x.fillStyle = '#22c55e'; x.font = `800 ${H * 0.2}px 'Courier New', monospace`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('FOUNDER', W / 2, H * 0.4); x.font = `700 ${H * 0.1}px 'Courier New', monospace`; x.fillStyle = '#86efac'; x.fillText('STASH · 001', W / 2, H * 0.62); } },
   suit: { base: '#111827', sleeve: '#111827', long: true, hem: '#030712', front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.beginPath(); x.moveTo(W * 0.38, 0); x.lineTo(W * 0.62, 0); x.lineTo(W * 0.5, H * 0.72); x.closePath(); x.fill(); x.fillStyle = '#dc2626'; x.beginPath(); x.moveTo(W * 0.47, H * 0.04); x.lineTo(W * 0.53, H * 0.04); x.lineTo(W * 0.545, H * 0.5); x.lineTo(W * 0.5, H * 0.62); x.lineTo(W * 0.455, H * 0.5); x.closePath(); x.fill(); x.strokeStyle = '#374151'; x.lineWidth = 5; x.beginPath(); x.moveTo(W * 0.36, 0); x.lineTo(W * 0.48, H * 0.75); x.moveTo(W * 0.64, 0); x.lineTo(W * 0.52, H * 0.75); x.stroke(); x.fillStyle = '#4b5563'; [0.8, 0.92].forEach((t) => { x.beginPath(); x.arc(W * 0.5, H * t, 7, 0, 7); x.fill(); }); } }
 };
 function star(x, cx, cy, R, r) { x.beginPath(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 - Math.PI / 2, rad = i % 2 ? r : R; x.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad); } x.closePath(); x.fill(); }
@@ -697,6 +775,7 @@ function shirtMaterials(id0, def, aspect = 1) {
   const front = new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => { if (def.all) def.all(x, W, H); if (def.front) fitPrint(x, H, () => squeeze(x, W, () => def.front(x, W, H))); }), ...o });
   const back = def.back ? new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => fitPrint(x, H, () => squeeze(x, W, () => def.back(x, W, H)))), ...o }) : side;
   const mats = [side, side, side, side, front, back];
+  if (def.code) mats.forEach((m) => { m.emissive = new THREE.Color('#ffffff'); m.emissiveMap = founderCode.tex; m.emissiveIntensity = 0.95; m.roughness = 0.38; m.clearcoat = 0.5; m.sheen = 0.1; }); // glossy leather, lit by the code
   shirtMatCache.set(id, mats); return mats;
 }
 
@@ -876,6 +955,36 @@ const GRIPS = {
   phone: { type: 'flat', w: 0.13, t: 0.018, kind: 'phone' },
   piggy: { type: 'cradle', h: 0.122, kind: 'piggy' },
 };
+// A six-panel cap: panels meeting at a button, the Stash mark on the front, and a curved brim.
+function makeCap(hd, o) {
+  const g = grp(null, 0, -hd.half[1], 0), st = hd.screenTop;
+  const tex = canvasTex(1024, 256, (x, W, H) => {
+    x.fillStyle = o.crown; x.fillRect(0, 0, W, H);
+    x.fillStyle = 'rgba(255,255,255,0.05)'; for (let y = 0; y < H; y += 4) x.fillRect(0, y, W, 1);
+    x.strokeStyle = o.seam; x.lineWidth = 5; for (let i = 0; i <= 6; i++) { x.beginPath(); x.moveTo(i * W / 6, H); x.lineTo(i * W / 6, 0); x.stroke(); }
+    x.fillStyle = o.seam; for (let i = 0; i < 6; i++) { x.beginPath(); x.arc((i + 0.5) * W / 6, H * 0.2, 4, 0, 7); x.fill(); } // vent holes
+    x.save(); x.translate(W * 0.5, H * 0.6); x.scale(0.62, 1); drawLogo(x, 0, 0, H * 0.48, o.logo); x.restore();
+    if (o.extra) o.extra(x, W, H);
+  });
+  const rim = (a) => st + 0.04 - 0.11 * (1 - Math.cos(a)) / 2;
+  const crown = hatShell(hd, { yb: rim, off: (v) => 0.026 + 0.018 * Math.sin(v * Math.PI) });
+  const cm = new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.78, clearcoat: 0.05, sheen: 0.4, side: THREE.DoubleSide });
+  if (o.code) { cm.emissive = new THREE.Color('#ffffff'); cm.emissiveMap = founderCode.tex; cm.emissiveIntensity = 0.7; }
+  mesh(crown.geo, cm, g, 'item');
+  const trim = col(o.brim, { roughness: 0.7, side: THREE.DoubleSide });
+  mesh(new THREE.SphereGeometry(0.036, 16, 12), trim, g, 'item').position.copy(headPt(hd, 0, Math.PI / 2, 0.035));
+  tube(crown.rings[0], 0.012, trim, g, true, 144); // taped edge
+  const FA = Array.from({ length: 41 }, (_, i) => lerp(-1.3, 1.3, i / 40));
+  const front = FA.map((a) => headAt(hd, a, rim(a) + 0.01, 0.04));
+  const bw = (a) => 0.36 * Math.pow(Math.max(0, Math.cos((a / 1.3) * Math.PI / 2)), 0.55) + 0.004, bdy = (t, a) => -0.06 * t - 0.03 * t * t - 0.05 * (a / 1.3) * (a / 1.3) * t;
+  const brim = mesh(brimGeo(front, FA, { closeU: false, w: bw, dy: bdy, thick: 0.024 }), trim, g, 'item');
+  brim.castShadow = true;
+  if (o.edge) { // a line of light round the edge of the brim
+    const pts = FA.map((a, i) => { const p0 = front[i], out = new THREE.Vector3(p0.x, 0, p0.z).normalize(); return p0.clone().addScaledVector(out, bw(a) - 0.004).add(new THREE.Vector3(0, bdy(1, a) - 0.006, 0)); });
+    tube(pts, 0.009, new THREE.MeshStandardMaterial({ color: '#052e16', emissive: new THREE.Color(o.edge), emissiveIntensity: 1.6 }), g, false, 80);
+  }
+  return g;
+}
 const BUILD = {
   /* hats (anchor: top of head) */
   bow: (hd = HEADFIT.full) => {
@@ -903,28 +1012,10 @@ const BUILD = {
     mesh(pg, col('#fdba74', { roughness: 1, clearcoat: 0, sheen: 1, sheenColor: new THREE.Color('#fff7ed') }), g, 'item').position.copy(top).add(new THREE.Vector3(0, 0.085, 0));
     return g;
   },
-  cap: (hd = HEADFIT.full) => {
-    // six panels meeting at a button, the Stash mark on the front, and a curved brim
-    const g = grp(null, 0, -hd.half[1], 0), st = hd.screenTop;
-    const tex = canvasTex(1024, 256, (x, W, H) => {
-      x.fillStyle = '#2563eb'; x.fillRect(0, 0, W, H);
-      x.fillStyle = 'rgba(255,255,255,0.05)'; for (let y = 0; y < H; y += 4) x.fillRect(0, y, W, 1);
-      x.strokeStyle = '#1e40af'; x.lineWidth = 5; for (let i = 0; i <= 6; i++) { x.beginPath(); x.moveTo(i * W / 6, H); x.lineTo(i * W / 6, 0); x.stroke(); }
-      x.fillStyle = '#1e40af'; for (let i = 0; i < 6; i++) { x.beginPath(); x.arc((i + 0.5) * W / 6, H * 0.2, 4, 0, 7); x.fill(); } // vent holes
-      x.save(); x.translate(W * 0.5, H * 0.6); x.scale(0.62, 1); drawLogo(x, 0, 0, H * 0.48, { fg: '#ffffff', dot: '#4ade80' }); x.restore();
-    });
-    const rim = (a) => st + 0.04 - 0.11 * (1 - Math.cos(a)) / 2;
-    const crown = hatShell(hd, { yb: rim, off: (v) => 0.026 + 0.018 * Math.sin(v * Math.PI) });
-    mesh(crown.geo, new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.78, clearcoat: 0.05, sheen: 0.4, side: THREE.DoubleSide }), g, 'item');
-    const navy = col('#1e3a8a', { roughness: 0.7, side: THREE.DoubleSide });
-    mesh(new THREE.SphereGeometry(0.036, 16, 12), navy, g, 'item').position.copy(headPt(hd, 0, Math.PI / 2, 0.035));
-    tube(crown.rings[0], 0.012, navy, g, true, 144); // taped edge
-    const FA = Array.from({ length: 41 }, (_, i) => lerp(-1.3, 1.3, i / 40));
-    const front = FA.map((a) => headAt(hd, a, rim(a) + 0.01, 0.04));
-    const brim = mesh(brimGeo(front, FA, { closeU: false, w: (a) => 0.36 * Math.pow(Math.max(0, Math.cos((a / 1.3) * Math.PI / 2)), 0.55) + 0.004, dy: (t, a) => -0.06 * t - 0.03 * t * t - 0.05 * (a / 1.3) * (a / 1.3) * t, thick: 0.024 }), navy, g, 'item');
-    brim.castShadow = true;
-    return g;
-  },
+  cap: (hd = HEADFIT.full) => makeCap(hd, { crown: '#2563eb', seam: '#1e40af', brim: '#1e3a8a', logo: { fg: '#ffffff', dot: '#4ade80' } }),
+  // the founder's cap: black, code running down the panels, 001 on the side, a brim edged in green light
+  foundercap: (hd = HEADFIT.full) => makeCap(hd, { crown: '#0a0d0b', seam: '#14532d', brim: '#050605', logo: { fg: '#22c55e', dot: '#dcfce7' }, code: true, edge: '#22c55e',
+    extra: (x, W, H) => { x.fillStyle = '#fbbf24'; x.font = `800 ${H * 0.26}px 'DM Sans', Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('001', W * 0.82, H * 0.62); x.fillText('001', W * 0.18, H * 0.62); } }),
   bucket: (hd = HEADFIT.full) => {
     const g = grp(null, 0, -hd.half[1], 0), st = hd.screenTop;
     const cloth = canvasTex(512, 128, (x, W, H) => { x.fillStyle = '#84cc16'; x.fillRect(0, 0, W, H); x.fillStyle = 'rgba(0,0,0,0.07)'; for (let i = 0; i < W; i += 3) x.fillRect(i, 0, 1, H); for (let y = 0; y < H; y += 3) x.fillRect(0, y, W, 1); });
@@ -1219,6 +1310,18 @@ const BUILD = {
     return g;
   },
   /* ---- new tops: extras that tops add ---- */
+  // the founder's shades: small oval lenses in a thin black frame, with the code running across the glass
+  foundershades: () => {
+    const g = grp(null), frame = col('#0b0b0c', { roughness: 0.25, metalness: 0.6 });
+    const lens = new THREE.MeshPhysicalMaterial({ color: '#020403', roughness: 0.05, clearcoat: 1, metalness: 0.3, emissive: new THREE.Color('#ffffff'), emissiveMap: founderCode.tex, emissiveIntensity: 0.9 });
+    [-1, 1].forEach((sd) => {
+      const l = mesh(new THREE.CylinderGeometry(1, 1, 0.02, 40), lens, g, 'item'); l.rotation.x = Math.PI / 2; l.scale.set(0.135, 1, 0.085); l.position.set(sd * 0.19, 0, 0.035);
+      const rim = mesh(new THREE.TorusGeometry(1, 0.1, 10, 48), frame, g, 'item'); rim.scale.set(0.137, 0.088, 0.12); rim.position.set(sd * 0.19, 0, 0.046);
+    });
+    const bridge = mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.12, 8), frame, g, 'item'); bridge.rotation.z = Math.PI / 2; bridge.position.set(0, 0.03, 0.05);
+    return g;
+  },
+  founder_collar: () => { const h = mesh(new THREE.TorusGeometry(0.31, 0.06, 14, 40), col('#050605', { roughness: 0.35, clearcoat: 0.6 }), null, 'item'); h.rotation.x = Math.PI / 2; h.position.set(0, 0.77, 0.01); h.scale.set(1.2, 1.05, 1); return h; },
   puffer_collar: () => { const h = mesh(new THREE.TorusGeometry(0.31, 0.075, 16, 40), col('#0ea5e9', { roughness: 0.4, clearcoat: 0.7 }), null, 'item'); h.rotation.x = Math.PI / 2; h.position.set(0, 0.77, 0.01); h.scale.set(1.2, 1.05, 1); return h; },
   /* ---- new neck things (bodyG) ---- */
   medal: () => {
@@ -1481,6 +1584,7 @@ function applyLook() {
   const hatId = usable('hat') ? state.wear.hat : null;
   state._antennaHidden = !!(hatId && HIDES_ANTENNA.has(hatId));
   state._hover = !baby && state.wear.back === 'jetpack';
+  codeCurtain.visible = hatId === 'foundercap';
   applyStage();
   updateA11y();
 }
@@ -1519,13 +1623,20 @@ const TEX = {
   z: canvasTex(128, 128, (x, W) => { x.fillStyle = '#cbd5e1'; x.font = `600 ${W * 0.8}px Fredoka, 'DM Sans', sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('z', W / 2, W / 2); }),
   plus: canvasTex(256, 128, (x, W, H) => { x.font = `800 ${H * 0.62}px 'DM Sans', sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineWidth = 10; x.strokeStyle = 'rgba(4,20,14,0.85)'; x.strokeText('+10', W / 2, H / 2); x.fillStyle = '#fbbf24'; x.fillText('+10', W / 2, H / 2); }),
 };
+// a bead of sweat: a teardrop, tip up, with a highlight (falling drops point their tip back along their path)
+TEX.drop = canvasTex(64, 96, (x, W, H) => {
+  const g = x.createLinearGradient(0, H * 0.2, 0, H); g.addColorStop(0, '#e0f2fe'); g.addColorStop(1, '#38bdf8');
+  x.fillStyle = g; x.beginPath(); x.moveTo(W / 2, H * 0.04); x.bezierCurveTo(W * 0.62, H * 0.3, W * 0.94, H * 0.5, W * 0.94, H * 0.68); x.arc(W / 2, H * 0.68, W * 0.44, 0, Math.PI); x.bezierCurveTo(W * 0.06, H * 0.5, W * 0.38, H * 0.3, W / 2, H * 0.04); x.fill();
+  x.strokeStyle = 'rgba(14,116,144,0.55)'; x.lineWidth = 3; x.stroke();
+  x.fillStyle = 'rgba(255,255,255,0.95)'; x.beginPath(); x.ellipse(W * 0.36, H * 0.66, W * 0.1, H * 0.09, -0.5, 0, 7); x.fill();
+});
 TEX.note = canvasTex(128, 128, (x, W) => { x.fillStyle = '#ffffff'; x.beginPath(); x.ellipse(W * 0.38, W * 0.72, W * 0.16, W * 0.12, -0.4, 0, 7); x.fill(); x.fillRect(W * 0.5, W * 0.18, W * 0.07, W * 0.55); x.beginPath(); x.moveTo(W * 0.57, W * 0.18); x.quadraticCurveTo(W * 0.85, W * 0.3, W * 0.78, W * 0.48); x.lineTo(W * 0.57, W * 0.34); x.fill(); });
 const parts = [];
 function emit(type, pos, o = {}) {
   if (parts.length > 170) return;
   const mat = new THREE.SpriteMaterial({ map: TEX[type], color: o.color || 0xffffff, transparent: true, depthWrite: false, blending: o.add ? THREE.AdditiveBlending : THREE.NormalBlending });
   const s = new THREE.Sprite(mat); s.position.copy(pos); const size = o.size || 0.15; s.scale.set(size * (o.aspect || 1), size, 1); scene.add(s);
-  parts.push({ s, v: (o.v || new THREE.Vector3()).clone(), g: o.g ?? 0, life: o.life || 1, age: 0, size, aspect: o.aspect || 1, grow: o.grow || 0, drag: o.drag || 0, wob: o.wob || 0, ph: Math.random() * 6 });
+  parts.push({ s, v: (o.v || new THREE.Vector3()).clone(), g: o.g ?? 0, life: o.life || 1, age: 0, size, aspect: o.aspect || 1, grow: o.grow || 0, drag: o.drag || 0, wob: o.wob || 0, ph: Math.random() * 6, align: !!o.align, splash: !!o.splash });
 }
 function updateParts(dt) {
   for (let i = parts.length - 1; i >= 0; i--) {
@@ -1533,6 +1644,9 @@ function updateParts(dt) {
     if (p.age >= p.life) { scene.remove(p.s); p.s.material.dispose(); parts.splice(i, 1); continue; }
     p.v.y -= p.g * dt; if (p.drag) p.v.multiplyScalar(1 - p.drag * dt);
     p.s.position.addScaledVector(p.v, dt); if (p.wob) p.s.position.x += Math.sin(p.age * 6 + p.ph) * p.wob * dt;
+    if (p.align) p.s.material.rotation = Math.atan2(p.v.x, -p.v.y); // the drop's tip trails behind it
+    // a drop that lands makes a tiny splash on the floor
+    if (p.splash && p.s.position.y < 0.015) { const at = p.s.position.clone().setY(0.02); for (let k = 0; k < 3; k++) emit('glow', at, { v: new THREE.Vector3(rand(-0.25, 0.25), rand(0.25, 0.5), rand(-0.1, 0.25)), g: 3, size: 0.022, life: 0.32, color: 0x7dd3fc, add: true }); scene.remove(p.s); p.s.material.dispose(); parts.splice(i, 1); continue; }
     const k = p.age / p.life; p.s.material.opacity = k < 0.15 ? k / 0.15 : 1 - Math.pow((k - 0.15) / 0.85, 2);
     const sc = p.size * (1 + p.grow * p.age); p.s.scale.set(sc * p.aspect, sc, 1);
   }
@@ -1607,6 +1721,7 @@ const anim = { t: 0, blink: 0, nextBlink: 2, look: new THREE.Vector2(), lookTarg
   squint: 0, dizzy: 0, taps: [], spin: 0, bounceY: 0, bounceV: 0, scale: STAGE_SCALE.grown, scaleV: 0, crt: 0, crtOn: false, boot: 0, charge: 0, plant: 0, plantWiggle: 0, deadAt: -1, lean: 0, flicker: 1, nextZ: 0, nextSpark: 0, nextCheer: 0, hoverY: 0, glitchJit: 0, sparkle: 0, flash: 0, surprise: 0, idleFace: null, idleFaceT: 0, nextIdle: 7, wave: 0, paused: false };
 const ARM_KEYS = ['lz', 'lx', 'lez', 'lex', 'rz', 'rx', 'rez', 'rex'];
 const arms = { lz: -0.38, lx: 0, lez: 0.18, lex: -0.1, rz: 0.38, rx: 0, rez: -0.18, rex: -0.1 };
+const armV = {}; // arm speeds, for the spring
 let faceKey = '';
 
 function setLookFromPointer(e) {
@@ -1731,6 +1846,25 @@ const act = { name: null, t: 0, dur: 0, rightUpright: 0, fired: {}, lastBeat: -1
 const smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 const window01 = (u, a, b) => (u <= a || u >= b ? 0 : 1); // inside [a, b]
 const envelope = (u, a = 0.18, b = 0.2) => (u < a ? smooth(u / a) : u > 1 - b ? smooth((1 - u) / b) : 1);
+// One rep, as a fraction of its period: up (concentric) quicker, a squeeze at the top, then down slow and controlled.
+// k: 0 at rest, 1 at the top. Before the first rep (tt < 0) it rests.
+function repAt(tt, period, up = 0.36, hold = 0.14) {
+  if (tt < 0) return { k: 0, rising: false, top: false, n: -1 };
+  const n = Math.floor(tt / period), f = (tt / period) % 1;
+  const k = f < up ? smooth(f / up) : f < up + hold ? 1 : 1 - smooth((f - up - hold) / (1 - up - hold));
+  return { k, rising: f < up, top: f >= up && f < up + hold, n };
+}
+// The end of a workout: shake the sweat off (a quick head shake, drops flying), then a big breath out.
+function phew(p, u, a, b) {
+  const w = clamp((u - a) / (b - a), 0, 1), on = smooth(w / 0.12);
+  const shake = Math.sin(w * Math.PI * 9) * Math.max(0, 1 - w * 1.6) * on;
+  act.headY = shake * 0.42; p.headZ += shake * 0.08; p.headX += 0.06 * on - 0.12 * smooth((w - 0.6) / 0.3); // then the head tips back for the breath out
+  act.effort = 0; act.strain = 0;
+  act.face = w < 0.55 ? 'strain' : 'phew';
+  if (act.once('fling', w > 0.06)) { sweat(4, 1.5); SFX.whoosh(); }
+  if (act.once('fling2', w > 0.22)) sweat(3, 1.2);
+  if (act.once('ahh', w > 0.6)) { SFX.ahh(); headG.getWorldPosition(tmpV); emit('glow', tmpV.clone().add(new THREE.Vector3(0, -0.2, 0.62)), { v: new THREE.Vector3(0, 0.25, 0.25), size: 0.18, grow: 1.8, life: 1.1, color: 0xe2e8f0 }); }
+}
 const tummyReach = () => -0.8 - 0.45 * bodyNow.round - (state.wear.bag === 'bumbag' ? 0.35 : 0) - (state.wear.top && TOPS[state.wear.top] && TOPS[state.wear.top].puffy ? 0.15 : 0);
 const freeArms = (q) => { if (!state._held) return q; const o = { ...q }; ['lz', 'lx', 'lez', 'lex'].forEach((k) => delete o[k]); return o; }; // the holding arm keeps its hold
 const mixPose = (p, q, e) => { for (const k in q) if (typeof q[k] === 'number' && typeof p[k] === 'number') p[k] = lerp(p[k], q[k], e); };
@@ -1896,96 +2030,128 @@ const ACTIONS = {
       if (act.once('pow', u > 0.32)) { SFX.up(); burst('star', 8); anim.bounceV += 0.6; }
     },
   },
-  // the gym: sweatband on, hammer curls with a dumbbell in each hand, sweat, then a flex
+  // the gym: sweatband on, alternating hammer curls that get harder, the dumbbells down, shake the sweat off, then a flex
   gym: {
-    dur: 7,
+    dur: 9.4,
     pose: (u, p) => {
-      const e = envelope(u, 0.08, 0.12), work = u < 0.8 ? 1 : 0, show = smooth((u - 0.8) / 0.06) * e;
-      const rep = Math.sin(act.t * 4.4), cl = Math.max(0, rep) * work, cr = Math.max(0, -rep) * work;
-      mixPose(p, { lz: -0.46, lx: -0.12 - 0.5 * cl, lez: 0.14, lex: -0.2 - 1.75 * cl, rz: 0.46, rx: -0.12 - 0.5 * cr, rez: -0.14, rex: -0.2 - 1.75 * cr, headX: 0.06, headZ: (cr - cl) * 0.05 }, e * (1 - show));
+      const e = envelope(u, 0.07, 0.1), T = act.t - 0.75, work = u > 0.075 && u < 0.7 ? 1 : 0;
+      if (act.once('kit', u > 0.05)) gymKit(true, 'gym'); // once the arms are in place
+      const per = 1.2, L = repAt(T, per), R = repAt(T - per / 2, per), late = smooth((u - 0.38) / 0.24); // the last reps are hard
+      const cl = L.k * work, cr = R.k * work, down = smooth((u - 0.7) / 0.04) * (1 - smooth((u - 0.86) / 0.05)), show = smooth((u - 0.87) / 0.05) * e;
+      const rest = 1 - Math.max(down, show);
+      const cc = 1.62 - 0.16 * bodyNow.buff; // big forearms stop a little lower, clear of the head
+      mixPose(p, { lz: -0.48, lx: -0.12 - 0.42 * cl, lez: 0.14, lex: -0.2 - cc * cl, rz: 0.48, rx: -0.12 - 0.42 * cr, rez: -0.14, rex: -0.2 - cc * cr, headX: 0.02 - 0.08 * late * Math.max(cl, cr), headZ: (cr - cl) * 0.06 }, e * rest); // the head tips back as the weight comes up
+      mixPose(p, { lz: -0.5, lx: 0.12, lez: 0.1, lex: 0, rz: 0.5, rx: 0.12, rez: -0.1, rex: 0 }, down); // arms hang, the weights go down
       mixPose(p, { lz: -1.3, lx: -0.25, lez: -1.75, lex: -0.2, rz: 1.3, rx: -0.25, rez: 1.75, rex: -0.2, headX: -0.06 }, show);
       act.rightUpright = 0; act.freeHands = true; // the hands follow the forearms, so the weights curl with them
-      act.bob = -0.015 * (cl + cr) * e;
-      if (act.once('kit', u > 0.08)) gymKit(true, 'gym'); // once the arms are in place
-      const n = Math.floor((act.t * 4.4) / Math.PI);
-      if (work && u > 0.08 && act.once('rep' + n, true)) { SFX.lift(); if (n % 2 && n > 2) sweat(); }
-      act.face = u < 0.3 ? 'calm' : u < 0.8 ? 'squint' : 'smirk';
-      if (act.once('pow', u > 0.84)) { SFX.up(); burst('star', 10); anim.bounceV += 0.7; }
+      act.bob = (-0.015 * (cl + cr) - 0.02 * late * Math.max(cl, cr)) * e;
+      p.lean += (cr - cl) * 0.04 * late; // a little cheat to the side on the hard ones
+      const topNow = work && ((L.top && L.n >= 0) || (R.top && R.n >= 0));
+      act.effort = work ? 0.55 + 0.45 * late : 0;
+      act.strain = topNow ? 0.4 + 0.6 * late : 0;
+      if (work && T > 0 && act.once('L' + L.n, L.top)) { SFX.lift(); if (L.n > 1) sweat(1 + (late > 0.5 ? 1 : 0)); }
+      if (work && T > 0 && act.once('R' + R.n, R.top)) { SFX.lift(); if (R.n > 1 && late > 0.3) sweat(1); }
+      if (act.once('drop', u > 0.74)) { dumbbells.forEach((d) => { d.visible = false; }); SFX.thud(); anim.bounceV -= 0.4; }
+      if (u >= 0.74 && u < 0.86) phew(p, u, 0.74, 0.86);
+      else act.face = u < 0.075 ? 'calm' : work ? (topNow ? 'strain' : late > 0.55 ? 'puff' : 'focus') : 'smirk';
+      if (act.once('pow', u > 0.9)) { SFX.up(); burst('star', 10); anim.bounceV += 0.7; }
     },
     cleanup: () => kitOff(), // also when the gym is cut short
   },
-  // bench press: lie back on the bench, the barbell over the chest, press it up and down
+  // incline bench press: sit on the bench, lean back on the backrest, press the bar up and away from the chest
   bench: {
-    dur: 9,
+    dur: 9.6,
     pose: (u, p) => {
-      const e = envelope(u, 0.12, 0.12);
+      const e = envelope(u, 0.1, 0.1);
       if (act.once('kit', u > 0.01)) gymKit(true, 'bench');
-      Object.assign(act, { freeHands: true, tilt: -1.5 * e, legTilt: 1.15 * e, floorY: 0.24, headFree: true, liftK: e, facing: -1.05 * e }); // three-quarters on, so you see the press
-      const lying = smooth((u - 0.1) / 0.08) * (1 - smooth((u - 0.88) / 0.08));
-      const pr = (1 - Math.cos(Math.max(0, act.t - 1.2) * 2.3)) / 2;
-      mixPose(p, { lz: -0.42, lx: -1.3 - 0.45 * pr, lez: 0, lex: -1.35 * (1 - pr), rz: 0.42, rx: -1.3 - 0.45 * pr, rez: 0, rex: -1.35 * (1 - pr), headX: 0.22, headZ: 0, lean: 0 }, lying); // bar down to the chest, then straight up
-      act.face = u < 0.14 ? null : u < 0.7 ? (pr > 0.6 ? 'squint' : 'calm') : u < 0.88 ? 'pant' : 'smirk';
-      const n = Math.floor((Math.max(0, act.t - 1.2) * 2.3) / (Math.PI * 2));
-      if (lying > 0.9 && pr > 0.95 && act.once('rep' + n, true)) { SFX.lift(); if (n % 2) sweat(); }
+      const lying = smooth((u - 0.06) / 0.08) * (1 - smooth((u - 0.8) / 0.08));
+      Object.assign(act, { freeHands: true, tilt: -0.95 * lying, legTilt: (-0.5 + 0.95 * lying) * e, floorY: BENCH_SEAT, headFree: true, liftK: e, facing: -0.5 * e });
+      const T = act.t - 1.5, R = repAt(T, 1.45, 0.34, 0.16), work = u > 0.15 && u < 0.76 ? 1 : 0, pr = work ? R.k : 0, late = smooth((u - 0.42) / 0.24);
+      // the bar comes down to the chest with the elbows out wide, then straight up and a little forward of the face
+      const bot = { lz: -1.05, lx: -0.62, lez: 0.0, lex: -0.98, rz: 1.05, rx: -0.62, rez: 0.0, rex: -0.98 };
+      const top = { lz: -0.3, lx: -1.32, lez: 0.0, lex: -0.02, rz: 0.3, rx: -1.32, rez: 0.0, rex: -0.02 };
+      const arm = {}; for (const k in bot) arm[k] = lerp(bot[k], top[k], pr);
+      mixPose(p, { ...arm, headX: 0.3, headZ: 0, lean: 0 }, lying);
+      act.headY = 0;
+      const topNow = work && R.top && R.n >= 0;
+      act.effort = work ? 0.6 + 0.4 * late : 0; act.strain = topNow ? 0.5 + 0.5 * late : work && R.rising ? 0.25 : 0;
+      act.legKick = work ? Math.sin(act.t * 9) * 0.06 * late : 0; // little feet kicking on the hard reps
+      if (u >= 0.8 && u < 0.92) { phew(p, u, 0.8, 0.92); }
+      else act.face = u < 0.12 ? null : u < 0.8 ? (topNow || (R.rising && pr > 0.45) ? 'strain' : late > 0.5 ? 'puff' : 'focus') : 'smirk';
+      if (work && T > 0 && act.once('rep' + R.n, R.top)) { SFX.lift(); if (R.n >= 1) sweat(1 + (late > 0.5 ? 1 : 0)); }
+      if (act.once('pow', u > 0.93)) { SFX.up(); burst('star', 8); anim.bounceV += 0.5; }
     },
     cleanup: () => kitOff(),
   },
   // Pilates on a mat: roll-ups (lie back, curl up, reach for the toes), then the hundred, then sit up tall
   pilates: {
-    dur: 11,
+    dur: 11.5,
     pose: (u, p, t) => {
       const e = envelope(u, 0.08, 0.1);
       if (act.once('kit', u > 0.01)) gymKit(true, 'pilates');
       let tilt = 0, lift = 0;
-      if (u < 0.55) {
-        const q = (1 - Math.cos(Math.max(0, act.t - 0.8) * 1.45)) / 2;
+      const toCam = -0.75; // turned three-quarters, so you see the face working
+      if (u < 0.52) {
+        const ph = Math.max(0, act.t - 0.8) * 1.45, q = (1 - Math.cos(ph)) / 2, rising = Math.sin(ph) < 0;
         tilt = lerp(0.3, -1.3, q) * smooth(u / 0.08);
-        mixPose(p, { lz: -0.3, lx: -1.35, lez: 0.1, lex: -0.1, rz: 0.3, rx: -1.35, rez: -0.1, rex: -0.1, headX: 0.12 }, e);
-        act.face = q > 0.6 ? 'calm' : 'squint';
-      } else if (u < 0.86) {
+        mixPose(p, { lz: -0.3, lx: -1.35, lez: 0.1, lex: -0.1, rz: 0.3, rx: -1.35, rez: -0.1, rex: -0.1, headX: 0.22 + 0.12 * (1 - q) }, e);
+        act.face = q > 0.6 ? 'focus' : rising && q < 0.5 ? 'strain' : 'focus';
+        act.strain = rising && q < 0.45 ? 0.6 : 0; act.effort = 0.6;
+        act.headY = 0.35 * smooth(-tilt);
+      } else if (u < 0.84) {
         tilt = -1.15; lift = -0.7;
         const pump = Math.sin(t * 16) * 0.16;
-        mixPose(p, { lz: -0.22, lx: 0.22 + pump, lez: 0.05, lex: 0, rz: 0.22, rx: 0.22 + pump, rez: -0.05, rex: 0, headX: 0.3 }, e);
-        act.face = 'squint';
+        mixPose(p, { lz: -0.22, lx: 0.22 + pump, lez: 0.05, lex: 0, rz: 0.22, rx: 0.22 + pump, rez: -0.05, rex: 0, headX: 0.36 }, e);
+        act.face = Math.floor(act.t / 1.1) % 2 ? 'puff' : 'strain'; act.strain = 0.55; act.effort = 1;
+        act.headY = 0.4;
+        if (act.beat(0.9)) sweat(1);
       } else {
-        mixPose(p, { lz: -1.15, rz: 1.15, lez: 0.3, rez: -0.3, headX: -0.05 }, e); act.face = 'content';
+        mixPose(p, { lz: -1.15, rz: 1.15, lez: 0.3, rez: -0.3, headX: -0.05 }, e); act.effort = 0; act.strain = 0; act.headY = 0;
+        if (u < 0.93) phew(p, u, 0.84, 0.93); else act.face = 'content';
       }
-      Object.assign(act, { freeHands: true, tilt: tilt * e, legTilt: (-Math.PI / 2 - tilt + lift) * e, floorY: 0.025, headFree: false, liftK: e, facing: -(Math.PI / 2) * e });
+      Object.assign(act, { freeHands: true, tilt: tilt * e, legTilt: (-Math.PI / 2 - tilt + lift) * e, floorY: 0.025, headFree: false, liftK: e, facing: toCam * e });
       if (act.once('breathe', u > 0.6)) SFX.puff();
     },
     cleanup: () => kitOff(),
   },
-  // the treadmill: side on, a proper run with pumping arms, getting puffed
+  // the treadmill: side on, a proper run with pumping arms, getting puffed, then a slow-down and a breather
   treadmill: {
-    dur: 8,
+    dur: 8.6,
     pose: (u, p, t) => {
       const e = envelope(u, 0.1, 0.12), r = bodyNow.round;
-      if (act.once('kit', u > 0.01)) { gymKit(true, 'treadmill'); anim.bounceV += 0.8; }
+      if (act.once('hop', u > 0.005)) anim.bounceV += 1.5; // hops up, and the treadmill appears underneath
+      if (act.once('kit', u > 0.02)) gymKit(true, 'treadmill');
       const dtp = clamp(t - (act.lastT ?? t), 0, 0.1); act.lastT = t;
-      act.step = (act.step || 0) + 12 * (1 - 0.3 * r) * dtp * e;
-      const ph = Math.sin(act.step);
-      Object.assign(act, { freeHands: true, facing: 1.0 * e, stepAmp: 0.6 * e, tilt: 0.12 * e }); // three-quarters, so you see its face
-      act.bob = 0.105 * e + Math.abs(ph) * 0.03 * e;
-      mixPose(p, { lz: -0.4, lx: ph * 0.75, lez: 0.15, lex: -1.3, rz: 0.4, rx: -ph * 0.75, rez: -0.15, rex: -1.3, headX: 0.06 }, e);
-      act.face = u < 0.12 ? null : u < 0.55 ? 'squint' : 'pant';
+      const pace = e * (u < 0.76 ? 1 : 1 - 0.75 * smooth((u - 0.76) / 0.08)); // slows to a walk at the end
+      act.step = (act.step || 0) + 12 * (1 - 0.3 * r) * dtp * pace;
+      const ph = Math.sin(act.step), late = smooth((u - 0.35) / 0.3);
+      Object.assign(act, { freeHands: true, facing: 1.0 * e, stepAmp: 0.6 * pace, tilt: 0.12 * pace }); // three-quarters, so you see its face
+      act.bob = 0.105 * e + Math.abs(ph) * 0.03 * pace;
+      mixPose(p, { lz: -0.4, lx: ph * 0.75 * pace, lez: 0.15, lex: -1.3, rz: 0.4, rx: -ph * 0.75 * pace, rez: -0.15, rex: -1.3, headX: 0.06 + 0.08 * late, headZ: ph * 0.04 * pace }, e);
+      treadmill.userData.speed = 1.6 * pace;
+      act.effort = u < 0.8 ? 0.5 + 0.5 * late : 0; act.strain = 0;
+      if (u >= 0.82 && u < 0.94) phew(p, u, 0.82, 0.94);
+      else act.face = u < 0.12 ? null : u < 0.35 ? 'focus' : u < 0.82 ? (Math.floor(act.t / 1.6) % 3 === 2 ? 'puff' : 'pant') : 'content';
       const n = Math.floor(act.step / Math.PI);
-      if (u > 0.08 && u < 0.92 && act.once('s' + n, true)) { SFX.step(); if (n % 6 === 5) sweat(); }
+      if (u > 0.08 && u < 0.92 && act.once('s' + n, true)) { SFX.step(); if (n % 5 === 4 && u < 0.8) sweat(1 + (late > 0.5 ? 1 : 0)); }
     },
-    cleanup: () => kitOff(),
+    cleanup: () => { treadmill.userData.speed = 1.6; kitOff(); },
   },
   // star jumps: arms out and up, feet apart, hop, together again
   jacks: {
-    dur: 5.6,
+    dur: 6.4,
     pose: (u, p) => {
-      const e = envelope(u, 0.08, 0.12);
+      const e = envelope(u, 0.08, 0.12), work = u < 0.8 ? 1 : 0;
       if (act.once('kit', u > 0.01)) gymKit(true, 'jacks');
       act.freeHands = true;
-      const q = ((1 - Math.cos((act.t * Math.PI * 2) / 0.62)) / 2) * e;
+      const q = ((1 - Math.cos((act.t * Math.PI * 2) / 0.62)) / 2) * e * work;
       mixPose(p, { lz: -0.38 - 1.22 * q, lez: 0.2 + 0.35 * q, lx: 0, lex: 0, rz: 0.38 + 1.22 * q, rez: -0.2 - 0.35 * q, rx: 0, rex: 0, headX: -0.04 * q }, e);
       act.legSpread = q;
-      const n = Math.floor(act.t / 0.62);
-      if (u > 0.05 && u < 0.92 && act.once('j' + n, true)) { anim.bounceV += 0.9 * (1 - 0.4 * bodyNow.round); SFX.step(); if (n % 3 === 2) sweat(); }
-      act.face = u < 0.6 ? 'kawaii' : 'pant';
+      const n = Math.floor(act.t / 0.62), late = smooth((u - 0.3) / 0.3);
+      if (work && u > 0.05 && act.once('j' + n, true)) { anim.bounceV += 0.9 * (1 - 0.4 * bodyNow.round); SFX.step(); if (n % 3 === 2) sweat(1 + (late > 0.6 ? 1 : 0), 1.1); }
+      act.effort = work ? 0.5 + 0.5 * late : 0;
+      if (u >= 0.8 && u < 0.93) phew(p, u, 0.8, 0.93);
+      else act.face = u < 0.3 ? 'kawaii' : u < 0.55 ? 'focus' : u < 0.8 ? 'pant' : 'content';
     },
     cleanup: () => kitOff(),
   },
@@ -2192,8 +2358,8 @@ const pings = Array.from({ length: 5 }, (_, i) => { const s = new THREE.Sprite(n
 // gym kit: a dumbbell for each hand (held upright, hammer curls) and a sweatband
 function makeDumbbell() {
   const g = grp(null); const iron = col('#334155', { roughness: 0.35, metalness: 0.6 });
-  mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.25, 12), M.silver, g, 'item');
-  [-1, 1].forEach((s) => { const w = mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.04, 24), iron, g, 'item'); w.position.y = s * 0.115; }); // clear of a thick forearm
+  mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.29, 12), M.silver, g, 'item');
+  [-1, 1].forEach((s) => { const w = mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.04, 24), iron, g, 'item'); w.position.y = s * 0.132; }); // clear of a thick forearm
   g.visible = false; return g;
 }
 const dumbbells = [armL, armR].map((a) => { const d = makeDumbbell(); d.rotation.x = Math.PI / 2; a.holdFix.add(d); return d; }); // handle front to back through the fist: square to the forearm, clear of the body and head
@@ -2239,11 +2405,22 @@ function lieLift(tilt, floorY, headFree) {
 }
 // gym kit that stands on the floor (root space, so it grows with Stash and turns with it)
 const gymProps = grp(root);
+// an incline bench: a low seat, and a backrest that reclines with Stash (it rides on the torso, so it is
+// always right behind the back, however round Stash is)
+const BENCH_SEAT = 0.17;
+const benchPad = col('#111827', { roughness: 0.7 }), benchFrame = col('#334155', { roughness: 0.4, metalness: 0.5 });
 const benchKit = (() => {
-  const g = grp(gymProps); const frame = col('#334155', { roughness: 0.4, metalness: 0.5 }), pad = col('#111827', { roughness: 0.7 });
-  const top = mesh(new RoundedBoxGeometry(0.46, 0.08, 0.62, 3, 0.03), pad, g, 'item'); top.position.set(0, 0.2, -0.13);
-  [[-0.17, 0.08], [0.17, 0.08], [-0.17, -0.36], [0.17, -0.36]].forEach(([x, z]) => { const l = mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.16, 10), frame, g, 'item'); l.position.set(x, 0.08, z); });
-  const badge = logoBadge(g, 0.07, { bg: '#22c55e', size: 0.8 }); badge.position.set(0, 0.2, 0.181); // the mark on the end of the pad
+  const g = grp(gymProps);
+  const seat = mesh(new RoundedBoxGeometry(0.5, 0.07, 0.56, 3, 0.03), benchPad, g, 'item'); seat.position.set(0, BENCH_SEAT - 0.035, -0.24);
+  [[-0.16, -0.02], [0.16, -0.02], [-0.16, -0.46], [0.16, -0.46]].forEach(([x, z]) => { const l = mesh(new THREE.CylinderGeometry(0.02, 0.02, BENCH_SEAT - 0.07, 10), benchFrame, g, 'item'); l.position.set(x, (BENCH_SEAT - 0.07) / 2, z); });
+  const foot = mesh(new RoundedBoxGeometry(0.46, 0.03, 0.06, 2, 0.012), benchFrame, g, 'item'); foot.position.set(0, 0.015, -0.46);
+  const badge = logoBadge(g, 0.06, { bg: '#22c55e', size: 0.8 }); badge.position.set(0, BENCH_SEAT - 0.035, 0.041); // the mark on the front of the seat
+  g.visible = false; return g;
+})();
+const benchBack = (() => {
+  const g = grp(torso);
+  const pad = mesh(new RoundedBoxGeometry(0.5, 0.48, 0.07, 3, 0.03), benchPad, g, 'item'); pad.position.z = -0.035;
+  const bar = mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.4, 10), benchFrame, g, 'item'); bar.position.set(0, -0.06, -0.09);
   g.visible = false; return g;
 })();
 const barbell = (() => {
@@ -2265,14 +2442,23 @@ const treadmill = (() => {
   const belt = mesh(new THREE.PlaneGeometry(0.7, 1.4), new THREE.MeshStandardMaterial({ map: beltT, roughness: 0.9 }), g, 'item'); belt.rotation.x = -Math.PI / 2; belt.position.set(0, 0.102, 0.05);
   [-1, 1].forEach((s) => { tube([new THREE.Vector3(s * 0.4, 0.1, 0.66), new THREE.Vector3(s * 0.43, 0.75, 0.74), new THREE.Vector3(s * 0.86, 0.78, 0.5), new THREE.Vector3(s * 0.88, 0.78, 0.15)], 0.022, M.silver, g, false, 30); });
   const screenT = canvasTex(256, 128, (x, W, H) => { x.fillStyle = '#0b1220'; x.fillRect(0, 0, W, H); drawLogo(x, 46, H / 2, 64, {}); x.fillStyle = '#34d399'; x.font = '700 40px -apple-system, Arial'; x.fillText('2.4 km', 92, 64); x.fillStyle = '#94a3b8'; x.font = '600 24px -apple-system, Arial'; x.fillText('keep going!', 92, 98); });
-  const consoleBox = mesh(new RoundedBoxGeometry(0.5, 0.2, 0.08, 3, 0.03), frame, g, 'item'); consoleBox.position.set(0, 0.85, 0.76); consoleBox.rotation.x = 0.5;
-  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16), new THREE.MeshBasicMaterial({ map: screenT })); scr.position.set(0, 0.85 + 0.02, 0.76 - 0.048); scr.rotation.set(0.5, Math.PI, 0); scr.userData.part = 'item'; g.add(scr);
-  onFrame(g, (t, dt) => { if (g.visible) beltT.offset.y -= (dt || 0.016) * 1.6; });
+  const consoleBox = mesh(new RoundedBoxGeometry(0.5, 0.2, 0.08, 3, 0.03), frame, g, 'item'); consoleBox.position.set(0, 0.62, 0.8); consoleBox.rotation.x = 0.5; // below the big head, so the face stays in view
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16), new THREE.MeshBasicMaterial({ map: screenT })); scr.position.set(0, 0.62 + 0.02, 0.8 - 0.048); scr.rotation.set(0.5, Math.PI, 0); scr.userData.part = 'item'; g.add(scr);
+  onFrame(g, (t, dt) => { if (g.visible) beltT.offset.y -= (dt || 0.016) * (g.userData.speed ?? 1.6); });
+  g.userData.base = new THREE.Vector3(1.22, 1, 1.12); g.scale.copy(g.userData.base); // roomy: the rails stay clear of pumping arms
   g.visible = false; return g;
 })();
-benchKit.name = 'bench'; barbell.name = 'barbell'; pilatesMat.name = 'mat'; treadmill.name = 'treadmill'; dumbbells.forEach((d, i) => { d.name = 'dumbbell' + i; });
-const WORKOUT_KIT = { gym: [], bench: [benchKit, barbell], pilates: [pilatesMat], treadmill: [treadmill], jacks: [] };
+benchKit.name = 'bench'; benchBack.name = 'backrest'; barbell.name = 'barbell'; pilatesMat.name = 'mat'; treadmill.name = 'treadmill'; dumbbells.forEach((d, i) => { d.name = 'dumbbell' + i; });
+const WORKOUT_KIT = { gym: [], bench: [benchKit, benchBack, barbell], pilates: [pilatesMat], treadmill: [treadmill], jacks: [] };
 
+// The founder's cap pours code: a ring of falling green glyphs from the brim to the floor, all round Stash.
+const codeCurtain = (() => { // open at the front (+z), so the face stays clear
+  const rain = codeRain(512, 256, 16, { seed: 5, fade: 0.12, speed: 1.2, repeat: [3, 1] });
+  const fade = canvasTex(4, 128, (x, W, H) => { const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#000'); g.addColorStop(0.12, '#fff'); g.addColorStop(0.7, '#aaa'); g.addColorStop(1, '#000'); x.fillStyle = g; x.fillRect(0, 0, W, H); });
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.08, 1.7, 64, 1, true, 0.7, Math.PI * 2 - 1.4), new THREE.MeshBasicMaterial({ map: rain.tex, alphaMap: fade, color: '#4ade80', transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  m.position.y = 0.85; m.userData.noHit = true; m.userData.glow = true; m.castShadow = false; m.visible = false; root.add(m);
+  m.userData.step = rain.step; return m;
+})();
 function stashGround() { return Math.max(0, anim.bounceY || 0); }
 const _mS = new THREE.Matrix4(), _mS2 = new THREE.Matrix4(), _mR = new THREE.Matrix4();
 function updateBody(dt, t) {
@@ -2351,14 +2537,14 @@ function updateBody(dt, t) {
 }
 
 // Actions that use the held thing only run while Stash holds that kind of thing (a sip needs a drink).
-const LIE_RESET = { tilt: 0, legTilt: 0, floorY: null, headFree: false, freeHands: false, legSpread: 0, liftK: 1 };
+const LIE_RESET = { tilt: 0, legTilt: 0, floorY: null, headFree: false, freeHands: false, legSpread: 0, liftK: 1, effort: 0, strain: 0, legKick: 0 };
 const NEEDS = { sip: 'drink', flip: 'coin', tug: 'balloon', scroll: 'phone', selfie: 'phone', lick: 'icecream', shake: 'piggy', read: 'receipt' };
 function startAction(name, force) {
   const a = ACTIONS[name]; if (!a) return false;
   if (NEEDS[name] && !(state._held && GRIPS[state._held] && GRIPS[state._held].kind === NEEDS[name])) return false;
   if (act.name && !force) return false;
   if (act.name) endAction(true);
-  Object.assign(act, { name, t: 0, dur: a.dur, face: null, headY: null, item: null, rightUpright: 0, bob: 0, sway: 0, walkX: 0, facing: 0, step: 0, stepAmp: 0, legX: 0, fired: {}, lastBeat: -1, ...LIE_RESET });
+  Object.assign(act, { name, t: 0, dur: a.dur, face: null, headY: null, item: null, rightUpright: 0, bob: 0, sway: 0, walkX: 0, facing: 0, step: 0, stepAmp: 0, legX: 0, fired: {}, lastBeat: -1, lastT: undefined, ...LIE_RESET });
   return true;
 }
 function endAction(quiet) {
@@ -2399,16 +2585,32 @@ function gymKit(on, workout = 'gym') {
     if (held) held.visible = false;
     // at the gym the hat, backpack and bag come off (a sweatband goes on), so nothing ends up under Stash on the bench or mat
     ['hat', 'back', 'bag'].forEach((slot) => { const id = state.wear[slot]; const o = id && built.get(wornKey(slot, id)); if (o) o.visible = false; });
-    state._hover = false; antenna.visible = stageOf() !== 'kid'; // its hat is off
+    state._hover = false; antenna.visible = stageOf() !== 'kid'; codeCurtain.visible = false; // its hat is off
     const grip = workout === 'pilates' || workout === 'jacks' ? 'open' : 'fist';
     setGrip(armL, grip); setGrip(armR, grip);
     dumbbells.forEach((d) => { d.visible = workout === 'gym'; });
-    (WORKOUT_KIT[workout] || []).forEach((o) => { o.visible = true; }); benchKit.scale.y = 0.001;
+    (WORKOUT_KIT[workout] || []).forEach((o) => { o.visible = true; o.userData.pop = o.parent === gymProps && o !== barbell ? 0 : 1; });
     showSweatband(true); anim.kit = workout;
   } else { dumbbells.forEach((d) => { d.visible = false; }); showSweatband(false); anim.kit = null; applyLook(); }
 }
 const kitOff = () => { if (anim.kit) gymKit(false); };
-function sweat() { headG.getWorldPosition(tmpV); const s = Math.random() < 0.5 ? -1 : 1; emit('glow', tmpV.clone().add(new THREE.Vector3(s * 0.5, 0.25, 0.35)), { v: new THREE.Vector3(s * 0.2, 0.2, 0.1), g: 2.2, size: 0.05, life: 0.8, add: true, color: 0x7dd3fc }); }
+// Sweat flies off the head: n drops thrown outward from the sides and top, landing with a splash.
+function sweat(n = 2, power = 1) {
+  if (state.life !== 'ok') return;
+  const c = new THREE.Vector3(); headG.getWorldPosition(c);
+  for (let i = 0; i < n; i++) {
+    const sd = Math.random() < 0.5 ? -1 : 1, up = Math.random() < 0.3;
+    tmpV.set(up ? rand(-0.4, 0.4) : sd * 0.64, up ? 0.5 : rand(0.05, 0.38), rand(0.05, 0.4)); headG.localToWorld(tmpV);
+    const out = tmpV.clone().sub(c).setY(0).normalize();
+    emit('drop', tmpV.clone(), { v: out.multiplyScalar(rand(0.5, 0.9) * power).add(new THREE.Vector3(0, rand(0.6, 1.1) * power, rand(0, 0.3))), g: 4.2, size: rand(0.055, 0.075) * anim.scale, life: 1.6, aspect: 0.66, align: true, splash: true });
+  }
+}
+// A drop that runs down the side of the head and falls.
+function drip() {
+  const sd = Math.random() < 0.5 ? -1 : 1;
+  tmpV.set(sd * 0.66, rand(-0.15, 0.3), rand(-0.1, 0.35)); headG.localToWorld(tmpV);
+  emit('drop', tmpV.clone(), { v: new THREE.Vector3(sd * 0.08, -0.15, 0.04), g: 3.2, size: rand(0.045, 0.06) * anim.scale, life: 1.5, aspect: 0.66, align: true, splash: true });
+}
 // The camera flash: a burst of light at the phone that lights Stash's face, a blink of the whole picture, and the photo pops out.
 const flashLight = new THREE.PointLight(0xffffff, 0, 2.6, 2); scene.add(flashLight);
 function cameraFlash() {
@@ -2560,12 +2762,22 @@ function update(dt) {
 
   // action clock
   if (act.name) { act.t += dt; if (act.t >= act.dur || L !== 'ok') endAction(L !== 'ok'); }
+  // sweat: builds while Stash works out and dries off slowly afterwards; drips, and steam when it's really going
+  const effort = act.name ? act.effort || 0 : 0;
+  anim.sweat = clamp((anim.sweat || 0) + (effort ? effort * 0.2 : L === 'ok' ? -0.045 : -0.3) * dt, 0, 1);
+  if (L === 'ok' && stage !== 'baby' && anim.sweat > 0.12 && Math.random() < dt * anim.sweat * 2.4) drip();
+  if (L === 'ok' && stage !== 'baby' && anim.sweat > 0.5 && effort > 0.7 && t > (anim.nextHeat || 0)) {
+    anim.nextHeat = t + rand(0.5, 1.1); headG.getWorldPosition(tmpV);
+    emit('glow', tmpV.clone().add(new THREE.Vector3(rand(-0.4, 0.4), 0.6 * anim.scale, rand(-0.1, 0.2))), { v: new THREE.Vector3(rand(-0.05, 0.05), 0.45, 0), size: 0.1, grow: 1.6, life: 1.1, wob: 0.25, color: 0xe2e8f0 });
+  }
   // pose
   const p = poseTarget(t);
-  const k = L === 'dead' ? 2.5 : 9;
-  ARM_KEYS.forEach((key) => { arms[key] = damp(arms[key], p[key], k, dt); });
-  armL.g.rotation.set(arms.lx, 0, arms.lz); armL.elbow.rotation.set(arms.lex, 0, arms.lez);
-  armR.g.rotation.set(arms.rx, 0, arms.rz); armR.elbow.rotation.set(arms.rex, 0, arms.rez);
+  // arms move on a spring (a natural ease in and out, not a snap), slow and heavy when shut down
+  const w = L === 'dead' ? 4 : 12.5, z = 0.9;
+  ARM_KEYS.forEach((key) => { const v = (armV[key] || 0) + (w * w * (p[key] - arms[key]) - 2 * z * w * (armV[key] || 0)) * dt; armV[key] = v; arms[key] += v * dt; });
+  const tr = act.strain ? Math.sin(t * 43) * 0.03 * act.strain : 0; // arms shaking at the top of a hard rep
+  armL.g.rotation.set(arms.lx + tr, 0, arms.lz); armL.elbow.rotation.set(arms.lex - tr, 0, arms.lez);
+  armR.g.rotation.set(arms.rx - tr, 0, arms.rz); armR.elbow.rotation.set(arms.rex + tr, 0, arms.rez);
   // hands: the holding hand turns upright so its cup stays level; free hands follow the forearm
   [armL, armR].forEach((a) => {
     const want = a === armL ? (state._held && stage !== 'baby' && L !== 'dead' && !act.freeHands ? 1 : 0) : (act.rightUpright || 0);
@@ -2577,7 +2789,7 @@ function update(dt) {
   const shift = L === 'ok' && !act.name ? Math.sin(t * 0.7) * 0.018 : 0; // weight shifts from foot to foot
   anim.lean = damp(anim.lean, p.lean + shift, L === 'dead' ? 1.6 : 5, dt); torso.rotation.z = anim.lean;
   const deadK = L === 'dead' ? 1.6 : 7;
-  headPivot.rotation.z = damp(headPivot.rotation.z, p.headZ, deadK, dt);
+  headPivot.rotation.z = damp(headPivot.rotation.z, p.headZ, deadK, dt) + (act.strain ? Math.sin(t * 37) * 0.012 * act.strain : 0);
   headPivot.rotation.x = damp(headPivot.rotation.x, p.headX + (canLook ? -anim.look.y * 0.12 : 0), deadK, dt);
   headG.rotation.y = damp(headG.rotation.y, act.headY !== null && act.headY !== undefined ? act.headY : canLook ? anim.look.x * 0.28 : 0, 6, dt);
   // walking: move across the stage, face the way it goes, swing the legs
@@ -2585,8 +2797,9 @@ function update(dt) {
   anim.facing = damp(anim.facing || 0, act.facing || 0, 5, dt);
   root.position.x = anim.walkX;
   root.position.y += anim.bob = damp(anim.bob || 0, act.bob || 0, 6, dt);
+  if (treadmill.visible) root.position.y = Math.max(root.position.y, 0.104 * treadmill.scale.y * root.scale.y); // feet on the belt, never in it
   anim.legX = damp(anim.legX || 0, act.legX || 0, 6, dt);
-  legs.forEach((lg, i) => { lg.rotation.x = Math.sin((act.step || 0) + i * Math.PI) * (act.stepAmp || 0) + anim.legX; });
+  legs.forEach((lg, i) => { lg.rotation.x = Math.sin((act.step || 0) + i * Math.PI) * (act.stepAmp || 0) + anim.legX + (act.legKick || 0) * (i ? -1 : 1); });
   torso.rotation.y = act.sway || 0;
   // lying down and sitting up: the torso turns about the hips and the legs turn about the hips,
   // lifted so the lowest point of the body (or the head) rests on the floor, mat or bench
@@ -2600,10 +2813,16 @@ function update(dt) {
     const lowB = lowestY(body), lowH = lowestY(headShell), k = act.liftK ?? 1;
     const need = act.headFree ? Math.max(act.floorY * k + 0.004 - lowB, 0.012 - lowH) : act.floorY * k + 0.004 - Math.min(lowB, lowH);
     if (need > 0) { torso.position.y += need; anim.lift += need; }
-    // the bench comes up under Stash as it lies back, never through it
-    if (benchKit.visible) { const top = Math.min(0.24 * smooth(-anim.tilt / 1.4), lowestY(body) - 0.004); benchKit.scale.y = clamp(top / 0.24, 0.001, 1); }
   }
   updateBody(dt, t);
+  // the backrest sits right behind the back (a top makes the back a little deeper)
+  if (benchBack.visible) benchBack.position.set(0, 0.5 * bodyG.scale.y, -(BODY[2] * bodyG.scale.z * (shirt.visible ? shirt.scale.z : 1) + 0.006));
+  // gym kit pops up out of the floor with a little overshoot
+  for (const o of [benchKit, pilatesMat, treadmill]) {
+    if (!o.visible || (o.userData.pop ?? 1) >= 1) continue;
+    o.userData.pop = Math.min(1, o.userData.pop + dt * 2.6); const q = o.userData.pop, k = 1 + 2.2 * Math.pow(q - 1, 3) + 1.2 * Math.pow(q - 1, 2);
+    const b0 = o.userData.base || tmpV.set(1, 1, 1); o.scale.set(b0.x, b0.y * Math.max(0.001, k), b0.z); // rises out of the floor; never shrinks into Stash
+  }
   // the held thing: rest pose plus whatever the action does with it
   const held = state._held && built.get(state._held);
   if (held) {
@@ -2650,7 +2869,8 @@ function update(dt) {
   // face
   const fp = faceParams(t);
   fp.chub = Math.round(bodyNow.round * 10) / 10; // eating out shows in the cheeks too
-  const key2 = [fp.chub, fp.expr, fp.col, (fp.glow || 0).toFixed(2), Math.round((fp.lx || 0) * 30), Math.round((fp.ly || 0) * 30), Math.round((fp.blink || 0) * 12), fp.crt ? fp.crt.toFixed(3) : 0, fp.progress ? fp.progress.toFixed(2) : 0, fp.expr === 'glitch' || fp.expr === 'dizzy' || fp.expr === 'buzzed' || fp.expr === 'pant' ? fp.t.toFixed(2) : 0, fp.mask || '', fp.fangs ? 1 : 0].join('|');
+  fp.sweat = L === 'ok' && stage !== 'baby' ? Math.round(anim.sweat * 10) / 10 : 0;
+  const key2 = [fp.chub, fp.expr, fp.col, (fp.glow || 0).toFixed(2), Math.round((fp.lx || 0) * 30), Math.round((fp.ly || 0) * 30), Math.round((fp.blink || 0) * 12), fp.crt ? fp.crt.toFixed(3) : 0, fp.progress ? fp.progress.toFixed(2) : 0, fp.expr === 'glitch' || fp.expr === 'dizzy' || fp.expr === 'buzzed' || fp.expr === 'pant' || fp.expr === 'strain' || fp.sweat > 0.05 ? fp.t.toFixed(2) : 0, fp.sweat, fp.mask || '', fp.fangs ? 1 : 0].join('|');
   if (key2 !== faceKey) { faceKey = key2; drawFace(faceCtx, FW, FH, fp); faceTex.needsUpdate = true; }
 
   // shut-down plant + grass
@@ -2681,6 +2901,11 @@ function update(dt) {
   blob.scale.setScalar(anim.scale * (1 - Math.min(0.5, root.position.y)));
 
   animated.forEach((a) => a.fn(t, dt));
+  // the founder's code keeps falling (only drawn while the set is worn)
+  const w0 = state.wear, founder = w0.top === 'founderjacket' || w0.hat === 'foundercap' || w0.glasses === 'foundershades';
+  if (founder && !dead) founderCode.step(dt);
+  codeCurtain.visible = w0.hat === 'foundercap' && !dead && !anim.kit; // not at the gym: the cap is off
+  if (codeCurtain.visible) { codeCurtain.userData.step(dt); codeCurtain.material.opacity = (L === 'ok' ? 0.7 : 0.3) * (0.92 + Math.sin(t * 2.3) * 0.08); }
   updateParts(dt); updateCoins(dt);
 }
 const tmpCol = new THREE.Color(), tmpCol2 = new THREE.Color(), tmpCol3 = new THREE.Color(), tmpCol4 = new THREE.Color(), tmpCol5 = new THREE.Color(), tmpCol6 = new THREE.Color(), tmpCol7 = new THREE.Color(), ledCol = new THREE.Color();
@@ -2871,7 +3096,7 @@ window.StashScene = {
   catalogue: { SHELLS, LEDS, FACES, SLOTS, ITEMS, BABY_OK, HIDES_ANTENNA },
   drawFace, ledHex, state,
   debug: {
-    clipReport, simulate, setStatus, setLookFromHost, focusOn, built, act, startAction: (n) => startAction(n, true),
+    clipReport, simulate, anim, setStatus, setLookFromHost, focusOn, built, act, startAction: (n) => startAction(n, true),
     render: () => draw(), ACTIONS, GRIPS, NEEDS, gymProps, WORKOUT_KIT, dumbbells, headShell, body, torso, root, setBody, bodyNow, armL, armR, setGrip, applyLook, poseTarget,
     bloom: (on) => { if (!on) { composer = null; bloomComposer = null; } return !!composer; },
     pause: (on) => handle({ type: "pause", on: !!on }),

@@ -37,6 +37,10 @@ const ICON: Record<string, string> = {
   star: P('M10 7 L12.5 13 L18 13 L13.5 16.5 L15.5 22.5 L10 19 L4.5 22.5 L6.5 16.5 L2 13 L7.5 13 Z M30 7 L32.5 13 L38 13 L33.5 16.5 L35.5 22.5 L30 19 L24.5 22.5 L26.5 16.5 L22 13 L27.5 13 Z', '#f472b6'),
   shades: P('M2 10 h15 v11 h-15 Z M23 10 h15 v11 h-15 Z M17 13 h6 v2 h-6 Z', '#111827'),
   visor: P('M2 11 h36 v10 h-36 Z', '#22d3ee') + P('M6 13 h10 v2 h-10 Z', '#ffffff'),
+  // the founder's set (only ever shown to the account that owns it)
+  foundercap: P('M4 22 C4 6 28 6 28 22 Z', '#0a0d0b') + P('M24 18 h14 v4 h-14 Z', '#050605') + P('M24 21.2 h14 v0.8 h-14 Z', '#22c55e') + P('M9 9 h1.4 v9 h-1.4 Z M14 7 h1.4 v12 h-1.4 Z M19 8 h1.4 v8 h-1.4 Z', '#22c55e'),
+  founderjacket: P(TEE, '#0a0d0b') + P('M14 8 h1.4 v14 h-1.4 Z M19 12 h1.4 v16 h-1.4 Z M24.6 8 h1.4 v10 h-1.4 Z', '#22c55e') + P('M23 18 h4 v3 h-4 Z', '#fbbf24'),
+  foundershades: '<ellipse cx="11" cy="16" rx="8" ry="5" fill="#020403" stroke="#0b0b0c" stroke-width="1.6"/><ellipse cx="29" cy="16" rx="8" ry="5" fill="#020403" stroke="#0b0b0c" stroke-width="1.6"/><path d="M19 14.5 h2" stroke="#0b0b0c" stroke-width="1.6"/><path d="M8 12.5 v6 M12 13 v5 M26 12.5 v6 M31 13 v4" stroke="#22c55e" stroke-width="1.3"/>',
   sport: P('M15 1 h10 v30 h-10 Z', '#a3e635') + P(DOT(20, 16, 7), '#0b1220'),
   classic: P('M15 1 h10 v30 h-10 Z', '#92400e') + P(DOT(20, 16, 8), '#fde68a'),
   smart: P('M15 1 h10 v30 h-10 Z', '#111827') + P('M12 8 h16 v16 h-16 Z', '#34d399'),

@@ -196,7 +196,9 @@ const $ = (s) => document.querySelector(s);
 const track = (name, props) => { if (window.petTrack) window.petTrack(name, props); };
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const { SHELLS, LEDS, FACES, SLOTS, ITEMS, BABY_OK } = S.catalogue;
+const { SHELLS, LEDS, FACES, SLOTS, BABY_OK } = S.catalogue;
+// The founder's set is one person's only: not in the playground.
+const ITEMS = Object.fromEntries(Object.entries(S.catalogue.ITEMS).map(([slot, list]) => [slot, list.filter((it) => !it.founder)]));
 const priceOf = (list, id) => (list.find((x) => x.id === id) || {}).price ?? null;
 const ptsLabel = (p) => p === 0 ? 'Free' : `${p.toLocaleString('en-GB')} pts`;
 
@@ -282,7 +284,7 @@ const SLOT_FOCUS = { hat: 'head', glasses: 'head', top: 'body', neck: 'body', ba
 const EMPTY = { hat: null, top: null, neck: null, hand: null, back: null, bag: null, glasses: null, watch: null };
 const DEFAULT_LOOK = { colour: 'cloud', led: 'green', face: 'dots', wear: { ...EMPTY, hat: 'bow', hand: 'matcha' } };
 function loadLook() {
-  try { const v = JSON.parse(localStorage.getItem('stash-pet-look-v2') || 'null'); if (v && v.wear) return { ...DEFAULT_LOOK, ...v, wear: { ...EMPTY, ...v.wear } }; } catch (e) {}
+  try { const v = JSON.parse(localStorage.getItem('stash-pet-look-v2') || 'null'); if (v && v.wear) { const wear = { ...EMPTY, ...v.wear }; Object.keys(wear).forEach((s) => { if (wear[s] && !(ITEMS[s] || []).some((it) => it.id === wear[s])) wear[s] = null; }); return { ...DEFAULT_LOOK, ...v, wear }; } } catch (e) {}
   return JSON.parse(JSON.stringify(DEFAULT_LOOK));
 }
 const ui = { ...loadLook(), life: 'grown', mood: 'happy', tab: 'life', slot: 'hat', playing: false };

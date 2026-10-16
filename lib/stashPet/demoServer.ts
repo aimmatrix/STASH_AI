@@ -4,8 +4,9 @@
 // (lib/stashPet/api.ts); a release build never reaches it. The real rules live
 // in supabase/migrations/20261016120000_stash_pet.sql and its smoke test.
 //
-// EXPO_PUBLIC_STASH_PET_DEMO = 1 | baby | low | glitch | critical | dead | new | foodie | saver
+// EXPO_PUBLIC_STASH_PET_DEMO = 1 | baby | low | glitch | critical | dead | new | foodie | saver | founder
 //   foodie: eats out a lot, buys coffee, over budget; saver: saving, under budget
+//   founder: owns and wears the founder's set (the grant in 20261016150000_stash_pet_founder.sql)
 
 import { ALL_ITEMS, itemKey, stageForLifetime, type StashStage } from './catalog';
 
@@ -16,8 +17,8 @@ const days = { low: 2, glitch: 4, critical: 6, dead: 7 }[scenario as 'low'] ?? 0
 const pet = {
     balance: scenario === 'new' ? 0 : scenario === 'baby' ? 130 : 640,
     lifetime: scenario === 'new' ? 0 : scenario === 'baby' ? 130 : 1240,
-    look: { shell: 'cloud', led: 'green', face: 'dots', wear: scenario === 'baby' || scenario === 'new' ? {} : { hat: 'bow', hand: 'matcha' } } as Row,
-    owned: scenario === 'new' ? [] as string[] : ['hat:bow', 'hand:matcha', 'top:tee'],
+    look: { shell: 'cloud', led: 'green', face: 'dots', wear: scenario === 'baby' || scenario === 'new' ? {} : scenario === 'founder' ? { hat: 'foundercap', top: 'founderjacket', glasses: 'foundershades' } : { hat: 'bow', hand: 'matcha' } } as Row,
+    owned: scenario === 'new' ? [] as string[] : ['hat:bow', 'hand:matcha', 'top:tee', ...(scenario === 'founder' ? ['top:founderjacket', 'hat:foundercap', 'glasses:foundershades'] : [])],
     dead: days >= 7,
     days,
     reboots: 0,
@@ -54,7 +55,7 @@ export async function demoRpc(fn: string, args?: Row): Promise<Row> {
     if (fn === 'stash_pet_buy') {
         const key = String(args?.p_item_key ?? '');
         const p = price(key);
-        if (p === undefined) return { ok: false, error: 'unknown_item' };
+        if (p === undefined || ALL_ITEMS.find((i) => itemKey(i) === key)?.founder) return { ok: false, error: 'unknown_item' }; // never sold
         if (pet.dead) return { ok: false, error: 'shut_down' };
         if (pet.owned.includes(key)) return { ok: true, already_owned: true, ...state() };
         if (rank(stageForLifetime(pet.lifetime)) < rank(minStage(key))) return { ok: false, error: 'too_young', needs: minStage(key) };

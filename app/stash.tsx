@@ -35,6 +35,7 @@ import {
     SHELLS,
     SLOTS,
     STAGE_NAMES,
+    shopItems,
     unownedPaidKeys,
     WEAR,
     itemKey,
@@ -205,6 +206,7 @@ export default function StashScreen() {
 
     const pick = useCallback((item: StashCatalogItem) => {
         if (!state || dead) { scene.current?.fx('shake'); return; }
+        if (item.founder && !owned.has(itemKey(item))) return; // never offered, never tried on
         const need = minStageOf(itemKey(item));
         if (!fitsStage({ ...item, minStage: need }, stage)) {
             scene.current?.fx('shake');
@@ -558,7 +560,7 @@ export default function StashScreen() {
                                             </Pressable>
                                         ))}
                                     </ScrollView>
-                                    <View style={styles.grid}>{WEAR[slot].map(renderTile)}</View>
+                                    <View style={styles.grid}>{shopItems(WEAR[slot], owned).map(renderTile)}</View>
                                     {stage === 'baby' && slot !== 'hat' && slot !== 'glasses' ? <Text style={styles.note}>A Baby only wears hats and glasses. Stash grows arms at 300 points.</Text> : null}
                                 </>
                             ) : tab === 'colour' ? (

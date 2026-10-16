@@ -29,6 +29,9 @@ export interface StashCatalogItem {
     /** Shell and light colours, for swatches. */
     hex?: string;
     shade?: string;
+    /** The founder's own set: never sold, never listed in the shop. The server grants it to one
+     *  account (20261016150000_stash_pet_founder.sql) and the app shows it only once it is owned. */
+    founder?: boolean;
 }
 
 export const STAGES: readonly StashStage[] = ['baby', 'kid', 'teen', 'grown'];
@@ -55,6 +58,10 @@ const face = (id: string, name: string, price = 0): StashCatalogItem =>
     ({ kind: 'face', id, name, price, minStage: 'baby' });
 const wear = (kind: StashSlot, id: string, name: string, price: number, minStage: StashStage = 'kid'): StashCatalogItem =>
     ({ kind, id, name, price, minStage });
+/** Priced out of reach and inactive on the server, so it can only ever be granted. */
+export const FOUNDER_PRICE = 100000;
+const founderWear = (kind: StashSlot, id: string, name: string, minStage: StashStage): StashCatalogItem =>
+    ({ kind, id, name, price: FOUNDER_PRICE, minStage, founder: true });
 
 export const SHELLS: readonly StashCatalogItem[] = [
     shell('cloud', 'Cloud', '#eef2f7', '#c3ccd9'),
@@ -100,12 +107,14 @@ export const WEAR: Record<StashSlot, readonly StashCatalogItem[]> = {
         wear('hat', 'headphones', 'Headphones', 150, 'baby'), wear('hat', 'crown', 'Crown', 600, 'grown'),
         wear('hat', 'party', 'Party hat', 70, 'baby'), wear('hat', 'beret', 'Beret', 90, 'baby'), wear('hat', 'chef', 'Chef hat', 110, 'baby'),
         wear('hat', 'tophat', 'Top hat', 140, 'baby'), wear('hat', 'flowercrown', 'Flower crown', 160, 'baby'),
+        founderWear('hat', 'foundercap', 'Founder cap', 'baby'),
     ],
     top: [
         wear('top', 'tee', 'Coin tee', 60), wear('top', 'stripes', 'Stripes', 90), wear('top', 'hawaiian', 'Hawaiian', 120),
         wear('top', 'hoodie', 'Hoodie', 150), wear('top', 'varsity', 'Varsity', 200), wear('top', 'suit', 'Suit', 250),
         wear('top', 'tiedye', 'Tie-dye', 110), wear('top', 'football', 'Football shirt', 140), wear('top', 'denim', 'Denim jacket', 180),
         wear('top', 'puffer', 'Puffer jacket', 220),
+        founderWear('top', 'founderjacket', 'Founder jacket', 'kid'),
     ],
     neck: [
         wear('neck', 'bowtie', 'Bow tie', 50), wear('neck', 'scarf', 'Scarf', 100),
@@ -128,6 +137,7 @@ export const WEAR: Record<StashSlot, readonly StashCatalogItem[]> = {
         wear('glasses', 'round', 'Round specs', 90, 'baby'), wear('glasses', 'star', 'Star specs', 120, 'baby'),
         wear('glasses', 'shades', 'Shades', 150, 'baby'), wear('glasses', 'visor', 'Cyber visor', 200, 'baby'),
         wear('glasses', 'hearts', 'Heart specs', 110, 'baby'), wear('glasses', 'goggles', 'Ski goggles', 170, 'baby'),
+        founderWear('glasses', 'foundershades', 'Founder shades', 'baby'),
     ],
     watch: [
         wear('watch', 'sport', 'Sport', 80), wear('watch', 'classic', 'Classic', 120),
@@ -148,6 +158,11 @@ export function itemKey(item: Pick<StashCatalogItem, 'kind' | 'id'>): string {
 export function findItem(kind: StashKind, id: string | null | undefined): StashCatalogItem | undefined {
     if (!id) return undefined;
     return ALL_ITEMS.find((i) => i.kind === kind && i.id === id);
+}
+
+/** What the shop lists for a slot: everything on sale, plus founder pieces only for the account that owns them. */
+export function shopItems(items: readonly StashCatalogItem[], owned: ReadonlySet<string>): StashCatalogItem[] {
+    return items.filter((i) => !i.founder || owned.has(itemKey(i)));
 }
 
 export function stageForLifetime(lifetime: number): StashStage {

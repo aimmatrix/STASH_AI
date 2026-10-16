@@ -10,6 +10,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
     ALL_ITEMS,
+    FOUNDER_PRICE,
     FACES,
     LEDS,
     SHELLS,
@@ -23,6 +24,7 @@ import {
     lookForServer,
     nextStage,
     sameLook,
+    shopItems,
     stageForLifetime,
     unownedPaidKeys,
 } from '../lib/stashPet/catalog';
@@ -30,6 +32,7 @@ import {
 const root = join(__dirname, '..');
 const scene = readFileSync(join(root, 'stash-pet/scene.js'), 'utf8');
 const sql = readFileSync(join(root, 'supabase/migrations/20261016120000_stash_pet.sql'), 'utf8');
+const founderSql = readFileSync(join(root, 'supabase/migrations/20261016150000_stash_pet_founder.sql'), 'utf8');
 
 function sceneIds(constName: string): string[] {
     const start = scene.indexOf(`const ${constName} = [`);
@@ -50,7 +53,7 @@ function sceneWear(): Record<string, string[]> {
 }
 
 const seed = new Map<string, { price: number; minStage: string }>(
-    [...sql.matchAll(/\('([a-z]+:[a-z0-9]+)', (\d+), '(baby|kid|teen|grown)'\)/g)].map((m) => [m[1], { price: Number(m[2]), minStage: m[3] }]),
+    [...(sql + founderSql).matchAll(/\('([a-z]+:[a-z0-9]+)', (\d+), '(baby|kid|teen|grown)'(?:, (?:true|false))?\)/g)].map((m) => [m[1], { price: Number(m[2]), minStage: m[3] }]),
 );
 
 describe('Stash catalogue', () => {
@@ -75,6 +78,25 @@ describe('Stash catalogue', () => {
         for (const item of ALL_ITEMS) {
             expect({ key: itemKey(item), ...seed.get(itemKey(item)) }).toEqual({ key: itemKey(item), price: item.price, minStage: item.minStage });
         }
+    });
+
+    it('keeps the founder set to one account: never sold, never listed unless owned', () => {
+        const founder = ALL_ITEMS.filter((i) => i.founder).map(itemKey).sort();
+        expect(founder).toEqual(['glasses:foundershades', 'hat:foundercap', 'top:founderjacket']);
+        for (const k of founder) {
+            expect(ALL_ITEMS.find((i) => itemKey(i) === k)!.price).toBe(FOUNDER_PRICE);
+            expect(founderSql).toMatch(new RegExp(`\\('${k}', ${FOUNDER_PRICE}, '[a-z]+', false\\)`)); // inactive: stash_pet_buy refuses it
+        }
+        expect(sql).not.toMatch(/founder/); // not in the shop's seed
+        expect(founderSql).toMatch(/on conflict \(item_key\) do update set [^;]*active = false/);
+        for (const s of SLOTS) {
+            expect(shopItems(WEAR[s.id], new Set()).some((i) => i.founder)).toBe(false);
+            expect(shopItems(WEAR[s.id], new Set(founder)).length).toBe(WEAR[s.id].length);
+        }
+        // the scene marks them too, and the public playground filters them out
+        expect(scene).toMatch(/id: 'foundercap', name: 'Founder cap', price: 100000, founder: true/);
+        const page = readFileSync(join(root, 'marketing-site/pet/index.html'), 'utf8');
+        expect(page).toMatch(/list\.filter\(\(it\) => !it\.founder\)/);
     });
 
     it('has Black and no Halloween costumes', () => {
