@@ -127,7 +127,16 @@ insert into public.stash_pet_catalog (item_key, price, min_stage) values
   ('back:backpack', 150, 'kid'), ('back:wings', 350, 'teen'), ('back:cape', 300, 'grown'), ('back:jetpack', 400, 'grown'),
   ('bag:bumbag', 90, 'kid'), ('bag:crossbody', 120, 'kid'), ('bag:moneysack', 200, 'kid'),
   ('glasses:round', 90, 'baby'), ('glasses:star', 120, 'baby'), ('glasses:shades', 150, 'baby'), ('glasses:visor', 200, 'baby'),
-  ('watch:sport', 80, 'kid'), ('watch:classic', 120, 'kid'), ('watch:smart', 150, 'kid'), ('watch:diamond', 500, 'kid')
+  ('watch:sport', 80, 'kid'), ('watch:classic', 120, 'kid'), ('watch:smart', 150, 'kid'), ('watch:diamond', 500, 'kid'),
+  -- second wave (2026-10-16): more hats, tops, neck things, props to hold, bags, glasses and wristwear
+  ('hat:party', 70, 'baby'), ('hat:beret', 90, 'baby'), ('hat:chef', 110, 'baby'), ('hat:tophat', 140, 'baby'), ('hat:flowercrown', 160, 'baby'),
+  ('top:tiedye', 110, 'kid'), ('top:football', 140, 'kid'), ('top:denim', 180, 'kid'), ('top:puffer', 220, 'kid'),
+  ('neck:bandana', 70, 'kid'), ('neck:medal', 120, 'kid'), ('neck:pearls', 160, 'kid'),
+  ('hand:receipt', 40, 'kid'), ('hand:icecream', 60, 'kid'), ('hand:coffee', 80, 'kid'), ('hand:piggy', 100, 'kid'), ('hand:phone', 130, 'kid'),
+  ('back:skateboard', 220, 'kid'), ('back:guitar', 280, 'teen'),
+  ('bag:tote', 100, 'kid'),
+  ('glasses:hearts', 110, 'baby'), ('glasses:goggles', 170, 'baby'),
+  ('watch:beads', 60, 'kid'), ('watch:fitband', 160, 'kid')
 on conflict (item_key) do nothing;
 
 -- ── helpers ─────────────────────────────────────────────────────────────────

@@ -98,31 +98,41 @@ export const WEAR: Record<StashSlot, readonly StashCatalogItem[]> = {
         wear('hat', 'bow', 'Bow', 60, 'baby'), wear('hat', 'beanie', 'Beanie', 80, 'baby'),
         wear('hat', 'cap', 'Cap', 100, 'baby'), wear('hat', 'bucket', 'Bucket hat', 120, 'baby'),
         wear('hat', 'headphones', 'Headphones', 150, 'baby'), wear('hat', 'crown', 'Crown', 600, 'grown'),
+        wear('hat', 'party', 'Party hat', 70, 'baby'), wear('hat', 'beret', 'Beret', 90, 'baby'), wear('hat', 'chef', 'Chef hat', 110, 'baby'),
+        wear('hat', 'tophat', 'Top hat', 140, 'baby'), wear('hat', 'flowercrown', 'Flower crown', 160, 'baby'),
     ],
     top: [
         wear('top', 'tee', 'Coin tee', 60), wear('top', 'stripes', 'Stripes', 90), wear('top', 'hawaiian', 'Hawaiian', 120),
         wear('top', 'hoodie', 'Hoodie', 150), wear('top', 'varsity', 'Varsity', 200), wear('top', 'suit', 'Suit', 250),
+        wear('top', 'tiedye', 'Tie-dye', 110), wear('top', 'football', 'Football shirt', 140), wear('top', 'denim', 'Denim jacket', 180),
+        wear('top', 'puffer', 'Puffer jacket', 220),
     ],
     neck: [
         wear('neck', 'bowtie', 'Bow tie', 50), wear('neck', 'scarf', 'Scarf', 100),
         wear('neck', 'chain', 'Gold chain', 180), wear('neck', 'chain67', '67 chain', 67),
+        wear('neck', 'bandana', 'Bandana', 70), wear('neck', 'medal', 'Gold medal', 120), wear('neck', 'pearls', 'Pearls', 160),
     ],
     hand: [
         wear('hand', 'coin', 'Gold coin', 50), wear('hand', 'balloon', 'Balloon', 70),
         wear('hand', 'matcha', 'Iced matcha', 90), wear('hand', 'boba', 'Boba tea', 90),
+        wear('hand', 'receipt', 'Receipt', 40), wear('hand', 'icecream', 'Ice cream', 60), wear('hand', 'coffee', 'Coffee', 80),
+        wear('hand', 'piggy', 'Piggy bank', 100), wear('hand', 'phone', 'Phone', 130),
     ],
     back: [
         wear('back', 'backpack', 'Backpack', 150), wear('back', 'wings', 'Wings', 350, 'teen'),
         wear('back', 'cape', 'Cape', 300, 'grown'), wear('back', 'jetpack', 'Jetpack', 400, 'grown'),
+        wear('back', 'skateboard', 'Skateboard', 220), wear('back', 'guitar', 'Guitar', 280, 'teen'),
     ],
-    bag: [wear('bag', 'bumbag', 'Bum bag', 90), wear('bag', 'crossbody', 'Crossbody', 120), wear('bag', 'moneysack', 'Money sack', 200)],
+    bag: [wear('bag', 'bumbag', 'Bum bag', 90), wear('bag', 'crossbody', 'Crossbody', 120), wear('bag', 'moneysack', 'Money sack', 200), wear('bag', 'tote', 'Tote bag', 100)],
     glasses: [
         wear('glasses', 'round', 'Round specs', 90, 'baby'), wear('glasses', 'star', 'Star specs', 120, 'baby'),
         wear('glasses', 'shades', 'Shades', 150, 'baby'), wear('glasses', 'visor', 'Cyber visor', 200, 'baby'),
+        wear('glasses', 'hearts', 'Heart specs', 110, 'baby'), wear('glasses', 'goggles', 'Ski goggles', 170, 'baby'),
     ],
     watch: [
         wear('watch', 'sport', 'Sport', 80), wear('watch', 'classic', 'Classic', 120),
         wear('watch', 'smart', 'Smart', 150), wear('watch', 'diamond', 'Diamond', 500),
+        wear('watch', 'beads', 'Bead bracelet', 60), wear('watch', 'fitband', 'Fitness band', 160),
     ],
 };
 

@@ -147,6 +147,7 @@ export default function StashScreen() {
             const top = state.events.find((e) => e.reason !== 'welcome');
             showToast(top ? fillTokens(reasons[top.reason] ?? t('+{n} points'), { '{n}': String(state.earned) }) : fillTokens(t('+{n} points'), { '{n}': String(state.earned) }));
             setTimeout(() => scene.current?.fx('earn', { points: state.earned }), 700);
+            if (state.earned >= 20) setTimeout(() => scene.current?.fx('dance'), 2000); // a bigger payout gets a dance
             // Hitting a goal or a good week is worth a proper cheer.
             if (state.events.some((e) => e.reason === 'goal_deposit' || e.reason === 'week_under_budget')) {
                 setTimeout(() => setMood('cheer'), 1200);
