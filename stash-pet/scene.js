@@ -455,9 +455,10 @@ function drawFace(c, W, H, p) {
    ===================================================================== */
 const root = grp(scene);              // whole pet (scale, hop, spin)
 const torso = grp(root);              // leans from the feet
-const legsG = grp(torso);
+const HIP_Y = 0.26; // the legs hang from here, so Stash can lie down and sit up (bench press, Pilates)
+const legsG = grp(torso, 0, HIP_Y, 0);
 const legs = [-1, 1].map((s) => {
-  const g = grp(legsG, s * 0.14, 0, 0);
+  const g = grp(legsG, s * 0.14, -HIP_Y, 0);
   mesh(new THREE.CapsuleGeometry(0.1, 0.14, 6, 18), M.leg, g, 'leg').position.y = 0.2;
   const f = mesh(new THREE.SphereGeometry(0.12, 32, 20), M.leg, g, 'leg'); f.position.set(0, 0.065, 0.03); f.scale.set(1, 0.62, 1.25);
   const sole = mesh(new THREE.CylinderGeometry(0.112, 0.118, 0.026, 32), col('#334155', { roughness: 0.85, clearcoat: 0 }), g, 'leg'); sole.position.set(0, 0.016, 0.03); sole.scale.z = 1.25; // a grippy sole
@@ -686,13 +687,15 @@ function setFabric(m, on) {
   if (m.roughness === r && m.sheen === sh) return;
   m.roughness = r; m.clearcoat = c; m.sheen = sh; m.sheenColor = new THREE.Color('#ffffff'); m.sheenRoughness = 0.6; m.needsUpdate = true;
 }
-function shirtMaterials(id, def) {
+function shirtMaterials(id0, def, aspect = 1) {
+  const id = id0 + '@' + aspect; // a round body is wider, so prints are drawn narrower to stay round
   if (shirtMatCache.has(id)) return shirtMatCache.get(id);
+  const squeeze = (x, W, draw) => { x.save(); x.translate(W / 2, 0); x.scale(1 / aspect, 1); x.translate(-W / 2, 0); draw(); x.restore(); };
   const o = { roughness: 0.78, clearcoat: 0.04, sheen: 0.22, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.6, clippingPlanes: [hemPlane], clipShadows: true };
   const allTex = def.all ? printTex(def.base, def.all, 256, 256) : null;
   const side = new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: allTex || printTex(def.base, null, 8, 8), ...o });
-  const front = new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => { if (def.all) def.all(x, W, H); if (def.front) fitPrint(x, H, () => def.front(x, W, H)); }), ...o });
-  const back = def.back ? new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => fitPrint(x, H, () => def.back(x, W, H))), ...o }) : side;
+  const front = new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => { if (def.all) def.all(x, W, H); if (def.front) fitPrint(x, H, () => squeeze(x, W, () => def.front(x, W, H))); }), ...o });
+  const back = def.back ? new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => fitPrint(x, H, () => squeeze(x, W, () => def.back(x, W, H)))), ...o }) : side;
   const mats = [side, side, side, side, front, back];
   shirtMatCache.set(id, mats); return mats;
 }
@@ -974,7 +977,15 @@ const BUILD = {
     return g;
   },
   /* tops are textures on the shirt; hoodie adds a hood */
-  hoodie_hood: () => { const h = mesh(new THREE.TorusGeometry(0.3, 0.1, 14, 36), col('#64748b', { roughness: 0.85, clearcoat: 0, sheen: 0.6 }), null, 'item'); h.rotation.x = Math.PI / 2 - 0.25; h.position.set(0, 0.79, -0.08); h.scale.set(1.15, 1, 0.9); return h; },
+  hoodie_hood: () => {
+    // the hood lies rolled round the back of the neck, shoulder to shoulder, pressed onto the body so it fits any build
+    const g = grp(null); const m = col('#64748b', { roughness: 0.85, clearcoat: 0, sheen: 0.6 });
+    const pts = [[-0.34, 0.7, 0.16], [-0.36, 0.76, -0.06], [-0.22, 0.79, -0.26], [0, 0.8, -0.32], [0.22, 0.79, -0.26], [0.36, 0.76, -0.06], [0.34, 0.7, 0.16]].map(([x, y, z]) => snapTo(bodySdf, new THREE.Vector3(x, y, z), 0.085));
+    tube(pts, 0.08, m, g, false, 48).userData.underHead = true;
+    const cord = col('#e2e8f0', { roughness: 0.8 });
+    [-1, 1].forEach((sd) => { const a = snapTo(bodySdf, new THREE.Vector3(sd * 0.1, 0.7, 0.33), 0.04), b = snapTo(bodySdf, new THREE.Vector3(sd * 0.11, 0.55, 0.34), 0.04); tube([a, a.clone().lerp(b, 0.5), b], 0.009, cord, g, false, 10); mesh(new THREE.SphereGeometry(0.016, 10, 8), cord, g, 'item').position.copy(b); });
+    return g;
+  },
   /* neck (bodyG) */
   bowtie: () => { const g = bowShape(null, '#f43f5e', '#be123c', 0.72); g.position.set(0, 0.6, 0.36); return g; },
   scarf: () => { const g = grp(null); const m = col('#10b981', { roughness: 0.9, clearcoat: 0, sheen: 1, sheenColor: new THREE.Color('#a7f3d0') }); const loop = mesh(new THREE.TorusGeometry(0.37, 0.078, 16, 48), m, g, 'item'); loop.rotation.x = Math.PI / 2; loop.scale.set(1.06, 0.84, 1); loop.position.y = 0.735; const tail = mesh(new RoundedBoxGeometry(0.14, 0.34, 0.05, 3, 0.02), col('#047857', { roughness: 0.9, clearcoat: 0 }), g, 'item'); tail.position.set(0.17, 0.57, 0.335); tail.rotation.z = 0.14; return g; },
@@ -1377,7 +1388,8 @@ const BUILD = {
     const frame = mesh(conformPlane(1.0, 0.28, 0, 0.06, HEAD, HEAD_R, 0.045, 40, 8), col('#111827', { roughness: 0.4 }), g, 'item');
     const lens = mesh(conformPlane(0.9, 0.2, 0, 0.06, HEAD, HEAD_R, 0.06, 40, 8), new THREE.MeshPhysicalMaterial({ map: lensT, roughness: 0.05, metalness: 0.4, clearcoat: 1 }), g, 'item');
     frame.castShadow = lens.castShadow = false;
-    const strap = mesh(new THREE.TorusGeometry(0.67, 0.035, 10, 64), col('#2563eb', { roughness: 0.7 }), g, 'item'); strap.rotation.x = Math.PI / 2; strap.scale.set(1, 0.79, 1); strap.position.set(0, 0.06, 0);
+    const ring = ringAngles(72).map((a) => headAt(HEADFIT.full, a, 0.15, 0.04)); // the strap follows the head's real outline, above the ear pods
+    tube(ring, 0.035, col('#2563eb', { roughness: 0.7 }), g, true, 144);
     g.userData.onHead = true; return g;
   },
   /* ---- new wrist things (right wrist) ---- */
@@ -1444,7 +1456,7 @@ function applyLook() {
   const topId = !baby && TOPS[state.wear.top] ? state.wear.top : null;
   if (topId) {
     const def = TOPS[topId];
-    shirt.material = shirtMaterials('t:' + topId, def); shirt.visible = true; sleeve = def.sleeve; longSleeve = !!def.long;
+    shirt.material = shirtMaterials('t:' + topId, def, shirt.userData.aspect || 1); shirt.visible = true; sleeve = def.sleeve; longSleeve = !!def.long;
     hem.material.color.set(def.hem || mixHex(def.base, '#000000', 0.3)); hem.visible = true;
     if (topId === 'hoodie') { const hood = getBuilt('hoodie_hood', BUILD.hoodie_hood); attachOnce(hood, bodyG); hood.visible = true; }
     if (def.extra && BUILD[def.extra]) { const ex = getBuilt(def.extra, BUILD[def.extra]); attachOnce(ex, bodyG); ex.visible = true; }
@@ -1892,15 +1904,90 @@ const ACTIONS = {
       const rep = Math.sin(act.t * 4.4), cl = Math.max(0, rep) * work, cr = Math.max(0, -rep) * work;
       mixPose(p, { lz: -0.46, lx: -0.12 - 0.5 * cl, lez: 0.14, lex: -0.2 - 1.75 * cl, rz: 0.46, rx: -0.12 - 0.5 * cr, rez: -0.14, rex: -0.2 - 1.75 * cr, headX: 0.06, headZ: (cr - cl) * 0.05 }, e * (1 - show));
       mixPose(p, { lz: -1.3, lx: -0.25, lez: -1.75, lex: -0.2, rz: 1.3, rx: -0.25, rez: 1.75, rex: -0.2, headX: -0.06 }, show);
-      act.rightUpright = e;
+      act.rightUpright = 0; act.freeHands = true; // the hands follow the forearms, so the weights curl with them
       act.bob = -0.015 * (cl + cr) * e;
-      if (act.once('kit', u > 0.03)) gymKit(true);
+      if (act.once('kit', u > 0.08)) gymKit(true, 'gym'); // once the arms are in place
       const n = Math.floor((act.t * 4.4) / Math.PI);
       if (work && u > 0.08 && act.once('rep' + n, true)) { SFX.lift(); if (n % 2 && n > 2) sweat(); }
       act.face = u < 0.3 ? 'calm' : u < 0.8 ? 'squint' : 'smirk';
       if (act.once('pow', u > 0.84)) { SFX.up(); burst('star', 10); anim.bounceV += 0.7; }
     },
-    cleanup: () => { if (dumbbells[0].visible) gymKit(false); }, // also when the gym is cut short
+    cleanup: () => kitOff(), // also when the gym is cut short
+  },
+  // bench press: lie back on the bench, the barbell over the chest, press it up and down
+  bench: {
+    dur: 9,
+    pose: (u, p) => {
+      const e = envelope(u, 0.12, 0.12);
+      if (act.once('kit', u > 0.01)) gymKit(true, 'bench');
+      Object.assign(act, { freeHands: true, tilt: -1.5 * e, legTilt: 1.15 * e, floorY: 0.24, headFree: true, liftK: e, facing: -1.05 * e }); // three-quarters on, so you see the press
+      const lying = smooth((u - 0.1) / 0.08) * (1 - smooth((u - 0.88) / 0.08));
+      const pr = (1 - Math.cos(Math.max(0, act.t - 1.2) * 2.3)) / 2;
+      mixPose(p, { lz: -0.42, lx: -1.3 - 0.45 * pr, lez: 0, lex: -1.35 * (1 - pr), rz: 0.42, rx: -1.3 - 0.45 * pr, rez: 0, rex: -1.35 * (1 - pr), headX: 0.22, headZ: 0, lean: 0 }, lying); // bar down to the chest, then straight up
+      act.face = u < 0.14 ? null : u < 0.7 ? (pr > 0.6 ? 'squint' : 'calm') : u < 0.88 ? 'pant' : 'smirk';
+      const n = Math.floor((Math.max(0, act.t - 1.2) * 2.3) / (Math.PI * 2));
+      if (lying > 0.9 && pr > 0.95 && act.once('rep' + n, true)) { SFX.lift(); if (n % 2) sweat(); }
+    },
+    cleanup: () => kitOff(),
+  },
+  // Pilates on a mat: roll-ups (lie back, curl up, reach for the toes), then the hundred, then sit up tall
+  pilates: {
+    dur: 11,
+    pose: (u, p, t) => {
+      const e = envelope(u, 0.08, 0.1);
+      if (act.once('kit', u > 0.01)) gymKit(true, 'pilates');
+      let tilt = 0, lift = 0;
+      if (u < 0.55) {
+        const q = (1 - Math.cos(Math.max(0, act.t - 0.8) * 1.45)) / 2;
+        tilt = lerp(0.3, -1.3, q) * smooth(u / 0.08);
+        mixPose(p, { lz: -0.3, lx: -1.35, lez: 0.1, lex: -0.1, rz: 0.3, rx: -1.35, rez: -0.1, rex: -0.1, headX: 0.12 }, e);
+        act.face = q > 0.6 ? 'calm' : 'squint';
+      } else if (u < 0.86) {
+        tilt = -1.15; lift = -0.7;
+        const pump = Math.sin(t * 16) * 0.16;
+        mixPose(p, { lz: -0.22, lx: 0.22 + pump, lez: 0.05, lex: 0, rz: 0.22, rx: 0.22 + pump, rez: -0.05, rex: 0, headX: 0.3 }, e);
+        act.face = 'squint';
+      } else {
+        mixPose(p, { lz: -1.15, rz: 1.15, lez: 0.3, rez: -0.3, headX: -0.05 }, e); act.face = 'content';
+      }
+      Object.assign(act, { freeHands: true, tilt: tilt * e, legTilt: (-Math.PI / 2 - tilt + lift) * e, floorY: 0.025, headFree: false, liftK: e, facing: -(Math.PI / 2) * e });
+      if (act.once('breathe', u > 0.6)) SFX.puff();
+    },
+    cleanup: () => kitOff(),
+  },
+  // the treadmill: side on, a proper run with pumping arms, getting puffed
+  treadmill: {
+    dur: 8,
+    pose: (u, p, t) => {
+      const e = envelope(u, 0.1, 0.12), r = bodyNow.round;
+      if (act.once('kit', u > 0.01)) { gymKit(true, 'treadmill'); anim.bounceV += 0.8; }
+      const dtp = clamp(t - (act.lastT ?? t), 0, 0.1); act.lastT = t;
+      act.step = (act.step || 0) + 12 * (1 - 0.3 * r) * dtp * e;
+      const ph = Math.sin(act.step);
+      Object.assign(act, { freeHands: true, facing: 1.0 * e, stepAmp: 0.6 * e, tilt: 0.12 * e }); // three-quarters, so you see its face
+      act.bob = 0.105 * e + Math.abs(ph) * 0.03 * e;
+      mixPose(p, { lz: -0.4, lx: ph * 0.75, lez: 0.15, lex: -1.3, rz: 0.4, rx: -ph * 0.75, rez: -0.15, rex: -1.3, headX: 0.06 }, e);
+      act.face = u < 0.12 ? null : u < 0.55 ? 'squint' : 'pant';
+      const n = Math.floor(act.step / Math.PI);
+      if (u > 0.08 && u < 0.92 && act.once('s' + n, true)) { SFX.step(); if (n % 6 === 5) sweat(); }
+    },
+    cleanup: () => kitOff(),
+  },
+  // star jumps: arms out and up, feet apart, hop, together again
+  jacks: {
+    dur: 5.6,
+    pose: (u, p) => {
+      const e = envelope(u, 0.08, 0.12);
+      if (act.once('kit', u > 0.01)) gymKit(true, 'jacks');
+      act.freeHands = true;
+      const q = ((1 - Math.cos((act.t * Math.PI * 2) / 0.62)) / 2) * e;
+      mixPose(p, { lz: -0.38 - 1.22 * q, lez: 0.2 + 0.35 * q, lx: 0, lex: 0, rz: 0.38 + 1.22 * q, rez: -0.2 - 0.35 * q, rx: 0, rex: 0, headX: -0.04 * q }, e);
+      act.legSpread = q;
+      const n = Math.floor(act.t / 0.62);
+      if (u > 0.05 && u < 0.92 && act.once('j' + n, true)) { anim.bounceV += 0.9 * (1 - 0.4 * bodyNow.round); SFX.step(); if (n % 3 === 2) sweat(); }
+      act.face = u < 0.6 ? 'kawaii' : 'pant';
+    },
+    cleanup: () => kitOff(),
   },
   // a full belly gets a pat
   belly: {
@@ -2105,17 +2192,17 @@ const pings = Array.from({ length: 5 }, (_, i) => { const s = new THREE.Sprite(n
 // gym kit: a dumbbell for each hand (held upright, hammer curls) and a sweatband
 function makeDumbbell() {
   const g = grp(null); const iron = col('#334155', { roughness: 0.35, metalness: 0.6 });
-  mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.17, 12), M.silver, g, 'item');
-  [-1, 1].forEach((s) => { const w = mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.04, 24), iron, g, 'item'); w.position.y = s * 0.085; });
+  mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.25, 12), M.silver, g, 'item');
+  [-1, 1].forEach((s) => { const w = mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.04, 24), iron, g, 'item'); w.position.y = s * 0.115; }); // clear of a thick forearm
   g.visible = false; return g;
 }
-const dumbbells = [armL, armR].map((a) => { const d = makeDumbbell(); a.holdFix.add(d); return d; });
+const dumbbells = [armL, armR].map((a) => { const d = makeDumbbell(); d.rotation.x = Math.PI / 2; a.holdFix.add(d); return d; }); // handle front to back through the fist: square to the forearm, clear of the body and head
 const sweatband = (() => { const g = grp(null); g.visible = false; return g; })(); hatAnchor.add(sweatband);
 let sweatFit = '';
 function showSweatband(on) {
   const fit = hatFit(stageOf());
   if (on && sweatFit !== fit.key) { sweatband.clear(); const b = hatShell(fit, { yb: () => fit.screenTop + 0.02, yt: () => fit.screenTop + 0.1, off: 0.03, m: 4 }); const m = mesh(b.geo, col('#ef4444', { roughness: 0.9, clearcoat: 0, side: THREE.DoubleSide }), sweatband, 'item'); m.position.y = -fit.half[1]; sweatFit = fit.key; }
-  const hat = state.wear.hat; sweatband.visible = on && !(hat && (HIDES_ANTENNA.has(hat) || hat === 'crown' || hat === 'flowercrown')); // fits under a bow or a party hat
+  sweatband.visible = on; // hats come off for the gym
 }
 
 // a burger, for munching
@@ -2130,7 +2217,64 @@ const burger = (() => {
   g.visible = false; armR.holdFix.add(g); return g;
 })();
 
+// How far to lift a tilted torso so its lowest point sits on floorY (root space). Rounded boxes:
+// the drop below the centre is (h - r)|cos| + (d - r)|sin| + r. headFree: only the body rests
+// (the head hangs past the end of a bench), but the head still never goes through the floor.
+// The lowest point of a mesh (every third vertex), in root space.
+const _lv = new THREE.Vector3();
+function lowestY(m) {
+  m.updateWorldMatrix(true, false); const p = m.geometry.attributes.position; let low = 9;
+  for (let i = 0; i < p.count; i += 3) { _lv.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld); root.worldToLocal(_lv); if (_lv.y < low) low = _lv.y; }
+  return low;
+}
+function lieLift(tilt, floorY, headFree) {
+  const sy = bodyG.scale.y, sz = bodyG.scale.z, c = Math.cos(tilt), sn = Math.sin(tilt);
+  const rb = BODY_R * Math.min(sy, sz), hy = BODY[1] * sy, hz = BODY[2] * sz;
+  const lowB = HIP_Y + (BODY_Y * sy - HIP_Y) * c - ((hy - rb) * Math.abs(c) + (hz - rb) * Math.abs(sn) + rb);
+  const th = tilt + headPivot.rotation.x, ch = Math.cos(th), shh = Math.sin(th);
+  const pivot = headPivot.position.y - HIP_Y; // head pivot above the hips, then the head centre above the pivot
+  const hcY = HIP_Y + pivot * c + headG.position.y * ch;
+  const lowH = hcY - ((HEAD[1] - HEAD_R) * Math.abs(ch) + (HEAD[2] - HEAD_R) * Math.abs(shh) + HEAD_R);
+  return headFree ? Math.max(floorY - lowB, 0.01 - lowH) : floorY - Math.min(lowB, lowH);
+}
+// gym kit that stands on the floor (root space, so it grows with Stash and turns with it)
+const gymProps = grp(root);
+const benchKit = (() => {
+  const g = grp(gymProps); const frame = col('#334155', { roughness: 0.4, metalness: 0.5 }), pad = col('#111827', { roughness: 0.7 });
+  const top = mesh(new RoundedBoxGeometry(0.46, 0.08, 0.62, 3, 0.03), pad, g, 'item'); top.position.set(0, 0.2, -0.13);
+  [[-0.17, 0.08], [0.17, 0.08], [-0.17, -0.36], [0.17, -0.36]].forEach(([x, z]) => { const l = mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.16, 10), frame, g, 'item'); l.position.set(x, 0.08, z); });
+  const badge = logoBadge(g, 0.07, { bg: '#22c55e', size: 0.8 }); badge.position.set(0, 0.2, 0.181); // the mark on the end of the pad
+  g.visible = false; return g;
+})();
+const barbell = (() => {
+  const g = grp(gymProps); const iron = col('#1f2937', { roughness: 0.35, metalness: 0.6 });
+  const bar = mesh(new THREE.CylinderGeometry(0.016, 0.016, 1, 12), M.silver, g, 'item'); bar.rotation.z = Math.PI / 2;
+  const plates = [-1, 1].map((s) => { const p = grp(g); [0, 0.05].forEach((o, i) => { const w = mesh(new THREE.CylinderGeometry(i ? 0.11 : 0.15, i ? 0.11 : 0.15, 0.04, 28), iron, p, 'item'); w.rotation.z = Math.PI / 2; w.position.x = s * o; }); return p; });
+  g.userData.fit = (L, R) => { const d = L.distanceTo(R); g.position.copy(L).add(R).multiplyScalar(0.5); bar.scale.y = d + 0.5; plates[0].position.x = -(d / 2 + 0.12); plates[1].position.x = d / 2 + 0.12; g.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), R.clone().sub(L).normalize()); };
+  g.visible = false; return g;
+})();
+const pilatesMat = (() => {
+  const g = grp(gymProps); const m = mesh(new RoundedBoxGeometry(1.0, 0.025, 2.1, 2, 0.012), col('#a78bfa', { roughness: 0.9, clearcoat: 0 }), g, 'item'); m.position.set(0, 0.0125, -0.55);
+  const b = logoBadge(g, 0.16, { fg: '#ffffff', dot: '#22c55e', size: 0.85 }); b.rotation.x = -Math.PI / 2; b.position.set(0, 0.026, 0.38);
+  g.visible = false; return g;
+})();
+const treadmill = (() => {
+  const g = grp(gymProps); const frame = col('#334155', { roughness: 0.4, metalness: 0.4 });
+  const beltT = canvasTex(64, 256, (x, W, H) => { x.fillStyle = '#111827'; x.fillRect(0, 0, W, H); x.fillStyle = '#1f2937'; for (let y = 0; y < H; y += 16) x.fillRect(0, y, W, 6); }, { repeat: [1, 4] });
+  const base = mesh(new RoundedBoxGeometry(0.86, 0.1, 1.5, 3, 0.04), frame, g, 'item'); base.position.set(0, 0.05, 0.05);
+  const belt = mesh(new THREE.PlaneGeometry(0.7, 1.4), new THREE.MeshStandardMaterial({ map: beltT, roughness: 0.9 }), g, 'item'); belt.rotation.x = -Math.PI / 2; belt.position.set(0, 0.102, 0.05);
+  [-1, 1].forEach((s) => { tube([new THREE.Vector3(s * 0.4, 0.1, 0.66), new THREE.Vector3(s * 0.43, 0.75, 0.74), new THREE.Vector3(s * 0.86, 0.78, 0.5), new THREE.Vector3(s * 0.88, 0.78, 0.15)], 0.022, M.silver, g, false, 30); });
+  const screenT = canvasTex(256, 128, (x, W, H) => { x.fillStyle = '#0b1220'; x.fillRect(0, 0, W, H); drawLogo(x, 46, H / 2, 64, {}); x.fillStyle = '#34d399'; x.font = '700 40px -apple-system, Arial'; x.fillText('2.4 km', 92, 64); x.fillStyle = '#94a3b8'; x.font = '600 24px -apple-system, Arial'; x.fillText('keep going!', 92, 98); });
+  const consoleBox = mesh(new RoundedBoxGeometry(0.5, 0.2, 0.08, 3, 0.03), frame, g, 'item'); consoleBox.position.set(0, 0.85, 0.76); consoleBox.rotation.x = 0.5;
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16), new THREE.MeshBasicMaterial({ map: screenT })); scr.position.set(0, 0.85 + 0.02, 0.76 - 0.048); scr.rotation.set(0.5, Math.PI, 0); scr.userData.part = 'item'; g.add(scr);
+  onFrame(g, (t, dt) => { if (g.visible) beltT.offset.y -= (dt || 0.016) * 1.6; });
+  g.visible = false; return g;
+})();
+benchKit.name = 'bench'; barbell.name = 'barbell'; pilatesMat.name = 'mat'; treadmill.name = 'treadmill'; dumbbells.forEach((d, i) => { d.name = 'dumbbell' + i; });
+const WORKOUT_KIT = { gym: [], bench: [benchKit, barbell], pilates: [pilatesMat], treadmill: [treadmill], jacks: [] };
+
 function stashGround() { return Math.max(0, anim.bounceY || 0); }
+const _mS = new THREE.Matrix4(), _mS2 = new THREE.Matrix4(), _mR = new THREE.Matrix4();
 function updateBody(dt, t) {
   const L = state.life, alive = L !== 'dead', stage = stageOf(), baby = stage === 'baby';
   const b = state.body;
@@ -2146,17 +2290,41 @@ function updateBody(dt, t) {
   // arms and feet move out with the body, so nothing sinks in
   const sw = shirt.visible ? shirt.scale.x : 1, ax = (0.45 + 0.31 * r + 0.025 * puff) * sw + 0.05 * bodyNow.buff; // a puffer and big arms need more room
   armL.g.position.x = -ax; armR.g.position.x = ax;
-  legs.forEach((lg, i) => { const sd = i ? 1 : -1; lg.position.x = sd * (0.14 + 0.13 * r); lg.scale.set(1 + 0.5 * r, 1 - 0.14 * r, 1 + 0.4 * r); lg.rotation.y = sd * 0.32 * r; }); // chubby little legs, feet turned out
+  anim.legSpread = damp(anim.legSpread || 0, act.legSpread || 0, 14, dt);
+  legs.forEach((lg, i) => { const sd = i ? 1 : -1; lg.position.x = sd * (0.14 + 0.13 * r + 0.15 * anim.legSpread); lg.rotation.z = sd * 0.32 * anim.legSpread; lg.scale.set(1 + 0.5 * r, 1 - 0.14 * r, 1 + 0.4 * r); lg.rotation.y = sd * 0.32 * r; }); // chubby little legs, feet turned out
   bellyDot.visible = !baby && r > 0.2 && !shirt.visible; bellyButton.scale.setScalar(clamp((r - 0.2) * 2, 0.001, 1));
+  // clothes on a round body: rings and straps follow the body, but pendants, bows and prints keep their shape
+  const F = new THREE.Vector3(bodyG.scale.x * neckAnchor.scale.x, bodyG.scale.y * neckAnchor.scale.y, bodyG.scale.z * neckAnchor.scale.z), grow = 1 + 0.12 * r;
+  const neckItem = state.wear.neck && built.get(state.wear.neck);
+  if (neckItem && neckItem.visible) {
+    const ring = (c) => c.isMesh && (c.geometry.type === 'TorusGeometry' || c.geometry.type === 'TubeGeometry');
+    const parts = neckItem.position.z > 0.15 ? [neckItem] : neckItem.children.filter((c) => !ring(c)); // the bow tie is placed as a whole; the rest piece by piece
+    parts.forEach((c) => {
+      // position follows the stretched body, but the shape is undone exactly (a matrix, so a tilted ribbon doesn't skew)
+      if (!c.userData.base) { c.updateMatrix(); c.userData.base = { p: c.position.clone(), q: c.quaternion.clone(), s: c.scale.clone() }; c.matrixAutoUpdate = false; }
+      const b0 = c.userData.base;
+      // a front piece keeps its gap to the body's front surface, which a round body pushes forward differently
+      let pz = b0.p.z;
+      if (b0.p.z > 0.15 && neckItem !== c) { const s0 = surfZ(BODY, BODY_R, b0.p.x * neckAnchor.scale.x, b0.p.y - BODY_Y); pz = s0 + (b0.p.z - s0) / F.z; }
+      else if (neckItem === c) { const s0 = surfZ(BODY, BODY_R, b0.p.x, b0.p.y - BODY_Y); pz = s0 + (b0.p.z - s0) / F.z; }
+      c.matrix.makeTranslation(b0.p.x, b0.p.y, pz).multiply(_mS.makeScale(1 / F.x, 1 / F.y, 1 / F.z)).multiply(_mR.makeRotationFromQuaternion(b0.q)).multiply(_mS2.makeScale(b0.s.x * grow, b0.s.y * grow, b0.s.z * grow));
+      c.matrixWorldNeedsUpdate = true;
+    });
+  }
+  ['puffer_collar'].forEach((k) => { const h = built.get(k); if (!h || !h.visible) return; if (!h.userData.baseScale) h.userData.baseScale = h.scale.clone(); const b0 = h.userData.baseScale; const g2 = 1 + 0.3 * r; h.scale.set(b0.x * g2 / bodyG.scale.x, b0.y, b0.z * g2 / bodyG.scale.z); });
+  const topId = !baby && shirt.visible && TOPS[state.wear.top] ? state.wear.top : null;
+  if (topId) { const asp = Math.round((bodyG.scale.x / bodyG.scale.y) * 5) / 5; if (asp !== shirt.userData.aspect) { shirt.userData.aspect = asp; shirt.material = shirtMaterials('t:' + topId, TOPS[topId], asp); } }
   // stronger arms from saving
   const bf = (1 + 0.6 * bodyNow.buff) * (1 + 0.28 * r); // stronger from saving, chubbier from eating out
   [armL, armR].forEach((a) => { const k = state._armK || { k: 1, k2: 1 }; a.upper.scale.set(k.k * bf, 1, k.k * bf); const ff = (1 + 0.32 * bodyNow.buff) * (1 + 0.22 * r); a.fore.scale.set(k.k2 * ff, 1, k.k2 * ff); });
+  { const k = state._armK || { k: 1, k2: 1 }, thick = k.k2 * (1 + 0.32 * bodyNow.buff) * (1 + 0.22 * r); dumbbells.forEach((d) => d.scale.set(1, 1 + 0.9 * (thick - 1), 1)); // a thicker forearm needs a longer handle
+    const w = state.wear.watch && built.get(state.wear.watch); if (w) w.scale.set(thick, 1, thick); } // and a bigger watch strap
   // coffee: a buzz
   const j = bodyNow.jitter;
   if (j > 0.01) { root.position.x += Math.sin(t * 57) * 0.008 * j; headPivot.rotation.z += Math.sin(t * 43) * 0.022 * j;
     if (alive && t > (anim.nextZap || 0)) { anim.nextZap = t + rand(1.2, 2.6) / Math.max(0.3, j); emit('spark', tmpV.clone().add(new THREE.Vector3(rand(-0.5, 0.5), 0.75 * anim.scale, rand(0, 0.3))), { v: new THREE.Vector3(rand(-0.4, 0.4), 0.5, 0), size: 0.09, life: 0.4, add: true }); } }
   // shopping bags
-  bagMeshes.forEach((g, i) => { const on = alive && i < b.bags; const k = damp(g.scale.x, on ? 1 : 0.001, 6, dt); g.scale.setScalar(k); g.visible = k > 0.01; });
+  bagMeshes.forEach((g, i) => { const on = alive && i < b.bags && !anim.kit; /* tidied away during a workout */ const k = damp(g.scale.x, on ? 1 : 0.001, 6, dt); g.scale.setScalar(k); g.visible = k > 0.01; });
   // subscription pings orbit the head and buzz now and then
   headG.getWorldPosition(tmpV);
   pings.forEach((p, i) => {
@@ -2178,23 +2346,26 @@ function updateBody(dt, t) {
     emit('glow', tmpV.clone().add(new THREE.Vector3(s * 0.62 * anim.scale, 0.3 * anim.scale, 0)), { v: new THREE.Vector3(s * 0.25, 0.5, 0), size: 0.12, grow: 1.4, life: 0.9, color: 0xe2e8f0, wob: 0.2 });
   }
   anim.puff = Math.max(0, puff - dt * 0.6);
+  // the barbell sits between the two hands, whatever they do
+  if (barbell.visible) { const L = new THREE.Vector3(), R = new THREE.Vector3(); armL.holdIn.getWorldPosition(L); armR.holdIn.getWorldPosition(R); gymProps.worldToLocal(L); gymProps.worldToLocal(R); barbell.userData.fit(L, R); }
 }
 
 // Actions that use the held thing only run while Stash holds that kind of thing (a sip needs a drink).
+const LIE_RESET = { tilt: 0, legTilt: 0, floorY: null, headFree: false, freeHands: false, legSpread: 0, liftK: 1 };
 const NEEDS = { sip: 'drink', flip: 'coin', tug: 'balloon', scroll: 'phone', selfie: 'phone', lick: 'icecream', shake: 'piggy', read: 'receipt' };
 function startAction(name, force) {
   const a = ACTIONS[name]; if (!a) return false;
   if (NEEDS[name] && !(state._held && GRIPS[state._held] && GRIPS[state._held].kind === NEEDS[name])) return false;
   if (act.name && !force) return false;
   if (act.name) endAction(true);
-  Object.assign(act, { name, t: 0, dur: a.dur, face: null, headY: null, item: null, rightUpright: 0, bob: 0, sway: 0, walkX: 0, facing: 0, step: 0, stepAmp: 0, legX: 0, fired: {}, lastBeat: -1 });
+  Object.assign(act, { name, t: 0, dur: a.dur, face: null, headY: null, item: null, rightUpright: 0, bob: 0, sway: 0, walkX: 0, facing: 0, step: 0, stepAmp: 0, legX: 0, fired: {}, lastBeat: -1, ...LIE_RESET });
   return true;
 }
 function endAction(quiet) {
   const a = ACTIONS[act.name];
   if (a && a.end && !quiet) a.end();
   if (a && a.cleanup) a.cleanup(); // props away, however the action ended
-  Object.assign(act, { name: null, face: null, headY: null, item: null, rightUpright: 0, bob: 0, sway: 0, walkX: 0, facing: 0, stepAmp: 0, legX: 0 });
+  Object.assign(act, { name: null, face: null, headY: null, item: null, rightUpright: 0, bob: 0, sway: 0, walkX: 0, facing: 0, stepAmp: 0, legX: 0, ...LIE_RESET });
   setGrip(armR, 'open');
 }
 act.once = (key, cond) => { if (!cond || act.fired[key]) return false; act.fired[key] = true; return true; };
@@ -2220,11 +2391,23 @@ function idleActions() {
   if (b.buff > 0.3) out.push('flex', 'flex');
   return out;
 }
-function gymKit(on) {
+// Kit on for a workout: the held thing is put down, the right gear comes out, a sweatband goes on.
+function gymKit(on, workout = 'gym') {
   const held = state._held && built.get(state._held);
-  if (on) { if (held) held.visible = false; setGrip(armL, 'fist'); setGrip(armR, 'fist'); dumbbells.forEach((d) => { d.visible = true; }); showSweatband(true); }
-  else { dumbbells.forEach((d) => { d.visible = false; }); showSweatband(false); applyLook(); }
+  Object.values(WORKOUT_KIT).flat().forEach((o) => { o.visible = false; });
+  if (on) {
+    if (held) held.visible = false;
+    // at the gym the hat, backpack and bag come off (a sweatband goes on), so nothing ends up under Stash on the bench or mat
+    ['hat', 'back', 'bag'].forEach((slot) => { const id = state.wear[slot]; const o = id && built.get(wornKey(slot, id)); if (o) o.visible = false; });
+    state._hover = false; antenna.visible = stageOf() !== 'kid'; // its hat is off
+    const grip = workout === 'pilates' || workout === 'jacks' ? 'open' : 'fist';
+    setGrip(armL, grip); setGrip(armR, grip);
+    dumbbells.forEach((d) => { d.visible = workout === 'gym'; });
+    (WORKOUT_KIT[workout] || []).forEach((o) => { o.visible = true; }); benchKit.scale.y = 0.001;
+    showSweatband(true); anim.kit = workout;
+  } else { dumbbells.forEach((d) => { d.visible = false; }); showSweatband(false); anim.kit = null; applyLook(); }
 }
+const kitOff = () => { if (anim.kit) gymKit(false); };
 function sweat() { headG.getWorldPosition(tmpV); const s = Math.random() < 0.5 ? -1 : 1; emit('glow', tmpV.clone().add(new THREE.Vector3(s * 0.5, 0.25, 0.35)), { v: new THREE.Vector3(s * 0.2, 0.2, 0.1), g: 2.2, size: 0.05, life: 0.8, add: true, color: 0x7dd3fc }); }
 // The camera flash: a burst of light at the phone that lights Stash's face, a blink of the whole picture, and the photo pops out.
 const flashLight = new THREE.PointLight(0xffffff, 0, 2.6, 2); scene.add(flashLight);
@@ -2385,7 +2568,7 @@ function update(dt) {
   armR.g.rotation.set(arms.rx, 0, arms.rz); armR.elbow.rotation.set(arms.rex, 0, arms.rez);
   // hands: the holding hand turns upright so its cup stays level; free hands follow the forearm
   [armL, armR].forEach((a) => {
-    const want = a === armL ? (state._held && stage !== 'baby' && L !== 'dead' ? 1 : 0) : (act.rightUpright || 0);
+    const want = a === armL ? (state._held && stage !== 'baby' && L !== 'dead' && !act.freeHands ? 1 : 0) : (act.rightUpright || 0);
     a.upright = damp(a.upright, want, 10, dt);
     tmpQ.copy(a.g.quaternion).multiply(a.elbow.quaternion).invert();
     a.handUp.quaternion.copy(IDENTITY_Q).slerp(tmpQ, a.upright);
@@ -2405,6 +2588,21 @@ function update(dt) {
   anim.legX = damp(anim.legX || 0, act.legX || 0, 6, dt);
   legs.forEach((lg, i) => { lg.rotation.x = Math.sin((act.step || 0) + i * Math.PI) * (act.stepAmp || 0) + anim.legX; });
   torso.rotation.y = act.sway || 0;
+  // lying down and sitting up: the torso turns about the hips and the legs turn about the hips,
+  // lifted so the lowest point of the body (or the head) rests on the floor, mat or bench
+  anim.tilt = damp(anim.tilt || 0, act.tilt || 0, 4.5, dt); anim.legTilt = damp(anim.legTilt || 0, act.legTilt || 0, 4.5, dt);
+  torso.rotation.x = anim.tilt; legsG.rotation.x = anim.legTilt;
+  const wantLift = act.floorY !== undefined && act.floorY !== null ? lieLift(anim.tilt, act.floorY, act.headFree) * (act.liftK ?? 1) : 0;
+  anim.lift = damp(anim.lift || 0, wantLift, 7, dt);
+  torso.position.set(0, HIP_Y - HIP_Y * Math.cos(anim.tilt) + anim.lift, -HIP_Y * Math.sin(anim.tilt));
+  if (act.floorY !== undefined && act.floorY !== null) {
+    // the formula is close for a round (stretched) body; measure the real lowest point and make up the rest
+    const lowB = lowestY(body), lowH = lowestY(headShell), k = act.liftK ?? 1;
+    const need = act.headFree ? Math.max(act.floorY * k + 0.004 - lowB, 0.012 - lowH) : act.floorY * k + 0.004 - Math.min(lowB, lowH);
+    if (need > 0) { torso.position.y += need; anim.lift += need; }
+    // the bench comes up under Stash as it lies back, never through it
+    if (benchKit.visible) { const top = Math.min(0.24 * smooth(-anim.tilt / 1.4), lowestY(body) - 0.004); benchKit.scale.y = clamp(top / 0.24, 0.001, 1); }
+  }
   updateBody(dt, t);
   // the held thing: rest pose plus whatever the action does with it
   const held = state._held && built.get(state._held);
@@ -2570,9 +2768,11 @@ function clipReport(slots = ['hand'], o = {}) {
     pods.forEach((pd, i) => { if (visibleChain(pd)) solids.push({ name: 'pod' + i, m: pd, sdf: (p) => p.length() - 0.135 }); });
   }
   const out = []; const inv = new THREE.Matrix4(); const v = new THREE.Vector3(); const gaps = {};
-  for (const slotId of slots) {
-    const id = state.wear[slotId]; const key = wornKey(slotId, id); if (!id || !built.has(key)) continue;
-    const obj = built.get(key); if (!visibleChain(obj)) continue;
+  // worn things by slot, plus any other objects asked for (gym kit, props), checked the same way
+  const targets = slots.map((slotId) => { const id = state.wear[slotId]; const key = wornKey(slotId, id); return id && built.has(key) ? [id, built.get(key)] : null; }).filter(Boolean)
+    .concat((o.objects || []).map((ob, i) => [ob.name || 'object' + i, ob]));
+  for (const [id, obj] of targets) {
+    if (!visibleChain(obj)) continue;
     let worst = null;
     obj.traverse((m) => {
       if (!m.isMesh || !m.visible || !m.geometry || !m.geometry.attributes.position) return;
@@ -2638,7 +2838,7 @@ const FX = {
   munch: () => startAction('munch', true),
   buzz: () => startAction('buzz', true),
   flex: () => startAction('flex', true),
-  gym: () => startAction('gym', true),
+  gym: (o) => startAction(o && o.workout && WORKOUT_KIT[o.workout] ? o.workout : 'gym', true), // weights, bench, pilates, treadmill, jacks
   bags: () => { anim.bounceV += 0.6; SFX.thud(); },
   act: (o) => o && startAction(o.action, true),
   shake: () => { anim.bounceV += 0.5; tone(300, 0.12, { type: 'triangle', vol: 0.05, slide: 0.7 }); }
@@ -2672,7 +2872,7 @@ window.StashScene = {
   drawFace, ledHex, state,
   debug: {
     clipReport, simulate, setStatus, setLookFromHost, focusOn, built, act, startAction: (n) => startAction(n, true),
-    render: () => draw(), ACTIONS, GRIPS, NEEDS, setBody, bodyNow, armL, armR, setGrip, applyLook, poseTarget,
+    render: () => draw(), ACTIONS, GRIPS, NEEDS, gymProps, WORKOUT_KIT, dumbbells, headShell, body, torso, root, setBody, bodyNow, armL, armR, setGrip, applyLook, poseTarget,
     bloom: (on) => { if (!on) { composer = null; bloomComposer = null; } return !!composer; },
     pause: (on) => handle({ type: "pause", on: !!on }),
     cam: () => ({ pos: camera.position.toArray().map((v) => +v.toFixed(2)), target: controls.target.toArray().map((v) => +v.toFixed(2)), baseDist, min: controls.minDistance }),

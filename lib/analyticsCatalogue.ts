@@ -793,6 +793,7 @@ export const CANONICAL_EVENTS = {
     fires_on: 'The server confirmed a gym session (25 points, once a day).',
     props: {
       stage: { t: 'enum', values: STASH_STAGES, req: true },
+      workout: { t: 'enum', values: ['weights', 'bench', 'pilates', 'treadmill', 'star_jumps'], req: true },
       meals_out: { t: 'int', min: 0, max: 200, req: true },
     },
   },

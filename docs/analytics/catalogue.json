@@ -1815,6 +1815,17 @@
             "teen",
             "grown"
           ]
+        },
+        "workout": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "weights",
+            "bench",
+            "pilates",
+            "treadmill",
+            "star_jumps"
+          ]
         }
       },
       "questions": [
@@ -2723,6 +2734,7 @@
     {
       "added_props": [
         "stage",
+        "workout",
         "meals_out"
       ],
       "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",

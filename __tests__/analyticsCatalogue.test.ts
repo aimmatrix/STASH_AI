@@ -291,7 +291,7 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     stash_battery_state: { battery: 'R enum', days: 'R int 0-7' },
     stash_shut_down: { reboots: 'R int 0-1000' },
     stash_rebooted: { points_lost: 'R int 0-1000000', reboots: 'R int 1-1000' },
-    stash_gym: { stage: 'R enum', meals_out: 'R int 0-200' },
+    stash_gym: { stage: 'R enum', workout: 'R enum', meals_out: 'R int 0-200' },
 };
 
 /** The enums §A.2/§A.3 spell out inline for one event (literal design values). */
@@ -353,6 +353,7 @@ const EXPECTED_INLINE_ENUMS: Record<string, readonly string[]> = {
     'stash_points_earned.reason': ['welcome', 'daily_log', 'goal_deposit', 'week_under_budget'],
     'stash_tab_opened.tab': ['today', 'wear', 'colour', 'face', 'light'],
     'stash_tapped.part': ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'],
+    'stash_gym.workout': ['weights', 'bench', 'pilates', 'treadmill', 'star_jumps'],
 };
 
 function describeProp(p: PropSpec): string {

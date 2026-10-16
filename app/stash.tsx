@@ -76,6 +76,15 @@ function moodLine(s: { life: string; loggedToday: boolean; daysSinceLog: number 
 
 // The short tag over the caption, for each thing Stash picked up from your spending.
 const HABIT_TAGS: Record<string, string> = { over: 'Over budget', close: 'Nearly at budget', meals: 'Eating out', coffee: 'Coffee runs', shopping: 'Lots of shopping', subs: 'Lots of subscriptions', out: 'Nights out', saves: 'Saving up', under: 'Under budget' };
+// The workouts Stash can do at the gym (stash-pet/scene.js: gym, bench, pilates, treadmill, jacks).
+const WORKOUTS = [
+    { id: 'gym', track: 'weights', emoji: '💪', label: 'Weights' },
+    { id: 'bench', track: 'bench', emoji: '🏋️', label: 'Bench press' },
+    { id: 'pilates', track: 'pilates', emoji: '🧘', label: 'Pilates' },
+    { id: 'treadmill', track: 'treadmill', emoji: '🏃', label: 'Treadmill' },
+    { id: 'jacks', track: 'star_jumps', emoji: '⭐', label: 'Star jumps' },
+] as const;
+type Workout = (typeof WORKOUTS)[number];
 const habitText = (l: HabitLine) => fillTokens(t(l.text), { '{n}': String(l.count) });
 
 function batteryLabel(life: string, days: number): string {
@@ -258,12 +267,16 @@ export default function StashScreen() {
     }, [state, busy, reboot, showToast]);
 
     const gymBlock = !state ? 'none' : dead ? 'dead' : stage === 'baby' ? 'baby' : habits?.gymToday ? 'done' : state.balance < GYM_COST ? 'points' : null;
-    const onGym = useCallback(async () => {
+    const onGym = useCallback(async (w: Workout) => {
         if (!state || busy) return;
+        if (gymBlock === 'done') { // already been today: an extra session for fun, it just doesn't count twice
+            scene.current?.focus('all'); scene.current?.fx('gym', { workout: w.id });
+            showToast(t('Extra workout! Only the first one each day works off eating out.'));
+            return;
+        }
         if (gymBlock) {
             scene.current?.fx('shake');
             showToast(gymBlock === 'baby' ? t('Stash needs arms for the gym. They grow at 300 points.')
-                : gymBlock === 'done' ? t('Stash already went to the gym today.')
                 : gymBlock === 'points' ? fillTokens(t('You need {n} more points'), { '{n}': pts(GYM_COST - state.balance) })
                 : t('That didn’t work. Please try again.'));
             return;
@@ -276,10 +289,10 @@ export default function StashScreen() {
             showToast(r.reason === 'already_today' ? t('Stash already went to the gym today.') : r.reason === 'offline' ? t('You’re offline. Try again when you’re back online.') : t('That didn’t work. Please try again.'));
             return;
         }
-        track('stash_gym', { stage, meals_out: Math.min(habits?.mealsOut ?? 0, 200) });
+        track('stash_gym', { stage, workout: w.track, meals_out: Math.min(habits?.mealsOut ?? 0, 200) });
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         scene.current?.focus('all');
-        scene.current?.fx('gym');
+        scene.current?.fx('gym', { workout: w.id });
         setTimeout(() => showToast(t('Stash worked out. Some of that eating out is gone.')), 6200);
     }, [state, busy, gymBlock, gym, stage, habits, showToast]);
 
@@ -509,21 +522,31 @@ export default function StashScreen() {
                                     ) : (
                                         <Text style={styles.note}>Stash copies how you spend. Eat out a lot and it gets round; save and it gets strong.</Text>
                                     )}
-                                    <Pressable
-                                        onPress={() => { void onGym(); }}
-                                        style={({ pressed }) => [styles.card, styles.gymRow, pressed && !gymBlock && { opacity: 0.7 }]}
-                                        accessibilityRole="button"
-                                        accessibilityState={{ disabled: !!gymBlock || busy }}
-                                        accessibilityLabel={`${t('Take Stash to the gym')}, ${GYM_COST} ${t('pts')}`}
-                                        ph-label="stash.gym"
-                                    >
-                                        <Text style={styles.habitEmoji} translate={false}>🏋️</Text>
-                                        <View style={{ flex: 1 }}>
-                                            <Text style={[styles.rowText, gymBlock && { color: C.muted }]} translate={false}>{t('Take Stash to the gym')}</Text>
-                                            <Text style={styles.rowNote} translate={false}>{gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash needs arms first. They grow at 300 points.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash strong')}</Text>
+                                    <View style={[styles.card, styles.gymCard]}>
+                                        <View style={styles.gymHead}>
+                                            <Text style={styles.habitEmoji} translate={false}>🏋️</Text>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={[styles.rowText, gymBlock && gymBlock !== 'done' && { color: C.muted }]} translate={false}>{t('Take Stash to the gym')}</Text>
+                                                <Text style={styles.rowNote} translate={false}>{gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash needs arms first. They grow at 300 points.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash strong')}</Text>
+                                            </View>
+                                            <Text style={[styles.rowPts, { color: gymBlock ? C.muted : C.gold }]} translate={false}>−{GYM_COST}</Text>
                                         </View>
-                                        <Text style={[styles.rowPts, { color: gymBlock ? C.muted : C.gold }]} translate={false}>−{GYM_COST}</Text>
-                                    </Pressable>
+                                        <View style={styles.workouts}>
+                                            {WORKOUTS.map((w) => (
+                                                <Pressable
+                                                    key={w.id}
+                                                    onPress={() => { void onGym(w); }}
+                                                    style={({ pressed }) => [styles.workout, (gymBlock === 'baby' || gymBlock === 'dead') && { opacity: 0.45 }, pressed && { opacity: 0.7 }]}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`${t(w.label)}, ${t('Take Stash to the gym')}`}
+                                                    ph-label={`stash.gym.${w.id}`}
+                                                >
+                                                    <Text style={styles.workoutEmoji} translate={false}>{w.emoji}</Text>
+                                                    <Text style={styles.workoutText} numberOfLines={1} translate={false}>{t(w.label)}</Text>
+                                                </Pressable>
+                                            ))}
+                                        </View>
+                                    </View>
                                 </>
                             ) : tab === 'wear' ? (
                                 <>
@@ -628,7 +651,12 @@ const styles = StyleSheet.create({
     habitRow: { minHeight: 52, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
     habitEmoji: { fontSize: 20, width: 26, textAlign: 'center' },
     habitText: { flex: 1, lineHeight: 21 },
-    gymRow: { minHeight: 60, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
+    gymCard: { paddingHorizontal: 12, paddingVertical: 10, gap: 10 },
+    gymHead: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4 },
+    workouts: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    workout: { minHeight: 64, flexGrow: 1, flexBasis: '30%', borderRadius: 14, borderWidth: 1, borderColor: C.line2, backgroundColor: C.card2, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 6, paddingVertical: 8 },
+    workoutEmoji: { fontSize: 20 },
+    workoutText: { color: C.text, fontSize: 13, fontWeight: '600' },
     chipsBar: { flexGrow: 0, marginHorizontal: -16 },
     chips: { paddingHorizontal: 16, gap: 6 },
     chip: { height: 36, paddingHorizontal: 13, borderRadius: 18, borderWidth: 1, borderColor: C.line2, flexDirection: 'row', alignItems: 'center', gap: 6 },
