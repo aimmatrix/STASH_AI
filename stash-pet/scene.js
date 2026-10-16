@@ -731,7 +731,7 @@ function codeRain(w, h, cell, o = {}) {
   for (let i = 0; i < 90; i++) step(1 / 17); // start mid-fall, not on an empty screen
   return { tex, step };
 }
-const founderCode = codeRain(256, 256, 16, { seed: 1, fade: 0.14 }); // one stream runs down the jacket, the shades and the cap
+const founderCode = codeRain(256, 256, 16, { seed: 1, fade: 0.14 }); // runs down the founder's shades
 
 const TOPS = {
   tee: { base: '#10b981', sleeve: '#10b981', hem: '#047857', front: (x, W, H) => coinDraw(x, W * 0.5, H * 0.46, H * 0.2) },
@@ -743,16 +743,14 @@ const TOPS = {
   denim: { base: '#3b6ea5', sleeve: '#3b6ea5', long: true, hem: '#284f78', all: (x, W, H) => { x.strokeStyle = 'rgba(255,255,255,0.08)'; x.lineWidth = 2; for (let i = -H; i < W; i += 6) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + H, H); x.stroke(); } }, front: (x, W, H) => { x.strokeStyle = '#f59e0b'; x.setLineDash([6, 5]); x.lineWidth = 3; [[0.28, 0.25], [0.6, 0.25]].forEach(([px, py]) => { x.strokeRect(W * px, H * py, W * 0.12, H * 0.2); }); x.beginPath(); x.moveTo(W * 0.5, 0); x.lineTo(W * 0.5, H); x.stroke(); x.setLineDash([]); x.fillStyle = '#d1d5db'; [0.2, 0.45, 0.7].forEach((ty) => { x.beginPath(); x.arc(W * 0.52, H * ty, 6, 0, 7); x.fill(); }); } },
   football: { base: '#16a34a', sleeve: '#f8fafc', hem: '#f8fafc', all: (x, W, H) => { x.fillStyle = '#15803d'; for (let i = 0; i < W; i += 40) x.fillRect(i, 0, 20, H); }, front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.font = `800 ${H * 0.55}px -apple-system, Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('10', W * 0.5, H * 0.5); }, back: (x, W, H) => { x.fillStyle = '#f8fafc'; x.font = `800 ${H * 0.25}px -apple-system, Arial`; x.textAlign = 'center'; x.fillText('STASH', W / 2, H * 0.3); x.font = `800 ${H * 0.5}px -apple-system, Arial`; x.fillText('10', W / 2, H * 0.75); } },
   tiedye: { base: '#f472b6', sleeve: '#f472b6', hem: '#be185d', all: (x, W, H) => { const cs = ['#f472b6', '#fde047', '#60a5fa', '#a78bfa', '#34d399']; for (let r = Math.max(W, H); r > 0; r -= 18) { x.fillStyle = cs[Math.floor(r / 18) % cs.length]; x.beginPath(); for (let a = 0; a < Math.PI * 2; a += 0.1) { const rr2 = r + Math.sin(a * 6 + r * 0.05) * 10; x.lineTo(W / 2 + Math.cos(a) * rr2, H * 0.45 + Math.sin(a) * rr2 * 0.8); } x.fill(); } } },
-  // the founder's jacket: long black leather, code running down it, FOUNDER across the back
-  founderjacket: { base: '#0a0d0b', sleeve: '#0a0d0b', long: true, hem: '#000000', code: true, extra: 'founder_collar',
-    all: (x, W, H) => { const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, 'rgba(255,255,255,0.06)'); g.addColorStop(0.5, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(255,255,255,0.04)'); x.fillStyle = g; x.fillRect(0, 0, W, H); },
+  // the founder's jacket: a plain black zip jacket with the Stash mark on the chest and a big one on the back
+  founderjacket: { base: '#111418', sleeve: '#111418', long: true, hem: '#050608', extra: 'founder_collar',
     front: (x, W, H) => {
-      x.fillStyle = '#000000'; x.beginPath(); x.moveTo(W * 0.34, 0); x.lineTo(W * 0.5, H * 0.62); x.lineTo(W * 0.42, 0); x.closePath(); x.fill(); x.beginPath(); x.moveTo(W * 0.66, 0); x.lineTo(W * 0.5, H * 0.62); x.lineTo(W * 0.58, 0); x.closePath(); x.fill(); // lapels
-      x.strokeStyle = '#94a3b8'; x.lineWidth = 3; x.beginPath(); x.moveTo(W * 0.5, H * 0.6); x.lineTo(W * 0.5, H); x.stroke(); // the zip
-      x.fillStyle = '#fbbf24'; rr(x, W * 0.62, H * 0.3, W * 0.14, H * 0.16, 6); x.fill(); x.fillStyle = '#78350f'; x.font = `800 ${H * 0.11}px 'DM Sans', Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('001', W * 0.69, H * 0.385); // founder no. 001
-      drawLogo(x, W * 0.31, H * 0.38, H * 0.16, { fg: '#22c55e', dot: '#dcfce7' });
+      x.strokeStyle = '#64748b'; x.lineWidth = 4; x.beginPath(); x.moveTo(W * 0.5, 0); x.lineTo(W * 0.5, H); x.stroke(); // the zip
+      x.fillStyle = '#94a3b8'; rr(x, W * 0.49, H * 0.08, W * 0.02, H * 0.08, 3); x.fill(); // its pull
+      drawLogo(x, W * 0.32, H * 0.36, H * 0.32, { fg: '#ffffff', dot: '#22c55e' });
     },
-    back: (x, W, H) => { x.fillStyle = '#22c55e'; x.font = `800 ${H * 0.2}px 'Courier New', monospace`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('FOUNDER', W / 2, H * 0.4); x.font = `700 ${H * 0.1}px 'Courier New', monospace`; x.fillStyle = '#86efac'; x.fillText('STASH · 001', W / 2, H * 0.62); } },
+    back: (x, W, H) => { drawLogo(x, W / 2, H * 0.42, H * 0.5, { fg: '#ffffff', dot: '#22c55e' }); } },
   suit: { base: '#111827', sleeve: '#111827', long: true, hem: '#030712', front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.beginPath(); x.moveTo(W * 0.38, 0); x.lineTo(W * 0.62, 0); x.lineTo(W * 0.5, H * 0.72); x.closePath(); x.fill(); x.fillStyle = '#dc2626'; x.beginPath(); x.moveTo(W * 0.47, H * 0.04); x.lineTo(W * 0.53, H * 0.04); x.lineTo(W * 0.545, H * 0.5); x.lineTo(W * 0.5, H * 0.62); x.lineTo(W * 0.455, H * 0.5); x.closePath(); x.fill(); x.strokeStyle = '#374151'; x.lineWidth = 5; x.beginPath(); x.moveTo(W * 0.36, 0); x.lineTo(W * 0.48, H * 0.75); x.moveTo(W * 0.64, 0); x.lineTo(W * 0.52, H * 0.75); x.stroke(); x.fillStyle = '#4b5563'; [0.8, 0.92].forEach((t) => { x.beginPath(); x.arc(W * 0.5, H * t, 7, 0, 7); x.fill(); }); } }
 };
 function star(x, cx, cy, R, r) { x.beginPath(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 - Math.PI / 2, rad = i % 2 ? r : R; x.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad); } x.closePath(); x.fill(); }
@@ -775,7 +773,6 @@ function shirtMaterials(id0, def, aspect = 1) {
   const front = new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => { if (def.all) def.all(x, W, H); if (def.front) fitPrint(x, H, () => squeeze(x, W, () => def.front(x, W, H))); }), ...o });
   const back = def.back ? new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => fitPrint(x, H, () => squeeze(x, W, () => def.back(x, W, H)))), ...o }) : side;
   const mats = [side, side, side, side, front, back];
-  if (def.code) mats.forEach((m) => { m.emissive = new THREE.Color('#ffffff'); m.emissiveMap = founderCode.tex; m.emissiveIntensity = 0.95; m.roughness = 0.38; m.clearcoat = 0.5; m.sheen = 0.1; }); // glossy leather, lit by the code
   shirtMatCache.set(id, mats); return mats;
 }
 
@@ -963,20 +960,22 @@ function makeCap(hd, o) {
     x.fillStyle = 'rgba(255,255,255,0.05)'; for (let y = 0; y < H; y += 4) x.fillRect(0, y, W, 1);
     x.strokeStyle = o.seam; x.lineWidth = 5; for (let i = 0; i <= 6; i++) { x.beginPath(); x.moveTo(i * W / 6, H); x.lineTo(i * W / 6, 0); x.stroke(); }
     x.fillStyle = o.seam; for (let i = 0; i < 6; i++) { x.beginPath(); x.arc((i + 0.5) * W / 6, H * 0.2, 4, 0, 7); x.fill(); } // vent holes
-    x.save(); x.translate(W * 0.5, H * 0.6); x.scale(0.62, 1); drawLogo(x, 0, 0, H * 0.48, o.logo); x.restore();
+    // the mark goes on the front panel; worn backwards that panel is at the back (the texture seam), so it is drawn across it
+    (o.backward ? [0, W] : [W * 0.5]).forEach((cx) => { x.save(); x.translate(cx, H * 0.6); x.scale(0.62, 1); drawLogo(x, 0, 0, H * 0.48, o.logo); x.restore(); });
     if (o.extra) o.extra(x, W, H);
   });
   const rim = (a) => st + 0.04 - 0.11 * (1 - Math.cos(a)) / 2;
   const crown = hatShell(hd, { yb: rim, off: (v) => 0.026 + 0.018 * Math.sin(v * Math.PI) });
   const cm = new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.78, clearcoat: 0.05, sheen: 0.4, side: THREE.DoubleSide });
-  if (o.code) { cm.emissive = new THREE.Color('#ffffff'); cm.emissiveMap = founderCode.tex; cm.emissiveIntensity = 0.7; }
   mesh(crown.geo, cm, g, 'item');
   const trim = col(o.brim, { roughness: 0.7, side: THREE.DoubleSide });
   mesh(new THREE.SphereGeometry(0.036, 16, 12), trim, g, 'item').position.copy(headPt(hd, 0, Math.PI / 2, 0.035));
   tube(crown.rings[0], 0.012, trim, g, true, 144); // taped edge
-  const FA = Array.from({ length: 41 }, (_, i) => lerp(-1.3, 1.3, i / 40));
+  // the brim, round the front, or round the back for a cap worn backwards (the rim stays high over the screen either way)
+  const mid = o.backward ? Math.PI : 0, rel = (a) => a - mid;
+  const FA = Array.from({ length: 41 }, (_, i) => mid + lerp(-1.3, 1.3, i / 40));
   const front = FA.map((a) => headAt(hd, a, rim(a) + 0.01, 0.04));
-  const bw = (a) => 0.36 * Math.pow(Math.max(0, Math.cos((a / 1.3) * Math.PI / 2)), 0.55) + 0.004, bdy = (t, a) => -0.06 * t - 0.03 * t * t - 0.05 * (a / 1.3) * (a / 1.3) * t;
+  const bw = (a) => (o.backward ? 0.3 : 0.36) * Math.pow(Math.max(0, Math.cos((rel(a) / 1.3) * Math.PI / 2)), 0.55) + 0.004, bdy = (t, a) => (o.backward ? -0.02 * t : -0.06 * t - 0.03 * t * t) - 0.05 * (rel(a) / 1.3) * (rel(a) / 1.3) * t;
   const brim = mesh(brimGeo(front, FA, { closeU: false, w: bw, dy: bdy, thick: 0.024 }), trim, g, 'item');
   brim.castShadow = true;
   if (o.edge) { // a line of light round the edge of the brim
@@ -1013,9 +1012,14 @@ const BUILD = {
     return g;
   },
   cap: (hd = HEADFIT.full) => makeCap(hd, { crown: '#2563eb', seam: '#1e40af', brim: '#1e3a8a', logo: { fg: '#ffffff', dot: '#4ade80' } }),
-  // the founder's cap: black, code running down the panels, 001 on the side, a brim edged in green light
-  foundercap: (hd = HEADFIT.full) => makeCap(hd, { crown: '#0a0d0b', seam: '#14532d', brim: '#050605', logo: { fg: '#22c55e', dot: '#dcfce7' }, code: true, edge: '#22c55e',
-    extra: (x, W, H) => { x.fillStyle = '#fbbf24'; x.font = `800 ${H * 0.26}px 'DM Sans', Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('001', W * 0.82, H * 0.62); x.fillText('001', W * 0.18, H * 0.62); } }),
+  // the founder's cap: a black Stash AI cap worn backwards (brim at the back, the strap and STASH AI over the screen)
+  foundercap: (hd = HEADFIT.full) => makeCap(hd, { crown: '#0d0f12', seam: '#1f2937', brim: '#08090b', logo: { fg: '#ffffff', dot: '#22c55e' }, backward: true, edge: '#22c55e',
+    extra: (x, W, H) => { // the back of the cap faces forward: the strap opening, with STASH AI above it
+      x.fillStyle = '#050608'; x.beginPath(); x.ellipse(W * 0.5, H, W * 0.055, H * 0.3, 0, Math.PI, 0); x.fill();
+      x.fillStyle = '#374151'; rr(x, W * 0.43, H * 0.84, W * 0.14, H * 0.07, 6); x.fill(); x.fillStyle = '#9ca3af'; [0.455, 0.48, 0.505, 0.53].forEach((u) => { x.beginPath(); x.arc(W * u, H * 0.875, 3.5, 0, 7); x.fill(); }); // snapback
+      x.save(); x.translate(W * 0.5, H * 0.56); x.scale(0.62, 1); drawLogo(x, -H * 0.5, 0, H * 0.38, { fg: '#ffffff', dot: '#22c55e' }); x.restore();
+      x.fillStyle = '#ffffff'; x.font = `800 ${H * 0.27}px 'DM Sans', 'Arial Black', Arial, sans-serif`; x.textAlign = 'left'; x.textBaseline = 'middle'; x.save(); x.translate(W * 0.5 - H * 0.2, H * 0.57); x.scale(0.62, 1); x.fillText('STASH AI', 0, 0); x.restore();
+    } }),
   bucket: (hd = HEADFIT.full) => {
     const g = grp(null, 0, -hd.half[1], 0), st = hd.screenTop;
     const cloth = canvasTex(512, 128, (x, W, H) => { x.fillStyle = '#84cc16'; x.fillRect(0, 0, W, H); x.fillStyle = 'rgba(0,0,0,0.07)'; for (let i = 0; i < W; i += 3) x.fillRect(i, 0, 1, H); for (let y = 0; y < H; y += 3) x.fillRect(0, y, W, 1); });
@@ -1313,9 +1317,11 @@ const BUILD = {
   // the founder's shades: small oval lenses in a thin black frame, with the code running across the glass
   foundershades: () => {
     const g = grp(null), frame = col('#0b0b0c', { roughness: 0.25, metalness: 0.6 });
+    const glass = new THREE.MeshPhysicalMaterial({ color: '#020403', roughness: 0.05, clearcoat: 1, metalness: 0.3 });
     const lens = new THREE.MeshPhysicalMaterial({ color: '#020403', roughness: 0.05, clearcoat: 1, metalness: 0.3, emissive: new THREE.Color('#ffffff'), emissiveMap: founderCode.tex, emissiveIntensity: 0.9 });
     [-1, 1].forEach((sd) => {
-      const l = mesh(new THREE.CylinderGeometry(1, 1, 0.02, 40), lens, g, 'item'); l.rotation.x = Math.PI / 2; l.scale.set(0.135, 1, 0.085); l.position.set(sd * 0.19, 0, 0.035);
+      const l = mesh(new THREE.CylinderGeometry(1, 1, 0.02, 40), glass, g, 'item'); l.rotation.x = Math.PI / 2; l.scale.set(0.135, 1, 0.085); l.position.set(sd * 0.19, 0, 0.035);
+      const face = mesh(new THREE.CircleGeometry(1, 40), lens, g, 'item'); face.scale.set(0.133, 0.083, 1); face.position.set(sd * 0.19, 0, 0.0455); // flat, so the code falls straight down the glass
       const rim = mesh(new THREE.TorusGeometry(1, 0.1, 10, 48), frame, g, 'item'); rim.scale.set(0.137, 0.088, 0.12); rim.position.set(sd * 0.19, 0, 0.046);
     });
     const bridge = mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.12, 8), frame, g, 'item'); bridge.rotation.z = Math.PI / 2; bridge.position.set(0, 0.03, 0.05);
@@ -2902,8 +2908,8 @@ function update(dt) {
 
   animated.forEach((a) => a.fn(t, dt));
   // the founder's code keeps falling (only drawn while the set is worn)
-  const w0 = state.wear, founder = w0.top === 'founderjacket' || w0.hat === 'foundercap' || w0.glasses === 'foundershades';
-  if (founder && !dead) founderCode.step(dt);
+  const w0 = state.wear;
+  if (w0.glasses === 'foundershades' && !dead) founderCode.step(dt);
   codeCurtain.visible = w0.hat === 'foundercap' && !dead && !anim.kit; // not at the gym: the cap is off
   if (codeCurtain.visible) { codeCurtain.userData.step(dt); codeCurtain.material.opacity = (L === 'ok' ? 0.7 : 0.3) * (0.92 + Math.sin(t * 2.3) * 0.08); }
   updateParts(dt); updateCoins(dt);
