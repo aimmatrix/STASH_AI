@@ -102,6 +102,8 @@ export const ENTRY_POINTS = [
   'statement_import_offer',
   // "Just adding transactions? Scan transactions" on the statement screen (recovery from the wrong route).
   'statement_switch',
+  // "Log today's spending" on the Stash pet screen (app/stash.tsx).
+  'stash_pet',
   'unknown',
 ] as const;
 export type EntryPoint = (typeof ENTRY_POINTS)[number];
@@ -340,6 +342,10 @@ export const FEEDBACK_ANSWERS = [
 ] as const;
 export const DISMISS_HOW = ['not_now', 'ignored_timeout', 'navigated_away', 'backgrounded', 'undo'] as const;
 export type DismissHow = (typeof DISMISS_HOW)[number];
+
+export const STASH_STAGES = ['baby', 'kid', 'teen', 'grown'] as const;
+export const STASH_BATTERY = ['ok', 'low', 'glitch', 'critical', 'dead'] as const;
+export const STASH_KINDS = ['shell', 'led', 'face', 'hat', 'top', 'neck', 'hand', 'back', 'bag', 'glasses', 'watch'] as const;
 
 // ─── Canonical event specs ───────────────────────────────────────────────────
 
@@ -684,6 +690,98 @@ export const CANONICAL_EVENTS = {
       placement: { t: 'enum', values: ['post_expense_save'], req: true },
       prompt_id: { t: 'local_id', req: true },
       how: { t: 'enum', values: DISMISS_HOW, req: true },
+    },
+  },
+  // ── Stash, the money pet (app/stash.tsx; points live in stash_pet_ledger) ──
+  stash_opened: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'exposure',
+    questions: ['Q5'],
+    decision: 'Is the pet a daily reason to open the app (return rate of pet viewers vs not)',
+    fires_on: 'The Stash screen showed a pet state (once per screen visit).',
+    props: {
+      stage: { t: 'enum', values: STASH_STAGES, req: true },
+      battery: { t: 'enum', values: STASH_BATTERY, req: true },
+      points: { t: 'int', min: 0, max: 1000000, req: true },
+      first: { t: 'bool' },
+    },
+  },
+  stash_points_earned: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'system',
+    questions: ['Q3', 'Q5'],
+    decision: 'Earning rates vs prices; which habits the pet actually drives',
+    fires_on: 'A sync paid out points (one event per reason), shown on the Stash screen.',
+    props: {
+      reason: { t: 'enum', values: ['welcome', 'daily_log', 'goal_deposit', 'week_under_budget'], req: true },
+      points: { t: 'int', min: 0, max: 10000, req: true },
+    },
+  },
+  stash_item_bought: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q5'],
+    decision: 'Which items and prices people want; candidates for Pro-only items',
+    fires_on: 'The server confirmed a purchase.',
+    props: {
+      kind: { t: 'enum', values: STASH_KINDS, req: true },
+      item_id: { t: 'code', re: /^[a-z0-9_]{1,24}$/, maxLen: 24, req: true },
+      cost_points: { t: 'int', min: 0, max: 100000, req: true },
+      stage: { t: 'enum', values: STASH_STAGES, req: true },
+    },
+  },
+  stash_tab_opened: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q2'],
+    decision: 'Which parts of the pet screen get used',
+    fires_on: 'A tab on the Stash screen was tapped.',
+    props: { tab: { t: 'enum', values: ['today', 'wear', 'colour', 'face', 'light'], req: true } },
+  },
+  stash_tapped: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q5'],
+    decision: 'Do people play with the pet itself',
+    fires_on: 'Stash was tapped in the 3D scene.',
+    props: { part: { t: 'enum', values: ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'], req: true } },
+  },
+  stash_battery_state: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'system',
+    questions: ['Q4', 'Q7'],
+    decision: 'How often people let the battery drain; whether nudges recover them',
+    fires_on: 'The Stash screen saw the battery move to a new state.',
+    props: {
+      battery: { t: 'enum', values: STASH_BATTERY, req: true },
+      days: { t: 'int', min: 0, max: 7, req: true },
+    },
+  },
+  stash_shut_down: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'system',
+    questions: ['Q4'],
+    decision: 'Is the 7-day shutdown too harsh (shut-downs vs reboots vs churn)',
+    fires_on: 'The Stash screen first showed a shut-down pet.',
+    props: { reboots: { t: 'int', min: 0, max: 1000, req: true } },
+  },
+  stash_rebooted: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q7'],
+    decision: 'Do rebooted users come back; is losing all points too harsh',
+    fires_on: 'The server confirmed a reboot.',
+    props: {
+      points_lost: { t: 'int', min: 0, max: 1000000, req: true },
+      reboots: { t: 'int', min: 1, max: 1000, req: true },
     },
   },
 } as const satisfies { readonly [name: string]: CanonicalSpec };

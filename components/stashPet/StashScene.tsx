@@ -1,0 +1,186 @@
+// Stash in 3D: the shared scene (stash-pet/scene.js, bundled offline into
+// lib/stashPet/sceneHtml.generated.ts) inside a WebView, driven by props.
+//
+// react-native-webview is native. An app build made before it was added has no
+// RNCWebView, and rendering one would crash, so the WebView is only required
+// when the native side is present. Otherwise a flat Stash is drawn instead
+// (StashFlat), so an OTA to an older build stays safe.
+
+import { useIsFocused } from '@react-navigation/native';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { AppState, NativeModules, StyleSheet, TurboModuleRegistry, UIManager, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Text } from '../Text';
+import type { StashLife, StashLook, StashMood, StashStage } from '../../lib/stashPet/catalog';
+import { STASH_SCENE_HTML } from '../../lib/stashPet/sceneHtml.generated';
+import { StashFlat } from './StashFlat';
+
+export interface StashSceneStatus { stage: StashStage; life: StashLife; mood: StashMood }
+
+export type StashSceneEvent =
+    | { type: 'ready' }
+    | { type: 'tap'; part: string }
+    | { type: 'faceThumbs'; led: string; thumbs: Record<string, string> }
+    | { type: 'error'; reason: string };
+
+export interface StashSceneHandle {
+    /** One-off effect: buy, earn, cheer, wave, spin, surprise, shake. */
+    fx: (name: string, extra?: Record<string, unknown>) => void;
+    focus: (kind: 'all' | 'head' | 'body' | 'back') => void;
+    requestFaceThumbs: (led: string) => void;
+}
+
+interface Props {
+    look: StashLook;
+    status: StashSceneStatus;
+    /** Which slot was just changed, so the camera glides to it. */
+    lastSlot?: string | null;
+    lastKind?: string | null;
+    sound?: boolean;
+    onEvent?: (e: StashSceneEvent) => void;
+    style?: StyleProp<ViewStyle>;
+    accessibilityLabel?: string;
+}
+
+function hasNativeWebView(): boolean {
+    try {
+        if (UIManager.hasViewManagerConfig?.('RNCWebView')) return true;
+        if ((NativeModules as Record<string, unknown>).RNCWebViewModule) return true;
+        return !!TurboModuleRegistry.get('RNCWebViewModule');
+    } catch {
+        return false;
+    }
+}
+
+let WebViewImpl: React.ComponentType<any> | null | undefined;
+function loadWebView(): React.ComponentType<any> | null {
+    if (WebViewImpl !== undefined) return WebViewImpl;
+    WebViewImpl = null;
+    if (!hasNativeWebView()) return null;
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        WebViewImpl = require('react-native-webview').WebView ?? null;
+    } catch {
+        WebViewImpl = null;
+    }
+    return WebViewImpl ?? null;
+}
+
+/** True when this build can show Stash in 3D. */
+export function canShowStash3D(): boolean {
+    return !!loadWebView();
+}
+
+export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScene(
+    { look, status, lastSlot, lastKind, sound = true, onEvent, style, accessibilityLabel },
+    ref,
+) {
+    const WebView = loadWebView();
+    const web = useRef<any>(null);
+    const booted = useRef(false);
+    const queue = useRef<Record<string, unknown>[]>([]);
+    const [ready, setReady] = useState(false);
+    const [failed, setFailed] = useState(false);
+    const focused = useIsFocused();
+    const latest = useRef({ look, status, sound });
+    latest.current = { look, status, sound };
+
+    const send = useCallback((msg: Record<string, unknown>) => {
+        if (!booted.current || !web.current) { queue.current.push(msg); return; }
+        web.current.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify(msg)});true;`);
+    }, []);
+
+    useImperativeHandle(ref, () => ({
+        fx: (name, extra) => send({ type: 'fx', name, ...(extra || {}) }),
+        focus: (kind) => send({ type: 'focus', kind }),
+        requestFaceThumbs: (led) => send({ type: 'faceThumbs', led }),
+    }), [send]);
+
+    // Look and status changes after the first paint animate in the scene.
+    const firstLook = useRef(true);
+    useEffect(() => {
+        if (firstLook.current) { firstLook.current = false; return; }
+        send({ type: 'look', look, slot: lastSlot ?? undefined, kind: lastKind ?? undefined });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [JSON.stringify(look)]);
+    const firstStatus = useRef(true);
+    useEffect(() => {
+        if (firstStatus.current) { firstStatus.current = false; return; }
+        send({ type: 'status', status });
+    }, [status.stage, status.life, status.mood, send]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { send({ type: 'sound', on: sound }); }, [sound, send]);
+
+    // Stop drawing when nobody can see it: off screen or the app in the background.
+    useEffect(() => { send({ type: 'pause', on: !focused }); }, [focused, send]);
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (s) => send({ type: 'pause', on: s !== 'active' }));
+        return () => sub.remove();
+    }, [send]);
+
+    const onMessage = useCallback((e: { nativeEvent: { data: string } }) => {
+        let msg: Record<string, unknown>;
+        try { msg = JSON.parse(e.nativeEvent.data); } catch { return; }
+        if (msg.type === 'booted') {
+            booted.current = true;
+            const { look: l, status: s, sound: so } = latest.current;
+            web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'init', look: l, status: s, sound: so })});true;`);
+            const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status');
+            pending.forEach((m) => web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify(m)});true;`));
+            return;
+        }
+        if (msg.type === 'ready') { setReady(true); onEvent?.({ type: 'ready' }); return; }
+        if (msg.type === 'error') { setFailed(true); onEvent?.({ type: 'error', reason: String(msg.reason ?? '') }); return; }
+        if (msg.type === 'tap') { onEvent?.({ type: 'tap', part: String(msg.part ?? 'body') }); return; }
+        if (msg.type === 'faceThumbs' && msg.thumbs && typeof msg.thumbs === 'object') {
+            onEvent?.({ type: 'faceThumbs', led: String(msg.led ?? ''), thumbs: msg.thumbs as Record<string, string> });
+        }
+    }, [onEvent]);
+
+    if (!WebView || failed) {
+        return (
+            <View style={[styles.wrap, style]} accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
+                <StashFlat look={look} status={status} />
+            </View>
+        );
+    }
+
+    return (
+        <View style={[styles.wrap, style]} accessible={false}>
+            <WebView
+                ref={web}
+                source={{ html: STASH_SCENE_HTML }}
+                originWhitelist={['about:*', 'data:*']}
+                // The page is self-contained: nothing may navigate it anywhere else.
+                onShouldStartLoadWithRequest={(req: { url: string }) => req.url.startsWith('about:') || req.url.startsWith('data:')}
+                setSupportMultipleWindows={false}
+                javaScriptCanOpenWindowsAutomatically={false}
+                allowsLinkPreview={false}
+                onMessage={onMessage}
+                javaScriptEnabled
+                domStorageEnabled={false}
+                scrollEnabled={false}
+                bounces={false}
+                overScrollMode="never"
+                allowsInlineMediaPlayback
+                mediaPlaybackRequiresUserAction={false}
+                androidLayerType="hardware"
+                style={styles.web}
+                containerStyle={styles.web}
+                accessibilityLabel={accessibilityLabel}
+                webviewDebuggingEnabled={__DEV__}
+            />
+            {!ready ? (
+                <View style={styles.loading} pointerEvents="none">
+                    <StashFlat look={look} status={status} dim />
+                    <Text style={styles.loadingText}>Waking Stash up</Text>
+                </View>
+            ) : null}
+        </View>
+    );
+});
+
+const styles = StyleSheet.create({
+    wrap: { overflow: 'hidden', backgroundColor: '#0b1220' },
+    web: { flex: 1, backgroundColor: '#0b1220' },
+    loading: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0b1220', gap: 10 },
+    loadingText: { color: '#94a3b8', fontSize: 14 },
+});

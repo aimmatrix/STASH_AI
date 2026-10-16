@@ -38,5 +38,6 @@
   "profile": "live",
   "other": "live",
   "checkins": "live",
-  "platform": "live"
+  "platform": "live",
+  "stash_pet": "live"
 }
