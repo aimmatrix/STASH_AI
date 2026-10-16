@@ -142,3 +142,29 @@ listing is not public yet, so its store page 404s until Google approves it, and
 this branch must NOT be deployed until
 `https://play.google.com/store/apps/details?id=com.ammadd04.stashai` returns
 200. Verify that before merging/deploying.
+
+## Stash pet playground (`/pet`)
+
+`pet/index.html` is the 3D Stash pet tester page (copy of
+`docs/design/stash-pet-playground/index.html` plus analytics). It is
+`noindex` and not linked from the landing page; share it as
+`https://stashai.co.uk/pet?ref=<cohort>`.
+
+PostHog (project 156279, EU) with the app's public token. No autocapture, no
+recordings, no person profiles. Every event carries `is_tester: true`,
+`traffic_type: 'tester'`, `app_surface: 'pet_playground'` and `tester_ref`
+(the `?ref=` value), so filter on `app_surface = 'pet_playground'`.
+
+Events: `pet_opened {returning, screen}`, `pet_ready {ms}`,
+`pet_load_failed {reason}`, `pet_tab_opened {tab}`, `pet_life_played`,
+`pet_life_stage_viewed {stage, source}`, `pet_life_finished`, `pet_rebooted`,
+`pet_charged {from}`, `pet_item_worn {slot, item, price, stage}`,
+`pet_costume_worn {costume, price, source}`,
+`pet_colour_changed {colour, price, source}`, `pet_face_changed {face, price, source}`,
+`pet_light_changed {light, price, source}`, `pet_tapped {part, stage}`,
+`pet_surprise_me {tab, result}`, `pet_daily_check_shown`,
+`pet_daily_check_answered {answer: yes|maybe|no}` (asked once per device after
+a full life playback).
+
+If the playground source changes, copy it over again and re-apply the
+`track(...)` calls (search for `track(` in `pet/index.html`).
