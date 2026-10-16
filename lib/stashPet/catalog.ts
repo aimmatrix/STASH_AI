@@ -98,6 +98,7 @@ export const FACES: readonly StashCatalogItem[] = [
     face('kawaii', 'Squee', 90), face('shy', 'Shy', 90), face('heart', 'Heart eyes', 100),
     face('star', 'Star eyes', 100), face('sparkle', 'Sparkle', 120), face('pixel', 'Pixel', 120),
     face('money', 'Money eyes', 150),
+    { kind: 'face', id: 'matrix', name: 'Glitch code', price: FOUNDER_PRICE, minStage: 'baby', founder: true },
 ];
 
 export const WEAR: Record<StashSlot, readonly StashCatalogItem[]> = {

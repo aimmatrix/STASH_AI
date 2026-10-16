@@ -17,8 +17,8 @@ const days = { low: 2, glitch: 4, critical: 6, dead: 7 }[scenario as 'low'] ?? 0
 const pet = {
     balance: scenario === 'new' ? 0 : scenario === 'baby' ? 130 : 640,
     lifetime: scenario === 'new' ? 0 : scenario === 'baby' ? 130 : 1240,
-    look: { shell: 'cloud', led: 'green', face: 'dots', wear: scenario === 'baby' || scenario === 'new' ? {} : scenario === 'founder' ? { hat: 'foundercap', top: 'founderjacket', glasses: 'foundershades' } : { hat: 'bow', hand: 'matcha' } } as Row,
-    owned: scenario === 'new' ? [] as string[] : ['hat:bow', 'hand:matcha', 'top:tee', ...(scenario === 'founder' ? ['top:founderjacket', 'hat:foundercap', 'glasses:foundershades'] : [])],
+    look: { shell: 'cloud', led: 'green', face: scenario === 'founder' ? 'matrix' : 'dots', wear: scenario === 'baby' || scenario === 'new' ? {} : scenario === 'founder' ? { hat: 'foundercap', top: 'founderjacket', glasses: 'foundershades' } : { hat: 'bow', hand: 'matcha' } } as Row,
+    owned: scenario === 'new' ? [] as string[] : ['hat:bow', 'hand:matcha', 'top:tee', ...(scenario === 'founder' ? ['top:founderjacket', 'hat:foundercap', 'glasses:foundershades', 'face:matrix'] : [])],
     dead: days >= 7,
     days,
     reboots: 0,

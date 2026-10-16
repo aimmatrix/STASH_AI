@@ -82,13 +82,14 @@ describe('Stash catalogue', () => {
 
     it('keeps the founder set to one account: never sold, never listed unless owned', () => {
         const founder = ALL_ITEMS.filter((i) => i.founder).map(itemKey).sort();
-        expect(founder).toEqual(['glasses:foundershades', 'hat:foundercap', 'top:founderjacket']);
+        expect(founder).toEqual(['face:matrix', 'glasses:foundershades', 'hat:foundercap', 'top:founderjacket']);
         for (const k of founder) {
             expect(ALL_ITEMS.find((i) => itemKey(i) === k)!.price).toBe(FOUNDER_PRICE);
             expect(founderSql).toMatch(new RegExp(`\\('${k}', ${FOUNDER_PRICE}, '[a-z]+', false\\)`)); // inactive: stash_pet_buy refuses it
         }
         expect(sql).not.toMatch(/founder/); // not in the shop's seed
         expect(founderSql).toMatch(/on conflict \(item_key\) do update set [^;]*active = false/);
+        expect(shopItems(FACES, new Set()).some((i) => i.founder)).toBe(false);
         for (const s of SLOTS) {
             expect(shopItems(WEAR[s.id], new Set()).some((i) => i.founder)).toBe(false);
             expect(shopItems(WEAR[s.id], new Set(founder)).length).toBe(WEAR[s.id].length);
@@ -97,6 +98,7 @@ describe('Stash catalogue', () => {
         expect(scene).toMatch(/id: 'foundercap', name: 'Founder cap', price: 100000, founder: true/);
         const page = readFileSync(join(root, 'marketing-site/pet/index.html'), 'utf8');
         expect(page).toMatch(/list\.filter\(\(it\) => !it\.founder\)/);
+        expect(page).toMatch(/FACES = S\.catalogue\.FACES\.filter\(\(f\) => !f\.founder\)/);
     });
 
     it('has Black and no Halloween costumes', () => {

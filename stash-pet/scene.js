@@ -66,7 +66,8 @@ const FACES = [
   { id: 'tongue', name: 'Cheeky', price: 80 }, { id: 'kawaii', name: 'Squee', price: 90 },
   { id: 'shy', name: 'Shy', price: 90 }, { id: 'heart', name: 'Heart eyes', price: 100 },
   { id: 'star', name: 'Star eyes', price: 100 }, { id: 'sparkle', name: 'Sparkle', price: 120 },
-  { id: 'pixel', name: 'Pixel', price: 120 }, { id: 'money', name: 'Money eyes', price: 150 }
+  { id: 'pixel', name: 'Pixel', price: 120 }, { id: 'money', name: 'Money eyes', price: 150 },
+  { id: 'matrix', name: 'Glitch code', price: 100000, founder: true }
 ];
 const SLOTS = [['hat', 'Hats'], ['top', 'Tops'], ['neck', 'Neck'], ['hand', 'Hand'], ['back', 'Back'], ['bag', 'Bags'], ['glasses', 'Glasses'], ['watch', 'Watches']];
 const ITEMS = {
@@ -439,6 +440,33 @@ function drawFace(c, W, H, p) {
       [x1, x2].forEach((x) => { c.lineWidth = 12 * u; c.beginPath(); c.arc(x + jx, ey + jy, 46 * u, 0, Math.PI * 2); c.stroke(); circ(x + jx * 2, ey + jy * 2, 13 * u); });
       c.lineWidth = 12 * u; c.beginPath(); for (let i = 0; i <= 8; i++) { const xx = mx - 56 * u + i * 14 * u, yy = my + 8 * u + (i % 2 ? -9 : 9) * u; if (i) c.lineTo(xx, yy); else c.moveTo(xx, yy); } c.stroke(); break;
     }
+    case 'matrix': { // the founder's face: code raining down the screen, and a face that keeps glitching and jumping about
+      const tt = p.t || 0, hash = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+      // the rain
+      c.save(); c.shadowBlur = 0; c.font = `700 ${20 * u}px 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Noto Sans JP', monospace`; c.textAlign = 'center'; c.textBaseline = 'middle';
+      const cw = 22 * u, cols = Math.ceil(W / cw), rows = Math.ceil(H / cw) + 1, tick = Math.floor(tt * 9);
+      for (let i = 0; i < cols; i++) {
+        const sp = 5 + hash(i, 1) * 7, len = 5 + Math.floor(hash(i, 2) * 8), head = (tt * sp + hash(i, 3) * 40) % (rows + len);
+        for (let k = 0; k < len; k++) {
+          const row = Math.floor(head) - k; if (row < 0 || row >= rows) continue;
+          c.globalAlpha = k === 0 ? 0.7 : 0.42 * (1 - k / len); c.fillStyle = k === 0 ? '#bbf7d0' : '#16a34a'; // dim, so the face reads on top
+          c.save(); c.translate(i * cw + cw / 2, row * cw); c.scale(-1, 1); c.fillText(GLYPHS[Math.floor(hash(i * 31 + row, tick + (k ? 0 : 7)) * GLYPHS.length)], 0, 0); c.restore();
+        }
+      }
+      c.restore(); c.globalAlpha = 1;
+      // the face jumps: most moments it sits still, then it twitches somewhere else
+      const j = Math.floor(tt * 6), twitch = hash(j, 9) < 0.45, big = hash(j, 10) < 0.12;
+      const jx = twitch ? (hash(j, 11) - 0.5) * (big ? 120 : 44) * u : 0, jy = twitch ? (hash(j, 12) - 0.5) * (big ? 60 : 22) * u : 0;
+      const drawMe = (dx, dy, colr) => { c.save(); c.translate(dx, dy); c.fillStyle = colr; c.strokeStyle = colr;
+        const blocky = hash(j, 13) < 0.2; // now and then the eyes go square
+        [x1, x2].forEach((x) => eye(x, ey, () => { if (blocky) c.fillRect(-32 * u, -32 * u, 64 * u, 64 * u); else circ(0, 0, 36 * u); }));
+        smile(52, 42, 20); c.restore(); };
+      // a split of red and cyan behind the face when it glitches
+      if (twitch) { c.save(); c.globalCompositeOperation = 'lighter'; c.shadowBlur = 0; drawMe(jx - 9 * u, jy, 'rgba(248,113,113,0.75)'); drawMe(jx + 9 * u, jy, 'rgba(34,211,238,0.75)'); c.restore(); }
+      drawMe(jx, jy, C);
+      // torn strips: slices of the picture slid sideways
+      if (twitch) { const n = 2 + Math.floor(hash(j, 14) * 3); for (let k = 0; k < n; k++) { const y = hash(j, 20 + k) * H, h = (8 + hash(j, 30 + k) * 30) * u, dx = (hash(j, 40 + k) - 0.5) * 90 * u; c.drawImage(c.canvas, 0, y, W, h, dx, y, W, h); } }
+      break; }
     // Working out (not for sale: the gym picks these)
     case 'strain': { // mid-lift: eyes squeezed shut, teeth gritted, red in the face, effort marks
       const k = 1 + Math.sin((p.t || 0) * 30) * 0.04; // a tremble
@@ -743,24 +771,29 @@ const TOPS = {
   denim: { base: '#3b6ea5', sleeve: '#3b6ea5', long: true, hem: '#284f78', all: (x, W, H) => { x.strokeStyle = 'rgba(255,255,255,0.08)'; x.lineWidth = 2; for (let i = -H; i < W; i += 6) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + H, H); x.stroke(); } }, front: (x, W, H) => { x.strokeStyle = '#f59e0b'; x.setLineDash([6, 5]); x.lineWidth = 3; [[0.28, 0.25], [0.6, 0.25]].forEach(([px, py]) => { x.strokeRect(W * px, H * py, W * 0.12, H * 0.2); }); x.beginPath(); x.moveTo(W * 0.5, 0); x.lineTo(W * 0.5, H); x.stroke(); x.setLineDash([]); x.fillStyle = '#d1d5db'; [0.2, 0.45, 0.7].forEach((ty) => { x.beginPath(); x.arc(W * 0.52, H * ty, 6, 0, 7); x.fill(); }); } },
   football: { base: '#16a34a', sleeve: '#f8fafc', hem: '#f8fafc', all: (x, W, H) => { x.fillStyle = '#15803d'; for (let i = 0; i < W; i += 40) x.fillRect(i, 0, 20, H); }, front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.font = `800 ${H * 0.55}px -apple-system, Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('10', W * 0.5, H * 0.5); }, back: (x, W, H) => { x.fillStyle = '#f8fafc'; x.font = `800 ${H * 0.25}px -apple-system, Arial`; x.textAlign = 'center'; x.fillText('STASH', W / 2, H * 0.3); x.font = `800 ${H * 0.5}px -apple-system, Arial`; x.fillText('10', W / 2, H * 0.75); } },
   tiedye: { base: '#f472b6', sleeve: '#f472b6', hem: '#be185d', all: (x, W, H) => { const cs = ['#f472b6', '#fde047', '#60a5fa', '#a78bfa', '#34d399']; for (let r = Math.max(W, H); r > 0; r -= 18) { x.fillStyle = cs[Math.floor(r / 18) % cs.length]; x.beginPath(); for (let a = 0; a < Math.PI * 2; a += 0.1) { const rr2 = r + Math.sin(a * 6 + r * 0.05) * 10; x.lineTo(W / 2 + Math.cos(a) * rr2, H * 0.45 + Math.sin(a) * rr2 * 0.8); } x.fill(); } } },
-  // the founder's jacket: black faux leather, worn open down the middle (Stash's chest shows through), the Stash mark on the chest and back
-  founderjacket: { base: '#15120f', sleeve: '#15120f', long: true, hem: '#0b0907', extra: 'founder_collar', leather: true, open: 0.125,
+  // the founder's jacket: brown faux leather, worn open over a black tee, the Stash mark on the chest and back
+  founderjacket: { base: '#6b4226', sleeve: '#6b4226', long: true, hem: '#4a2c18', extra: 'founder_collar', leather: true, open: 0.13,
     all: (x, W, H) => { // a fine grain and a few soft creases
       const rnd = mulberry(11);
-      for (let i = 0; i < 2600; i++) { x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.25)'; x.fillRect(rnd() * W, rnd() * H, 1.5, 1.5); }
-      x.strokeStyle = 'rgba(255,255,255,0.05)'; x.lineWidth = 2; for (let i = 0; i < 9; i++) { const y = rnd() * H, x0 = rnd() * W; x.beginPath(); x.moveTo(x0, y); x.quadraticCurveTo(x0 + 30, y - 6, x0 + 60 + rnd() * 40, y + 2); x.stroke(); }
+      for (let i = 0; i < 2600; i++) { x.fillStyle = rnd() < 0.5 ? 'rgba(255,236,214,0.05)' : 'rgba(40,20,8,0.28)'; x.fillRect(rnd() * W, rnd() * H, 1.5, 1.5); }
+      x.strokeStyle = 'rgba(255,236,214,0.07)'; x.lineWidth = 2; for (let i = 0; i < 9; i++) { const y = rnd() * H, x0 = rnd() * W; x.beginPath(); x.moveTo(x0, y); x.quadraticCurveTo(x0 + 30, y - 6, x0 + 60 + rnd() * 40, y + 2); x.stroke(); }
     },
     front: (x, W, H) => {
-      // the open edges, each with a turned-back lapel at the top
+      const o = 0.13, l = W * (0.5 - o), r = W * (0.5 + o);
+      // the black tee in the opening, darker where the jacket shades it
+      x.fillStyle = '#16181d'; x.fillRect(l, -H * 0.2, r - l, H * 1.4);
+      [[l, 1], [r, -1]].forEach(([e, sd]) => { const g = x.createLinearGradient(e, 0, e + sd * W * 0.05, 0); g.addColorStop(0, 'rgba(0,0,0,0.6)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(Math.min(e, e + sd * W * 0.05), -H * 0.2, W * 0.05, H * 1.4); });
+      x.fillStyle = '#16181d'; x.beginPath(); x.moveTo(l, -H * 0.2); x.lineTo(W * 0.5, H * 0.08); x.lineTo(r, -H * 0.2); x.closePath(); x.fill(); // the tee's neckline
+      // the open edges: a turned-back lapel at the top, a lit edge and a stitched zip tape down each side
       [-1, 1].forEach((sd) => {
-        const e = W * (0.5 + sd * 0.125);
-        x.fillStyle = '#0b0907'; x.beginPath(); x.moveTo(e, 0); x.lineTo(e + sd * W * 0.16, 0); x.lineTo(e + sd * W * 0.03, H * 0.42); x.lineTo(e, H * 0.46); x.closePath(); x.fill();
-        x.strokeStyle = 'rgba(255,255,255,0.12)'; x.lineWidth = 2; x.beginPath(); x.moveTo(e + sd * W * 0.16, 0); x.lineTo(e + sd * W * 0.03, H * 0.42); x.stroke();
-        x.strokeStyle = '#6b7280'; x.lineWidth = 3; x.setLineDash([5, 4]); x.beginPath(); x.moveTo(e + sd * 6, H * 0.46); x.lineTo(e + sd * 6, H); x.stroke(); x.setLineDash([]); // the open zip
+        const e = W * (0.5 + sd * o);
+        x.fillStyle = '#4a2c18'; x.beginPath(); x.moveTo(e, -H * 0.2); x.lineTo(e + sd * W * 0.17, -H * 0.2); x.lineTo(e + sd * W * 0.03, H * 0.42); x.lineTo(e, H * 0.46); x.closePath(); x.fill();
+        x.strokeStyle = 'rgba(255,236,214,0.22)'; x.lineWidth = 3; x.beginPath(); x.moveTo(e + sd * W * 0.17, -H * 0.2); x.lineTo(e + sd * W * 0.03, H * 0.42); x.lineTo(e, H * 0.46); x.lineTo(e, H * 1.2); x.stroke();
+        x.strokeStyle = '#a8a29e'; x.lineWidth = 3; x.setLineDash([5, 4]); x.beginPath(); x.moveTo(e + sd * 7, H * 0.48); x.lineTo(e + sd * 7, H * 1.2); x.stroke(); x.setLineDash([]);
       });
-      drawLogo(x, W * 0.27, H * 0.62, H * 0.3, { fg: '#ffffff', dot: '#22c55e' });
+      drawLogo(x, W * 0.24, H * 0.62, H * 0.28, { fg: '#fef3c7', dot: '#22c55e' });
     },
-    back: (x, W, H) => { drawLogo(x, W / 2, H * 0.42, H * 0.5, { fg: '#ffffff', dot: '#22c55e' }); } },
+    back: (x, W, H) => { drawLogo(x, W / 2, H * 0.42, H * 0.5, { fg: '#fef3c7', dot: '#22c55e' }); } },
   suit: { base: '#111827', sleeve: '#111827', long: true, hem: '#030712', front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.beginPath(); x.moveTo(W * 0.38, 0); x.lineTo(W * 0.62, 0); x.lineTo(W * 0.5, H * 0.72); x.closePath(); x.fill(); x.fillStyle = '#dc2626'; x.beginPath(); x.moveTo(W * 0.47, H * 0.04); x.lineTo(W * 0.53, H * 0.04); x.lineTo(W * 0.545, H * 0.5); x.lineTo(W * 0.5, H * 0.62); x.lineTo(W * 0.455, H * 0.5); x.closePath(); x.fill(); x.strokeStyle = '#374151'; x.lineWidth = 5; x.beginPath(); x.moveTo(W * 0.36, 0); x.lineTo(W * 0.48, H * 0.75); x.moveTo(W * 0.64, 0); x.lineTo(W * 0.52, H * 0.75); x.stroke(); x.fillStyle = '#4b5563'; [0.8, 0.92].forEach((t) => { x.beginPath(); x.arc(W * 0.5, H * t, 7, 0, 7); x.fill(); }); } }
 };
 function star(x, cx, cy, R, r) { x.beginPath(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 - Math.PI / 2, rad = i % 2 ? r : R; x.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad); } x.closePath(); x.fill(); }
@@ -785,10 +818,6 @@ function shirtMaterials(id0, def, aspect = 1) {
   const back = def.back ? new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => fitPrint(x, H, () => squeeze(x, W, () => def.back(x, W, H)))), ...o }) : side;
   const mats = [side, side, side, side, front, back];
   if (def.leather) mats.forEach((m) => { m.roughness = 0.34; m.clearcoat = 0.55; m.clearcoatRoughness = 0.35; m.sheen = 0.08; });
-  if (def.open) { // worn open: the front has a gap down the middle, and the body shows through
-    front.alphaMap = canvasTex(256, 8, (x, W, H) => { x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.fillStyle = '#000'; x.fillRect(W * (0.5 - def.open), 0, W * def.open * 2, H); });
-    front.alphaTest = 0.5; front.side = THREE.DoubleSide; // the inside of the jacket shows at the edges
-  }
   shirtMatCache.set(id, mats); return mats;
 }
 
@@ -1342,7 +1371,7 @@ const BUILD = {
     const bridge = mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.12, 8), frame, g, 'item'); bridge.rotation.z = Math.PI / 2; bridge.position.set(0, 0.03, 0.05);
     return g;
   },
-  founder_collar: () => { const gap = 0.55; const h = mesh(new THREE.TorusGeometry(0.31, 0.06, 14, 40, Math.PI * 2 - gap * 2), col('#15120f', { roughness: 0.34, clearcoat: 0.55 }), null, 'item'); h.rotation.set(Math.PI / 2, 0, Math.PI / 2 + gap); h.position.set(0, 0.77, 0.01); h.scale.set(1.2, 1.05, 1); return h; }, // open at the front, like the jacket
+  founder_collar: () => { const gap = 0.55; const h = mesh(new THREE.TorusGeometry(0.31, 0.06, 14, 40, Math.PI * 2 - gap * 2), col('#6b4226', { roughness: 0.34, clearcoat: 0.55 }), null, 'item'); h.rotation.set(Math.PI / 2, 0, Math.PI / 2 + gap); h.position.set(0, 0.77, 0.01); h.scale.set(1.2, 1.05, 1); return h; }, // open at the front, like the jacket
   puffer_collar: () => { const h = mesh(new THREE.TorusGeometry(0.31, 0.075, 16, 40), col('#0ea5e9', { roughness: 0.4, clearcoat: 0.7 }), null, 'item'); h.rotation.x = Math.PI / 2; h.position.set(0, 0.77, 0.01); h.scale.set(1.2, 1.05, 1); return h; },
   /* ---- new neck things (bodyG) ---- */
   medal: () => {
@@ -1581,7 +1610,7 @@ function applyLook() {
   if (topId) {
     const def = TOPS[topId];
     shirt.material = shirtMaterials('t:' + topId, def, shirt.userData.aspect || 1); shirt.visible = true; sleeve = def.sleeve; longSleeve = !!def.long;
-    hem.material.color.set(def.hem || mixHex(def.base, '#000000', 0.3)); hem.visible = !def.open; // an open jacket has no band across the front
+    hem.material.color.set(def.hem || mixHex(def.base, '#000000', 0.3)); hem.visible = true;
     if (topId === 'hoodie') { const hood = getBuilt('hoodie_hood', BUILD.hoodie_hood); attachOnce(hood, bodyG); hood.visible = true; }
     if (def.extra && BUILD[def.extra]) { const ex = getBuilt(def.extra, BUILD[def.extra]); attachOnce(ex, bodyG); ex.visible = true; }
     shirt.scale.set(def.puffy ? 1.08 : 1.045, def.puffy ? 1.05 : 1.035, def.puffy ? 1.1 : 1.06);
@@ -1622,7 +1651,7 @@ function applyStage() {
   if (baby) { stalk.scale.y = 0.45; stalk.position.y = 0.063; tip.position.y = 0.15; tip.scale.setScalar(0.75); }
   else { stalk.scale.y = 1; stalk.position.y = 0.14; tip.position.y = 0.3; tip.scale.setScalar(1); }
   halo.visible = stage === 'grown' && state.life !== 'dead';
-  chest.visible = stage === 'grown' && (!shirt.visible || !!(TOPS[state.wear.top] && TOPS[state.wear.top].open)); // shows through an open jacket
+  chest.visible = stage === 'grown' && !shirt.visible;
   headPivot.position.y = baby ? 0.1 : 0.74;
   headG.position.y = baby ? 0.54 : 0.5;
   if (baby) { glassesAnchor.position.set(0, -0.016, 0.47); glassesAnchor.scale.setScalar(0.76); } else { glassesAnchor.position.set(0, 0.02, 0.5); glassesAnchor.scale.setScalar(1); }
@@ -1810,7 +1839,7 @@ function faceParams(t) {
   else if (state.mood === 'cheer') expr = 'cheer';
   else if (anim.idleFace && anim.idleFaceT > 0) expr = anim.idleFace; // a little flash of personality
   // animated faces redraw every frame tick
-  const tt = expr === 'heart' || expr === 'star' || expr === 'sparkle' ? Math.floor(t * 20) / 20 : t;
+  const tt = expr === 'heart' || expr === 'star' || expr === 'sparkle' || expr === 'matrix' ? Math.floor(t * 20) / 20 : t;
   return { expr, col: led, glow, blink: anim.blink, lx: anim.look.x, ly: anim.look.y, t: tt };
 }
 function mixHex(a, b, k) { const c = new THREE.Color(a).lerp(new THREE.Color(b), k); return '#' + c.getHexString(); }
@@ -2892,7 +2921,7 @@ function update(dt) {
   const fp = faceParams(t);
   fp.chub = Math.round(bodyNow.round * 10) / 10; // eating out shows in the cheeks too
   fp.sweat = L === 'ok' && stage !== 'baby' ? Math.round(anim.sweat * 10) / 10 : 0;
-  const key2 = [fp.chub, fp.expr, fp.col, (fp.glow || 0).toFixed(2), Math.round((fp.lx || 0) * 30), Math.round((fp.ly || 0) * 30), Math.round((fp.blink || 0) * 12), fp.crt ? fp.crt.toFixed(3) : 0, fp.progress ? fp.progress.toFixed(2) : 0, fp.expr === 'glitch' || fp.expr === 'dizzy' || fp.expr === 'buzzed' || fp.expr === 'pant' || fp.expr === 'strain' || fp.sweat > 0.05 ? fp.t.toFixed(2) : 0, fp.sweat, fp.mask || '', fp.fangs ? 1 : 0].join('|');
+  const key2 = [fp.chub, fp.expr, fp.col, (fp.glow || 0).toFixed(2), Math.round((fp.lx || 0) * 30), Math.round((fp.ly || 0) * 30), Math.round((fp.blink || 0) * 12), fp.crt ? fp.crt.toFixed(3) : 0, fp.progress ? fp.progress.toFixed(2) : 0, fp.expr === 'glitch' || fp.expr === 'dizzy' || fp.expr === 'buzzed' || fp.expr === 'pant' || fp.expr === 'strain' || fp.expr === 'matrix' || fp.sweat > 0.05 ? fp.t.toFixed(2) : 0, fp.sweat, fp.mask || '', fp.fangs ? 1 : 0].join('|');
   if (key2 !== faceKey) { faceKey = key2; drawFace(faceCtx, FW, FH, fp); faceTex.needsUpdate = true; }
 
   // shut-down plant + grass

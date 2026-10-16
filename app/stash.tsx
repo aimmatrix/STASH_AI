@@ -567,7 +567,7 @@ export default function StashScreen() {
                                 <View style={styles.grid}>{SHELLS.map(renderTile)}</View>
                             ) : tab === 'face' ? (
                                 <>
-                                    <View style={styles.grid}>{FACES.map(renderTile)}</View>
+                                    <View style={styles.grid}>{shopItems(FACES, owned).map(renderTile)}</View>
                                     <Text style={styles.note}>Moods and battery warnings take over the face when they need to.</Text>
                                 </>
                             ) : (

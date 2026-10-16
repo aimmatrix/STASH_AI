@@ -30,21 +30,21 @@ await db.exec(fs.readFileSync(dir + '20261016150000_stash_pet_founder.sql', 'utf
 
 const as = async (u) => db.query(`update auth.cfg set uid = $1`, [u]);
 const q1 = async (sql, p = []) => (await db.query(sql, p)).rows[0];
-const KEYS = ['top:founderjacket', 'hat:foundercap', 'glasses:foundershades'];
-const FOUNDER_LOOK = { shell: 'cloud', led: 'green', face: 'dots', wear: { top: 'founderjacket', hat: 'foundercap', glasses: 'foundershades' } };
+const KEYS = ['top:founderjacket', 'hat:foundercap', 'glasses:foundershades', 'face:matrix'];
+const FOUNDER_LOOK = { shell: 'cloud', led: 'green', face: 'matrix', wear: { top: 'founderjacket', hat: 'foundercap', glasses: 'foundershades' } };
 
 const rows = (await db.query(`select item_key, price, active from public.stash_pet_catalog where item_key = any($1) order by 1`, [KEYS])).rows;
-ok(rows.length === 3 && rows.every((r) => r.active === false && r.price === 100000), 'three founder rows: inactive, priced out of reach');
+ok(rows.length === 4 && rows.every((r) => r.active === false && r.price === 100000), 'four founder rows: inactive, priced out of reach');
 const granted = (await db.query(`select user_id, item_key, price_paid from public.stash_pet_items where item_key = any($1)`, [KEYS])).rows;
-ok(granted.length === 3 && granted.every((r) => r.user_id === F && r.price_paid === 0), 'granted to the founder only (email matched case-insensitively), once, for nothing');
+ok(granted.length === 4 && granted.every((r) => r.user_id === F && r.price_paid === 0), 'granted to the founder only (email matched case-insensitively), once, for nothing');
 ok((await q1(`select count(*)::int n from public.stash_pet_ledger`)).n === 0, 'no ledger rows: nothing was spent');
 
 // the founder
 await as(F);
 let s = (await q1(`select public.stash_pet_sync() s`)).s;
-ok(KEYS.every((k) => s.owned.includes(k)), 'the founder sees all three as owned');
+ok(KEYS.every((k) => s.owned.includes(k)), 'the founder sees all four as owned');
 let r = (await q1(`select public.stash_pet_set_look($1::jsonb) r`, [JSON.stringify(FOUNDER_LOOK)])).r;
-ok(r.ok === true && r.look.wear.top === 'founderjacket' && r.look.wear.hat === 'foundercap' && r.look.wear.glasses === 'foundershades', 'the founder can wear the set');
+ok(r.ok === true && r.look.wear.top === 'founderjacket' && r.look.wear.hat === 'foundercap' && r.look.wear.glasses === 'foundershades' && r.look.face === 'matrix', 'the founder can wear the set and the face');
 
 // everyone else
 await as(V);
