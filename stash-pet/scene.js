@@ -81,7 +81,7 @@ const ITEMS = {
 };
 // Hats and glasses fit a Baby. Everything else needs arms and a body (Kid and up).
 const BABY_OK = new Set(['hat', 'glasses']);
-const HIDES_ANTENNA = new Set(['beanie', 'cap', 'bucket', 'crown', 'headphones', 'tophat', 'beret', 'chef']); // the headphone band would cut through the stalk
+const HIDES_ANTENNA = new Set(['beanie', 'cap', 'bucket', 'headphones', 'tophat', 'beret', 'chef']); // hats over the crown cover the stalk; the crown, bow, party hat and flowers leave it standing
 // Growth (stage) and battery (life) are separate: a Teen can be low on battery.
 const STAGES = ['baby', 'kid', 'teen', 'grown'];
 const LIVES = ['ok', 'low', 'glitch', 'critical', 'dead'];
@@ -502,30 +502,51 @@ function makeArm(s) {
    pinch : thumb and fingers meet above the palm (a coin, a receipt)
    open  : relaxed, a little curled                                                          */
 const fingerGeoCache = new Map();
+const STRAIGHT_FINGER = new THREE.CapsuleGeometry(0.02, 0.05, 6, 14);
 function fingerArc(radius, arc, tube = 0.022) {
   const k = radius.toFixed(3) + ':' + arc.toFixed(2) + ':' + tube;
   if (!fingerGeoCache.has(k)) fingerGeoCache.set(k, new THREE.TorusGeometry(radius, tube, 12, 24, arc));
   return fingerGeoCache.get(k);
 }
-function setGrip(arm, type, r = 0.09) {
-  const key = type + ':' + r;
+function setGrip(arm, type, r = 0.09, o = {}) {
+  const key = [type, r, o.dz, o.dy, o.dt, o.w, o.h, o.rf].join(':');
   if (arm.grip === key) return;
   arm.grip = key;
   const f = arm.fingers, th = arm.thumb, hold = arm.holdIn;
   f.rotation.set(0, 0, 0); f.position.set(0, 0, 0); f.scale.set(1, 1, 1);
   th.rotation.set(0, 0, 0); th.position.set(0, 0, 0); hold.position.set(0, 0, 0); hold.rotation.set(0, 0, 0);
   const fs = f.children;
-  const curl = (radius, arcs, zs, tube) => fs.forEach((m, i) => { m.geometry = fingerArc(radius, arcs[i], tube); m.position.set(0, 0, zs[i]); m.rotation.set(0, 0, 0); });
+  const curl = (radius, arcs, zs, tube, rf) => fs.forEach((m, i) => { m.geometry = fingerArc(radius + (rf ? rf[i] : 0), arcs[i], tube); m.position.set(0, 0, zs[i]); m.rotation.set(0, 0, 0); });
   if (type === 'wrap') {
     // item centre in front of the palm; three fingers hug its outer side and front, thumb its inner front
-    const C = new THREE.Vector3(0.005, -0.005, r + 0.045);
-    curl(r + 0.016, [Math.PI * 0.8, Math.PI * 0.86, Math.PI * 0.72], [-0.036, 0.002, 0.04], 0.022);
+    const C = new THREE.Vector3(0.005, -0.005, r + 0.045 + (o.dz || 0)); // dz: how far the item sits off the palm
+    curl(r + 0.016, [Math.PI * 0.8, Math.PI * 0.86, Math.PI * 0.72], [-0.036, 0.002, 0.04], 0.022, o.rf); // rf: per-finger radius, for tapered things
     f.rotation.set(Math.PI / 2, Math.PI * 0.32, 0);
     f.position.copy(C);
     const a = Math.PI * 0.74;
-    th.position.set(C.x + Math.cos(a) * (r + 0.016), C.y + 0.03, C.z + Math.sin(a) * (r + 0.016) * 0.55);
+    const rt = r + 0.026 + (o.dt || 0); th.position.set(C.x + Math.cos(a) * rt, C.y + 0.03, C.z + Math.sin(a) * rt); // the thumb lies on the surface, not in it
     th.rotation.set(0.35, 0, -0.5);
     hold.position.copy(C);
+  } else if (type === 'flat') {
+    // a slab (a phone): its back against the palm, three fingers hooked round its outer edge, the thumb on the other edge
+    const w = o.w || 0.13, t = o.t || 0.018, C = new THREE.Vector3(0, 0.0, 0.064 + t / 2 + (o.dz || 0));
+    const R = t / 2 + 0.017;
+    curl(R, [Math.PI * 1.08, Math.PI * 1.12, Math.PI * 1.02], [-0.036, 0.002, 0.04], 0.02);
+    f.rotation.set(Math.PI / 2, Math.PI / 2, 0);
+    f.position.set(C.x + w / 2 - R + 0.022, C.y, C.z);
+    th.position.set(C.x - w / 2 - 0.006, C.y + 0.035, C.z + 0.004); th.rotation.set(0, 0, 0.18);
+    hold.position.copy(C);
+  } else if (type === 'cradle') {
+    // something bigger than the hand (the piggy bank) sits on the flat of the hand, fingers curled up its front
+    const h = o.h || 0.12;
+    curl(0.05, [Math.PI * 0.42, Math.PI * 0.46, Math.PI * 0.4], [-0.034, 0, 0.034], 0.021);
+    f.rotation.set(Math.PI / 2, -Math.PI * 0.5, 0); f.position.set(0, 0.03, 0.03);
+    th.position.set(-0.06, 0.05, 0.02); th.rotation.set(0.2, 0, 0.5);
+    hold.position.set(0, 0.084 + h, 0.01);
+  } else if (type === 'peace') {
+    // two fingers up in a V, the third folded down under the thumb
+    fs.forEach((m, i) => { if (i < 2) { m.geometry = STRAIGHT_FINGER; m.position.set(i ? 0.024 : -0.022, 0.118, 0.012); m.rotation.set(-0.12, 0, i ? -0.22 : 0.24); } else { m.geometry = fingerArc(0.026, Math.PI * 1.25, 0.02); m.position.set(0.035, 0.03, 0.052); m.rotation.set(0, Math.PI / 2, 0); } });
+    th.position.set(-0.03, 0.03, 0.06); th.rotation.set(1.0, 0, -1.4);
   } else if (type === 'fist') {
     const C = new THREE.Vector3(0.0, -0.01, 0.05);
     curl(0.026, [Math.PI * 1.3, Math.PI * 1.35, Math.PI * 1.2], [-0.032, 0, 0.032], 0.02);
@@ -538,7 +559,7 @@ function setGrip(arm, type, r = 0.09) {
     f.rotation.set(0, Math.PI / 2, Math.PI * 0.12);
     f.position.set(0.0, 0.04, 0.05);
     th.position.set(-0.05, 0.05, 0.05); th.rotation.set(0.2, 0, -2.4);
-    hold.position.set(0.0, 0.09, 0.06);
+    hold.position.set(0.0, 0.09 + (o.dy || 0), 0.06);
   } else { // open: relaxed, a little curled
     curl(0.045, [Math.PI * 0.45, Math.PI * 0.5, Math.PI * 0.42], [-0.034, 0, 0.034], 0.021);
     f.rotation.set(0, 0, -Math.PI * 0.22);
@@ -674,13 +695,133 @@ function tube(points, r, mat, parent, closed = false, seg = 64) { const c = new 
 function dome(sx, sy, sz, mat, parent) { const m = mesh(new THREE.SphereGeometry(1, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), mat, parent, 'item'); m.scale.set(sx, sy, sz); return m; }
 const chainBump = canvasTex(256, 32, (x, W, H) => { x.fillStyle = '#000'; x.fillRect(0, 0, W, H); x.strokeStyle = '#fff'; x.lineWidth = 6; for (let i = 0; i < 8; i++) { x.beginPath(); x.ellipse(i * 32 + 16, H / 2, 13, 9, 0, 0, 7); x.stroke(); } }, { linear: true, repeat: [18, 1] });
 
+/* =====================================================================
+   Fitting: worn things are built from Stash's own surfaces.
+   Hats ray-cast the head (a rounded box from Kid up, a rounder pod for
+   Baby, each built separately), and straps and belts are pressed onto
+   the body, so nothing floats above the shell or sinks into it.
+   ===================================================================== */
+const HEADFIT = {
+  full: { key: 'f', half: HEAD, r: HEAD_R, screenTop: 0.34, pods: false },
+  pods: { key: 'p', half: HEAD, r: HEAD_R, screenTop: 0.34, pods: true }, // Teen and Grown have ear pods
+  baby: { key: 'b', half: POD, r: POD_R, screenTop: 0.22, pods: false },
+};
+const UP = new THREE.Vector3(0, 1, 0);
+const _fv = new THREE.Vector3(), _bq = new THREE.Vector3();
+const headSdf = (hd) => (p) => sdRoundBox(p, hd.half, hd.r);
+const bodySdf = (p) => sdRoundBox(_bq.set(p.x, p.y - BODY_Y, p.z), BODY, BODY_R);
+// first point along o + d*t that is `off` outside the surface (o must be inside)
+function hitAlong(sdf, o, d, off, tMax = 2) {
+  let lo = 0, hi = tMax;
+  for (let i = 0; i < 28; i++) { const m = (lo + hi) / 2; _fv.copy(d).multiplyScalar(m).add(o); if (sdf(_fv) < off) lo = m; else hi = m; }
+  return d.clone().multiplyScalar((lo + hi) / 2).add(o);
+}
+// a point on the head (head space): a = round the head (0 = the face), phi = up from level, seen from the top rounding's centre
+function headPt(hd, a, phi, off = 0) {
+  const c = new THREE.Vector3(0, hd.half[1] - hd.r, 0);
+  return hitAlong(headSdf(hd), c, new THREE.Vector3(Math.cos(phi) * Math.sin(a), Math.sin(phi), Math.cos(phi) * Math.cos(a)), off);
+}
+function phiAt(hd, a, y, off = 0) { let lo = -1.45, hi = Math.PI / 2; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (headPt(hd, a, m, off).y < y) lo = m; else hi = m; } return (lo + hi) / 2; }
+const headAt = (hd, a, y, off = 0) => headPt(hd, a, phiAt(hd, a, y, off), off);
+function sdfNormal(sdf, p, e = 0.002) {
+  const q = new THREE.Vector3(); const f = (x, y, z) => sdf(q.set(p.x + x, p.y + y, p.z + z));
+  return new THREE.Vector3(f(e, 0, 0) - f(-e, 0, 0), f(0, e, 0) - f(0, -e, 0), f(0, 0, e) - f(0, 0, -e)).normalize();
+}
+function snapTo(sdf, p, off) { for (let i = 0; i < 6; i++) { const d = sdf(p) - off; if (Math.abs(d) < 1e-4) break; p.addScaledVector(sdfNormal(sdf, p), -d); } return p; }
+const orient = (o, n) => { o.quaternion.setFromUnitVectors(UP, n.clone().normalize()); return o; };
+const ringAngles = (n) => Array.from({ length: n }, (_, i) => -Math.PI + (2 * Math.PI * i) / n); // seam at the back
+// Lofts rings of points (all the same length) into one surface: u runs round each ring, v from ring to ring.
+function loft(rings, closeU = true) {
+  const n = rings[0].length, cols = closeU ? n + 1 : n, m = rings.length;
+  const pos = new Float32Array(cols * m * 3), uv = new Float32Array(cols * m * 2), idx = [];
+  for (let j = 0; j < m; j++) for (let i = 0; i < cols; i++) { const p = rings[j][i % n], k = j * cols + i; pos[k * 3] = p.x; pos[k * 3 + 1] = p.y; pos[k * 3 + 2] = p.z; uv[k * 2] = i / (cols - 1); uv[k * 2 + 1] = j / (m - 1); }
+  for (let j = 0; j < m - 1; j++) for (let i = 0; i < cols - 1; i++) { const a = j * cols + i, b = a + 1, c = a + cols, d = c + 1; idx.push(a, b, c, b, d, c); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  if (closeU) { const nr = g.attributes.normal; for (let j = 0; j < m; j++) { const a = j * cols, b = a + n; const x = nr.getX(a) + nr.getX(b), y = nr.getY(a) + nr.getY(b), z = nr.getZ(a) + nr.getZ(b), l = Math.hypot(x, y, z) || 1; nr.setXYZ(a, x / l, y / l, z / l); nr.setXYZ(b, x / l, y / l, z / l); } }
+  return g;
+}
+// A shell over the head from a rim line (yb, head space, by angle) up to the crown, or to a top line (yt) for bands.
+function hatShell(hd, { yb, yt = null, off = 0.03, n = 72, m = 26 }) {
+  const A = ringAngles(n), offF = typeof off === 'function' ? off : () => off;
+  const pb = A.map((a) => phiAt(hd, a, yb(a), offF(0, a)));
+  const pt = A.map((a) => (yt ? phiAt(hd, a, yt(a), offF(1, a)) : Math.PI / 2));
+  const rings = [];
+  for (let j = 0; j <= m; j++) { const v = j / m; rings.push(A.map((a, i) => headPt(hd, a, lerp(pb[i], pt[i], v), offF(v, a)))); }
+  return { geo: loft(rings), rings, A };
+}
+// A brim: a thick band flaring out of a rim ring. w(a) = width, dy(t, a) = rise at fraction t across.
+function brimGeo(rim, A, { w, dy = () => 0, thick = 0.022, steps = 7, closeU = true }) {
+  const N = rim.map((p, i) => { const a = rim[(i - 1 + rim.length) % rim.length], b = rim[(i + 1) % rim.length]; const ends = !closeU && (i === 0 || i === rim.length - 1); const t = ends ? (i === 0 ? rim[1].clone().sub(p) : p.clone().sub(rim[i - 1])) : b.clone().sub(a); return new THREE.Vector3(-t.z, 0, t.x).normalize(); });
+  const at = (t, h) => rim.map((p, i) => p.clone().addScaledVector(N[i], w(A[i]) * t).add(new THREE.Vector3(0, dy(t, A[i]) + h, 0)));
+  const rings = [];
+  for (let k = 0; k <= steps; k++) rings.push(at(k / steps, -thick / 2));
+  for (let k = steps; k >= 0; k--) rings.push(at(k / steps, thick / 2));
+  rings.push(rings[0]);
+  return loft(rings, closeU);
+}
+// A flat strap lying on a surface: the points are pressed onto it, then a ribbon w wide and t thick is swept along.
+function strapGeo(sdf, pts, { w = 0.06, t = 0.016, off = 0.022, closed = false, seg = 90 } = {}) {
+  const curve = new THREE.CatmullRomCurve3(pts.map((p) => snapTo(sdf, p.clone(), off + t / 2)), closed);
+  const S = curve.getSpacedPoints(seg); if (closed) S.pop();
+  const L = S.length;
+  const rings = S.map((p0, i) => {
+    const q = snapTo(sdf, p0.clone(), off + t / 2), n = sdfNormal(sdf, q);
+    const tan = closed || (i > 0 && i < L - 1) ? S[(i + 1) % L].clone().sub(S[(i - 1 + L) % L]) : i === 0 ? S[1].clone().sub(S[0]) : S[i].clone().sub(S[i - 1]);
+    const b = new THREE.Vector3().crossVectors(tan.normalize(), n).normalize();
+    const c = (sb, sn) => q.clone().addScaledVector(b, sb * w / 2).addScaledVector(n, sn * t / 2);
+    return [c(1, 1), c(1, -1), c(-1, -1), c(-1, 1)];
+  });
+  if (closed) rings.push(rings[0]);
+  return loft(rings, true);
+}
+// Presses the body side of a thing onto the body's curve: side -1 = on the back, +1 = on the front.
+// z0 = the face nearest the body, d = the thing's depth; the far face keeps its shape.
+function hugBody(geo, side, z0, d, off = 0.01) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const k = clamp(side < 0 ? (z - (z0 - d)) / d : (z0 + d - z) / d, 0, 1);
+    p.setZ(i, z + (side * (surfZ(BODY, BODY_R, x, y - BODY_Y) + off) - z0) * Math.pow(k, 1.5));
+  }
+  geo.computeVertexNormals(); return geo;
+}
+// Backpack-style straps: from the pack over each shoulder (under the head), down the chest, round under the arm, with a chest strap.
+function shoulderStraps(g, mat, yLow, yHigh, w = 0.062) {
+  [-1, 1].forEach((s) => {
+    const pts = [[0.2, yHigh, -0.33], [0.22, 0.79, -0.12], [0.22, 0.79, 0.12], [0.2, 0.68, 0.33], [0.2, 0.5, 0.34], [0.27, 0.3, 0.29], [0.39, 0.22, 0.06], [0.35, 0.23, -0.2], [0.22, yLow, -0.32]].map(([x, y, z]) => new THREE.Vector3(s * x, y, z));
+    mesh(strapGeo(bodySdf, pts, { w, t: 0.016, off: 0.012 }), mat, g, 'item').userData.underHead = true; // over the shoulder, under the head
+    const bk = mesh(new RoundedBoxGeometry(0.075, 0.034, 0.016, 2, 0.006), M.silver, g, 'item'); bk.position.copy(snapTo(bodySdf, new THREE.Vector3(s * 0.2, 0.44, 0.34), 0.032));
+  });
+  mesh(strapGeo(bodySdf, [new THREE.Vector3(-0.2, 0.57, 0.33), new THREE.Vector3(0, 0.57, 0.34), new THREE.Vector3(0.2, 0.57, 0.33)], { w: 0.03, t: 0.012, off: 0.03, seg: 30 }), mat, g, 'item');
+  const clip = mesh(new RoundedBoxGeometry(0.06, 0.04, 0.02, 2, 0.008), col('#0f172a', { roughness: 0.4 }), g, 'item'); clip.position.copy(snapTo(bodySdf, new THREE.Vector3(0, 0.57, 0.34), 0.046));
+}
+// The Stash mark: a dollar sign resting in a chevron, with the green dot.
+function drawLogo(x, cx, cy, s, o = {}) {
+  const P = (u, v) => [cx + u * s, cy + v * s];
+  x.save();
+  if (o.bg) { rr(x, cx - s / 2, cy - s / 2, s, s, s * 0.22); x.fillStyle = o.bg; x.fill(); }
+  x.fillStyle = o.fg || '#ffffff'; x.strokeStyle = o.fg || '#ffffff'; x.lineCap = 'butt'; x.lineJoin = 'round'; x.lineWidth = s * 0.08;
+  x.font = `800 ${s * 0.66}px 'DM Sans', 'Arial Black', Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText('$', ...P(0, -0.08));
+  x.beginPath(); x.moveTo(...P(-0.37, -0.04)); x.lineTo(...P(-0.17, 0.16)); x.moveTo(...P(0.37, -0.04)); x.lineTo(...P(0.17, 0.16)); x.stroke();
+  x.beginPath(); x.moveTo(...P(-0.37, 0.15)); x.lineTo(...P(0, 0.35)); x.lineTo(...P(0.37, 0.15)); x.stroke();
+  x.fillStyle = o.dot || '#22c55e'; x.beginPath(); x.arc(...P(0.3, -0.3), s * 0.08, 0, 7); x.fill();
+  x.restore();
+}
+const logoTex = (o = {}) => canvasTex(256, 256, (x, W, H) => { if (o.fill) { x.fillStyle = o.fill; x.fillRect(0, 0, W, H); } drawLogo(x, W / 2, H / 2, W * (o.size || 0.86), o); });
+// a round or square badge with the mark, facing +z
+function logoBadge(parent, size, o = {}) {
+  const m = new THREE.Mesh(o.round ? new THREE.CircleGeometry(size / 2, 40) : new THREE.PlaneGeometry(size, size), new THREE.MeshPhysicalMaterial({ map: logoTex(o), transparent: !o.fill && !o.bg, roughness: o.roughness ?? 0.5, clearcoat: o.clearcoat ?? 0.3, alphaTest: 0.05 }));
+  m.userData.part = 'item'; parent.add(m); return m;
+}
+
 function makeCape(outer, inner, len = 0.78, widthBottom = 1.06) {
   const g = grp(null);
   const geo = new THREE.PlaneGeometry(1, 1, 12, 16);
   const base = geo.attributes.position.array.slice();
   const outerM = new THREE.MeshPhysicalMaterial({ color: outer, roughness: 0.6, sheen: 1, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5, side: THREE.BackSide });
   const innerM = new THREE.MeshPhysicalMaterial({ color: inner, roughness: 0.55, sheen: 1, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5, side: THREE.FrontSide });
-  const m1 = mesh(geo, outerM, g, 'item'), m2 = mesh(geo, innerM, g, 'item');
+  const m1 = mesh(geo, outerM, g, 'item'), m2 = mesh(geo, innerM, g, 'item'); m1.userData.underHead = m2.userData.underHead = true; // tucked under the head at the shoulders
   m1.castShadow = true; m2.castShadow = false;
   const pos = geo.attributes.position;
   const shape = (t) => {
@@ -700,33 +841,118 @@ function makeCape(outer, inner, len = 0.78, widthBottom = 1.06) {
   return g;
 }
 
-// How each hand-held thing is gripped (see setGrip). r = the radius the fingers wrap.
+// Fitted in the lab against each item's real shape: every finger, the thumb and the palm touch it, none sinks in more than 6 mm.
+// r = wrap radius, dz = gap off the palm, dt = thumb, rf = per-finger radius (tapered cups and cones), dy = pinch height.
 const GRIPS = {
-  matcha: { type: 'wrap', r: 0.088, kind: 'drink' }, boba: { type: 'wrap', r: 0.088, kind: 'drink' },
-  coin: { type: 'pinch', kind: 'coin' }, balloon: { type: 'fist', kind: 'balloon' },
-  coffee: { type: 'wrap', r: 0.07, kind: 'drink' }, phone: { type: 'wrap', r: 0.035, kind: 'phone' },
-  icecream: { type: 'wrap', r: 0.045, kind: 'icecream' }, piggy: { type: 'wrap', r: 0.16, kind: 'piggy' }, receipt: { type: 'pinch', kind: 'receipt' },
+  matcha: { type: 'wrap', r: 0.095, dz: 0.005, dt: -0.01, rf: [0, -0.009, -0.018], kind: 'drink' },
+  boba: { type: 'wrap', r: 0.088, dz: 0.005, dt: -0.01, rf: [0, 0, -0.009], kind: 'drink' },
+  coffee: { type: 'wrap', r: 0.08, dz: 0.005, dt: -0.01, rf: [0, 0, -0.012], kind: 'drink' },
+  icecream: { type: 'wrap', r: 0.052, dz: 0.005, rf: [0, -0.015, -0.024], kind: 'icecream' },
+  coin: { type: 'pinch', dy: 0.024, kind: 'coin' }, receipt: { type: 'pinch', dy: -0.03, kind: 'receipt' },
+  balloon: { type: 'fist', kind: 'balloon' },
+  phone: { type: 'flat', w: 0.13, t: 0.018, kind: 'phone' },
+  piggy: { type: 'cradle', h: 0.122, kind: 'piggy' },
 };
 const BUILD = {
   /* hats (anchor: top of head) */
-  bow: () => { const g = bowShape(null, '#f472b6', '#db2777'); g.position.set(0.36, -0.05, 0.12); g.rotation.set(0, -0.2, -0.32); return g; },
-  beanie: () => { const g = grp(null); const m = col('#f97316', { roughness: 0.85, clearcoat: 0, sheen: 1, sheenColor: new THREE.Color('#fed7aa') }); dome(0.63, 0.58, 0.5, m, g).position.y = -0.21; const band = mesh(new THREE.CylinderGeometry(1, 1, 0.16, 48), col('#c2410c', { roughness: 0.85, clearcoat: 0 }), g, 'item'); band.scale.set(0.648, 1, 0.52); band.position.y = -0.2; mesh(new THREE.SphereGeometry(0.1, 18, 14), col('#fdba74', { roughness: 0.95, clearcoat: 0, sheen: 1 }), g, 'item').position.y = 0.4; return g; },
-  cap: () => {
-    // a proper baseball cap: six-panel crown with seams and a button, and a curved brim
-    const g = grp(null); const cloth = col('#2563eb', { roughness: 0.75, clearcoat: 0.1, sheen: 0.4 }); const dark = col('#1e3a8a', { roughness: 0.7 });
-    const panels = canvasTex(512, 128, (x, W, H) => { x.fillStyle = '#2563eb'; x.fillRect(0, 0, W, H); x.fillStyle = '#1e40af'; for (let i = 0; i < 6; i++) x.fillRect(i * W / 6 - 2, 0, 4, H); x.fillStyle = 'rgba(255,255,255,0.06)'; for (let y = 0; y < H; y += 4) x.fillRect(0, y, W, 1); });
-    const crown = dome(0.6, 0.44, 0.5, new THREE.MeshPhysicalMaterial({ map: panels, roughness: 0.75, clearcoat: 0.1, sheen: 0.4 }), g); crown.position.y = -0.2; // panel seams are in the texture
-    mesh(new THREE.SphereGeometry(0.035, 14, 10), dark, g, 'item').position.y = 0.245;
-    const brimShape = new THREE.Shape(); brimShape.moveTo(-0.42, 0); brimShape.quadraticCurveTo(0, 0.05, 0.42, 0); brimShape.quadraticCurveTo(0.3, 0.36, 0, 0.4); brimShape.quadraticCurveTo(-0.3, 0.36, -0.42, 0);
-    const brimGeo = new THREE.ExtrudeGeometry(brimShape, { depth: 0.022, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 2, curveSegments: 24 });
-    const bp = brimGeo.attributes.position; for (let i = 0; i < bp.count; i++) { const x = bp.getX(i); bp.setZ(i, bp.getZ(i) - x * x * 0.35); } brimGeo.computeVertexNormals(); // a gentle curve across the brim
-    const brim = mesh(brimGeo, dark, g, 'item'); brim.rotation.x = Math.PI / 2 - 0.08; brim.position.set(0, -0.19, 0.3);
-    [0.2, -0.2].forEach((x) => { const eyelet = mesh(new THREE.TorusGeometry(0.014, 0.004, 6, 12), dark, g, 'item'); eyelet.position.set(x, 0.12, 0.28); eyelet.lookAt(new THREE.Vector3(x * 3, 0.5, 1.5)); });
+  bow: (hd = HEADFIT.full) => {
+    const g = grp(null, 0, -hd.half[1], 0);
+    const p = headAt(hd, 0.95, hd.half[1] - 0.075, 0.02), n = sdfNormal(headSdf(hd), p);
+    const b = bowShape(g, '#f472b6', '#db2777'); b.position.copy(p).addScaledVector(n, 0.042);
+    b.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n); b.rotateZ(-0.4);
     return g;
   },
-  bucket: () => { const g = grp(null); const m = col('#84cc16', { roughness: 0.8, clearcoat: 0 }); const top = mesh(new THREE.CylinderGeometry(0.42, 0.6, 0.34, 48), m, g, 'item'); top.scale.z = 0.82; top.position.y = -0.03; const brim = mesh(new THREE.CylinderGeometry(0.86, 0.86, 0.03, 56), col('#4d7c0f', { roughness: 0.8, clearcoat: 0 }), g, 'item'); brim.scale.z = 0.8; brim.position.y = -0.18; g.rotation.z = 0.06; return g; },
-  headphones: () => { const g = grp(null, 0, -0.56, 0); const band = mesh(new THREE.TorusGeometry(0.71, 0.045, 12, 48, Math.PI), col('#1f2937', { roughness: 0.4 }), g, 'item'); band.scale.z = 1.4; [-1, 1].forEach((s) => { const cup = mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.13, 32), col('#1f2937', { roughness: 0.35 }), g, 'item'); cup.rotation.z = Math.PI / 2; cup.position.x = s * 0.71; const pad = mesh(new THREE.CylinderGeometry(0.125, 0.125, 0.03, 28), col('#f43f5e', { roughness: 0.5 }), g, 'item'); pad.rotation.z = Math.PI / 2; pad.position.x = s * 0.79; }); return g; },
-  crown: () => { const g = grp(null, 0, -0.02, 0); const gold = M.gold; const band = mesh(new THREE.CylinderGeometry(0.34, 0.37, 0.17, 40, 1, true), gold, g, 'item'); band.material = gold; band.position.y = 0.08; band.scale.z = 0.86; const inside = mesh(new THREE.CylinderGeometry(0.335, 0.365, 0.168, 40, 1, true), col('#b45309', { side: THREE.BackSide }), g, 'item'); inside.position.y = 0.08; inside.scale.z = 0.86; for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2; const sp = cone(0.065, 0.17, gold, g, 4); sp.position.set(Math.sin(a) * 0.34, 0.24, Math.cos(a) * 0.34 * 0.86); const ball = mesh(new THREE.SphereGeometry(0.03, 12, 10), gold, g, 'item'); ball.position.set(Math.sin(a) * 0.34, 0.33, Math.cos(a) * 0.34 * 0.86); } [['#ef4444', 0], ['#3b82f6', 0.9], ['#10b981', -0.9]].forEach(([c2, a]) => { const gem = mesh(new THREE.OctahedronGeometry(0.045), new THREE.MeshPhysicalMaterial({ color: c2, roughness: 0.05, metalness: 0.1, clearcoat: 1, emissive: c2, emissiveIntensity: 0.25 }), g, 'item'); gem.position.set(Math.sin(a) * 0.37, 0.08, Math.cos(a) * 0.37 * 0.86 + 0.01); }); return g; },
+  beanie: (hd = HEADFIT.full) => {
+    // a cuffed knit: the crown hugs the head down to just above the screen, the rolled cuff sits proud of it
+    const g = grp(null, 0, -hd.half[1], 0), st = hd.screenTop;
+    const knit = (c1, c2, ribs) => canvasTex(1024, 32, (x, W, H) => { x.fillStyle = c1; x.fillRect(0, 0, W, H); const w = W / ribs; for (let i = 0; i < ribs; i++) { const gr = x.createLinearGradient(i * w, 0, (i + 1) * w, 0); gr.addColorStop(0, c2); gr.addColorStop(0.5, c1); gr.addColorStop(1, c2); x.fillStyle = gr; x.fillRect(i * w, 0, w, H); } });
+    const rim = (a) => st + 0.035 - 0.14 * (1 - Math.cos(a)) / 2;
+    const crown = hatShell(hd, { yb: rim, off: (v) => 0.028 + 0.05 * v * v });
+    mesh(crown.geo, new THREE.MeshPhysicalMaterial({ map: knit('#f97316', '#dc5f0c', 70), roughness: 0.95, sheen: 1, sheenColor: new THREE.Color('#fed7aa'), sheenRoughness: 0.7, side: THREE.DoubleSide }), g, 'item');
+    const cuff = hatShell(hd, { yb: (a) => rim(a) - 0.015, yt: (a) => rim(a) + 0.12, off: 0.062, m: 6 });
+    const cuffM = new THREE.MeshPhysicalMaterial({ map: knit('#c2410c', '#9a3412', 90), roughness: 0.95, sheen: 1, sheenColor: new THREE.Color('#fdba74'), sheenRoughness: 0.7, side: THREE.DoubleSide });
+    mesh(cuff.geo, cuffM, g, 'item');
+    [cuff.rings[0], cuff.rings[cuff.rings.length - 1]].forEach((ring) => tube(ring, 0.026, cuffM, g, true, 144));
+    // a fluffy pom: a sphere roughed up so it reads as yarn
+    const pg = new THREE.SphereGeometry(0.11, 32, 24); const pp = pg.attributes.position, rnd = mulberry(3);
+    for (let i = 0; i < pp.count; i++) { const k = 1 + (rnd() - 0.5) * 0.16; pp.setXYZ(i, pp.getX(i) * k, pp.getY(i) * k, pp.getZ(i) * k); } pg.computeVertexNormals();
+    const top = headPt(hd, 0, Math.PI / 2, 0.078);
+    mesh(pg, col('#fdba74', { roughness: 1, clearcoat: 0, sheen: 1, sheenColor: new THREE.Color('#fff7ed') }), g, 'item').position.copy(top).add(new THREE.Vector3(0, 0.085, 0));
+    return g;
+  },
+  cap: (hd = HEADFIT.full) => {
+    // six panels meeting at a button, the Stash mark on the front, and a curved brim
+    const g = grp(null, 0, -hd.half[1], 0), st = hd.screenTop;
+    const tex = canvasTex(1024, 256, (x, W, H) => {
+      x.fillStyle = '#2563eb'; x.fillRect(0, 0, W, H);
+      x.fillStyle = 'rgba(255,255,255,0.05)'; for (let y = 0; y < H; y += 4) x.fillRect(0, y, W, 1);
+      x.strokeStyle = '#1e40af'; x.lineWidth = 5; for (let i = 0; i <= 6; i++) { x.beginPath(); x.moveTo(i * W / 6, H); x.lineTo(i * W / 6, 0); x.stroke(); }
+      x.fillStyle = '#1e40af'; for (let i = 0; i < 6; i++) { x.beginPath(); x.arc((i + 0.5) * W / 6, H * 0.2, 4, 0, 7); x.fill(); } // vent holes
+      x.save(); x.translate(W * 0.5, H * 0.6); x.scale(0.62, 1); drawLogo(x, 0, 0, H * 0.48, { fg: '#ffffff', dot: '#4ade80' }); x.restore();
+    });
+    const rim = (a) => st + 0.04 - 0.11 * (1 - Math.cos(a)) / 2;
+    const crown = hatShell(hd, { yb: rim, off: (v) => 0.026 + 0.018 * Math.sin(v * Math.PI) });
+    mesh(crown.geo, new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.78, clearcoat: 0.05, sheen: 0.4, side: THREE.DoubleSide }), g, 'item');
+    const navy = col('#1e3a8a', { roughness: 0.7, side: THREE.DoubleSide });
+    mesh(new THREE.SphereGeometry(0.036, 16, 12), navy, g, 'item').position.copy(headPt(hd, 0, Math.PI / 2, 0.035));
+    tube(crown.rings[0], 0.012, navy, g, true, 144); // taped edge
+    const FA = Array.from({ length: 41 }, (_, i) => lerp(-1.3, 1.3, i / 40));
+    const front = FA.map((a) => headAt(hd, a, rim(a) + 0.01, 0.04));
+    const brim = mesh(brimGeo(front, FA, { closeU: false, w: (a) => 0.36 * Math.pow(Math.max(0, Math.cos((a / 1.3) * Math.PI / 2)), 0.55) + 0.004, dy: (t, a) => -0.06 * t - 0.03 * t * t - 0.05 * (a / 1.3) * (a / 1.3) * t, thick: 0.024 }), navy, g, 'item');
+    brim.castShadow = true;
+    return g;
+  },
+  bucket: (hd = HEADFIT.full) => {
+    const g = grp(null, 0, -hd.half[1], 0), st = hd.screenTop;
+    const cloth = canvasTex(512, 128, (x, W, H) => { x.fillStyle = '#84cc16'; x.fillRect(0, 0, W, H); x.fillStyle = 'rgba(0,0,0,0.07)'; for (let i = 0; i < W; i += 3) x.fillRect(i, 0, 1, H); for (let y = 0; y < H; y += 3) x.fillRect(0, y, W, 1); });
+    const m = new THREE.MeshPhysicalMaterial({ map: cloth, roughness: 0.85, sheen: 0.5, side: THREE.DoubleSide });
+    const rim = (a) => st + 0.03 - 0.05 * (1 - Math.cos(a)) / 2;
+    const crown = hatShell(hd, { yb: rim, off: (v) => 0.034 + 0.03 * v });
+    mesh(crown.geo, m, g, 'item');
+    const band = hatShell(hd, { yb: (a) => rim(a) + 0.005, yt: (a) => rim(a) + 0.065, off: 0.05, m: 3 });
+    mesh(band.geo, col('#4d7c0f', { roughness: 0.7, side: THREE.DoubleSide }), g, 'item');
+    const brim = mesh(brimGeo(crown.rings[0], crown.A, { w: () => 0.21, dy: (t) => -0.075 * t - 0.025 * t * t, thick: 0.026 }), m, g, 'item'); brim.castShadow = true;
+    return g;
+  },
+  headphones: (hd = HEADFIT.full) => {
+    // the band lies over the head; the cups sit outside the ear pods when Stash has them
+    const g = grp(null, 0, -hd.half[1], 0), sdf = headSdf(hd);
+    const yC = -0.02, xi = hd.pods ? 0.745 : hd.half[0] + 0.004, cx = xi + 0.095;
+    const dark = col('#1f2937', { roughness: 0.38, clearcoat: 0.6 }), pad = col('#f43f5e', { roughness: 0.7, sheen: 0.6 });
+    const pts = []; for (let k = 0; k <= 20; k++) { const u = lerp(0.22, Math.PI - 0.22, k / 20); pts.push(headPt(hd, u < Math.PI / 2 ? Math.PI / 2 : -Math.PI / 2, u < Math.PI / 2 ? u : Math.PI - u, 0.05)); }
+    mesh(strapGeo(sdf, pts, { w: 0.1, t: 0.04, off: 0.03, seg: 80 }), dark, g, 'item');
+    const cushion = mesh(new THREE.CapsuleGeometry(0.032, 0.34, 6, 16), pad, g, 'item'); cushion.rotation.z = Math.PI / 2; cushion.position.copy(headPt(hd, 0, Math.PI / 2, 0.034)); cushion.scale.set(1, 1, 1.3);
+    const capM = new THREE.MeshPhysicalMaterial({ map: logoTex({ fill: '#1f2937', size: 0.62 }), roughness: 0.4, clearcoat: 0.6 });
+    [-1, 1].forEach((s) => {
+      const end = pts[s > 0 ? 0 : pts.length - 1];
+      const cup = mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.13, 40), [dark, capM, capM], g, 'item'); cup.rotation.z = Math.PI / 2; cup.rotation.x = s > 0 ? 0 : Math.PI; cup.position.set(s * cx, yC, 0);
+      const p2 = mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.032, 32), pad, g, 'item'); p2.rotation.z = Math.PI / 2; p2.position.set(s * (xi + 0.016), yC, 0);
+      tube([end, new THREE.Vector3(s * lerp(end.x * s, cx, 0.6), lerp(end.y, yC + 0.17, 0.55), 0), new THREE.Vector3(s * cx, yC + 0.165, 0)], 0.022, M.silver, g, false, 16); // the slider
+    });
+    return g;
+  },
+  crown: (hd = HEADFIT.full) => {
+    // a gold band round the crown of the head (the antenna stands up through it), points and gems
+    const g = grp(null, 0, -hd.half[1], 0), gold = M.gold;
+    const A = ringAngles(72), y0 = hd.half[1] - 0.075, H = 0.16;
+    const rim = A.map((a) => headAt(hd, a, y0, 0.022));
+    const ring = (s, dy) => rim.map((p) => new THREE.Vector3(p.x * s, p.y + dy, p.z * s));
+    mesh(loft([ring(1, 0), ring(1.03, H * 0.5), ring(1.05, H)]), gold, g, 'item');
+    mesh(loft([ring(0.985, 0), ring(1.015, H * 0.5), ring(1.035, H)]), col('#a16207', { roughness: 0.5, metalness: 0.6, side: THREE.BackSide }), g, 'item');
+    tube(ring(1.005, 0.004), 0.017, gold, g, true, 144); tube(ring(1.045, H), 0.015, gold, g, true, 144);
+    for (let k = 0; k < 8; k++) {
+      const i = Math.round((k + 0.5) * 72 / 8) % 72, p = ring(1.045, H)[i], out = new THREE.Vector3(p.x, 0, p.z).normalize();
+      const sp = grp(g); sp.position.copy(p); orient(sp, UP.clone().addScaledVector(out, 0.22));
+      const c = cone(0.05, 0.16, gold, sp, 4); c.position.y = 0.075; c.rotation.y = Math.PI / 4;
+      mesh(new THREE.SphereGeometry(0.026, 12, 10), gold, sp, 'item').position.y = 0.165;
+    }
+    [['#ef4444', 0], ['#3b82f6', 0.62], ['#10b981', -0.62]].forEach(([c2, a]) => {
+      const i = Math.round(((a + Math.PI) / (2 * Math.PI)) * 72) % 72, p = ring(1.03, H * 0.48)[i], n = new THREE.Vector3(p.x, 0, p.z).normalize();
+      const gem = mesh(new THREE.OctahedronGeometry(0.042), new THREE.MeshPhysicalMaterial({ color: c2, roughness: 0.05, metalness: 0.1, clearcoat: 1, emissive: c2, emissiveIntensity: 0.25 }), g, 'item');
+      gem.position.copy(p).addScaledVector(n, 0.012); gem.scale.set(1, 1.2, 0.55); gem.lookAt(gem.position.clone().add(n));
+    });
+    return g;
+  },
   /* tops are textures on the shirt; hoodie adds a hood */
   hoodie_hood: () => { const h = mesh(new THREE.TorusGeometry(0.3, 0.1, 14, 36), col('#64748b', { roughness: 0.85, clearcoat: 0, sheen: 0.6 }), null, 'item'); h.rotation.x = Math.PI / 2 - 0.25; h.position.set(0, 0.79, -0.08); h.scale.set(1.15, 1, 0.9); return h; },
   /* neck (bodyG) */
@@ -797,8 +1023,10 @@ const BUILD = {
         if (i === 0) c.addScaledVector(tmp, -diff); else { a.addScaledVector(tmp, 0.5 * diff); c.addScaledVector(tmp, -0.5 * diff); }
       }
       // keep the balloon off Stash's head
-      headG.getWorldPosition(tmp); const away = world[N].clone().sub(tmp); const dist = away.length(); const minD = 0.95 * root.scale.y;
-      if (dist < minD) world[N].add(away.multiplyScalar((minD - dist) / Math.max(dist, 1e-4)));
+      // (the ball, not just the knot: its centre sits 0.23 above the knot, measured against the head's real shape)
+      const c = headG.worldToLocal(world[N].clone().add(new THREE.Vector3(0, 0.23 * root.scale.y, 0)));
+      const gap = sdRoundBox(c, HEAD, HEAD_R) - 0.26;
+      if (gap < 0) { const pushed = c.clone().addScaledVector(sdfNormal(headSdf(HEADFIT.full), c), -gap); world[N].add(headG.localToWorld(pushed).sub(headG.localToWorld(c.clone()))); }
       const inv = new THREE.Matrix4().copy(g.matrixWorld).invert(); const p = geo.attributes.position;
       for (let i = 0; i <= N; i++) { tmp.copy(world[i]).applyMatrix4(inv); p.setXYZ(i, tmp.x, tmp.y, tmp.z); }
       p.needsUpdate = true; geo.computeBoundingSphere();
@@ -808,14 +1036,74 @@ const BUILD = {
     return g;
   },
   /* back */
-  backpack: () => { const g = grp(null); const m = col('#f59e0b', { roughness: 0.6 }); mesh(new RoundedBoxGeometry(0.56, 0.5, 0.22, 4, 0.09), m, g, 'item').position.set(0, 0.5, -0.4); mesh(new RoundedBoxGeometry(0.38, 0.2, 0.07, 3, 0.03), col('#b45309', { roughness: 0.6 }), g, 'item').position.set(0, 0.38, -0.52); const sm = col('#92400e', { roughness: 0.6 }); [-1, 1].forEach((s) => tube([new THREE.Vector3(s * 0.18, 0.32, -0.3), new THREE.Vector3(s * 0.2, 0.74, -0.24), new THREE.Vector3(s * 0.2, 0.8, 0.05), new THREE.Vector3(s * 0.19, 0.64, 0.33), new THREE.Vector3(s * 0.19, 0.36, 0.33)], 0.024, sm, g)); return g; },
+  backpack: () => {
+    // a soft pack pressed against the curve of the back, high under the head, with a branded pocket and padded straps
+    const g = grp(null); const m = col('#f59e0b', { roughness: 0.62, sheen: 0.3 }), dk = col('#b45309', { roughness: 0.6 });
+    const W = 0.6, H = 0.46, D = 0.24, cy = 0.47, z0 = -0.312;
+    const pack = new RoundedBoxGeometry(W, H, D, 6, 0.1); pack.translate(0, cy, z0 - D / 2); hugBody(pack, -1, z0, D, 0.008);
+    mesh(pack, m, g, 'item');
+    const pk = new RoundedBoxGeometry(0.42, 0.24, 0.09, 4, 0.04); pk.translate(0, cy - 0.07, z0 - D + 0.015); mesh(pk, dk, g, 'item');
+    const badge = logoBadge(g, 0.15, { bg: '#78350f', size: 0.8, roughness: 0.6 }); badge.rotation.y = Math.PI; badge.position.set(0, cy - 0.06, z0 - D - 0.032);
+    tube([new THREE.Vector3(-0.22, cy + 0.17, z0 - D + 0.01), new THREE.Vector3(-0.1, cy + 0.215, z0 - D * 0.55), new THREE.Vector3(0.1, cy + 0.215, z0 - D * 0.55), new THREE.Vector3(0.22, cy + 0.17, z0 - D + 0.01)], 0.008, dk, g, false, 24); // zip
+    const pull = mesh(new RoundedBoxGeometry(0.03, 0.05, 0.012, 2, 0.005), M.silver, g, 'item'); pull.position.set(0.22, cy + 0.15, z0 - D + 0.0);
+    const handle = mesh(new THREE.TorusGeometry(0.06, 0.016, 8, 20, Math.PI), dk, g, 'item'); handle.position.set(0, cy + H / 2 - 0.01, z0 - D * 0.45);
+    shoulderStraps(g, col('#92400e', { roughness: 0.7 }), cy - 0.16, cy + 0.2);
+    return g;
+  },
   cape: () => makeCape('#8b5cf6', '#6d28d9'),
-  wings: () => { const g = grp(null); const shp = new THREE.Shape(); shp.moveTo(0, 0); shp.bezierCurveTo(0.15, 0.35, 0.55, 0.58, 0.8, 0.52); shp.quadraticCurveTo(0.74, 0.32, 0.65, 0.34); shp.quadraticCurveTo(0.58, 0.16, 0.47, 0.2); shp.quadraticCurveTo(0.37, 0.02, 0.26, 0.08); shp.quadraticCurveTo(0.13, -0.08, 0, 0); const geo = new THREE.ExtrudeGeometry(shp, { depth: 0.025, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 2 }); const m = new THREE.MeshPhysicalMaterial({ color: '#e0f2fe', roughness: 0.3, sheen: 1, sheenColor: new THREE.Color('#bae6fd'), clearcoat: 0.6, iridescence: 0.6 }); const ws = [-1, 1].map((s) => { const pv = grp(g, s * 0.08, 0.24, -0.44); const w = mesh(geo, m, pv, 'item'); w.scale.x = s; return pv; }); mesh(new RoundedBoxGeometry(0.2, 0.16, 0.16, 3, 0.05), col('#e0f2fe', { roughness: 0.35 }), g, 'item').position.set(0, 0.28, -0.37); onFrame(g, (t) => { const f = 0.2 + Math.sin(t * 5) * 0.24; ws[0].rotation.y = f; ws[1].rotation.y = -f; }); /* low and behind the head (checked with clipReport), joined to the back by a small harness */ return g; },
-  jetpack: () => { const g = grp(null); const metal = M.silver; [-1, 1].forEach((s) => { mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.42, 28), metal, g, 'item').position.set(s * 0.14, 0.52, -0.45); dome(0.105, 0.11, 0.105, col('#ef4444', { roughness: 0.3 }), g).position.set(s * 0.14, 0.73, -0.45); mesh(new THREE.CylinderGeometry(0.06, 0.085, 0.08, 20), col('#334155', { roughness: 0.4 }), g, 'item').position.set(s * 0.14, 0.27, -0.45); const fl = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.3, 16), new THREE.MeshBasicMaterial({ color: '#fb923c', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false })); fl.rotation.x = Math.PI; fl.position.set(s * 0.14, 0.1, -0.45); g.add(fl); const fl2 = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.18, 12), new THREE.MeshBasicMaterial({ color: '#fde68a', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false })); fl2.rotation.x = Math.PI; fl2.position.set(s * 0.14, 0.15, -0.45); g.add(fl2); onFrame(fl, () => { const k = 0.8 + Math.random() * 0.45; fl.scale.set(1, k, 1); fl2.scale.set(1, 0.7 + Math.random() * 0.5, 1); }); }); mesh(new RoundedBoxGeometry(0.5, 0.09, 0.07, 2, 0.03), col('#334155'), g, 'item').position.set(0, 0.6, -0.36); g.position.set(0, -0.09, -0.02); g.userData.hover = true; return g; },
+  wings: () => {
+    // fairy wings from the shoulder blades, leaning back so the tips clear the head, beating slowly
+    const g = grp(null); const shp = new THREE.Shape(); shp.moveTo(0, 0); shp.bezierCurveTo(0.15, 0.35, 0.55, 0.58, 0.8, 0.52); shp.quadraticCurveTo(0.74, 0.32, 0.65, 0.34); shp.quadraticCurveTo(0.58, 0.16, 0.47, 0.2); shp.quadraticCurveTo(0.37, 0.02, 0.26, 0.08); shp.quadraticCurveTo(0.13, -0.08, 0, 0);
+    const geo = new THREE.ExtrudeGeometry(shp, { depth: 0.022, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 2 }); geo.translate(0, 0, -0.011);
+    const m = new THREE.MeshPhysicalMaterial({ color: '#e0f2fe', roughness: 0.25, sheen: 1, sheenColor: new THREE.Color('#bae6fd'), clearcoat: 0.6, iridescence: 0.7, transmission: 0.25, thickness: 0.05 });
+    const hub = new RoundedBoxGeometry(0.22, 0.16, 0.1, 3, 0.045); hub.translate(0, 0.52, -0.36); hugBody(hub, -1, -0.312, 0.1, 0.006);
+    mesh(hub, col('#e0f2fe', { roughness: 0.35, clearcoat: 0.6 }), g, 'item');
+    const ws = [-1, 1].map((s) => { const pv = grp(g, s * 0.07, 0.5, -0.41); const tilt = grp(pv); tilt.rotation.set(-0.62, 0, s * 0.18); const w = mesh(geo, m, tilt, 'item'); w.scale.x = s; return pv; });
+    onFrame(g, (t) => { const f = 0.28 + Math.sin(t * 4.2) * 0.2; ws[0].rotation.y = f; ws[1].rotation.y = -f; });
+    return g;
+  },
+  jetpack: () => {
+    const g = grp(null); const dark = col('#334155', { roughness: 0.4, clearcoat: 0.5 });
+    const z0 = -0.312, cy = 0.47;
+    const plate = new RoundedBoxGeometry(0.5, 0.4, 0.09, 4, 0.04); plate.translate(0, cy, z0 - 0.045); hugBody(plate, -1, z0, 0.09, 0.006); mesh(plate, dark, g, 'item');
+    const tankT = canvasTex(512, 256, (x, W, H) => { const gr = x.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#94a3b8'); gr.addColorStop(0.5, '#e2e8f0'); gr.addColorStop(1, '#94a3b8'); x.fillStyle = '#cbd5e1'; x.fillRect(0, 0, W, H); x.fillStyle = '#ef4444'; x.fillRect(0, H * 0.06, W, H * 0.07); x.fillRect(0, H * 0.87, W, H * 0.07); drawLogo(x, W * 0.5, H * 0.5, H * 0.46, { fg: '#0f172a', dot: '#16a34a' }); });
+    const tankM = new THREE.MeshPhysicalMaterial({ map: tankT, metalness: 0.75, roughness: 0.28, clearcoat: 0.6 });
+    [-1, 1].forEach((s) => {
+      const x0 = s * 0.155, zc = z0 - 0.09 - 0.075;
+      mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.36, 32), tankM, g, 'item').position.set(x0, cy + 0.02, zc);
+      dome(0.105, 0.1, 0.105, col('#ef4444', { roughness: 0.3, clearcoat: 1 }), g).position.set(x0, cy + 0.2, zc);
+      mesh(new THREE.CylinderGeometry(0.058, 0.085, 0.08, 20), dark, g, 'item').position.set(x0, cy - 0.2, zc);
+      const fl = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.3, 16), new THREE.MeshBasicMaterial({ color: '#fb923c', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false })); fl.rotation.x = Math.PI; fl.position.set(x0, cy - 0.38, zc); g.add(fl);
+      const fl2 = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.18, 12), new THREE.MeshBasicMaterial({ color: '#fde68a', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false })); fl2.rotation.x = Math.PI; fl2.position.set(x0, cy - 0.33, zc); g.add(fl2);
+      onFrame(fl, () => { const k = 0.8 + Math.random() * 0.45; fl.scale.set(1, k, 1); fl2.scale.set(1, 0.7 + Math.random() * 0.5, 1); });
+    });
+    shoulderStraps(g, col('#1f2937', { roughness: 0.6 }), cy - 0.14, cy + 0.18);
+    g.userData.hover = true; return g;
+  },
   /* bags */
-  bumbag: () => { const g = grp(null); const strap = mesh(new THREE.TorusGeometry(0.42, 0.022, 8, 56), col('#1f2937', { roughness: 0.6 }), g, 'item'); strap.rotation.x = Math.PI / 2; strap.scale.set(1.04, 0.85, 1); strap.position.y = 0.34; mesh(new RoundedBoxGeometry(0.32, 0.15, 0.12, 3, 0.05), col('#ec4899', { roughness: 0.5 }), g, 'item').position.set(0, 0.33, 0.35); mesh(new THREE.BoxGeometry(0.26, 0.01, 0.01), col('#1f2937'), g, 'item').position.set(0, 0.37, 0.41); return g; },
-  crossbody: () => { const g = grp(null); tube([new THREE.Vector3(0.3, 0.8, 0.12), new THREE.Vector3(0.14, 0.66, 0.335), new THREE.Vector3(-0.1, 0.48, 0.345), new THREE.Vector3(-0.34, 0.31, 0.27), new THREE.Vector3(-0.43, 0.3, 0), new THREE.Vector3(-0.34, 0.33, -0.27), new THREE.Vector3(-0.1, 0.5, -0.345), new THREE.Vector3(0.15, 0.67, -0.335), new THREE.Vector3(0.31, 0.8, -0.12), new THREE.Vector3(0.34, 0.83, 0)], 0.02, col('#7c2d12', { roughness: 0.6 }), g, true, 90); const bag = mesh(new RoundedBoxGeometry(0.25, 0.2, 0.08, 3, 0.03), col('#a16207', { roughness: 0.55 }), g, 'item'); bag.position.set(-0.42, 0.27, 0.15); bag.rotation.y = -0.6; const flap = mesh(new RoundedBoxGeometry(0.25, 0.09, 0.085, 3, 0.03), col('#854d0e', { roughness: 0.55 }), bag, 'item'); flap.position.y = 0.065; return g; },
-  moneysack: () => { const g = grp(null, 0.66, -0.0, 0.12); const prof = [[0.001, 0], [0.12, 0.01], [0.2, 0.06], [0.23, 0.15], [0.2, 0.25], [0.12, 0.31], [0.06, 0.34], [0.08, 0.38], [0.11, 0.41], [0.001, 0.42]].map(([x, y]) => new THREE.Vector2(x, y)); const sackT = canvasTex(256, 128, (x, W, H) => { x.fillStyle = '#d6b37a'; x.fillRect(0, 0, W, H); x.fillStyle = '#78350f'; x.font = `800 ${H * 0.5}px 'DM Sans', Arial`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('£', W * 0.5, H * 0.58); }); const sack = mesh(new THREE.LatheGeometry(prof, 36, Math.PI), new THREE.MeshPhysicalMaterial({ map: sackT, roughness: 0.9, sheen: 0.6 }), g, 'item'); sack.scale.set(1, 1, 0.9); const tie = mesh(new THREE.TorusGeometry(0.065, 0.015, 8, 20), col('#a16207', { roughness: 0.8 }), g, 'item'); tie.rotation.x = Math.PI / 2; tie.position.y = 0.345; g.rotation.set(0, -0.6, -0.05); g.userData.sparkle = true; return g; },
+  bumbag: () => {
+    // a belt pressed round the waist and a pouch that sits on the tummy
+    const g = grp(null); const pts = []; for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; pts.push(new THREE.Vector3(Math.sin(a) * 0.42, 0.37, Math.cos(a) * 0.34)); }
+    mesh(strapGeo(bodySdf, pts, { w: 0.045, t: 0.014, off: 0.01, closed: true, seg: 120 }), col('#1f2937', { roughness: 0.6 }), g, 'item');
+    const z0 = 0.31; const pouch = new RoundedBoxGeometry(0.34, 0.17, 0.12, 4, 0.055); pouch.translate(0, 0.35, z0 + 0.06); hugBody(pouch, 1, z0, 0.12, 0.012);
+    mesh(pouch, col('#ec4899', { roughness: 0.5 }), g, 'item');
+    const fz = z0 + 0.12 + 0.002, zip = mesh(new THREE.BoxGeometry(0.27, 0.008, 0.008), col('#9d174d'), g, 'item'); zip.position.set(0, 0.395, fz - 0.01);
+    const badge = logoBadge(g, 0.085, { bg: '#ffffff', fg: '#ec4899', dot: '#22c55e', size: 0.8 }); badge.position.set(0, 0.338, fz);
+    const pull = mesh(new RoundedBoxGeometry(0.02, 0.035, 0.008, 2, 0.004), M.silver, g, 'item'); pull.position.set(0.12, 0.38, fz);
+    return g;
+  },
+  crossbody: () => {
+    const g = grp(null);
+    const pts = [new THREE.Vector3(0.3, 0.8, 0.0), new THREE.Vector3(0.22, 0.7, 0.3), new THREE.Vector3(0, 0.52, 0.33), new THREE.Vector3(-0.24, 0.36, 0.3), new THREE.Vector3(-0.42, 0.3, 0.0), new THREE.Vector3(-0.24, 0.38, -0.3), new THREE.Vector3(0.02, 0.56, -0.33), new THREE.Vector3(0.24, 0.72, -0.28)];
+    mesh(strapGeo(bodySdf, pts, { w: 0.04, t: 0.012, off: 0.01, closed: true, seg: 120 }), col('#7c2d12', { roughness: 0.6 }), g, 'item').userData.underHead = true;
+    const z0 = 0.27; const bag = new RoundedBoxGeometry(0.25, 0.2, 0.08, 3, 0.03); bag.translate(-0.26, 0.31, z0 + 0.04); hugBody(bag, 1, z0, 0.08, 0.012);
+    mesh(bag, col('#a16207', { roughness: 0.55 }), g, 'item');
+    const fz = surfZ(BODY, BODY_R, -0.26, 0.36 - BODY_Y) + 0.012 + 0.08;
+    const flap = mesh(new RoundedBoxGeometry(0.25, 0.1, 0.02, 3, 0.008), col('#854d0e', { roughness: 0.55 }), g, 'item'); flap.position.set(-0.26, 0.37, fz); flap.rotation.y = -0.35;
+    const badge = logoBadge(g, 0.07, { bg: '#fde68a', fg: '#78350f', dot: '#16a34a', size: 0.8, round: true }); badge.position.set(-0.26, 0.36, fz + 0.012); badge.rotation.y = -0.35;
+    return g;
+  },
+  moneysack: () => { const g = grp(null, 0.85, 0, 0.3); const prof = [[0.001, 0], [0.12, 0.01], [0.2, 0.06], [0.23, 0.15], [0.2, 0.25], [0.12, 0.31], [0.06, 0.34], [0.08, 0.38], [0.11, 0.41], [0.001, 0.42]].map(([x, y]) => new THREE.Vector2(x, y)); const sackT = canvasTex(256, 128, (x, W, H) => { x.fillStyle = '#d6b37a'; x.fillRect(0, 0, W, H); x.fillStyle = '#78350f'; x.font = `800 ${H * 0.5}px 'DM Sans', Arial`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('£', W * 0.5, H * 0.58); }); const sack = mesh(new THREE.LatheGeometry(prof, 36, Math.PI), new THREE.MeshPhysicalMaterial({ map: sackT, roughness: 0.9, sheen: 0.6 }), g, 'item'); sack.scale.set(1, 1, 0.9); const tie = mesh(new THREE.TorusGeometry(0.065, 0.015, 8, 20), col('#a16207', { roughness: 0.8 }), g, 'item'); tie.rotation.x = Math.PI / 2; tie.position.y = 0.345; g.rotation.set(0, -0.6, -0.05); g.userData.sparkle = true; return g; },
   /* glasses (anchor: between the eyes on the screen) */
   round: () => { const g = grp(null); const m = col('#f59e0b', { roughness: 0.3, metalness: 0.3 }); [-1, 1].forEach((s) => { mesh(new THREE.TorusGeometry(0.125, 0.02, 10, 36), m, g, 'item').position.set(s * 0.18, 0, 0.05); }); const br = mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.11, 8), m, g, 'item'); br.rotation.z = Math.PI / 2; br.position.set(0, 0.03, 0.05); const lens = new THREE.MeshPhysicalMaterial({ color: '#fff7ed', transparent: true, opacity: 0.12, roughness: 0, clearcoat: 1 }); [-1, 1].forEach((s) => { const l = mesh(new THREE.CircleGeometry(0.115, 32), lens, g, 'item'); l.position.set(s * 0.18, 0, 0.05); l.castShadow = false; }); return g; },
   star: () => { const g = grp(null); const s1 = new THREE.Shape(); const hole = new THREE.Path(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 + Math.PI / 2, r = i % 2 ? 0.075 : 0.16; const x = Math.cos(a) * r, y = Math.sin(a) * r; i ? s1.lineTo(x, y) : s1.moveTo(x, y); const r2 = i % 2 ? 0.045 : 0.105; const hx = Math.cos(a) * r2, hy = Math.sin(a) * r2; i ? hole.lineTo(hx, hy) : hole.moveTo(hx, hy); } s1.holes.push(hole); const geo = new THREE.ExtrudeGeometry(s1, { depth: 0.025, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.008, bevelSegments: 2 }); const m = col('#f472b6', { roughness: 0.25 }); [-1, 1].forEach((s) => mesh(geo, m, g, 'item').position.set(s * 0.18, 0, 0.03)); const br = mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.1, 8), m, g, 'item'); br.rotation.z = Math.PI / 2; br.position.set(0, 0.02, 0.045); return g; },
@@ -823,45 +1111,71 @@ const BUILD = {
   visor: () => { const g = grp(null); const m = new THREE.MeshPhysicalMaterial({ color: '#22d3ee', emissive: '#0891b2', emissiveIntensity: 0.7, roughness: 0.05, transparent: true, opacity: 0.55, clearcoat: 1, side: THREE.DoubleSide, depthWrite: false }); const full = mesh(conformPlane(1.18, 0.22, 0, 0.02, HEAD, HEAD_R, 0.055, 40, 6), m, g, 'item'); const baby = mesh(conformPlane(0.92, 0.18, 0, -0.016, POD, POD_R, 0.05, 40, 6), m, g, 'item'); full.castShadow = baby.castShadow = false; g.userData.full = full; g.userData.baby = baby; const lineM = new THREE.MeshBasicMaterial({ color: '#ecfeff' }); const ln = new THREE.Mesh(conformPlane(0.3, 0.018, -0.3, 0.07, HEAD, HEAD_R, 0.062, 10, 1), lineM); g.add(ln); g.userData.full2 = ln; return g; },
   /* watches (right wrist) */
   /* ---- new hats (anchor: top of head) ---- */
-  tophat: () => {
-    const g = grp(null); const felt = col('#111827', { roughness: 0.38, clearcoat: 0.5 });
-    const brim = mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.03, 56), felt, g, 'item'); brim.scale.z = 0.82; brim.position.y = -0.13;
-    const crown = mesh(new THREE.CylinderGeometry(0.33, 0.35, 0.5, 48), felt, g, 'item'); crown.scale.z = 0.82; crown.position.y = 0.13;
-    const lid = mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.02, 48), col('#1f2937', { roughness: 0.3, clearcoat: 0.8 }), g, 'item'); lid.scale.z = 0.82; lid.position.y = 0.385;
-    const band = mesh(new THREE.CylinderGeometry(0.355, 0.36, 0.08, 48, 1, true), col('#dc2626', { roughness: 0.55 }), g, 'item'); band.scale.z = 0.83; band.position.y = -0.07;
-    const buckle = mesh(new RoundedBoxGeometry(0.08, 0.06, 0.02, 2, 0.008), M.gold, g, 'item'); buckle.position.set(0.0, -0.07, 0.3);
-    g.rotation.z = -0.07; return g;
-  },
-  beret: () => {
-    const g = grp(null); const felt = col('#b91c1c', { roughness: 0.92, clearcoat: 0, sheen: 1, sheenColor: new THREE.Color('#fecaca') });
-    const top = mesh(new THREE.SphereGeometry(0.5, 48, 24), felt, g, 'item'); top.scale.set(1.04, 0.3, 0.88); top.position.set(0.06, -0.02, 0);
-    const rim = mesh(new THREE.TorusGeometry(0.4, 0.035, 12, 48), felt, g, 'item'); rim.rotation.x = Math.PI / 2; rim.scale.set(1.12, 0.9, 1); rim.position.y = -0.1;
-    const nub = mesh(new THREE.CylinderGeometry(0.02, 0.03, 0.07, 10), felt, g, 'item'); nub.position.set(0.06, 0.15, 0);
-    g.rotation.z = -0.22; return g;
-  },
-  party: () => {
-    const g = grp(null, 0.27, -0.06, 0.02);
-    const stripes = canvasTex(256, 256, (x, W, H) => { x.fillStyle = '#f472b6'; x.fillRect(0, 0, W, H); x.fillStyle = '#fde047'; for (let i = -W; i < W * 2; i += 46) { x.save(); x.translate(i, 0); x.rotate(0.6); x.fillRect(0, -H, 20, H * 3); x.restore(); } x.fillStyle = '#60a5fa'; for (let i = 0; i < 26; i++) { x.beginPath(); x.arc(Math.random() * W, Math.random() * H, 5, 0, 7); x.fill(); } });
-    const c1 = mesh(new THREE.ConeGeometry(0.2, 0.46, 40), new THREE.MeshPhysicalMaterial({ map: stripes, roughness: 0.55, clearcoat: 0.3 }), g, 'item'); c1.position.y = 0.2;
-    const pom = mesh(new THREE.SphereGeometry(0.06, 18, 14), col('#fde047', { roughness: 0.95, clearcoat: 0, sheen: 1 }), g, 'item'); pom.position.y = 0.45;
-    const ruff = mesh(new THREE.TorusGeometry(0.2, 0.025, 10, 36), col('#ffffff', { roughness: 0.9, clearcoat: 0 }), g, 'item'); ruff.rotation.x = Math.PI / 2; ruff.position.y = -0.02;
-    g.rotation.z = -0.32; onFrame(pom, (t) => { pom.position.x = Math.sin(t * 3) * 0.008; }); return g;
-  },
-  chef: () => {
-    const g = grp(null); const cotton = col('#f8fafc', { roughness: 0.9, clearcoat: 0, sheen: 0.8, sheenColor: new THREE.Color('#ffffff') });
-    const band = mesh(new THREE.CylinderGeometry(0.47, 0.52, 0.2, 48, 1, true), cotton, g, 'item'); band.scale.z = 0.84; band.position.y = -0.06;
-    const lid = mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.02, 48), cotton, g, 'item'); lid.scale.z = 0.84; lid.position.y = 0.04;
-    [[0, 0.22, 0, 0.26], [0.24, 0.16, 0.05, 0.21], [-0.24, 0.16, 0.04, 0.21], [0.06, 0.16, 0.24, 0.2], [-0.06, 0.16, -0.22, 0.2], [0, 0.34, 0, 0.18]].forEach(([x, y, z, r]) => { const s = mesh(new THREE.SphereGeometry(r, 28, 18), cotton, g, 'item'); s.position.set(x, y, z * 0.82); });
+  tophat: (hd = HEADFIT.full) => {
+    // the crown rises straight off a rim that hugs the head; the brim curls up at the sides
+    const g = grp(null, 0, -hd.half[1], 0); const felt = col('#111827', { roughness: 0.4, clearcoat: 0.5, side: THREE.DoubleSide });
+    const A = ringAngles(72), y0 = hd.half[1] - 0.1, H = 0.5;
+    const rim = A.map((a) => headAt(hd, a, y0, 0.03));
+    const ring = (s, y) => rim.map((p) => new THREE.Vector3(p.x * s, y, p.z * s));
+    const prof = [[0, 1], [0.12, 0.98], [0.55, 0.965], [0.9, 0.995], [0.98, 1.0]];
+    const rings = prof.map(([t, s]) => ring(s, y0 + t * H));
+    rings.push(ring(0.985, y0 + H), ring(0.7, y0 + H), ring(0.3, y0 + H), ring(0, y0 + H));
+    mesh(loft(rings), felt, g, 'item');
+    mesh(loft([ring(1.012, y0 + 0.012), ring(0.995, y0 + 0.1)]), col('#dc2626', { roughness: 0.55, side: THREE.DoubleSide }), g, 'item');
+    const bk = mesh(new RoundedBoxGeometry(0.085, 0.06, 0.02, 2, 0.008), M.gold, g, 'item'); bk.position.copy(ring(1.0, y0 + 0.056)[36]).add(new THREE.Vector3(0, 0, 0.012));
+    const brim = mesh(brimGeo(ring(1, y0 + 0.004), A, { w: () => 0.13, dy: (t, a) => (0.08 * Math.pow(Math.sin(a), 2) - 0.012) * t * t, thick: 0.024 }), felt, g, 'item'); brim.castShadow = true;
     return g;
   },
-  flowercrown: () => {
-    const g = grp(null, 0, -0.1, 0);
-    const vine = mesh(new THREE.TorusGeometry(0.47, 0.022, 10, 64), col('#16a34a', { roughness: 0.7 }), g, 'item'); vine.rotation.x = Math.PI / 2; vine.scale.set(1, 0.82, 1);
+  beret: (hd = HEADFIT.full) => {
+    const g = grp(null, 0, -hd.half[1], 0);
+    const felt = col('#b91c1c', { roughness: 0.92, clearcoat: 0, sheen: 1, sheenColor: new THREE.Color('#fecaca'), side: THREE.DoubleSide });
+    const rim = (a) => hd.half[1] - 0.115 + 0.045 * Math.sin(a); // slouched toward one side
+    const band = hatShell(hd, { yb: rim, yt: (a) => rim(a) + 0.045, off: 0.024, m: 3 });
+    mesh(band.geo, felt, g, 'item');
+    const top = band.rings[band.rings.length - 1], cy = Math.max(...top.map((p) => p.y));
+    const prof = [[1, 0], [1.13, 0.025], [1.23, 0.06], [1.25, 0.1], [1.13, 0.145], [0.8, 0.18], [0.42, 0.198], [0, 0.205]];
+    const rings = prof.map(([s, h], j) => top.map((p) => new THREE.Vector3(p.x * s + 0.08 * (j / 7) * s, lerp(p.y, cy, smooth(j / 3)) + h, p.z * s)));
+    mesh(loft(rings), felt, g, 'item');
+    const nub = mesh(new THREE.CylinderGeometry(0.018, 0.028, 0.06, 10), felt, g, 'item'); nub.position.set(0.08, cy + 0.225, 0);
+    return g;
+  },
+  party: (hd = HEADFIT.full) => {
+    // perched on the side of the crown, standing square to the head there, beside the antenna
+    const g = grp(null, 0, -hd.half[1], 0);
+    const stripes = canvasTex(256, 256, (x, W, H) => { x.fillStyle = '#f472b6'; x.fillRect(0, 0, W, H); x.fillStyle = '#fde047'; for (let i = -W; i < W * 2; i += 46) { x.save(); x.translate(i, 0); x.rotate(0.6); x.fillRect(0, -H, 20, H * 3); x.restore(); } x.fillStyle = '#60a5fa'; const r = mulberry(5); for (let i = 0; i < 26; i++) { x.beginPath(); x.arc(r() * W, r() * H, 5, 0, 7); x.fill(); } });
+    const base = headPt(hd, Math.PI * 0.4, 0.74, 0), n = sdfNormal(headSdf(hd), base);
+    const pv = grp(g); pv.position.copy(base).addScaledVector(n, -0.018); orient(pv, n);
+    const c1 = mesh(new THREE.ConeGeometry(0.17, 0.42, 40, 1, true), new THREE.MeshPhysicalMaterial({ map: stripes, roughness: 0.55, clearcoat: 0.3, side: THREE.DoubleSide }), pv, 'item'); c1.position.y = 0.21;
+    const pom = mesh(new THREE.SphereGeometry(0.055, 18, 14), col('#fde047', { roughness: 0.95, clearcoat: 0, sheen: 1 }), pv, 'item'); pom.position.y = 0.43;
+    const ruff = mesh(new THREE.TorusGeometry(0.165, 0.026, 10, 40), col('#ffffff', { roughness: 0.95, clearcoat: 0, sheen: 1 }), pv, 'item'); ruff.rotation.x = Math.PI / 2; ruff.position.y = 0.03;
+    onFrame(pom, (t) => { pom.position.x = Math.sin(t * 3) * 0.008; });
+    return g;
+  },
+  chef: (hd = HEADFIT.full) => {
+    // a band that hugs the head, then a pleated puff that billows out above it
+    const g = grp(null, 0, -hd.half[1], 0), st = hd.screenTop;
+    const cotton = col('#f8fafc', { roughness: 0.9, clearcoat: 0, sheen: 0.8, sheenColor: new THREE.Color('#ffffff'), side: THREE.DoubleSide });
+    const rim = (a) => st + 0.035 - 0.07 * (1 - Math.cos(a)) / 2;
+    const band = hatShell(hd, { yb: rim, yt: (a) => rim(a) + 0.15, off: 0.03, m: 6 });
+    mesh(band.geo, cotton, g, 'item');
+    const top = band.rings[band.rings.length - 1], cy = Math.max(...top.map((p) => p.y)), A = band.A;
+    const prof = [[1.0, 0], [1.1, 0.05], [1.2, 0.15], [1.23, 0.26], [1.15, 0.36], [0.93, 0.43], [0.56, 0.47], [0.22, 0.485], [0, 0.49]];
+    const rings = prof.map(([s, h], j) => top.map((p, i) => { const pl = 1 + 0.05 * Math.sin(A[i] * 9) * Math.sin((Math.PI * j) / (prof.length - 1)); return new THREE.Vector3(p.x * s * pl, lerp(p.y, cy, Math.min(1, j / 2)) + h, p.z * s * pl); }));
+    mesh(loft(rings), cotton, g, 'item');
+    tube(band.rings[0], 0.014, col('#e2e8f0', { roughness: 0.9 }), g, true, 144);
+    return g;
+  },
+  flowercrown: (hd = HEADFIT.full) => {
+    const g = grp(null, 0, -hd.half[1], 0);
+    const A = ringAngles(64), ring = A.map((a) => headAt(hd, a, hd.half[1] - 0.13, 0.026));
+    const vine = col('#16a34a', { roughness: 0.7 }); tube(ring, 0.02, vine, g, true, 128);
+    const leafM = col('#22c55e', { roughness: 0.6 });
+    for (let i = 2; i < 64; i += 5) { const p = ring[i], q = ring[(i + 1) % 64]; const lf = mesh(new THREE.SphereGeometry(1, 12, 8), leafM, g, 'item'); lf.position.copy(p).add(new THREE.Vector3(0, 0.012, 0)); lf.scale.set(0.045, 0.012, 0.022); lf.lookAt(q.clone().add(new THREE.Vector3(0, 0.04, 0))); }
     const cols = ['#f9a8d4', '#fde047', '#ffffff', '#c4b5fd', '#fb7185', '#fde047', '#f9a8d4', '#ffffff', '#c4b5fd'];
-    cols.forEach((c2, i) => {
-      const a = (i / cols.length) * Math.PI * 2; const fl = grp(g, Math.sin(a) * 0.47, 0.02, Math.cos(a) * 0.47 * 0.82);
-      fl.lookAt(new THREE.Vector3(Math.sin(a) * 2, 0.6, Math.cos(a) * 2));
-      for (let k = 0; k < 5; k++) { const b = k / 5 * Math.PI * 2; const pet = mesh(new THREE.SphereGeometry(0.035, 12, 10), col(c2, { roughness: 0.5, sheen: 1 }), fl, 'item'); pet.position.set(Math.cos(b) * 0.038, Math.sin(b) * 0.038, 0); pet.scale.z = 0.45; }
+    cols.forEach((c2, k) => {
+      const p = ring[Math.round((k * 64) / cols.length) % 64], n = new THREE.Vector3(p.x, 0, p.z).normalize().add(new THREE.Vector3(0, 0.75, 0)).normalize();
+      const fl = grp(g); fl.position.copy(p).addScaledVector(n, 0.012); fl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+      for (let b = 0; b < 5; b++) { const ang = (b / 5) * Math.PI * 2; const pet = mesh(new THREE.SphereGeometry(0.035, 12, 10), col(c2, { roughness: 0.5, sheen: 1 }), fl, 'item'); pet.position.set(Math.cos(ang) * 0.038, Math.sin(ang) * 0.038, 0); pet.scale.z = 0.45; }
       mesh(new THREE.SphereGeometry(0.022, 10, 8), col('#f59e0b'), fl, 'item').position.z = 0.012;
     });
     return g;
@@ -904,8 +1218,30 @@ const BUILD = {
       for (let i = 0; i < 4; i++) { sx.fillStyle = '#18233a'; sx.fillRect(8, 168 + i * 22 - off % 22, 112, 16); } screenT.needsUpdate = true;
     };
     draw(0); g.userData.drawScreen = draw;
+    // the front camera: a live view of Stash, a white flash, then the photo it took
+    const shot = document.createElement('canvas'); shot.width = 192; shot.height = 130; const shx = shot.getContext('2d');
+    g.userData.selfie = (mode, t) => {
+      if (mode === 'flash') { sx.fillStyle = '#ffffff'; sx.fillRect(0, 0, 128, 240); screenT.needsUpdate = true; return; }
+      if (mode === 'view' || !g.userData.took) { drawFace(shx, 192, 130, { expr: mode === 'view' ? 'big' : 'wink', col: ledHex(), glow: 0.9, t }); g.userData.took = mode !== 'view'; }
+      sx.fillStyle = '#0b1220'; sx.fillRect(0, 0, 128, 240);
+      if (mode === 'view') {
+        const gr = sx.createLinearGradient(0, 0, 0, 240); gr.addColorStop(0, '#1e3a5f'); gr.addColorStop(1, '#0f172a'); sx.fillStyle = gr; sx.fillRect(0, 20, 128, 170);
+        sx.fillStyle = '#e2e8f0'; rr(sx, 16, 52, 96, 90, 30); sx.fill(); sx.drawImage(shot, 22, 64, 84, 57);
+        sx.strokeStyle = 'rgba(255,255,255,0.5)'; sx.lineWidth = 1; for (let i = 1; i < 3; i++) { sx.beginPath(); sx.moveTo(i * 128 / 3, 20); sx.lineTo(i * 128 / 3, 190); sx.stroke(); sx.beginPath(); sx.moveTo(0, 20 + i * 170 / 3); sx.lineTo(128, 20 + i * 170 / 3); sx.stroke(); }
+        sx.fillStyle = '#ffffff'; sx.beginPath(); sx.arc(64, 214, 14, 0, 7); sx.fill(); sx.strokeStyle = '#0b1220'; sx.lineWidth = 3; sx.beginPath(); sx.arc(64, 214, 10, 0, 7); sx.stroke();
+      } else {
+        sx.fillStyle = '#111827'; sx.fillRect(0, 0, 128, 240);
+        sx.fillStyle = '#f8fafc'; rr(sx, 12, 38, 104, 140, 6); sx.fill();
+        const gr = sx.createLinearGradient(0, 46, 0, 136); gr.addColorStop(0, '#38bdf8'); gr.addColorStop(1, '#a78bfa'); sx.fillStyle = gr; sx.fillRect(20, 46, 88, 90);
+        sx.fillStyle = '#e2e8f0'; rr(sx, 30, 58, 68, 64, 22); sx.fill(); sx.drawImage(shot, 34, 68, 60, 41);
+        sx.fillStyle = '#0f172a'; sx.font = '700 13px -apple-system, Arial'; sx.textAlign = 'center'; sx.fillText('me + my stash', 64, 160);
+        sx.fillStyle = '#fb7185'; sx.font = '700 22px -apple-system, Arial'; sx.fillText('\u2665 1', 64, 206);
+      }
+      screenT.needsUpdate = true;
+    };
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.115, 0.215), new THREE.MeshBasicMaterial({ map: screenT })); screen.position.z = -0.0095; screen.rotation.y = Math.PI; g.add(screen); screen.userData.part = 'item';
     const cam = mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.006, 16), col('#334155', { roughness: 0.1 }), g, 'item'); cam.rotation.x = Math.PI / 2; cam.position.set(-0.035, 0.09, 0.011);
+    const back = logoBadge(g, 0.05, { size: 0.9, fg: '#e2e8f0', dot: '#34d399' }); back.position.set(0, -0.01, 0.0095); // the mark on the back
     return g;
   },
   icecream: () => {
@@ -927,7 +1263,7 @@ const BUILD = {
     [-1, 1].forEach((s) => { const eye = mesh(new THREE.SphereGeometry(0.01, 8, 6), col('#111827'), g, 'item'); eye.position.set(s * 0.04, 0.035, 0.125); });
     const slotP = mesh(new RoundedBoxGeometry(0.05, 0.008, 0.014, 1, 0.003), col('#111827'), g, 'item'); slotP.position.y = 0.097;
     tube([new THREE.Vector3(0, 0.01, -0.14), new THREE.Vector3(0.02, 0.04, -0.17), new THREE.Vector3(-0.01, 0.06, -0.17), new THREE.Vector3(0.01, 0.05, -0.155)], 0.006, pink, g, false, 20);
-    g.rotation.y = 0.5; g.scale.setScalar(1.35); return g;
+    g.rotation.y = 0.5; g.scale.setScalar(1.15); return g; // stands on its feet in Stash's palm (cradle grip)
   },
   coffee: () => {
     const g = grp(null);
@@ -949,37 +1285,50 @@ const BUILD = {
   },
   /* ---- new back things ---- */
   guitar: () => {
+    // slung across the back: the body peeks out by the right hip, the neck leans back past the head, the strap crosses the chest
     const g = grp(null);
     const wood = col('#c2763a', { roughness: 0.45, clearcoat: 0.9 }); const dark = col('#3f2a1d', { roughness: 0.5 });
     const shp = new THREE.Shape(); shp.absarc(0, -0.12, 0.16, 0, Math.PI * 2, false); const shp2 = new THREE.Shape(); shp2.absarc(0, 0.1, 0.12, 0, Math.PI * 2, false);
     const geoA = new THREE.ExtrudeGeometry(shp, { depth: 0.07, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 2, curveSegments: 32 });
     const geoB = new THREE.ExtrudeGeometry(shp2, { depth: 0.07, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 2, curveSegments: 32 });
-    // slung across the back: body low on one side, neck up past the other shoulder
-    const gt = grp(g, 0.06, 0.5, -0.36); gt.rotation.set(0, Math.PI, 0.62); gt.scale.setScalar(1.4);
+    const lean = grp(g, 0.2, 0.36, -0.335); lean.rotation.x = -0.34;
+    const gt = grp(lean); gt.rotation.set(0, Math.PI, 0.66); gt.scale.setScalar(1.25);
     mesh(geoA, wood, gt, 'item'); mesh(geoB, wood, gt, 'item');
     const hole = mesh(new THREE.CircleGeometry(0.045, 24), col('#1c1008'), gt, 'item'); hole.position.set(0, 0.0, 0.081);
+    const bridge = mesh(new RoundedBoxGeometry(0.09, 0.02, 0.012, 2, 0.004), dark, gt, 'item'); bridge.position.set(0, -0.16, 0.083);
+    const sticker = logoBadge(gt, 0.07, { bg: '#0f172a', size: 0.82, round: true }); sticker.position.set(0.075, -0.2, 0.0805);
     const neck = mesh(new RoundedBoxGeometry(0.05, 0.42, 0.03, 2, 0.01), dark, gt, 'item'); neck.position.set(0, 0.42, 0.05);
     const head2 = mesh(new RoundedBoxGeometry(0.07, 0.1, 0.03, 2, 0.01), dark, gt, 'item'); head2.position.set(0, 0.67, 0.05);
     for (let i = 0; i < 4; i++) { const s2 = mesh(new THREE.CylinderGeometry(0.0025, 0.0025, 0.62, 4), M.silver, gt, 'item'); s2.position.set(-0.012 + i * 0.008, 0.25, 0.083); }
-    tube([new THREE.Vector3(0.3, 0.2, -0.3), new THREE.Vector3(0.38, 0.45, 0.0), new THREE.Vector3(0.2, 0.7, 0.33), new THREE.Vector3(-0.15, 0.82, 0.25), new THREE.Vector3(-0.32, 0.82, -0.05), new THREE.Vector3(-0.25, 0.85, -0.3)], 0.018, col('#111827', { roughness: 0.6 }), g, false, 60);
+    const strapM = col('#111827', { roughness: 0.6 });
+    mesh(strapGeo(bodySdf, [new THREE.Vector3(0.34, 0.3, -0.22), new THREE.Vector3(0.4, 0.3, 0.05), new THREE.Vector3(0.24, 0.4, 0.3), new THREE.Vector3(0, 0.55, 0.32), new THREE.Vector3(-0.22, 0.7, 0.28), new THREE.Vector3(-0.3, 0.8, 0), new THREE.Vector3(-0.22, 0.72, -0.28), new THREE.Vector3(-0.12, 0.66, -0.31)], { w: 0.05, t: 0.014, off: 0.012 }), strapM, g, 'item').userData.underHead = true;
     return g;
   },
   skateboard: () => {
+    // across the back, wheels out, ends poking out past the body; two straps hold it on
     const g = grp(null);
-    const art = canvasTex(128, 512, (x, W, H) => { const gr = x.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#22d3ee'); gr.addColorStop(0.5, '#a78bfa'); gr.addColorStop(1, '#f472b6'); x.fillStyle = gr; x.fillRect(0, 0, W, H); x.fillStyle = '#fde047'; x.font = '800 44px -apple-system, Arial'; x.save(); x.translate(W * 0.62, H * 0.5); x.rotate(-Math.PI / 2); x.textAlign = 'center'; x.fillText('STASH', 0, 0); x.restore(); });
-    const deckG = grp(g, 0, 0.52, -0.42); deckG.rotation.set(-0.08, 0, 0.12);
-    const deck = mesh(new RoundedBoxGeometry(0.24, 0.74, 0.025, 4, 0.012), [col('#1f2937'), col('#1f2937'), col('#1f2937'), col('#1f2937'), col('#111827', { roughness: 0.95 }), new THREE.MeshPhysicalMaterial({ map: art, roughness: 0.4, clearcoat: 0.6 })], deckG, 'item');
-    [-1, 1].forEach((s) => { const tr = mesh(new RoundedBoxGeometry(0.16, 0.03, 0.03, 2, 0.008), M.silver, deckG, 'item'); tr.position.set(0, s * 0.24, -0.03); [-1, 1].forEach((w) => { const wh = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.03, 20), col('#fde68a', { roughness: 0.5 }), deckG, 'item'); wh.rotation.z = Math.PI / 2; wh.position.set(w * 0.09, s * 0.24, -0.05); }); });
-    [-1, 1].forEach((s) => tube([new THREE.Vector3(s * 0.19, 0.3, -0.36), new THREE.Vector3(s * 0.2, 0.74, -0.25), new THREE.Vector3(s * 0.2, 0.8, 0.05), new THREE.Vector3(s * 0.19, 0.62, 0.33), new THREE.Vector3(s * 0.19, 0.36, 0.33)], 0.02, col('#111827', { roughness: 0.6 }), g));
+    const art = canvasTex(1024, 256, (x, W, H) => { const gr = x.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#22d3ee'); gr.addColorStop(0.5, '#a78bfa'); gr.addColorStop(1, '#f472b6'); x.fillStyle = gr; x.fillRect(0, 0, W, H); drawLogo(x, W * 0.3, H * 0.5, H * 0.78, { fg: '#0f172a', dot: '#fde047' }); x.fillStyle = '#0f172a'; x.font = `800 ${H * 0.42}px 'DM Sans', 'Arial Black', Arial, sans-serif`; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText('STASH', W * 0.42, H * 0.54); });
+    const deckG = grp(g, 0, 0.45, -0.37); deckG.rotation.z = 0.12;
+    const dg = new RoundedBoxGeometry(0.96, 0.26, 0.026, 5, 0.012);
+    const dp = dg.attributes.position; for (let i = 0; i < dp.count; i++) { const x = dp.getX(i), k = Math.max(0, Math.abs(x) - 0.36) / 0.12; dp.setZ(i, dp.getZ(i) + k * k * 0.05); } dg.computeVertexNormals(); // kicktails
+    const grip = col('#111827', { roughness: 0.95, clearcoat: 0 }), edge = col('#1f2937');
+    mesh(dg, [edge, edge, edge, edge, grip, new THREE.MeshPhysicalMaterial({ map: art, roughness: 0.4, clearcoat: 0.6 })], deckG, 'item');
+    [-1, 1].forEach((s) => { const tr = mesh(new RoundedBoxGeometry(0.03, 0.17, 0.03, 2, 0.008), M.silver, deckG, 'item'); tr.position.set(s * 0.3, 0, -0.03); [-1, 1].forEach((w) => { const wh = mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.032, 20), col('#fde68a', { roughness: 0.5 }), deckG, 'item'); wh.position.set(s * 0.3, w * 0.095, -0.052); }); });
+    shoulderStraps(g, col('#111827', { roughness: 0.6 }), 0.32, 0.6);
     return g;
   },
   /* ---- new bag ---- */
   tote: () => {
+    // hangs off the shoulder behind Stash's side, clear of the swinging arm
     const g = grp(null);
-    const canvasT = canvasTex(256, 256, (x, W, H) => { x.fillStyle = '#f5f0e6'; x.fillRect(0, 0, W, H); x.fillStyle = '#10b981'; x.font = '800 54px -apple-system, Arial'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('STASH', W / 2, H * 0.48); x.font = '600 22px -apple-system, Arial'; x.fillText('saved it.', W / 2, H * 0.68); });
-    const bag = mesh(new RoundedBoxGeometry(0.26, 0.28, 0.06, 3, 0.02), [col('#ece4d4', { roughness: 0.95 }), col('#ece4d4', { roughness: 0.95 }), col('#ece4d4', { roughness: 0.95 }), col('#ece4d4', { roughness: 0.95 }), new THREE.MeshPhysicalMaterial({ map: canvasT, roughness: 0.95 }), col('#ece4d4', { roughness: 0.95 })], g, 'item');
-    bag.position.set(0.5, 0.3, 0.1); bag.rotation.set(0, 0.55, 0.05);
-    tube([new THREE.Vector3(0.46, 0.43, 0.2), new THREE.Vector3(0.4, 0.7, 0.24), new THREE.Vector3(0.36, 0.82, 0.05), new THREE.Vector3(0.4, 0.72, -0.18), new THREE.Vector3(0.52, 0.43, 0.0)], 0.014, col('#ece4d4', { roughness: 0.95 }), g, false, 40);
+    const canvasT = canvasTex(256, 288, (x, W, H) => { x.fillStyle = '#f5f0e6'; x.fillRect(0, 0, W, H); x.fillStyle = 'rgba(0,0,0,0.04)'; for (let i = 0; i < W; i += 3) x.fillRect(i, 0, 1, H); drawLogo(x, W / 2, H * 0.4, W * 0.5, { bg: '#0f172a', fg: '#ffffff', dot: '#22c55e' }); x.fillStyle = '#0f172a'; x.font = `800 ${H * 0.13}px 'DM Sans', 'Arial Black', Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('STASH', W / 2, H * 0.8); });
+    const plain = col('#ece4d4', { roughness: 0.95 }), face = new THREE.MeshPhysicalMaterial({ map: canvasT, roughness: 0.95 });
+    const bag = mesh(new RoundedBoxGeometry(0.26, 0.29, 0.06, 3, 0.02), [plain, plain, plain, plain, face, face], g, 'item');
+    bag.position.set(0.42, 0.33, -0.37); bag.rotation.set(0, 0.62, 0.04); bag.updateMatrix();
+    const c0 = new THREE.Vector3(-0.1, 0.13, 0).applyMatrix4(bag.matrix), c1 = new THREE.Vector3(0.1, 0.13, 0).applyMatrix4(bag.matrix); // the handle roots, on the bag's top edge
+    const sp = [[0.34, 0.58, -0.24], [0.3, 0.66, -0.13], [0.2, 0.8, -0.02], [0.27, 0.68, -0.27], [0.35, 0.58, -0.31]].map(([x, y, z]) => snapTo(bodySdf, new THREE.Vector3(x, y, z), 0.02));
+    mesh(strapGeo(bodySdf, sp, { w: 0.034, t: 0.012, off: 0.012, seg: 50 }), plain, g, 'item').userData.underHead = true;
+    tube([c0, c0.clone().lerp(sp[0], 0.5).add(new THREE.Vector3(0, 0.02, 0)), sp[0]], 0.012, plain, g, false, 12); tube([c1, c1.clone().lerp(sp[4], 0.5).add(new THREE.Vector3(0, 0.02, 0)), sp[4]], 0.012, plain, g, false, 12);
     return g;
   },
   /* ---- new glasses ---- */
@@ -1033,6 +1382,9 @@ function watch(band, face, gold) {
   return g;
 }
 
+// Hats are built for the head they sit on: the Baby pod, the Kid head, or the Teen/Grown head with ear pods (only headphones care about those).
+const hatFit = (stage) => (stage === 'baby' ? HEADFIT.baby : stage === 'teen' || stage === 'grown' ? HEADFIT.pods : HEADFIT.full);
+function wornKey(slot, id, stage = stageOf()) { if (slot !== 'hat') return id; const k = hatFit(stage).key; return id + '@' + (k === 'p' && id !== 'headphones' ? 'f' : k); }
 function getBuilt(key, maker) { if (!built.has(key)) { const o = maker(); built.set(key, o); } return built.get(key); }
 function attachOnce(obj, parent) { if (obj.parent !== parent) parent.add(obj); }
 
@@ -1050,7 +1402,7 @@ function applyLook() {
     const id = state.wear[slot]; if (!id || !BUILD[id] || !usable(slot)) continue;
     if (slot === 'top') continue;
     const anchor = { hat: hatAnchor, glasses: glassesAnchor, neck: neckAnchor, hand: armL.holdFix, back: backAnchor, bag: bagAnchor, watch: armR.wrist }[slot];
-    const o = getBuilt(id, BUILD[id]);
+    const o = slot === 'hat' ? getBuilt(wornKey(slot, id, stage), () => BUILD[id](hatFit(stage))) : getBuilt(id, BUILD[id]);
     attachOnce(o, id === 'visor' || id === 'goggles' ? visorHolder : anchor);
     if (id === 'goggles') { o.scale.setScalar(baby ? 0.86 : 1); o.position.set(0, baby ? -0.05 : 0, baby ? -0.02 : 0); }
     o.visible = true;
@@ -1058,7 +1410,7 @@ function applyLook() {
   }
   const heldId = usable('hand') ? state.wear.hand : null;
   const gr = (heldId && GRIPS[heldId]) || { type: 'open' };
-  setGrip(armL, gr.type, gr.r); setGrip(armR, 'open');
+  setGrip(armL, gr.type, gr.r, gr); setGrip(armR, 'open');
   state._held = heldId;
   // top
   let sleeve = null, longSleeve = false;
@@ -1073,7 +1425,8 @@ function applyLook() {
   }
   // shirt sits a bit proud of the body, so neck things move forward
   neckAnchor.position.z = shirt.visible ? 0.035 : 0; neckAnchor.scale.set(shirt.visible ? 1.06 : 1, 1, 1);
-  bagAnchor.position.z = shirt.visible ? 0.03 : 0; bagAnchor.scale.set(shirt.visible ? 1.05 : 1, 1, shirt.visible ? 1.08 : 1);
+  // bags and back things are fitted to the body, so over a top they scale with it and lie on the fabric
+  [bagAnchor, backAnchor].forEach((a) => a.scale.set(shirt.visible ? shirt.scale.x * 1.01 : 1, 1, shirt.visible ? shirt.scale.z * 1.01 : 1));
   // materials
   const sd = shellDef();
   M.shell.metalness = sd.metal ? 0.65 : 0; M.shell.roughness = sd.metal ? 0.25 : sd.gloss ? 0.3 : 0.42;
@@ -1106,7 +1459,6 @@ function applyStage() {
   chest.visible = stage === 'grown' && !shirt.visible;
   headPivot.position.y = baby ? 0.1 : 0.74;
   headG.position.y = baby ? 0.54 : 0.5;
-  hatAnchor.scale.setScalar(baby ? 0.88 : 1);
   if (baby) { glassesAnchor.position.set(0, -0.016, 0.47); glassesAnchor.scale.setScalar(0.76); } else { glassesAnchor.position.set(0, 0.02, 0.5); glassesAnchor.scale.setScalar(1); }
   ledLight.position.z = baby ? 0.8 : 0.85;
   plant.position.set(baby ? 0.2 : 0.27, baby ? 0.08 : 0.12, baby ? 0.4 : 0.42);
@@ -1186,6 +1538,7 @@ const SFX = {
   boot() { [262, 392, 523, 784].forEach((f, i) => tone(f, 0.2, { vol: 0.08, delay: 0.2 + i * 0.13 })); },
   charge() { tone(200, 1.2, { type: 'sawtooth', vol: 0.03, slide: 4.5 }); },
   snore() { tone(130, 0.7, { vol: 0.05, slide: 0.8, attack: 0.2 }); },
+  shutter() { tone(2600, 0.025, { type: 'square', vol: 0.05 }); tone(900, 0.05, { type: 'square', vol: 0.045, delay: 0.05, slide: 0.6 }); },
   giggle() { [700, 820, 700, 900].forEach((f, i) => tone(f, 0.07, { type: 'triangle', vol: 0.06, delay: i * 0.075 })); },
   whoosh() { tone(300, 0.5, { type: 'sine', vol: 0.05, slide: 3 }); },
   slurp() { tone(520, 0.07, { type: 'triangle', vol: 0.025, slide: 1.4 }); },
@@ -1420,7 +1773,8 @@ const ACTIONS = {
     dur: 1.4,
     pose: (u, p, t) => {
       const e = envelope(u, 0.15, 0.3);
-      mixPose(p, { headZ: 0.14 + Math.sin(t * 11) * 0.04, headX: 0.12 }, e);
+      const away = state._held ? -1 : 1; // lean into the pat, away from anything in the hand
+      mixPose(p, { headZ: away * (0.14 + Math.sin(t * 11) * 0.04), headX: 0.12 }, e);
       act.face = 'content';
       if (act.beat(0.32)) { headG.getWorldPosition(tmpV); emit('heart', tmpV.clone().add(new THREE.Vector3(rand(-0.4, 0.4), 0.55, 0.3)), { v: new THREE.Vector3(0, 0.6, 0.1), size: 0.12, life: 1.1, wob: 0.4 }); }
     },
@@ -1437,6 +1791,26 @@ const ACTIONS = {
       const it = built.get('phone'); if (it && it.userData.drawScreen && act.beat(0.08)) it.userData.drawScreen(act.t * 40);
       if (act.once('giggle', u > 0.62)) SFX.giggle();
     },
+  },
+  // a selfie: phone up at arm's length, a peace sign, the flash, then turn the phone round to show the photo
+  selfie: {
+    dur: 4.6,
+    pose: (u, p, t) => {
+      const e = envelope(u, 0.14, 0.16), show = smooth((u - 0.6) / 0.12);
+      // arms are short next to that head, so it's a low selfie from the side: phone up and out, screen turned to the face
+      mixPose(p, { lz: -0.6, lx: -2.39, lez: 0.08, lex: -0.08, headX: -0.1, headZ: -0.1, rz: 1.2, rx: -0.3, rez: 1.6, rex: -0.25 }, e * (1 - show));
+      mixPose(p, { lz: -0.3, lx: -1.3, lez: 0.35, lex: -0.5, headX: 0.04, headZ: -0.08 }, e * show);
+      act.headY = -0.32 * e * (1 - show);
+      act.item = { rx: -0.3 * e * (1 - show), ry: (-2.0 * (1 - show) + Math.PI * show) * e };
+      act.rightUpright = e * (1 - show);
+      setGrip(armR, u > 0.1 && u < 0.6 ? 'peace' : 'open');
+      const ph = built.get('phone'); if (ph && ph.userData.selfie && act.beat(0.06)) ph.userData.selfie(u < 0.5 ? 'view' : u < 0.56 ? 'flash' : 'photo', t);
+      act.face = u < 0.16 ? null : u < 0.48 ? 'big' : u < 0.6 ? 'wink' : u < 0.9 ? 'heart' : null;
+      if (act.once('shutter', u > 0.5)) cameraFlash();
+      if (act.once('photo', u > 0.535)) popPhoto(); // on the action's clock, so a paused scene never fires it late
+      if (act.once('giggle', u > 0.72)) SFX.giggle();
+    },
+    end: () => { const ph = built.get('phone'); if (ph) { ph.userData.took = false; if (ph.userData.drawScreen) ph.userData.drawScreen(0); } },
   },
   // lick the ice cream; the scoops squash a little
   lick: {
@@ -1494,7 +1868,9 @@ const ACTIONS = {
     pose: (u, p) => {
       const droop = smooth(u / 0.7) * (u < 0.72 ? 1 : 0);
       const jolt = u >= 0.72 ? envelope((u - 0.72) / 0.28, 0.1, 0.5) : 0;
-      mixPose(p, { headX: 0.45 * droop - 0.12 * jolt, headZ: 0.12 * droop, lean: 0.04 * droop }, 1);
+      const holding = !!state._held;
+      mixPose(p, { headX: (holding ? 0.34 : 0.45) * droop - 0.12 * jolt, headZ: 0.12 * droop, lean: 0.04 * droop }, 1);
+      if (holding) mixPose(p, { lz: -0.66, lx: 0.08, lez: 0.1, lex: -0.55 }, droop); // a dozing hand sags out to the side, so the head never lands on what it holds
       act.face = u < 0.72 ? 'sleepy' : 'surprised';
       if (act.once('jolt', u > 0.72)) { anim.bounceV += 1.0; SFX.bleep(); }
       if (u < 0.7 && act.beat(1.1)) { headG.getWorldPosition(tmpV); emit('z', tmpV.clone().add(new THREE.Vector3(0.55, 0.45, 0.1)), { v: new THREE.Vector3(0.12, 0.35, 0), size: 0.16, life: 1.8, grow: 0.4, wob: 0.3 }); }
@@ -1526,8 +1902,11 @@ const ACTIONS = {
     },
   },
 };
+// Actions that use the held thing only run while Stash holds that kind of thing (a sip needs a drink).
+const NEEDS = { sip: 'drink', flip: 'coin', tug: 'balloon', scroll: 'phone', selfie: 'phone', lick: 'icecream', shake: 'piggy', read: 'receipt' };
 function startAction(name, force) {
   const a = ACTIONS[name]; if (!a) return false;
+  if (NEEDS[name] && !(state._held && GRIPS[state._held] && GRIPS[state._held].kind === NEEDS[name])) return false;
   if (act.name && !force) return false;
   if (act.name) endAction(true);
   Object.assign(act, { name, t: 0, dur: a.dur, face: null, headY: null, item: null, rightUpright: 0, bob: 0, sway: 0, walkX: 0, facing: 0, step: 0, stepAmp: 0, legX: 0, fired: {}, lastBeat: -1 });
@@ -1537,6 +1916,7 @@ function endAction(quiet) {
   const a = ACTIONS[act.name];
   if (a && a.end && !quiet) a.end();
   Object.assign(act, { name: null, face: null, headY: null, item: null, rightUpright: 0, bob: 0, sway: 0, walkX: 0, facing: 0, stepAmp: 0, legX: 0 });
+  setGrip(armR, 'open');
 }
 act.once = (key, cond) => { if (!cond || act.fired[key]) return false; act.fired[key] = true; return true; };
 act.beat = (every) => { const n = Math.floor(act.t / every); if (n === act.lastBeat) return false; act.lastBeat = n; return true; };
@@ -1550,9 +1930,26 @@ function idleActions() {
   const out = night ? ['nod', 'nod', 'stretch', 'sit'] : ['stretch', 'walk', 'dance', 'sit'];
   const kind = state._held && GRIPS[state._held] ? GRIPS[state._held].kind : null;
   if (kind) out.push(...Array(3).fill({ drink: 'sip', coin: 'flip', balloon: 'tug', phone: 'scroll', icecream: 'lick', piggy: 'shake', receipt: 'read' }[kind]).filter(Boolean));
+  if (kind === 'phone') out.push('selfie', 'selfie');
   if (state.wear.watch) out.push('wrist', 'wrist');
   return out;
 }
+// The camera flash: a burst of light at the phone that lights Stash's face, a blink of the whole picture, and the photo pops out.
+const flashLight = new THREE.PointLight(0xffffff, 0, 2.6, 2); scene.add(flashLight);
+function cameraFlash() {
+  const ph = built.get('phone'); if (!ph) return;
+  ph.getWorldPosition(tmpV); flashLight.position.copy(tmpV); anim.camFlash = 1; SFX.shutter();
+  emit('glow', tmpV.clone(), { size: 0.9, life: 0.28, add: true, color: 0xffffff });
+  for (let i = 0; i < 6; i++) emit('spark', tmpV.clone(), { v: new THREE.Vector3(rand(-0.6, 0.6), rand(-0.3, 0.6), rand(0, 0.5)), size: 0.06, life: 0.45, add: true, drag: 3 });
+  const face = document.createElement('canvas'); face.width = 192; face.height = 130; drawFace(face.getContext('2d'), 192, 130, { expr: 'wink', col: ledHex(), glow: 0.9, t: anim.t });
+  TEX._photo = canvasTex(220, 260, (x, W, H) => {
+    x.fillStyle = '#f8fafc'; rr(x, 0, 0, W, H, 10); x.fill();
+    const gr = x.createLinearGradient(0, 14, 0, 196); gr.addColorStop(0, '#38bdf8'); gr.addColorStop(1, '#a78bfa'); x.fillStyle = gr; x.fillRect(14, 14, W - 28, 182);
+    x.fillStyle = '#e2e8f0'; rr(x, 40, 44, W - 80, 120, 40); x.fill(); x.drawImage(face, 50, 62, W - 100, 82);
+    x.fillStyle = '#0f172a'; x.font = '700 22px -apple-system, Arial'; x.textAlign = 'center'; x.fillText('me + my stash', W / 2, 232);
+  });
+}
+function popPhoto() { const ph = built.get('phone'); if (!ph || !TEX._photo) return; ph.getWorldPosition(tmpV); emit('_photo', tmpV.clone().add(new THREE.Vector3(0, 0.1, 0.1)), { v: new THREE.Vector3(0.12, 0.42, 0.2), size: 0.34, aspect: 220 / 260, life: 2.2, drag: 1.2, wob: 0.12 }); }
 function bubble() {
   const it = state._held && built.get(state._held); if (!it) return;
   it.getWorldPosition(tmpV); emit('glow', tmpV.clone().add(new THREE.Vector3(rand(-0.03, 0.03), 0.16, 0.02)), { v: new THREE.Vector3(0, 0.25, 0), size: 0.03, life: 0.6, add: true, color: 0xffffff });
@@ -1616,7 +2013,8 @@ function react(part, point) {
   if (part === 'item') {
     // tapping the thing in Stash's hand makes Stash use it
     const kind = state._held && GRIPS[state._held] ? GRIPS[state._held].kind : null;
-    const use = { drink: 'sip', coin: 'flip', balloon: 'tug', phone: 'scroll', icecream: 'lick', piggy: 'shake', receipt: 'read' }[kind];
+    let use = { drink: 'sip', coin: 'flip', balloon: 'tug', phone: 'selfie', icecream: 'lick', piggy: 'shake', receipt: 'read' }[kind];
+    if (kind === 'phone') use = (anim.phoneTaps = (anim.phoneTaps || 0) + 1) % 2 ? 'selfie' : 'scroll'; // selfie, then a scroll, then a selfie…
     if (use && isHeldPart(point) && startAction(use, true)) return;
     anim.bounceV += 0.8; SFX.pick(); burst('star', 5); return;
   }
@@ -1745,6 +2143,8 @@ function update(dt) {
   M.leg.color.lerp(dead ? tmpCol4.set(DEAD_SHELL.shade) : lookTargets.leg, 1 - Math.exp(-6 * dt));
   const led = effectiveLed();
   ledCol.set(led);
+  if (anim.camFlash > 0) { anim.camFlash = Math.max(0, anim.camFlash - dt * 4.5); }
+  flashLight.intensity = (anim.camFlash || 0) * 9; renderer.toneMappingExposure = 0.86 + (anim.camFlash || 0) * 0.55;
   let ledI = stage === 'grown' ? 2.6 : 1.6; if (L === 'low') ledI = 0.8; if (dead) ledI = 0; if (anim.flash > 0) ledI += anim.flash * 6;
   if (L === 'critical') { if (Math.random() < 0.08) anim.flicker = rand(0.15, 1); else anim.flicker = damp(anim.flicker, 1, 4, dt); ledI *= anim.flicker; }
   M.led.emissive.copy(ledCol); M.led.emissiveIntensity = ledI;
@@ -1853,9 +2253,19 @@ function sdRoundBox(p, half, r) {
   const ox = Math.max(qx, 0), oy = Math.max(qy, 0), oz = Math.max(qz, 0);
   return Math.sqrt(ox * ox + oy * oy + oz * oz) + Math.min(Math.max(qx, Math.max(qy, qz)), 0) - r;
 }
-function clipReport(slots = ['hand']) {
+const sdCapsule = (p, r, L) => Math.hypot(p.x, p.y - clamp(p.y, -L / 2, L / 2), p.z) - r;
+function clipReport(slots = ['hand'], o = {}) {
   scene.updateMatrixWorld(true);
   const solids = [];
+  // the holding hand: palm, knuckle, three curled fingers (partial tori) and the thumb
+  if (o.hand) {
+    const a = armL, unit = (sc) => (p) => (p.length() - 1) * Math.min(sc.x, sc.y, sc.z);
+    solids.push({ name: 'palm', m: a.palm, sdf: unit(a.palm.scale) });
+    a.fingers.children.forEach((f, i) => { const { radius: R, tube: T, arc } = f.geometry.parameters; solids.push({ name: 'finger' + i, m: f, sdf: (p) => { let th = Math.atan2(p.y, p.x); if (th < 0) th += Math.PI * 2; if (th <= arc) return Math.hypot(Math.hypot(p.x, p.y) - R, p.z) - T; return Math.min(Math.hypot(p.x - R, p.y, p.z), Math.hypot(p.x - R * Math.cos(arc), p.y - R * Math.sin(arc), p.z)) - T; } }); });
+    solids.push({ name: 'thumb', m: a.thumb.children[0], sdf: (p) => sdCapsule(p, 0.024, 0.036) });
+  }
+  // the arms too (upper arm and forearm capsules), for things worn on the body
+  if (o.arms) [armL, armR].forEach((a, k) => { solids.push({ name: 'upper' + k, m: a.upper, sdf: (p) => sdCapsule(p, 0.074, 0.12) }); solids.push({ name: 'fore' + k, m: a.fore, sdf: (p) => sdCapsule(p, 0.068, 0.1) }); });
   const baby = stageOf() === 'baby';
   if (baby) solids.push({ name: 'head', m: podShell, sdf: (p) => sdRoundBox(p, [0.56, 0.54, 0.49], 0.48) });
   else {
@@ -1863,25 +2273,28 @@ function clipReport(slots = ['hand']) {
     solids.push({ name: 'body', m: body, sdf: (p) => sdRoundBox(p, [0.4, 0.3, 0.31], 0.24) });
     pods.forEach((pd, i) => { if (visibleChain(pd)) solids.push({ name: 'pod' + i, m: pd, sdf: (p) => p.length() - 0.135 }); });
   }
-  const out = []; const inv = new THREE.Matrix4(); const v = new THREE.Vector3();
+  const out = []; const inv = new THREE.Matrix4(); const v = new THREE.Vector3(); const gaps = {};
   for (const slotId of slots) {
-    const id = state.wear[slotId]; if (!id || !built.has(id)) continue;
-    const obj = built.get(id); if (!visibleChain(obj)) continue;
+    const id = state.wear[slotId]; const key = wornKey(slotId, id); if (!id || !built.has(key)) continue;
+    const obj = built.get(key); if (!visibleChain(obj)) continue;
     let worst = null;
     obj.traverse((m) => {
       if (!m.isMesh || !m.visible || !m.geometry || !m.geometry.attributes.position) return;
       const pos = m.geometry.attributes.position;
       for (const s of solids) {
+        if (m.userData.underHead && s.name === 'head') continue;
         inv.copy(s.m.matrixWorld).invert();
         for (let i = 0; i < pos.count; i += 2) {
           v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld).applyMatrix4(inv);
           const d = s.sdf(v);
-          if (d < -0.004 && (!worst || d < worst.depth)) worst = { item: id, part: s.name, depth: +d.toFixed(3) };
+          if (d < -(o.tol ?? 0.004) && (!worst || d < worst.depth)) worst = { item: id, part: s.name, depth: +d.toFixed(3) };
+          if (o.gaps && d < (gaps[s.name] ?? 9)) gaps[s.name] = d;
         }
       }
     });
     if (worst) out.push(worst);
   }
+  if (o.gaps) return { out, gaps: Object.fromEntries(Object.entries(gaps).map(([k, d]) => [k, +d.toFixed(3)])) };
   return out;
 }
 // Steps the animation without drawing, for tests.
@@ -1909,7 +2322,7 @@ function setLookFromHost(look, o = {}) {
     // a new thing gets shown off: held things get used, worn things get a twirl
     if (o.slot && state.wear[o.slot] && state.life === 'ok' && stageOf() !== 'baby') {
       const kind = o.slot === 'hand' && GRIPS[state.wear.hand] ? GRIPS[state.wear.hand].kind : null;
-      const use = { drink: 'sip', coin: 'flip', balloon: 'tug', phone: 'scroll', icecream: 'lick', piggy: 'shake', receipt: 'read' }[kind];
+      const use = { drink: 'sip', coin: 'flip', balloon: 'tug', phone: 'selfie', icecream: 'lick', piggy: 'shake', receipt: 'read' }[kind];
       setTimeout(() => startAction(use || (o.slot === 'watch' ? 'wrist' : 'admire'), true), 700);
     }
     if (state.wear.back === 'jetpack' && o.slot === 'back') SFX.whoosh();
@@ -1956,7 +2369,7 @@ window.StashScene = {
   drawFace, ledHex, state,
   debug: {
     clipReport, simulate, setStatus, setLookFromHost, focusOn, built, act, startAction: (n) => startAction(n, true),
-    render: () => draw(), ACTIONS,
+    render: () => draw(), ACTIONS, GRIPS, NEEDS, armL, setGrip, applyLook,
     bloom: (on) => { if (!on) { composer = null; bloomComposer = null; } return !!composer; },
     pause: (on) => handle({ type: "pause", on: !!on }),
     cam: () => ({ pos: camera.position.toArray().map((v) => +v.toFixed(2)), target: controls.target.toArray().map((v) => +v.toFixed(2)), baseDist, min: controls.minDistance }),

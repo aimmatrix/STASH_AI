@@ -65,8 +65,8 @@ describe('Stash catalogue', () => {
         for (const s of SLOTS) expect(WEAR[s.id].map((i) => i.id).sort()).toEqual((w[s.id] ?? []).sort());
         expect(Object.keys(w).sort()).toEqual(SLOTS.map((s) => s.id).sort());
         for (const s of SLOTS) for (const i of WEAR[s.id]) {
-            // tops are prints on the shirt (TOPS); everything else is a built mesh (BUILD)
-            expect(scene).toMatch(s.id === 'top' ? new RegExp(`\\b${i.id}: \\{ base:`) : new RegExp(`\\b${i.id}: \\(\\) =>`));
+            // tops are prints on the shirt (TOPS); everything else is a built mesh (BUILD); hats take the head they fit
+            expect(scene).toMatch(s.id === 'top' ? new RegExp(`\\b${i.id}: \\{ base:`) : new RegExp(`\\b${i.id}: \\((hd = HEADFIT\\.full)?\\) =>`));
         }
     });
 
