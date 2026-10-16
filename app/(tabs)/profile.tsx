@@ -687,6 +687,12 @@ export default function Profile() {
                     </>
                 ) : null}
 
+                {/* Stash the pet. Where it lives on Home is not decided yet, so it starts here. */}
+                <Section title="Your pet" />
+                <Card>
+                    <Row ph-label="profile.stash-pet" label="Stash" value={translateUiString('Points and dress-up')} onPress={() => router.push('/stash' as never)} testID="profile-row-stash-pet" last />
+                </Card>
+
                 {/* Money */}
                 <Section title="Money" />
                 <Card>

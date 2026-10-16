@@ -58,7 +58,8 @@
     "profile": "settings",
     "other": "other",
     "checkins": "ai",
-    "platform": "platform"
+    "platform": "platform",
+    "stash_pet": "engagement"
   },
   "events": {
     "onboarding_started": "onboarding",
@@ -385,7 +386,16 @@
     "debt_payment_logged": "debts",
     "debt_strategy_changed": "debts",
     "faq_opened": "profile",
-    "faq_question_opened": "profile"
+    "faq_question_opened": "profile",
+    "stash_opened": "stash_pet",
+    "stash_points_earned": "stash_pet",
+    "stash_item_bought": "stash_pet",
+    "stash_tab_opened": "stash_pet",
+    "stash_tapped": "stash_pet",
+    "stash_battery_state": "stash_pet",
+    "stash_shut_down": "stash_pet",
+    "stash_rebooted": "stash_pet",
+    "stash_gym": "stash_pet"
   },
   "screens": [
     [
@@ -695,6 +705,10 @@
     [
       "/web-audit",
       "scanner"
+    ],
+    [
+      "/stash",
+      "stash_pet"
     ]
   ],
   "screensIgnored": [

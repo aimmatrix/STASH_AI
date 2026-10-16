@@ -24,6 +24,7 @@ import { LANGUAGE_REPAIR_TRANSLATIONS } from './languageRepairStrings';
 // contents are identical to the previous eager version.
 
 import { RELEASE_CHECK_TRANSLATIONS } from './releaseCheckStrings';
+import { STASH_PET_TRANSLATIONS } from './stashPetStrings';
 import { LANGUAGES, type LanguageCode } from './languages';
 import { EN_STRINGS, STRINGS } from './strings';
 import { BULK_TRANSLATIONS } from './bulkStrings';
@@ -413,6 +414,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Save screen and the optional username step after sign-up. Only new sources.
     Object.assign(table, ONBOARDING_IDENTITY_TRANSLATIONS[code]);
     Object.assign(table, USERNAME_STEP_TRANSLATIONS[code]);
+    // Stash, the money pet (2026-10-16): screen, shop item names, Profile row. Only new sources.
+    Object.assign(table, STASH_PET_TRANSLATIONS[code]);
     return table;
 }
 

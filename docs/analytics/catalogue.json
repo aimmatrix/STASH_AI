@@ -556,6 +556,7 @@
             "atlas_affordability_card",
             "statement_import_offer",
             "statement_switch",
+            "stash_pet",
             "unknown"
           ]
         },
@@ -901,6 +902,7 @@
             "atlas_affordability_card",
             "statement_import_offer",
             "statement_switch",
+            "stash_pet",
             "unknown"
           ]
         },
@@ -1762,6 +1764,291 @@
       ],
       "since": 2,
       "status": "canonical"
+    },
+    "stash_battery_state": {
+      "decision": "How often people let the battery drain; whether nudges recover them",
+      "evidence": "system",
+      "fires_on": "The Stash screen saw the battery move to a new state.",
+      "props": {
+        "battery": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "ok",
+            "low",
+            "glitch",
+            "critical",
+            "dead"
+          ]
+        },
+        "days": {
+          "max": 7,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "stash_gym": {
+      "decision": "Do people spend points working off their eating-out habit, and does eating out then fall",
+      "evidence": "observed",
+      "fires_on": "The server confirmed a gym session (25 points, once a day).",
+      "props": {
+        "meals_out": {
+          "max": 200,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "stage": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "baby",
+            "kid",
+            "teen",
+            "grown"
+          ]
+        },
+        "workout": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "weights",
+            "bench",
+            "pilates",
+            "treadmill",
+            "star_jumps"
+          ]
+        }
+      },
+      "questions": [
+        "Q3",
+        "Q5"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "stash_item_bought": {
+      "decision": "Which items and prices people want; candidates for Pro-only items",
+      "evidence": "observed",
+      "fires_on": "The server confirmed a purchase.",
+      "props": {
+        "cost_points": {
+          "max": 100000,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "item_id": {
+          "flags": "",
+          "maxLen": 24,
+          "re": "^[a-z0-9_]{1,24}$",
+          "req": true,
+          "t": "code"
+        },
+        "kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "shell",
+            "led",
+            "face",
+            "hat",
+            "top",
+            "neck",
+            "hand",
+            "back",
+            "bag",
+            "glasses",
+            "watch"
+          ]
+        },
+        "stage": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "baby",
+            "kid",
+            "teen",
+            "grown"
+          ]
+        }
+      },
+      "questions": [
+        "Q5"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "stash_opened": {
+      "decision": "Is the pet a daily reason to open the app (return rate of pet viewers vs not)",
+      "evidence": "exposure",
+      "fires_on": "The Stash screen showed a pet state (once per screen visit).",
+      "props": {
+        "battery": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "ok",
+            "low",
+            "glitch",
+            "critical",
+            "dead"
+          ]
+        },
+        "first": {
+          "t": "bool"
+        },
+        "points": {
+          "max": 1000000,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "stage": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "baby",
+            "kid",
+            "teen",
+            "grown"
+          ]
+        }
+      },
+      "questions": [
+        "Q5"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "stash_points_earned": {
+      "decision": "Earning rates vs prices; which habits the pet actually drives",
+      "evidence": "system",
+      "fires_on": "A sync paid out points (one event per reason), shown on the Stash screen.",
+      "props": {
+        "points": {
+          "max": 10000,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "reason": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "welcome",
+            "daily_log",
+            "goal_deposit",
+            "week_under_budget"
+          ]
+        }
+      },
+      "questions": [
+        "Q3",
+        "Q5"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "stash_rebooted": {
+      "decision": "Do rebooted users come back; is losing all points too harsh",
+      "evidence": "observed",
+      "fires_on": "The server confirmed a reboot.",
+      "props": {
+        "points_lost": {
+          "max": 1000000,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        },
+        "reboots": {
+          "max": 1000,
+          "min": 1,
+          "req": true,
+          "t": "int"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "stash_shut_down": {
+      "decision": "Is the 7-day shutdown too harsh (shut-downs vs reboots vs churn)",
+      "evidence": "system",
+      "fires_on": "The Stash screen first showed a shut-down pet.",
+      "props": {
+        "reboots": {
+          "max": 1000,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        }
+      },
+      "questions": [
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "stash_tab_opened": {
+      "decision": "Which parts of the pet screen get used",
+      "evidence": "observed",
+      "fires_on": "A tab on the Stash screen was tapped.",
+      "props": {
+        "tab": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "today",
+            "wear",
+            "colour",
+            "face",
+            "light"
+          ]
+        }
+      },
+      "questions": [
+        "Q2"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "stash_tapped": {
+      "decision": "Do people play with the pet itself",
+      "evidence": "observed",
+      "fires_on": "Stash was tapped in the 3D scene.",
+      "props": {
+        "part": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "head",
+            "body",
+            "arm",
+            "antenna",
+            "slot",
+            "item",
+            "plant",
+            "leg"
+          ]
+        }
+      },
+      "questions": [
+        "Q5"
+      ],
+      "since": 2,
+      "status": "canonical"
     }
   },
   "changelog": [
@@ -2354,6 +2641,107 @@
       "kind": "added",
       "removed_props": [],
       "schema": 2
+    },
+    {
+      "added_props": [
+        "stage",
+        "battery",
+        "points",
+        "first"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_opened",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "reason",
+        "points"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_points_earned",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "kind",
+        "item_id",
+        "cost_points",
+        "stage"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_item_bought",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "tab"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_tab_opened",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "part"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_tapped",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "battery",
+        "days"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_battery_state",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "reboots"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_shut_down",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "points_lost",
+        "reboots"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_rebooted",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "stage",
+        "workout",
+        "meals_out"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_gym",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
     }
   ],
   "legacy_changed": [
@@ -2821,6 +3209,7 @@
         "atlas_affordability_card",
         "statement_import_offer",
         "statement_switch",
+        "stash_pet",
         "unknown"
       ]
     },

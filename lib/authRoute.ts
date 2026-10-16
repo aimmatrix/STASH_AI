@@ -29,6 +29,8 @@
  * like anyone else. The way someone reaches login deliberately is by being
  * signed out first — see handleLogIn in PlanOnboardingFlow.
  */
+import { STASH_PET_DEMO } from './stashPet/demoServer';
+
 const PRE_ONBOARDING_AUTH_ROUTES = new Set([
     'onboarding',
     'login',
@@ -83,6 +85,8 @@ export function decideAuthRoute({
     const inOnboarding = inAuthGroup && route === 'onboarding';
 
     if (SELF_MANAGED_ROUTES.has(group)) return null;
+    // DEV ONLY: the Stash pet demo (EXPO_PUBLIC_STASH_PET_DEMO) shows the pet with no account.
+    if (STASH_PET_DEMO && group === 'stash') return null;
     if (inAuthGroup && SELF_MANAGED_AUTH_ROUTES.has(route)) return null;
 
     // An anonymous session (created by the plan flow's statement scan) is NOT a
