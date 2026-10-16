@@ -743,12 +743,22 @@ const TOPS = {
   denim: { base: '#3b6ea5', sleeve: '#3b6ea5', long: true, hem: '#284f78', all: (x, W, H) => { x.strokeStyle = 'rgba(255,255,255,0.08)'; x.lineWidth = 2; for (let i = -H; i < W; i += 6) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + H, H); x.stroke(); } }, front: (x, W, H) => { x.strokeStyle = '#f59e0b'; x.setLineDash([6, 5]); x.lineWidth = 3; [[0.28, 0.25], [0.6, 0.25]].forEach(([px, py]) => { x.strokeRect(W * px, H * py, W * 0.12, H * 0.2); }); x.beginPath(); x.moveTo(W * 0.5, 0); x.lineTo(W * 0.5, H); x.stroke(); x.setLineDash([]); x.fillStyle = '#d1d5db'; [0.2, 0.45, 0.7].forEach((ty) => { x.beginPath(); x.arc(W * 0.52, H * ty, 6, 0, 7); x.fill(); }); } },
   football: { base: '#16a34a', sleeve: '#f8fafc', hem: '#f8fafc', all: (x, W, H) => { x.fillStyle = '#15803d'; for (let i = 0; i < W; i += 40) x.fillRect(i, 0, 20, H); }, front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.font = `800 ${H * 0.55}px -apple-system, Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('10', W * 0.5, H * 0.5); }, back: (x, W, H) => { x.fillStyle = '#f8fafc'; x.font = `800 ${H * 0.25}px -apple-system, Arial`; x.textAlign = 'center'; x.fillText('STASH', W / 2, H * 0.3); x.font = `800 ${H * 0.5}px -apple-system, Arial`; x.fillText('10', W / 2, H * 0.75); } },
   tiedye: { base: '#f472b6', sleeve: '#f472b6', hem: '#be185d', all: (x, W, H) => { const cs = ['#f472b6', '#fde047', '#60a5fa', '#a78bfa', '#34d399']; for (let r = Math.max(W, H); r > 0; r -= 18) { x.fillStyle = cs[Math.floor(r / 18) % cs.length]; x.beginPath(); for (let a = 0; a < Math.PI * 2; a += 0.1) { const rr2 = r + Math.sin(a * 6 + r * 0.05) * 10; x.lineTo(W / 2 + Math.cos(a) * rr2, H * 0.45 + Math.sin(a) * rr2 * 0.8); } x.fill(); } } },
-  // the founder's jacket: a plain black zip jacket with the Stash mark on the chest and a big one on the back
-  founderjacket: { base: '#111418', sleeve: '#111418', long: true, hem: '#050608', extra: 'founder_collar',
+  // the founder's jacket: black faux leather, worn open down the middle (Stash's chest shows through), the Stash mark on the chest and back
+  founderjacket: { base: '#15120f', sleeve: '#15120f', long: true, hem: '#0b0907', extra: 'founder_collar', leather: true, open: 0.125,
+    all: (x, W, H) => { // a fine grain and a few soft creases
+      const rnd = mulberry(11);
+      for (let i = 0; i < 2600; i++) { x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.25)'; x.fillRect(rnd() * W, rnd() * H, 1.5, 1.5); }
+      x.strokeStyle = 'rgba(255,255,255,0.05)'; x.lineWidth = 2; for (let i = 0; i < 9; i++) { const y = rnd() * H, x0 = rnd() * W; x.beginPath(); x.moveTo(x0, y); x.quadraticCurveTo(x0 + 30, y - 6, x0 + 60 + rnd() * 40, y + 2); x.stroke(); }
+    },
     front: (x, W, H) => {
-      x.strokeStyle = '#64748b'; x.lineWidth = 4; x.beginPath(); x.moveTo(W * 0.5, 0); x.lineTo(W * 0.5, H); x.stroke(); // the zip
-      x.fillStyle = '#94a3b8'; rr(x, W * 0.49, H * 0.08, W * 0.02, H * 0.08, 3); x.fill(); // its pull
-      drawLogo(x, W * 0.32, H * 0.36, H * 0.32, { fg: '#ffffff', dot: '#22c55e' });
+      // the open edges, each with a turned-back lapel at the top
+      [-1, 1].forEach((sd) => {
+        const e = W * (0.5 + sd * 0.125);
+        x.fillStyle = '#0b0907'; x.beginPath(); x.moveTo(e, 0); x.lineTo(e + sd * W * 0.16, 0); x.lineTo(e + sd * W * 0.03, H * 0.42); x.lineTo(e, H * 0.46); x.closePath(); x.fill();
+        x.strokeStyle = 'rgba(255,255,255,0.12)'; x.lineWidth = 2; x.beginPath(); x.moveTo(e + sd * W * 0.16, 0); x.lineTo(e + sd * W * 0.03, H * 0.42); x.stroke();
+        x.strokeStyle = '#6b7280'; x.lineWidth = 3; x.setLineDash([5, 4]); x.beginPath(); x.moveTo(e + sd * 6, H * 0.46); x.lineTo(e + sd * 6, H); x.stroke(); x.setLineDash([]); // the open zip
+      });
+      drawLogo(x, W * 0.27, H * 0.62, H * 0.3, { fg: '#ffffff', dot: '#22c55e' });
     },
     back: (x, W, H) => { drawLogo(x, W / 2, H * 0.42, H * 0.5, { fg: '#ffffff', dot: '#22c55e' }); } },
   suit: { base: '#111827', sleeve: '#111827', long: true, hem: '#030712', front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.beginPath(); x.moveTo(W * 0.38, 0); x.lineTo(W * 0.62, 0); x.lineTo(W * 0.5, H * 0.72); x.closePath(); x.fill(); x.fillStyle = '#dc2626'; x.beginPath(); x.moveTo(W * 0.47, H * 0.04); x.lineTo(W * 0.53, H * 0.04); x.lineTo(W * 0.545, H * 0.5); x.lineTo(W * 0.5, H * 0.62); x.lineTo(W * 0.455, H * 0.5); x.closePath(); x.fill(); x.strokeStyle = '#374151'; x.lineWidth = 5; x.beginPath(); x.moveTo(W * 0.36, 0); x.lineTo(W * 0.48, H * 0.75); x.moveTo(W * 0.64, 0); x.lineTo(W * 0.52, H * 0.75); x.stroke(); x.fillStyle = '#4b5563'; [0.8, 0.92].forEach((t) => { x.beginPath(); x.arc(W * 0.5, H * t, 7, 0, 7); x.fill(); }); } }
@@ -758,7 +768,8 @@ function star(x, cx, cy, R, r) { x.beginPath(); for (let i = 0; i < 10; i++) { c
 const shirtMatCache = new Map();
 // The visible part of a top runs from just under the chin to the hem, so squeeze prints into that band.
 function fitPrint(x, H, draw) { x.save(); x.translate(0, H * 0.1); x.scale(1, 0.68); draw(); x.restore(); }
-function setFabric(m, on) {
+function setFabric(m, on, leather) {
+  if (on && leather) { if (m.roughness !== 0.34) { m.roughness = 0.34; m.clearcoat = 0.55; m.sheen = 0.08; m.needsUpdate = true; } return; }
   const r = on ? 0.78 : 0.42, c = on ? 0.04 : 0.6, sh = on ? 0.22 : 0;
   if (m.roughness === r && m.sheen === sh) return;
   m.roughness = r; m.clearcoat = c; m.sheen = sh; m.sheenColor = new THREE.Color('#ffffff'); m.sheenRoughness = 0.6; m.needsUpdate = true;
@@ -773,6 +784,11 @@ function shirtMaterials(id0, def, aspect = 1) {
   const front = new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => { if (def.all) def.all(x, W, H); if (def.front) fitPrint(x, H, () => squeeze(x, W, () => def.front(x, W, H))); }), ...o });
   const back = def.back ? new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => fitPrint(x, H, () => squeeze(x, W, () => def.back(x, W, H)))), ...o }) : side;
   const mats = [side, side, side, side, front, back];
+  if (def.leather) mats.forEach((m) => { m.roughness = 0.34; m.clearcoat = 0.55; m.clearcoatRoughness = 0.35; m.sheen = 0.08; });
+  if (def.open) { // worn open: the front has a gap down the middle, and the body shows through
+    front.alphaMap = canvasTex(256, 8, (x, W, H) => { x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.fillStyle = '#000'; x.fillRect(W * (0.5 - def.open), 0, W * def.open * 2, H); });
+    front.alphaTest = 0.5; front.side = THREE.DoubleSide; // the inside of the jacket shows at the edges
+  }
   shirtMatCache.set(id, mats); return mats;
 }
 
@@ -1012,13 +1028,12 @@ const BUILD = {
     return g;
   },
   cap: (hd = HEADFIT.full) => makeCap(hd, { crown: '#2563eb', seam: '#1e40af', brim: '#1e3a8a', logo: { fg: '#ffffff', dot: '#4ade80' } }),
-  // the founder's cap: a black Stash AI cap worn backwards (brim at the back, the strap and STASH AI over the screen)
+  // the founder's cap: a black Stash cap worn backwards (brim at the back, the strap and the Stash mark over the screen)
   foundercap: (hd = HEADFIT.full) => makeCap(hd, { crown: '#0d0f12', seam: '#1f2937', brim: '#08090b', logo: { fg: '#ffffff', dot: '#22c55e' }, backward: true, edge: '#22c55e',
-    extra: (x, W, H) => { // the back of the cap faces forward: the strap opening, with STASH AI above it
+    extra: (x, W, H) => { // the back of the cap faces forward: the strap opening, with the mark above it
       x.fillStyle = '#050608'; x.beginPath(); x.ellipse(W * 0.5, H, W * 0.055, H * 0.3, 0, Math.PI, 0); x.fill();
       x.fillStyle = '#374151'; rr(x, W * 0.43, H * 0.84, W * 0.14, H * 0.07, 6); x.fill(); x.fillStyle = '#9ca3af'; [0.455, 0.48, 0.505, 0.53].forEach((u) => { x.beginPath(); x.arc(W * u, H * 0.875, 3.5, 0, 7); x.fill(); }); // snapback
-      x.save(); x.translate(W * 0.5, H * 0.56); x.scale(0.62, 1); drawLogo(x, -H * 0.5, 0, H * 0.38, { fg: '#ffffff', dot: '#22c55e' }); x.restore();
-      x.fillStyle = '#ffffff'; x.font = `800 ${H * 0.27}px 'DM Sans', 'Arial Black', Arial, sans-serif`; x.textAlign = 'left'; x.textBaseline = 'middle'; x.save(); x.translate(W * 0.5 - H * 0.2, H * 0.57); x.scale(0.62, 1); x.fillText('STASH AI', 0, 0); x.restore();
+      x.save(); x.translate(W * 0.5, H * 0.52); x.scale(0.62, 1); drawLogo(x, 0, 0, H * 0.42, { fg: '#ffffff', dot: '#22c55e' }); x.restore();
     } }),
   bucket: (hd = HEADFIT.full) => {
     const g = grp(null, 0, -hd.half[1], 0), st = hd.screenTop;
@@ -1327,7 +1342,7 @@ const BUILD = {
     const bridge = mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.12, 8), frame, g, 'item'); bridge.rotation.z = Math.PI / 2; bridge.position.set(0, 0.03, 0.05);
     return g;
   },
-  founder_collar: () => { const h = mesh(new THREE.TorusGeometry(0.31, 0.06, 14, 40), col('#050605', { roughness: 0.35, clearcoat: 0.6 }), null, 'item'); h.rotation.x = Math.PI / 2; h.position.set(0, 0.77, 0.01); h.scale.set(1.2, 1.05, 1); return h; },
+  founder_collar: () => { const gap = 0.55; const h = mesh(new THREE.TorusGeometry(0.31, 0.06, 14, 40, Math.PI * 2 - gap * 2), col('#15120f', { roughness: 0.34, clearcoat: 0.55 }), null, 'item'); h.rotation.set(Math.PI / 2, 0, Math.PI / 2 + gap); h.position.set(0, 0.77, 0.01); h.scale.set(1.2, 1.05, 1); return h; }, // open at the front, like the jacket
   puffer_collar: () => { const h = mesh(new THREE.TorusGeometry(0.31, 0.075, 16, 40), col('#0ea5e9', { roughness: 0.4, clearcoat: 0.7 }), null, 'item'); h.rotation.x = Math.PI / 2; h.position.set(0, 0.77, 0.01); h.scale.set(1.2, 1.05, 1); return h; },
   /* ---- new neck things (bodyG) ---- */
   medal: () => {
@@ -1566,7 +1581,7 @@ function applyLook() {
   if (topId) {
     const def = TOPS[topId];
     shirt.material = shirtMaterials('t:' + topId, def, shirt.userData.aspect || 1); shirt.visible = true; sleeve = def.sleeve; longSleeve = !!def.long;
-    hem.material.color.set(def.hem || mixHex(def.base, '#000000', 0.3)); hem.visible = true;
+    hem.material.color.set(def.hem || mixHex(def.base, '#000000', 0.3)); hem.visible = !def.open; // an open jacket has no band across the front
     if (topId === 'hoodie') { const hood = getBuilt('hoodie_hood', BUILD.hoodie_hood); attachOnce(hood, bodyG); hood.visible = true; }
     if (def.extra && BUILD[def.extra]) { const ex = getBuilt(def.extra, BUILD[def.extra]); attachOnce(ex, bodyG); ex.visible = true; }
     shirt.scale.set(def.puffy ? 1.08 : 1.045, def.puffy ? 1.05 : 1.035, def.puffy ? 1.1 : 1.06);
@@ -1582,7 +1597,8 @@ function applyLook() {
   lookTargets.shell.set(sd.shell); lookTargets.shade.set(sd.shade);
   lookTargets.sleeve = new THREE.Color(sleeve || sd.shell);
   lookTargets.fore = new THREE.Color(longSleeve ? sleeve : sd.shell); lookTargets.longSleeve = longSleeve;
-  setFabric(M.sleeve, !!sleeve); setFabric(M.fore, longSleeve);
+  const leather = !!(topId && TOPS[topId].leather);
+  setFabric(M.sleeve, !!sleeve, leather); setFabric(M.fore, longSleeve, leather);
   const k = sleeve ? 1.13 : 1, k2 = longSleeve ? 1.1 : 1; state._armK = { k, k2 }; // arm thickness; saving thickens it further in updateBody
   [armL, armR].forEach((a) => { a.upper.scale.set(k, 1, k); a.fore.scale.set(k2, 1, k2); });
   lookTargets.leg = new THREE.Color(sd.shade);
@@ -1606,7 +1622,7 @@ function applyStage() {
   if (baby) { stalk.scale.y = 0.45; stalk.position.y = 0.063; tip.position.y = 0.15; tip.scale.setScalar(0.75); }
   else { stalk.scale.y = 1; stalk.position.y = 0.14; tip.position.y = 0.3; tip.scale.setScalar(1); }
   halo.visible = stage === 'grown' && state.life !== 'dead';
-  chest.visible = stage === 'grown' && !shirt.visible;
+  chest.visible = stage === 'grown' && (!shirt.visible || !!(TOPS[state.wear.top] && TOPS[state.wear.top].open)); // shows through an open jacket
   headPivot.position.y = baby ? 0.1 : 0.74;
   headG.position.y = baby ? 0.54 : 0.5;
   if (baby) { glassesAnchor.position.set(0, -0.016, 0.47); glassesAnchor.scale.setScalar(0.76); } else { glassesAnchor.position.set(0, 0.02, 0.5); glassesAnchor.scale.setScalar(1); }
