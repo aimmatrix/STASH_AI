@@ -363,19 +363,19 @@ try {
 }
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.02;
+renderer.toneMappingExposure = 0.86;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 60);
-camera.position.set(0.9, 1.5, 5);
+camera.position.set(0.9, 1.3, 5);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true; controls.dampingFactor = 0.08; controls.enablePan = false;
 controls.rotateSpeed = 0.75; controls.zoomSpeed = 0.8;
 controls.minPolarAngle = 0.28; controls.maxPolarAngle = Math.PI * 0.54;
-controls.target.set(0, 0.92, 0);
+controls.target.set(0, 0.9, 0);
 
 const hemi = new THREE.HemisphereLight(0xdde8ff, 0x1a2338, 0.85); scene.add(hemi);
 const key = new THREE.DirectionalLight(0xfff6ea, 2.3); key.position.set(2.4, 4.2, 3.2);
@@ -412,6 +412,7 @@ const M = {
   shell: phys('#eef2f7', { sheen: 0.4, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.6 }),
   shade: phys('#c3ccd9', { roughness: 0.5 }),
   sleeve: phys('#eef2f7'),
+  fore: phys('#eef2f7'),
   leg: phys('#c3ccd9', { roughness: 0.5 }),
   dark: phys('#0b1220', { roughness: 0.25, clearcoat: 1 }),
   led: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: new THREE.Color('#34d399'), emissiveIntensity: 2.4, roughness: 0.3 }),
@@ -447,7 +448,7 @@ function conformPlane(w, h, cx, cy, half, r, off, sx = 44, sy = 30) {
 const HEAD = [0.64, 0.54, 0.5], HEAD_R = 0.4;
 const POD = [0.56, 0.54, 0.49], POD_R = 0.48;
 const BODY = [0.4, 0.3, 0.31], BODY_R = 0.24, BODY_Y = 0.48;
-const SHIRT = [0.43, 0.23, 0.345], SHIRT_R = 0.2, SHIRT_Y = 0.56;
+const HEM_Y = 0.3; // tops stop here (body space), so the shell shows below like shorts
 
 /* =====================================================================
    The screen face (drawn on a canvas, glows through the glass)
@@ -602,15 +603,33 @@ const belly = mesh(new RoundedBoxGeometry(0.805, 0.2, 0.625, 4, 0.09), M.shade, 
 const slot = mesh(new RoundedBoxGeometry(0.26, 0.055, 0.06, 2, 0.025), M.dark, bodyG, 'slot');
 slot.position.set(0, 0.63, surfZ(BODY, BODY_R, 0, 0.63 - BODY_Y) - 0.018);
 const chest = mesh(new THREE.SphereGeometry(0.07, 24, 16), M.led, bodyG, 'body'); chest.position.set(0, 0.44, 0.305); chest.scale.z = 0.45;
-const shirt = mesh(new RoundedBoxGeometry(SHIRT[0] * 2, SHIRT[1] * 2, SHIRT[2] * 2, 4, SHIRT_R), M.sleeve, bodyG, 'body'); shirt.position.y = SHIRT_Y; shirt.visible = false;
+// A top is the body's own shape, a few percent bigger, cut off at the hem. It follows every curve, so the body never pokes through.
+const shirt = mesh(new RoundedBoxGeometry(0.8, 0.6, 0.62, 6, BODY_R), M.sleeve, bodyG, 'body'); shirt.position.y = BODY_Y; shirt.scale.set(1.045, 1.035, 1.06); shirt.visible = false;
+const hemPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -HEM_Y);
+renderer.localClippingEnabled = true;
+const hem = (() => {
+  const dy = Math.abs(HEM_Y - BODY_Y) - (BODY[1] - BODY_R), rc = Math.sqrt(BODY_R * BODY_R - dy * dy);
+  const hx = (BODY[0] - BODY_R + rc) * 1.05, hz = (BODY[2] - BODY_R + rc) * 1.066, r = rc * 1.05;
+  const shp = new THREE.Shape();
+  shp.moveTo(-hx + r, -hz); shp.lineTo(hx - r, -hz); shp.absarc(hx - r, -hz + r, r, -Math.PI / 2, 0); shp.lineTo(hx, hz - r);
+  shp.absarc(hx - r, hz - r, r, 0, Math.PI / 2); shp.lineTo(-hx + r, hz); shp.absarc(-hx + r, hz - r, r, Math.PI / 2, Math.PI);
+  shp.lineTo(-hx, -hz + r); shp.absarc(-hx + r, -hz + r, r, Math.PI, Math.PI * 1.5);
+  const pts = shp.getSpacedPoints(120).map((q) => new THREE.Vector3(q.x, HEM_Y + 0.006, q.y)); pts.pop();
+  const m = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 160, 0.018, 8, true), phys('#ffffff', { roughness: 0.8, clearcoat: 0.04 }), bodyG, 'body');
+  m.visible = false; return m;
+})();
 
 function makeArm(s) {
-  const g = grp(torso, s * 0.37, 0.64, 0);
-  const a = mesh(new THREE.CapsuleGeometry(0.076, 0.2, 6, 16), M.sleeve, g, 'arm'); a.position.y = -0.16;
-  const h = mesh(new THREE.SphereGeometry(0.09, 24, 16), M.shade, g, 'arm'); h.position.y = -0.33;
-  const hold = grp(g, 0, -0.36, 0.0);
-  const wrist = grp(g, 0, -0.255, 0);
-  return { g, hold, wrist, s };
+  // shoulder -> upper arm -> elbow -> forearm -> hand. Waves use the forearm so the hand stays clear of the big head.
+  const g = grp(torso, s * 0.45, 0.6, 0);
+  const upper = mesh(new THREE.CapsuleGeometry(0.074, 0.12, 6, 16), M.sleeve, g, 'arm'); upper.position.y = -0.095;
+  const elbow = grp(g, 0, -0.19, 0);
+  const fore = mesh(new THREE.CapsuleGeometry(0.068, 0.1, 6, 16), M.fore, elbow, 'arm'); fore.position.y = -0.085;
+  const h = mesh(new THREE.SphereGeometry(0.088, 24, 16), M.shade, elbow, 'arm'); h.position.y = -0.2;
+  const hold = grp(elbow, 0, -0.225, 0);   // counter-rotated each frame so held things stay upright
+  const holdIn = grp(hold, s * 0.035, 0, 0.03);
+  const wrist = grp(elbow, 0, -0.13, 0);
+  return { g, elbow, upper, fore, hold, holdIn, wrist, s };
 }
 const armL = makeArm(-1), armR = makeArm(1);
 
@@ -639,7 +658,7 @@ const visorHolder = grp(headG);
 const neckAnchor = grp(bodyG);
 const backAnchor = grp(bodyG);
 const bagAnchor = grp(bodyG);
-const costumeAnchor = { head: grp(hatAnchor), body: grp(bodyG), back: grp(bodyG), torso: grp(torso), hand: grp(armL.hold), armL: grp(armL.wrist), armR: grp(armR.wrist), legs: grp(legsG) };
+const costumeAnchor = { head: grp(hatAnchor), body: grp(bodyG), back: grp(bodyG), torso: grp(torso), hand: grp(armL.holdIn), armL: grp(armL.wrist), armR: grp(armR.wrist), legs: grp(legsG) };
 
 /* ---- plant and grass for the shut-down state ---- */
 const plant = grp(headG, 0.27, 0.12, 0.42);
@@ -690,12 +709,12 @@ const flowerDraw = (x, W, H) => {
 function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 const TOPS = {
-  tee: { base: '#10b981', sleeve: '#10b981', front: (x, W, H) => coinDraw(x, W * 0.5, H * 0.46, H * 0.2) },
-  stripes: { base: '#f8fafc', sleeve: '#f8fafc', all: stripeDraw },
-  hawaiian: { base: '#f97316', sleeve: '#f97316', all: flowerDraw, front: (x, W, H) => { x.fillStyle = 'rgba(0,0,0,0.12)'; x.fillRect(W * 0.495, 0, W * 0.012, H); x.fillStyle = '#fff7ed'; [0.25, 0.5, 0.75].forEach((t) => { x.beginPath(); x.arc(W * 0.52, H * t, 7, 0, 7); x.fill(); }); } },
-  hoodie: { base: '#64748b', sleeve: '#64748b', front: (x, W, H) => { x.fillStyle = '#4b5a70'; x.beginPath(); x.moveTo(W * 0.3, H * 0.95); x.lineTo(W * 0.34, H * 0.55); x.lineTo(W * 0.66, H * 0.55); x.lineTo(W * 0.7, H * 0.95); x.closePath(); x.fill(); x.strokeStyle = '#f1f5f9'; x.lineWidth = 7; x.lineCap = 'round'; x.beginPath(); x.moveTo(W * 0.45, 0); x.lineTo(W * 0.44, H * 0.34); x.moveTo(W * 0.55, 0); x.lineTo(W * 0.56, H * 0.3); x.stroke(); } },
-  varsity: { base: '#1e3a8a', sleeve: '#f1f5f9', front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.font = `800 ${H * 0.42}px Fredoka, 'DM Sans', Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('S', W * 0.32, H * 0.42); [0.2, 0.42, 0.64].forEach((t) => { x.beginPath(); x.arc(W * 0.56, H * t, 8, 0, 7); x.fill(); }); x.fillRect(0, H * 0.86, W, H * 0.04); x.fillRect(0, H * 0.93, W, H * 0.04); } , all: (x, W, H) => { x.fillStyle = '#f8fafc'; x.fillRect(0, H * 0.86, W, H * 0.04); x.fillRect(0, H * 0.93, W, H * 0.04); } },
-  suit: { base: '#111827', sleeve: '#111827', front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.beginPath(); x.moveTo(W * 0.38, 0); x.lineTo(W * 0.62, 0); x.lineTo(W * 0.5, H * 0.72); x.closePath(); x.fill(); x.fillStyle = '#dc2626'; x.beginPath(); x.moveTo(W * 0.47, H * 0.04); x.lineTo(W * 0.53, H * 0.04); x.lineTo(W * 0.545, H * 0.5); x.lineTo(W * 0.5, H * 0.62); x.lineTo(W * 0.455, H * 0.5); x.closePath(); x.fill(); x.strokeStyle = '#374151'; x.lineWidth = 5; x.beginPath(); x.moveTo(W * 0.36, 0); x.lineTo(W * 0.48, H * 0.75); x.moveTo(W * 0.64, 0); x.lineTo(W * 0.52, H * 0.75); x.stroke(); x.fillStyle = '#4b5563'; [0.8, 0.92].forEach((t) => { x.beginPath(); x.arc(W * 0.5, H * t, 7, 0, 7); x.fill(); }); } }
+  tee: { base: '#10b981', sleeve: '#10b981', hem: '#047857', front: (x, W, H) => coinDraw(x, W * 0.5, H * 0.46, H * 0.2) },
+  stripes: { base: '#f8fafc', sleeve: '#f8fafc', hem: '#1e3a8a', all: stripeDraw },
+  hawaiian: { base: '#f97316', sleeve: '#f97316', hem: '#c2410c', all: flowerDraw, front: (x, W, H) => { x.fillStyle = 'rgba(0,0,0,0.12)'; x.fillRect(W * 0.495, 0, W * 0.012, H); x.fillStyle = '#fff7ed'; [0.25, 0.5, 0.75].forEach((t) => { x.beginPath(); x.arc(W * 0.52, H * t, 7, 0, 7); x.fill(); }); } },
+  hoodie: { base: '#64748b', sleeve: '#64748b', long: true, hem: '#475569', front: (x, W, H) => { x.fillStyle = '#4b5a70'; x.beginPath(); x.moveTo(W * 0.3, H * 0.95); x.lineTo(W * 0.34, H * 0.55); x.lineTo(W * 0.66, H * 0.55); x.lineTo(W * 0.7, H * 0.95); x.closePath(); x.fill(); x.strokeStyle = '#f1f5f9'; x.lineWidth = 7; x.lineCap = 'round'; x.beginPath(); x.moveTo(W * 0.45, 0); x.lineTo(W * 0.44, H * 0.34); x.moveTo(W * 0.55, 0); x.lineTo(W * 0.56, H * 0.3); x.stroke(); } },
+  varsity: { base: '#1e3a8a', sleeve: '#f1f5f9', long: true, hem: '#f8fafc', front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.font = `800 ${H * 0.42}px Fredoka, 'DM Sans', Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('S', W * 0.32, H * 0.42); [0.2, 0.42, 0.64].forEach((t) => { x.beginPath(); x.arc(W * 0.56, H * t, 8, 0, 7); x.fill(); }); x.fillRect(0, H * 0.86, W, H * 0.04); x.fillRect(0, H * 0.93, W, H * 0.04); } , all: (x, W, H) => { x.fillStyle = '#f8fafc'; x.fillRect(0, H * 0.86, W, H * 0.04); x.fillRect(0, H * 0.93, W, H * 0.04); } },
+  suit: { base: '#111827', sleeve: '#111827', long: true, hem: '#030712', front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.beginPath(); x.moveTo(W * 0.38, 0); x.lineTo(W * 0.62, 0); x.lineTo(W * 0.5, H * 0.72); x.closePath(); x.fill(); x.fillStyle = '#dc2626'; x.beginPath(); x.moveTo(W * 0.47, H * 0.04); x.lineTo(W * 0.53, H * 0.04); x.lineTo(W * 0.545, H * 0.5); x.lineTo(W * 0.5, H * 0.62); x.lineTo(W * 0.455, H * 0.5); x.closePath(); x.fill(); x.strokeStyle = '#374151'; x.lineWidth = 5; x.beginPath(); x.moveTo(W * 0.36, 0); x.lineTo(W * 0.48, H * 0.75); x.moveTo(W * 0.64, 0); x.lineTo(W * 0.52, H * 0.75); x.stroke(); x.fillStyle = '#4b5563'; [0.8, 0.92].forEach((t) => { x.beginPath(); x.arc(W * 0.5, H * t, 7, 0, 7); x.fill(); }); } }
 };
 const SUITS = {
   captain: { base: '#1d4ed8', sleeve: '#1d4ed8', front: (x, W, H) => { x.fillStyle = '#dc2626'; x.beginPath(); x.moveTo(W * 0.5, H * 0.08); x.lineTo(W * 0.68, H * 0.3); x.lineTo(W * 0.5, H * 0.78); x.lineTo(W * 0.32, H * 0.3); x.closePath(); x.fill(); coinDraw(x, W * 0.5, H * 0.38, H * 0.16); x.fillStyle = '#fbbf24'; x.fillRect(0, H * 0.84, W, H * 0.08); } },
@@ -708,13 +727,20 @@ const SUITS = {
 function star(x, cx, cy, R, r) { x.beginPath(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 - Math.PI / 2, rad = i % 2 ? r : R; x.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad); } x.closePath(); x.fill(); }
 
 const shirtMatCache = new Map();
+// The visible part of a top runs from just under the chin to the hem, so squeeze prints into that band.
+function fitPrint(x, H, draw) { x.save(); x.translate(0, H * 0.1); x.scale(1, 0.68); draw(); x.restore(); }
+function setFabric(m, on) {
+  const r = on ? 0.78 : 0.42, c = on ? 0.04 : 0.6, sh = on ? 0.22 : 0;
+  if (m.roughness === r && m.sheen === sh) return;
+  m.roughness = r; m.clearcoat = c; m.sheen = sh; m.sheenColor = new THREE.Color('#ffffff'); m.sheenRoughness = 0.6; m.needsUpdate = true;
+}
 function shirtMaterials(id, def) {
   if (shirtMatCache.has(id)) return shirtMatCache.get(id);
-  const o = { roughness: 0.78, clearcoat: 0.05, sheen: 0.6, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.8 };
+  const o = { roughness: 0.78, clearcoat: 0.04, sheen: 0.22, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.6, clippingPlanes: [hemPlane], clipShadows: true };
   const allTex = def.all ? printTex(def.base, def.all, 256, 256) : null;
   const side = new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: allTex || printTex(def.base, null, 8, 8), ...o });
-  const front = new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => { if (def.all) def.all(x, W, H); if (def.front) def.front(x, W, H); }), ...o });
-  const back = def.back ? new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, def.back), ...o }) : side;
+  const front = new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => { if (def.all) def.all(x, W, H); if (def.front) fitPrint(x, H, () => def.front(x, W, H)); }), ...o });
+  const back = def.back ? new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: printTex(def.base, (x, W, H) => fitPrint(x, H, () => def.back(x, W, H))), ...o }) : side;
   const mats = [side, side, side, side, front, back];
   shirtMatCache.set(id, mats); return mats;
 }
@@ -869,24 +895,25 @@ function applyLook() {
   // hide everything we have built
   built.forEach((o) => { o.visible = false; });
   Object.values(costumeAnchor).forEach((a) => a.children.forEach((c) => { c.visible = false; }));
-  shirt.visible = false;
+  shirt.visible = false; hem.visible = false;
   const hideSlot = (slot) => cos && (cos.hideAll || (slot === 'hat' && (cos.extra && ['witch', 'night', 'pumpkin'].includes(state.costume))) || (slot === 'top' && cos.suit) || (slot === 'back' && cos.cape) || (slot === 'hand' && state.costume === 'witch'));
   for (const [slot] of SLOTS) {
     const id = state.wear[slot]; if (!id || !usable(slot) || hideSlot(slot)) continue;
     if (slot === 'top') continue;
-    const anchor = { hat: hatAnchor, glasses: glassesAnchor, neck: neckAnchor, hand: armL.hold, back: backAnchor, bag: bagAnchor, watch: armR.wrist }[slot];
+    const anchor = { hat: hatAnchor, glasses: glassesAnchor, neck: neckAnchor, hand: armL.holdIn, back: backAnchor, bag: bagAnchor, watch: armR.wrist }[slot];
     const o = getBuilt(id, BUILD[id]);
     attachOnce(o, id === 'visor' ? visorHolder : anchor);
     o.visible = true;
     if (id === 'visor') { o.userData.full.visible = !baby; o.userData.full2.visible = !baby; o.userData.baby.visible = baby; }
   }
   // top or suit
-  let sleeve = null;
+  let sleeve = null, longSleeve = false;
   const topId = (!baby && !(cos && (cos.hideAll || cos.suit))) ? state.wear.top : null;
   const suitId = (!baby && cos && cos.suit) ? cos.suit : null;
   if (topId || suitId) {
     const def = suitId ? SUITS[suitId] : TOPS[topId];
-    shirt.material = shirtMaterials((suitId ? 's:' : 't:') + (suitId || topId), def); shirt.visible = true; sleeve = def.sleeve;
+    shirt.material = shirtMaterials((suitId ? 's:' : 't:') + (suitId || topId), def); shirt.visible = true; sleeve = def.sleeve; longSleeve = !!(suitId || def.long);
+    hem.material.color.set(def.hem || mixHex(def.base, '#000000', 0.3)); hem.visible = true;
     if (topId === 'hoodie') { const hood = getBuilt('hoodie_hood', BUILD.hoodie_hood); attachOnce(hood, bodyG); hood.visible = true; }
   }
   // costume parts
@@ -904,6 +931,9 @@ function applyLook() {
   M.shell.metalness = (!cos && sd.metal) ? 0.65 : 0; M.shell.roughness = (!cos && sd.metal) ? 0.25 : 0.42;
   lookTargets.shell.set(base.shell); lookTargets.shade.set(base.shade);
   lookTargets.sleeve = new THREE.Color(sleeve || base.shell);
+  lookTargets.fore = new THREE.Color(longSleeve ? sleeve : base.shell); lookTargets.longSleeve = longSleeve;
+  setFabric(M.sleeve, !!sleeve); setFabric(M.fore, longSleeve);
+  [armL, armR].forEach((a) => { const k = sleeve ? 1.13 : 1, k2 = longSleeve ? 1.1 : 1; a.upper.scale.set(k, 1, k); a.fore.scale.set(k2, 1, k2); });
   lookTargets.leg = new THREE.Color((cos && cos.leg && !baby) ? cos.leg : base.shade);
   // antenna hidden by some hats and costumes
   const hatId = (!hideSlot('hat') && usable('hat')) ? state.wear.hat : null;
@@ -922,14 +952,14 @@ function applyStage() {
   bodyG.visible = !baby; legsG.visible = !baby && !ghost; babyFeet.visible = baby;
   armL.g.visible = armR.g.visible = !baby && !ghost;
   [body, belly, slot, shirt].forEach((m) => { if (m !== shirt) m.visible = !ghost; });
-  if (ghost) shirt.visible = false;
+  if (ghost) { shirt.visible = false; hem.visible = false; }
   headShell.visible = !baby && !ghost; screenFull.visible = !baby && !ghost;
   pods.forEach((p) => { p.visible = (stage === 'teen' || stage === 'grown') && !ghost; });
   antenna.visible = !ghost && !state._antennaHidden && stage !== 'kid';
   if (baby) { stalk.scale.y = 0.45; stalk.position.y = 0.063; tip.position.y = 0.15; tip.scale.setScalar(0.75); }
   else { stalk.scale.y = 1; stalk.position.y = 0.14; tip.position.y = 0.3; tip.scale.setScalar(1); }
   halo.visible = stage === 'grown' && state.life !== 'dead';
-  chest.visible = stage === 'grown' && !ghost;
+  chest.visible = stage === 'grown' && !ghost && !shirt.visible;
   headPivot.position.y = baby ? 0.1 : 0.74;
   headG.position.y = baby ? 0.54 : 0.5;
   hatAnchor.scale.setScalar(baby ? 0.88 : 1);
@@ -1036,7 +1066,8 @@ const buzz = (ms = 10) => { if (!touched) return; try { navigator.vibrate && nav
    ===================================================================== */
 const anim = { t: 0, blink: 0, nextBlink: 2, look: new THREE.Vector2(), lookTarget: new THREE.Vector2(), lastPointer: -10, nextWander: 1,
   squint: 0, dizzy: 0, taps: [], spin: 0, bounceY: 0, bounceV: 0, scale: STAGE_SCALE.grown, scaleV: 0, crt: 0, crtOn: false, boot: 0, charge: 0, plant: 0, plantWiggle: 0, deadAt: -1, lean: 0, flicker: 1, nextZ: 0, nextSpark: 0, nextCheer: 0, nextEmber: 0, hoverY: 0, glitchJit: 0, sparkle: 0, flash: 0 };
-const arms = { lz: -0.18, lx: 0, rz: 0.18, rx: 0 };
+const ARM_KEYS = ['lz', 'lx', 'lez', 'lex', 'rz', 'rx', 'rez', 'rex'];
+const arms = { lz: -0.38, lx: 0, lez: 0.18, lex: -0.1, rz: 0.38, rx: 0, rez: -0.18, rex: -0.1 };
 let faceKey = '';
 
 function setLookFromPointer(e) {
@@ -1045,19 +1076,33 @@ function setLookFromPointer(e) {
   anim.lookTarget.set(clamp(nx * 1.2, -1, 1), clamp((ny - 0.15) * 1.2, -1, 1)); anim.lastPointer = anim.t;
 }
 
+// Arm poses. z = shoulder out (left arm negative), x = forward (negative), lez/rez + lex/rex = elbow.
+// Tuned so hands and forearms never pass through the head, body or clothes.
+const POSES = {
+  down: { lz: -0.38, lx: 0, lez: 0.18, lex: -0.1, rz: 0.38, rx: 0, rez: -0.18, rex: -0.1 },
+  wave: { rz: 1.32, rx: 0, rez: 1.3, rex: 0, swing: 0.32 },
+  hold: { lz: -0.45, lx: -0.2, lez: 0.05, lex: -1.25 },
+  cheer: { lz: -2.0, lx: 0, lez: -0.4, lex: 0, rz: 2.0, rx: 0, rez: 0.4, rex: 0, swing: 0.14 },
+  worried: { lz: -0.25, lx: -0.45, lez: 0.55, lex: -0.75, rz: 0.25, rx: -0.45, rez: -0.55, rex: -0.75 },
+  low: { lz: -0.36, lx: 0.06, lez: 0.14, lex: 0, rz: 0.36, rx: 0.06, rez: -0.14, rex: 0 },
+  critical: { lz: -0.38, lx: 0, lez: 0.16, lex: -0.05, rz: 0.6, rx: 0.12, rez: -0.25, rex: 0 },
+  dead: { lz: -0.4, lx: 0.12, lez: 0.12, lex: 0, rz: 0.46, rx: 0.15, rez: -0.06, rex: 0 }
+};
 function poseTarget(t) {
   const stage = stageOf(state.life), L = state.life;
-  const hold = !!state.wear.hand && state.costume !== 'witch' ? true : state.costume === 'witch';
-  let p = { lz: -0.18, lx: 0, rz: 0.18, rx: 0, lean: 0, headZ: 0, headX: 0 };
-  if (L === 'dead') p = { lz: 0.12, lx: 0.1, rz: -0.08, rx: 0.15, lean: -0.24, headZ: -0.2, headX: 0.32 };
-  else if (L === 'critical') p = { lz: -0.05, lx: 0, rz: 0.42, rx: 0.2, lean: -0.085, headZ: -0.12 + Math.sin(t * 9) * 0.01, headX: 0.12 };
-  else if (L === 'glitch') { p = { lz: -0.14, lx: 0, rz: 0.14, rx: 0, lean: 0, headZ: 0, headX: 0.05 }; if (Math.random() < 0.04) anim.glitchJit = rand(-0.12, 0.12); p.headZ += anim.glitchJit; }
-  else if (L === 'low') p = { lz: -0.06, lx: 0.08, rz: 0.06, rx: 0.08, lean: 0, headZ: 0.05 * Math.sin(t * 0.8), headX: 0.16 };
-  else if (state.mood === 'cheer') p = { lz: -2.55 + Math.sin(t * 9) * 0.18, lx: 0, rz: 2.55 - Math.sin(t * 9) * 0.18, rx: 0, lean: 0, headZ: Math.sin(t * 4.5) * 0.05, headX: -0.06 };
-  else if (state.mood === 'worried') p = { lz: 0.55, lx: -0.55, rz: -0.55, rx: -0.55, lean: 0, headZ: Math.sin(t * 13) * 0.012, headX: 0.06 };
-  else if (stage === 'teen' || stage === 'grown') p.rz = 2.45 + Math.sin(t * 7) * 0.32;
-  if (hold && L !== 'dead' && state.mood !== 'cheer' && state.mood !== 'worried') { p.lz = -0.12; p.lx = -1.0; }
-  if (anim.wave > 0) { p.rz = 2.5 + Math.sin(t * 14) * 0.4; }
+  const hold = state.costume === 'witch' || !!state.wear.hand;
+  const P = (k) => ({ ...POSES[k] });
+  let p = { ...P('down'), lean: 0, headZ: 0, headX: 0 };
+  const decay = L === 'dead' || L === 'critical' || L === 'glitch' || L === 'low';
+  if (L === 'dead') p = { ...P('dead'), lean: -0.24, headZ: -0.1, headX: 0.34 };
+  else if (L === 'critical') p = { ...P('critical'), lean: -0.085, headZ: -0.06 + Math.sin(t * 9) * 0.01, headX: 0.12 };
+  else if (L === 'glitch') { p = { ...P('down'), lean: 0, headZ: 0, headX: 0.05 }; if (Math.random() < 0.04) anim.glitchJit = rand(-0.06, 0.06); p.headZ += anim.glitchJit; }
+  else if (L === 'low') p = { ...P('low'), lean: 0, headZ: 0.05 * Math.sin(t * 0.8), headX: 0.16 };
+  else if (state.mood === 'cheer') { const w = Math.sin(t * 9) * POSES.cheer.swing; p = { ...P('cheer'), lean: 0, headZ: Math.sin(t * 4.5) * 0.05, headX: -0.06 }; p.lz -= w; p.lez += w; p.rz += w; p.rez -= w; }
+  else if (state.mood === 'worried') p = { ...P('worried'), lean: 0, headZ: Math.sin(t * 13) * 0.012, headX: 0.06 };
+  else if (stage === 'teen' || stage === 'grown') { const w = POSES.wave; p.rz = w.rz; p.rx = w.rx; p.rez = w.rez + Math.sin(t * 7.5) * w.swing; p.rex = w.rex; }
+  if (hold && L !== 'dead' && state.mood !== 'cheer' && state.mood !== 'worried') Object.assign(p, POSES.hold);
+  if (anim.wave > 0 && !decay) { const w = POSES.wave; p.rz = w.rz; p.rx = w.rx; p.rez = w.rez + Math.sin(t * 15) * (w.swing + 0.06); p.rex = w.rex; }
   return p;
 }
 
@@ -1193,7 +1238,7 @@ const tmpV = new THREE.Vector3();
 let last = performance.now(), firstFrame = true;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; anim.t += dt;
-  update(dt); controls.update(); renderer.render(scene, camera);
+  update(dt); updateCam(dt); controls.update(); renderer.render(scene, camera);
   if (firstFrame) { firstFrame = false; $('#loading').classList.add('done'); track('pet_ready', { ms: Math.round(performance.now()) }); }
   requestAnimationFrame(frame);
 }
@@ -1227,14 +1272,16 @@ function update(dt) {
   // pose
   const p = poseTarget(t);
   const k = L === 'dead' ? 2.5 : 9;
-  arms.lz = damp(arms.lz, p.lz, k, dt); arms.lx = damp(arms.lx, p.lx, k, dt); arms.rz = damp(arms.rz, p.rz, k, dt); arms.rx = damp(arms.rx, p.rx, k, dt);
-  armL.g.rotation.set(arms.lx, 0, arms.lz); armR.g.rotation.set(arms.rx, 0, arms.rz);
-  armL.hold.quaternion.copy(armL.g.quaternion).invert();
+  ARM_KEYS.forEach((key) => { arms[key] = damp(arms[key], p[key], k, dt); });
+  armL.g.rotation.set(arms.lx, 0, arms.lz); armL.elbow.rotation.set(arms.lex, 0, arms.lez);
+  armR.g.rotation.set(arms.rx, 0, arms.rz); armR.elbow.rotation.set(arms.rex, 0, arms.rez);
+  armL.hold.quaternion.copy(armL.g.quaternion).multiply(armL.elbow.quaternion).invert();
+  if (shirt.visible) { hemPlane.normal.set(0, 1, 0); hemPlane.constant = -HEM_Y; hemPlane.applyMatrix4(bodyG.matrixWorld); }
   anim.lean = damp(anim.lean, p.lean, L === 'dead' ? 1.6 : 5, dt); torso.rotation.z = anim.lean;
   const deadK = L === 'dead' ? 1.6 : 7;
   headPivot.rotation.z = damp(headPivot.rotation.z, p.headZ, deadK, dt);
   headPivot.rotation.x = damp(headPivot.rotation.x, p.headX + (canLook ? -anim.look.y * 0.12 : 0), deadK, dt);
-  headG.rotation.y = damp(headG.rotation.y, canLook ? anim.look.x * 0.34 : 0, 6, dt);
+  headG.rotation.y = damp(headG.rotation.y, canLook ? anim.look.x * 0.28 : 0, 6, dt);
   antenna.rotation.z = damp(antenna.rotation.z, L === 'dead' ? -0.9 : Math.sin(t * 3) * 0.04, 3, dt);
   // glitch screen jitter
   screenFull.position.x = screenBaby.position.x = L === 'glitch' && Math.random() < 0.15 ? rand(-0.01, 0.01) : 0;
@@ -1245,6 +1292,7 @@ function update(dt) {
   M.shell.color.lerp(tgtShell, 1 - Math.exp(-4 * dt));
   M.shade.color.lerp(dead ? tmpCol2.set(DEAD_SHELL.shade) : lookTargets.shade, 1 - Math.exp(-4 * dt));
   M.sleeve.color.lerp(dead && !shirt.visible ? tmpCol3.set(DEAD_SHELL.shell) : lookTargets.sleeve, 1 - Math.exp(-6 * dt));
+  M.fore.color.lerp(dead && !(shirt.visible && lookTargets.longSleeve) ? tmpCol7.set(DEAD_SHELL.shell) : lookTargets.fore, 1 - Math.exp(-6 * dt));
   M.leg.color.lerp(dead ? tmpCol4.set(DEAD_SHELL.shade) : lookTargets.leg, 1 - Math.exp(-6 * dt));
   const led = effectiveLed();
   ledCol.set(led);
@@ -1291,7 +1339,7 @@ function update(dt) {
   animated.forEach((a) => a.fn(t, dt));
   updateParts(dt); updateCoins(dt);
 }
-const tmpCol = new THREE.Color(), tmpCol2 = new THREE.Color(), tmpCol3 = new THREE.Color(), tmpCol4 = new THREE.Color(), tmpCol5 = new THREE.Color(), tmpCol6 = new THREE.Color(), ledCol = new THREE.Color();
+const tmpCol = new THREE.Color(), tmpCol2 = new THREE.Color(), tmpCol3 = new THREE.Color(), tmpCol4 = new THREE.Color(), tmpCol5 = new THREE.Color(), tmpCol6 = new THREE.Color(), tmpCol7 = new THREE.Color(), ledCol = new THREE.Color();
 const isNight = () => !!state.costume || state.tab === 'halloween';
 
 /* =====================================================================
@@ -1310,6 +1358,34 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 new ResizeObserver(resize).observe(stageEl);
+
+// Glide the camera to what was just picked: head things, body things, or round the back for capes and wings.
+const SLOT_FOCUS = { hat: 'head', glasses: 'head', top: 'body', neck: 'body', bag: 'body', hand: 'body', watch: 'body', back: 'back' };
+const camMove = { on: false, t: 0, fromT: new THREE.Vector3(), toT: new THREE.Vector3(), from: new THREE.Spherical(), to: new THREE.Spherical() };
+function focusOn(kind) {
+  if (reduceMotion) return;
+  const baby = stageOf(state.life) === 'baby';
+  if (baby && kind !== 'all') kind = 'head';
+  const tgt = new THREE.Vector3(); const cur = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+  let dist = 1, theta = Math.abs(cur.theta) > 1.1 ? 0.3 * Math.sign(cur.theta || 1) : cur.theta, phi = 1.42;
+  if (kind === 'head') { headG.getWorldPosition(tgt); tgt.y += 0.04; dist = 0.64; }
+  else if (kind === 'body') { body.getWorldPosition(tgt); tgt.y += 0.08; dist = 0.56; phi = 1.4; }
+  else if (kind === 'back') { body.getWorldPosition(tgt); tgt.y += 0.26; dist = 0.86; theta = 2.45; phi = 1.32; }
+  else { tgt.set(0, 0.9, 0); theta = 0.18; phi = 1.45; }
+  camMove.fromT.copy(controls.target); camMove.toT.copy(tgt);
+  camMove.from.copy(cur); camMove.to.set(baseDist * dist, phi, theta);
+  let dth = camMove.to.theta - camMove.from.theta; while (dth > Math.PI) dth -= Math.PI * 2; while (dth < -Math.PI) dth += Math.PI * 2; camMove.to.theta = camMove.from.theta + dth;
+  camMove.t = 0; camMove.on = true;
+}
+function updateCam(dt) {
+  if (!camMove.on) return;
+  camMove.t = Math.min(1, camMove.t + dt / 0.9); const e = camMove.t < 0.5 ? 2 * camMove.t * camMove.t : 1 - Math.pow(-2 * camMove.t + 2, 2) / 2;
+  controls.target.lerpVectors(camMove.fromT, camMove.toT, e);
+  const s = new THREE.Spherical(lerp(camMove.from.radius, camMove.to.radius, e), lerp(camMove.from.phi, camMove.to.phi, e), lerp(camMove.from.theta, camMove.to.theta, e));
+  camera.position.copy(controls.target).add(new THREE.Vector3().setFromSpherical(s));
+  if (camMove.t >= 1) camMove.on = false;
+}
+canvas.addEventListener('pointerdown', () => { camMove.on = false; });
 
 /* =====================================================================
    UI
@@ -1393,15 +1469,15 @@ let toastTimer = null;
 function toast(msg) { const el = $('#toast'); el.textContent = msg; el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 2600); }
 function firstTouch() { if (touched) return; touched = true; $('#hint').classList.add('gone'); audio(); }
 
-$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('.tab'); if (!b) return; hideAsk(); state.tab = b.dataset.tab; track('pet_tab_opened', { tab: state.tab }); SFX.pick(); if (state.tab === 'halloween') SFX.spooky(); renderPanel(); });
+$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('.tab'); if (!b) return; hideAsk(); state.tab = b.dataset.tab; track('pet_tab_opened', { tab: state.tab }); SFX.pick(); if (state.tab === 'halloween') SFX.spooky(); renderPanel(); focusOn(state.tab === 'wear' ? SLOT_FOCUS[state.slot] : (state.tab === 'face' || state.tab === 'light') ? 'head' : 'all'); });
 bodyEl.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b || b.disabled) return; firstTouch();
   const d = b.dataset;
-  if (d.life) { stopPlay(false); track('pet_life_stage_viewed', { stage: d.life, source: 'tap' }); if (state.life === 'dead' && d.life !== 'dead') anim.boot = 0; setLife(d.life); return; }
+  if (d.life) { focusOn('all'); stopPlay(false); track('pet_life_stage_viewed', { stage: d.life, source: 'tap' }); if (state.life === 'dead' && d.life !== 'dead') anim.boot = 0; setLife(d.life); return; }
   if (d.mood) { state.mood = d.mood; if (d.mood === 'cheer') { SFX.up(); burst('star', 10); } else if (d.mood === 'worried') tone(300, 0.3, { vol: 0.05, slide: 0.8 }); else SFX.boop(); renderPanel(); return; }
-  if (d.slot) { state.slot = d.slot; SFX.pick(); renderPanel(); return; }
-  if (d.wear) { const [slotId, id] = d.wear.split(':'); wear(slotId, id); return; }
-  if (d.costume) { const was = state.costume; state.costume = was === d.costume ? null : d.costume; if (state.costume) { track('pet_costume_worn', { costume: state.costume, price: priceOf(COSTUMES, state.costume), source: 'pick' }); growIfBaby('costume'); SFX.spooky(); burst('star', 12); anim.bounceV += 1; } else SFX.pick(); if (state.life === 'dead' && state.costume) toast('Stash is shut down, so the costume waits on a grey Stash.'); saveLook(); applyLook(); renderPanel(); return; }
+  if (d.slot) { state.slot = d.slot; SFX.pick(); focusOn(SLOT_FOCUS[d.slot]); renderPanel(); return; }
+  if (d.wear) { const [slotId, id] = d.wear.split(':'); wear(slotId, id); if (state.wear[slotId]) setTimeout(() => focusOn(SLOT_FOCUS[slotId]), 60); return; }
+  if (d.costume) { focusOn('all'); const was = state.costume; state.costume = was === d.costume ? null : d.costume; if (state.costume) { track('pet_costume_worn', { costume: state.costume, price: priceOf(COSTUMES, state.costume), source: 'pick' }); growIfBaby('costume'); SFX.spooky(); burst('star', 12); anim.bounceV += 1; } else SFX.pick(); if (state.life === 'dead' && state.costume) toast('Stash is shut down, so the costume waits on a grey Stash.'); saveLook(); applyLook(); renderPanel(); return; }
   if (d.colour) { state.colour = d.colour; track('pet_colour_changed', { colour: d.colour, price: priceOf(SHELLS, d.colour), source: 'pick' }); SFX.pick(); burst('star', 6); anim.bounceV += 0.6; if (state.costume && COSTUME_DEF[state.costume].shell) toast('The costume covers the shell colour. Take it off to see it.'); saveLook(); applyLook(); renderPanel(); return; }
   if (d.face) { state.face = d.face; track('pet_face_changed', { face: d.face, price: priceOf(FACES, d.face), source: 'pick' }); SFX.boop(); anim.bounceV += 0.5; if (state.mood !== 'happy') state.mood = 'happy'; saveLook(); renderPanel(); return; }
   if (d.led) { state.led = d.led; track('pet_light_changed', { light: d.led, price: priceOf(LEDS, d.led), source: 'pick' }); SFX.bleep(); anim.flash = 1; saveLook(); renderPanel(); return; }
