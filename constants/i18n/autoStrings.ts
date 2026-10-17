@@ -24,6 +24,7 @@ import { LANGUAGE_REPAIR_TRANSLATIONS } from './languageRepairStrings';
 // contents are identical to the previous eager version.
 
 import { RELEASE_CHECK_TRANSLATIONS } from './releaseCheckStrings';
+import { STASH_BOT_TRANSLATIONS } from './stashBotStrings';
 import { STASH_PET_TRANSLATIONS } from './stashPetStrings';
 import { LANGUAGES, type LanguageCode } from './languages';
 import { EN_STRINGS, STRINGS } from './strings';
@@ -416,6 +417,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, USERNAME_STEP_TRANSLATIONS[code]);
     // Stash, the money pet (2026-10-16): screen, shop item names, Profile row. Only new sources.
     Object.assign(table, STASH_PET_TRANSLATIONS[code]);
+    // Stash Bot's mind and gravestone (2026-10-17): fallback lines, memories, epitaphs, moods. Only new sources.
+    Object.assign(table, STASH_BOT_TRANSLATIONS[code]);
     return table;
 }
 

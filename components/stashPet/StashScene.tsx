@@ -50,6 +50,8 @@ interface Props {
     sound?: boolean;
     /** When the user last woke Stash at night (ms); kept by the host so Stash stays up for the rest of that night. */
     wokeAt?: number | null;
+    /** After Stash Bot dies: what its gravestone says (stash-pet/scene.js, Gravestone). */
+    tomb?: { name: string; dates: string; epitaph: string } | null;
     onEvent?: (e: StashSceneEvent) => void;
     style?: StyleProp<ViewStyle>;
     accessibilityLabel?: string;
@@ -87,7 +89,7 @@ export function canShowStash3D(): boolean {
 }
 
 export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScene(
-    { look, status, body, sizeReveal, lastSlot, lastKind, sound = true, wokeAt = null, onEvent, style, accessibilityLabel },
+    { look, status, body, sizeReveal, lastSlot, lastKind, sound = true, wokeAt = null, tomb = null, onEvent, style, accessibilityLabel },
     ref,
 ) {
     const WebView = loadWebView();
@@ -97,8 +99,8 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     const [ready, setReady] = useState(false);
     const [failed, setFailed] = useState(false);
     const focused = useIsFocused();
-    const latest = useRef({ look, status, sound, body, wokeAt });
-    latest.current = { look, status, sound, body: body && sizeReveal ? { ...body, round: sizeReveal.from } : body, wokeAt };
+    const latest = useRef({ look, status, sound, body, wokeAt, tomb });
+    latest.current = { look, status, sound, body: body && sizeReveal ? { ...body, round: sizeReveal.from } : body, wokeAt, tomb };
 
     const send = useCallback((msg: Record<string, unknown>) => {
         if (!booted.current || !web.current) { queue.current.push(msg); return; }
@@ -146,6 +148,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [JSON.stringify(body)]);
     useEffect(() => { send({ type: 'sound', on: sound }); }, [sound, send]);
+    useEffect(() => { send({ type: 'tomb', tomb }); }, [tomb?.name, tomb?.dates, tomb?.epitaph, send]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => { if (wokeAt !== null) send({ type: 'bedtime', wokeAt }); }, [wokeAt, send]);
     // DEV ONLY: EXPO_PUBLIC_STASH_PET_DEMO_CLOCK=05:59:45 starts Stash's clock there and runs it in
     // real time, so bedtime and the 06:00 wake-up (stash-pet/scene.js, Bedtime) can be seen on a
@@ -176,9 +179,9 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         try { msg = JSON.parse(e.nativeEvent.data); } catch { return; }
         if (msg.type === 'booted') {
             booted.current = true;
-            const { look: l, status: s, sound: so, body: b, wokeAt: w } = latest.current;
-            web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'init', look: l, status: s, sound: so, body: b, wokeAt: w })});true;`);
-            const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status' && m.type !== 'body');
+            const { look: l, status: s, sound: so, body: b, wokeAt: w, tomb: tb } = latest.current;
+            web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'init', look: l, status: s, sound: so, body: b, wokeAt: w, tomb: tb })});true;`);
+            const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status' && m.type !== 'body' && m.type !== 'tomb');
             pending.forEach((m) => web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify(m)});true;`));
             return;
         }
@@ -232,7 +235,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
             {!ready ? (
                 <View style={styles.loading} pointerEvents="none">
                     <StashFlat look={look} status={status} dim />
-                    <Text style={styles.loadingText}>Waking Stash up</Text>
+                    <Text style={styles.loadingText}>Waking Stash Bot up</Text>
                 </View>
             ) : null}
         </View>

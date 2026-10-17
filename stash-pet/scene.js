@@ -3250,6 +3250,7 @@ function onTap(e) {
   const r = canvas.getBoundingClientRect();
   ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
+  if (tombTap()) return; // gone: the stone and its ghost answer instead
   const hits = ray.intersectObject(root, true).filter((h) => !h.object.userData.noHit && !h.object.isSprite && !h.object.isLine && visibleChain(h.object));
   if (!hits.length) return;
   let o = hits[0].object, part = null; while (o && !part) { part = o.userData.part; o = o.parent; }
@@ -3283,6 +3284,187 @@ function react(part, point) {
 }
 function isHeldPart(point) { const it = state._held && built.get(state._held); if (!it) return false; it.getWorldPosition(tmpV); return tmpV.distanceTo(point) < 0.45; }
 function sparks(n) { const p = new THREE.Vector3(); pods[1].getWorldPosition(p); for (let i = 0; i < n; i++) emit('spark', p.clone().add(new THREE.Vector3(0.06, 0.05, 0.05)), { v: new THREE.Vector3(rand(0.2, 1.4), rand(0.4, 1.6), rand(-0.4, 0.6)), g: 4, size: rand(0.04, 0.09), life: rand(0.35, 0.7), add: true }); }
+
+/* =====================================================================
+   Gravestone. When Stash Bot dies it is gone for good. After it switches off
+   and slumps, it fades away in a puff and a little gravestone rises where it
+   stood, engraved with its name, its dates and an epitaph (the host sends
+   them: the AI writes them from what the bot remembered). Its ghost floats
+   above the stone, bobbing, and blows a raspberry when tapped. The host's
+   'tomb' message sets the words; nothing is stored here. Starting a new bot
+   sinks the stone again.
+   Also here: Stash Bot talking. 'talk' babbles a few blips in the bot's own
+   pitch and flaps its mouth while the app shows what it said.
+   ===================================================================== */
+const TOMB_H = 1.22, TOMB_W = 0.92, TOMB_D = 0.2;
+const tombG = grp(scene, 0, 0, 0.02);
+const tomb = { k: 0, puffed: false, words: { name: 'Stash Bot', dates: '', epitaph: '' }, wobble: 0, boo: 0 };
+const stoneMat = phys('#8d97a7', { roughness: 0.93, clearcoat: 0 });
+const stoneDark = phys('#69727f', { roughness: 0.96, clearcoat: 0 });
+{
+  const r = TOMB_W / 2, arch = new THREE.Shape();
+  arch.moveTo(-r, 0); arch.lineTo(-r, TOMB_H - r); arch.absarc(0, TOMB_H - r, r, Math.PI, 0, true); arch.lineTo(r, 0); arch.lineTo(-r, 0);
+  const geo = new THREE.ExtrudeGeometry(arch, { depth: TOMB_D, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.03, bevelSegments: 3, curveSegments: 40 });
+  geo.translate(0, 0.1, -TOMB_D / 2);
+  mesh(geo, stoneMat, tombG, 'tomb');
+  const base = mesh(new RoundedBoxGeometry(TOMB_W + 0.3, 0.12, TOMB_D + 0.34, 3, 0.03), stoneDark, tombG, 'tomb'); base.position.y = 0.06;
+  // moss on the shoulders, and a mound with flowers in front
+  const moss = col('#4d7c4a', { roughness: 1, clearcoat: 0 });
+  [[-0.36, 0.86, 0.6], [-0.27, 1.06, 0.45], [0.4, 0.5, 0.5]].forEach(([x, y, s]) => { const m = mesh(new THREE.SphereGeometry(0.07, 12, 8), moss, tombG, 'tomb'); m.position.set(x, y, TOMB_D / 2 + 0.01); m.scale.set(s * 1.4, s, 0.35); });
+  const mound = mesh(new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), col('#5a4535', { roughness: 1, clearcoat: 0 }), tombG, 'tomb');
+  mound.scale.set(0.5, 0.11, 0.42); mound.position.set(0, 0.0, 0.62);
+  const flower = (x, z, hex, h) => {
+    const f = grp(tombG, x, 0.06, z);
+    const stem = mesh(new THREE.CylinderGeometry(0.008, 0.01, h, 6), col('#16a34a', { roughness: 0.6 }), f, 'tomb'); stem.position.y = h / 2;
+    const head = grp(f, 0, h, 0); head.rotation.x = -0.5;
+    for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; const p = mesh(new THREE.SphereGeometry(0.03, 12, 8), col(hex, { roughness: 0.5 }), head, 'tomb'); p.position.set(Math.cos(a) * 0.035, Math.sin(a) * 0.035, 0); p.scale.z = 0.5; }
+    mesh(new THREE.SphereGeometry(0.022, 10, 8), col('#fde047'), head, 'tomb').position.z = 0.01;
+    return f;
+  };
+  tomb.flowers = [flower(-0.2, 0.62, '#f9a8d4', 0.2), flower(0.06, 0.74, '#fef3c7', 0.16), flower(0.24, 0.58, '#c4b5fd', 0.22)];
+  // the coin it loved, leaning on the stone
+  const coin = mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.022, 28), M.gold, tombG, 'tomb'); coin.rotation.set(Math.PI / 2 - 0.35, 0, 0.1); coin.position.set(0.3, 0.2, TOMB_D / 2 + 0.06);
+  // a candle
+  const candle = mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.16, 16), col('#f8fafc', { roughness: 0.6 }), tombG, 'tomb'); candle.position.set(-0.36, 0.2, TOMB_D / 2 + 0.12);
+  tomb.flame = mesh(new THREE.SphereGeometry(0.025, 12, 8), glowMat('#fbbf24', 2.4), tombG); tomb.flame.position.set(-0.36, 0.31, TOMB_D / 2 + 0.12); tomb.flame.scale.set(1, 1.7, 1);
+  tomb.flame.userData.noHit = true;
+}
+// The engraving, drawn again whenever the words change.
+const tombCanvas = document.createElement('canvas'); tombCanvas.width = 512; tombCanvas.height = 680;
+const tombTex = new THREE.CanvasTexture(tombCanvas); tombTex.colorSpace = THREE.SRGBColorSpace; tombTex.anisotropy = 4;
+const engraving = mesh(new THREE.PlaneGeometry(TOMB_W * 0.86, TOMB_W * 0.86 * 680 / 512), new THREE.MeshStandardMaterial({ map: tombTex, transparent: true, roughness: 1, depthWrite: false }), tombG, 'tomb');
+engraving.position.set(0, 0.1 + TOMB_H * 0.5, TOMB_D / 2 + 0.036); engraving.castShadow = false;
+function wrapLines(x, text, maxW, maxLines) {
+  const words = String(text || '').split(/\s+/).filter(Boolean), lines = [];
+  let line = '';
+  for (const w of words) { const next = line ? `${line} ${w}` : w; if (x.measureText(next).width > maxW && line) { lines.push(line); line = w; } else line = next; }
+  if (line) lines.push(line);
+  if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = lines[maxLines - 1].replace(/\s*\S*$/, '') + '…'; }
+  return lines;
+}
+function drawTomb() {
+  const x = tombCanvas.getContext('2d'), W = tombCanvas.width, H = tombCanvas.height, w = tomb.words;
+  x.clearRect(0, 0, W, H);
+  const rtl = /[֐-ࣿ]/.test(`${w.name}${w.epitaph}`);
+  x.direction = rtl ? 'rtl' : 'ltr'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  // Chiselled: a light edge under a dark cut.
+  const cut = (draw) => { x.save(); x.translate(0, 2.5); x.fillStyle = 'rgba(226,232,240,0.55)'; x.strokeStyle = 'rgba(226,232,240,0.55)'; draw(); x.restore(); x.fillStyle = '#262c36'; x.strokeStyle = '#262c36'; draw(); };
+  const serif = 'Georgia, "Times New Roman", serif';
+  x.font = `700 46px ${serif}`; cut(() => x.fillText('R.I.P.', W / 2, 92));
+  // a little Stash Bot screen with X eyes
+  cut(() => {
+    x.lineWidth = 7; x.beginPath(); x.roundRect ? x.roundRect(W / 2 - 56, 136, 112, 76, 26) : x.rect(W / 2 - 56, 136, 112, 76); x.stroke();
+    [[-22, 174], [22, 174]].forEach(([dx, cy]) => { x.beginPath(); x.moveTo(W / 2 + dx - 9, cy - 9); x.lineTo(W / 2 + dx + 9, cy + 9); x.moveTo(W / 2 + dx + 9, cy - 9); x.lineTo(W / 2 + dx - 9, cy + 9); x.stroke(); });
+  });
+  let size = 62; x.font = `800 ${size}px ${serif}`;
+  while (x.measureText(w.name).width > W * 0.84 && size > 34) { size -= 2; x.font = `800 ${size}px ${serif}`; }
+  cut(() => x.fillText(w.name, W / 2, 268));
+  if (w.dates) { x.font = `700 32px ${serif}`; cut(() => x.fillText(w.dates, W / 2, 326)); }
+  cut(() => { x.fillRect(W / 2 - 70, 364, 140, 4); });
+  let es = 44; x.font = `italic 700 ${es}px ${serif}`;
+  let lines = wrapLines(x, w.epitaph, W * 0.84, 4);
+  while (lines.length > 3 && es > 32) { es -= 3; x.font = `italic 700 ${es}px ${serif}`; lines = wrapLines(x, w.epitaph, W * 0.84, 4); }
+  lines.forEach((l, i) => cut(() => x.fillText(l, W / 2, 420 + i * (es + 10))));
+  // a crack, like its screen
+  x.strokeStyle = 'rgba(40,46,56,0.7)'; x.lineWidth = 3; x.beginPath(); x.moveTo(W * 0.86, 40); x.lineTo(W * 0.8, 96); x.lineTo(W * 0.85, 130); x.lineTo(W * 0.78, 190); x.stroke();
+  tombTex.needsUpdate = true;
+}
+function setTomb(words) {
+  if (!words || typeof words !== 'object') return;
+  const clip = (v, n) => String(v ?? '').slice(0, n);
+  tomb.words = { name: clip(words.name, 40) || 'Stash Bot', dates: clip(words.dates, 48), epitaph: clip(words.epitaph, 90) };
+  drawTomb();
+}
+drawTomb();
+tombG.visible = false; tombG.position.y = -TOMB_H * 1.2;
+
+// The ghost: a see-through little Stash Bot with a halo.
+const ghostG = grp(scene, 0.66, 1.2, 0.42);
+const ghostMat = new THREE.MeshPhysicalMaterial({ color: '#f8fafc', roughness: 0.35, transparent: true, opacity: 0.6, emissive: new THREE.Color('#c7d2fe'), emissiveIntensity: 0.35, depthWrite: false, side: THREE.DoubleSide });
+{
+  const head = mesh(new RoundedBoxGeometry(0.42, 0.34, 0.3, 4, 0.12), ghostMat, ghostG, 'ghost'); head.castShadow = false;
+  const sheetGeo = new THREE.CylinderGeometry(0.15, 0.22, 0.3, 28, 4, true);
+  const pos = sheetGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) { const y = pos.getY(i); if (y < -0.149) pos.setY(i, y + Math.sin(Math.atan2(pos.getZ(i), pos.getX(i)) * 6) * 0.03); }
+  sheetGeo.computeVertexNormals();
+  const sheet = mesh(sheetGeo, ghostMat, ghostG, 'ghost'); sheet.position.y = -0.27; sheet.castShadow = false;
+  [-1, 1].forEach((sd) => { const a = mesh(new THREE.SphereGeometry(0.05, 12, 8), ghostMat, ghostG, 'ghost'); a.position.set(sd * 0.23, -0.2, 0); a.castShadow = false; });
+  const face = canvasTex(256, 192, (x, W, H) => {
+    x.fillStyle = 'rgba(15,23,42,0.85)';
+    [[W * 0.33, H * 0.42], [W * 0.67, H * 0.42]].forEach(([cx, cy]) => { x.beginPath(); x.ellipse(cx, cy, 22, 30, 0, 0, 7); x.fill(); });
+    x.beginPath(); x.ellipse(W / 2, H * 0.74, 14, 18, 0, 0, 7); x.fill();
+    x.fillStyle = 'rgba(244,114,182,0.45)'; [[W * 0.2, H * 0.62], [W * 0.8, H * 0.62]].forEach(([cx, cy]) => { x.beginPath(); x.ellipse(cx, cy, 20, 11, 0, 0, 7); x.fill(); });
+  });
+  const facePlane = mesh(new THREE.PlaneGeometry(0.34, 0.255), new THREE.MeshBasicMaterial({ map: face, transparent: true, depthWrite: false }), ghostG, 'ghost');
+  facePlane.position.z = 0.156; facePlane.castShadow = false;
+  const halo = mesh(new THREE.TorusGeometry(0.12, 0.014, 10, 40), glowMat('#fde68a', 1.8), ghostG); halo.rotation.x = Math.PI / 2 - 0.25; halo.position.y = 0.27; halo.userData.noHit = true;
+}
+ghostG.visible = false;
+
+function ghostBoo() {
+  tomb.boo = 1;
+  tone(180, 0.35, { type: 'sawtooth', vol: 0.05, slide: 0.75 }); tone(140, 0.25, { type: 'square', vol: 0.025, delay: 0.05, slide: 0.8 }); // a raspberry
+  ghostG.getWorldPosition(tmpV);
+  for (let i = 0; i < 4; i++) emit('heart', tmpV.clone().add(new THREE.Vector3(rand(-0.3, 0.3), rand(0, 0.3), 0.3)), { v: new THREE.Vector3(rand(-0.2, 0.2), rand(0.5, 0.9), 0.1), size: rand(0.08, 0.13), life: 1.2, wob: 0.4 });
+}
+// A tap on the stone or the ghost (checked before Stash Bot itself, who is gone).
+function tombTap() {
+  if (!tombG.visible || tomb.k < 0.6) return false;
+  const hits = ray.intersectObjects([tombG, ghostG], true).filter((h) => !h.object.userData.noHit && visibleChain(h.object));
+  if (!hits.length) return false;
+  const part = hits[0].object.userData.part === 'ghost' ? 'ghost' : 'tomb';
+  emitHost('tap', { part });
+  if (part === 'ghost') ghostBoo();
+  else { tomb.wobble = 1; tone(220, 0.4, { vol: 0.05, slide: 0.8 }); }
+  return true;
+}
+function updateTomb(dt, t) {
+  const dead = state.life === 'dead';
+  if (dead && anim.deadAt === -10 && tomb.k === 0) { tomb.k = 1; tomb.puffed = true; } // opened already gone: no animation
+  const rising = dead && t - anim.deadAt > 2.6;
+  tomb.k = rising ? Math.min(1, tomb.k + dt / 1.7) : dead ? tomb.k : Math.max(0, tomb.k - dt / 0.6);
+  if (!dead) tomb.puffed = false;
+  // Stash Bot fades away as the stone comes up.
+  const gone = smooth(tomb.k / 0.35);
+  if (gone > 0.5 && !tomb.puffed) {
+    tomb.puffed = true; SFX.puff();
+    for (let i = 0; i < 14; i++) emit('glow', new THREE.Vector3(rand(-0.5, 0.5), rand(0.2, 1.4), rand(-0.3, 0.4)), { v: new THREE.Vector3(rand(-0.4, 0.4), rand(0.2, 0.8), rand(-0.1, 0.3)), size: rand(0.12, 0.26), grow: 1.8, life: rand(0.8, 1.4), color: 0xe2e8f0 });
+  }
+  if (gone > 0) { root.scale.multiplyScalar(Math.max(0.001, 1 - gone)); blob.scale.multiplyScalar(Math.max(0.001, 1 - gone)); }
+  root.visible = gone < 0.995;
+  tombG.visible = tomb.k > 0.001;
+  if (tombG.visible) {
+    const k = tomb.k, back = 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2); // ease out, a little overshoot
+    tombG.position.y = -TOMB_H * 1.2 * (1 - clamp(back, 0, 1.06));
+    tomb.wobble = Math.max(0, tomb.wobble - dt * 1.6);
+    tombG.rotation.z = Math.sin(t * 22) * 0.02 * tomb.wobble;
+    tomb.flowers.forEach((f, i) => { f.rotation.z = Math.sin(t * 1.3 + i * 1.7) * 0.08 + Math.sin(t * 18) * 0.15 * tomb.wobble; });
+    tomb.flame.scale.set(1 + Math.sin(t * 13) * 0.12, 1.7 + Math.sin(t * 9.3) * 0.3, 1);
+  }
+  const g = smooth((tomb.k - 0.75) / 0.25);
+  ghostG.visible = g > 0.01;
+  if (ghostG.visible) {
+    tomb.boo = Math.max(0, tomb.boo - dt * 1.3);
+    ghostG.position.set(0.66 + Math.sin(t * 0.7) * 0.06, 1.02 + 0.2 * g + Math.sin(t * 1.7) * 0.06 + tomb.boo * 0.12, 0.42);
+    ghostG.rotation.set(0, (reduceMotion ? 0 : Math.sin(t * 0.9) * 0.35) + tomb.boo * Math.PI * 2, Math.sin(t * 1.7 + 1) * 0.08);
+    ghostG.scale.setScalar(0.92 + 0.08 * Math.sin(t * 2.4) + tomb.boo * 0.2);
+    ghostMat.opacity = 0.6 * g;
+  }
+}
+
+function botTalk(o) {
+  if (!isAlive() || inBed() || reduceMotion && !soundOn) return;
+  const n = clamp(Math.round(Number(o && o.n) || 5), 2, 14), pitch = clamp(Number(o && o.pitch) || 1, 0.6, 1.6);
+  const was = state.face;
+  for (let i = 0; i < n; i++) {
+    setTimeout(() => {
+      if (!isAlive()) return;
+      tone(420 * pitch * rand(0.85, 1.3), 0.075, { type: 'triangle', vol: 0.045, slide: rand(0.8, 1.35) });
+      anim.idleFace = i % 2 ? 'big' : was; anim.idleFaceT = 0.13;
+      if (!reduceMotion) anim.bounceV += 0.12;
+    }, i * 115);
+  }
+}
 
 /* =====================================================================
    Main loop
@@ -3484,6 +3666,7 @@ function update(dt) {
   stageEl.classList.toggle('dead', dead);
   scene.background = dead ? BG.dead : BG.live;
   blob.scale.setScalar(anim.scale * (1 - Math.min(0.5, root.position.y)));
+  updateTomb(dt, t); // Stash Bot fades and its gravestone rises (Gravestone)
 
   animated.forEach((a) => a.fn(t, dt));
   // keep the arms clear of Stash and what it wears, then fit the soft things to Stash and the arms as they are this frame
@@ -4082,12 +4265,13 @@ const FX = {
   gym: (o) => startAction(o && o.workout && WORKOUT_KIT[o.workout] ? o.workout : 'gym', true), // weights, bench, pilates, treadmill, jacks
   bags: () => { anim.bounceV += 0.6; SFX.thud(); },
   act: (o) => o && startAction(o.action, true),
-  shake: () => { anim.bounceV += 0.5; tone(300, 0.12, { type: 'triangle', vol: 0.05, slide: 0.7 }); }
+  shake: () => { anim.bounceV += 0.5; tone(300, 0.12, { type: 'triangle', vol: 0.05, slide: 0.7 }); },
+  talk: (o) => botTalk(o), // Stash Bot says something (Gravestone section)
 };
 function handle(msg) {
   if (!msg || typeof msg !== 'object') return;
   switch (msg.type) {
-    case 'init': sizeReveal = null; hostAt = anim.t; if (Number.isFinite(msg.wokeAt)) wokeAt = msg.wokeAt; if (msg.body) setBody(msg.body, true); if (typeof msg.sound === 'boolean') soundOn = msg.sound; if (msg.status) setStatus(msg.status, true); setLookFromHost(msg.look, { quiet: true }); if (msg.focus) focusOn(msg.focus); break;
+    case 'init': sizeReveal = null; hostAt = anim.t; if (msg.tomb) setTomb(msg.tomb); if (Number.isFinite(msg.wokeAt)) wokeAt = msg.wokeAt; if (msg.body) setBody(msg.body, true); if (typeof msg.sound === 'boolean') soundOn = msg.sound; if (msg.status) setStatus(msg.status, true); setLookFromHost(msg.look, { quiet: true }); if (msg.focus) focusOn(msg.focus); break;
     case 'look': setLookFromHost(msg.look, msg); break;
     case 'status': setStatus(msg.status || {}, !!msg.quiet); break;
     case 'body': setBody(msg.body, !!msg.quiet); break;
@@ -4104,6 +4288,7 @@ function handle(msg) {
       if (msg.asleep === true) goToBed(!!msg.instant); else if (msg.asleep === false) wakeUp();
       break;
     case 'sound': soundOn = !!msg.on; if (soundOn) SFX.pick(); break;
+    case 'tomb': setTomb(msg.tomb); break;
     case 'pause': if (msg.on) { anim.paused = true; anim.pausedAt = performance.now(); } else if (anim.paused) { anim.paused = false; const away = performance.now() - (anim.pausedAt || 0); last = performance.now(); if (!rafId) rafId = requestAnimationFrame(frame); if (away > 8000 && state.life === 'ok' && stageOf() !== 'baby' && !inBed()) setTimeout(() => { if (!inBed()) startAction('hello', true); }, 400); nextBedCheck = 0; } break;
     case 'touch': firstTouch(); break;
     case 'faceThumbs': { // pictures of every face for the host's Face tab, in the given light colour

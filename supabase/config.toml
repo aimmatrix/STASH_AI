@@ -467,6 +467,13 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/send-account-email/index.ts"
 
+# Stash Bot's mind (supabase/migrations/20261017150000_stash_bot_soul.sql). Authenticates
+# in-code via requireAuthenticatedUser; declared so verify_jwt is never left to the default.
+[functions.stash-bot-mind]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/stash-bot-mind/index.ts"
+
 # ── Summer Challenge (docs/SUMMER_CHALLENGE_SPEC.md) ─────────────────────────
 # All five declared up front (M1) so no later deploy can fall into the
 # undeclared-fn trap (verify_jwt silently defaults to true). The four user
