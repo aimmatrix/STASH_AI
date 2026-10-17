@@ -43,10 +43,17 @@ Design brief: `stash-pet-spec-2026-10-16.md` (STASH_AI-main checkout) and the Cl
 - **The scene is rebuilt** whenever `stash-pet/scene.js` changes (`__tests__/stashPetScene.test.ts`
   checks the source hash). Build: `npm i --no-save --ignore-scripts three@0.160.0 esbuild@0.24.0`
   then `node scripts/build-stash-pet-scene.mjs`.
-- **No clipping.** `StashScene.debug.clipReport()` samples every vertex of the worn items against
-  Stash's head, body and ear pods. Held items, wings, jetpack, bow tie and watches report zero across
-  all stages, moods and battery states. Hats and straps are meant to touch the head. On the playground,
-  `?debug=clip` exposes `window.stashClip()`.
+- **No clipping.** Stash changes shape and moves, so worn things are fitted again every frame ("Keeping clear" in
+  `stash-pet/scene.js`): soft things round the neck (collars, scarves, chains, pearls, the hood, the cape) squash out of the
+  head, ear pods, top and arms, down onto the chest when the head tips forward; each arm turns at the shoulder just enough to
+  keep the sleeve, hand, watch and held thing clear of Stash and of what it wears. `StashScene.debug.clipReport('all')` checks
+  every vertex of everything worn (all eight slots, a top's collar or hood, held things, gym kit) and of the sleeves and hands
+  against the head, ear pods, body, top, legs and arms. `clipSweep()` runs that for every wearable at every stage, on slim,
+  round and strong bodies, in every mood and battery pose, and every 0.2 s through every action and workout:
+  `node scripts/audit/stash-pet-clip-sweep.mjs` (exits 1 on any clip). On the playground, `?debug=clip` exposes
+  `window.stashClip()` and `window.stashClipSweep()`. Allowed by design: a held thing touches its own hand, dumbbells and
+  the barbell sit in closed fists, anything inside the head and the body at once is out of sight, and a shoulder strap may
+  pass under the head where it lies on the body.
 
 ## Shipping
 
