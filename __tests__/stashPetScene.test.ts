@@ -6,6 +6,7 @@
 import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { WORKOUTS } from '../lib/stashPet/habits';
 import { STASH_SCENE_HTML, STASH_SCENE_SOURCE_HASH } from '../lib/stashPet/sceneHtml.generated';
 
 const root = join(__dirname, '..');
@@ -26,6 +27,13 @@ describe('Stash 3D scene build', () => {
     it('talks to the app only through the bridge, and stores nothing', () => {
         expect(source).toContain('window.ReactNativeWebView.postMessage');
         expect(source).not.toMatch(/localStorage|sessionStorage|indexedDB|fetch\(|XMLHttpRequest/);
+    });
+
+    it('knows how long each workout lasts, so the screen waits for the end', () => {
+        for (const w of WORKOUTS) {
+            const dur = source.match(new RegExp(`\\n  ${w.id}: \\{\\n    dur: ([\\d.]+),`));
+            expect([w.id, dur && Number(dur[1])]).toEqual([w.id, w.secs]);
+        }
     });
 
     it('serves the playground the same scene, without Halloween', () => {
