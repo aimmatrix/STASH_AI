@@ -2634,6 +2634,7 @@ let wokeAt = null;
 const wokenTonight = () => wokeAt !== null && nightKey(new Date(wokeAt)) === nightKey(new Date(), hourNow());
 function markWoken() { wokeAt = Date.now(); }
 const BED_ACTIONS = new Set(['sleep', 'wake', 'morning']);
+const WAKING_FX = new Set(['gym', 'buy']); // you started a workout or bought something: up it gets
 const inBed = () => BED_ACTIONS.has(act.name);
 const asleep = () => act.name === 'sleep';
 
@@ -2997,7 +2998,7 @@ function updateBody(dt, t) {
   if (j > 0.01) { root.position.x += Math.sin(t * 57) * 0.008 * j; headPivot.rotation.z += Math.sin(t * 43) * 0.022 * j;
     if (alive && t > (anim.nextZap || 0)) { anim.nextZap = t + rand(1.2, 2.6) / Math.max(0.3, j); emit('spark', tmpV.clone().add(new THREE.Vector3(rand(-0.5, 0.5), 0.75 * anim.scale, rand(0, 0.3))), { v: new THREE.Vector3(rand(-0.4, 0.4), 0.5, 0), size: 0.09, life: 0.4, add: true }); } }
   // shopping bags
-  bagMeshes.forEach((g, i) => { const on = alive && i < b.bags && !anim.kit; /* tidied away during a workout */ const k = damp(g.scale.x, on ? 1 : 0.001, 6, dt); g.scale.setScalar(k); g.visible = k > 0.01; });
+  bagMeshes.forEach((g, i) => { const on = alive && i < b.bags && !anim.kit && !bedKit.visible; /* tidied away during a workout */ const k = damp(g.scale.x, on ? 1 : 0.001, 6, dt); g.scale.setScalar(k); g.visible = k > 0.01; });
   // subscription pings orbit the head and buzz now and then
   headG.getWorldPosition(tmpV);
   pings.forEach((p, i) => {
@@ -3983,7 +3984,10 @@ function handle(msg) {
     case 'sizeReveal': revealSize(msg); break;
     case 'reducedMotion': reduceMotion = !!msg.on; break;
     case 'focus': focusOn(msg.kind || 'all'); break;
-    case 'fx': if (!sizeReveal && FX[msg.name]) { if (asleep()) endAction(true); FX[msg.name](msg); } break; // something happening wakes it
+    case 'fx': // asleep, the app's own reactions (a habit, a mood, points) wait; only what you do wakes it
+      if (sizeReveal || !FX[msg.name] || (asleep() && !WAKING_FX.has(msg.name))) break;
+      if (asleep()) { markWoken(); endAction(true); }
+      FX[msg.name](msg); break;
     case 'clock': clockHour = Number.isInteger(msg.hour) && msg.hour >= 0 && msg.hour < 24 ? msg.hour : null; nextBedCheck = 0; break;
     case 'bedtime': // the host's memory of when Stash was woken, or a request (playground) to sleep or wake
       if (Number.isFinite(msg.wokeAt)) { wokeAt = msg.wokeAt; if (asleep() && wokenTonight()) endAction(true); } // already woken tonight: no bed

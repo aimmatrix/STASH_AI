@@ -65,9 +65,11 @@ describe('Stash bedtime, in the scene', () => {
         expect(source).toContain('new Date().getHours()');
     });
 
-    it('wakes on a tap, and anything the app does (earning, a workout) wakes it too', () => {
+    it('wakes on a tap or something you do (a workout, a purchase), not on the app\'s own reactions', () => {
         expect(source).toMatch(/if \(inBed\(\)\) \{ wakeUp\(\); return; \}/);
-        expect(source).toMatch(/case 'fx': if \(!sizeReveal && FX\[msg\.name\]\) \{ if \(asleep\(\)\) endAction\(true\);/);
+        expect(source).toContain("const WAKING_FX = new Set(['gym', 'buy']);");
+        expect(source).toMatch(/asleep\(\) && !WAKING_FX\.has\(msg\.name\)\)\) break;/);
+        expect(source).toMatch(/if \(asleep\(\)\) \{ markWoken\(\); endAction\(true\); \}/);
     });
 
     it('plays the morning coffee only when 06:00 comes round while it is still in bed', () => {
