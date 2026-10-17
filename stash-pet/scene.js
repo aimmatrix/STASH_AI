@@ -326,6 +326,11 @@ function drawFace(c, W, H, p) {
     case 'sleepy':
       [x1, x2].forEach((x) => { c.beginPath(); c.arc(x, ey + 4 * u, 34 * u, 0, Math.PI); c.closePath(); c.fill(); c.lineWidth = 10 * u; c.beginPath(); c.moveTo(x - 42 * u, ey + 2 * u); c.lineTo(x + 42 * u, ey + 2 * u); c.stroke(); });
       smile(22, 6, 16, my + 8 * u); break;
+    case 'asleep': // under the mask: eyes shut, mouth open on each snore
+      c.lineWidth = 14 * u; [x1, x2].forEach((x) => { c.beginPath(); c.moveTo(x - 36 * u, ey + 4 * u); c.quadraticCurveTo(x, ey + 22 * u, x + 36 * u, ey + 4 * u); c.stroke(); });
+      c.beginPath(); c.ellipse(mx, my + 12 * u, (12 + 10 * (p.snore || 0)) * u, (8 + 20 * (p.snore || 0)) * u, 0, 0, Math.PI * 2); c.fill();
+      c.save(); c.shadowBlur = 0; c.fillStyle = '#0b1220'; c.beginPath(); c.ellipse(mx, my + 13 * u, (6 + 7 * (p.snore || 0)) * u, (3 + 14 * (p.snore || 0)) * u, 0, 0, Math.PI * 2); c.fill(); c.restore();
+      cheeks(0.5); break;
     case 'dizzy':
       c.lineWidth = 11 * u; [x1, x2].forEach((x, k) => { c.beginPath(); for (let a = 0; a < Math.PI * 4.2; a += 0.2) { const r = (4 + a * 6.5) * u; const aa = a * (k ? -1 : 1) + p.t * 6; const px = x + Math.cos(aa) * r, py = ey + Math.sin(aa) * r; a === 0 ? c.moveTo(px, py) : c.lineTo(px, py); } c.stroke(); });
       c.lineWidth = 15 * u; c.beginPath(); c.moveTo(mx - 56 * u, my + 10 * u); for (let i = 1; i <= 8; i++) c.lineTo(mx - 56 * u + i * 14 * u, my + 10 * u + (i % 2 ? -12 : 12) * u); c.stroke(); break;
@@ -497,6 +502,7 @@ function drawFace(c, W, H, p) {
       eye(x1, ey, () => circ(0, 0, 36 * u)); eye(x2, ey, () => circ(0, 0, 36 * u)); smile(52, 42, 20); cheeks();
   }
   c.restore();
+  if (p.tired) tiredLids(c, W, p);
   // sweat: beads that roll down the glass, more of them the harder Stash works
   if (p.sweat > 0.05 && p.expr !== 'off') {
     c.save(); c.shadowBlur = 0;
@@ -1742,7 +1748,7 @@ const SFX = {
   off() { tone(440, 1.0, { vol: 0.09, slide: 0.12 }); },
   boot() { [262, 392, 523, 784].forEach((f, i) => tone(f, 0.2, { vol: 0.08, delay: 0.2 + i * 0.13 })); },
   charge() { tone(200, 1.2, { type: 'sawtooth', vol: 0.03, slide: 4.5 }); },
-  snore() { tone(130, 0.7, { vol: 0.05, slide: 0.8, attack: 0.2 }); },
+  snore() { tone(130, 0.7, { vol: 0.05, slide: 0.8, attack: 0.2 }); tone(96, 0.9, { type: 'sawtooth', vol: 0.018, slide: 0.85, attack: 0.3 }); tone(1180, 0.7, { type: 'sine', vol: 0.012, slide: 0.62, attack: 0.2, delay: 1.5 }); },
   grr() { tone(110, 0.32, { type: 'sawtooth', vol: 0.05, slide: 0.8 }); tone(140, 0.22, { type: 'sawtooth', vol: 0.035, delay: 0.12, slide: 0.7 }); },
   thudStep() { tone(85, 0.12, { type: 'sine', vol: 0.09, slide: 0.7 }); },
   puff() { [0, 0.35, 0.7].forEach((d) => tone(240, 0.16, { type: 'triangle', vol: 0.035, delay: d, slide: 0.6 })); },
@@ -1813,7 +1819,7 @@ function poseTarget(t) {
   else if (stage === 'teen' || stage === 'grown') { const w = POSES.wave; p.rz = w.rz; p.rx = w.rx; p.rez = w.rez + Math.sin(t * 7.5) * w.swing; p.rex = w.rex; }
   if (hold) Object.assign(p, L === 'low' || L === 'critical' ? POSES.holdLow : POSES.hold);
   if (anim.wave > 0 && !decay) { const w = POSES.wave; p.rz = w.rz; p.rx = w.rx; p.rez = w.rez + Math.sin(t * 15) * (w.swing + 0.06); p.rex = w.rex; }
-  if (!decay && stage !== 'baby') applyAction(p, t);
+  if (!decay && (stage !== 'baby' || BED_ACTIONS.has(act.name))) applyAction(p, t);
   return p;
 }
 
@@ -2563,6 +2569,305 @@ const treadmill = (() => {
 benchKit.name = 'bench'; benchBack.name = 'backrest'; barbell.name = 'barbell'; pilatesMat.name = 'mat'; treadmill.name = 'treadmill'; dumbbells.forEach((d, i) => { d.name = 'dumbbell' + i; });
 const WORKOUT_KIT = { gym: [], bench: [benchKit, benchBack, barbell], pilates: [pilatesMat], treadmill: [treadmill], jacks: [] };
 
+/* =====================================================================
+   Bedtime. Stash keeps the user's hours, on the phone's own clock:
+   from 23:00 to 06:00 it is in bed with a sleep mask on, snoring, and a
+   tap wakes it. Once woken it stays up for the rest of that night, and
+   from 22:00 it looks tired (heavy lids, bags under the eyes).
+   ===================================================================== */
+const BED_HOUR = 23, WAKE_HOUR = 6, TIRED_HOUR = 22;
+const SNORE_S = 3.6; // one breath in and out while asleep
+let clockHour = null; // the host (or a test) can set the hour; otherwise the phone's clock
+const hourNow = () => (clockHour ?? new Date().getHours());
+const isBedtime = (h = hourNow()) => h >= BED_HOUR || h < WAKE_HOUR;
+const isLate = (h = hourNow()) => h >= TIRED_HOUR || h < WAKE_HOUR;
+// 23:30 on Monday and 02:00 on Tuesday are the same night: the date of the evening it started.
+function nightKey(d, h = d.getHours()) {
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() - (h < WAKE_HOUR ? 1 : 0));
+  return `${x.getFullYear()}-${x.getMonth() + 1}-${x.getDate()}`;
+}
+// When the user last woke Stash. The host keeps it between visits (this file stores nothing) and passes it in.
+let wokeAt = null;
+const wokenTonight = () => wokeAt !== null && nightKey(new Date(wokeAt)) === nightKey(new Date(), hourNow());
+function markWoken() { wokeAt = Date.now(); }
+const BED_ACTIONS = new Set(['sleep', 'wake', 'morning']);
+const inBed = () => BED_ACTIONS.has(act.name);
+const asleep = () => act.name === 'sleep';
+
+// the bed: a frame, mattress, pillow and a starry duvet (root space, so it grows with Stash and turns with it)
+const MATTRESS_TOP = 0.3, PILLOW_H = 0.16, BED_TILT = -0.8; // propped up on the pillow, so the face still shows
+const LEG_DIP = 0.3; // legs angle down into the mattress a little, so the feet stay under the duvet
+const bedKit = (() => {
+  const g = grp(gymProps);
+  const wood = col('#8b5e3c', { roughness: 0.55, clearcoat: 0.3 }), woodDark = col('#6f4a2f', { roughness: 0.6, clearcoat: 0.2 });
+  const sheet = col('#f1f5f9', { roughness: 0.85, clearcoat: 0 });
+  const base = mesh(new RoundedBoxGeometry(1.9, 0.16, 2.7, 3, 0.05), wood, g, 'bed'); base.position.set(0, 0.11, -0.2);
+  const mattress = mesh(new RoundedBoxGeometry(1.8, 0.13, 2.6, 4, 0.06), sheet, g, 'bed'); mattress.position.set(0, MATTRESS_TOP - 0.065, -0.2);
+  const head = mesh(new RoundedBoxGeometry(1.95, 1.25, 0.12, 4, 0.06), wood, g, 'bed'); head.position.set(0, 0.62, -1.56);
+  const panel = mesh(new RoundedBoxGeometry(1.6, 0.8, 0.04, 3, 0.03), woodDark, g, 'bed'); panel.position.set(0, 0.74, -1.49);
+  const foot = mesh(new RoundedBoxGeometry(1.95, 0.42, 0.1, 3, 0.04), wood, g, 'bed'); foot.position.set(0, 0.21, 1.17);
+  const pillowT = canvasTex(256, 128, (x, W, H) => { x.fillStyle = '#f8fafc'; x.fillRect(0, 0, W, H); x.fillStyle = '#dbeafe'; for (let i = 0; i < W; i += 28) x.fillRect(i, 0, 9, H); });
+  const pillow = mesh(new RoundedBoxGeometry(1.35, PILLOW_H, 0.72, 4, 0.075), new THREE.MeshPhysicalMaterial({ map: pillowT, roughness: 0.9, sheen: 0.6, sheenColor: new THREE.Color('#ffffff') }), g, 'bed');
+  pillow.position.set(0, MATTRESS_TOP + PILLOW_H / 2 - 0.02, -1.05);
+  const duvetT = canvasTex(256, 256, (x, W, H) => {
+    x.fillStyle = '#4f62d6'; x.fillRect(0, 0, W, H);
+    x.fillStyle = '#ffd66b'; [[40, 50, 9], [150, 30, 7], [210, 120, 10], [90, 150, 8], [30, 220, 7], [170, 210, 9]].forEach(([cx, cy, R]) => star(x, cx, cy, R, R * 0.45));
+    x.fillStyle = '#fef3c7'; x.beginPath(); x.arc(120, 95, 14, 0, 7); x.fill(); x.fillStyle = '#4f62d6'; x.beginPath(); x.arc(128, 90, 12, 0, 7); x.fill(); // a little moon
+    x.strokeStyle = 'rgba(30,41,120,0.45)'; x.lineWidth = 3; x.setLineDash([8, 8]); x.strokeRect(6, 6, W - 12, H - 12);
+  }, { repeat: [2, 2] });
+  const duvetM = new THREE.MeshPhysicalMaterial({ map: duvetT, roughness: 0.92, sheen: 0.5, sheenColor: new THREE.Color('#c7d2fe') });
+  // spread over the bed from the waist down, hanging over the sides, with a soft lump where the legs are
+  const spread = mesh(new RoundedBoxGeometry(1.94, 0.24, 1.62, 4, 0.08), duvetM, g, 'bed'); spread.position.set(0, MATTRESS_TOP - 0.06, 0.38);
+  const legs = mesh(new THREE.SphereGeometry(1, 40, 24, 0, Math.PI * 2, 0, Math.PI / 2), duvetM, g, 'bed'); // its size follows how high Stash lies (updateBedtime)
+  g.userData = { legs, pillow, pop: 1 };
+  g.visible = false; return g;
+})();
+// round the lower body, riding on the torso like the bench's backrest, so it tilts with Stash and fits a round one
+const duvetWrap = (() => {
+  const g = grp(torso);
+  const m = bedKit.userData.legs.material;
+  const wrap = mesh(new THREE.SphereGeometry(1, 40, 24), m, g, 'bed');
+  const fold = mesh(new THREE.SphereGeometry(1, 40, 16), col('#f1f5f9', { roughness: 0.85, clearcoat: 0 }), g, 'bed'); // the turned-down sheet: a soft roll along the top
+  g.userData = { wrap, fold };
+  g.visible = false; return g;
+})();
+bedKit.name = 'bed'; duvetWrap.name = 'duvet';
+
+// the sleep mask: a soft satin band over the eyes with two closed eyes stitched on, the strap round the head
+const sleepMask = (() => {
+  const g = grp(visorHolder);
+  const maskT = canvasTex(512, 160, (x, W, H) => {
+    const gr = x.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#c4b5fd'); gr.addColorStop(1, '#a78bfa'); x.fillStyle = gr; x.fillRect(0, 0, W, H);
+    x.strokeStyle = 'rgba(255,255,255,0.55)'; x.lineWidth = 6; x.setLineDash([14, 10]); x.strokeRect(10, 10, W - 20, H - 20); x.setLineDash([]);
+    x.strokeStyle = '#4c1d95'; x.lineCap = 'round'; x.lineWidth = 12;
+    [W * 0.3, W * 0.7].forEach((cx) => {
+      x.beginPath(); x.moveTo(cx - 62, H * 0.44); x.quadraticCurveTo(cx, H * 0.78, cx + 62, H * 0.44); x.stroke();
+      x.lineWidth = 8; [-40, 0, 40].forEach((dx) => { x.beginPath(); x.moveTo(cx + dx, H * 0.66 + (dx ? -4 : 0)); x.lineTo(cx + dx * 1.3, H * 0.84); x.stroke(); }); x.lineWidth = 12;
+    });
+    x.fillStyle = 'rgba(255,255,255,0.28)'; x.beginPath(); x.ellipse(W * 0.22, H * 0.22, W * 0.12, H * 0.07, -0.1, 0, 7); x.fill(); // satin sheen
+  });
+  const satin = new THREE.MeshPhysicalMaterial({ map: maskT, roughness: 0.35, sheen: 1, sheenColor: new THREE.Color('#ede9fe'), clearcoat: 0.4 });
+  const band = mesh(conformPlane(1.02, 0.32, 0, 0.06, HEAD, HEAD_R, 0.03, 40, 8), satin, g, 'item');
+  band.castShadow = false;
+  const ring = ringAngles(72).map((a) => headAt(HEADFIT.full, a, 0.13, 0.028)); // round the head above the ear pods, like the goggles' strap
+  g.userData.strap = tube(ring, 0.03, col('#8b5cf6', { roughness: 0.6 }), g, true, 144);
+  g.visible = false; return g;
+})();
+sleepMask.name = 'sleepMask';
+const BABY_MASK_Z = 0.07; // the baby pod's face is rounder and further forward than the scaled-down head
+
+// Into bed: the held thing and what's worn on the head and back come off (like the gym), the mask goes on.
+function bedOn(on) {
+  if (on) {
+    kitOff();
+    const held = state._held && built.get(state._held); if (held) held.visible = false;
+    ['hat', 'glasses', 'back', 'bag'].forEach((slot) => { const id = state.wear[slot]; const o = id && built.get(slot === 'hat' ? wornKey(slot, id) : id); if (o) o.visible = false; });
+    state._hover = false; codeCurtain.visible = false;
+    bedKit.visible = true; duvetWrap.visible = stageOf() !== 'baby'; sleepMask.visible = true;
+    sleepMask.position.set(0, 0, 0); sleepMask.rotation.set(0, 0, 0); sleepMask.scale.setScalar(stageOf() === 'baby' ? 0.86 : 1);
+    sleepMask.userData.strap.visible = stageOf() !== 'baby'; // round the baby pod the strap would float
+    if (stageOf() === 'baby') sleepMask.position.set(0, -0.05, BABY_MASK_Z);
+    setGrip(armL, 'open'); setGrip(armR, 'open');
+  } else {
+    bedKit.visible = false; duvetWrap.visible = false; sleepMask.visible = false;
+    applyLook(); // everything back on
+  }
+  updateA11y();
+  if (on) canvas.setAttribute('aria-label', `${canvas.getAttribute('aria-label')}, asleep. Tap Stash to wake it up`);
+}
+
+ACTIONS.sleep = {
+  dur: Infinity, // until it is woken
+  pose: (u, p, t) => {
+    const settle = smooth(act.t / 1.4), baby = stageOf() === 'baby';
+    if (act.once('bed', true)) bedOn(true);
+    const tilt = baby ? 0 : BED_TILT;
+    // hands folded on the duvet, head tipped to one side on the pillow
+    mixPose(p, { lz: -0.18, lx: -0.62, lez: 0.95, lex: -0.95, rz: 0.18, rx: -0.62, rez: -0.95, rex: -0.95, headX: baby ? 0.25 : 0.32, headZ: 0.26 }, settle);
+    act.headY = 0; act.face = 'asleep'; act.freeHands = true; anim.lookTarget.set(0, 0); anim.lastPointer = anim.t;
+    Object.assign(act, { tilt: tilt * settle, legTilt: baby ? 0 : (-Math.PI / 2 - tilt + LEG_DIP) * settle, floorY: MATTRESS_TOP + (baby ? 0.1 : 0.02), headFree: false, liftK: settle, facing: 0.42 * settle });
+    // a snore on every breath in, z's on every breath out
+    const breath = Math.floor((t + SNORE_S * 0.25) / SNORE_S), out = Math.floor((t - SNORE_S * 0.25) / SNORE_S);
+    if (act.once('snore' + breath, act.t > 1)) SFX.snore();
+    if (act.once('z' + out, act.t > 1)) { headG.getWorldPosition(tmpV); emit('z', tmpV.clone().add(new THREE.Vector3(0.5, 0.35, 0.15)), { v: new THREE.Vector3(0.14, 0.32, 0), size: 0.2, life: 2.4, grow: 0.5, wob: 0.3 }); }
+  },
+  cleanup: () => { bedOn(false); emitHost('bedtime', { asleep: false, wokeAt }); },
+};
+// Tapped awake: a start, the mask flips up, a big sit-up yawn and stretch, then out of bed.
+ACTIONS.wake = {
+  dur: 3.4,
+  pose: (u, p) => {
+    const baby = stageOf() === 'baby';
+    const up = smooth((u - 0.18) / 0.32); // sitting up
+    const out = smooth((u - 0.62) / 0.22); // out of bed
+    const tilt = baby ? 0 : BED_TILT * (1 - up);
+    if (u < 0.18) { act.face = 'surprised'; mixPose(p, { lz: -0.5, lx: -0.3, lez: 0.4, lex: -0.4, rz: 0.5, rx: -0.3, rez: -0.4, rex: -0.4 }, 1); }
+    else if (u < 0.62) { act.face = 'yawn'; const s = envelope((u - 0.18) / 0.44, 0.3, 0.3); mixPose(p, { lz: -2.5, lx: 0, lez: -0.3, lex: 0, rz: 2.5, rx: 0, rez: 0.3, rex: 0, headX: -0.15 }, s); }
+    else act.face = u < 0.85 ? 'sleepy' : null;
+    act.headY = 0; act.freeHands = true;
+    Object.assign(act, { tilt, legTilt: baby ? 0 : (-Math.PI / 2 - tilt + LEG_DIP) * (1 - out), floorY: (MATTRESS_TOP + (baby ? 0.1 : 0.02)) * (1 - out), headFree: false, liftK: 1 - out, facing: 0.42 * (1 - out) });
+    // the mask flips up onto the forehead, then off
+    const flip = smooth(u / 0.12), gone = smooth((u - 0.6) / 0.15);
+    sleepMask.rotation.x = -0.9 * flip; sleepMask.position.y = (baby ? -0.05 : 0) + 0.28 * flip; sleepMask.position.z = (baby ? BABY_MASK_Z : 0) - 0.12 * flip;
+    sleepMask.scale.setScalar(Math.max(0.001, (baby ? 0.86 : 1) * (1 - gone)));
+    bedKit.userData.pop = 1 - out; bedKit.visible = out < 0.98; duvetWrap.visible = !baby && out < 0.4; // sunk into the floor: gone
+    if (act.once('start', true)) { anim.bounceV += 1.2; SFX.bleep(); emitHost('bedtime', { asleep: false, wokeAt }); }
+    if (act.once('yawn', u > 0.2)) SFX.yawn();
+    if (act.once('hop', u > 0.66)) { anim.bounceV += 1; SFX.thudStep(); }
+  },
+  cleanup: () => bedOn(false),
+};
+
+function goToBed(instant) {
+  if (!startAction('sleep', true)) return false;
+  if (instant) { // already asleep when the screen opens: no climbing in
+    act.t = 2; const baby = stageOf() === 'baby';
+    anim.tilt = baby ? 0 : BED_TILT; anim.legTilt = baby ? 0 : -Math.PI / 2 - BED_TILT + LEG_DIP; anim.facing = 0.42;
+  } else bedKit.userData.pop = 0;
+  emitHost('bedtime', { asleep: true });
+  track('stash_pet_asleep', { instant: !!instant });
+  return true;
+}
+function wakeUp() {
+  if (!asleep()) return false;
+  markWoken();
+  track('stash_pet_woken', {});
+  if (reduceMotion) { endAction(true); emitHost('bedtime', { asleep: false, wokeAt }); return true; }
+  act.name = 'wake'; act.t = 0; act.dur = ACTIONS.wake.dur; act.fired = {}; // keep the bed and the pose, play the wake-up from there
+  return true;
+}
+
+// Morning. Only when the clock crosses 06:00 while Stash is still in bed: it gets up on its own,
+// drinks a coffee and throws the cup in the bin, and that is what wakes it up. A tap at night,
+// or opening the app later in the day, never plays it.
+const BIN_AT = new THREE.Vector3(1.25, 0, 0.3);
+const morningBin = (() => {
+  const g = grp(gymProps); g.position.copy(BIN_AT);
+  const can = mesh(new THREE.CylinderGeometry(0.17, 0.13, 0.38, 32, 1, true), col('#64748b', { roughness: 0.45, metalness: 0.3, side: THREE.DoubleSide }), g, 'item'); can.position.y = 0.19;
+  mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.01, 32), col('#334155'), g, 'item').position.y = 0.005;
+  const rim = mesh(new THREE.TorusGeometry(0.17, 0.016, 10, 40), col('#22c55e', { roughness: 0.4 }), g, 'item'); rim.rotation.x = Math.PI / 2; rim.position.y = 0.38;
+  const badge = logoBadge(g, 0.07, { bg: '#22c55e', size: 0.8 }); badge.position.set(0, 0.2, 0.155);
+  g.userData.pop = 1; g.visible = false; return g;
+})();
+morningBin.name = 'bin';
+let morningCup = null;
+const cupFlight = { on: false, from: new THREE.Vector3(), to: new THREE.Vector3(), t: 0 };
+function morningCupOn(on) {
+  if (on) {
+    if (!morningCup) morningCup = BUILD.coffee();
+    attachOnce(morningCup, armR.holdFix); morningCup.position.set(0, 0, 0); morningCup.rotation.set(0, 0, 0); morningCup.visible = true;
+    const gr = GRIPS.coffee; setGrip(armR, gr.type, gr.r, gr);
+  } else if (morningCup) { morningCup.visible = false; attachOnce(morningCup, armR.holdFix); setGrip(armR, 'open'); }
+  cupFlight.on = false;
+}
+ACTIONS.morning = {
+  dur: 7.6,
+  pose: (u, p, t) => {
+    const baby = stageOf() === 'baby', k = (a, b) => smooth((u - a) / (b - a));
+    const up = k(0.06, 0.24), out = k(0.26, 0.36), tilt = baby ? 0 : BED_TILT * (1 - up);
+    Object.assign(act, { tilt, legTilt: baby ? 0 : (-Math.PI / 2 - tilt + LEG_DIP) * (1 - out), floorY: (MATTRESS_TOP + (baby ? 0.1 : 0.02)) * (1 - out), headFree: false, liftK: 1 - out, facing: 0.42 * (1 - out), freeHands: true });
+    act.headY = 0;
+    // the mask goes up onto the forehead as it stirs, and off as it gets out of bed
+    const flip = k(0, 0.08), gone = k(0.28, 0.36);
+    sleepMask.rotation.x = -0.9 * flip; sleepMask.position.y = (baby ? -0.05 : 0) + 0.28 * flip; sleepMask.position.z = (baby ? BABY_MASK_Z : 0) - 0.12 * flip;
+    sleepMask.scale.setScalar(Math.max(0.001, (baby ? 0.86 : 1) * (1 - gone)));
+    bedKit.userData.pop = 1 - out; bedKit.visible = out < 0.98; duvetWrap.visible = !baby && out < 0.4; // sunk into the floor: gone
+    if (act.once('start', true)) { emitHost('bedtime', { asleep: false, wokeAt }); track('stash_pet_morning', {}); }
+    if (u < 0.06) act.face = 'sleepy';
+    else if (u < 0.3) { act.face = 'yawn'; mixPose(p, { lz: -2.5, lx: 0, lez: -0.3, lex: 0, rz: 2.5, rx: 0, rez: 0.3, rex: 0, headX: -0.15 }, envelope((u - 0.06) / 0.24, 0.3, 0.3)); }
+    if (act.once('yawn', u > 0.08)) SFX.yawn();
+    if (baby) { // no hands: a big yawn, then a hop
+      if (u >= 0.3) act.face = u < 0.8 ? 'sleepy' : 'cheer';
+      if (act.once('hop', u > 0.8)) { anim.bounceV += 1.4; SFX.up(); burst('star', 10); }
+      return;
+    }
+    // the coffee and the bin appear
+    if (act.once('cup', u > 0.36)) { morningCupOn(true); morningBin.visible = true; morningBin.userData.pop = 0; SFX.pick(); }
+    if (morningCup && morningCup.visible && !cupFlight.on) morningCup.scale.setScalar(Math.max(0.001, k(0.36, 0.4)));
+    act.rightUpright = u > 0.36 && u < 0.72 ? 1 : 0;
+    if (u >= 0.3 && u < 0.4) act.face = 'sleepy';
+    else if (u >= 0.4 && u < 0.66) { // sip, sip, sip
+      const e = envelope((u - 0.4) / 0.26, 0.2, 0.2);
+      mixPose(p, { rz: 0.14, rx: -1.55, rez: -0.44, rex: -0.5, headX: 0.18, headZ: -0.08, lean: 0.03 }, e);
+      act.headY = 0.42 * e; act.face = e > 0.6 ? 'sip' : 'sleepy';
+      if (e > 0.6 && act.beat(0.45)) SFX.slurp();
+    } else if (u >= 0.66 && u < 0.72) { // wind up
+      act.face = 'squint'; mixPose(p, { rz: 0.35, rx: -1.3, rez: -1.2, rex: -0.6 }, k(0.66, 0.7));
+    } else if (u >= 0.72 && u < 0.84) { // flick it at the bin and watch it go
+      mixPose(p, { rz: 1.25, rx: -0.5, rez: -0.2, rex: -0.1 }, k(0.72, 0.75));
+      act.face = 'surprised'; anim.lookTarget.set(0.9, -0.2); anim.lastPointer = anim.t;
+    } else if (u >= 0.84) { // the caffeine lands: wide awake
+      act.face = u < 0.9 ? 'big' : 'cheer';
+      mixPose(p, { lz: -2.0, lex: 0, rz: 2.0, rex: 0 }, envelope((u - 0.84) / 0.16, 0.25, 0.3));
+    }
+    if (act.once('throw', u > 0.73) && morningCup) {
+      scene.attach(morningCup); // keep where it is in the world, then fly
+      cupFlight.on = true; cupFlight.t = 0; cupFlight.from.copy(morningCup.position);
+      morningBin.updateWorldMatrix(true, false); morningBin.localToWorld(cupFlight.to.set(0, 0.42, 0));
+      setGrip(armR, 'open'); SFX.whoosh();
+    }
+    if (act.once('awake', u > 0.85)) { anim.bounceV += 1.6; anim.surprise = 0; SFX.up(); burst('star', 14); anim.flash = 1; }
+    if (u > 0.9) morningBin.userData.pop = Math.max(0, 1 - (u - 0.9) / 0.08); // the bin goes back down
+  },
+  cleanup: () => { bedOn(false); morningCupOn(false); morningBin.visible = false; },
+};
+function startMorning() {
+  if (!asleep()) return false;
+  if (reduceMotion) { endAction(true); return true; }
+  act.name = 'morning'; act.t = 0; act.dur = ACTIONS.morning.dur; act.fired = {}; act.lastBeat = -1; // from the bed, as it lies
+  return true;
+}
+function updateMorning(dt) {
+  if (morningBin.visible) { const q = morningBin.userData.pop; if (act.name === 'morning' && q < 1 && act.t / act.dur < 0.9) morningBin.userData.pop = Math.min(1, q + dt * 2.6); const s = morningBin.userData.pop >= 1 ? 1 : 1 + 2.2 * Math.pow(morningBin.userData.pop - 1, 3) + 1.2 * Math.pow(morningBin.userData.pop - 1, 2); morningBin.scale.set(1, Math.max(0.001, s), 1); }
+  if (!cupFlight.on || !morningCup) return;
+  cupFlight.t = Math.min(1, cupFlight.t + dt / 0.7);
+  const f = cupFlight.t; morningCup.position.lerpVectors(cupFlight.from, cupFlight.to, f); morningCup.position.y += Math.sin(f * Math.PI) * 0.7 * anim.scale;
+  morningCup.rotation.x += dt * 9; morningCup.rotation.z -= dt * 5;
+  if (f >= 1) { cupFlight.on = false; morningCup.visible = false; SFX.thud(); setTimeout(() => SFX.ding(), 90); } // in the bin
+}
+const _bedV = new THREE.Vector3();
+// Checked every few seconds: past bedtime, idle and not woken tonight, Stash goes to bed.
+let nextBedCheck = 0;
+function updateBedtime(dt, t) {
+  // while in bed: the duvet over the legs follows how high Stash lies, and the bed rises out of the floor
+  if (bedKit.visible) {
+    // the bump over the legs is sized from where the feet really are, so they never poke through
+    const ud = bedKit.userData, sx = Math.max(1, bodyG.scale.x);
+    root.updateMatrixWorld(true); legs[0].children[1].getWorldPosition(_bedV); root.worldToLocal(_bedV);
+    const base = MATTRESS_TOP + 0.04, h = Math.max(0.12, _bedV.y + 0.16 - base), zc = _bedV.z + 0.1;
+    ud.legs.scale.set(0.4 * sx + 0.12, h, Math.max(0.7, zc + 0.75)); ud.legs.position.set(0, base, zc - 0.12);
+    ud.legs.visible = stageOf() !== 'baby';
+    if (act.name === 'sleep' && ud.pop < 1) ud.pop = Math.min(1, ud.pop + dt * 2.4);
+    const k = ud.pop >= 1 ? 1 : 1 + 2.2 * Math.pow(ud.pop - 1, 3) + 1.2 * Math.pow(ud.pop - 1, 2);
+    bedKit.scale.set(1, Math.max(0.001, k), 1);
+  }
+  if (duvetWrap.visible) {
+    const sx = bodyG.scale.x, sz = bodyG.scale.z, sy = bodyG.scale.y, w = BODY[0] * 2 * sx * 1.16 + 0.04, d = BODY[2] * 2 * sz * 1.18 + 0.04;
+    duvetWrap.userData.wrap.scale.set(w / 2, 0.24 * sy, d / 2); duvetWrap.userData.wrap.position.set(0, (BODY_Y - 0.12) * sy, 0.02);
+    duvetWrap.userData.fold.scale.set(w / 2 * 0.86, 0.06, d / 2 * 0.86); duvetWrap.userData.fold.position.set(0, (BODY_Y + 0.07) * sy, 0.02);
+  }
+  updateMorning(dt);
+  if (t < nextBedCheck) return;
+  nextBedCheck = t + 5;
+  if (asleep() && !isBedtime()) { startMorning(); return; } // 06:00 came round while it slept
+  if (isBedtime() && !wokenTonight() && state.life === 'ok' && !act.name && !sizeReveal && !anim.kit) goToBed(t < 1);
+}
+// Where a sleeper is in its breath: 0 the snore, rising to 1 just before the next.
+const snorePhase = (t) => ((t + SNORE_S * 0.25) / SNORE_S) % 1;
+// Up late: heavy lids and bags under the eyes, drawn over whichever face Stash wears.
+function tiredLids(c, W, p) {
+  const u = W / FW, ox = (p.lx || 0) * 24 * u, oy = (p.ly || 0) * 16 * u, ey = 164 * u + oy;
+  c.save(); c.shadowBlur = 0;
+  [164 * u + ox, 348 * u + ox].forEach((x) => {
+    // the lid comes down past the middle of the eye and droops at the outer corner
+    const s = x < W / 2 ? -1 : 1;
+    c.fillStyle = '#0b1220'; c.beginPath(); c.moveTo(x - 72 * u, ey - 84 * u); c.lineTo(x + 72 * u, ey - 84 * u); c.lineTo(x + 72 * u, ey + (s > 0 ? 14 : 2) * u); c.quadraticCurveTo(x, ey + 16 * u, x - 72 * u, ey + (s < 0 ? 14 : 2) * u); c.closePath(); c.fill();
+    c.strokeStyle = p.col; c.globalAlpha = 0.95; c.lineWidth = 10 * u; c.lineCap = 'round'; c.beginPath(); c.moveTo(x - 48 * u, ey + (s < 0 ? 12 : 4) * u); c.quadraticCurveTo(x, ey + 14 * u, x + 48 * u, ey + (s > 0 ? 12 : 4) * u); c.stroke();
+    c.globalAlpha = 0.5; c.lineWidth = 7 * u; c.beginPath(); c.moveTo(x - 38 * u, ey + 52 * u); c.quadraticCurveTo(x, ey + 68 * u, x + 38 * u, ey + 52 * u); c.stroke(); // bags
+  });
+  c.restore();
+}
+
 // The founder's cap pours code: a ring of falling green glyphs from the brim to the floor, all round Stash.
 const codeCurtain = (() => { // open at the front (+z), so the face stays clear
   const rain = codeRain(512, 256, 16, { seed: 5, fade: 0.12, speed: 1.2, repeat: [3, 1] });
@@ -2873,6 +3178,7 @@ function react(part, point) {
   const L = state.life; emitHost('tap', { part });
   const now = anim.t; anim.taps = anim.taps.filter((x) => now - x < 2.2); anim.taps.push(now);
   if (L === 'dead') { anim.plantWiggle = 1; tone(220, 0.4, { vol: 0.05, slide: 0.8 }); return; }
+  if (inBed()) { wakeUp(); return; } // a tap wakes it (and a tap while it wakes does nothing more)
   if (anim.taps.length >= 5 && L !== 'critical') { anim.taps = []; anim.spin = 1; anim.dizzy = 1.8; SFX.whoosh(); setTimeout(() => SFX.giggle(), 500); return; }
   if (L === 'critical') { sparks(10); SFX.zap(); anim.bounceV += 0.6; return; }
   if (L === 'glitch') { anim.glitchJit = rand(-0.2, 0.2); SFX.zap(); return; }
@@ -2921,7 +3227,7 @@ function update(dt) {
   if (anim.blinkT > 0) { anim.blinkT -= dt; anim.blink = Math.sin(clamp(1 - anim.blinkT / 0.16, 0, 1) * Math.PI); } else anim.blink = 0;
   // now and then a flash of personality, so Stash never feels frozen
   anim.nextIdle -= dt;
-  if (anim.nextIdle <= 0) {
+  if (anim.nextIdle <= 0 && !inBed()) {
     anim.nextIdle = rand(8, 15);
     if (L === 'ok' && state.mood === 'angry' && !reduceMotion && stage !== 'baby' && !act.name) startAction(Math.random() < 0.6 ? 'stomp' : pick(idleActions()));
     else if (L === 'ok' && state.mood === 'happy' && !reduceMotion) {
@@ -2955,6 +3261,7 @@ function update(dt) {
 
   // action clock
   if (act.name) { act.t += dt; if (act.t >= act.dur || L !== 'ok') endAction(L !== 'ok'); }
+  updateBedtime(dt, t);
   // sweat: builds while Stash works out and dries off slowly afterwards; drips, and steam when it's really going
   const effort = act.name ? act.effort || 0 : 0;
   anim.sweat = clamp((anim.sweat || 0) + (effort ? effort * 0.2 : L === 'ok' ? -0.045 : -0.3) * dt, 0, 1);
@@ -3063,9 +3370,11 @@ function update(dt) {
 
   // face
   const fp = faceParams(t);
+  if (fp.expr === 'asleep') fp.snore = Math.round(Math.exp(-snorePhase(t) * 5) * 10) / 10;
+  fp.tired = L === 'ok' && isLate() && !inBed() && ['dots', 'big', 'cat', 'robot', 'smirk', 'tongue', 'shy', 'sparkle', 'pixel', 'wink', 'heart', 'star', 'money'].includes(fp.expr);
   fp.chub = Math.round(bodyNow.round * 10) / 10; // eating out shows in the cheeks too
   fp.sweat = L === 'ok' && stage !== 'baby' ? Math.round(anim.sweat * 10) / 10 : 0;
-  const key2 = [fp.chub, fp.expr, fp.col, (fp.glow || 0).toFixed(2), Math.round((fp.lx || 0) * 30), Math.round((fp.ly || 0) * 30), Math.round((fp.blink || 0) * 12), fp.crt ? fp.crt.toFixed(3) : 0, fp.progress ? fp.progress.toFixed(2) : 0, fp.expr === 'glitch' || fp.expr === 'dizzy' || fp.expr === 'buzzed' || fp.expr === 'pant' || fp.expr === 'strain' || fp.expr === 'matrix' || fp.sweat > 0.05 ? fp.t.toFixed(2) : 0, fp.sweat, fp.mask || '', fp.fangs ? 1 : 0].join('|');
+  const key2 = [fp.chub, fp.expr, fp.col, (fp.glow || 0).toFixed(2), Math.round((fp.lx || 0) * 30), Math.round((fp.ly || 0) * 30), Math.round((fp.blink || 0) * 12), fp.crt ? fp.crt.toFixed(3) : 0, fp.progress ? fp.progress.toFixed(2) : 0, fp.expr === 'glitch' || fp.expr === 'dizzy' || fp.expr === 'buzzed' || fp.expr === 'pant' || fp.expr === 'strain' || fp.expr === 'matrix' || fp.sweat > 0.05 ? fp.t.toFixed(2) : 0, fp.sweat, fp.mask || '', fp.fangs ? 1 : 0, fp.snore ?? '', fp.tired ? 1 : 0].join('|');
   if (key2 !== faceKey) { faceKey = key2; drawFace(faceCtx, FW, FH, fp); faceTex.needsUpdate = true; }
 
   // shut-down plant + grass
@@ -3267,16 +3576,21 @@ const FX = {
 function handle(msg) {
   if (!msg || typeof msg !== 'object') return;
   switch (msg.type) {
-    case 'init': sizeReveal = null; if (msg.body) setBody(msg.body, true); if (typeof msg.sound === 'boolean') soundOn = msg.sound; if (msg.status) setStatus(msg.status, true); setLookFromHost(msg.look, { quiet: true }); if (msg.focus) focusOn(msg.focus); break;
+    case 'init': sizeReveal = null; if (Number.isFinite(msg.wokeAt)) wokeAt = msg.wokeAt; if (msg.body) setBody(msg.body, true); if (typeof msg.sound === 'boolean') soundOn = msg.sound; if (msg.status) setStatus(msg.status, true); setLookFromHost(msg.look, { quiet: true }); if (msg.focus) focusOn(msg.focus); break;
     case 'look': setLookFromHost(msg.look, msg); break;
     case 'status': setStatus(msg.status || {}, !!msg.quiet); break;
     case 'body': setBody(msg.body, !!msg.quiet); break;
     case 'sizeReveal': revealSize(msg); break;
     case 'reducedMotion': reduceMotion = !!msg.on; break;
     case 'focus': focusOn(msg.kind || 'all'); break;
-    case 'fx': if (!sizeReveal && FX[msg.name]) FX[msg.name](msg); break;
+    case 'fx': if (!sizeReveal && FX[msg.name]) { if (asleep()) endAction(true); FX[msg.name](msg); } break; // something happening wakes it
+    case 'clock': clockHour = Number.isInteger(msg.hour) && msg.hour >= 0 && msg.hour < 24 ? msg.hour : null; nextBedCheck = 0; break;
+    case 'bedtime': // the host's memory of when Stash was woken, or a request (playground) to sleep or wake
+      if (Number.isFinite(msg.wokeAt)) { wokeAt = msg.wokeAt; if (asleep() && wokenTonight()) endAction(true); } // already woken tonight: no bed
+      if (msg.asleep === true) goToBed(!!msg.instant); else if (msg.asleep === false) wakeUp();
+      break;
     case 'sound': soundOn = !!msg.on; if (soundOn) SFX.pick(); break;
-    case 'pause': if (msg.on) { anim.paused = true; anim.pausedAt = performance.now(); } else if (anim.paused) { anim.paused = false; const away = performance.now() - (anim.pausedAt || 0); last = performance.now(); if (!rafId) rafId = requestAnimationFrame(frame); if (away > 8000 && state.life === 'ok' && stageOf() !== 'baby') setTimeout(() => startAction('hello', true), 400); } break;
+    case 'pause': if (msg.on) { anim.paused = true; anim.pausedAt = performance.now(); } else if (anim.paused) { anim.paused = false; const away = performance.now() - (anim.pausedAt || 0); last = performance.now(); if (!rafId) rafId = requestAnimationFrame(frame); if (away > 8000 && state.life === 'ok' && stageOf() !== 'baby' && !inBed()) setTimeout(() => { if (!inBed()) startAction('hello', true); }, 400); nextBedCheck = 0; } break;
     case 'touch': firstTouch(); break;
     case 'faceThumbs': { // pictures of every face for the host's Face tab, in the given light colour
       const col = (LEDS.find((l) => l.id === msg.led) || LEDS[0]).hex; const thumbs = {};
@@ -3295,7 +3609,7 @@ window.StashScene = {
   drawFace, ledHex, state,
   debug: {
     clipReport, simulate, anim, faceParams, setStatus, setLookFromHost, focusOn, built, act, startAction: (n) => startAction(n, true),
-    render: () => draw(), ACTIONS, GRIPS, NEEDS, gymProps, WORKOUT_KIT, dumbbells, headShell, body, shirt, hemPlane, torso, root, legs, lowestY, footY, jackMotion, setBody, bodyNow, armL, armR, setGrip, applyLook, poseTarget,
+    render: () => draw(), ACTIONS, sleep: (instant) => goToBed(!!instant), wake: () => wakeUp(), morning: () => startMorning(), setHour: (h) => handle({ type: 'clock', hour: h }), inBed: () => inBed(), bedKit, sleepMask, GRIPS, NEEDS, gymProps, WORKOUT_KIT, dumbbells, headShell, body, shirt, hemPlane, torso, root, legs, lowestY, footY, jackMotion, setBody, bodyNow, armL, armR, setGrip, applyLook, poseTarget,
     bloom: (on) => { if (!on) { composer = null; bloomComposer = null; } return !!composer; },
     pause: (on) => handle({ type: "pause", on: !!on }),
     cam: () => ({ pos: camera.position.toArray().map((v) => +v.toFixed(2)), target: controls.target.toArray().map((v) => +v.toFixed(2)), baseDist, min: controls.minDistance }),
