@@ -3507,7 +3507,8 @@ function clearArms() {
    and reports any that sit inside Stash: head, ear pods, body, top, legs or
    arms (rounded boxes, capsules and spheres, exact shapes).
    Allowed by design: the held thing touches its own hand (the grip lab checks
-   that with o.hand); dumbbells and the barbell sit in closed fists; anything
+   that with o.hand); dumbbells and the barbell sit in closed fists (the barbell may touch the wrist
+   that holds it, under 1 cm); anything
    inside the head and the body at once is inside Stash and out of sight; a
    strap that goes over the shoulder may pass under the head where it lies on
    the body or the top (it disappears in the crease where the head meets it).
@@ -3551,6 +3552,7 @@ function clipReport(slots = ['hand'], o = {}) {
           _q.copy(v).applyMatrix4(s.inv); const d = s.d(_q, _n) * s.k;
           if (o.gaps && d < (gaps[s.name] ?? 9)) gaps[s.name] = d;
           if (d >= -tol || (worst && d >= worst.depth)) continue;
+          if (id === 'barbell' && s.name === 'fore' && d > -0.012) continue; // the bar rests on the wrist of the fist that holds it (under 1 cm)
           if (s.name === 'head' && tuck.some((t) => (_q.copy(v).applyMatrix4(t.inv), t.d(_q, _n) * t.k < (m.userData.underHead ? STRAP_TUCK : 0)))) continue; // hidden where the head sinks into the body; a strap may lie on it there
           worst = { item: id, part: s.name + (s.side || ''), depth: +d.toFixed(3) };
         }

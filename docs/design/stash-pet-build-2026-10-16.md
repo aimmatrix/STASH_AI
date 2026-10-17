@@ -7,8 +7,9 @@ Design brief: `stash-pet-spec-2026-10-16.md` (STASH_AI-main checkout) and the Cl
 
 - **Profile → Your pet → Stash** opens `app/stash.tsx`. Where Stash lives on Home is not decided yet
   (placement options: canvas "Stash Bot Home Placement").
-- Stash in 3D on top (drag to spin, tap to play), points, stage and battery on it, and one line about
-  today. Below: growth bar, then **Today / Wear / Colour / Face / Light**.
+- Stash in 3D on top (drag to spin, tap to play), with only the points over it. Below: growth bar, then
+  **Today / Wear / Colour / Face / Light**. Today starts with one line about today and the battery.
+  Messages appear just above the button, never on Stash, and a workout's result shows once it ends.
 - One button at the bottom, which changes with the state: *Log today's spending*, *Dress up Stash*,
   *Buy {item} for N points* (or a greyed *You need N more points*) while Stash tries something on,
   and *Give up N points to reboot* after a shut-down.

@@ -1,6 +1,7 @@
 // Stash, the money pet (docs/design/stash-pet-spec-2026-10-16.md).
 //
-// One screen: Stash in 3D on top, points and battery on it, then Today (how to
+// One screen: Stash in 3D on top with only the points over it (text never sits on
+// Stash, who moves all over the scene), then Today (how Stash is doing, how to
 // earn) and the dress-up shop (Wear, Colour, Face, Light). One primary button at
 // the bottom, and it changes with the state: log today, buy what Stash is trying
 // on, or reboot after a shut-down. Points, stage and battery all come from the
@@ -45,7 +46,7 @@ import {
     type StashMood,
     type StashSlot,
 } from '../lib/stashPet/catalog';
-import { BODY_SIZES, FITNESS_STEP, MAX_DAILY_WORKOUTS, bodyFromHabits, bodySizeTarget, budgetMood, GYM_COST, habitLines, habitReaction, moodFromHabits, type HabitLine } from '../lib/stashPet/habits';
+import { BODY_SIZES, FITNESS_STEP, MAX_DAILY_WORKOUTS, bodyFromHabits, bodySizeTarget, budgetMood, GYM_COST, habitLines, habitReaction, moodFromHabits, WORKOUTS, type HabitLine, type StashWorkout } from '../lib/stashPet/habits';
 import { stashItemIconXml } from '../lib/stashPet/icons';
 
 type Tab = 'today' | 'wear' | 'colour' | 'face' | 'light';
@@ -78,15 +79,12 @@ function moodLine(s: { life: string; loggedToday: boolean; daysSinceLog: number 
 
 // The short tag over the caption, for each thing Stash picked up from your spending.
 const HABIT_TAGS: Record<string, string> = { over: 'Over budget', close: 'Nearly at budget', meals: 'Eating out', coffee: 'Coffee runs', shopping: 'Lots of shopping', subs: 'Lots of subscriptions', out: 'Nights out', saves: 'Saving up', under: 'Under budget' };
-// The workouts Stash can do at the gym (stash-pet/scene.js: gym, bench, pilates, treadmill, jacks).
-const WORKOUTS = [
-    { id: 'gym', track: 'weights', emoji: '💪', label: 'Weights' },
-    { id: 'bench', track: 'bench', emoji: '🏋️', label: 'Bench press' },
-    { id: 'pilates', track: 'pilates', emoji: '🧘', label: 'Pilates' },
-    { id: 'treadmill', track: 'treadmill', emoji: '🏃', label: 'Treadmill' },
-    { id: 'jacks', track: 'star_jumps', emoji: '⭐', label: 'Star jumps' },
-] as const;
-type Workout = (typeof WORKOUTS)[number];
+// Text on top of the scene (only the back, points and sound row, above Stash's head)
+// stops growing here, so large text sizes never push it down over Stash.
+const HUD_MAX_SCALE = 1.3;
+// Text that doesn't scroll (growth line, tabs, toast, button) stays readable at large
+// sizes without filling the panel, so the tabs and the list below stay reachable.
+const FIXED_MAX_SCALE = 1.5;
 const habitText = (l: HabitLine) => fillTokens(t(l.text), { '{n}': String(l.count) });
 
 function batteryLabel(life: string, days: number): string {
@@ -124,10 +122,12 @@ export default function StashScreen() {
     const [busy, setBusy] = useState(false);
     const [sound, setSound] = useState(true);
     const [faceThumbs, setFaceThumbs] = useState<{ led: string; thumbs: Record<string, string> } | null>(null);
+    const [growthH, setGrowthH] = useState(0); // the growth line's height, held while a message takes its place
+    const [actionsH, setActionsH] = useState(0); // the button bar, so the toast sits just above it
     const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const opened = useRef(false);
-    const activeWorkout = useRef<Workout | null>(null);
+    const activeWorkout = useRef<StashWorkout | null>(null);
     const workoutFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [workingOut, setWorkingOut] = useState(false);
 
@@ -146,6 +146,7 @@ export default function StashScreen() {
         ? 'Based on your recent spending, Stash has gotten a little rounder.'
         : 'Stash has slimmed down. Your progress is showing!') : null;
     useEffect(() => { if (sizeMessage) AccessibilityInfo.announceForAccessibility(sizeMessage); }, [sizeMessage]);
+    const note = sizeMessage ?? toast; // a size change or a result message, shown in the growth line
     useEffect(() => () => { if (workoutFallback.current) clearTimeout(workoutFallback.current); }, []);
     const body = useMemo(() => bodyFromHabits(habits, bodySize), [habits, bodySize]);
     const lines = useMemo(() => habitLines(habits, bodySize), [habits, bodySize]);
@@ -157,7 +158,7 @@ export default function StashScreen() {
         if (toastTimer.current) clearTimeout(toastTimer.current);
         toastTimer.current = setTimeout(() => setToast(null), 2800);
     }, []);
-    useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current); if (saveTimer.current) clearTimeout(saveTimer.current); }, []);
+    useEffect(() => () => { [toastTimer, saveTimer].forEach((r) => { if (r.current) clearTimeout(r.current); }); }, []);
 
     // Drop an unpaid try-on when the saved look changes underneath it.
     useEffect(() => { if (draft && state && sameLook(draft, state.look)) setDraft(null); }, [state, draft]);
@@ -305,7 +306,7 @@ export default function StashScreen() {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         showToast(t('Workout complete. Come back tomorrow for a consistency bonus.'));
     }, [gym, stage, habits?.mealsOut, showToast]);
-    const onGym = useCallback((w: Workout) => {
+    const onGym = useCallback((w: StashWorkout) => {
         if (!state || busy || activeWorkout.current || sizeReveal) return;
         if (gymBlock) {
             showToast(gymBlock === 'baby' ? t('Stash needs arms for the gym. They grow at 300 points.')
@@ -444,33 +445,14 @@ export default function StashScreen() {
                     <View style={styles.hudRight} pointerEvents="box-none">
                         <View style={styles.pill} accessible accessibilityLabel={fillTokens(t('{n} points to spend'), { '{n}': pts(state?.balance ?? 0) })}>
                             <CoinIcon />
-                            <Text style={styles.pillStrong} translate={false}>{pts(state?.balance ?? 0)}</Text>
+                            <Text style={styles.pillStrong} translate={false} maxFontSizeMultiplier={HUD_MAX_SCALE}>{pts(state?.balance ?? 0)}</Text>
                         </View>
                         <Pressable onPress={toggleSound} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={sound ? t('Turn sound off') : t('Turn sound on')}>
                             {sound ? <Volume2 size={19} color={C.soft} /> : <VolumeX size={19} color={C.soft} />}
                         </Pressable>
                     </View>
                 </View>
-                {state ? (
-                    <View style={[styles.hudRow, { top: insets.top + 56 }]} pointerEvents="none">
-                        <View style={styles.pill}><Text style={styles.pillStrong}>{dead ? 'Shut down' : STAGE_NAMES[stage]}</Text></View>
-                        <View style={styles.pill} accessible accessibilityLabel={fillTokens(t('Battery: {state}'), { '{state}': batteryLabel(life, state.daysSinceLog) })}>
-                            <Battery level={batteryLevel(life, state.daysSinceLog)} />
-                            <Text style={styles.pillText} translate={false}>{batteryLabel(life, state.daysSinceLog)}</Text>
-                        </View>
-                    </View>
-                ) : null}
-                {ml && tab === 'today' && !dead && !sizeReveal && !workingOut ? (
-                    <View style={styles.caption} pointerEvents="none">
-                        <Text style={[styles.capTag, ml.tone === 'warn' && { color: C.amber }, ml.tone === 'bad' && { color: C.red }]} translate={false}>{ml.tag}</Text>
-                        <Text style={styles.capText} translate={false}>{ml.text}</Text>
-                    </View>
-                ) : null}
-                {sizeMessage || toast ? (
-                    <View style={[styles.toastWrap, { top: insets.top + 100 }]} pointerEvents="none">
-                        <View style={styles.toast} accessibilityLiveRegion="polite"><Text style={styles.toastText} translate={false}>{sizeMessage ?? toast}</Text></View>
-                    </View>
-                ) : null}
+                {/* Nothing else sits on the scene: Stash walks, jumps and runs all over it. */}
             </View>
 
             <View style={styles.panel}>
@@ -497,25 +479,47 @@ export default function StashScreen() {
                 ) : (
                     <>
                         <View style={styles.growth}>
-                            <View style={styles.growthTop}>
-                                <Text style={styles.growthLabel} translate={false}>{grow ? fillTokens(t('{stage} · grows up at {n} points'), { '{stage}': t(STAGE_NAMES[stage]), '{n}': pts(grow.at) }) : t('Fully grown')}</Text>
-                                <Text style={styles.growthEarned} translate={false}>{fillTokens(t('{n} earned'), { '{n}': pts(state.lifetime) })}</Text>
-                            </View>
-                            <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round((grow?.progress ?? 1) * 100) }}>
-                                <View style={[styles.trackFill, { width: `${(grow?.progress ?? 1) * 100}%` }]} />
-                            </View>
+                            {/* Messages take the growth line's place for a moment: it never scrolls, so a message
+                                can't land on Stash or on a button. It keeps the line's height, so nothing jumps. */}
+                            {note ? (
+                                <View style={[styles.growthToast, { minHeight: growthH }]} accessibilityLiveRegion="polite">
+                                    <Text style={styles.growthToastText} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{note}</Text>
+                                </View>
+                            ) : (
+                                <View style={styles.growthInner} onLayout={(e) => setGrowthH(e.nativeEvent.layout.height)}>
+                                    <View style={styles.growthTop}>
+                                        <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{stage} · grows up at {n} points'), { '{stage}': t(STAGE_NAMES[stage]), '{n}': pts(grow.at) }) : t('Fully grown')}</Text>
+                                        <Text style={styles.growthEarned} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{fillTokens(t('{n} earned'), { '{n}': pts(state.lifetime) })}</Text>
+                                    </View>
+                                    <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round((grow?.progress ?? 1) * 100) }}>
+                                        <View style={[styles.trackFill, { width: `${(grow?.progress ?? 1) * 100}%` }]} />
+                                    </View>
+                                </View>
+                            )}
                         </View>
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs} style={styles.tabsBar}>
                             {TABS.map((tb) => (
                                 <Pressable key={tb.id} onPress={() => openTab(tb.id)} style={[styles.tab, tab === tb.id && styles.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === tb.id }} ph-label={`stash.tab.${tb.id}`}>
-                                    <Text style={[styles.tabText, tab === tb.id && styles.tabTextOn]}>{tb.label}</Text>
+                                    <Text style={[styles.tabText, tab === tb.id && styles.tabTextOn]} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{tb.label}</Text>
                                 </Pressable>
                             ))}
                         </ScrollView>
                         <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
                             {tab === 'today' ? (
                                 <>
-                                    <Text style={styles.label}>Earn points today</Text>
+                                    {ml ? (
+                                        <View style={styles.caption}>
+                                            <Text style={[styles.capTag, ml.tone === 'warn' && { color: C.amber }, ml.tone === 'bad' && { color: C.red }]} translate={false}>{ml.tag}</Text>
+                                            <Text style={styles.capText} translate={false}>{ml.text}</Text>
+                                        </View>
+                                    ) : null}
+                                    <View style={styles.labelRow}>
+                                        <Text style={styles.label}>Earn points today</Text>
+                                        <View style={styles.battRow} accessible accessibilityLabel={fillTokens(t('Battery: {state}'), { '{state}': batteryLabel(life, state.daysSinceLog) })}>
+                                            <Battery level={batteryLevel(life, state.daysSinceLog)} />
+                                            <Text style={styles.label} translate={false}>{batteryLabel(life, state.daysSinceLog)}</Text>
+                                        </View>
+                                    </View>
                                     <View style={styles.card}>
                                         {earnRows.map((row, i) => {
                                             const inner = (
@@ -618,7 +622,7 @@ export default function StashScreen() {
                     </>
                 )}
                 {primary ? (
-                    <View style={[styles.actions, styles.actionsFloat, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+                    <View style={[styles.actions, styles.actionsFloat, { paddingBottom: Math.max(insets.bottom, 12) }]} onLayout={(e) => setActionsH(e.nativeEvent.layout.height)}>
                         <Pressable
                             onPress={primary.onPress}
                             disabled={busy}
@@ -627,8 +631,14 @@ export default function StashScreen() {
                             accessibilityState={{ disabled: !!primary.disabled || busy }}
                             ph-label="stash.primary"
                         >
-                            {busy ? <ActivityIndicator color={C.onAccent} /> : <Text style={[styles.primaryText, primary.disabled && { color: C.muted }]} translate={false}>{primary.label}</Text>}
+                            {busy ? <ActivityIndicator color={C.onAccent} /> : <Text style={[styles.primaryText, primary.disabled && { color: C.muted }]} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{primary.label}</Text>}
                         </Pressable>
+                    </View>
+                ) : null}
+                {/* Only where there is no growth line (Stash shut down, nothing loaded): just above the button. */}
+                {note && !(state && !dead) ? (
+                    <View style={[styles.toastWrap, { bottom: (primary ? actionsH : Math.max(insets.bottom, 12)) + 10 }]} pointerEvents="none">
+                        <View style={styles.toast} accessibilityLiveRegion="polite"><Text style={styles.toastText} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{note}</Text></View>
                     </View>
                 ) : null}
             </View>
@@ -640,19 +650,18 @@ const styles = StyleSheet.create({
     screen: { flex: 1, backgroundColor: C.bg },
     hud: { position: 'absolute', left: 8, right: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     hudRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    hudRow: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between' },
     iconBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,18,32,0.55)', borderWidth: 1, borderColor: C.line },
-    pill: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 30, paddingHorizontal: 11, borderRadius: 15, backgroundColor: 'rgba(11,18,32,0.62)', borderWidth: 1, borderColor: C.line },
+    pill: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 30, paddingHorizontal: 11, borderRadius: 15, backgroundColor: 'rgba(11,18,32,0.62)', borderWidth: 1, borderColor: C.line },
     pillStrong: { color: C.text, fontSize: 14, fontWeight: '700' },
-    pillText: { color: C.soft, fontSize: 13 },
     batt: { flexDirection: 'row', alignItems: 'center' },
     battBody: { width: 22, height: 11, borderRadius: 3, borderWidth: 1.5, borderColor: C.muted, padding: 1.5 },
     battFill: { height: '100%', borderRadius: 1.5 },
     battNub: { width: 2, height: 5, borderRadius: 1, backgroundColor: C.muted, marginLeft: 1 },
-    caption: { position: 'absolute', left: 16, right: 16, bottom: 12 },
+    caption: { marginBottom: 6 },
     capTag: { color: C.mint, fontSize: 12, fontWeight: '700', letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 2 },
-    capText: { color: C.text, fontSize: 15, lineHeight: 21, textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 10 },
-    // Under the pills, clear of Stash's face.
+    capText: { color: C.text, fontSize: 15, lineHeight: 21 },
+    labelRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 4 },
+    battRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     toastWrap: { position: 'absolute', left: 16, right: 16, alignItems: 'center' },
     toast: { maxWidth: 320, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 16, backgroundColor: 'rgba(11,18,32,0.9)', borderWidth: 1, borderColor: C.line2 },
     toastText: { color: C.text, fontSize: 15, lineHeight: 21, textAlign: 'center', fontWeight: '600' },
@@ -665,10 +674,13 @@ const styles = StyleSheet.create({
     growth: { paddingHorizontal: 16, paddingTop: 12, gap: 7 },
     growthTop: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
     growthLabel: { color: C.text, fontSize: 13, fontWeight: '600', flexShrink: 1 },
+    growthInner: { gap: 7 },
+    growthToast: { justifyContent: 'center' },
+    growthToastText: { color: C.text, fontSize: 13, lineHeight: 15, textAlign: 'center', fontWeight: '600' },
     growthEarned: { color: C.muted, fontSize: 13 },
     track: { height: 8, borderRadius: 4, backgroundColor: 'rgba(148,163,184,0.12)', overflow: 'hidden' },
     trackFill: { height: 8, borderRadius: 4, backgroundColor: C.accent },
-    tabsBar: { flexGrow: 0 },
+    tabsBar: { flexGrow: 0, flexShrink: 0 },
     tabs: { paddingHorizontal: 12, paddingTop: 10, paddingBottom: 6, gap: 4 },
     tab: { height: 38, paddingHorizontal: 14, borderRadius: 19, justifyContent: 'center' },
     tabOn: { backgroundColor: C.card2 },
@@ -723,7 +735,7 @@ const styles = StyleSheet.create({
     infoValue: { color: C.text, fontSize: 15, fontWeight: '700', flexShrink: 1, textAlign: 'right' },
     actions: { paddingHorizontal: 16, paddingTop: 10, backgroundColor: 'rgba(11,18,32,0.94)', borderTopWidth: 1, borderTopColor: C.line },
     actionsFloat: { position: 'absolute', left: 0, right: 0, bottom: 0 },
-    primary: { height: 54, borderRadius: 27, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+    primary: { minHeight: 54, paddingVertical: 8, borderRadius: 27, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
     primaryLight: { backgroundColor: '#e2e8f0' },
     primaryDisabled: { backgroundColor: C.card2 },
     primaryText: { color: C.onAccent, fontSize: 16, fontWeight: '700', textAlign: 'center' },
