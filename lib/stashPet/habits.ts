@@ -19,6 +19,10 @@ export interface StashHabits {
     /** Gym sessions in the last 7 days; each works off some eating out. */
     gymWeek: number;
     gymToday: boolean;
+    /** New workout rules; absent on servers that have not migrated yet. */
+    gymEffort?: number;
+    gymSessionsToday?: number;
+    gymStreak?: number;
     weekSpent: number;
     weekBudget: number;
     /** Days into this Mon-Sun week, 1-7. */
@@ -46,6 +50,17 @@ export type StashBudgetMood = 'none' | 'under' | 'close' | 'over';
 export const GYM_COST = 25;
 /** Each gym session works off this many meals out (for the week it counts). */
 export const GYM_BURNS_MEALS = 1.5;
+// The workouts Stash can do at the gym. `secs` is how long each one lasts in
+// stash-pet/scene.js (its `dur`), so the screen can wait for the end before it says
+// how it went (__tests__/stashPetScene.test.ts keeps the two in step).
+export const WORKOUTS = [
+    { id: 'gym', track: 'weights', emoji: '💪', label: 'Weights', secs: 9.4 },
+    { id: 'bench', track: 'bench', emoji: '🏋️', label: 'Bench press', secs: 9.6 },
+    { id: 'pilates', track: 'pilates', emoji: '🧘', label: 'Pilates', secs: 11.5 },
+    { id: 'treadmill', track: 'treadmill', emoji: '🏃', label: 'Treadmill', secs: 8.6 },
+    { id: 'jacks', track: 'star_jumps', emoji: '⭐', label: 'Star jumps', secs: 6.4 },
+] as const;
+export type StashWorkout = (typeof WORKOUTS)[number];
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0);
@@ -56,6 +71,7 @@ export function parseHabits(raw: unknown): StashHabits | null {
     return {
         mealsOut: n(r.meals_out), coffees: n(r.coffees), shopping: n(r.shopping), goingOut: n(r.going_out),
         subs: n(r.subs), saves: n(r.saves), gymWeek: n(r.gym_week), gymToday: r.gym_today === true,
+        ...(typeof r.gym_effort === 'number' ? { gymEffort: n(r.gym_effort), gymSessionsToday: n(r.gym_sessions_today), gymStreak: n(r.gym_streak) } : {}),
         weekSpent: n(r.week_spent), weekBudget: n(r.week_budget), weekDays: Math.min(7, Math.max(1, n(r.week_days) || 1)),
     };
 }
@@ -67,11 +83,61 @@ export function mealsShowing(h: StashHabits): number {
     return Math.max(0, h.mealsOut - h.gymWeek * GYM_BURNS_MEALS);
 }
 
-export function bodyFromHabits(h: StashHabits | null): StashBody {
+/** Four visual sizes, independent of Baby/Kid/Teen/Grown (which are earned with points). */
+export const BODY_SIZES = [
+    { round: 0, meals: 0 },
+    { round: 0.18, meals: 4 },
+    { round: 0.44, meals: 9 },
+    { round: 0.78, meals: 15 },
+] as const;
+export type BodySizeStage = 0 | 1 | 2 | 3;
+/** Local visual pacing only. Never used for points, spending, or gym eligibility. */
+export interface BodySizeProgress { stage: BodySizeStage; changedOn: string; seenStage?: BodySizeStage }
+
+export const FITNESS_STEP = 12;
+export const MAX_DAILY_WORKOUTS = 9;
+/** First daily session matters most; returning the next day adds a consistency bonus. */
+export function workoutEffort(sessions: number, consecutive: boolean): number {
+    return sessions > 0 ? Math.min(12, 4 + (consecutive ? 2 : 0) + Math.min(8, sessions - 1)) : 0;
+}
+
+export function bodySizeTarget(h: StashHabits | null): BodySizeStage {
+    const meals = h ? (h.gymEffort === undefined ? mealsShowing(h) : h.mealsOut) : 0;
+    const spendingSize = meals >= 15 ? 3 : meals >= 9 ? 2 : meals >= 4 ? 1 : 0;
+    return Math.max(0, spendingSize - Math.floor((h?.gymEffort ?? 0) / FITNESS_STEP)) as BodySizeStage;
+}
+
+export function bodySizeDay(serverDay?: string): string {
+    if (serverDay && /^\d{4}-\d{2}-\d{2}$/.test(serverDay) && Number.isFinite(Date.parse(serverDay))) return serverDay;
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+export function readBodySize(value: unknown): BodySizeProgress | undefined {
+    if (!value || typeof value !== 'object') return undefined;
+    const p = value as BodySizeProgress;
+    return Number.isInteger(p.stage) && p.stage >= 0 && p.stage < BODY_SIZES.length
+        && typeof p.changedOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.changedOn)
+        && Number.isFinite(Date.parse(p.changedOn)) ? { stage: p.stage, changedOn: p.changedOn,
+            ...(Number.isInteger(p.seenStage) && p.seenStage! >= 0 && p.seenStage! <= 3 ? { seenStage: p.seenStage } : {}) } : undefined;
+}
+
+export function advanceBodySize(previous: BodySizeProgress | undefined, target: BodySizeStage, day: string, workedOut = false): BodySizeProgress {
+    const valid = readBodySize(previous);
+    // First view/migration starts at most a little round, even with a large imported history.
+    if (!valid) return { stage: Math.min(1, target) as BodySizeStage, changedOn: day };
+    previous = valid;
+    if (target === previous.stage) return previous;
+    // A long absence never skips the intermediate sizes. Reopening/buying clothes cannot advance them.
+    const newDay = day > previous.changedOn;
+    if (!newDay && !(workedOut && target < previous.stage)) return previous;
+    return { stage: (previous.stage + Math.sign(target - previous.stage)) as BodySizeStage, changedOn: day > previous.changedOn ? day : previous.changedOn };
+}
+
+export function bodyFromHabits(h: StashHabits | null, size: BodySizeStage = bodySizeTarget(h)): StashBody {
     if (!h) return { round: 0, jitter: 0, bags: 0, pings: 0, party: 0, buff: 0 };
     return {
-        // two meals out a fortnight is nothing; ten more and Stash is as round as it gets
-        round: clamp01((mealsShowing(h) - 2) / 10),
+        round: BODY_SIZES[size].round,
         jitter: clamp01((h.coffees - 3) / 6),
         bags: Math.min(3, Math.floor(h.shopping / 3)),
         pings: Math.min(5, Math.max(0, h.subs - 2)),
@@ -100,9 +166,9 @@ export type HabitTone = 'good' | 'warn' | 'bad' | 'neutral';
 export interface HabitLine { id: string; emoji: string; text: string; count: number; tone: HabitTone }
 
 /** What Stash has picked up, most noticeable first. Empty when nothing shows yet. */
-export function habitLines(h: StashHabits | null): HabitLine[] {
+export function habitLines(h: StashHabits | null, size: BodySizeStage = bodySizeTarget(h)): HabitLine[] {
     if (!h) return [];
-    const b = bodyFromHabits(h); const out: HabitLine[] = [];
+    const b = bodyFromHabits(h, size); const out: HabitLine[] = [];
     if (budgetMood(h) === 'over') out.push({ id: 'over', emoji: '😤', text: 'You’re over this week’s budget, so Stash is cross.', count: 0, tone: 'bad' });
     else if (budgetMood(h) === 'close') out.push({ id: 'close', emoji: '😬', text: 'Most of this week’s budget is gone. Stash is nervous.', count: 0, tone: 'warn' });
     if (b.round > 0) out.push({ id: 'meals', emoji: '🍔', text: b.round >= 0.6 ? '{n} meals out in 2 weeks. Stash is stuffed.' : '{n} meals out in 2 weeks. Stash is getting round.', count: h.mealsOut, tone: 'warn' });

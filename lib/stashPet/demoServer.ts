@@ -8,6 +8,7 @@
 //   foodie: eats out a lot, buys coffee, over budget; saver: saving, under budget
 //   founder: owns and wears the founder's set (the grant in 20261016150000_stash_pet_founder.sql)
 
+import { bodySizeDay, workoutEffort } from './habits';
 import { ALL_ITEMS, itemKey, stageForLifetime, type StashStage } from './catalog';
 
 type Row = Record<string, unknown>;
@@ -33,7 +34,7 @@ function state(extra: Row = {}): Row {
     return {
         balance: pet.balance, lifetime: pet.lifetime, stage: stageForLifetime(pet.lifetime), look: pet.look,
         dead: pet.dead, days_since_log: pet.days, reboots: pet.reboots, owned: [...pet.owned],
-        logged_today: pet.loggedToday, goal_today: false, habits: { ...habits }, ...extra,
+        today: bodySizeDay(), logged_today: pet.loggedToday, goal_today: false, habits: { ...habits, ...fitness() }, ...extra,
     };
 }
 
@@ -43,6 +44,18 @@ const habits = scenario === 'foodie'
     : scenario === 'saver'
         ? { meals_out: 1, coffees: 1, shopping: 0, going_out: 1, subs: 2, saves: 5, gym_week: 0, gym_today: false, week_spent: 38, week_budget: 120, week_days: 5 }
         : { meals_out: 6, coffees: 4, shopping: 3, going_out: 2, subs: 4, saves: 2, gym_week: 0, gym_today: false, week_spent: 88, week_budget: 120, week_days: 5 };
+
+const workouts = new Map<string, number>();
+const requests = new Set<string>();
+function fitness() {
+    const today = bodySizeDay();
+    let effort = 0, streak = 0;
+    const dayBefore = (day: string) => new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10);
+    for (let day = today, i = 0; i < 14; i++, day = dayBefore(day)) effort += workoutEffort(workouts.get(day) ?? 0, workouts.has(dayBefore(day)));
+    let day = workouts.has(today) ? today : dayBefore(today);
+    while (workouts.has(day) && streak < 14) { streak++; day = dayBefore(day); }
+    return { gym_effort: effort, gym_sessions_today: workouts.get(today) ?? 0, gym_streak: streak, gym_today: workouts.has(today) };
+}
 
 let synced = false;
 export async function demoRpc(fn: string, args?: Row): Promise<Row> {
@@ -64,13 +77,19 @@ export async function demoRpc(fn: string, args?: Row): Promise<Row> {
         return { ok: true, price: p, ...state() };
     }
     if (fn === 'stash_pet_set_look') { pet.look = (args?.p_look as Row) ?? pet.look; return { ok: true, ...state() }; }
-    if (fn === 'stash_pet_gym') {
+    if (fn === 'stash_pet_gym' || fn === 'stash_pet_workout') {
         if (pet.dead) return { ok: false, error: 'shut_down' };
         if (stageForLifetime(pet.lifetime) === 'baby') return { ok: false, error: 'too_young', needs: 'kid' };
-        if (habits.gym_today) return { ok: false, error: 'already_today', ...state() };
-        if (pet.balance < 25) return { ok: false, error: 'not_enough_points', short_by: 25 - pet.balance };
-        pet.balance -= 25; habits.gym_week += 1; habits.gym_today = true;
-        return { ok: true, price: 25, ...state() };
+        const key = String(args?.p_request_id ?? '');
+        if (key && requests.has(key)) return { ok: true, price: 0, ...state() };
+        const day = bodySizeDay(), sessions = workouts.get(day) ?? 0;
+        if (sessions >= 9) return { ok: false, error: 'daily_limit' };
+        const cost = sessions === 0 ? 25 : 0;
+        if (pet.balance < cost) return { ok: false, error: 'not_enough_points', short_by: cost - pet.balance };
+        pet.balance -= cost; workouts.set(day, sessions + 1);
+        habits.gym_week += sessions === 0 ? 1 : 0; habits.gym_today = true;
+        if (key) requests.add(key);
+        return { ok: true, price: cost, ...state() };
     }
     if (fn === 'stash_pet_reboot') {
         if (!pet.dead) return { ok: false, error: 'not_shut_down', ...state() };

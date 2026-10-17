@@ -8,7 +8,7 @@
 
 import { useIsFocused } from '@react-navigation/native';
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { AppState, NativeModules, StyleSheet, TurboModuleRegistry, UIManager, View, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, AppState, NativeModules, StyleSheet, TurboModuleRegistry, UIManager, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Text } from '../Text';
 import type { StashLife, StashLook, StashMood, StashStage } from '../../lib/stashPet/catalog';
 import type { StashBody } from '../../lib/stashPet/habits';
@@ -19,6 +19,8 @@ export interface StashSceneStatus { stage: StashStage; life: StashLife; mood: St
 
 export type StashSceneEvent =
     | { type: 'ready' }
+    | { type: 'sizeComplete'; id: string }
+    | { type: 'workoutComplete'; completed: boolean }
     | { type: 'tap'; part: string }
     | { type: 'faceThumbs'; led: string; thumbs: Record<string, string> }
     | { type: 'error'; reason: string };
@@ -35,6 +37,7 @@ interface Props {
     status: StashSceneStatus;
     /** How the user's spending habits show on Stash (lib/stashPet/habits.ts). */
     body?: StashBody;
+    sizeReveal?: { id: string; from: number; to: number };
     /** Which slot was just changed, so the camera glides to it. */
     lastSlot?: string | null;
     lastKind?: string | null;
@@ -74,7 +77,7 @@ export function canShowStash3D(): boolean {
 }
 
 export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScene(
-    { look, status, body, lastSlot, lastKind, sound = true, onEvent, style, accessibilityLabel },
+    { look, status, body, sizeReveal, lastSlot, lastKind, sound = true, onEvent, style, accessibilityLabel },
     ref,
 ) {
     const WebView = loadWebView();
@@ -85,7 +88,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     const [failed, setFailed] = useState(false);
     const focused = useIsFocused();
     const latest = useRef({ look, status, sound, body });
-    latest.current = { look, status, sound, body };
+    latest.current = { look, status, sound, body: body && sizeReveal ? { ...body, round: sizeReveal.from } : body };
 
     const send = useCallback((msg: Record<string, unknown>) => {
         if (!booted.current || !web.current) { queue.current.push(msg); return; }
@@ -97,6 +100,21 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         focus: (kind) => send({ type: 'focus', kind }),
         requestFaceThumbs: (led) => send({ type: 'faceThumbs', led }),
     }), [send]);
+
+    useEffect(() => {
+        let active = true;
+        AccessibilityInfo.isReduceMotionEnabled().then(on => { if (active) send({ type: 'reducedMotion', on }); });
+        const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', on => send({ type: 'reducedMotion', on }));
+        return () => { active = false; sub.remove(); };
+    }, [send]);
+    useEffect(() => {
+        if (!focused || !sizeReveal || (!ready && WebView && !failed)) return;
+        if (!WebView || failed) { // Text and final state still work without the 3D module.
+            const timer = setTimeout(() => onEvent?.({ type: 'sizeComplete', id: sizeReveal.id }), 4200);
+            return () => clearTimeout(timer);
+        }
+        send({ type: 'sizeReveal', ...sizeReveal });
+    }, [sizeReveal?.id, ready, failed, WebView, focused, send]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Look and status changes after the first paint animate in the scene.
     const firstLook = useRef(true);
@@ -138,6 +156,8 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         }
         if (msg.type === 'ready') { setReady(true); onEvent?.({ type: 'ready' }); return; }
         if (msg.type === 'error') { setFailed(true); onEvent?.({ type: 'error', reason: String(msg.reason ?? '') }); return; }
+        if (msg.type === 'sizeComplete') { onEvent?.({ type: 'sizeComplete', id: String(msg.id) }); return; }
+        if (msg.type === 'workoutComplete') { onEvent?.({ type: 'workoutComplete', completed: msg.completed === true }); return; }
         if (msg.type === 'tap') { onEvent?.({ type: 'tap', part: String(msg.part ?? 'body') }); return; }
         if (msg.type === 'faceThumbs' && msg.thumbs && typeof msg.thumbs === 'object') {
             onEvent?.({ type: 'faceThumbs', led: String(msg.led ?? ''), thumbs: msg.thumbs as Record<string, string> });

@@ -1,3 +1,4 @@
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'test-request' }));
 /**
  * Stash's server calls: the app only reads what stash_pet_* returns. A missing
  * function (the migration not live yet) must read as 'unavailable', not a crash.
@@ -5,7 +6,7 @@
 const mockRpc = jest.fn();
 jest.mock('../lib/supabase', () => ({ supabase: { rpc: (...a: unknown[]) => mockRpc(...a), from: jest.fn() } }));
 
-import { buyStashItem, parseState, syncStashPet } from '../lib/stashPet/api';
+import { buyStashItem, parseState, syncStashPet, stashGym } from '../lib/stashPet/api';
 
 beforeEach(() => mockRpc.mockReset());
 
@@ -48,4 +49,14 @@ describe('server calls', () => {
         await expect(buyStashItem('shell:gold')).resolves.toEqual({ ok: false, reason: 'not_enough_points', shortBy: 40 });
         expect(mockRpc).toHaveBeenCalledWith('stash_pet_buy', { p_item_key: 'shell:gold' });
     });
+});
+
+
+it('uses the idempotent workout endpoint and falls back only when it is missing', async () => {
+    mockRpc.mockResolvedValueOnce({ error: { code: 'PGRST202' } }).mockResolvedValueOnce({ data: { ok: true, balance: 75 }, error: null });
+    expect((await stashGym()).ok).toBe(true);
+    expect(mockRpc.mock.calls).toEqual([['stash_pet_workout', { p_request_id: 'test-request' }], ['stash_pet_gym', undefined]]);
+    mockRpc.mockClear(); mockRpc.mockRejectedValueOnce(new Error('Network request failed'));
+    expect(await stashGym()).toMatchObject({ ok: false, reason: 'offline' });
+    expect(mockRpc).toHaveBeenCalledTimes(1);
 });

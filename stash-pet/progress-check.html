@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8"><title>Stash size-change check</title>
+<style>body{margin:0;background:#0b1220;color:#edf6ff;font:16px system-ui}#stage{position:absolute;left:0;top:95px;width:540px;height:610px}#c{width:100%;height:100%}#notice{position:absolute;z-index:2;top:80px;left:35px;width:450px;background:#24354e;border:1px solid #3c506d;border-radius:16px;padding:16px;text-align:center}header{padding:20px}button{padding:10px;margin-right:8px;border:0;border-radius:8px}pre{position:absolute;left:570px;top:90px;white-space:pre-wrap;max-width:600px}</style>
+<header><button onclick="play(false)">Show growth</button><button onclick="play(true)">Show slimming</button><button onclick="check()">Run transition checks</button></header>
+<div id="stage"><canvas id="c"></canvas></div><div id="notice" hidden></div><pre id="results">Ready. Uses the same scene as the app.</pre>
+<script>const events=[];window.ReactNativeWebView={postMessage(raw){events.push(JSON.parse(raw));}};</script>
+<script src="scene.js"></script>
+<script>
+const S=StashScene,D=S.debug;
+function init(round){S.handle({type:'init',sound:false,status:{stage:'teen',life:'ok'},body:{round},look:{colour:'cloud',wear:{top:'founderjacket'}}});D.bloom(false);D.camAt('all',.9,.25,1.4);}
+init(.18);
+function play(slim){init(slim?.78:.18);notice.hidden=false;notice.textContent=slim?'Stash has slimmed down. Your progress is showing!':'Based on your recent spending, Stash has gotten a little rounder.';S.handle({type:'sizeReveal',id:String(Date.now()),from:slim?.78:.18,to:slim?.44:.44});D.pause(false);}
+function check(){
+ D.pause(true);let samples=0; const failures=[]; const close=(a,b)=>Math.abs(a-b)<.00001;
+ for(const reduced of [false,true])for(const [from,to]of [[0,.18],[.18,.44],[.44,.78],[.78,.44],[.44,.18],[.18,0]])for(const fps of [30,60]){
+  init(from); S.handle({type:'reducedMotion',on:reduced});
+  const id=`${reduced}:${from}:${to}:${fps}`,before=events.filter(e=>e.type==='sizeComplete').length;
+  S.handle({type:'sizeReveal',id,from,to});
+  let last=from; const seenFaces=new Set();
+  for(let frame=1;frame<=Math.ceil(fps*4.6);frame++){
+   D.simulate(1/fps,1/fps); const value=D.bodyNow.round;const time=frame/fps;samples++; seenFaces.add(D.faceParams(D.anim.t).expr);
+   if(time<1.15&&!close(value,from))failures.push('Old size not held: '+id);
+   if(value<Math.min(from,to)-.00001||value>Math.max(from,to)+.00001)failures.push('Overshoot: '+id);
+   if(!reduced&&(to>from?value<last-.00001:value>last+.00001))failures.push('Non-monotonic: '+id);
+   if(time>3.7&&!close(value,to))failures.push('Final size mismatch: '+id);
+   last=value;
+  }
+  const expected=reduced?[to>from?'surprised':'content']:(to>from?['big','surprised','shy']:['focus','cheer','content']);
+  if(expected.some(face=>!seenFaces.has(face)))failures.push('Missing face reaction: '+id);
+  if(D.faceParams(D.anim.t).expr!==S.state.face)failures.push('Selected face not restored: '+id);
+  if(events.filter(e=>e.type==='sizeComplete').length!==before+1)failures.push('Completion event count: '+id);
+ }
+ // A reveal must not replace shut-down / low-battery emergency expressions.
+ for(const [life,expected] of [['dead','off'],['critical','critical'],['glitch','glitch']]){
+  init(.18);S.handle({type:'status',quiet:true,status:{stage:'teen',life}});
+  S.handle({type:'sizeReveal',id:life,from:.18,to:.44});D.simulate(.5,1/60);
+  if(D.faceParams(D.anim.t).expr!==expected)failures.push('Battery expression hidden: '+life);
+ }
+ init(.18);S.handle({type:'reducedMotion',on:false});D.render();
+ results.textContent=JSON.stringify({passed:failures.length===0,samples,failures:[...new Set(failures)]},null,2);
+}
+</script>
