@@ -15,11 +15,15 @@ import {
     type StashLook,
     type StashStage,
 } from './catalog';
-import { parseHabits, type StashHabits } from './habits';
+import { parseHabits, type BodySizeProgress, type StashHabits } from './habits';
 
 export type StashEarnReason = 'welcome' | 'daily_log' | 'goal_deposit' | 'week_under_budget';
 
 export interface StashPetState {
+    /** Server-local day for visual pacing, when supplied by the current server. */
+    today?: string;
+    /** Device-local visual progress, added by useStashPet and restored from its per-user cache. */
+    bodySize?: BodySizeProgress;
     balance: number;
     lifetime: number;
     stage: StashStage;
@@ -70,6 +74,7 @@ export function parseState(raw: unknown): StashPetState | null {
             .map((e) => ({ reason: e.reason as StashEarnReason, points: num(e.points) }))
         : [];
     return {
+        today: typeof r.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.today) ? r.today : undefined,
         balance: Math.max(0, num(r.balance)),
         lifetime,
         stage,
@@ -155,14 +160,17 @@ export async function fetchStashPrices(): Promise<Map<string, { price: number; m
     }
 }
 
-export type GymFailure = 'not_enough_points' | 'too_young' | 'shut_down' | 'already_today' | StashPetError;
+export type GymFailure = 'not_enough_points' | 'too_young' | 'shut_down' | 'already_today' | 'daily_limit' | 'rest' | StashPetError;
 
-/** Take Stash to the gym: 25 points, once a day, works off some eating out. */
+/** Record a completed workout. First daily session costs 25; extras are free. */
 export async function stashGym(): Promise<{ ok: true; state: StashPetState } | { ok: false; reason: GymFailure; shortBy?: number }> {
-    const r = await call('stash_pet_gym');
+    const { randomUUID } = require('expo-crypto') as { randomUUID: () => string };
+    let r = await call('stash_pet_workout', { p_request_id: randomUUID() });
+    // Older servers keep the old once-daily rules until the additive migration is applied.
+    if (!r.ok && r.error === 'unavailable') r = await call('stash_pet_gym');
     if (!r.ok) return { ok: false, reason: r.error };
     if (r.value.ok !== true) {
-        const reason = (['not_enough_points', 'too_young', 'shut_down', 'already_today'] as const).find((x) => x === r.value.error);
+        const reason = (['not_enough_points', 'too_young', 'shut_down', 'already_today', 'daily_limit', 'rest'] as const).find((x) => x === r.value.error);
         return { ok: false, reason: reason ?? 'unknown', shortBy: num(r.value.short_by) || undefined };
     }
     const s = parseState(r.value);

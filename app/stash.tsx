@@ -7,19 +7,20 @@
 // server (hooks/useStashPet.ts); tapping an item only previews it until it is
 // owned. Stash also wears the user's spending habits (lib/stashPet/habits.ts):
 // eating out makes it round, saving makes it strong, going over budget makes it
-// cross. The gym (25 points, once a day) works some of the eating out off.
+// cross. The gym rewards consistent daily sessions and smaller gains from extras.
 
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { ChevronLeft, ChevronRight, Lock, Volume2, VolumeX } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SvgXml } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Pressable } from '../components/Pressable';
+import { Disclosure } from '../components/ui/Disclosure';
 import { Text } from '../components/Text';
-import { StashScene, type StashSceneHandle, type StashSceneEvent } from '../components/stashPet/StashScene';
+import { canShowStash3D, StashScene, type StashSceneHandle, type StashSceneEvent } from '../components/stashPet/StashScene';
 import { useStashPet } from '../hooks/useStashPet';
 import { track } from '../lib/analytics';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
@@ -44,7 +45,7 @@ import {
     type StashMood,
     type StashSlot,
 } from '../lib/stashPet/catalog';
-import { bodyFromHabits, budgetMood, GYM_COST, habitLines, habitReaction, moodFromHabits, type HabitLine } from '../lib/stashPet/habits';
+import { BODY_SIZES, FITNESS_STEP, MAX_DAILY_WORKOUTS, bodyFromHabits, bodySizeTarget, budgetMood, GYM_COST, habitLines, habitReaction, moodFromHabits, type HabitLine } from '../lib/stashPet/habits';
 import { stashItemIconXml } from '../lib/stashPet/icons';
 
 type Tab = 'today' | 'wear' | 'colour' | 'face' | 'light';
@@ -112,7 +113,7 @@ export default function StashScreen() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { width, height } = useWindowDimensions();
-    const { state, previous, loading, error, buy, saveLook, reboot, gym, priceOf, minStageOf, refresh } = useStashPet();
+    const { state, previous, loading, error, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf, refresh } = useStashPet();
     const scene = useRef<StashSceneHandle>(null);
     const [tab, setTab] = useState<Tab>('today');
     const [slot, setSlot] = useState<StashSlot>('hat');
@@ -126,6 +127,9 @@ export default function StashScreen() {
     const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const opened = useRef(false);
+    const activeWorkout = useRef<Workout | null>(null);
+    const workoutFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const [workingOut, setWorkingOut] = useState(false);
 
     const owned = useMemo(() => new Set(state?.owned ?? []), [state?.owned]);
     const look = draft ?? state?.look ?? DEFAULT_LOOK;
@@ -134,8 +138,17 @@ export default function StashScreen() {
     const dead = life === 'dead';
     // what the last 14 days of spending look like on Stash
     const habits = state?.habits ?? null;
-    const body = useMemo(() => bodyFromHabits(habits), [habits]);
-    const lines = useMemo(() => habitLines(habits), [habits]);
+    const bodySize = state?.bodySize?.stage ?? (bodySizeTarget(habits) > 0 ? 1 : 0);
+    const seenSize = state?.bodySize?.seenStage ?? bodySize;
+    const sizeReveal = !dead && stage !== 'baby' && seenSize !== bodySize
+        ? { id: `${state?.bodySize?.changedOn}:${seenSize}:${bodySize}`, from: BODY_SIZES[seenSize].round, to: BODY_SIZES[bodySize].round } : undefined;
+    const sizeMessage = sizeReveal ? t(bodySize > seenSize
+        ? 'Based on your recent spending, Stash has gotten a little rounder.'
+        : 'Stash has slimmed down. Your progress is showing!') : null;
+    useEffect(() => { if (sizeMessage) AccessibilityInfo.announceForAccessibility(sizeMessage); }, [sizeMessage]);
+    useEffect(() => () => { if (workoutFallback.current) clearTimeout(workoutFallback.current); }, []);
+    const body = useMemo(() => bodyFromHabits(habits, bodySize), [habits, bodySize]);
+    const lines = useMemo(() => habitLines(habits, bodySize), [habits, bodySize]);
 
     useEffect(() => { AsyncStorage.getItem(SOUND_KEY).then((v) => { if (v === 'off') setSound(false); }).catch(() => {}); }, []);
 
@@ -155,14 +168,14 @@ export default function StashScreen() {
         if (!opened.current) {
             opened.current = true;
             track('stash_opened', { stage: state.stage, battery: state.life, points: Math.min(state.balance, 1000000), first: state.created });
-            if (!state.dead && budgetMood(state.habits) === 'over') setTimeout(() => scene.current?.fx('cross'), 1400); // it lets you know
+            if (!sizeReveal && !state.dead && budgetMood(state.habits) === 'over') setTimeout(() => scene.current?.fx('cross'), 1400); // it lets you know
         }
-        const reaction = !state.dead && !state.created ? habitReaction(previous?.habits ?? null, state.habits) : null;
+        const reaction = !sizeReveal && !state.dead && !state.created ? habitReaction(previous?.habits ?? null, state.habits) : null;
         if (reaction) setTimeout(() => scene.current?.fx(reaction), 2600);
         if (state.created) {
             showToast(t('Meet Stash. Here are 100 points to start.'));
             setTimeout(() => scene.current?.fx('wave'), 900);
-        } else if (state.earned > 0) {
+        } else if (state.earned > 0 && !sizeReveal) {
             const reasons: Record<string, string> = {
                 daily_log: t('+{n} for logging your spending'),
                 goal_deposit: t('+{n} for adding to a goal'),
@@ -268,35 +281,42 @@ export default function StashScreen() {
         );
     }, [state, busy, reboot, showToast]);
 
-    const gymBlock = !state ? 'none' : dead ? 'dead' : stage === 'baby' ? 'baby' : habits?.gymToday ? 'done' : state.balance < GYM_COST ? 'points' : null;
-    const onGym = useCallback(async (w: Workout) => {
-        if (!state || busy) return;
-        if (gymBlock === 'done') { // already been today: an extra session for fun, it just doesn't count twice
-            scene.current?.focus('all'); scene.current?.fx('gym', { workout: w.id });
-            showToast(t('Extra workout! Only the first one each day works off eating out.'));
-            return;
-        }
-        if (gymBlock) {
-            scene.current?.fx('shake');
-            showToast(gymBlock === 'baby' ? t('Stash needs arms for the gym. They grow at 300 points.')
-                : gymBlock === 'points' ? fillTokens(t('You need {n} more points'), { '{n}': pts(GYM_COST - state.balance) })
-                : t('That didn’t work. Please try again.'));
-            return;
-        }
+    const newWorkoutRules = habits?.gymEffort !== undefined;
+    const sessionsToday = habits?.gymSessionsToday ?? (habits?.gymToday ? 1 : 0);
+    const gymCost = sessionsToday > 0 ? 0 : GYM_COST;
+    const gymBlock = !state ? 'none' : dead ? 'dead' : stage === 'baby' ? 'baby' : life !== 'ok' ? 'charge'
+        : newWorkoutRules && sessionsToday >= MAX_DAILY_WORKOUTS ? 'limit'
+        : !newWorkoutRules && habits?.gymToday ? 'done' : state.balance < gymCost ? 'points' : null;
+    const finishWorkout = useCallback(async (completed: boolean) => {
+        const workout = activeWorkout.current;
+        if (!workout) return;
+        activeWorkout.current = null;
+        if (!completed) { setWorkingOut(false); return; }
         setBusy(true);
         const r = await gym();
-        setBusy(false);
+        setBusy(false); setWorkingOut(false);
         if (!r.ok) {
-            scene.current?.fx('shake');
-            showToast(r.reason === 'already_today' ? t('Stash already went to the gym today.') : r.reason === 'offline' ? t('You’re offline. Try again when you’re back online.') : t('That didn’t work. Please try again.'));
+            showToast(r.reason === 'offline' ? t('You’re offline. Try again when you’re back online.')
+                : r.reason === 'daily_limit' || r.reason === 'already_today' ? t('Done for today. Come back tomorrow.')
+                : r.reason === 'rest' ? t('Take a short breather, then try again.') : t('That didn’t work. Please try again.'));
             return;
         }
-        track('stash_gym', { stage, workout: w.track, meals_out: Math.min(habits?.mealsOut ?? 0, 200) });
+        track('stash_gym', { stage, workout: workout.track, meals_out: Math.min(habits?.mealsOut ?? 0, 200) });
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        scene.current?.focus('all');
-        scene.current?.fx('gym', { workout: w.id });
-        setTimeout(() => showToast(t('Stash worked out. Some of that eating out is gone.')), 6200);
-    }, [state, busy, gymBlock, gym, stage, habits, showToast]);
+        showToast(t('Workout complete. Come back tomorrow for a consistency bonus.'));
+    }, [gym, stage, habits?.mealsOut, showToast]);
+    const onGym = useCallback((w: Workout) => {
+        if (!state || busy || activeWorkout.current || sizeReveal) return;
+        if (gymBlock) {
+            showToast(gymBlock === 'baby' ? t('Stash needs arms for the gym. They grow at 300 points.')
+                : gymBlock === 'points' ? fillTokens(t('You need {n} more points'), { '{n}': pts(gymCost - state.balance) })
+                : t('Done for today. Come back tomorrow.'));
+            return;
+        }
+        activeWorkout.current = w; setWorkingOut(true);
+        scene.current?.focus('all'); scene.current?.fx('gym', { workout: w.id });
+        if (!canShowStash3D()) workoutFallback.current = setTimeout(() => { void finishWorkout(true); }, 10000);
+    }, [state, busy, sizeReveal, gymBlock, gymCost, showToast, finishWorkout]);
 
     const logToday = useCallback(() => {
         router.navigate('/(tabs)' as never);
@@ -307,8 +327,12 @@ export default function StashScreen() {
         if (e.type === 'tap') {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
             track('stash_tapped', { part: ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'].includes(e.part) ? e.part : 'body' });
+        } else if (e.type === 'error') { void finishWorkout(false);
+        } else if (e.type === 'sizeComplete') {
+            if (e.id === sizeReveal?.id) acknowledgeSize(bodySize);
+        } else if (e.type === 'workoutComplete') { void finishWorkout(e.completed);
         } else if (e.type === 'faceThumbs') setFaceThumbs({ led: e.led, thumbs: e.thumbs });
-    }, []);
+    }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout]);
 
     useEffect(() => { if (tab === 'face' && faceThumbs?.led !== look.led) scene.current?.requestFaceThumbs(look.led); }, [tab, look.led, faceThumbs?.led]);
 
@@ -403,6 +427,7 @@ export default function StashScreen() {
                 <StashScene
                     ref={scene}
                     body={body}
+                    sizeReveal={sizeReveal}
                     look={look}
                     status={status}
                     lastSlot={lastChange.slot}
@@ -435,15 +460,15 @@ export default function StashScreen() {
                         </View>
                     </View>
                 ) : null}
-                {ml && tab === 'today' && !dead ? (
+                {ml && tab === 'today' && !dead && !sizeReveal && !workingOut ? (
                     <View style={styles.caption} pointerEvents="none">
                         <Text style={[styles.capTag, ml.tone === 'warn' && { color: C.amber }, ml.tone === 'bad' && { color: C.red }]} translate={false}>{ml.tag}</Text>
                         <Text style={styles.capText} translate={false}>{ml.text}</Text>
                     </View>
                 ) : null}
-                {toast ? (
+                {sizeMessage || toast ? (
                     <View style={[styles.toastWrap, { top: insets.top + 100 }]} pointerEvents="none">
-                        <View style={styles.toast} accessibilityLiveRegion="polite"><Text style={styles.toastText} translate={false}>{toast}</Text></View>
+                        <View style={styles.toast} accessibilityLiveRegion="polite"><Text style={styles.toastText} translate={false}>{sizeMessage ?? toast}</Text></View>
                     </View>
                 ) : null}
             </View>
@@ -512,6 +537,12 @@ export default function StashScreen() {
                                     </View>
                                     <Text style={styles.note}>Logging charges Stash. After 7 days without a log, Stash shuts down.</Text>
                                     <Text style={[styles.label, styles.labelGap]}>What Stash picked up</Text>
+                                    {habits && stage !== 'baby' ? (
+                                        <View style={{ gap: 4 }}>
+                                            <Text style={styles.rowText} translate={false}>{fillTokens(t('Body size {n} of 4'), { '{n}': String(bodySize + 1) })}</Text>
+                                            <Text style={styles.note}>Stash grows gradually, at most one size stage a day.</Text>
+                                        </View>
+                                    ) : null}
                                     {lines.length ? (
                                         <View style={styles.card}>
                                             {lines.map((l, i) => (
@@ -529,16 +560,23 @@ export default function StashScreen() {
                                             <Text style={styles.habitEmoji} translate={false}>🏋️</Text>
                                             <View style={{ flex: 1 }}>
                                                 <Text style={[styles.rowText, gymBlock && gymBlock !== 'done' && { color: C.muted }]} translate={false}>{t('Take Stash to the gym')}</Text>
-                                                <Text style={styles.rowNote} translate={false}>{gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash needs arms first. They grow at 300 points.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash strong')}</Text>
+                                                <Text style={styles.rowNote} translate={false}>{workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash needs arms first. They grow at 300 points.') : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash strong')}</Text>
                                             </View>
-                                            <Text style={[styles.rowPts, { color: gymBlock ? C.muted : C.gold }]} translate={false}>−{GYM_COST}</Text>
+                                            <Text style={[styles.rowPts, { color: gymBlock ? C.muted : C.gold }]} translate={false}>{gymCost ? `−${gymCost}` : t('Free')}</Text>
                                         </View>
+                                        {newWorkoutRules && stage !== 'baby' ? <View style={{ gap: 4 }}>
+                                            <Text style={styles.rowNote} translate={false}>{fillTokens(t('Fitness progress: {n}/12 · Daily streak: {days}'), { '{n}': String((habits?.gymEffort ?? 0) % FITNESS_STEP), '{days}': String(habits?.gymStreak ?? 0) })}</Text>
+                                            <Disclosure title="How workouts count"><Text style={styles.rowNote}>12 fitness points offset one body size. First daily workout: +4; consecutive-day bonus: +2; extras: +1. Progress counts for 14 days. Daily limit: 12 fitness points.</Text></Disclosure>
+                                            <Text style={styles.rowNote}>25 points for the first daily session. Extras are free. Up to 9 sessions a day.</Text>
+                                        </View> : null}
                                         <View style={styles.workouts}>
                                             {WORKOUTS.map((w) => (
                                                 <Pressable
                                                     key={w.id}
-                                                    onPress={() => { void onGym(w); }}
-                                                    style={({ pressed }) => [styles.workout, (gymBlock === 'baby' || gymBlock === 'dead') && { opacity: 0.45 }, pressed && { opacity: 0.7 }]}
+                                                    onPress={() => { onGym(w); }}
+                                                    disabled={busy || workingOut || !!sizeReveal || !!gymBlock}
+                                                    accessibilityState={{ disabled: busy || workingOut || !!sizeReveal || !!gymBlock }}
+                                                    style={({ pressed }) => [styles.workout, (!!gymBlock || busy || workingOut || !!sizeReveal) && { opacity: 0.45 }, pressed && { opacity: 0.7 }]}
                                                     accessibilityRole="button"
                                                     accessibilityLabel={`${t(w.label)}, ${t('Take Stash to the gym')}`}
                                                     ph-label={`stash.gym.${w.id}`}

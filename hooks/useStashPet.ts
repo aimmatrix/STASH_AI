@@ -24,6 +24,8 @@ import {
 import { ALL_ITEMS, itemKey, type StashLook, type StashStage } from '../lib/stashPet/catalog';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 
+import { advanceBodySize, bodySizeDay, bodySizeTarget, readBodySize } from '../lib/stashPet/habits';
+
 const CACHE_PREFIX = 'stash_pet_state_v1:';
 
 export interface StashPrice { price: number; minStage: StashStage }
@@ -42,27 +44,44 @@ export function useStashPet() {
     const [previous, setPrevious] = useState<StashPetState | null>(null);
     const stateRef = useRef<StashPetState | null>(null);
     stateRef.current = state;
-    const inFlight = useRef(false);
+    const inFlight = useRef<string | null>(null);
+    const cacheReady = useRef<Promise<void>>(Promise.resolve());
+    const owner = useRef(userId);
+    owner.current = userId;
 
-    const commit = useCallback((next: StashPetState) => {
-        setPrevious(stateRef.current);
-        setState(next);
+    const commit = useCallback((next: StashPetState, workedOut = false) => {
+        if (owner.current !== userId) return;
+        const prev = stateRef.current;
+        const advanced = next.stage === 'baby'
+            ? { stage: 0 as const, changedOn: bodySizeDay(next.today) }
+            : next.habits ? advanceBodySize(prev?.bodySize, bodySizeTarget(next.habits), bodySizeDay(next.today), workedOut) : prev?.bodySize;
+        const bodySize = advanced ? { ...advanced, seenStage: next.stage === 'baby' ? 0 as const : prev?.bodySize?.seenStage ?? prev?.bodySize?.stage ?? 0 as const } : undefined;
+        const paced = { ...next, bodySize };
+        setPrevious(prev);
+        stateRef.current = paced;
+        setState(paced);
         setError(null);
-        if (userId) AsyncStorage.setItem(CACHE_PREFIX + userId, JSON.stringify(next)).catch(() => {});
+        if (userId) AsyncStorage.setItem(CACHE_PREFIX + userId, JSON.stringify(paced)).catch(() => {});
     }, [userId]);
 
     // Paint from cache straight away.
     useEffect(() => {
         let alive = true;
+        stateRef.current = null;
         setState(null); setPrevious(null); setLoading(true);
         if (!userId) { setLoading(false); return; }
-        AsyncStorage.getItem(CACHE_PREFIX + userId)
+        cacheReady.current = AsyncStorage.getItem(CACHE_PREFIX + userId)
             .then((raw) => {
                 if (!alive || !raw) return;
                 try {
                     const cached = JSON.parse(raw) as StashPetState;
                     // A cached payout was already celebrated.
-                    setState((s) => s ?? { ...cached, earned: 0, events: [], created: false });
+                    if (!stateRef.current) {
+                        const bodySize = readBodySize(cached.bodySize) ?? (cached.habits ? advanceBodySize(undefined, bodySizeTarget(cached.habits), bodySizeDay()) : undefined);
+                        const restored = { ...cached, bodySize, earned: 0, events: [], created: false };
+                        stateRef.current = restored;
+                        setState(restored);
+                    }
                 } catch { /* a bad cache just means a slower first paint */ }
             })
             .catch(() => {});
@@ -70,20 +89,32 @@ export function useStashPet() {
     }, [userId]);
 
     const refresh = useCallback(async () => {
-        if (!userId || inFlight.current) return;
-        inFlight.current = true;
+        if (!userId || inFlight.current === userId) return;
+        inFlight.current = userId;
         try {
+            await cacheReady.current; // Restore the daily size limit before any server response can overwrite it.
+            if (owner.current !== userId) return;
             const [r, p] = await Promise.all([syncStashPet(), fetchStashPrices()]);
+            if (owner.current !== userId) return;
             if (p && p.size) setPrices(p);
             if (r.ok) commit(r.value);
             else setError(r.error);
         } finally {
-            inFlight.current = false;
-            setLoading(false);
+            if (inFlight.current === userId) inFlight.current = null;
+            if (owner.current === userId) setLoading(false);
         }
     }, [userId, commit]);
 
     useFocusEffect(useCallback(() => { void refresh(); }, [refresh]));
+
+    // Acknowledge only after the scene has shown the change. Closing early replays it next visit.
+    const acknowledgeSize = useCallback((size: number) => {
+        const current = stateRef.current;
+        if (!current?.bodySize || current.bodySize.stage !== size || owner.current !== userId) return;
+        const seen = { ...current, earned: 0, events: [], created: false, bodySize: { ...current.bodySize, seenStage: current.bodySize.stage } };
+        stateRef.current = seen; setPrevious(seen); setState(seen);
+        if (userId) AsyncStorage.setItem(CACHE_PREFIX + userId, JSON.stringify(seen)).catch(() => {});
+    }, [userId]);
 
     const priceOf = useCallback((key: string) => prices.get(key)?.price ?? 0, [prices]);
     const minStageOf = useCallback((key: string): StashStage => prices.get(key)?.minStage ?? 'baby', [prices]);
@@ -104,7 +135,7 @@ export function useStashPet() {
     const gym = useCallback(async (): Promise<{ ok: true } | { ok: false; reason: GymFailure; shortBy?: number }> => {
         const r = await stashGym();
         if (!r.ok) return r;
-        commit({ ...r.state, earned: 0, events: [], created: false });
+        commit({ ...r.state, earned: 0, events: [], created: false }, true);
         return { ok: true };
     }, [commit]);
 
@@ -115,5 +146,5 @@ export function useStashPet() {
         return r.value.pointsLost;
     }, [commit]);
 
-    return { state, previous, loading, error, refresh, buy, saveLook, reboot, gym, priceOf, minStageOf };
+    return { state, previous, loading, error, refresh, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf };
 }
