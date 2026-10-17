@@ -638,7 +638,7 @@ function setGrip(arm, type, r = 0.09, o = {}) {
     curl(0.05, [Math.PI * 0.42, Math.PI * 0.46, Math.PI * 0.4], [-0.034, 0, 0.034], 0.021);
     f.rotation.set(Math.PI / 2, -Math.PI * 0.5, 0); f.position.set(0, 0.03, 0.03);
     th.position.set(-0.06, 0.05, 0.02); th.rotation.set(0.2, 0, 0.5);
-    hold.position.set(0, 0.084 + h, 0.01);
+    hold.position.set(0, 0.084 + h + (o.dy || 0), 0.01 + (o.dz || 0)); // dy, dz: room for a thick arm
   } else if (type === 'peace') {
     // two fingers up in a V, the third folded down under the thumb
     fs.forEach((m, i) => { if (i < 2) { m.geometry = STRAIGHT_FINGER; m.position.set(i ? 0.024 : -0.022, 0.118, 0.012); m.rotation.set(-0.12, 0, i ? -0.22 : 0.24); } else { m.geometry = fingerArc(0.026, Math.PI * 1.25, 0.02); m.position.set(0.035, 0.03, 0.052); m.rotation.set(0, Math.PI / 2, 0); } });
@@ -945,6 +945,20 @@ function shoulderStraps(g, mat, yLow, yHigh, w = 0.062) {
   mesh(strapGeo(bodySdf, [new THREE.Vector3(-0.2, 0.57, 0.33), new THREE.Vector3(0, 0.57, 0.34), new THREE.Vector3(0.2, 0.57, 0.33)], { w: 0.03, t: 0.012, off: 0.03, seg: 30 }), mat, g, 'item');
   const clip = mesh(new RoundedBoxGeometry(0.06, 0.04, 0.02, 2, 0.008), col('#0f172a', { roughness: 0.4 }), g, 'item'); clip.position.copy(snapTo(bodySdf, new THREE.Vector3(0, 0.57, 0.34), 0.046));
 }
+// Round the neck there is a gap between the sloping shoulders and the underside of the big head. A ring t thick is fitted
+// into it: as high as it goes while staying clear of the head (standing, slim), pressed onto the body all the way round.
+// dip lowers the front into a V that lies on the chest (chains, pearls); out adds room for a top underneath (a collar);
+// from/to make an open ring (round the back, a = 0 is the front). Returns the ring's centre line, in body space.
+const HEAD_AT_REST = new THREE.Vector3(0, 1.24, 0); // the head pivot (0.74) plus the head (0.5)
+function neckRing(t, { dip = 0, out = 0, n = 72, from = null, to = null } = {}) {
+  const open = from !== null, _h = new THREE.Vector3();
+  const at = (y) => Array.from({ length: n }, (_, i) => {
+    const a = open ? lerp(from, to, i / (n - 1)) : -Math.PI + (2 * Math.PI * i) / n, f = Math.max(0, Math.cos(a));
+    return hitAlong(bodySdf, new THREE.Vector3(0, y - dip * Math.pow(f, 1.6), 0), new THREE.Vector3(Math.sin(a), 0, Math.cos(a)), t + out + 0.004);
+  });
+  let y = 0.78; while (y > 0.5 && at(y).some((p) => sdRoundBox(_h.copy(p).sub(HEAD_AT_REST), HEAD, HEAD_R) < t + 0.012)) y -= 0.005;
+  return at(y);
+}
 // The Stash mark: a dollar sign resting in a chevron, with the green dot.
 function drawLogo(x, cx, cy, s, o = {}) {
   const P = (u, v) => [cx + u * s, cy + v * s];
@@ -965,28 +979,31 @@ function logoBadge(parent, size, o = {}) {
   m.userData.part = 'item'; parent.add(m); return m;
 }
 
-function makeCape(outer, inner, len = 0.78, widthBottom = 1.06) {
+// The cape hangs from the shoulders: its top lies on the upper back just under the head, and from there it falls away
+// from the body and billows. It is soft, so a head tipped back pushes it down rather than through.
+const CAPE_TOP = 0.7;
+function makeCape(outer, inner, len = 0.7, widthBottom = 1.06) {
   const g = grp(null);
   const geo = new THREE.PlaneGeometry(1, 1, 12, 16);
   const base = geo.attributes.position.array.slice();
   const outerM = new THREE.MeshPhysicalMaterial({ color: outer, roughness: 0.6, sheen: 1, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5, side: THREE.BackSide });
   const innerM = new THREE.MeshPhysicalMaterial({ color: inner, roughness: 0.55, sheen: 1, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5, side: THREE.FrontSide });
-  const m1 = mesh(geo, outerM, g, 'item'), m2 = mesh(geo, innerM, g, 'item'); m1.userData.underHead = m2.userData.underHead = true; // tucked under the head at the shoulders
+  const m1 = mesh(geo, outerM, g, 'item'), m2 = mesh(geo, innerM, g, 'item'); // one shape, two sides
   m1.castShadow = true; m2.castShadow = false;
   const pos = geo.attributes.position;
   const shape = (t) => {
     for (let i = 0; i < pos.count; i++) {
       const u = base[i * 3] + 0.5, v = base[i * 3 + 1] + 0.5; // v=1 is the top
-      const w = lerp(widthBottom, 0.6, v); const X = (u - 0.5) * w; const Y = lerp(-len, 0, v);
+      const w = lerp(widthBottom, 0.6, v); const X = (u - 0.5) * w; const Y = CAPE_TOP + lerp(-len, 0, v);
       const k = 1 - v; const side = (2 * u - 1);
-      const Z = -0.03 - 0.16 * k - 0.1 * (1 - side * side) * (0.4 + k) + Math.sin(t * 2.3 + v * 5 + u * 3.2) * 0.03 * k + (cape.lift || 0) * -0.25 * k * k;
-      pos.setXYZ(i, X, Y + (cape.lift || 0) * 0.12 * k * k, Z);
+      const away = -0.33 - 0.16 * k - 0.1 * (1 - side * side) * (0.4 + k) + Math.sin(t * 2.3 + v * 5 + u * 3.2) * 0.03 * k;
+      const onBack = -(surfZ(BODY, BODY_R, X, Y - BODY_Y) + 0.014); // lying on the back
+      pos.setXYZ(i, X, Y, lerp(onBack, Math.min(onBack, away), smooth(k / 0.3)));
     }
     pos.needsUpdate = true; geo.computeVertexNormals();
   };
-  const cape = { g, shape, lift: 0 };
   shape(0);
-  g.position.set(0, 0.79, -0.3);
+  soft(m1).userData.soft.live = true; // reshaped every frame (m2 shares the shape)
   onFrame(g, (t) => { if (g.visible && g.parent && g.parent.visible) shape(t); });
   return g;
 }
@@ -1026,7 +1043,7 @@ function makeCap(hd, o) {
   const mid = o.backward ? Math.PI : 0, rel = (a) => a - mid;
   const FA = Array.from({ length: 41 }, (_, i) => mid + lerp(-1.3, 1.3, i / 40));
   const front = FA.map((a) => headAt(hd, a, rim(a) + 0.01, 0.04));
-  const bw = (a) => (o.backward ? 0.3 : 0.36) * Math.pow(Math.max(0, Math.cos((rel(a) / 1.3) * Math.PI / 2)), 0.55) + 0.004, bdy = (t, a) => (o.backward ? -0.02 * t : -0.06 * t - 0.03 * t * t) - 0.05 * (rel(a) / 1.3) * (rel(a) / 1.3) * t;
+  const bw = (a) => (o.backward ? 0.3 : 0.36) * Math.pow(Math.max(0, Math.cos((rel(a) / 1.3) * Math.PI / 2)), 0.55) + 0.004, bdy = (t, a) => (o.backward ? -0.02 * t : -0.06 * t - 0.03 * t * t) - 0.05 * (rel(a) / 1.3) * (rel(a) / 1.3) * t * Math.min(1, bw(a) / 0.12); // the sides dip, but the thin tips stay off the head
   const brim = mesh(brimGeo(front, FA, { closeU: false, w: bw, dy: bdy, thick: 0.024 }), trim, g, 'item');
   brim.castShadow = true;
   if (o.edge) { // a line of light round the edge of the brim
@@ -1125,20 +1142,32 @@ const BUILD = {
   hoodie_hood: () => {
     // the hood lies rolled round the back of the neck, shoulder to shoulder, pressed onto the body so it fits any build
     const g = grp(null); const m = col('#64748b', { roughness: 0.85, clearcoat: 0, sheen: 0.6 });
-    const pts = [[-0.34, 0.7, 0.16], [-0.36, 0.76, -0.06], [-0.22, 0.79, -0.26], [0, 0.8, -0.32], [0.22, 0.79, -0.26], [0.36, 0.76, -0.06], [0.34, 0.7, 0.16]].map(([x, y, z]) => snapTo(bodySdf, new THREE.Vector3(x, y, z), 0.085));
-    tube(pts, 0.08, m, g, false, 48).userData.underHead = true;
+    const ring = neckRing(0.08, { out: 0.02, from: 1.1, to: Math.PI * 2 - 1.1, n: 40 }), y0 = ring[0].y;
+    soft(tube(ring, 0.08, m, g, false, 48)); [ring[0], ring[ring.length - 1]].forEach((p) => { soft(mesh(new THREE.SphereGeometry(0.08, 20, 14), m, g, 'item')).position.copy(p); });
     const cord = col('#e2e8f0', { roughness: 0.8 });
-    [-1, 1].forEach((sd) => { const a = snapTo(bodySdf, new THREE.Vector3(sd * 0.1, 0.7, 0.33), 0.04), b = snapTo(bodySdf, new THREE.Vector3(sd * 0.11, 0.55, 0.34), 0.04); tube([a, a.clone().lerp(b, 0.5), b], 0.009, cord, g, false, 10); mesh(new THREE.SphereGeometry(0.016, 10, 8), cord, g, 'item').position.copy(b); });
+    [-1, 1].forEach((sd) => { const a = snapTo(bodySdf, new THREE.Vector3(sd * 0.1, y0 - 0.02, 0.33), 0.04), b = snapTo(bodySdf, new THREE.Vector3(sd * 0.11, y0 - 0.17, 0.34), 0.04); soft(tube([a, a.clone().lerp(b, 0.5), b], 0.009, cord, g, false, 10)); soft(mesh(new THREE.SphereGeometry(0.016, 10, 8), cord, g, 'item')).position.copy(b); });
     return g;
   },
   /* neck (bodyG) */
-  bowtie: () => { const g = bowShape(null, '#f43f5e', '#be123c', 0.72); g.position.set(0, 0.6, 0.36); return g; },
-  scarf: () => { const g = grp(null); const m = col('#10b981', { roughness: 0.9, clearcoat: 0, sheen: 1, sheenColor: new THREE.Color('#a7f3d0') }); const loop = mesh(new THREE.TorusGeometry(0.37, 0.078, 16, 48), m, g, 'item'); loop.rotation.x = Math.PI / 2; loop.scale.set(1.06, 0.84, 1); loop.position.y = 0.735; const tail = mesh(new RoundedBoxGeometry(0.14, 0.34, 0.05, 3, 0.02), col('#047857', { roughness: 0.9, clearcoat: 0 }), g, 'item'); tail.position.set(0.17, 0.57, 0.335); tail.rotation.z = 0.14; return g; },
-  chain: () => { const g = grp(null); const pts = []; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; const f = Math.max(0, Math.cos(a)); pts.push(new THREE.Vector3(Math.sin(a) * 0.31, 0.765 - 0.2 * Math.pow(f, 1.6), Math.cos(a) * 0.3 + 0.035)); } const mat = M.gold.clone(); mat.bumpMap = chainBump; mat.bumpScale = 2; tube(pts, 0.018, mat, g, true, 120); const coin = mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.022, 32), M.gold, g, 'item'); coin.rotation.x = Math.PI / 2; coin.position.set(0, 0.5, 0.345); return g; },
+  bowtie: () => { const g = firm(bowShape(null, '#f43f5e', '#be123c', 0.72)); g.position.set(0, 0.6, 0.36); return g; },
+  scarf: () => {
+    const g = grp(null), m = col('#10b981', { roughness: 0.9, clearcoat: 0, sheen: 1, sheenColor: new THREE.Color('#a7f3d0') });
+    const ring = neckRing(0.07), f = ring[ring.length / 2]; // the front
+    soft(tube(ring, 0.07, m, g, true, 96));
+    const tail = soft(mesh(new RoundedBoxGeometry(0.14, 0.34, 0.05, 3, 0.02), col('#047857', { roughness: 0.9, clearcoat: 0 }), g, 'item'));
+    const ty = f.y - 0.17; tail.position.set(0.17, ty, surfZ(BODY, BODY_R, 0.17, ty - BODY_Y) + 0.032); tail.rotation.z = 0.14;
+    return g;
+  },
+  chain: () => {
+    const g = grp(null), ring = neckRing(0.018, { dip: 0.19 }), f = ring[ring.length / 2];
+    const mat = M.gold.clone(); mat.bumpMap = chainBump; mat.bumpScale = 2; soft(tube(ring, 0.018, mat, g, true, 120));
+    const cy = f.y - 0.065, coin = firm(mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.022, 32), M.gold, g, 'item')); coin.rotation.x = Math.PI / 2; coin.position.set(0, cy, surfZ(BODY, BODY_R, 0, cy - BODY_Y) + 0.016);
+    return g;
+  },
   chain67: () => {
-    const g = grp(null); const pts = []; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; const f = Math.max(0, Math.cos(a)); pts.push(new THREE.Vector3(Math.sin(a) * 0.31, 0.765 - 0.17 * Math.pow(f, 1.6), Math.cos(a) * 0.3 + 0.04)); }
-    const mat = M.silver.clone(); mat.bumpMap = chainBump; mat.bumpScale = 3; tube(pts, 0.022, mat, g, true, 120);
-    const pend = grp(g, 0, 0.6, 0.35);
+    const g = grp(null), ring = neckRing(0.022, { dip: 0.16 }), f = ring[ring.length / 2];
+    const mat = M.silver.clone(); mat.bumpMap = chainBump; mat.bumpScale = 3; soft(tube(ring, 0.022, mat, g, true, 120));
+    const pend = firm(grp(g, 0, f.y + 0.005, surfZ(BODY, BODY_R, 0, f.y - 0.11 - BODY_Y) + 0.04));
     const shp = new THREE.Shape(); const w = 0.24, h = 0.16, r = 0.045; shp.moveTo(-w / 2 + r, -h / 2); shp.lineTo(w / 2 - r, -h / 2); shp.quadraticCurveTo(w / 2, -h / 2, w / 2, -h / 2 + r); shp.lineTo(w / 2, h / 2 - r); shp.quadraticCurveTo(w / 2, h / 2, w / 2 - r, h / 2); shp.lineTo(-w / 2 + r, h / 2); shp.quadraticCurveTo(-w / 2, h / 2, -w / 2, h / 2 - r); shp.lineTo(-w / 2, -h / 2 + r); shp.quadraticCurveTo(-w / 2, -h / 2, -w / 2 + r, -h / 2);
     const plaque = mesh(new THREE.ExtrudeGeometry(shp, { depth: 0.025, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 3 }), M.gold, pend, 'item'); plaque.position.set(0, -0.11, -0.005);
     const faceT = canvasTex(256, 172, (x, W, H) => { const gr = x.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#fff3c4'); gr.addColorStop(0.5, '#f5c542'); gr.addColorStop(1, '#b7791f'); x.clearRect(0, 0, W, H); x.font = `800 ${H * 0.82}px 'DM Sans', 'Arial Black', Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineWidth = 10; x.strokeStyle = '#7c4a03'; x.strokeText('67', W / 2, H * 0.56); x.fillStyle = gr; x.fillText('67', W / 2, H * 0.56); x.fillStyle = '#ffffff'; for (let i = 0; i < 22; i++) { const t = i / 22; const px = t < 0.5 ? lerp(10, W - 10, t * 2) : lerp(W - 10, 10, (t - 0.5) * 2); const py = t < 0.5 ? 9 : H - 9; x.beginPath(); x.arc(px, py, 5, 0, 7); x.fill(); } });
@@ -1327,7 +1356,7 @@ const BUILD = {
     const g = grp(null, 0, -hd.half[1], 0);
     const stripes = canvasTex(256, 256, (x, W, H) => { x.fillStyle = '#f472b6'; x.fillRect(0, 0, W, H); x.fillStyle = '#fde047'; for (let i = -W; i < W * 2; i += 46) { x.save(); x.translate(i, 0); x.rotate(0.6); x.fillRect(0, -H, 20, H * 3); x.restore(); } x.fillStyle = '#60a5fa'; const r = mulberry(5); for (let i = 0; i < 26; i++) { x.beginPath(); x.arc(r() * W, r() * H, 5, 0, 7); x.fill(); } });
     const base = headPt(hd, Math.PI * 0.4, 0.74, 0), n = sdfNormal(headSdf(hd), base);
-    const pv = grp(g); pv.position.copy(base).addScaledVector(n, -0.018); orient(pv, n);
+    const pv = grp(g); pv.position.copy(base).addScaledVector(n, 0.004); orient(pv, n); // its rim touches the head
     const c1 = mesh(new THREE.ConeGeometry(0.17, 0.42, 40, 1, true), new THREE.MeshPhysicalMaterial({ map: stripes, roughness: 0.55, clearcoat: 0.3, side: THREE.DoubleSide }), pv, 'item'); c1.position.y = 0.21;
     const pom = mesh(new THREE.SphereGeometry(0.055, 18, 14), col('#fde047', { roughness: 0.95, clearcoat: 0, sheen: 1 }), pv, 'item'); pom.position.y = 0.43;
     const ruff = mesh(new THREE.TorusGeometry(0.165, 0.026, 10, 40), col('#ffffff', { roughness: 0.95, clearcoat: 0, sheen: 1 }), pv, 'item'); ruff.rotation.x = Math.PI / 2; ruff.position.y = 0.03;
@@ -1377,19 +1406,19 @@ const BUILD = {
     const bridge = mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.12, 8), frame, g, 'item'); bridge.rotation.z = Math.PI / 2; bridge.position.set(0, 0.03, 0.05);
     return g;
   },
-  founder_collar: () => { const gap = 0.55; const h = mesh(new THREE.TorusGeometry(0.31, 0.06, 14, 40, Math.PI * 2 - gap * 2), col('#6b4226', { roughness: 0.34, clearcoat: 0.55 }), null, 'item'); h.rotation.set(Math.PI / 2, 0, Math.PI / 2 + gap); h.position.set(0, 0.77, 0.01); h.scale.set(1.2, 1.05, 1); return h; }, // open at the front, like the jacket
-  puffer_collar: () => { const h = mesh(new THREE.TorusGeometry(0.31, 0.075, 16, 40), col('#0ea5e9', { roughness: 0.4, clearcoat: 0.7 }), null, 'item'); h.rotation.x = Math.PI / 2; h.position.set(0, 0.77, 0.01); h.scale.set(1.2, 1.05, 1); return h; },
+  founder_collar: () => { const gap = 0.55, m = col('#6b4226', { roughness: 0.34, clearcoat: 0.55 }), g = grp(null), ring = neckRing(0.06, { out: 0.03, from: gap, to: Math.PI * 2 - gap, n: 64 }); soft(tube(ring, 0.06, m, g, false, 96)); [ring[0], ring[ring.length - 1]].forEach((p) => { soft(mesh(new THREE.SphereGeometry(0.06, 20, 14), m, g, 'item')).position.copy(p); }); return g; }, // open at the front, like the jacket
+  puffer_collar: () => soft(tube(neckRing(0.075, { out: 0.04 }), 0.075, col('#0ea5e9', { roughness: 0.4, clearcoat: 0.7 }), null, true, 120)),
   /* ---- new neck things (bodyG) ---- */
   medal: () => {
     const g = grp(null);
-    [-1, 1].forEach((s) => { const r = mesh(new RoundedBoxGeometry(0.07, 0.3, 0.012, 2, 0.004), col(s < 0 ? '#2563eb' : '#dc2626', { roughness: 0.6 }), g, 'item'); r.position.set(s * 0.06, 0.63, 0.335); r.rotation.z = s * 0.38; });
+    [-1, 1].forEach((s) => { const r = soft(mesh(new RoundedBoxGeometry(0.07, 0.26, 0.012, 2, 0.004), col(s < 0 ? '#2563eb' : '#dc2626', { roughness: 0.6 }), g, 'item')); r.position.set(s * 0.055, 0.6, surfZ(BODY, BODY_R, s * 0.055, 0.6 - BODY_Y) + 0.012); r.rotation.z = s * 0.38; }); // up round the neck, under the head
     const faceT = canvasTex(256, 256, (x, W, H) => { const gr = x.createRadialGradient(W * 0.4, H * 0.35, 10, W / 2, H / 2, W / 2); gr.addColorStop(0, '#fff3c4'); gr.addColorStop(0.6, '#f5c542'); gr.addColorStop(1, '#b7791f'); x.fillStyle = gr; x.fillRect(0, 0, W, H); x.fillStyle = '#7c4a03'; x.font = `800 ${H * 0.55}px -apple-system, Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('1', W / 2, H * 0.54); });
-    const disc = mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.02, 40), [M.gold, new THREE.MeshPhysicalMaterial({ map: faceT, metalness: 0.8, roughness: 0.25, clearcoat: 0.7 }), M.gold], g, 'item'); disc.rotation.x = Math.PI / 2; disc.position.set(0, 0.47, 0.345);
+    const disc = firm(mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.02, 40), [M.gold, new THREE.MeshPhysicalMaterial({ map: faceT, metalness: 0.8, roughness: 0.25, clearcoat: 0.7 }), M.gold], g, 'item')); disc.rotation.x = Math.PI / 2; disc.position.set(0, 0.47, surfZ(BODY, BODY_R, 0, 0.47 - BODY_Y) + 0.03);
     g.userData.sparkle = true; return g;
   },
   pearls: () => {
     const g = grp(null); const pearl = new THREE.MeshPhysicalMaterial({ color: '#fdf8f2', roughness: 0.15, clearcoat: 1, sheen: 1, sheenColor: new THREE.Color('#fbcfe8'), iridescence: 0.4 });
-    for (let i = 0; i < 30; i++) { const a = i / 30 * Math.PI * 2; const f = Math.max(0, Math.cos(a)); const p = mesh(new THREE.SphereGeometry(0.024, 14, 10), pearl, g, 'item'); p.position.set(Math.sin(a) * 0.31, 0.765 - 0.15 * Math.pow(f, 1.6), Math.cos(a) * 0.3 + 0.04); }
+    neckRing(0.024, { dip: 0.15, n: 30 }).forEach((at) => { const p = firm(mesh(new THREE.SphereGeometry(0.024, 14, 10), pearl, g, 'item')); p.position.copy(at); p.userData.onRing = true; });
     return g;
   },
   bandana: () => {
@@ -1399,8 +1428,9 @@ const BUILD = {
     const geo = new THREE.ShapeGeometry(shp, 8); const uv = geo.attributes.uv; const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) { uv.setXY(i, pos.getX(i) / 0.48 + 0.5, -pos.getY(i) / 0.24); const x0 = pos.getX(i), y0 = pos.getY(i); pos.setZ(i, -0.06 * (x0 * x0) / 0.06 + 0.02 * (y0 / -0.24)); }
     geo.computeVertexNormals();
-    const cloth = mesh(geo, new THREE.MeshPhysicalMaterial({ map: dots, roughness: 0.85, side: THREE.DoubleSide }), g, 'item'); cloth.position.set(0, 0.74, 0.34); cloth.rotation.x = -0.18;
-    const roll = mesh(new THREE.TorusGeometry(0.33, 0.03, 10, 40), new THREE.MeshPhysicalMaterial({ map: dots, roughness: 0.85 }), g, 'item'); roll.rotation.x = Math.PI / 2; roll.scale.set(1.08, 0.9, 1); roll.position.y = 0.76;
+    const ring = neckRing(0.03), f = ring[ring.length / 2];
+    const cloth = soft(mesh(geo, new THREE.MeshPhysicalMaterial({ map: dots, roughness: 0.85, side: THREE.DoubleSide }), g, 'item')); cloth.position.set(0, f.y - 0.005, f.z); cloth.rotation.x = -0.18;
+    soft(tube(ring, 0.03, new THREE.MeshPhysicalMaterial({ map: dots, roughness: 0.85 }), g, true, 96));
     return g;
   },
   /* ---- new hand things (anchor: the left hand's grip point) ---- */
@@ -1544,11 +1574,14 @@ const BUILD = {
   goggles: () => {
     const g = grp(null);
     const lensT = canvasTex(256, 64, (x, W, H) => { const gr = x.createLinearGradient(0, 0, W, H); gr.addColorStop(0, '#f97316'); gr.addColorStop(0.5, '#facc15'); gr.addColorStop(1, '#a855f7'); x.fillStyle = gr; x.fillRect(0, 0, W, H); x.fillStyle = 'rgba(255,255,255,0.35)'; x.fillRect(W * 0.1, H * 0.15, W * 0.25, H * 0.12); });
-    const frame = mesh(conformPlane(1.0, 0.28, 0, 0.06, HEAD, HEAD_R, 0.045, 40, 8), col('#111827', { roughness: 0.4 }), g, 'item');
-    const lens = mesh(conformPlane(0.9, 0.2, 0, 0.06, HEAD, HEAD_R, 0.06, 40, 8), new THREE.MeshPhysicalMaterial({ map: lensT, roughness: 0.05, metalness: 0.4, clearcoat: 1 }), g, 'item');
-    frame.castShadow = lens.castShadow = false;
-    const ring = ringAngles(72).map((a) => headAt(HEADFIT.full, a, 0.15, 0.04)); // the strap follows the head's real outline, above the ear pods
-    tube(ring, 0.035, col('#2563eb', { roughness: 0.7 }), g, true, 144);
+    const frameM = col('#111827', { roughness: 0.4 }), lensM = new THREE.MeshPhysicalMaterial({ map: lensT, roughness: 0.05, metalness: 0.4, clearcoat: 1 }), strapM = col('#2563eb', { roughness: 0.7 });
+    // one pair for the Kid-and-up head and one for the Baby's rounder pod, each built on its own head: the strap follows
+    // the head's real outline (above the ear pods), the frame and lens are bent onto the screen
+    const pair = (hd, w, cy, y) => { const p = grp(g);
+      const frame = mesh(conformPlane(w, 0.28 * w, 0, cy, hd.half, hd.r, 0.045, 40, 8), frameM, p, 'item'), lens = mesh(conformPlane(w * 0.9, 0.2 * w, 0, cy, hd.half, hd.r, 0.06, 40, 8), lensM, p, 'item');
+      frame.castShadow = lens.castShadow = false;
+      tube(ringAngles(72).map((a) => headAt(hd, a, y, 0.04)), 0.035, strapM, p, true, 144); return p; };
+    g.userData.full = pair(HEADFIT.full, 1.0, 0.06, 0.15); g.userData.baby = pair(HEADFIT.baby, 0.8, 0.0, 0.09);
     g.userData.onHead = true; return g;
   },
   /* ---- new wrist things (right wrist) ---- */
@@ -1556,24 +1589,24 @@ const BUILD = {
     // a screenless knit fitness band with a little sensor pod, like the ones runners wear
     const g = grp(null);
     const knit = canvasTex(256, 32, (x, W, H) => { x.fillStyle = '#1f2937'; x.fillRect(0, 0, W, H); x.strokeStyle = '#374151'; x.lineWidth = 2; for (let i = 0; i < W; i += 6) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 3, H); x.stroke(); } }, { repeat: [3, 1] });
-    const band = mesh(new THREE.TorusGeometry(0.084, 0.024, 12, 40), new THREE.MeshPhysicalMaterial({ map: knit, roughness: 0.95, sheen: 0.6 }), g, 'item'); band.rotation.x = Math.PI / 2; band.scale.set(1, 1, 1.25);
-    const pod = mesh(new RoundedBoxGeometry(0.075, 0.032, 0.05, 3, 0.012), col('#0b0f19', { roughness: 0.3, clearcoat: 1 }), g, 'item'); pod.position.set(0, 0, 0.1);
-    const led = mesh(new THREE.PlaneGeometry(0.014, 0.014), glowMat('#34d399', 2.2), g, 'item'); led.position.set(0.024, 0.017, 0.1); led.rotation.x = -Math.PI / 2;
+    const band = mesh(new THREE.TorusGeometry(0.093, 0.024, 12, 40), new THREE.MeshPhysicalMaterial({ map: knit, roughness: 0.95, sheen: 0.6 }), g, 'item'); band.rotation.x = Math.PI / 2; band.scale.set(1, 1, 1.25);
+    const pod = mesh(new RoundedBoxGeometry(0.075, 0.032, 0.05, 3, 0.012), col('#0b0f19', { roughness: 0.3, clearcoat: 1 }), g, 'item'); pod.position.set(0, 0, 0.11);
+    const led = mesh(new THREE.PlaneGeometry(0.014, 0.014), glowMat('#34d399', 2.2), g, 'item'); led.position.set(0.024, 0.017, 0.11); led.rotation.x = -Math.PI / 2;
     onFrame(led, (t) => { led.material.emissiveIntensity = 1 + Math.max(0, Math.sin(t * 7.5)) * 2.5; });
     return g;
   },
   beads: () => {
     const g = grp(null); const cs = ['#f472b6', '#fde047', '#60a5fa', '#34d399', '#a78bfa', '#fb923c'];
-    for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2; const b = mesh(new THREE.SphereGeometry(0.022, 14, 10), col(cs[i % cs.length], { roughness: 0.2, clearcoat: 1 }), g, 'item'); b.position.set(Math.cos(a) * 0.088, 0, Math.sin(a) * 0.088); }
-    const letter = mesh(new RoundedBoxGeometry(0.04, 0.04, 0.03, 2, 0.008), col('#ffffff', { roughness: 0.3 }), g, 'item'); letter.position.set(0, 0, 0.1);
+    for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2; const b = mesh(new THREE.SphereGeometry(0.022, 14, 10), col(cs[i % cs.length], { roughness: 0.2, clearcoat: 1 }), g, 'item'); b.position.set(Math.cos(a) * 0.093, 0, Math.sin(a) * 0.093); }
+    const letter = mesh(new RoundedBoxGeometry(0.04, 0.04, 0.03, 2, 0.008), col('#ffffff', { roughness: 0.3 }), g, 'item'); letter.position.set(0, 0, 0.11);
     return g;
   },
   sport: () => watch('#a3e635', '#0b1220'), classic: () => watch('#92400e', '#fde68a', true), smart: () => watch('#111827', 'led'), diamond: () => watch('#e5e7eb', 'gem')
 };
 function watch(band, face, gold) {
   const g = grp(null);
-  const b = mesh(new THREE.TorusGeometry(0.084, 0.026, 10, 30), col(band, { roughness: 0.4, metalness: band === '#e5e7eb' ? 0.9 : 0 }), g, 'item'); b.rotation.x = Math.PI / 2;
-  const f = grp(g, 0, 0, 0.095);
+  const b = mesh(new THREE.TorusGeometry(0.095, 0.026, 10, 30), col(band, { roughness: 0.4, metalness: band === '#e5e7eb' ? 0.9 : 0 }), g, 'item'); b.rotation.x = Math.PI / 2;
+  const f = grp(g, 0, 0, 0.106);
   if (face === 'led') { const sc = mesh(new RoundedBoxGeometry(0.1, 0.1, 0.03, 2, 0.02), col('#111827'), f, 'item'); const lit = mesh(new THREE.PlaneGeometry(0.075, 0.075), M.led, f, 'item'); lit.position.z = 0.017; }
   else if (face === 'gem') { mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 24), M.silver, f, 'item').rotation.x = Math.PI / 2; const gem = mesh(new THREE.OctahedronGeometry(0.045), new THREE.MeshPhysicalMaterial({ color: '#e0f2fe', roughness: 0, metalness: 0, clearcoat: 1, emissive: '#7dd3fc', emissiveIntensity: 0.4 }), f, 'item'); gem.position.z = 0.03; g.userData.sparkle = true; }
   else { const cyl = mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.03, 28), gold ? M.gold : col('#1f2937'), f, 'item'); cyl.rotation.x = Math.PI / 2; const dial = mesh(new THREE.CircleGeometry(0.045, 28), col(face, { roughness: 0.3 }), f, 'item'); dial.position.z = 0.016; }
@@ -1583,7 +1616,10 @@ function watch(band, face, gold) {
 // Hats are built for the head they sit on: the Baby pod, the Kid head, or the Teen/Grown head with ear pods (only headphones care about those).
 const hatFit = (stage) => (stage === 'baby' ? HEADFIT.baby : stage === 'teen' || stage === 'grown' ? HEADFIT.pods : HEADFIT.full);
 function wornKey(slot, id, stage = stageOf()) { if (slot !== 'hat') return id; const k = hatFit(stage).key; return id + '@' + (k === 'p' && id !== 'headphones' ? 'f' : k); }
-function getBuilt(key, maker) { if (!built.has(key)) { const o = maker(); built.set(key, o); } return built.get(key); }
+function getBuilt(key, maker) {
+  if (!built.has(key)) { const o = maker(); o.traverse((c) => { if (c.userData.soft || c.userData.firm) o.userData.fits = true; }); built.set(key, o); } // fits: settled onto Stash every frame
+  return built.get(key);
+}
 function attachOnce(obj, parent) { if (obj.parent !== parent) parent.add(obj); }
 
 /* =====================================================================
@@ -1602,13 +1638,13 @@ function applyLook() {
     const anchor = { hat: hatAnchor, glasses: glassesAnchor, neck: neckAnchor, hand: armL.holdFix, back: backAnchor, bag: bagAnchor, watch: armR.wrist }[slot];
     const o = slot === 'hat' ? getBuilt(wornKey(slot, id, stage), () => BUILD[id](hatFit(stage))) : getBuilt(id, BUILD[id]);
     attachOnce(o, id === 'visor' || id === 'goggles' ? visorHolder : anchor);
-    if (id === 'goggles') { o.scale.setScalar(baby ? 0.86 : 1); o.position.set(0, baby ? -0.05 : 0, baby ? -0.02 : 0); }
+    if (id === 'goggles') { o.userData.full.visible = !baby; o.userData.baby.visible = baby; }
     o.visible = true;
     if (id === 'visor') { o.userData.full.visible = !baby; o.userData.full2.visible = !baby; o.userData.baby.visible = baby; }
   }
   const heldId = usable('hand') ? state.wear.hand : null;
   const gr = (heldId && GRIPS[heldId]) || { type: 'open' };
-  setGrip(armL, gr.type, gr.r, gr); setGrip(armR, 'open');
+  setGrip(armL, gr.type, gr.r, gr); setGrip(armR, 'open'); armL.fat = 0;
   state._held = heldId;
   // top
   let sleeve = null, longSleeve = false;
@@ -1621,8 +1657,6 @@ function applyLook() {
     if (def.extra && BUILD[def.extra]) { const ex = getBuilt(def.extra, BUILD[def.extra]); attachOnce(ex, bodyG); ex.visible = true; }
     shirt.scale.set(def.puffy ? 1.08 : 1.045, def.puffy ? 1.05 : 1.035, def.puffy ? 1.1 : 1.06);
   }
-  // shirt sits a bit proud of the body, so neck things move forward
-  neckAnchor.position.z = shirt.visible ? 0.035 : 0; neckAnchor.scale.set(shirt.visible ? 1.06 : 1, 1, 1);
   // bags and back things are fitted to the body, so over a top they scale with it and lie on the fabric
   [bagAnchor, backAnchor].forEach((a) => a.scale.set(shirt.visible ? shirt.scale.x * 1.01 : 1, 1, shirt.visible ? shirt.scale.z * 1.01 : 1));
   // materials
@@ -1660,7 +1694,7 @@ function applyStage() {
   chest.visible = stage === 'grown' && !shirt.visible;
   headPivot.position.y = baby ? 0.1 : 0.74;
   headG.position.y = baby ? 0.54 : 0.5;
-  if (baby) { glassesAnchor.position.set(0, -0.016, 0.47); glassesAnchor.scale.setScalar(0.76); } else { glassesAnchor.position.set(0, 0.02, 0.5); glassesAnchor.scale.setScalar(1); }
+  if (baby) { glassesAnchor.position.set(0, -0.016, 0.476); glassesAnchor.scale.setScalar(0.76); } else { glassesAnchor.position.set(0, 0.02, 0.5); glassesAnchor.scale.setScalar(1); }
   ledLight.position.z = baby ? 0.8 : 0.85;
   plant.position.set(baby ? 0.2 : 0.27, baby ? 0.08 : 0.12, baby ? 0.4 : 0.42);
 }
@@ -1805,7 +1839,7 @@ function poseTarget(t) {
   const stage = stageOf(), L = state.life;
   // Something in the hand keeps the left arm in the hold pose for every mood, so the drink,
   // coin or balloon string never swings through the head or body. Only the free arm acts.
-  const hold = !!state.wear.hand && stage !== 'baby' && L !== 'dead';
+  const hold = !!state.wear.hand && stage !== 'baby';
   const P = (k) => ({ ...POSES[k] });
   let p = { ...P('down'), lean: 0, headZ: 0, headX: 0 };
   const decay = L === 'dead' || L === 'critical' || L === 'glitch' || L === 'low';
@@ -1817,9 +1851,11 @@ function poseTarget(t) {
   else if (state.mood === 'worried') p = { ...P('worried'), lean: 0, headZ: Math.sin(t * 13) * 0.012, headX: 0.06 };
   else if (state.mood === 'angry') p = { ...P('hips'), lean: 0, headZ: Math.sin(t * 1.6) * 0.025, headX: 0.09 }; // hands on hips
   else if (stage === 'teen' || stage === 'grown') { const w = POSES.wave; p.rz = w.rz; p.rx = w.rx; p.rez = w.rez + Math.sin(t * 7.5) * w.swing; p.rex = w.rex; }
-  if (hold) Object.assign(p, L === 'low' || L === 'critical' ? POSES.holdLow : POSES.hold);
+  const cradle = GRIPS[state.wear.hand] && GRIPS[state.wear.hand].type === 'cradle'; // the piggy sits on the flat hand: a drooping forearm would push into its back
+  if (hold) Object.assign(p, (L === 'low' || L === 'critical' || L === 'dead') && !cradle ? POSES.holdLow : POSES.hold); // shut down, it still keeps hold, low
   if (anim.wave > 0 && !decay) { const w = POSES.wave; p.rz = w.rz; p.rx = w.rx; p.rez = w.rez + Math.sin(t * 15) * (w.swing + 0.06); p.rex = w.rex; }
   if (!decay && (stage !== 'baby' || BED_ACTIONS.has(act.name))) applyAction(p, t);
+  if (cradle && hold && !anim.kit && p.lex > -1.2) p.lex = -1.2; // the piggy rides on the flat hand: a drooping forearm would push into its back
   return p;
 }
 
@@ -1980,7 +2016,7 @@ const ACTIONS = {
     dur: 2.6,
     pose: (u, p) => {
       const e = envelope(u, 0.22, 0.22);
-      mixPose(p, { rz: 0.32, rx: -1.25, rez: -0.9, rex: -0.55, headX: 0.22, headZ: -0.05 }, e);
+      mixPose(p, { rz: 0.32, rx: -1.25, rez: -0.9, rex: -0.55, headX: 0.12, headZ: -0.05 }, e); // the head tips to the watch, not onto it
       act.headY = 0.36 * e;
       if (e > 0.5) { anim.lookTarget.set(0.75, -0.7); anim.lastPointer = anim.t; }
       act.face = u > 0.25 && u < 0.8 ? (state.wear.watch === 'fitband' ? 'calm' : 'big') : null;
@@ -1996,7 +2032,8 @@ const ACTIONS = {
     pose: (u, p) => {
       const e = envelope(u, 0.3, 0.3);
       const holding = !!state._held;
-      mixPose(p, holding ? { rz: 2.2, rx: 0, rez: 0.25, rex: 0, headX: -0.18, lean: 0 } : { lz: -2.2, lx: 0, lez: -0.25, lex: 0, rz: 2.2, rx: 0, rez: 0.25, rex: 0, headX: -0.18 }, e);
+      const back = state.wear.back ? -0.08 : -0.18; // with something on its back the head tips back less, so it never lands on it
+      mixPose(p, holding ? { rz: 2.2, rx: 0, rez: 0.25, rex: 0, headX: back, lean: 0 } : { lz: -2.2, lx: 0, lez: -0.25, lex: 0, rz: 2.2, rx: 0, rez: 0.25, rex: 0, headX: back }, e);
       act.face = u > 0.2 && u < 0.75 ? 'yawn' : null;
       if (act.once('yawn', u > 0.2)) SFX.yawn();
     },
@@ -2074,11 +2111,11 @@ const ACTIONS = {
     dur: 4.4,
     pose: (u, p) => {
       const e = envelope(u, 0.14, 0.18), eating = u < 0.64, rub = smooth((u - 0.66) / 0.1) * e;
-      mixPose(p, { rz: 0.2, rx: -1.72, rez: -0.5, rex: -0.62, headX: 0.24, headZ: -0.08 }, e * (eating ? 1 : 0));
+      mixPose(p, { rz: 0.2, rx: -1.66, rez: -0.5, rex: -0.62, headX: 0.2, headZ: -0.08 }, e * (eating ? 1 : 0)); // the burger reaches the mouth, the wrist (and a watch) stays off the face
       mixPose(p, { rz: 0.42, rx: tummyReach(), rez: -0.7, rex: -0.35, headX: 0.04 }, rub);
       if (eating) p.rex += Math.sin(act.t * 20) * 0.04 * e; // little bites
       act.rightUpright = eating ? e : 0;
-      if (act.once('grab', u > 0.05)) { setGrip(armR, 'pinch', 0.09, { dy: 0.035 }); burger.scale.setScalar(1); burger.visible = true; } // held up between thumb and fingers
+      if (act.once('grab', u > 0.13)) { setGrip(armR, 'pinch', 0.09, { dy: 0.035 + Math.max(0, armR.fore.scale.x - 1) * 0.07 }); burger.scale.setScalar(1); burger.visible = true; } // held up between thumb and fingers
       const bite = Math.floor(act.t / 0.42);
       if (u > 0.24 && eating && act.once('bite' + bite, true)) { SFX.chomp(); burger.scale.multiplyScalar(0.85); burger.getWorldPosition(tmpV); for (let i = 0; i < 3; i++) emit('glow', tmpV.clone(), { v: new THREE.Vector3(rand(-0.3, 0.3), rand(0, 0.3), rand(0.1, 0.4)), g: 1.6, size: 0.025, life: 0.7, color: 0xf59e0b }); }
       if (act.once('gone', u > 0.64)) { burger.visible = false; setGrip(armR, 'open'); }
@@ -2134,6 +2171,7 @@ const ACTIONS = {
       if (act.once('kit', u > 0.01)) gymKit(true, 'bench');
       act.benchPress = u > 0.14 && u < 0.79;
       const lying = smooth((u - 0.06) / 0.08) * (1 - smooth((u - 0.8) / 0.08));
+      barbell.visible = lying > 0.92; // the bar is in the hands only while lying back on the bench
       Object.assign(act, { freeHands: true, tilt: -0.95 * lying, legTilt: (-0.5 + 0.95 * lying) * e, floorY: BENCH_SEAT, headFree: true, liftK: e, facing: -0.5 * e });
       const T = act.t - 1.5, R = repAt(T, 1.45, 0.34, 0.16), work = u > 0.15 && u < 0.76 ? 1 : 0, pr = work ? R.k : 0, late = smooth((u - 0.42) / 0.24);
       // the bar comes down to the chest with the elbows out wide, then straight up and a little forward of the face
@@ -2332,8 +2370,9 @@ const ACTIONS = {
       const droop = smooth(u / 0.7) * (u < 0.72 ? 1 : 0);
       const jolt = u >= 0.72 ? envelope((u - 0.72) / 0.28, 0.1, 0.5) : 0;
       const holding = !!state._held;
-      mixPose(p, { headX: (holding ? 0.34 : 0.45) * droop - 0.12 * jolt, headZ: 0.12 * droop, lean: 0.04 * droop }, 1);
-      if (holding) mixPose(p, { lz: -0.66, lx: 0.08, lez: 0.1, lex: -0.55 }, droop); // a dozing hand sags out to the side, so the head never lands on what it holds
+      const piggy = holding && GRIPS[state._held] && GRIPS[state._held].type === 'cradle'; // held up on a flat hand: the head only dips, so it never lands on it
+      mixPose(p, { headX: (piggy ? 0.2 : holding ? 0.34 : 0.45) * droop - 0.12 * jolt, headZ: 0.12 * droop, lean: 0.04 * droop }, 1);
+      if (holding && !piggy) mixPose(p, { lz: -0.66, lx: 0.08, lez: 0.1, lex: -0.55 }, droop); // a dozing hand sags out to the side, so the head never lands on what it holds
       act.face = u < 0.72 ? 'sleepy' : 'surprised';
       if (act.once('jolt', u > 0.72)) { anim.bounceV += 1.0; SFX.bleep(); }
       if (u < 0.7 && act.beat(1.1)) { headG.getWorldPosition(tmpV); emit('z', tmpV.clone().add(new THREE.Vector3(0.55, 0.45, 0.1)), { v: new THREE.Vector3(0.12, 0.35, 0), size: 0.16, life: 1.8, grow: 0.4, wob: 0.3 }); }
@@ -2499,9 +2538,9 @@ function jackMotion(time) {
 // (the head hangs past the end of a bench), but the head still never goes through the floor.
 // The lowest point of a mesh (every third vertex), in root space.
 const _lv = new THREE.Vector3();
-function lowestY(m, stride = 3) {
+function lowestY(m, above = -9, stride = 3) { // above: only points above this height (own space), e.g. a top cut at the hem
   m.updateWorldMatrix(true, false); const p = m.geometry.attributes.position; let low = 9;
-  for (let i = 0; i < p.count; i += stride) { _lv.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld); root.worldToLocal(_lv); if (_lv.y < low) low = _lv.y; }
+  for (let i = 0; i < p.count; i += stride) { if (p.getY(i) < above) continue; _lv.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld); root.worldToLocal(_lv); if (_lv.y < low) low = _lv.y; }
   return low;
 }
 function lieLift(tilt, floorY, headFree) {
@@ -2521,7 +2560,7 @@ const gymProps = grp(root);
 const BENCH_SEAT = 0.17;
 const benchPad = col('#111827', { roughness: 0.7 }), benchFrame = col('#334155', { roughness: 0.4, metalness: 0.5 });
 const benchKit = (() => {
-  const g = grp(gymProps);
+  const g = grp(gymProps, 0, 0, -0.24); // set back, so the seat's front edge is clear of the heels while Stash stands up or sits down
   const seat = mesh(new RoundedBoxGeometry(0.5, 0.07, 0.56, 3, 0.03), benchPad, g, 'item'); seat.position.set(0, BENCH_SEAT - 0.035, -0.24);
   [[-0.16, -0.02], [0.16, -0.02], [-0.16, -0.46], [0.16, -0.46]].forEach(([x, z]) => { const l = mesh(new THREE.CylinderGeometry(0.02, 0.02, BENCH_SEAT - 0.07, 10), benchFrame, g, 'item'); l.position.set(x, (BENCH_SEAT - 0.07) / 2, z); });
   const foot = mesh(new RoundedBoxGeometry(0.46, 0.03, 0.06, 2, 0.012), benchFrame, g, 'item'); foot.position.set(0, 0.015, -0.46);
@@ -2562,11 +2601,11 @@ const treadmill = (() => {
   const consoleBox = mesh(new RoundedBoxGeometry(0.5, 0.2, 0.08, 3, 0.03), frame, g, 'item'); consoleBox.position.set(0, 0.62, 0.8); consoleBox.rotation.x = 0.5; // below the big head, so the face stays in view
   const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16), new THREE.MeshBasicMaterial({ map: screenT })); scr.position.set(0, 0.62 + 0.02, 0.8 - 0.048); scr.rotation.set(0.5, Math.PI, 0); scr.userData.part = 'item'; g.add(scr);
   onFrame(g, (t, dt) => { if (g.visible) beltT.offset.y -= (dt || 0.016) * (g.userData.speed ?? 1.6); });
-  g.userData.base = new THREE.Vector3(1.22, 1, 1.12); g.scale.copy(g.userData.base); // roomy: the rails stay clear of pumping arms
+  g.userData.base = new THREE.Vector3(1.32, 1, 1.12); g.scale.copy(g.userData.base); // roomy: the rails stay clear of pumping arms, round and strong ones too
   g.userData.beltY = 0.102;
   g.visible = false; return g;
 })();
-benchKit.name = 'bench'; benchBack.name = 'backrest'; barbell.name = 'barbell'; pilatesMat.name = 'mat'; treadmill.name = 'treadmill'; dumbbells.forEach((d, i) => { d.name = 'dumbbell' + i; });
+sweatband.name = 'sweatband'; burger.name = 'burger'; benchKit.name = 'bench'; benchBack.name = 'backrest'; barbell.name = 'barbell'; pilatesMat.name = 'mat'; treadmill.name = 'treadmill'; dumbbells.forEach((d, i) => { d.name = 'dumbbell' + i; });
 const WORKOUT_KIT = { gym: [], bench: [benchKit, benchBack, barbell], pilates: [pilatesMat], treadmill: [treadmill], jacks: [] };
 
 /* =====================================================================
@@ -2904,9 +2943,13 @@ function updateBody(dt, t) {
   bellyDot.visible = !baby && r > 0.2 && !shirt.visible; bellyButton.scale.setScalar(clamp((r - 0.2) * 2, 0.001, 1));
   // clothes on a round body: rings and straps follow the body, but pendants, bows and prints keep their shape
   const F = new THREE.Vector3(bodyG.scale.x * neckAnchor.scale.x, bodyG.scale.y * neckAnchor.scale.y, bodyG.scale.z * neckAnchor.scale.z), grow = 1 + 0.12 * r;
+  // rings round the neck (scarves, chains, collars, the hood) don't stretch with a round body into a hoop round the head:
+  // they grow a little, and the fitting presses them into the crease where the head sits on the tummy
+  const ringK = 1 + 0.3 * r, rx = ringK / bodyG.scale.x, rz = ringK / bodyG.scale.z, topDef = !baby && TOPS[state.wear.top];
   const neckItem = state.wear.neck && built.get(state.wear.neck);
   if (neckItem && neckItem.visible) {
     const ring = (c) => c.isMesh && (c.geometry.type === 'TorusGeometry' || c.geometry.type === 'TubeGeometry');
+    neckItem.children.forEach((c) => { if (ring(c)) c.scale.set(rx / neckAnchor.scale.x, 1, rz / neckAnchor.scale.z); });
     const parts = neckItem.position.z > 0.15 ? [neckItem] : neckItem.children.filter((c) => !ring(c)); // the bow tie is placed as a whole; the rest piece by piece
     parts.forEach((c) => {
       // position follows the stretched body, but the shape is undone exactly (a matrix, so a tilted ribbon doesn't skew)
@@ -2916,18 +2959,21 @@ function updateBody(dt, t) {
       let pz = b0.p.z;
       if (b0.p.z > 0.15 && neckItem !== c) { const s0 = surfZ(BODY, BODY_R, b0.p.x * neckAnchor.scale.x, b0.p.y - BODY_Y); pz = s0 + (b0.p.z - s0) / F.z; }
       else if (neckItem === c) { const s0 = surfZ(BODY, BODY_R, b0.p.x, b0.p.y - BODY_Y); pz = s0 + (b0.p.z - s0) / F.z; }
-      c.matrix.makeTranslation(b0.p.x, b0.p.y, pz).multiply(_mS.makeScale(1 / F.x, 1 / F.y, 1 / F.z)).multiply(_mR.makeRotationFromQuaternion(b0.q)).multiply(_mS2.makeScale(b0.s.x * grow, b0.s.y * grow, b0.s.z * grow));
+      if (c.userData.onRing) pz = b0.p.z * rz; // a pearl stays on its ring
+      c.matrix.makeTranslation(b0.p.x * (c.userData.onRing ? rx : 1), b0.p.y, pz).multiply(_mS.makeScale(1 / F.x, 1 / F.y, 1 / F.z)).multiply(_mR.makeRotationFromQuaternion(b0.q)).multiply(_mS2.makeScale(b0.s.x * grow, b0.s.y * grow, b0.s.z * grow));
       c.matrixWorldNeedsUpdate = true;
     });
   }
-  ['puffer_collar'].forEach((k) => { const h = built.get(k); if (!h || !h.visible) return; if (!h.userData.baseScale) h.userData.baseScale = h.scale.clone(); const b0 = h.userData.baseScale; const g2 = 1 + 0.3 * r; h.scale.set(b0.x * g2 / bodyG.scale.x, b0.y, b0.z * g2 / bodyG.scale.z); });
+  ['hoodie_hood', topDef && topDef.extra].forEach((k) => { const o = k && built.get(k); if (o && o.visible) o.scale.set(rx, 1, rz); });
   const topId = !baby && shirt.visible && TOPS[state.wear.top] ? state.wear.top : null;
   if (topId) { const asp = Math.round((bodyG.scale.x / bodyG.scale.y) * 5) / 5; if (asp !== shirt.userData.aspect) { shirt.userData.aspect = asp; shirt.material = shirtMaterials('t:' + topId, TOPS[topId], asp); } }
   // stronger arms from saving
   const bf = (1 + 0.6 * bodyNow.buff) * (1 + 0.28 * r); // stronger from saving, chubbier from eating out
   [armL, armR].forEach((a) => { const k = state._armK || { k: 1, k2: 1 }; a.upper.scale.set(k.k * bf, 1, k.k * bf); const ff = (1 + 0.32 * bodyNow.buff) * (1 + 0.22 * r); a.fore.scale.set(k.k2 * ff, 1, k.k2 * ff); });
   { const k = state._armK || { k: 1, k2: 1 }, thick = k.k2 * (1 + 0.32 * bodyNow.buff) * (1 + 0.22 * r); dumbbells.forEach((d) => d.scale.set(1, 1 + 0.9 * (thick - 1), 1)); // a thicker forearm needs a longer handle
-    const w = state.wear.watch && built.get(state.wear.watch); if (w) w.scale.set(thick, 1, thick); } // and a bigger watch strap
+    const w = state.wear.watch && built.get(state.wear.watch); if (w) w.scale.set(thick, 1, thick); // and a bigger watch strap
+    const gr = state._held && GRIPS[state._held], fat = Math.round(Math.max(0, armL.fore.scale.x - 1) * 0.07 * 400) / 400; // what the hand holds sits a little further out of a thick hand
+    if (gr && !anim.kit && fat !== armL.fat) { armL.fat = fat; setGrip(armL, gr.type, gr.r, { ...gr, dz: (gr.dz || 0) + (gr.type === 'wrap' || gr.type === 'flat' || gr.type === 'cradle' ? fat : 0), dy: (gr.dy || 0) + (gr.type === 'pinch' || gr.type === 'cradle' ? fat : 0) }); } }
   // coffee: a buzz
   const j = bodyNow.jitter;
   if (j > 0.01) { root.position.x += Math.sin(t * 57) * 0.008 * j; headPivot.rotation.z += Math.sin(t * 43) * 0.022 * j;
@@ -2993,7 +3039,7 @@ function updateBenchPress(dt, front) {
 // Contact is solved in root space after the torso pose and equipment scale are final.
 // Moving the root cannot fix contact with equipment parented to that same root.
 function footY(leg) {
-  return Math.min(lowestY(leg.children[1], 1), lowestY(leg.children[2], 1));
+  return Math.min(lowestY(leg.children[1], -9, 1), lowestY(leg.children[2], -9, 1));
 }
 function updateWorkoutFootwork() {
   if (act.name === 'treadmill' && treadmill.visible) {
@@ -3039,6 +3085,7 @@ function startAction(name, force) {
   if (NEEDS[name] && !(state._held && GRIPS[state._held] && GRIPS[state._held].kind === NEEDS[name])) return false;
   if (act.name && !force) return false;
   if (act.name) endAction(true);
+  if (WORKOUT_KIT[name]) { const h = state._held && built.get(state._held); if (h) h.visible = false; } // put down at once, before the arms swing it about
   Object.assign(act, { name, t: 0, dur: a.dur, face: null, headY: null, item: null, rightUpright: 0, bob: 0, sway: 0, walkX: 0, facing: 0, step: 0, stepAmp: 0, legX: 0, fired: {}, lastBeat: -1, lastT: undefined, ...LIE_RESET });
   return true;
 }
@@ -3091,7 +3138,7 @@ function gymKit(on, workout = 'gym') {
     showSweatband(true); anim.kit = workout;
   } else { dumbbells.forEach((d) => { d.visible = false; }); showSweatband(false); anim.kit = null; applyLook(); }
 }
-const kitOff = () => { if (anim.kit) gymKit(false); };
+const kitOff = () => { if (anim.kit) gymKit(false); else applyLook(); anim.heldBack = anim.t + 0.6; }; // applyLook: a held thing put down before the kit came out; it is picked up again once the arm is back
 // Sweat flies off the head: n drops thrown outward from the sides and top, landing with a splash.
 function sweat(n = 2, power = 1) {
   if (state.life !== 'ok') return;
@@ -3281,11 +3328,10 @@ function update(dt) {
   armR.g.rotation.set(arms.rx - tr, 0, arms.rz); armR.elbow.rotation.set(arms.rex + tr, 0, arms.rez);
   // hands: the holding hand turns upright so its cup stays level; free hands follow the forearm
   [armL, armR].forEach((a) => {
-    const want = a === armL ? (state._held && stage !== 'baby' && L !== 'dead' && !act.freeHands ? 1 : 0) : (act.rightUpright || 0);
+    const want = a === armL ? (state._held && stage !== 'baby' && !act.freeHands ? 1 : 0) : (act.rightUpright || 0);
     a.upright = damp(a.upright, want, 10, dt);
-    tmpQ.copy(a.g.quaternion).multiply(a.elbow.quaternion).invert();
-    a.handUp.quaternion.copy(IDENTITY_Q).slerp(tmpQ, a.upright);
   });
+  standHandsUp();
   const shift = L === 'ok' && !act.name ? Math.sin(t * 0.7) * 0.018 : 0; // weight shifts from foot to foot
   anim.lean = damp(anim.lean, p.lean + shift, L === 'dead' ? 1.6 : 5, dt); torso.rotation.z = anim.lean;
   const deadK = L === 'dead' ? 1.6 : 7;
@@ -3309,7 +3355,7 @@ function update(dt) {
   torso.position.set(0, HIP_Y - HIP_Y * Math.cos(anim.tilt) + anim.lift, -HIP_Y * Math.sin(anim.tilt));
   if (act.floorY !== undefined && act.floorY !== null) {
     // the formula is close for a round (stretched) body; measure the real lowest point and make up the rest
-    const lowB = lowestY(shirt.visible ? shirt : body), lowH = lowestY(headShell), k = act.liftK ?? 1;
+    const lowB = Math.min(lowestY(body), shirt.visible ? lowestY(shirt, (HEM_Y - BODY_Y) / shirt.scale.y) : 9), lowH = lowestY(headShell), k = act.liftK ?? 1; // a top rests on the bench, not the body inside it
     const need = act.headFree ? Math.max(act.floorY * k + 0.004 - lowB, 0.012 - lowH) : act.floorY * k + 0.004 - Math.min(lowB, lowH);
     if (need > 0) { torso.position.y += need; anim.lift += need; }
   }
@@ -3327,6 +3373,7 @@ function update(dt) {
   if (shirt.visible) { bodyG.updateWorldMatrix(true, false); hemPlane.normal.set(0, 1, 0); hemPlane.constant = -HEM_Y; hemPlane.applyMatrix4(bodyG.matrixWorld); }
   // the held thing: rest pose plus whatever the action does with it
   const held = state._held && built.get(state._held);
+  if (held && anim.heldBack) { if (anim.t < anim.heldBack) held.visible = false; else { held.visible = !anim.kit; anim.heldBack = 0; } }
   if (held) {
     const it = act.item || {};
     held.position.set(it.x || 0, (held.userData.baseY || 0) + (it.y || 0), it.z || 0);
@@ -3405,6 +3452,9 @@ function update(dt) {
   blob.scale.setScalar(anim.scale * (1 - Math.min(0.5, root.position.y)));
 
   animated.forEach((a) => a.fn(t, dt));
+  // keep the arms clear of Stash and what it wears, then fit the soft things to Stash and the arms as they are this frame
+  root.updateMatrixWorld(true);
+  if (fitOn) { const t0 = performance.now(); if (!(anim.kit === 'bench' && act.benchPress)) clearArms(); /* the bench press solves both arms to the bar itself */ const t1 = performance.now(); settleWorn(); fitMs.arms += t1 - t0; fitMs.settle += performance.now() - t1; fitMs.frames++; }
   // the founder's code keeps falling (only drawn while the set is worn)
   const w0 = state.wear;
   if (w0.glasses === 'foundershades' && !dead) founderCode.step(dt);
@@ -3467,54 +3517,353 @@ canvas.addEventListener('pointerdown', () => { camMove.on = false; returnAt = 0;
 canvas.addEventListener('pointerup', () => { returnAt = anim.t + 5; });
 
 /* =====================================================================
-   Clipping check (used by the scene tests and the playground's ?debug=clip)
-   Samples every vertex of the visible worn items and reports any that sit inside
-   Stash's head, body, ear pods or legs (rounded boxes and spheres, exact shapes).
+   Keeping clear. Stash changes shape and moves (a round body, a head that
+   tips forward, arms that swing), so worn things are fitted again every frame:
+   - soft things round the neck (collars, scarves, chains, the hood) are pushed
+     out of the head, the ear pods, the top and the body, so they squash into
+     the gap under the head the way fabric does; firm bits (a pendant, a bow tie)
+     move as one piece;
+   - each arm turns at the shoulder just enough that the sleeve, the hand, the
+     watch and whatever it holds stay clear of Stash and of everything it wears.
+   The clipping check below tests the same shapes, so the two agree.
    ===================================================================== */
 function sdRoundBox(p, half, r) {
   const qx = Math.abs(p.x) - (half[0] - r), qy = Math.abs(p.y) - (half[1] - r), qz = Math.abs(p.z) - (half[2] - r);
   const ox = Math.max(qx, 0), oy = Math.max(qy, 0), oz = Math.max(qz, 0);
   return Math.sqrt(ox * ox + oy * oy + oz * oz) + Math.min(Math.max(qx, Math.max(qy, qz)), 0) - r;
 }
+// The same distances, and the outward direction at p (written to n).
+function sdRoundBoxN(p, half, r, n) {
+  const qx = Math.abs(p.x) - (half[0] - r), qy = Math.abs(p.y) - (half[1] - r), qz = Math.abs(p.z) - (half[2] - r);
+  const ox = Math.max(qx, 0), oy = Math.max(qy, 0), oz = Math.max(qz, 0), L = Math.sqrt(ox * ox + oy * oy + oz * oz);
+  if (L > 1e-9) n.set(Math.sign(p.x) * ox / L, Math.sign(p.y) * oy / L, Math.sign(p.z) * oz / L);
+  else if (qx >= qy && qx >= qz) n.set(p.x < 0 ? -1 : 1, 0, 0); else if (qy >= qz) n.set(0, p.y < 0 ? -1 : 1, 0); else n.set(0, 0, p.z < 0 ? -1 : 1);
+  return L + Math.min(Math.max(qx, qy, qz), 0) - r;
+}
+function sdCapsuleN(p, r, L, n) { n.set(p.x, p.y - clamp(p.y, -L / 2, L / 2), p.z); const l = n.length(); if (l > 1e-9) n.divideScalar(l); else n.set(1, 0, 0); return l - r; }
+function sdSphereN(p, r, n) { const l = p.length(); if (l > 1e-9) n.copy(p).divideScalar(l); else n.set(0, 1, 0); return l - r; }
 const sdCapsule = (p, r, L) => Math.hypot(p.x, p.y - clamp(p.y, -L / 2, L / 2), p.z) - r;
+
+// Stash's own shapes, each exact in its mesh's own space. k turns their distances into (at least) world distances.
+const solid = (name, m, d, br, side) => ({ name, m, d, br, side, inv: new THREE.Matrix4(), k: 1, c: new THREE.Vector3(), r: 0 }); // br: bounding radius, own space
+const SOLID = {
+  head: Object.assign(solid('head', headShell, (p, n) => sdRoundBoxN(p, HEAD, HEAD_R, n), 0.98), { under: (p) => underside(p, HEAD, HEAD_R) }),
+  babyHead: Object.assign(solid('head', podShell, (p, n) => sdRoundBoxN(p, POD, POD_R, n), 0.93), { under: (p) => underside(p, POD, POD_R) }),
+  body: solid('body', body, (p, n) => sdRoundBoxN(p, BODY, BODY_R, n), 0.63),
+  top: solid('top', shirt, (p, n) => (p.y < (HEM_Y - BODY_Y) / shirt.scale.y ? (n.set(0, -1, 0), 9) : sdRoundBoxN(p, BODY, BODY_R, n)), 0.63), // it stops at the hem
+  ears: pods.map((m) => solid('ear', m, (p, n) => sdSphereN(p, 0.135, n), 0.135)),
+  legs: legs.flatMap((g) => [solid('leg', g.children[0], (p, n) => sdCapsuleN(p, 0.1, 0.14, n), 0.17), solid('leg', g.children[1], (p, n) => sdSphereN(p, 0.12, n), 0.12)]),
+  // the upper arm only from its middle down: its top half is the shoulder joint, inside the body and the top by design
+  arms: [armL, armR].map((a, i) => { const sd = i ? 'R' : 'L'; return [solid('upper', a.upper, (p, n) => (_u.copy(p).y += 0.03, sdCapsuleN(_u, 0.074, 0.06, n)), 0.11, sd), solid('fore', a.fore, (p, n) => sdCapsuleN(p, 0.068, 0.1, n), 0.12, sd), solid('hand', a.palm, (p, n) => sdSphereN(p, 1, n), 1, sd)]; }),
+};
+// The height of a rounded box's underside straight below p (own space), or null if p is not over it.
+function underside(p, half, r) { const dx = Math.max(Math.abs(p.x) - (half[0] - r), 0), dz = Math.max(Math.abs(p.z) - (half[2] - r), 0), q = r * r - dx * dx - dz * dz; return q > 0 ? -(half[1] - r) - Math.sqrt(q) : null; }
+SOLID.top.lip = (p, n) => sdRoundBoxN(p, BODY, BODY_R, n); // the whole shape, hem and all: remembered distances need a smooth one
+const colLen = (e, i) => Math.hypot(e[i], e[i + 1], e[i + 2]);
+function ready(s) { s.inv.copy(s.m.matrixWorld).invert(); const e = s.m.matrixWorld.elements; s.k = Math.min(colLen(e, 0), colLen(e, 4), colLen(e, 8)); s.c.setFromMatrixPosition(s.m.matrixWorld); s.r = s.br * Math.max(colLen(e, 0), colLen(e, 4), colLen(e, 8)); return s; }
+// The solids a mesh could touch (its bounding sphere, world, plus room).
+function near(m, list, room = 0.02) { if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere(); _sph.copy(m.geometry.boundingSphere).applyMatrix4(m.matrixWorld); return list.filter((s) => s.c.distanceTo(_sph.center) < s.r + _sph.radius + room); }
+// What Stash is made of this frame (head, ear pods, body, top, legs), ready to test against.
+function stashSolids() {
+  if (stageOf() === 'baby') return [ready(SOLID.babyHead)];
+  const out = [SOLID.head, SOLID.body];
+  if (shirt.visible) out.push(SOLID.top);
+  SOLID.ears.forEach((s) => { if (s.m.visible) out.push(s); });
+  return out.concat(SOLID.legs).map(ready);
+}
+const _u = new THREE.Vector3(), _q = new THREE.Vector3(), _n = new THREE.Vector3(), _n2 = new THREE.Vector3(), _p = new THREE.Vector3(), _w = new THREE.Vector3(), _w2 = new THREE.Vector3(), _a3 = new THREE.Vector3(), _b3 = new THREE.Vector3();
+const _hitAt = new THREE.Vector3(), _hitPush = new THREE.Vector3(), _inv = new THREE.Matrix4(), _T = new THREE.Matrix4(), _qa = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _sph = new THREE.Sphere();
+const FIT_GAP = 0.006, ARM_GAP = 0.008;
+let fitOn = true; // debug.fit(false) shows the scene without it
+const fitMs = { arms: 0, settle: 0, frames: 0 }; // debug.fitMs: time spent fitting
+// Moves world point p until it is `gap` clear of every solid (a few rounds: clearing one can press into another). True if it moved.
+// The head pushes things worn below it down and out through its underside, so a head tipping forward squashes a collar onto
+// the chest instead of pushing it out through the face; only where there is no room below (a round body, where the head
+// sinks into the tummy) do they go out sideways, round the base of the head.
+function pushOut(p, list, gap) {
+  let moved = false;
+  for (let round = 0; round < 8; round++) {
+    let any = false;
+    for (const s of list) {
+      if (s.c.distanceToSquared(p) > (s.r + gap) * (s.r + gap)) continue; // nowhere near it
+      _q.copy(p).applyMatrix4(s.inv); const d = s.d(_q, _n) * s.k; if (d >= gap) continue;
+      if (s.under && d < 0 && inBody(p, list)) return moved; // inside the head and the body at once: inside Stash, out of sight
+      const y = s.under && round < 4 && _q.y < 0 ? s.under(_q) : null;
+      if (y !== null) _q.y = y - gap / s.k - 1e-4; else _q.addScaledVector(_n, (gap - d) / s.k + 1e-4);
+      p.copy(_q).applyMatrix4(s.m.matrixWorld); any = true;
+    }
+    if (!any) break; moved = true;
+  }
+  return moved;
+}
+// Where the head sinks into the body (more so on a round body, or a head tipped forward) a point inside both is inside
+// Stash's own solid: nothing there can be seen.
+function inBody(p, list) {
+  for (const s of list) { if ((s.name === 'body' || s.name === 'top') && (_u.copy(p).applyMatrix4(s.inv), s.d(_u, _n2) < 0)) return true; } // own scratch: pushOut still needs _n
+  return false;
+}
+// soft: every point is pushed clear on its own (fabric squashes). firm: the piece moves as one (a pendant, a bow tie).
+// Firm pieces are the neck things whose matrix updateBody sets every frame, so the move never builds up.
+function soft(m) {
+  const g = m.geometry; g.computeBoundingSphere(); g.boundingSphere.radius += 0.25;
+  m.userData.soft = { rest: Float32Array.from(g.attributes.position.array), restN: Float32Array.from(g.attributes.normal.array) };
+  return m;
+}
+const firm = (o) => { o.userData.firm = true; return o; };
+const _cms = Array.from({ length: 24 }, () => new THREE.Matrix4()), _moveBy = [], _d0s = [];
+const boxCorners = (r) => { const b = new THREE.Box3(); for (let i = 0; i < r.length; i += 3) b.expandByPoint(_q.set(r[i], r[i + 1], r[i + 2])); return [0, 1, 2, 3, 4, 5, 6, 7].map((c) => [c & 1 ? b.max.x : b.min.x, c & 2 ? b.max.y : b.min.y, c & 4 ? b.max.z : b.min.z]); };
+function settleSoft(m, list) {
+  const sf = m.userData.soft, pos = m.geometry.attributes.position;
+  if (sf.live) sf.rest.set(pos.array); // reshaped this frame: that shape is the rest
+  list = near(m, list, FIT_GAP);
+  // dressed over the top (and the body's shape) once, when they change; each frame only what moves needs fixing
+  const key = sf.live ? 'live' : (shirt.visible ? state.wear.top + shirt.scale.x : 'bare') + ':' + Math.round(bodyNow.round * 10) + ':' + Math.round(bodyNow.buff * 10);
+  if (sf.key !== key) { sf.key = key; sf.dressed = Float32Array.from(sf.rest); if (!sf.live) dressSoft(m, sf, list); sf.fresh = true; }
+  const r = sf.live ? sf.rest : sf.dressed, restore = !sf.live && (sf.moved || sf.fresh); // put back what was pushed last frame
+  list.forEach((s, k) => _cms[k].multiplyMatrices(s.inv, m.matrixWorld)); // straight from the mesh into each solid
+  // Each point's distance to each solid is remembered, with how far that solid has moved (relative to this thing) since:
+  // a point can only have come closer by that much, so only points that could now touch are checked again.
+  const cache = sf.cache || (sf.cache = new Map()), moveBy = _moveBy;
+  if (sf.fresh || sf.live) { cache.clear(); sf.corners = boxCorners(r); }
+  list.forEach((s, k) => {
+    const C = _cms[k], e = C.elements; let c = cache.get(s), mv = 0;
+    if (c) { const f = c.ref.elements; for (const [bx, by, bz] of sf.corners) mv = Math.max(mv, Math.hypot((e[0] - f[0]) * bx + (e[4] - f[4]) * by + (e[8] - f[8]) * bz + e[12] - f[12], (e[1] - f[1]) * bx + (e[5] - f[5]) * by + (e[9] - f[9]) * bz + e[13] - f[13], (e[2] - f[2]) * bx + (e[6] - f[6]) * by + (e[10] - f[10]) * bz + e[14] - f[14])); }
+    if (!c || mv > 0.03) { // measure again
+      if (!c) { c = { ref: new THREE.Matrix4(), d0: new Float32Array(pos.count) }; cache.set(s, c); }
+      c.ref.copy(C); mv = 0; const d = s.lip || s.d;
+      for (let i = 0; i < pos.count; i++) { const x = r[i * 3], y = r[i * 3 + 1], z = r[i * 3 + 2]; c.d0[i] = d(_q.set(e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]), _n); }
+    }
+    moveBy[k] = mv; _d0s[k] = c.d0;
+  });
+  _inv.copy(m.matrixWorld).invert(); let moved = 0;
+  for (let i = 0; i < pos.count; i++) {
+    const x = r[i * 3], y = r[i * 3 + 1], z = r[i * 3 + 2];
+    let hit = false;
+    for (let k = 0; k < list.length && !hit; k++) {
+      if (_d0s[k][i] - moveBy[k] >= FIT_GAP / list[k].k) continue; // can't be touching
+      const e = _cms[k].elements; _q.set(e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]); hit = list[k].d(_q, _n) * list[k].k < FIT_GAP;
+    }
+    if (hit && pushOut(_p.set(x, y, z).applyMatrix4(m.matrixWorld), list, FIT_GAP)) { moved++; _p.applyMatrix4(_inv); pos.setXYZ(i, _p.x, _p.y, _p.z); }
+    else if (restore) pos.setXYZ(i, x, y, z);
+  }
+  if (moved || restore) pos.needsUpdate = true;
+  // shading: worked out again only when the shape changed enough to show (a few points nudged a few mm don't)
+  if (sf.fresh || Math.abs(moved - (sf.shaded || 0)) > pos.count * 0.02 || (restore && !moved) || (sf.live && moved)) {
+    if (moved || sf.dressedBent) m.geometry.computeVertexNormals();
+    else if (!sf.live) { m.geometry.attributes.normal.array.set(sf.restN); m.geometry.attributes.normal.needsUpdate = true; }
+    sf.shaded = moved;
+  }
+  sf.moved = moved > 0; sf.fresh = false;
+}
+// The rest shape pushed clear of the body and the top (they only change with the outfit and the body's shape).
+function dressSoft(m, sf, list) {
+  const r = sf.dressed, under = list.filter((s) => s.name === 'body' || s.name === 'top');
+  _inv.copy(m.matrixWorld).invert(); sf.dressedBent = false;
+  for (let i = 0; i < r.length; i += 3) {
+    _p.set(r[i], r[i + 1], r[i + 2]).applyMatrix4(m.matrixWorld);
+    if (pushOut(_p, under, FIT_GAP * 1.5)) { _p.applyMatrix4(_inv); r[i] = _p.x; r[i + 1] = _p.y; r[i + 2] = _p.z; sf.dressedBent = true; }
+  }
+}
+// The deepest point of a mesh (or group) inside any solid, if deeper than `worst`: sets _hitAt, and _hitPush (world) to clear it by `gap`.
+// Returns the new worst depth (< 0), or `worst` unchanged.
+function deepest(o, list, gap, step = 1, worst = 0) {
+  o.traverseVisible((m) => {
+    if (!m.isMesh || !m.userData.part) return;
+    const touch = near(m, list, gap); if (!touch.length) return;
+    const pos = m.geometry.attributes.position, st = pos.count > 900 ? step * 2 : step;
+    for (let i = 0; i < pos.count; i += st) {
+      _p.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+      for (const s of touch) {
+        _q.copy(_p).applyMatrix4(s.inv); const d = s.d(_q, _n) * s.k - gap;
+        if (d < worst) { worst = d; _hitAt.copy(_p); _hitPush.copy(_q).addScaledVector(_n, -d / s.k + 1e-4).applyMatrix4(s.m.matrixWorld).sub(_p); }
+      }
+    }
+  });
+  return worst;
+}
+// True if every mesh of o is clear of every solid by its bounding sphere alone (most frames, for a pendant or a pearl).
+function clearOf(o, list, gap = FIT_GAP) {
+  let ok = true;
+  o.traverseVisible((m) => {
+    if (!ok || !m.isMesh) return; if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+    _sph.copy(m.geometry.boundingSphere).applyMatrix4(m.matrixWorld);
+    for (const s of list) { if (s.c.distanceTo(_sph.center) > s.r + _sph.radius + gap) continue; _q.copy(_sph.center).applyMatrix4(s.inv); if (s.d(_q, _n) * s.k - _sph.radius < gap) { ok = false; return; } }
+  });
+  return ok;
+}
+function settleFirm(o, list) {
+  // dressed over the top once (worked out against the body and top only), then each frame only what moves
+  const key = (shirt.visible ? state.wear.top + shirt.scale.x : 'bare') + ':' + Math.round(bodyNow.round * 10);
+  if (o.userData.firmKey !== key) {
+    const before = o.matrix.clone(); nudgeFirm(o, list.filter((s) => s.name === 'body' || s.name === 'top'), FIT_GAP * 1.5);
+    o.userData.dress = o.matrix.clone().multiply(before.clone().invert()); o.matrix.copy(before); o.userData.firmKey = key; // the move, in its parent's space
+  }
+  o.matrix.premultiply(o.userData.dress); o.matrixWorldNeedsUpdate = true;
+  o.updateMatrixWorld(true); if (clearOf(o, list)) return;
+  nudgeFirm(o, list);
+}
+function nudgeFirm(o, list, gap = FIT_GAP) {
+  if (o.isMesh && o.geometry.type === 'SphereGeometry') { // a bead or a pearl: its centre and radius say it all
+    const R = o.geometry.parameters.radius * Math.max(colLen(o.matrixWorld.elements, 0), colLen(o.matrixWorld.elements, 4), colLen(o.matrixWorld.elements, 8));
+    _p.setFromMatrixPosition(o.matrixWorld); _w.copy(_p);
+    if (pushOut(_p, list, gap + R)) { _a3.copy(_w); _b3.copy(_p); o.parent.worldToLocal(_a3); o.parent.worldToLocal(_b3); _b3.sub(_a3); o.matrix.premultiply(_T.makeTranslation(_b3.x, _b3.y, _b3.z)); o.matrixWorldNeedsUpdate = true; o.updateMatrixWorld(true); }
+    return;
+  }
+  for (let round = 0; round < 4; round++) {
+    o.updateMatrixWorld(true);
+    if (deepest(o, list, gap) === 0) return;
+    // move it by the push, in its parent's space
+    _a3.setFromMatrixPosition(o.matrixWorld); _b3.copy(_a3).add(_hitPush); o.parent.worldToLocal(_a3); o.parent.worldToLocal(_b3); _b3.sub(_a3);
+    o.matrix.premultiply(_T.makeTranslation(_b3.x, _b3.y, _b3.z)); o.matrixWorldNeedsUpdate = true;
+  }
+  o.updateMatrixWorld(true);
+}
+function settleWorn() {
+  let list = null;
+  built.forEach((o) => {
+    if (!o.userData.fits || !visibleChain(o)) return;
+    if (!list) { list = stashSolids(); if (stageOf() !== 'baby') SOLID.arms.forEach((A) => A.forEach((s) => list.push(ready(s)))); } // soft things give way to the arms too
+    o.traverseVisible((c) => { if (c.userData.soft) settleSoft(c, list); });
+    o.traverseVisible((c) => { if (c.userData.firm) settleFirm(c, list); });
+  });
+}
+
+// The arm's own shapes, as spheres along it ([part, y along the part, radius]): the far half of the upper arm (its top
+// joins the body at the shoulder), the forearm, the hand.
+const ARM_BALLS = [['upper', -0.06, 0.074], ['fore', -0.05, 0.068], ['fore', 0, 0.068], ['fore', 0.05, 0.068], ['palm', 0, 0.09]];
+const armObstacles = [];
+// Things the arms keep clear of: everything worn that does not give way (soft and firm neck things squash or move for the
+// arms instead), the gym kit on the floor. owner: the held thing is the left hand's, the watch the right's.
+function gatherObstacles() {
+  armObstacles.length = 0;
+  const add = (o, owner) => o.traverse((m) => { if (m.isMesh && m.userData.part === 'item' && !m.userData.soft && visibleChain(m) && !(owner === null && isFirm(m))) armObstacles.push({ m, owner }); });
+  built.forEach((o, key) => { if (!o.parent || !o.visible) return; const id = key.split('@')[0]; add(o, id === state._held ? 'L' : state.wear.watch === id ? 'R' : null); });
+  [benchKit, benchBack, pilatesMat, treadmill].forEach((o) => { if (o.visible) add(o, null); });
+  add(dumbbells[0], 'L'); add(dumbbells[1], 'R'); add(burger, 'R'); // in the fists
+  if (sweatband.visible) add(sweatband, null);
+}
+const isFirm = (m) => { for (let o = m; o; o = o.parent) if (o.userData.firm) return true; return false; };
+// Every overlap of one arm with Stash or with what it wears: [where (world), how that point must move (world)].
+const contacts = [];
+function armOverlap(a, side, list) {
+  contacts.length = 0;
+  const add = (at, push) => contacts.push([at.clone(), push.clone()]);
+  const own = SOLID.arms[side === 'L' ? 0 : 1].map(ready);
+  // the arm against Stash
+  for (const [part, y, r] of ARM_BALLS) {
+    const m = a[part]; _w.set(0, y, 0).applyMatrix4(m.matrixWorld); const R = r * colLen((part === 'palm' ? a.hand : m).matrixWorld.elements, 0);
+    for (const s of list) {
+      _q.copy(_w).applyMatrix4(s.inv); const d = s.d(_q, _n) * s.k - R - ARM_GAP;
+      if (d < 0) add(_w, _p.copy(_q).add(_n).applyMatrix4(s.m.matrixWorld).sub(_w).setLength(-d));
+    }
+  }
+  // what it holds (left) or wears (right) against Stash, and everything else worn against the arm
+  for (const { m, owner } of armObstacles) {
+    if (owner === side) { if (clearOf(m, list, ARM_GAP)) continue; if (deepest(m, list, ARM_GAP, m.geometry.attributes.position.count > 400 ? 2 : 1) < 0) add(_hitAt, _hitPush); continue; } // small things every point (a gem's tip is one point)
+    if (owner) continue;
+    const touch = near(m, own, ARM_GAP); if (!touch.length) continue;
+    const pos = m.geometry.attributes.position, st = pos.count > 900 ? 3 : pos.count > 300 ? 2 : 1;
+    let worst = 0;
+    for (let i = 0; i < pos.count; i += st) {
+      _p.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+      for (const s of touch) {
+        _q.copy(_p).applyMatrix4(s.inv); const d = s.d(_q, _n) * s.k - ARM_GAP;
+        if (d < worst) { worst = d; _hitAt.copy(_p); _hitPush.copy(_q).add(_n).applyMatrix4(s.m.matrixWorld).sub(_p).setLength(d); } // the arm moves away from it
+      }
+    }
+    if (worst < 0) add(_hitAt, _hitPush);
+  }
+  return contacts.length;
+}
+// Turns the arm at the shoulder so each contact point moves by its push: the turns are added up, but never turned
+// further than the biggest one needs (two pushes the same way are one push).
+const _rv = new THREE.Vector3(), _rs = new THREE.Vector3();
+function turnArm(a) {
+  a.g.getWorldPosition(_a3); _rs.set(0, 0, 0); let most = 0;
+  for (const [at, push] of contacts) {
+    const v = _b3.copy(at).sub(_a3), L2 = v.lengthSq(); if (L2 < 1e-6) continue;
+    const perp = _w2.copy(push).addScaledVector(v, -v.dot(push) / L2), pl = perp.length(); if (pl < 1e-6) continue;
+    const ang = Math.atan2(pl, Math.sqrt(L2)); _rv.crossVectors(v, perp).setLength(ang); _rs.add(_rv); most = Math.max(most, ang);
+  }
+  const ang = _rs.length(); if (ang < 1e-6) return;
+  if (ang > most * 1.2) _rs.setLength(most * 1.2); else _rs.multiplyScalar(1.2);
+  a.g.parent.getWorldQuaternion(_qp); _w.copy(_rs).normalize().applyQuaternion(_qp.invert());
+  a.g.quaternion.premultiply(_qa.setFromAxisAngle(_w, _rs.length())); a.g.updateMatrixWorld(true);
+}
+function standHandsUp() { [armL, armR].forEach((a) => { tmpQ.copy(a.g.quaternion).multiply(a.elbow.quaternion).invert(); a.handUp.quaternion.copy(IDENTITY_Q).slerp(tmpQ, a.upright); }); }
+function clearArms() {
+  if (stageOf() === 'baby') return;
+  const list = stashSolids(); gatherObstacles();
+  // a watch on a thick arm can't fold right back into the biceps: the elbow opens just enough
+  const w = state.wear.watch && built.get(state.wear.watch);
+  if (w && visibleChain(w)) { const up = [ready(SOLID.arms[1][0])]; for (let i = 0; i < 10 && (armR.g.updateMatrixWorld(true), ready(up[0]), deepest(w, up, ARM_GAP) < 0); i++) { armR.elbow.rotation.x *= 0.88; armR.elbow.rotation.z *= 0.88; } }
+  [[armL, 'L'], [armR, 'R']].forEach(([a, side]) => {
+    for (let i = 0; i < 8; i++) { a.g.updateMatrixWorld(true); standHandsUp(); a.g.updateMatrixWorld(true); if (!armOverlap(a, side, list)) break; turnArm(a); }
+    // still touching (a wrist right up at the mouth, which the shoulder can't move away): bend the elbow a little more or less
+    const overlap = () => { a.g.updateMatrixWorld(true); standHandsUp(); a.g.updateMatrixWorld(true); armOverlap(a, side, list); return contacts.reduce((t, [, push]) => t + Math.max(0, push.length() - (ARM_GAP - 0.004)), 0); }; // real overlaps only, not the safety margin
+    for (let i = 0, now = contacts.length ? overlap() : 0; i < 4 && now > 0; i++) {
+      const x = a.elbow.rotation.x, z = a.elbow.rotation.z; let best = now, bx = x, bz = z;
+      for (const f of [0.88, 1.12]) { a.elbow.rotation.set(x * f, 0, z * f); const o = overlap(); if (o < best) { best = o; bx = x * f; bz = z * f; } }
+      a.elbow.rotation.set(bx, 0, bz); if (best >= now) break; now = best;
+    }
+  });
+  standHandsUp();
+}
+/* =====================================================================
+   Clipping check (used by the playground's ?debug=clip and clipSweep)
+   Samples every vertex of what Stash wears (all eight slots, a top's collar
+   or hood, the top itself, held things, gym kit) and of its sleeves and hands,
+   and reports any that sit inside Stash: head, ear pods, body, top, legs or
+   arms (rounded boxes, capsules and spheres, exact shapes).
+   Allowed by design: the held thing touches its own hand (the grip lab checks
+   that with o.hand); dumbbells and the barbell sit in closed fists (the barbell may touch the wrist
+   that holds it, under 1 cm); anything
+   inside the head and the body at once is inside Stash and out of sight; a
+   strap that goes over the shoulder may pass under the head where it lies on
+   the body or the top (it disappears in the crease where the head meets it).
+   ===================================================================== */
+const STRAP_TUCK = 0.04;
 function clipReport(slots = ['hand'], o = {}) {
-  scene.updateMatrixWorld(true);
-  const solids = [];
-  // the holding hand: palm, knuckle, three curled fingers (partial tori) and the thumb
+  root.updateMatrixWorld(true);
+  const all = slots === 'all', tol = o.tol ?? 0.004, baby = stageOf() === 'baby';
+  const solids = stashSolids().slice();
+  if ((o.arms || all) && !baby) SOLID.arms.forEach((A) => A.forEach((s) => solids.push(ready(s))));
+  // the holding hand in detail: palm, three curled fingers (partial tori) and the thumb
   if (o.hand) {
-    const a = armL, unit = (sc) => (p) => (p.length() - 1) * Math.min(sc.x, sc.y, sc.z);
-    solids.push({ name: 'palm', m: a.palm, sdf: unit(a.palm.scale) });
-    a.fingers.children.forEach((f, i) => { const { radius: R, tube: T, arc } = f.geometry.parameters; solids.push({ name: 'finger' + i, m: f, sdf: (p) => { let th = Math.atan2(p.y, p.x); if (th < 0) th += Math.PI * 2; if (th <= arc) return Math.hypot(Math.hypot(p.x, p.y) - R, p.z) - T; return Math.min(Math.hypot(p.x - R, p.y, p.z), Math.hypot(p.x - R * Math.cos(arc), p.y - R * Math.sin(arc), p.z)) - T; } }); });
-    solids.push({ name: 'thumb', m: a.thumb.children[0], sdf: (p) => sdCapsule(p, 0.024, 0.036) });
+    const a = armL;
+    solids.push(ready(solid('palm', a.palm, (p, n) => sdSphereN(p, 1, n))));
+    a.fingers.children.forEach((f, i) => { const { radius: R, tube: T, arc } = f.geometry.parameters; solids.push(ready(solid('finger' + i, f, (p) => { let th = Math.atan2(p.y, p.x); if (th < 0) th += Math.PI * 2; if (th <= arc) return Math.hypot(Math.hypot(p.x, p.y) - R, p.z) - T; return Math.min(Math.hypot(p.x - R, p.y, p.z), Math.hypot(p.x - R * Math.cos(arc), p.y - R * Math.sin(arc), p.z)) - T; }))); });
+    solids.push(ready(solid('thumb', a.thumb.children[0], (p) => sdCapsule(p, 0.024, 0.036))));
   }
-  // the arms too (upper arm and forearm capsules), for things worn on the body
-  if (o.arms) [armL, armR].forEach((a, k) => { solids.push({ name: 'upper' + k, m: a.upper, sdf: (p) => sdCapsule(p, 0.074, 0.12) }); solids.push({ name: 'fore' + k, m: a.fore, sdf: (p) => sdCapsule(p, 0.068, 0.1) }); });
-  const baby = stageOf() === 'baby';
-  if (baby) solids.push({ name: 'head', m: podShell, sdf: (p) => sdRoundBox(p, [0.56, 0.54, 0.49], 0.48) });
-  else {
-    solids.push({ name: 'head', m: headShell, sdf: (p) => sdRoundBox(p, [0.64, 0.54, 0.5], 0.4) });
-    solids.push({ name: 'body', m: body, sdf: (p) => sdRoundBox(p, [0.4, 0.3, 0.31], 0.24) });
-    if (o.clothes && shirt.visible) solids.push({ name: 'shirt', m: shirt, sdf: (p) => sdRoundBox(p, BODY, BODY_R) });
-    pods.forEach((pd, i) => { if (visibleChain(pd)) solids.push({ name: 'pod' + i, m: pd, sdf: (p) => p.length() - 0.135 }); });
-  }
-  const out = []; const inv = new THREE.Matrix4(); const v = new THREE.Vector3(); const gaps = {};
-  // worn things by slot, plus any other objects asked for (gym kit, props), checked the same way
-  const targets = slots.map((slotId) => { const id = state.wear[slotId]; const key = wornKey(slotId, id); return id && built.has(key) ? [id, built.get(key)] : null; }).filter(Boolean)
-    .concat((o.objects || []).map((ob, i) => [ob.name || 'object' + i, ob]));
-  for (const [id, obj] of targets) {
+  const tuck = baby ? [] : [SOLID.body, ...(shirt.visible ? [SOLID.top] : [])];
+  const targets = [];
+  if (all) {
+    built.forEach((ob, key) => { if (ob.parent && visibleChain(ob)) targets.push([key.split('@')[0], ob]); });
+    [...Object.values(WORKOUT_KIT).flat(), ...dumbbells, sweatband, burger].forEach((ob) => { if (visibleChain(ob)) targets.push([ob.name, ob]); });
+    if (!baby) [armL, armR].forEach((a, i) => targets.push([(shirt.visible ? 'sleeve' : 'arm') + (i ? 'R' : 'L'), a.fore, i ? 'R' : 'L'], [(i ? 'handR' : 'handL'), a.palm, i ? 'R' : 'L']));
+  } else slots.forEach((slotId) => { const id = state.wear[slotId], key = id && wornKey(slotId, id); if (key && built.has(key)) targets.push([id, built.get(key)]); });
+  (o.objects || []).forEach((ob, i) => targets.push([ob.name || 'object' + i, ob]));
+  const out = [], v = new THREE.Vector3(), gaps = {};
+  for (const [id, obj, armSide] of targets) {
     if (!visibleChain(obj)) continue;
     let worst = null;
-    obj.traverse((m) => {
-      if (!m.isMesh || !m.visible || !m.geometry || !m.geometry.attributes.position) return;
+    obj.traverseVisible((m) => {
+      if (!m.isMesh || !m.geometry || !m.geometry.attributes.position) return;
+      if (!armSide && !m.userData.part) return;
       const pos = m.geometry.attributes.position;
-      for (const s of solids) {
-        if (m.userData.underHead && s.name === 'head') continue;
-        inv.copy(s.m.matrixWorld).invert();
-        for (let i = 0; i < pos.count; i += 2) {
-          v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld).applyMatrix4(inv);
-          const d = s.sdf(v);
-          if (d < -(o.tol ?? 0.004) && (!worst || d < worst.depth)) worst = { item: id, part: s.name, depth: +d.toFixed(3) };
+      for (const s of near(m, solids, 0.01)) {
+        if (armSide && (s.side || s.name === 'palm' || s.name.startsWith('finger') || s.name === 'thumb')) continue; // an arm against the rest of Stash
+        if (id === state._held && s.side === 'L' && s.name === 'hand') continue;
+        if ((id === 'barbell' || id.startsWith('dumbbell')) && s.name === 'hand') continue;
+        if (id === 'burger' && s.side === 'R' && s.name === 'hand') continue;
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+          _q.copy(v).applyMatrix4(s.inv); const d = s.d(_q, _n) * s.k;
           if (o.gaps && d < (gaps[s.name] ?? 9)) gaps[s.name] = d;
+          if (d >= -tol || (worst && d >= worst.depth)) continue;
+          if (id === 'barbell' && s.name === 'fore' && d > -0.012) continue; // the bar rests on the wrist of the fist that holds it (under 1 cm)
+          if (s.name === 'head' && tuck.some((t) => (_q.copy(v).applyMatrix4(t.inv), t.d(_q, _n) * t.k < (m.userData.underHead ? STRAP_TUCK : 0)))) continue; // hidden where the head sinks into the body; a strap may lie on it there
+          worst = { item: id, part: s.name + (s.side || ''), depth: +d.toFixed(3) };
         }
       }
     });
@@ -3522,6 +3871,39 @@ function clipReport(slots = ['hand'], o = {}) {
   }
   if (o.gaps) return { out, gaps: Object.fromEntries(Object.entries(gaps).map(([k, d]) => [k, +d.toFixed(3)])) };
   return out;
+}
+// Every wearable, at every stage, on a slim and a round (and strong) body, in every mood and battery pose, and
+// sampled all the way through every action and workout. Returns each kind of clip once, with its worst case.
+// Slow (minutes); the playground runs it with ?debug=clip as stashClipSweep().
+function clipSweep(o = {}) {
+  const BODIES = { slim: { round: 0, buff: 0 }, round: { round: 1, buff: 0 }, strong: { round: 0, buff: 1 }, roundstrong: { round: 1, buff: 1 } };
+  const POSES = [['happy', {}], ['wave', {}], ['cheer', { mood: 'cheer' }], ['angry', { mood: 'angry' }], ['worried', { mood: 'worried' }], ['low', { life: 'low' }], ['critical', { life: 'critical' }], ['glitch', { life: 'glitch' }], ['dead', { life: 'dead' }]];
+  const ids = (slot) => ITEMS[slot].map((x) => x.id), tops = [null, ...ids('top')], hands = [null, ...ids('hand')];
+  const pickN = (arr, i) => arr[((i % arr.length) + arr.length) % arr.length];
+  // outfits: every top with every neck, back and bag thing; hats, glasses, watches and held things rotate through
+  const outfit = (ti, j) => ({ top: tops[ti % tops.length], neck: j < 7 ? ids('neck')[j] : null, back: pickN(ids('back'), j + ti), bag: pickN(ids('bag'), j + 2 * ti), hat: pickN(ids('hat'), j + ti), glasses: pickN(ids('glasses'), j + ti), watch: pickN(ids('watch'), j), hand: hands[(j + ti) % hands.length] });
+  const saved = { stage: state.stage, life: state.life, mood: state.mood, look: { colour: state.colour, led: state.led, face: state.face, wear: { ...state.wear } }, body: { ...state.body } };
+  const found = new Map(); let checks = 0;
+  const check = (cfg) => { checks++; for (const c of clipReport('all', { tol: o.tol })) { const k = c.item + '|' + c.part, f = found.get(k); if (!f || c.depth < f.depth) found.set(k, { ...c, n: (f ? f.n : 0) + 1, at: cfg }); else f.n++; } };
+  const dress = (wear, stage, bk, st = {}) => { endAction(true); setStatus({ stage, life: 'ok', mood: 'happy', ...st }, true); setLookFromHost({ wear }, { quiet: true }); setBody(BODIES[bk], true); anim.nextIdle = 1e9; anim.wave = 0; };
+  const stages = o.stages || ['kid', 'teen', 'grown'], bodies = o.bodies || Object.keys(BODIES);
+  if (o.poses !== false) for (let ti = 0; ti < tops.length; ti++) for (let j = 0; j < 8; j++) for (const stage of stages) for (const bk of bodies) for (const [pn, st] of POSES) {
+    const wear = outfit(ti, j); dress(wear, stage, bk, st); if (pn === 'wave') anim.wave = 1.4; simulate(1.2); check({ wear, stage, body: bk, pose: pn });
+  }
+  if (o.actions !== false) {
+    const HOLD = { drink: 'matcha', coin: 'coin', balloon: 'balloon', phone: 'phone', icecream: 'icecream', piggy: 'piggy', receipt: 'receipt' };
+    for (const name of o.actionNames || Object.keys(ACTIONS)) for (let j = 0; j < (o.outfits ?? 12); j++) for (const stage of stages) for (const bk of o.actionBodies || ['slim', 'round', 'roundstrong']) {
+      const wear = outfit(j, j % 8), need = NEEDS[name];
+      if (need) wear.hand = need === 'drink' ? ['matcha', 'boba', 'coffee'][j % 3] : HOLD[need];
+      dress(wear, stage, bk); simulate(0.6);
+      if (!startAction(name, true)) continue;
+      for (let tt = 0; act.name === name && tt < ACTIONS[name].dur + 0.01; tt += o.step || 0.2) { simulate(o.step || 0.2); check({ wear, stage, body: bk, action: name, t: +tt.toFixed(1) }); }
+      endAction(true); simulate(0.2);
+    }
+  }
+  if (o.baby !== false) for (const hat of [null, ...ids('hat')]) for (const glasses of [null, ...ids('glasses')]) for (const [pn, st] of POSES) { dress({ hat, glasses }, 'baby', 'slim', st); simulate(1.2); check({ wear: { hat, glasses }, stage: 'baby', pose: pn }); }
+  dress(saved.look.wear, saved.stage, 'slim', { life: saved.life, mood: saved.mood }); setLookFromHost(saved.look, { quiet: true }); setBody(saved.body, true);
+  return { checks, clips: [...found.values()].sort((a, b) => a.depth - b.depth) };
 }
 // Steps the animation without drawing, for tests.
 function simulate(seconds, step = 1 / 30) { for (let s = 0; s < seconds; s += step) { anim.t += step; update(step); } }
@@ -3608,7 +3990,7 @@ window.StashScene = {
   catalogue: { SHELLS, LEDS, FACES, SLOTS, ITEMS, BABY_OK, HIDES_ANTENNA },
   drawFace, ledHex, state,
   debug: {
-    clipReport, simulate, anim, faceParams, setStatus, setLookFromHost, focusOn, built, act, startAction: (n) => startAction(n, true),
+    clipReport, clipSweep, fit: (on) => { fitOn = !!on; }, fitMs, simulate, anim, faceParams, setStatus, setLookFromHost, focusOn, built, act, startAction: (n) => startAction(n, true),
     render: () => draw(), ACTIONS, sleep: (instant) => goToBed(!!instant), wake: () => wakeUp(), morning: () => startMorning(), setHour: (h) => handle({ type: 'clock', hour: h }), inBed: () => inBed(), bedKit, sleepMask, GRIPS, NEEDS, gymProps, WORKOUT_KIT, dumbbells, headShell, body, shirt, hemPlane, torso, root, legs, lowestY, footY, jackMotion, setBody, bodyNow, armL, armR, setGrip, applyLook, poseTarget,
     bloom: (on) => { if (!on) { composer = null; bloomComposer = null; } return !!composer; },
     pause: (on) => handle({ type: "pause", on: !!on }),

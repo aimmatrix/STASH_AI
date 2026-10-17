@@ -50,6 +50,17 @@ export type StashBudgetMood = 'none' | 'under' | 'close' | 'over';
 export const GYM_COST = 25;
 /** Each gym session works off this many meals out (for the week it counts). */
 export const GYM_BURNS_MEALS = 1.5;
+// The workouts Stash can do at the gym. `secs` is how long each one lasts in
+// stash-pet/scene.js (its `dur`), so the screen can wait for the end before it says
+// how it went (__tests__/stashPetScene.test.ts keeps the two in step).
+export const WORKOUTS = [
+    { id: 'gym', track: 'weights', emoji: '💪', label: 'Weights', secs: 9.4 },
+    { id: 'bench', track: 'bench', emoji: '🏋️', label: 'Bench press', secs: 9.6 },
+    { id: 'pilates', track: 'pilates', emoji: '🧘', label: 'Pilates', secs: 11.5 },
+    { id: 'treadmill', track: 'treadmill', emoji: '🏃', label: 'Treadmill', secs: 8.6 },
+    { id: 'jacks', track: 'star_jumps', emoji: '⭐', label: 'Star jumps', secs: 6.4 },
+] as const;
+export type StashWorkout = (typeof WORKOUTS)[number];
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0);

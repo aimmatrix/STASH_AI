@@ -420,7 +420,7 @@ $('#soundBtn').addEventListener('click', () => { soundOn = !soundOn; try { local
 syncSoundBtn();
 $('#c').addEventListener('pointerdown', () => $('#hint').classList.add('gone'), { once: true });
 setTimeout(() => $('#hint').classList.add('gone'), 9000);
-if (/[?&]debug=clip\b/.test(location.search)) window.stashClip = () => S.debug.clipReport(['hand', 'neck', 'back', 'bag', 'watch']);
+if (/[?&]debug=clip\b/.test(location.search)) { window.stashClip = () => S.debug.clipReport('all'); window.stashClipSweep = (o) => S.debug.clipSweep(o); } // this moment / everything (slow)
 renderPanel();
 })();
 </script>
