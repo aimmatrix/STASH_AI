@@ -76,6 +76,17 @@ describe('Stash bedtime, in the scene', () => {
         expect(source).toContain("act.once('throw'"); // the cup goes in the bin
     });
 
+    it('bundles the Blender bed into the page, so it still loads offline', () => {
+        const glb = readFileSync(join(__dirname, '../stash-pet/bed.glb'));
+        expect(glb.subarray(0, 4).toString('latin1')).toBe('glTF');
+        expect(glb.length).toBeLessThan(260 * 1024); // the WebView page carries it inline
+        expect(source).toContain("import BED_GLB from './bed.glb';");
+        expect(source).toMatch(/new GLTFLoader\(\)\.setMeshoptDecoder\(MeshoptDecoder\)\.parse\(/);
+        expect(readFileSync(join(__dirname, '../scripts/build-stash-pet-scene.mjs'), 'utf8')).toContain("loader: { '.glb': 'binary' }");
+        // the duvet's states, blended in the scene
+        for (const key of ['round', 'turned', 'flat']) expect(glb.includes(Buffer.from(`"${key}"`))).toBe(true);
+    });
+
     it('is not woken by the hello wave when the app comes back to the screen', () => {
         expect(source).toMatch(/!inBed\(\)\) setTimeout\(\(\) => \{ if \(!inBed\(\)\) startAction\('hello', true\)/);
     });
