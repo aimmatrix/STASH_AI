@@ -121,6 +121,7 @@ export default function StashScreen() {
     const [busy, setBusy] = useState(false);
     const [sound, setSound] = useState(true);
     const [faceThumbs, setFaceThumbs] = useState<{ led: string; thumbs: Record<string, string> } | null>(null);
+    const [growthH, setGrowthH] = useState(0); // the growth line's height, held while a message takes its place
     const [actionsH, setActionsH] = useState(0); // the button bar, so the toast sits just above it
     const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -459,13 +460,23 @@ export default function StashScreen() {
                 ) : (
                     <>
                         <View style={styles.growth}>
-                            <View style={styles.growthTop}>
-                                <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{stage} · grows up at {n} points'), { '{stage}': t(STAGE_NAMES[stage]), '{n}': pts(grow.at) }) : t('Fully grown')}</Text>
-                                <Text style={styles.growthEarned} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{fillTokens(t('{n} earned'), { '{n}': pts(state.lifetime) })}</Text>
-                            </View>
-                            <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round((grow?.progress ?? 1) * 100) }}>
-                                <View style={[styles.trackFill, { width: `${(grow?.progress ?? 1) * 100}%` }]} />
-                            </View>
+                            {/* Messages take the growth line's place for a moment: it never scrolls, so a message
+                                can't land on Stash or on a button. It keeps the line's height, so nothing jumps. */}
+                            {toast ? (
+                                <View style={[styles.growthToast, { minHeight: growthH }]} accessibilityLiveRegion="polite">
+                                    <Text style={styles.growthToastText} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{toast}</Text>
+                                </View>
+                            ) : (
+                                <View style={styles.growthInner} onLayout={(e) => setGrowthH(e.nativeEvent.layout.height)}>
+                                    <View style={styles.growthTop}>
+                                        <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{stage} · grows up at {n} points'), { '{stage}': t(STAGE_NAMES[stage]), '{n}': pts(grow.at) }) : t('Fully grown')}</Text>
+                                        <Text style={styles.growthEarned} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{fillTokens(t('{n} earned'), { '{n}': pts(state.lifetime) })}</Text>
+                                    </View>
+                                    <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round((grow?.progress ?? 1) * 100) }}>
+                                        <View style={[styles.trackFill, { width: `${(grow?.progress ?? 1) * 100}%` }]} />
+                                    </View>
+                                </View>
+                            )}
                         </View>
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs} style={styles.tabsBar}>
                             {TABS.map((tb) => (
@@ -592,8 +603,8 @@ export default function StashScreen() {
                         </Pressable>
                     </View>
                 ) : null}
-                {/* Below Stash and just above the button, never on the scene or over the button. */}
-                {toast ? (
+                {/* Only where there is no growth line (Stash shut down, nothing loaded): just above the button. */}
+                {toast && !(state && !dead) ? (
                     <View style={[styles.toastWrap, { bottom: (primary ? actionsH : Math.max(insets.bottom, 12)) + 10 }]} pointerEvents="none">
                         <View style={styles.toast} accessibilityLiveRegion="polite"><Text style={styles.toastText} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{toast}</Text></View>
                     </View>
@@ -631,6 +642,9 @@ const styles = StyleSheet.create({
     growth: { paddingHorizontal: 16, paddingTop: 12, gap: 7 },
     growthTop: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
     growthLabel: { color: C.text, fontSize: 13, fontWeight: '600', flexShrink: 1 },
+    growthInner: { gap: 7 },
+    growthToast: { justifyContent: 'center' },
+    growthToastText: { color: C.text, fontSize: 13, lineHeight: 15, textAlign: 'center', fontWeight: '600' },
     growthEarned: { color: C.muted, fontSize: 13 },
     track: { height: 8, borderRadius: 4, backgroundColor: 'rgba(148,163,184,0.12)', overflow: 'hidden' },
     trackFill: { height: 8, borderRadius: 4, backgroundColor: C.accent },
