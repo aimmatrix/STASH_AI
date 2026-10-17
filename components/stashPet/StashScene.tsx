@@ -79,6 +79,8 @@ function loadWebView(): React.ComponentType<any> | null {
     return WebViewImpl ?? null;
 }
 
+const DEMO_CLOCK = __DEV__ ? process.env.EXPO_PUBLIC_STASH_PET_DEMO_CLOCK : undefined;
+
 /** True when this build can show Stash in 3D. */
 export function canShowStash3D(): boolean {
     return !!loadWebView();
@@ -145,6 +147,22 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     }, [JSON.stringify(body)]);
     useEffect(() => { send({ type: 'sound', on: sound }); }, [sound, send]);
     useEffect(() => { if (wokeAt !== null) send({ type: 'bedtime', wokeAt }); }, [wokeAt, send]);
+    // DEV ONLY: EXPO_PUBLIC_STASH_PET_DEMO_CLOCK=05:59:45 starts Stash's clock there and runs it in
+    // real time, so bedtime and the 06:00 wake-up (stash-pet/scene.js, Bedtime) can be seen on a
+    // simulator without waiting for the night. A release build never reads it.
+    useEffect(() => {
+        const m = DEMO_CLOCK ? /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(DEMO_CLOCK) : null;
+        if (!m) return;
+        const start = (Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0)) * 1000, t0 = Date.now();
+        let last = -1;
+        const tick = () => {
+            const hour = Math.floor(((start + Date.now() - t0) / 3600000) % 24);
+            if (hour !== last) { last = hour; send({ type: 'clock', hour }); }
+        };
+        tick();
+        const id = setInterval(tick, 500);
+        return () => clearInterval(id);
+    }, [send]);
 
     // Stop drawing when nobody can see it: off screen or the app in the background.
     useEffect(() => { send({ type: 'pause', on: !focused }); }, [focused, send]);

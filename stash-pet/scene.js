@@ -2731,13 +2731,14 @@ function bedOn(on) {
 ACTIONS.sleep = {
   dur: Infinity, // until it is woken
   pose: (u, p, t) => {
-    const settle = smooth(act.t / 1.4), baby = stageOf() === 'baby';
+    // Climbing in: the bed comes up first, then Stash lies back, then the duvet floats up and settles over it.
+    const lieAt = act.instant ? 0 : 0.45, settle = smooth((act.t - lieAt) / 1.4), baby = stageOf() === 'baby';
     if (act.once('bed', true)) bedOn(true);
     const tilt = baby ? 0 : BED_TILT;
     // hands folded on the duvet, head tipped to one side on the pillow
     mixPose(p, { lz: -0.18, lx: -0.62, lez: 0.95, lex: -0.95, rz: 0.18, rx: -0.62, rez: -0.95, rex: -0.95, headX: baby ? 0.25 : 0.32, headZ: 0.26 }, settle);
     act.headY = 0; act.face = 'asleep'; act.freeHands = true; anim.lookTarget.set(0, 0); anim.lastPointer = anim.t;
-    act.duvetOff = act.t < 0.9 ? 1 : 0; // climbs in with the duvet turned back, then pulls it up
+    act.duvetPull = act.instant ? 1 : smooth((act.t - lieAt - 1.25) / 1.0); // 0 turned back at the foot … 1 tucked in
     Object.assign(act, { tilt: tilt * settle, legTilt: baby ? 0 : (-Math.PI / 2 - tilt + LEG_DIP) * settle, floorY: MATTRESS_TOP + (baby ? 0.1 : 0.02), headFree: false, liftK: settle, facing: 0.42 * settle });
     // a snore on every breath in, z's on every breath out
     const breath = Math.floor((t + SNORE_S * 0.25) / SNORE_S), out = Math.floor((t - SNORE_S * 0.25) / SNORE_S);
@@ -2773,6 +2774,7 @@ ACTIONS.wake = {
 
 function goToBed(instant) {
   if (!startAction('sleep', true)) return false;
+  act.instant = !!instant;
   if (instant) { // already asleep when the screen opens: no climbing in
     act.t = 2; const baby = stageOf() === 'baby';
     anim.tilt = baby ? 0 : BED_TILT; anim.legTilt = baby ? 0 : -Math.PI / 2 - BED_TILT + LEG_DIP; anim.facing = 0.42;
@@ -2787,7 +2789,7 @@ function wakeUp() {
   markWoken();
   track('stash_pet_woken', {});
   if (reduceMotion) { endAction(true); emitHost('bedtime', { asleep: false, wokeAt }); return true; }
-  act.name = 'wake'; act.t = 0; act.dur = ACTIONS.wake.dur; act.fired = {}; // keep the bed and the pose, play the wake-up from there
+  act.name = 'wake'; act.t = 0; act.dur = ACTIONS.wake.dur; act.fired = {}; act.duvetPull = null; // keep the bed and the pose, play the wake-up from there
   return true;
 }
 
@@ -2868,7 +2870,7 @@ ACTIONS.morning = {
 function startMorning() {
   if (!asleep()) return false;
   if (reduceMotion) { endAction(true); return true; }
-  act.name = 'morning'; act.t = 0; act.dur = ACTIONS.morning.dur; act.fired = {}; act.lastBeat = -1; // from the bed, as it lies
+  act.name = 'morning'; act.t = 0; act.dur = ACTIONS.morning.dur; act.fired = {}; act.lastBeat = -1; act.duvetPull = null; // from the bed, as it lies
   return true;
 }
 function updateMorning(dt) {
@@ -2883,7 +2885,7 @@ function updateMorning(dt) {
 // up over Stash and settles with a little overshoot instead of sliding linearly.
 const bedDuvet = { k: 1, v: 0 };
 // Checked every few seconds: past bedtime, idle and not woken tonight, Stash goes to bed.
-let nextBedCheck = 0;
+let nextBedCheck = 0, hostAt = null;
 function updateBedtime(dt, t) {
   // while in bed: the bed rises out of the floor, the duvet is pulled up or kicked off, and breathes
   if (bedKit.visible) {
@@ -2891,11 +2893,21 @@ function updateBedtime(dt, t) {
     if (act.name === 'sleep' && ud.pop < 1) ud.pop = Math.min(1, ud.pop + dt * 2.4);
     const k = ud.pop >= 1 ? 1 : 1 + 2.2 * Math.pow(ud.pop - 1, 3) + 1.2 * Math.pow(ud.pop - 1, 2);
     bedKit.scale.set(1, Math.max(0.001, k), 1);
-    const want = act.duvetOff ?? 0;
-    if (reduceMotion) { bedDuvet.k = want; bedDuvet.v = 0; } else { bedDuvet.v += ((want - bedDuvet.k) * 70 - bedDuvet.v * 9) * dt; bedDuvet.k = clamp(bedDuvet.k + bedDuvet.v * dt, -0.08, 1.08); }
+    // Pulled up (climbing in): it lifts off the foot of the bed, floats over Stash already in its tucked
+    // shape, and settles down onto it, so it never sweeps through Stash. Kicked off (waking): a spring.
+    let float = 0;
+    if (act.duvetPull !== null && act.duvetPull !== undefined) {
+      const a = reduceMotion ? 1 : act.duvetPull;
+      bedDuvet.k = smooth(1 - a / 0.55); bedDuvet.v = 0; // folded at the foot until it is halfway up
+      float = Math.sin(Math.PI * clamp(a, 0, 1)) * 0.42; // up and over…
+    } else {
+      const want = act.duvetOff ?? 0;
+      if (reduceMotion) { bedDuvet.k = want; bedDuvet.v = 0; } else { bedDuvet.v += ((want - bedDuvet.k) * 70 - bedDuvet.v * 9) * dt; bedDuvet.k = clamp(bedDuvet.k + bedDuvet.v * dt, -0.08, 1.08); }
+    }
     const d = ud.duvet;
     if (d && d.morphTargetDictionary) {
       const m = d.morphTargetDictionary, inf = d.morphTargetInfluences, off = clamp(bedDuvet.k, 0, 1), on = 1 - off;
+      d.position.y = float; // …and down
       // the baby sits on top of a flat duvet; anyone else is tucked in, rounder over a round Stash
       inf[m.turned] = off; inf[m.flat] = baby ? on : 0; inf[m.round] = baby ? 0 : on * clamp(bodyNow.round, 0, 1);
       const breath = asleep() && !reduceMotion ? Math.sin(snorePhase(t) * Math.PI * 2) : 0; // rises and falls with each snore
@@ -2908,7 +2920,10 @@ function updateBedtime(dt, t) {
   if (t < nextBedCheck) return;
   nextBedCheck = t + 5;
   if (asleep() && !isBedtime()) { startMorning(); return; } // 06:00 came round while it slept
-  if (isBedtime() && !wokenTonight() && state.life === 'ok' && !act.name && !sizeReveal && !anim.kit) goToBed(t < 1);
+  // Wait for the host's first word (its status and when Stash was last woken) before deciding; the
+  // playground sends none, so after a moment it goes ahead without. Asleep on open: no climbing in.
+  if (hostAt === null && t < 1.2) { nextBedCheck = 0; return; }
+  if (isBedtime() && !wokenTonight() && state.life === 'ok' && !act.name && !sizeReveal && !anim.kit) goToBed(t - (hostAt ?? 0) < 1.5);
 }
 // Where a sleeper is in its breath: 0 the snore, rising to 1 just before the next.
 const snorePhase = (t) => ((t + SNORE_S * 0.25) / SNORE_S) % 1;
@@ -3097,7 +3112,7 @@ function updateWorkoutFootwork() {
 }
 
 // Actions that use the held thing only run while Stash holds that kind of thing (a sip needs a drink).
-const LIE_RESET = { duvetOff: 0, tilt: 0, legTilt: 0, floorY: null, headFree: false, freeHands: false, legSpread: 0, liftK: 1, effort: 0, strain: 0, legKick: 0, benchPress: false, press: 0, runPace: 0, jumpHeight: 0 };
+const LIE_RESET = { duvetOff: 0, duvetPull: null, instant: false, tilt: 0, legTilt: 0, floorY: null, headFree: false, freeHands: false, legSpread: 0, liftK: 1, effort: 0, strain: 0, legKick: 0, benchPress: false, press: 0, runPace: 0, jumpHeight: 0 };
 const NEEDS = { sip: 'drink', flip: 'coin', tug: 'balloon', scroll: 'phone', selfie: 'phone', lick: 'icecream', shake: 'piggy', read: 'receipt' };
 function startAction(name, force) {
   const a = ACTIONS[name]; if (!a || sizeReveal) return false;
@@ -4072,7 +4087,7 @@ const FX = {
 function handle(msg) {
   if (!msg || typeof msg !== 'object') return;
   switch (msg.type) {
-    case 'init': sizeReveal = null; if (Number.isFinite(msg.wokeAt)) wokeAt = msg.wokeAt; if (msg.body) setBody(msg.body, true); if (typeof msg.sound === 'boolean') soundOn = msg.sound; if (msg.status) setStatus(msg.status, true); setLookFromHost(msg.look, { quiet: true }); if (msg.focus) focusOn(msg.focus); break;
+    case 'init': sizeReveal = null; hostAt = anim.t; if (Number.isFinite(msg.wokeAt)) wokeAt = msg.wokeAt; if (msg.body) setBody(msg.body, true); if (typeof msg.sound === 'boolean') soundOn = msg.sound; if (msg.status) setStatus(msg.status, true); setLookFromHost(msg.look, { quiet: true }); if (msg.focus) focusOn(msg.focus); break;
     case 'look': setLookFromHost(msg.look, msg); break;
     case 'status': setStatus(msg.status || {}, !!msg.quiet); break;
     case 'body': setBody(msg.body, !!msg.quiet); break;
