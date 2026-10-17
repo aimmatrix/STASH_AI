@@ -34,6 +34,7 @@ const result = await esbuild.build({
   target: ['safari15', 'chrome90'],
   write: false,
   legalComments: 'none',
+  loader: { '.glb': 'binary' }, // the bed (stash-pet/bed.glb), bundled in so the scene stays offline
 });
 const js = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 

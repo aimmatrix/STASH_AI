@@ -64,6 +64,7 @@ const C = {
     gold: '#fbbf24', amber: '#fbbf24', red: '#f87171',
 };
 const SOUND_KEY = 'stash_pet_sound_v1';
+const WOKE_KEY = 'stash_pet_woke_at_v1'; // when the user last woke Stash at night, so it stays up the rest of that night
 
 const t = (s: string, vars?: Record<string, string>) => (vars ? fillTokens(translateUiString(s), vars) : translateUiString(s));
 const pts = (n: number) => n.toLocaleString('en-GB');
@@ -130,6 +131,10 @@ export default function StashScreen() {
     const activeWorkout = useRef<StashWorkout | null>(null);
     const workoutFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [workingOut, setWorkingOut] = useState(false);
+    // Late at night Stash is in bed (the scene keeps the hours); the caption says how to wake it.
+    const [asleep, setAsleep] = useState(false);
+    const [wokeAt, setWokeAt] = useState<number | null>(null);
+    useEffect(() => { AsyncStorage.getItem(WOKE_KEY).then((v) => { const n = Number(v); if (v && Number.isFinite(n)) setWokeAt(n); }).catch(() => {}); }, []);
 
     const owned = useMemo(() => new Set(state?.owned ?? []), [state?.owned]);
     const look = draft ?? state?.look ?? DEFAULT_LOOK;
@@ -333,6 +338,10 @@ export default function StashScreen() {
             if (e.id === sizeReveal?.id) acknowledgeSize(bodySize);
         } else if (e.type === 'workoutComplete') { void finishWorkout(e.completed);
         } else if (e.type === 'faceThumbs') setFaceThumbs({ led: e.led, thumbs: e.thumbs });
+        else if (e.type === 'bedtime') {
+            setAsleep(e.asleep);
+            if (!e.asleep && e.wokeAt) AsyncStorage.setItem(WOKE_KEY, String(e.wokeAt)).catch(() => {});
+        }
     }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout]);
 
     useEffect(() => { if (tab === 'face' && faceThumbs?.led !== look.led) scene.current?.requestFaceThumbs(look.led); }, [tab, look.led, faceThumbs?.led]);
@@ -353,7 +362,8 @@ export default function StashScreen() {
     const status = { stage, life, mood: dead ? 'happy' as const : mood !== 'happy' ? mood : moodFromHabits(habits) };
     const battLine = state ? moodLine(state) : null;
     const topHabit = lines[0];
-    const ml = battLine && battLine.tone === 'ok' && topHabit
+    const ml = asleep ? { tag: t('Asleep'), text: t('Shh… Stash is asleep. Tap it to wake it up.'), tone: 'ok' as const }
+        : battLine && battLine.tone === 'ok' && topHabit
         ? { tag: HABIT_TAGS[topHabit.id] ? t(HABIT_TAGS[topHabit.id]) : '', text: habitText(topHabit), tone: topHabit.tone === 'bad' ? 'bad' as const : topHabit.tone === 'warn' ? 'warn' as const : 'ok' as const }
         : battLine;
     const grow = state ? nextStage(state.lifetime) : null;
@@ -434,6 +444,7 @@ export default function StashScreen() {
                     lastSlot={lastChange.slot}
                     lastKind={lastChange.kind}
                     sound={sound}
+                    wokeAt={wokeAt}
                     onEvent={onSceneEvent}
                     style={StyleSheet.absoluteFill}
                     accessibilityLabel={fillTokens(t('Stash, your pet. {stage}.'), { '{stage}': t(dead ? 'Shut down' : STAGE_NAMES[stage]) })}

@@ -22,6 +22,8 @@ export type StashSceneEvent =
     | { type: 'sizeComplete'; id: string }
     | { type: 'workoutComplete'; completed: boolean }
     | { type: 'tap'; part: string }
+    /** Late at night Stash goes to bed (stash-pet/scene.js Bedtime); a tap wakes it. */
+    | { type: 'bedtime'; asleep: boolean; wokeAt: number | null }
     | { type: 'faceThumbs'; led: string; thumbs: Record<string, string> }
     | { type: 'error'; reason: string };
 
@@ -42,6 +44,8 @@ interface Props {
     lastSlot?: string | null;
     lastKind?: string | null;
     sound?: boolean;
+    /** When the user last woke Stash at night (ms); kept by the host so Stash stays up for the rest of that night. */
+    wokeAt?: number | null;
     onEvent?: (e: StashSceneEvent) => void;
     style?: StyleProp<ViewStyle>;
     accessibilityLabel?: string;
@@ -71,13 +75,15 @@ function loadWebView(): React.ComponentType<any> | null {
     return WebViewImpl ?? null;
 }
 
+const DEMO_CLOCK = __DEV__ ? process.env.EXPO_PUBLIC_STASH_PET_DEMO_CLOCK : undefined;
+
 /** True when this build can show Stash in 3D. */
 export function canShowStash3D(): boolean {
     return !!loadWebView();
 }
 
 export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScene(
-    { look, status, body, sizeReveal, lastSlot, lastKind, sound = true, onEvent, style, accessibilityLabel },
+    { look, status, body, sizeReveal, lastSlot, lastKind, sound = true, wokeAt = null, onEvent, style, accessibilityLabel },
     ref,
 ) {
     const WebView = loadWebView();
@@ -87,8 +93,8 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     const [ready, setReady] = useState(false);
     const [failed, setFailed] = useState(false);
     const focused = useIsFocused();
-    const latest = useRef({ look, status, sound, body });
-    latest.current = { look, status, sound, body: body && sizeReveal ? { ...body, round: sizeReveal.from } : body };
+    const latest = useRef({ look, status, sound, body, wokeAt });
+    latest.current = { look, status, sound, body: body && sizeReveal ? { ...body, round: sizeReveal.from } : body, wokeAt };
 
     const send = useCallback((msg: Record<string, unknown>) => {
         if (!booted.current || !web.current) { queue.current.push(msg); return; }
@@ -135,6 +141,23 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [JSON.stringify(body)]);
     useEffect(() => { send({ type: 'sound', on: sound }); }, [sound, send]);
+    useEffect(() => { if (wokeAt !== null) send({ type: 'bedtime', wokeAt }); }, [wokeAt, send]);
+    // DEV ONLY: EXPO_PUBLIC_STASH_PET_DEMO_CLOCK=05:59:45 starts Stash's clock there and runs it in
+    // real time, so bedtime and the 06:00 wake-up (stash-pet/scene.js, Bedtime) can be seen on a
+    // simulator without waiting for the night. A release build never reads it.
+    useEffect(() => {
+        const m = DEMO_CLOCK ? /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(DEMO_CLOCK) : null;
+        if (!m) return;
+        const start = (Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0)) * 1000, t0 = Date.now();
+        let last = -1;
+        const tick = () => {
+            const hour = Math.floor(((start + Date.now() - t0) / 3600000) % 24);
+            if (hour !== last) { last = hour; send({ type: 'clock', hour }); }
+        };
+        tick();
+        const id = setInterval(tick, 500);
+        return () => clearInterval(id);
+    }, [send]);
 
     // Stop drawing when nobody can see it: off screen or the app in the background.
     useEffect(() => { send({ type: 'pause', on: !focused }); }, [focused, send]);
@@ -148,8 +171,8 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         try { msg = JSON.parse(e.nativeEvent.data); } catch { return; }
         if (msg.type === 'booted') {
             booted.current = true;
-            const { look: l, status: s, sound: so, body: b } = latest.current;
-            web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'init', look: l, status: s, sound: so, body: b })});true;`);
+            const { look: l, status: s, sound: so, body: b, wokeAt: w } = latest.current;
+            web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'init', look: l, status: s, sound: so, body: b, wokeAt: w })});true;`);
             const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status' && m.type !== 'body');
             pending.forEach((m) => web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify(m)});true;`));
             return;
@@ -159,6 +182,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         if (msg.type === 'sizeComplete') { onEvent?.({ type: 'sizeComplete', id: String(msg.id) }); return; }
         if (msg.type === 'workoutComplete') { onEvent?.({ type: 'workoutComplete', completed: msg.completed === true }); return; }
         if (msg.type === 'tap') { onEvent?.({ type: 'tap', part: String(msg.part ?? 'body') }); return; }
+        if (msg.type === 'bedtime') { onEvent?.({ type: 'bedtime', asleep: msg.asleep === true, wokeAt: typeof msg.wokeAt === 'number' ? msg.wokeAt : null }); return; }
         if (msg.type === 'faceThumbs' && msg.thumbs && typeof msg.thumbs === 'object') {
             onEvent?.({ type: 'faceThumbs', led: String(msg.led ?? ''), thumbs: msg.thumbs as Record<string, string> });
         }
