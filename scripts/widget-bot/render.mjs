@@ -1,243 +1,109 @@
-#!/usr/bin/env node
-// Renders the Stash Bot widget pictures from the app's avatar art.
+// Stash Bot widget pictures: poses the real 3D bot and writes the widget's PNGs.
 //
-//   node scripts/widget-bot/render.mjs
+//   node scripts/widget-bot/render.mjs            all five moods, then exits
+//   node scripts/widget-bot/render.mjs sleepy     one mood
+//   node scripts/widget-bot/render.mjs --serve    serve only; open http://localhost:8918 yourself
 //
-// Writes targets/widget/Assets.xcassets/bot_<character>_<mood>.imageset
-// (@2x + @3x, transparent PNG, 160pt square) and a contact sheet at
-// docs/verification/<today>-bot-widget-art.png, then prints the asset sizes.
-// See README.md in this folder.
-//
-// The renderer (esbuild, react-dom, resvg, sharp) is not a repo dependency: it
-// is installed on first run into WIDGET_BOT_RENDERER (default
-// ~/.cache/stash-widget-bot-renderer).
+// Serves robot-capture.html and the built scene (marketing-site/pet/scene.js), runs the page in
+// headless Chrome (software WebGL), and writes each frame it posts as
+// targets/widget/Assets.xcassets/bot_stashbot_<mood>.imageset (@3x as captured, @2x via `sips`).
+// No dependencies: Node's http + fs, Google Chrome, and sips (ships with macOS).
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = resolve(HERE, '../..');
-const ASSETS = join(ROOT, 'targets/widget/Assets.xcassets');
-const RENDERER = process.env.WIDGET_BOT_RENDERER ?? join(homedir(), '.cache/stash-widget-bot-renderer');
-const RENDERER_DEPS = ['esbuild@0.25.10', 'react@19.1.0', 'react-dom@19.1.0', '@resvg/resvg-js@2.6.2', 'sharp@0.34.4'];
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const ASSETS = join(ROOT, 'targets', 'widget', 'Assets.xcassets');
+const MOODS = ['happy', 'neutral', 'concerned', 'shocked', 'sleepy'];
+const PORT = Number(process.env.PORT) || 8918;
+const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const AT3X = 480; // 160pt artboard
+const AT2X = 320;
+// The dashboard card frames the antenna tip at its top edge (stash-pet/scene.js frameWidget:
+// `let span = 1.85 * anim.scale`). A Home Screen tile has no padding of its own, so the served
+// copy (capture only; the app's scene is untouched) pulls the camera back a little.
+const SPAN_FROM = 'let e=1.85*';
+const SPAN_TO = 'let e=2.15*';
 
-/** The widget shows the bot on a 160pt square. */
-const POINTS = 160;
-const SCALES = [2, 3];
-/** Colours per PNG. Plenty for the soft gradients; keeps each file small. */
-const PALETTE_COLOURS = 256;
-/** The neutral picture must match the in-app still avatar this closely (0-255 per channel). */
-const PARITY_TOLERANCE = 2;
+const args = process.argv.slice(2);
+const serveOnly = args.includes('--serve');
+const wanted = args.filter((a) => MOODS.includes(a));
+const pending = new Set(wanted.length ? wanted : MOODS);
 
-function ensureRenderer() {
-    const missing = RENDERER_DEPS.some((spec) => {
-        const name = spec.slice(0, spec.lastIndexOf('@'));
-        return !existsSync(join(RENDERER, 'node_modules', name, 'package.json'));
-    });
-    if (!missing) return;
-    console.log(`Installing the renderer into ${RENDERER} (outside the repo)…`);
-    mkdirSync(RENDERER, { recursive: true });
-    if (!existsSync(join(RENDERER, 'package.json'))) {
-        writeFileSync(join(RENDERER, 'package.json'), '{"name":"stash-widget-bot-renderer","private":true}\n');
-    }
-    execFileSync('npm', ['install', '--no-audit', '--no-fund', '--prefix', RENDERER, ...RENDERER_DEPS], { stdio: 'inherit' });
+function servedScene() {
+    const src = readFileSync(join(ROOT, 'marketing-site/pet/scene.js'), 'utf8');
+    if (src.split(SPAN_FROM).length !== 2) throw new Error('widget span not found once in marketing-site/pet/scene.js; update SPAN_FROM after a scene rebuild');
+    return src.replace(SPAN_FROM, SPAN_TO);
 }
 
-ensureRenderer();
-const requireRenderer = createRequire(join(RENDERER, 'package.json'));
-const esbuild = requireRenderer('esbuild');
-const { Resvg } = requireRenderer('@resvg/resvg-js');
-const sharp = requireRenderer('sharp');
-
-// ── Bundle the app's art for Node ─────────────────────────────────────────
-// react-native, react-native-svg and reanimated become the stand-ins in
-// ./shims; React always comes from the renderer so there is one copy.
-const SHIMS = {
-    'react-native': join(HERE, 'shims/react-native.jsx'),
-    'react-native-svg': join(HERE, 'shims/react-native-svg.jsx'),
-    'react-native-reanimated': join(HERE, 'shims/react-native-reanimated.jsx'),
-};
-const fromRenderer = /^(react|react-dom)(\/.*)?$/;
-
-async function loadScene() {
-    const out = join(RENDERER, '.scene.cjs');
-    await esbuild.build({
-        entryPoints: [join(HERE, 'scene.jsx')],
-        outfile: out,
-        bundle: true,
-        platform: 'node',
-        format: 'cjs',
-        define: { 'process.env.NODE_ENV': '"production"' },
-        jsx: 'automatic',
-        tsconfigRaw: {},
-        logLevel: 'warning',
-        plugins: [{
-            name: 'widget-bot-shims',
-            setup(build) {
-                build.onResolve({ filter: /^react-native(-svg|-reanimated)?$/ }, (args) => ({ path: SHIMS[args.path] }));
-                build.onResolve({ filter: fromRenderer }, (args) => ({ path: requireRenderer.resolve(args.path) }));
-            },
-        }],
-    });
-    return requireRenderer(out);
+function save(mood, dataUrl) {
+    const name = `bot_stashbot_${mood}`;
+    const dir = join(ASSETS, `${name}.imageset`);
+    mkdirSync(dir, { recursive: true });
+    const at3 = join(dir, `${name}@3x.png`);
+    const at2 = join(dir, `${name}@2x.png`);
+    writeFileSync(at3, Buffer.from(dataUrl.replace(/^data:image\/png;base64,/, ''), 'base64'));
+    execFileSync('sips', ['-z', String(AT3X), String(AT3X), at3], { stdio: 'ignore' });
+    execFileSync('sips', ['-z', String(AT2X), String(AT2X), at3, '--out', at2], { stdio: 'ignore' });
+    const images = [`${name}@2x.png`, `${name}@3x.png`].map((filename, i) => ({ filename, idiom: 'universal', scale: `${i + 2}x` }));
+    writeFileSync(join(dir, 'Contents.json'), `${JSON.stringify({ images, info: { author: 'xcode', version: 1 } }, null, 2)}\n`);
+    console.log(`wrote ${name}`);
 }
 
-// ── Rasterise ──────────────────────────────────────────────────────────────
-// The sleep z's are SVG text with no family set; on iOS react-native-svg
-// draws them in the system font. resvg can't read macOS's variable SF font
-// (text silently comes out empty), so use Helvetica Neue, the closest static
-// face; assertTextRenders() stops the run if text ever draws nothing again.
-const fontOptions = { loadSystemFonts: true, defaultFontFamily: 'Helvetica Neue' };
-
-function assertTextRenders() {
-    const probe = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><text x="4" y="32" font-size="30" font-weight="700">z</text></svg>';
-    const { pixels } = new Resvg(probe, { font: fontOptions }).render();
-    for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 0) return;
-    throw new Error('widget-bot: resvg drew no text (no usable font), so the sleepy z\'s would be missing.');
+let chrome = null;
+let profile = null;
+let failed = false;
+function finish() {
+    // Chrome writes to its profile until it exits; remove it after that.
+    const cleanUp = () => { if (profile) try { rmSync(profile, { recursive: true, force: true, maxRetries: 5 }); } catch { /* temp dir; the OS clears it */ } };
+    if (chrome && chrome.exitCode === null) { chrome.once('exit', cleanUp); chrome.kill(); } else cleanUp();
+    server.close();
+    process.exitCode = failed ? 1 : 0;
 }
 
-function rasterise(svg, px) {
-    return new Resvg(svg, { fitTo: { mode: 'width', value: px }, font: fontOptions, shapeRendering: 2 }).render().asPng();
-}
-
-const toPalettePng = (png) =>
-    sharp(png).png({ palette: true, colours: PALETTE_COLOURS, dither: 1, effort: 10, compressionLevel: 9 }).toBuffer();
-
-async function rawPixels(png) {
-    const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-    return { data, width: info.width, height: info.height };
-}
-
-/** Largest per-channel difference and how many pixels differ at all. */
-async function compare(a, b) {
-    const [pa, pb] = await Promise.all([rawPixels(a), rawPixels(b)]);
-    if (pa.width !== pb.width || pa.height !== pb.height) return { max: 255, changed: pa.width * pa.height };
-    let max = 0;
-    let changed = 0;
-    for (let i = 0; i < pa.data.length; i += 4) {
-        let pixel = 0;
-        for (let c = 0; c < 4; c += 1) pixel = Math.max(pixel, Math.abs(pa.data[i + c] - pb.data[i + c]));
-        if (pixel > 0) changed += 1;
-        max = Math.max(max, pixel);
-    }
-    return { max, changed };
-}
-
-// ── Write ──────────────────────────────────────────────────────────────────
-const imageName = (character, mood) => `bot_${character}_${mood}`;
-
-function contentsJson(name) {
-    return `${JSON.stringify({
-        images: SCALES.map((scale) => ({ filename: `${name}@${scale}x.png`, idiom: 'universal', scale: `${scale}x` })),
-        info: { author: 'xcode', version: 1 },
-    }, null, 2)}\n`;
-}
-
-function localDate() {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-const escapeXml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-
-/** Characters across, moods down, on the widget's dark background. */
-function contactSheetSvg(scene, pictures) {
-    const cell = 200;
-    const left = 120;
-    const top = 56;
-    const cols = scene.CHARACTERS.length;
-    const rows = scene.MOODS.length;
-    const width = left + cols * cell + 24;
-    const height = top + rows * cell + 24;
-    const parts = [
-        `<rect width="${width}" height="${height}" fill="#111827"/>`,
-        // A light strip under the top row shows the edges are transparent.
-        `<rect x="${left}" y="${top}" width="${cols * cell}" height="${cell}" fill="#F3F4F6"/>`,
-    ];
-    scene.CHARACTERS.forEach((character, c) => {
-        parts.push(`<text x="${left + c * cell + cell / 2}" y="34" fill="#E5E7EB" font-size="17" font-weight="600" text-anchor="middle">${escapeXml(character)}</text>`);
-    });
-    scene.MOODS.forEach((mood, r) => {
-        parts.push(`<text x="${left - 16}" y="${top + r * cell + cell / 2 + 6}" fill="#E5E7EB" font-size="17" font-weight="600" text-anchor="end">${escapeXml(mood)}</text>`);
-        scene.CHARACTERS.forEach((character, c) => {
-            const png = pictures.get(imageName(character, mood)).get(3);
-            const pad = 12;
-            parts.push(`<image x="${left + c * cell + pad}" y="${top + r * cell + pad}" width="${cell - pad * 2}" height="${cell - pad * 2}" href="data:image/png;base64,${png.toString('base64')}"/>`);
+const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (req.method === 'POST' && url.pathname === '/save') {
+        const mood = url.searchParams.get('mood');
+        if (!MOODS.includes(mood)) { res.writeHead(400); return res.end('bad mood'); }
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+            try { save(mood, body); res.writeHead(200); res.end('ok'); } catch (e) { res.writeHead(500); res.end(String(e)); }
         });
-    });
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${parts.join('')}</svg>`;
-}
-
-async function main() {
-    assertTextRenders();
-    const scene = await loadScene();
-
-    // 1. The neutral picture must be the in-app still avatar, exactly.
-    for (const character of scene.CHARACTERS) {
-        const px = POINTS * 3;
-        const diff = await compare(rasterise(scene.widgetSvg(character, 'neutral'), px), rasterise(scene.appStillSvg(character), px));
-        if (diff.max > PARITY_TOLERANCE) {
-            throw new Error(`${character}: the neutral widget picture no longer matches SolonCharacterAvatar (still): `
-                + `${diff.changed} pixels differ, by up to ${diff.max}. Update scene.jsx to follow the component's layers.`);
-        }
-        console.log(`parity ${character.padEnd(13)} neutral vs in-app still: ${diff.changed} px differ (max ${diff.max})`);
+        return;
     }
-
-    // 2. Render every character × mood.
-    const wanted = new Set();
-    const pictures = new Map();
-    const sizes = [];
-    for (const character of scene.CHARACTERS) {
-        for (const mood of scene.MOODS) {
-            const name = imageName(character, mood);
-            wanted.add(`${name}.imageset`);
-            const dir = join(ASSETS, `${name}.imageset`);
-            mkdirSync(dir, { recursive: true });
-            const svg = scene.widgetSvg(character, mood);
-            const byScale = new Map();
-            for (const scale of SCALES) {
-                const png = await toPalettePng(rasterise(svg, POINTS * scale));
-                writeFileSync(join(dir, `${name}@${scale}x.png`), png);
-                byScale.set(scale, png);
-                sizes.push({ file: `${name}@${scale}x.png`, bytes: png.length });
-            }
-            writeFileSync(join(dir, 'Contents.json'), contentsJson(name));
-            pictures.set(name, byScale);
-        }
+    if (url.pathname === '/log') {
+        // "<mood> clean=<bool>": false = no frame with clear edges in the time allowed; check the picture.
+        const m = url.searchParams.get('m') || '';
+        console.log(m);
+        if (m.endsWith('clean=false')) failed = true;
+        pending.delete(m.split(' ')[0]);
+        res.writeHead(204); res.end();
+        if (!serveOnly && pending.size === 0) finish();
+        return;
     }
-    // Pictures for a character or mood that left the list.
-    for (const entry of readdirSync(ASSETS)) {
-        if (entry.startsWith('bot_') && entry.endsWith('.imageset') && !wanted.has(entry)) {
-            rmSync(join(ASSETS, entry), { recursive: true });
-            console.log(`removed stale ${entry}`);
-        }
+    if (url.pathname === '/scene.js') {
+        res.writeHead(200, { 'Content-Type': 'text/javascript' });
+        return res.end(servedScene());
     }
+    if (url.pathname !== '/') { res.writeHead(404); return res.end('404'); }
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(readFileSync(join(ROOT, 'scripts/widget-bot/robot-capture.html')));
+});
 
-    // 3. Contact sheet, built from the PNGs that ship.
-    const sheetDir = join(ROOT, 'docs/verification');
-    mkdirSync(sheetDir, { recursive: true });
-    const sheet = join(sheetDir, `${localDate()}-bot-widget-art.png`);
-    writeFileSync(sheet, await toPalettePng(rasterise(contactSheetSvg(scene, pictures), 2 * (120 + scene.CHARACTERS.length * 200 + 24))));
-
-    // 4. Sizes.
-    const total = sizes.reduce((sum, s) => sum + s.bytes, 0);
-    const largest = [...sizes].sort((a, b) => b.bytes - a.bytes)[0];
-    const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
-    for (const scale of SCALES) {
-        const files = sizes.filter((s) => s.file.endsWith(`@${scale}x.png`));
-        const sum = files.reduce((t, s) => t + s.bytes, 0);
-        console.log(`@${scale}x: ${files.length} files, ${kb(sum)} (avg ${kb(sum / files.length)}), ${POINTS * scale}×${POINTS * scale}px, `
-            + `${kb(POINTS * scale * POINTS * scale * 4)} each once decoded`);
-    }
-    console.log(`total on disk: ${kb(total)} across ${sizes.length} PNGs; largest ${largest.file} ${kb(largest.bytes)}`);
-    console.log(`contact sheet: ${sheet.replace(`${ROOT}/`, '')} (${kb(statSync(sheet).size)})`);
-}
-
-main().catch((error) => {
-    console.error(error);
-    process.exit(1);
+server.listen(PORT, () => {
+    const page = `http://localhost:${PORT}/${wanted.length === 1 ? `?only=${wanted[0]}` : ''}`;
+    if (serveOnly) { console.log(`serving ${page}`); return; }
+    profile = mkdtempSync(join(tmpdir(), 'stash-bot-capture-'));
+    chrome = spawn(CHROME, [
+        '--headless=new', `--user-data-dir=${profile}`, '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+        '--force-device-scale-factor=1', '--window-size=600,700', page,
+    ], { stdio: 'ignore' });
+    chrome.on('error', (e) => { console.error(`could not start Chrome (${CHROME}): ${e.message}`); failed = true; finish(); });
+    setTimeout(() => { console.error(`timed out; still waiting for: ${[...pending].join(', ')}`); failed = true; finish(); }, 180_000).unref();
 });
