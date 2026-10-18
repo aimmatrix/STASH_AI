@@ -1,5 +1,6 @@
-// StashBotWidget — Home Screen (small / medium) widget: the user's Solon
-// character with a mood face and one line, opening the Solon chat on tap.
+// StashBotWidget — Home Screen (small / medium) widget: the user's Stash Bot
+// with a mood face and the one thing its dashboard card would say, opening
+// what that nudge is about (quick add, bills, a goal) or the bot's screen.
 //
 // Design: one picture, one line, one tap. Small = the bot, large, with the
 // line under it. Medium = the bot on the left, the line (plus an optional
@@ -8,23 +9,25 @@
 // Contract (shared with the art and data branches; do not drift):
 //   App Group group.com.ammadd04.stashai, key "widget_bot_v1", ONE JSON STRING
 //   { "v":1, "character", "mood", "line", "sub", "deepLink", "updatedAt" (ms) }.
-//   Pictures are Image("bot_<character>_<mood>") in Assets.xcassets.
+//   Pictures are Image("bot_<character>_<mood>") in Assets.xcassets; the one
+//   character is "stashbot" (posed from the 3D bot by scripts/widget-bot).
 //
 // Like the money widget (index.swift), every display string arrives
 // PRE-FORMATTED and pre-translated from JS. Swift never formats money or
 // translates the line; it shows what was sent.
 //
-// Decoding is loose: an unknown character is Solon, an unknown mood is
-// neutral, and a missing picture falls back to Solon's picture and then
-// to a dark disc with a symbol, so the tile is never blank.
+// Decoding is loose: an unknown mood is neutral, and a missing picture falls
+// back to a dark disc with a symbol, so the tile is never blank.
 //
-// Staleness: past BOT_STALE_HOURS (or with no snapshot at all) the bot is
-// asleep with "Open Stash" and links to the app root. A days-old "you're
-// doing great" is worse than a sleeping bot.
+// Pro only, like the bot (lib/stashBot/access.ts): the app writes the key only
+// for a viewer who can use Stash Bot and removes it otherwise. No key = a plain
+// "Open Stash" tile with no bot (a free user, or no bot yet). A Pro user's
+// snapshot past BOT_STALE_HOURS shows the bot asleep with "Open Stash": a
+// days-old nudge is worse than a sleeping bot.
 //
-// Privacy: the line can carry a money figure, so it is `.privacySensitive()`
-// — StandBy redacts it while the phone is locked when the user has turned
-// Lock Screen widgets off.
+// Privacy: the line can name a bill, goal or category (never an amount), so it
+// is `.privacySensitive()`: StandBy redacts it while the phone is locked when
+// the user has turned Lock Screen widgets off.
 
 import Foundation
 import SwiftUI
@@ -56,10 +59,8 @@ private let BOT_SYMBOL = botColor(0x6B7280)
 
 // MARK: - Character + mood
 
-/// Mirrors SolonCharacter in lib/solonCharacter.ts.
-private let BOT_CHARACTERS: Set<String> = [
-    "solon", "african_mum", "desi_aunty", "posh_banker", "gen_z_bestie", "wise_shifu", "recap",
-]
+/// The one character with pictures (lib/widgetBotMood.ts BOT_CHARACTER).
+private let BOT_CHARACTER = "stashbot"
 
 enum BotMood: String, CaseIterable {
     case happy, neutral, concerned, shocked, sleepy
@@ -101,10 +102,9 @@ struct BotSnapshot {
         let line = (dict["line"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // A bot with nothing to say is a missing snapshot, not an empty tile.
         guard !line.isEmpty else { return nil }
-        let character = dict["character"] as? String ?? ""
         let sub = (dict["sub"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         return BotSnapshot(
-            character: BOT_CHARACTERS.contains(character) ? character : "solon",
+            character: BOT_CHARACTER,
             mood: BotMood(rawValue: dict["mood"] as? String ?? "") ?? .neutral,
             line: line,
             sub: (sub?.isEmpty ?? true) ? nil : sub,
@@ -140,17 +140,21 @@ struct BotEntry: TimelineEntry {
     let date: Date
     let snapshot: BotSnapshot?
 
-    /// What the tile shows: the snapshot, or nil for the sleeping fallback.
+    /// What the tile shows: the snapshot, or nil for the "Open Stash" fallback.
     var live: BotSnapshot? {
         guard let snapshot, !snapshot.isStale(at: date) else { return nil }
         return snapshot
     }
+
+    /// A Pro user's snapshot that went stale: the bot is shown asleep. No snapshot
+    /// at all (free, or no bot yet): no bot.
+    var asleep: Bool { snapshot != nil && live == nil }
 }
 
 struct BotProvider: TimelineProvider {
     func placeholder(in context: Context) -> BotEntry {
         BotEntry(date: Date(), snapshot: BotSnapshot(
-            character: "solon", mood: .happy, line: "Nice. You're on track this week.", sub: nil,
+            character: BOT_CHARACTER, mood: .happy, line: "Hi! Everything's looking good today.", sub: nil,
             deepLink: BOT_ROOT_URL, updatedAt: Date().timeIntervalSince1970 * 1000))
     }
 
@@ -177,21 +181,20 @@ struct BotProvider: TimelineProvider {
 
 // MARK: - The bot picture
 
-/// The character's picture, or a dark disc with a mood symbol while the art
-/// is missing. Never blank.
+/// The bot's picture for this mood, or a dark disc with a symbol (no bot to
+/// show, or a missing picture). Never blank.
 private struct BotPicture: View {
-    let character: String
-    let mood: BotMood
+    /// nil = no bot: the disc.
+    let mood: BotMood?
     @Environment(\.widgetRenderingMode) private var renderingMode
 
-    /// The exact picture, else Solon's picture for this mood (art may land a
-    /// character at a time), else nil → the disc.
     private var assetName: String? {
-        let exact = "bot_\(character)_\(mood.rawValue)"
-        if UIImage(named: exact) != nil { return exact }
-        let solon = "bot_solon_\(mood.rawValue)"
-        return UIImage(named: solon) != nil ? solon : nil
+        guard let mood else { return nil }
+        let name = "bot_\(BOT_CHARACTER)_\(mood.rawValue)"
+        return UIImage(named: name) != nil ? name : nil
     }
+
+    private var symbol: String { mood?.symbol ?? "sparkles" }
 
     var body: some View {
         Group {
@@ -205,7 +208,7 @@ private struct BotPicture: View {
                         // shape opaque white, which buried the symbol in a
                         // white disc. A faint disc keeps it readable there.
                         Circle().fill(renderingMode == .fullColor ? BOT_DISC : Color.white.opacity(0.14))
-                        Image(systemName: mood.symbol)
+                        Image(systemName: symbol)
                             .font(.system(size: side * 0.36, weight: .light))
                             .foregroundStyle(BOT_SYMBOL)
                             .widgetAccentable()
@@ -239,8 +242,8 @@ struct StashBotWidgetView: View {
     var entry: BotEntry
     @Environment(\.widgetFamily) private var family
 
-    private var character: String { entry.live?.character ?? "solon" }
-    private var mood: BotMood { entry.live?.mood ?? .sleepy }
+    /// The live mood, asleep for a stale snapshot, nil (no bot) without one.
+    private var mood: BotMood? { entry.live?.mood ?? (entry.asleep ? .sleepy : nil) }
     private var link: URL { entry.live?.deepLink ?? BOT_ROOT_URL }
     private var sub: String? { entry.live?.sub }
 
@@ -264,7 +267,7 @@ struct StashBotWidgetView: View {
     private var small: some View {
         let font = Font.system(.footnote, weight: .semibold)
         return VStack(spacing: 6) {
-            BotPicture(character: character, mood: mood)
+            BotPicture(mood: mood)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             // A box exactly two lines tall at the current text size. A longer
             // line shrinks into it instead of being cut off: lineLimit alone
@@ -293,7 +296,7 @@ struct StashBotWidgetView: View {
 
     private var medium: some View {
         HStack(spacing: 14) {
-            BotPicture(character: character, mood: mood)
+            BotPicture(mood: mood)
                 .aspectRatio(1, contentMode: .fit)
             VStack(alignment: .leading, spacing: 4) {
                 lineText
@@ -340,30 +343,37 @@ struct StashBotWidget: Widget {
 
 // MARK: - Previews (every mood, both sizes, plus the sleeping fallback)
 
-private func previewEntry(_ mood: BotMood, _ line: String, sub: String? = nil, character: String = "solon") -> BotEntry {
+private func previewEntry(_ mood: BotMood, _ line: String, sub: String? = nil) -> BotEntry {
     BotEntry(date: Date(), snapshot: BotSnapshot(
-        character: character, mood: mood, line: line, sub: sub,
-        deepLink: URL(string: "stashai://chat")!, updatedAt: Date().timeIntervalSince1970 * 1000))
+        character: BOT_CHARACTER, mood: mood, line: line, sub: sub,
+        deepLink: URL(string: "stashai:///stash")!, updatedAt: Date().timeIntervalSince1970 * 1000))
 }
+
+/// A snapshot from three days ago: the bot asleep.
+private let staleEntry = BotEntry(date: Date(), snapshot: BotSnapshot(
+    character: BOT_CHARACTER, mood: .happy, line: "Hi! Everything's looking good today.", sub: nil,
+    deepLink: URL(string: "stashai:///stash")!, updatedAt: (Date().timeIntervalSince1970 - 72 * 3600) * 1000))
 
 #Preview("Small", as: .systemSmall) {
     StashBotWidget()
 } timeline: {
-    previewEntry(.happy, "Nice. £42 left and it's Thursday.")
-    previewEntry(.neutral, "Quiet week so far. Log today's spends?")
-    previewEntry(.concerned, "Deliveroo three times since Monday.")
-    previewEntry(.shocked, "£120 on one shop?!")
-    previewEntry(.sleepy, "Zzz. Haven't seen you in a while.")
+    previewEntry(.happy, "Hi! Everything's looking good today.")
+    previewEntry(.neutral, "Nothing logged yet today. Feed me one receipt?")
+    previewEntry(.concerned, "Groceries is over budget. Small steps, okay?")
+    previewEntry(.shocked, "Log today or I won't be here tomorrow. I'd miss you.")
+    previewEntry(.sleepy, "My battery's low. One log would perk me right up.")
+    staleEntry
     BotEntry(date: Date(), snapshot: nil)
 }
 
 #Preview("Medium", as: .systemMedium) {
     StashBotWidget()
 } timeline: {
-    previewEntry(.happy, "Nice. £42 left and it's Thursday.", sub: "You're ahead of last week.")
-    previewEntry(.neutral, "Quiet week so far. Log today's spends?")
-    previewEntry(.concerned, "Deliveroo three times since Monday.", sub: "£38 so far this week.")
-    previewEntry(.shocked, "£120 on one shop?!", sub: "Tap and tell me it was the big monthly one.")
-    previewEntry(.sleepy, "Zzz. Haven't seen you in a while.")
+    previewEntry(.happy, "Hi! Everything's looking good today.", sub: "In a good mood")
+    previewEntry(.neutral, "Nothing logged yet today. Feed me one receipt?", sub: "Feeling sassy")
+    previewEntry(.concerned, "Groceries is over budget. Small steps, okay?", sub: "Missed you")
+    previewEntry(.shocked, "Log today or I won't be here tomorrow. I'd miss you.")
+    previewEntry(.sleepy, "My battery's low. One log would perk me right up.")
+    staleEntry
     BotEntry(date: Date(), snapshot: nil)
 }

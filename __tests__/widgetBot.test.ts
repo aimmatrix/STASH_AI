@@ -2,11 +2,10 @@ import fs from 'fs';
 import path from 'path';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
-import { WIDGET_BOT_TRANSLATIONS } from '../constants/i18n/widgetBotStrings';
-import { BOT_LINES } from '../lib/widgetBotMood';
+import { setActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
+import { BOT_CACHE_KEY, PET_CACHE_KEY } from '../lib/stashBot/nudgeSources';
+import { NUDGE_LINES } from '../lib/stashBot/nudges';
 import {
-    WIDGET_BOT_DEEP_LINK,
     WIDGET_BOT_KEY,
     WIDGET_BOT_KIND,
     buildWidgetBot,
@@ -14,20 +13,12 @@ import {
     writeWidgetBot,
     type WidgetBotInputs,
 } from '../lib/widgetBot';
-import type { WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
 
-// jest.mock calls are hoisted above the imports.
+// jest.mock calls are hoisted above the imports. A deferrable streak lets the
+// clear-while-writing race run.
+let mockStreak: () => Promise<number> = async () => 1;
 jest.mock('../lib/loggingStreak', () => ({
-    getLoggingStreak: jest.fn(async () => 4),
-}));
-
-// The character store reads profiles over the network; the writer only needs
-// "load, then read the current pick". A deferred load lets the sign-out race run.
-let mockCharacter: string = 'solon';
-let mockLoad: () => Promise<void> = async () => {};
-jest.mock('../hooks/useSolonCharacter', () => ({
-    loadSolonCharacter: jest.fn(() => mockLoad()),
-    currentSolonCharacter: jest.fn(() => mockCharacter),
+    getLoggingStreak: jest.fn(() => mockStreak()),
 }));
 
 // Capturing mock, as in widgetSnapshot.test.ts: assert the ENCODING (one JSON
@@ -44,170 +35,169 @@ jest.mock('@bacons/apple-targets', () => ({
     },
 }));
 
+const USER = 'user-1';
 const NOW = new Date(2026, 5, 22, 12, 0, 0); // Monday noon
-const iso = (d: number, h: number) => new Date(2026, 5, d, h, 0, 0).toISOString();
+const inputs: WidgetBotInputs = { userId: USER };
 
-function week(patch: Partial<WeeklySafeToSpend> = {}): WeeklySafeToSpend {
-    return {
-        left: 123.45, spent: 333.33, total: 456.78, progress: 0.27, daysLeft: 5,
-        endsAtPayday: false, perDay: 24.69, nextWeek: 987.65, noAllowance: false,
-        poolLeft: 1111.11, cycleDaysAfter: 9, ...patch,
-    };
+async function setPet(patch: Record<string, unknown> = {}) {
+    await AsyncStorage.setItem(PET_CACHE_KEY + USER, JSON.stringify({
+        balance: 40, lifetime: 120, stage: 'teen', look: { colour: 'cloud', led: 'green', face: 'dots', wear: {} },
+        dead: false, daysSinceLog: 0, life: 'ok', owned: [], loggedToday: true, goalToday: false, reboots: 0,
+        habits: null, earned: 0, events: [], ...patch,
+    }));
 }
-
-const inputs: WidgetBotInputs = {
-    userId: 'user-1',
-    weekly: week(),
-    rows: [{ amount: -7.25, created_at: iso(21, 18) }],
-};
-
+const setMind = (mind: Record<string, unknown>) => AsyncStorage.setItem(BOT_CACHE_KEY + USER, JSON.stringify(mind));
 const lastPayload = () => JSON.parse(setCalls[setCalls.length - 1].value as string);
+const linesOf = (kind: keyof typeof NUDGE_LINES) => Object.values(NUDGE_LINES[kind]).flat();
 
 beforeEach(async () => {
-    mockCharacter = 'solon';
-    mockLoad = async () => {};
+    mockStreak = async () => 1;
+    await AsyncStorage.clear();
     clearWidgetBot(); // resets the module's debounce between tests
     setCalls.length = 0;
     removeCalls.length = 0;
     reloadCalls.length = 0;
-    await AsyncStorage.clear();
 });
 
 afterEach(() => setActiveTranslationLanguage('en'));
 
 describe('buildWidgetBot — the shared JSON contract', () => {
-    it('has exactly the agreed fields', async () => {
+    it('has exactly the agreed fields, for the one robot', async () => {
+        await setPet();
+        await setMind({ seed: 42, feelings: { mood: 'sassy' } });
         const p = await buildWidgetBot(inputs, NOW);
-        expect(Object.keys(p).sort()).toEqual(['character', 'deepLink', 'line', 'mood', 'sub', 'updatedAt', 'v']);
-        expect(p).toMatchObject({ v: 1, character: 'solon', mood: 'neutral', deepLink: 'stashai:///assistant/solon' });
-        expect(BOT_LINES.solon.neutral).toContain(p.line);
-        expect(p.sub).toBe('5 days left this week');
-        expect(p.updatedAt).toBe(NOW.getTime()); // epoch ms
+        expect(Object.keys(p!).sort()).toEqual(['character', 'deepLink', 'line', 'mood', 'sub', 'updatedAt', 'v']);
+        expect(p).toMatchObject({ v: 1, character: 'stashbot', mood: 'happy', sub: 'Feeling sassy', deepLink: 'stashai:///stash' });
+        expect(linesOf('hello')).toContain(p!.line); // what the card says on a quiet good day
+        expect(p!.updatedAt).toBe(NOW.getTime());
     });
 
-    it('the deep link opens the Solon chat route that exists in app/', () => {
-        expect(WIDGET_BOT_DEEP_LINK).toBe('stashai:///assistant/solon');
-        const screen = fs.readFileSync(path.join(__dirname, '..', 'app', 'assistant', '[id].tsx'), 'utf8');
-        expect(screen).toContain("return v === 'solon' ? 'solon' : 'atlas';");
+    it('no pet yet, or a dead bot → nothing to show', async () => {
+        expect(await buildWidgetBot(inputs, NOW)).toBeNull();
+        await setPet({ dead: true, life: 'dead' });
+        expect(await buildWidgetBot(inputs, NOW)).toBeNull();
     });
 
-    it('privacy: no figure from the week ever reaches the payload', async () => {
-        const figures = ['123', '456', '333', '24.69', '24,69', '987', '1111', '£', 'GBP'];
-        for (const w of [week(), week({ left: -42.5, progress: 0 }), week({ progress: 0.05 })]) {
-            const json = JSON.stringify(await buildWidgetBot({ ...inputs, weekly: w }, NOW));
-            for (const f of figures) expect(json).not.toContain(f);
-        }
-    });
-
-    it('Recap falls back to Solon; other characters pass through', async () => {
-        mockCharacter = 'recap';
-        expect((await buildWidgetBot(inputs, NOW)).character).toBe('solon');
-        mockCharacter = 'desi_aunty';
+    it('nothing logged today → the card\'s log nudge, opening quick add', async () => {
+        await setPet({ loggedToday: false });
         const p = await buildWidgetBot(inputs, NOW);
-        expect(p.character).toBe('desi_aunty');
-        expect(BOT_LINES.desi_aunty.neutral).toContain(p.line);
+        expect(p).toMatchObject({ mood: 'neutral', deepLink: 'stashai:///scan-expenses?from=log' });
+        expect(linesOf('log_today')).toContain(p!.line);
     });
 
-    it('a failed character load is Solon, not a crash', async () => {
-        mockLoad = async () => { throw new Error('offline'); };
-        mockCharacter = 'solon';
-        expect((await buildWidgetBot(inputs, NOW)).character).toBe('solon');
+    it('the battery shows on its face: low → sleepy, critical → shocked', async () => {
+        await setPet({ loggedToday: false, life: 'low', daysSinceLog: 3 });
+        expect((await buildWidgetBot(inputs, NOW))!.mood).toBe('sleepy');
+        await setPet({ loggedToday: false, life: 'critical', daysSinceLog: 5 });
+        const p = await buildWidgetBot(inputs, NOW);
+        expect(p!.mood).toBe('shocked');
+        expect(linesOf('log_today')).toContain(p!.line); // the card's top nudge; the face carries the battery
+        await setPet({ loggedToday: true, life: 'critical', daysSinceLog: 0 });
+        expect((await buildWidgetBot(inputs, NOW))!.mood).toBe('shocked');
     });
 
-    it('follows the week: overspent → shocked, kindly', async () => {
-        const p = await buildWidgetBot({ ...inputs, weekly: week({ left: -10, progress: 0 }) }, NOW);
-        expect(p.mood).toBe('shocked');
-        expect(BOT_LINES.solon.shocked).toContain(p.line);
+    it('over a budget → concerned, names the category but never an amount', async () => {
+        await setPet();
+        const p = await buildWidgetBot({ ...inputs, budgets: [{ category: 'Groceries', spent: 123.45, limit: 80 }] }, NOW);
+        expect(p).toMatchObject({ mood: 'concerned', deepLink: 'stashai:///audit' });
+        const json = JSON.stringify(p);
+        expect(json).toContain('Groceries');
+        for (const figure of ['123', '45', '80', '£']) expect(json).not.toContain(figure);
     });
 
-    it('the balance eye closed: no hint of an overspent week', async () => {
+    it('the balance eye closed: no hint about budgets', async () => {
+        await setPet();
         await AsyncStorage.setItem('balance_hidden', 'true');
-        const p = await buildWidgetBot({ ...inputs, weekly: week({ left: -10, progress: 0 }) }, NOW);
-        expect(p.mood).toBe('neutral');
+        const p = await buildWidgetBot({ ...inputs, budgets: [{ category: 'Groceries', spent: 123.45, limit: 80 }] }, NOW);
+        expect(p!.mood).toBe('happy');
+        expect(JSON.stringify(p)).not.toContain('Groceries');
     });
 
-    it('private widgets (on by default) do not mute the bot: it never carries a figure', async () => {
-        await AsyncStorage.setItem('widget_private_mode', '1');
-        expect((await buildWidgetBot({ ...inputs, weekly: week({ progress: 0.9 }) }, NOW)).mood).toBe('happy');
+    it('ignores the card\'s caps: the tile keeps the top nudge after the card has shown it', async () => {
+        await setPet({ loggedToday: false });
+        await AsyncStorage.setItem(`stash_bot_nudges_v1:${USER}`, JSON.stringify({ shown: [{ id: 'log_today', at: NOW.getTime() - 60_000 }], tapped: [] }));
+        expect(linesOf('log_today')).toContain((await buildWidgetBot(inputs, NOW))!.line);
     });
 
-    it('no allowance or no weekly figure → no money signal', async () => {
-        expect((await buildWidgetBot({ ...inputs, weekly: week({ noAllowance: true, progress: 0 }) }, NOW)).mood).toBe('neutral');
-        const p = await buildWidgetBot({ ...inputs, weekly: undefined }, NOW);
-        expect(p.mood).toBe('neutral');
-        expect(p.sub).toBe('4 days logged in a row'); // the streak stands in for the days
+    it('the same bot always says the same line', async () => {
+        await setPet();
+        await setMind({ seed: 7 });
+        const a = await buildWidgetBot(inputs, NOW);
+        const b = await buildWidgetBot(inputs, new Date(NOW.getTime() + 3600_000));
+        expect(a!.line).toBe(b!.line);
     });
 
-    it('a spend logged today leans happy; nothing logged for days → sleepy', async () => {
-        const today = await buildWidgetBot({ ...inputs, rows: [{ amount: -3, created_at: iso(22, 9) }] }, NOW);
-        expect(today.mood).toBe('happy');
-        const quiet = await buildWidgetBot({ ...inputs, rows: [{ amount: -3, created_at: iso(18, 9) }] }, NOW);
-        expect(quiet.mood).toBe('sleepy');
-    });
-
-    it('the line ships translated in the app language', async () => {
-        setActiveTranslationLanguage('ar');
+    it('the line and sub ship translated in the app language', async () => {
+        await setPet();
+        await setMind({ seed: 42, feelings: { mood: 'sassy' } });
+        const english = await buildWidgetBot(inputs, NOW);
+        setActiveTranslationLanguage('es');
         const p = await buildWidgetBot(inputs, NOW);
-        const english = BOT_LINES.solon.neutral.find((l) => WIDGET_BOT_TRANSLATIONS.ar?.[l] === p.line);
-        expect(english).toBeDefined();
-        expect(p.sub).toBe(WIDGET_BOT_TRANSLATIONS.ar?.['{days} days left this week']?.replace('{days}', '5'));
+        expect(p!.line).toBe(translateUiString(english!.line, 'es'));
+        expect(p!.sub).toBe(translateUiString('Feeling sassy', 'es'));
+        expect(p!.line).not.toBe(english!.line);
     });
 });
 
-describe('writeWidgetBot — encoding, debounce, sign-out', () => {
-    // writeWidgetBot reads the real clock: give it a spend from this morning so the
-    // bot is awake, whatever day the suite runs.
-    const live: WidgetBotInputs = { ...inputs, rows: [{ amount: -3, created_at: new Date().toISOString() }] };
-
+describe('writeWidgetBot — encoding, debounce, clearing', () => {
     it('writes ONE JSON STRING under widget_bot_v1 and reloads StashBotWidget', async () => {
-        await writeWidgetBot(live);
+        await setPet();
+        await writeWidgetBot(inputs);
         expect(setCalls).toHaveLength(1);
         expect(setCalls[0].key).toBe('widget_bot_v1');
         expect(typeof setCalls[0].value).toBe('string');
-        expect(lastPayload().v).toBe(1);
+        expect(lastPayload()).toMatchObject({ v: 1, character: 'stashbot' });
         expect(reloadCalls).toEqual(['StashBotWidget']);
     });
 
-    it('skips identical content, writes as soon as the mood changes', async () => {
-        await writeWidgetBot(live);
-        await writeWidgetBot(live);
+    it('skips identical content, writes as soon as the nudge changes', async () => {
+        await setPet();
+        await writeWidgetBot(inputs);
+        await writeWidgetBot(inputs);
         expect(setCalls).toHaveLength(1);
-        await writeWidgetBot({ ...live, weekly: week({ left: -1, progress: 0 }) });
+        await setPet({ loggedToday: false, life: 'critical', daysSinceLog: 5 });
+        await writeWidgetBot(inputs);
         expect(setCalls).toHaveLength(2);
         expect(lastPayload().mood).toBe('shocked');
     });
 
-    it('a character change rewrites', async () => {
-        await writeWidgetBot(live);
-        mockCharacter = 'wise_shifu';
-        await writeWidgetBot(live);
-        expect(setCalls).toHaveLength(2);
-        expect(lastPayload().character).toBe('wise_shifu');
-    });
-
-    it('sign-out clears the key and reloads the widget', () => {
-        clearWidgetBot();
+    it('the bot dying takes it off the Home Screen', async () => {
+        await setPet();
+        await writeWidgetBot(inputs);
+        await setPet({ dead: true, life: 'dead' });
+        await writeWidgetBot(inputs);
+        expect(setCalls).toHaveLength(1);
         expect(removeCalls).toEqual([WIDGET_BOT_KEY]);
-        expect(reloadCalls).toEqual([WIDGET_BOT_KIND]);
+        expect(reloadCalls).toEqual([WIDGET_BOT_KIND, WIDGET_BOT_KIND]);
     });
 
-    it('a write in flight at sign-out never lands after the wipe', async () => {
-        let release!: () => void;
-        mockLoad = () => new Promise<void>((resolve) => { release = resolve; });
-        const pending = writeWidgetBot(live);
-        // Wait until the write is parked on the character load, past its first awaits.
+    it('clear removes the key; reloads only when something was showing', async () => {
+        clearWidgetBot(); // nothing written since the last clear
+        expect(removeCalls).toEqual([WIDGET_BOT_KEY]);
+        expect(reloadCalls).toEqual([]);
+        await setPet();
+        await writeWidgetBot(inputs);
+        clearWidgetBot();
+        expect(reloadCalls).toEqual([WIDGET_BOT_KIND, WIDGET_BOT_KIND]);
+    });
+
+    it('a write in flight at a clear (sign-out, lost Pro) never lands after it', async () => {
+        await setPet();
+        let release!: (n: number) => void;
+        mockStreak = () => new Promise<number>((resolve) => { release = resolve; });
+        const pending = writeWidgetBot(inputs);
         while (!release) await new Promise((r) => setImmediate(r));
         clearWidgetBot();
-        release();
+        release(1);
         await pending;
         expect(setCalls).toHaveLength(0);
-        expect(removeCalls).toEqual([WIDGET_BOT_KEY]);
     });
 
     it('after a clear, the same content is written again (debounce reset)', async () => {
-        await writeWidgetBot(live);
+        await setPet();
+        await writeWidgetBot(inputs);
         clearWidgetBot();
-        await writeWidgetBot(live);
+        await writeWidgetBot(inputs);
         expect(setCalls).toHaveLength(2);
     });
 });
@@ -219,13 +209,16 @@ describe('wiring', () => {
         expect(read('context', 'AuthContext.tsx')).toMatch(/clearWidgetSnapshot\(\);\s*clearWidgetBot\(\);/);
     });
 
-    it('the dashboard writes the bot right after the money widget, from the same weekly figure', () => {
-        const src = read('hooks', 'useDashboardData.ts');
-        const snapshot = src.indexOf('void writeWidgetSnapshot({');
-        const bot = src.indexOf('void writeWidgetBot({');
-        expect(snapshot).toBeGreaterThan(0);
-        expect(bot).toBeGreaterThan(snapshot);
-        expect(src.slice(bot, bot + 300)).toContain('weekly: sts.weekly');
+    it('Pro only, like the bot: the dashboard hook writes for allowed viewers and clears for the rest', () => {
+        const hook = read('hooks', 'useStashBotHomeWidget.ts');
+        expect(hook).toContain('canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO })');
+        expect(hook).toMatch(/if \(allowed\) void writeWidgetBot\(/);
+        expect(hook).toMatch(/else if \(!proStatusLoading\) clearWidgetBot\(\);/);
+        expect(read('app', '(tabs)', 'index.tsx')).toContain('useStashBotHomeWidget({ budgets: data?.categoryBudgets, goals });');
+    });
+
+    it('only the Pro-gated hook writes: the dashboard data hook no longer does', () => {
+        expect(read('hooks', 'useDashboardData.ts')).not.toContain('writeWidgetBot');
     });
 
     it('uses the same App Group and balance-hidden key as the money widget', () => {
