@@ -210,6 +210,8 @@ import { isFocusedHomeEnabled } from '../../lib/homeFocused';
 import { NEXT_STEP_PRIORITY, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import { formatDayMonth } from '../../lib/plan/planMath';
+import { StashBotWidget } from '../../components/stashBot/StashBotWidget';
+import { useScrollViewport } from '../../hooks/useInViewport';
 
 interface CardAlert {
   id: string;
@@ -2595,6 +2597,8 @@ export default function DashboardScreen() {
   // ── Focused Home (lib/homeFocused.ts; spec docs/design/home-focused-build-spec-2026-10-08.md) ──
   // Computed once per mount. False = Home renders exactly as it always has.
   const focusedHome = useMemo(() => isFocusedHomeEnabled(), []);
+  // Where the ScrollView is, for cards that only wake while seen (Stash Bot). Never re-renders.
+  const scrollViewport = useScrollViewport();
   // The unavailable state: the number could not be worked out (offline / failed).
   // Everything else on Home is hidden; Add expense stays.
   // A weekly plan still loading also reads as "unavailable" in the hero figure. That is a
@@ -3093,6 +3097,10 @@ export default function DashboardScreen() {
       case 'shoppingLists':
         return user ? <ShoppingListsCard style={styles.homeClusterMember} /> : null;
 
+      case 'stashBot':
+        // Self-hides until the user has a bot; wakes only while on screen.
+        return user ? <StashBotWidget viewport={scrollViewport.source} /> : null;
+
       case 'topGoal':
         return topGoal && topGoal.percentage < 100 ? (
           <Pressable ph-label="home.top-goal" style={styles.topGoalCard} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Top goal:')} ${topGoal.name}, ${topGoal.percentage.toFixed(0)}${translateUiString('% complete. Tap to view goals')}`}>
@@ -3298,6 +3306,7 @@ export default function DashboardScreen() {
     <BottomSheetModalProvider>
       <View style={styles.container}>
         <ScrollView
+          {...scrollViewport.scrollProps}
           style={styles.scrollView}
           contentContainerStyle={focusedHome ? [styles.content, styles.contentFocused] : styles.content}
             // Suspend scrolling while a widget is being dragged so the pan owns

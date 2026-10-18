@@ -1,3 +1,4 @@
+/* eslint-disable import/first, @typescript-eslint/no-require-imports */
 /**
  * Stash Bot in a dashboard card (stash-pet/scene.js, Widget mode): head and shoulders on a
  * see-through background at about 30 fps, playing one short reaction when the card comes into
