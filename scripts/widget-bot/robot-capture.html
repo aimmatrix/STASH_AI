@@ -1,0 +1,88 @@
+<!-- Stash Bot widget pictures: poses the real 3D bot (marketing-site/pet/scene.js) in each widget mood
+     and posts each frame to scripts/widget-bot/render.mjs, which writes the PNGs. See README.md. -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stash Bot widget pictures</title>
+<style>
+  body { margin: 0; background: #0b1220; color: #e2e8f0; font: 14px system-ui, sans-serif; }
+  /* 480 CSS px at device pixel ratio 1 = the @3x size of the 160pt artboard. */
+  #stage { position: relative; width: 480px; height: 480px; }
+  #c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #log { padding: 12px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="log">Starting…</div>
+<script>window.onStashEvent = () => {};</script>
+<script src="scene.js"></script>
+<script>
+  const S = StashScene, D = S.debug;
+  const log = (s) => { document.getElementById('log').textContent += `\n${s}`; };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const look = { colour: 'cloud', led: 'green', face: 'dots', wear: {} };
+  // Widget mood → how the bot shows it. Faces come from the scene's own set (stash-pet/scene.js drawFace).
+  const POSES = {
+    happy: { status: { stage: 'teen', life: 'ok', mood: 'happy' }, face: 'cheer' }, // the cheer face without the cheer mood's coin burst
+    neutral: { status: { stage: 'teen', life: 'ok', mood: 'happy' }, face: 'calm' },
+    concerned: { status: { stage: 'teen', life: 'ok', mood: 'worried' } },
+    shocked: { status: { stage: 'teen', life: 'ok', mood: 'happy' }, face: 'surprised' },
+    sleepy: { status: { stage: 'teen', life: 'low', mood: 'happy' } },
+  };
+  const only = new URLSearchParams(location.search).get('only');
+
+  // Nothing opaque along the top edge or the top two-thirds of the side edges (the shoulders
+  // may run off the bottom and lower sides; that is the head-and-shoulders crop).
+  function edgesClear(img) {
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+    const W = img.width, H = img.height, band = Math.round(W * 0.02);
+    const opaque = (sx, sy, sw, sh) => { const d = x.getImageData(sx, sy, sw, sh).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 24) return true; return false; };
+    return !opaque(0, 0, W, 4) && !opaque(0, 0, band, H * 0.66) && !opaque(W - band, 0, band, H * 0.66);
+  }
+
+  async function run() {
+    S.handle({ type: 'init', sound: false, status: POSES.happy.status, look });
+    S.handle({ type: 'clock', hour: 14 }); // daytime: no bedtime
+    S.handle({ type: 'reducedMotion', on: true }); // no hops or sways mid-capture
+    S.handle({ type: 'widget', on: true });
+    await wait(5000); // software GL (headless) is slow to frame the first pose
+    for (const [mood, pose] of Object.entries(POSES)) {
+      if (only && only !== mood) continue;
+      D.setStatus(pose.status, true);
+      D.anim.idleFace = pose.face || null;
+      D.anim.idleFaceT = pose.face ? 1e9 : 0;
+      await wait(1800); // the widget camera eases in; let it settle
+      // Idle moves shift the bot inside the still widget frame, so a frame can catch the
+      // antenna running off the top or a sparkle at the edge. Take frames until one is clean.
+      let src = null;
+      for (let tries = 0; tries < 40; tries++) {
+        // toDataURL straight after a draw: drawImage() from the WebGL canvas reads a stale buffer.
+        D.anim.blink = 0;
+        D.render();
+        const img = new Image();
+        img.src = document.getElementById('c').toDataURL('image/png');
+        await img.decode();
+        src = img;
+        if (edgesClear(img)) break;
+        await wait(400);
+      }
+      // Inset the frame so the tile's rounded corners and the system's margins never clip it.
+      const out = document.createElement('canvas');
+      out.width = src.width; out.height = src.height;
+      const k = 1, w = src.width * k, h = src.height * k;
+      out.getContext('2d').drawImage(src, (src.width - w) / 2, src.height - h, w, h); // sit on the bottom edge: shoulders run off the tile
+      const png = out.toDataURL('image/png');
+      const res = await fetch(`/save?mood=${mood}`, { method: 'POST', body: png });
+      log(`${mood}: ${res.status}${edgesClear(src) ? "" : " (no clean frame)"}`);
+      await fetch(`/log?m=${encodeURIComponent(`${mood} clean=${edgesClear(src)}`)}`).catch(() => {});
+    }
+    log('done');
+    document.title = 'done';
+  }
+  run().catch((e) => { log(`error: ${e.message}`); document.title = 'error'; });
+</script>
+</body>
+</html>
