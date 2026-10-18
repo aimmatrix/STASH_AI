@@ -31,6 +31,8 @@ import { ACCOUNT_DELETE_REASONS } from '../../lib/exitSurveyReasons';
 import { recordExitSurvey } from '../../lib/exitSurvey';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
+import { canUseStashBot } from '../../lib/stashBot/access';
+import { STASH_PET_DEMO } from '../../lib/stashPet/demoServer';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useAchievements } from '../../hooks/useAchievements';
 import { useUserRegion } from '../../hooks/useUserRegion';
@@ -687,11 +689,14 @@ export default function Profile() {
                     </>
                 ) : null}
 
-                {/* Stash the pet. Where it lives on Home is not decided yet, so it starts here. */}
-                <Section title="Your pet" />
-                <Card>
-                    <Row ph-label="profile.stash-pet" label="Stash Bot" value={translateUiString('Points and dress-up')} onPress={() => router.push('/stash' as never)} testID="profile-row-stash-pet" last />
-                </Card>
+                {canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO }) ? (
+                    <>
+                        <Section title="Your pet" />
+                        <Card>
+                            <Row ph-label="profile.stash-pet" label="Stash Bot" value={translateUiString('Points and dress-up')} onPress={() => router.push('/stash' as never)} testID="profile-row-stash-pet" last />
+                        </Card>
+                    </>
+                ) : null}
 
                 {/* Money */}
                 <Section title="Money" />

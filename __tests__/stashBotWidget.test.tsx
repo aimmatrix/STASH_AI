@@ -12,6 +12,11 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DEFAULT_LOOK } from '../lib/stashPet/catalog';
 
+let mockPro = { viewerIsPro: true, proStatusLoading: false };
+let mockDemo = false;
+const mockNudgeHook = jest.fn();
+jest.mock('../context/ProStatusContext', () => ({ useProStatus: () => mockPro }));
+jest.mock('../lib/stashPet/demoServer', () => ({ get STASH_PET_DEMO() { return mockDemo; } }));
 const mockPush = jest.fn();
 const mock3D = { current: false };
 const mockHandle = {
@@ -33,7 +38,7 @@ jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 jest.mock('../components/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('../hooks/useStashBotNudge', () => ({
-    useStashBotNudge: () => ({ nudge: mockNudge.current, markShown: mockMarkShown, markTapped: mockMarkTapped }),
+    useStashBotNudge: () => { mockNudgeHook(); return { nudge: mockNudge.current, markShown: mockMarkShown, markTapped: mockMarkTapped }; },
 }));
 jest.mock('react-native-reanimated', () => {
     const { View } = require('react-native');
@@ -107,6 +112,9 @@ async function mount(cached: string | null) {
 }
 
 beforeEach(async () => {
+    mockPro = { viewerIsPro: true, proStatusLoading: false };
+    mockDemo = false;
+    mockNudgeHook.mockClear();
     jest.useFakeTimers();
     await AsyncStorage.clear();
     mockPush.mockClear();
@@ -218,4 +226,37 @@ describe('StashBotWidget', () => {
         expect(screen.getAllByTestId('webview-scene')).toHaveLength(1);
         expect(screen.getAllByTestId('stash-bot-flat')).toHaveLength(1);
     });
+});
+
+it.each([
+    { viewerIsPro: false, proStatusLoading: false },
+    { viewerIsPro: false, proStatusLoading: true },
+    { viewerIsPro: true, proStatusLoading: true },
+])('host mounts no cache/nudge/scene work for %o', async (pro) => {
+    mockPro = pro;
+    const view = await mount(pet());
+    expect(view.toJSON()).toBeNull();
+    expect(mockNudgeHook).not.toHaveBeenCalled();
+    expect(mockEveryCard).toHaveLength(0);
+    expect(mockScenes).toHaveLength(0);
+});
+
+it('shows nothing while loading, then mounts for Pro and removes on expiry', async () => {
+    mockPro = { viewerIsPro: true, proStatusLoading: true };
+    const view = await mount(pet());
+    expect(view.toJSON()).toBeNull();
+    mockPro.proStatusLoading = false;
+    view.rerender(<StashBotWidget viewport={null} />);
+    await act(async () => {});
+    expect(screen.getByTestId('stash-bot-widget')).toBeTruthy();
+    mockPro.viewerIsPro = false;
+    view.rerender(<StashBotWidget viewport={null} />);
+    expect(view.toJSON()).toBeNull();
+});
+
+it('keeps the DEV demo available to a non-Pro viewer', async () => {
+    mockDemo = true;
+    mockPro = { viewerIsPro: false, proStatusLoading: true };
+    await mount(pet());
+    expect(screen.getByTestId('stash-bot-widget')).toBeTruthy();
 });

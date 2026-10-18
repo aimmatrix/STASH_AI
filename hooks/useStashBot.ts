@@ -92,6 +92,7 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
     const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const early = useRef<BotEvent[]>([]);
     const inFlight = useRef(false);
+    const proDenied = useRef(false);
     const opened = useRef(false);
     const onSayRef = useRef(onSay);
     onSayRef.current = onSay;
@@ -110,6 +111,7 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
     const ready = !!pet;
     useEffect(() => {
         let alive = true;
+        proDenied.current = false;
         ref.current = null; setSaved(null); setServerGrave(null); opened.current = false; early.current = [];
         if (!userId || !ready) return;
         (async () => {
@@ -150,7 +152,7 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
     // ── thinking ─────────────────────────────────────────────────────────────
     const think = useCallback(async () => {
         const s = ref.current;
-        if (!s || inFlight.current || !soul) return;
+        if (!s || inFlight.current || proDenied.current || !soul) return;
         if (dead) return;
         const now = Date.now();
         const wait = s.lastCallAt + MIN_GAP_MS - now;
@@ -168,6 +170,12 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
         if (owner.current !== startedFor) return;
         const cur = ref.current;
         if (!cur) return;
+        if (!r.ok && r.error === 'pro_required') {
+            proDenied.current = true;
+            if (timer.current) clearTimeout(timer.current);
+            commit({ ...cur, pending: [], unsent: [], say: null });
+            return;
+        }
         let say: BotSay;
         if (r.ok) {
             const key = r.value.fallbackKey;
@@ -198,7 +206,7 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
         const s = ref.current;
         const now = Date.now();
         const e: BotEvent = { kind, at: now, ...extra };
-        if (dead) return;
+        if (dead || proDenied.current) return;
         // The bot is still loading: hold on to it (a payout arrives with the first sync).
         if (!s || !soul) { early.current = [...early.current, e].slice(-10); return; }
         const feelings = applyEvents(s.feelings, soul, [e], now);
