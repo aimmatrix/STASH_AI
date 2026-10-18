@@ -4221,6 +4221,220 @@ function queueItemThumbs(ids) {
 function simulate(seconds, step = 1 / 30) { for (let s = 0; s < seconds; s += step) { anim.t += step; update(step); } }
 
 /* =====================================================================
+   Widget mode. Stash Bot inside a small dashboard card (about 343×140 pt):
+   head and shoulders, a see-through background so the card shows through,
+   about 30 frames a second, and nothing but the bot (no floor, no workout
+   kit, no numbers or photos floating over it). The bot sits in the card's
+   left square (its right square when the card is right to left) and leaves
+   the rest for the card's words and its button. When the card comes into
+   view the host plays one short reaction (1.2–2.5 s, then back to idle):
+     host → scene  {type:'widget', on, rtl?}   rtl: the card is mirrored
+     host → scene  {type:'react', name, id}    name: a key of WIDGET_REACTIONS
+     scene → host  {type:'reactionDone', id, name}
+   'reactionDone' always comes, so the host never waits: at the end, when a
+   reaction is cut short (another one, a tap that starts something, the card
+   scrolling away), or at once when there is nothing to play. 'pause' stops
+   drawing altogether; a reaction playing then is cut short.
+   Asleep, the app's own reactions never wake it (as with 'fx'): it only
+   stirs. Gone (the gravestone), only 'sleepy' does anything: the ghost bobs.
+   Reduced motion: every reaction is only a change of face.
+   ===================================================================== */
+const WIDGET_FPS = 30;
+const WIDGET_REACTIONS = {
+  peekIn: { action: 'widgetPeek', dur: 1.8, face: 'sunny' }, // pops up from the bottom edge of the card
+  wave: { action: 'hello', dur: 1.8, face: 'sunny' },
+  point: { action: 'widgetPoint', dur: 2.2, face: 'big' }, // at the card's button
+  celebrate: { action: 'widgetCheer', dur: 2.0, face: 'cheer' },
+  worried: { action: 'widgetWorry', dur: 2.0, face: 'worried' },
+  sleepy: { action: 'widgetYawn', dur: 2.4, face: 'sleepy' },
+  nudge: { action: 'widgetNudge', dur: 1.8, face: 'big' }, // taps on the glass, at you
+};
+const WIDGET_STIR_S = 1.6, WIDGET_GHOST_S = 2.0;
+const widget = { on: false, rtl: false, drawnAt: 0, target: null, view: '', span: 1.3, saved: null };
+let reaction = null; // { name, id, t, dur, kind: 'act' | 'face' | 'stir' | 'ghost' | 'still', action }
+const towardButton = () => (widget.rtl ? -1 : 1); // screen right in a left-to-right card
+// The hand on the button's side. The left hand holds things: busy, Stash only looks that way.
+const pointArm = () => (towardButton() > 0 ? 'r' : state._held ? null : 'l');
+
+ACTIONS.widgetPeek = {
+  dur: 1.8, // the rise itself is the root dropping and coming back (widgetTick)
+  pose: (u, p, t) => {
+    const up = smooth((u - 0.3) / 0.15) * envelope(u, 0.3, 0.2), hi = smooth((u - 0.55) / 0.1) * envelope(u, 0.55, 0.25);
+    mixPose(p, freeArms({ lz: -1.0, lx: 0, lez: -0.3, lex: 0, rz: 1.0, rx: 0, rez: 0.3, rex: 0 }), up * (1 - hi)); // ta-da
+    mixPose(p, { rz: 1.4, rx: 0, rez: 1.25 + Math.sin(t * 16) * 0.35, rex: 0, headZ: -0.06 }, hi); // and hello
+    act.face = u < 0.5 ? 'big' : 'sunny';
+    if (act.once('pop', u > 0.3)) SFX.boop();
+  },
+};
+ACTIONS.widgetPoint = {
+  dur: 2.2,
+  pose: (u, p, t) => {
+    const e = envelope(u, 0.2, 0.2), dir = towardButton(), beat = u > 0.3 && u < 0.8 ? Math.sin(t * 10) * 0.07 : 0; // "this way"
+    if (pointArm() === 'r') mixPose(p, { rz: 1.45 + beat, rx: -0.35, rez: 0.12, rex: -0.1 }, e);
+    else if (pointArm() === 'l') mixPose(p, { lz: -1.45 - beat, lx: -0.35, lez: -0.12, lex: -0.1 }, e);
+    if (pointArm() !== 'r') mixPose(p, { rz: POSES.down.rz, rx: 0, rez: POSES.down.rez, rex: POSES.down.rex }, e); // no wave the wrong way
+    mixPose(p, { headZ: -0.05 * dir }, e);
+    act.headY = 0.38 * dir * e; act.facing = 0.25 * dir * e;
+    anim.lookTarget.set(0.95 * dir, 0); anim.lastPointer = anim.t;
+    act.face = u < 0.15 ? null : u < 0.75 ? 'big' : 'sunny';
+    if (act.once('look', u > 0.2)) SFX.bleep();
+  },
+};
+ACTIONS.widgetCheer = {
+  dur: 2.0,
+  pose: (u, p, t) => {
+    const e = envelope(u, 0.12, 0.22), w = Math.sin(t * 9) * POSES.cheer.swing;
+    mixPose(p, freeArms({ lz: -2.0 - w, lx: 0, lez: -0.4 + w, lex: 0, rz: 2.0 + w, rx: 0, rez: 0.4 - w, rex: 0, headX: -0.06, headZ: Math.sin(t * 4.5) * 0.05 }), e);
+    act.face = 'cheer';
+    if (act.once('hop', u > 0.1)) { anim.bounceV += 1.1; SFX.up(); burst('star', 8); }
+  },
+};
+ACTIONS.widgetWorry = {
+  dur: 2.0,
+  pose: (u, p, t) => {
+    const e = envelope(u, 0.15, 0.25), wring = Math.sin(t * 14) * 0.12;
+    mixPose(p, freeArms({ ...POSES.worried, lez: POSES.worried.lez + wring, rez: POSES.worried.rez - wring, headX: 0.08, headZ: Math.sin(t * 13) * 0.03 }), e);
+    anim.lookTarget.set(Math.sin(t * 3.2) * 0.7, -0.2); anim.lastPointer = anim.t; // eyes darting about
+    act.face = 'worried';
+    if (act.once('gulp', u > 0.3)) { tone(300, 0.18, { type: 'triangle', vol: 0.05, slide: 0.6 }); if (stageOf() !== 'baby') drip(); }
+  },
+};
+ACTIONS.widgetYawn = {
+  dur: 2.4,
+  pose: (u, p) => {
+    const s = smooth((u - 0.12) / 0.2) * (1 - smooth((u - 0.6) / 0.25)), droop = smooth((u - 0.7) / 0.2) * envelope(u, 0.7, 0.1);
+    mixPose(p, freeArms({ lz: -2.1, lx: 0, lez: -0.25, lex: 0, rz: 2.1, rx: 0, rez: 0.25, rex: 0, headX: -0.14 }), s); // a stretch with the yawn
+    mixPose(p, { headX: 0.22, headZ: 0.08 }, droop); // then a heavy head
+    act.face = u < 0.12 ? 'sleepy' : u < 0.66 ? 'yawn' : 'sleepy';
+    if (act.once('yawn', u > 0.12)) SFX.yawn();
+  },
+};
+ACTIONS.widgetNudge = {
+  dur: 1.8,
+  pose: (u, p) => {
+    const e = envelope(u, 0.18, 0.22); // the right hand: the left one may be holding something
+    const w = clamp((u - 0.3) / 0.45, 0, 1), knock = w > 0 && w < 1 ? Math.max(0, Math.sin(w * Math.PI * 3)) : 0; // three knocks
+    mixPose(p, { rz: 0.25, rx: -2.35, rez: -0.2, rex: -0.15 - 0.5 * knock, headX: -0.08 }, e); // the hand up in front, knuckles to the glass
+    act.tilt = 0.12 * e; // leaning in (widgetTick also brings it closer)
+    anim.lookTarget.set(0, 0.1); anim.lastPointer = anim.t;
+    act.face = u < 0.3 ? 'big' : u < 0.8 ? 'wink' : 'sunny';
+    const n = Math.floor(w * 3);
+    if (w > 0 && w < 1 && knock > 0.95 && act.once('knock' + n, true)) {
+      tone(1500, 0.03, { type: 'square', vol: 0.03 });
+      armR.hand.getWorldPosition(tmpV);
+      emit('glow', tmpV.clone().add(new THREE.Vector3(0, 0, 0.12)), { size: 0.08, grow: 3, life: 0.4, add: true, color: 0xe0f2fe }); // a ring on the glass
+    }
+  },
+};
+// Reduced motion: the face changes, nothing moves.
+ACTIONS.widgetFace = { dur: 2, pose: () => { act.face = reaction ? WIDGET_REACTIONS[reaction.name].face : null; } };
+
+function finishReaction() {
+  const r = reaction; if (!r) return;
+  reaction = null;
+  if ((r.kind === 'act' || r.kind === 'face') && act.name === r.action) endAction(true);
+  headG.rotation.z = 0; root.position.z = 0;
+  emitHost('reactionDone', { id: r.id, name: r.name });
+}
+function startReaction(msg) {
+  const name = String(msg.name ?? ''), id = String(msg.id ?? ''), def = WIDGET_REACTIONS[name];
+  finishReaction();
+  let kind = 'still', action = null, dur = def ? def.dur : 0;
+  if (!def || !isAlive()) {
+    // gone: only 'sleepy' does anything, and only once the ghost is up
+    if (def && name === 'sleepy' && ghostG.visible) { kind = 'ghost'; dur = WIDGET_GHOST_S; } else { emitHost('reactionDone', { id, name }); return; }
+  } else if (inBed()) { kind = asleep() ? 'stir' : 'still'; dur = asleep() ? WIDGET_STIR_S : dur; } // waking up: let it finish
+  else if (state.life !== 'ok') anim.flash = 0.5; // low on battery: a blink of its light, nothing more
+  else if (reduceMotion) { if (startAction('widgetFace', true)) { kind = 'face'; action = 'widgetFace'; act.dur = dur; } }
+  else if (startAction(def.action, true)) { kind = 'act'; action = def.action; }
+  reaction = { name, id, t: 0, dur, kind, action };
+  if (kind === 'stir' && !reduceMotion) { tone(180, 0.4, { vol: 0.03, slide: 0.8, attack: 0.1 }); headG.getWorldPosition(tmpV); emit('z', tmpV.clone().add(new THREE.Vector3(0.5, 0.35, 0.15)), { v: new THREE.Vector3(0.14, 0.32, 0), size: 0.2, life: 2.4, grow: 0.5, wob: 0.3 }); }
+}
+
+function setWidget(on, rtl) {
+  widget.rtl = !!rtl;
+  if (on === widget.on) return;
+  widget.on = on;
+  const page = [document.documentElement, document.body, stageEl];
+  if (on) {
+    // the glow passes cost too much for a card; the perf check would read the 30 fps cap as a slow phone
+    widget.saved = { composer, bloomComposer, checked: perf.checked, pos: camera.position.clone(), target: controls.target.clone() };
+    composer = null; bloomComposer = null; perf.checked = true;
+    page.forEach((el) => { el.style.background = 'transparent'; });
+    widget.target = null; widget.view = '';
+  } else {
+    finishReaction();
+    const s = widget.saved; widget.saved = null;
+    composer = s.composer; bloomComposer = s.bloomComposer; perf.checked = s.checked;
+    page.forEach((el) => { el.style.background = ''; });
+    camera.clearViewOffset(); camera.position.copy(s.pos); controls.target.copy(s.target); controls.enabled = true;
+    resize();
+  }
+  [floor, ring, shadowPlane, blob].forEach((o) => { o.visible = !on; });
+}
+
+const WIDGET_SPRITES = new Set(['glow', 'heart', 'spark', 'star', 'z', 'drop', 'note'].map((k) => TEX[k])); // pictures, not words or numbers
+const widgetHead = new THREE.Vector3(), widgetRoot = new THREE.Vector3(), widgetAim = new THREE.Vector3();
+// Head and shoulders, where the head rests (hops and steps move the bot inside a still frame).
+function frameWidget(dt) {
+  widgetHead.setFromMatrixPosition(headG.matrixWorld).sub(widgetRoot.setFromMatrixPosition(root.matrixWorld));
+  widgetAim.copy(widgetHead).add(tmpV.set(0, (stageOf() === 'baby' ? -0.1 : -0.08) * anim.scale, 0));
+  let span = 1.85 * anim.scale; // the head, its antenna and the shoulders fit the card's height
+  const g = smooth(tomb.k); // gone: the ghost and the top of the stone
+  if (g > 0) { widgetAim.lerp(tmpV.set(0.33, 1.02, 0.2), g); span = lerp(span, 1.45, g); }
+  if (!widget.target) { widget.target = widgetAim.clone(); widget.span = span; } else { widget.target.lerp(widgetAim, 1 - Math.exp(-2.5 * dt)); widget.span = damp(widget.span, span, 2.5, dt); }
+  const dist = widget.span / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  controls.target.copy(widget.target);
+  camera.position.copy(widget.target).add(tmpV.setFromSpherical(new THREE.Spherical(dist, 1.42, 0.18 * towardButton())));
+  camera.lookAt(widget.target);
+  controls.enabled = false; controls.minDistance = 0.05; controls.maxDistance = 100; camMove.on = false; returnAt = 0;
+  // the bot's square: the left one, or the right one in a mirrored card
+  const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1, x = clamp(h / 2 / w, 0.2, 0.5), cx = widget.rtl ? 1 - x : x;
+  const view = `${w}x${h}@${cx.toFixed(3)}`;
+  if (view !== widget.view) { widget.view = view; camera.setViewOffset(w, h, (0.5 - cx) * w, 0, w, h); }
+}
+function widgetTick(t, dt) {
+  if (!widget.on) return;
+  scene.background = null;
+  parts.forEach((p) => { if (!WIDGET_SPRITES.has(p.s.material.map)) p.s.visible = false; });
+  // only the host's reactions here: no workouts, and no strolling or sitting out of the frame
+  if (act.name && (WORKOUT_KIT[act.name] || (!reaction && (act.name === 'walk' || act.name === 'sit')))) endAction(true);
+  const r = reaction;
+  if (r) {
+    r.t += dt;
+    const u = clamp(r.t / r.dur, 0, 1), wave = Math.sin(u * Math.PI);
+    // a baby has no arms, so its actions are skipped (poseTarget): the face, the sounds and the hops still play
+    if ((r.kind === 'act' || r.kind === 'face') && act.name === r.action && stageOf() === 'baby') ACTIONS[r.action].pose(clamp(act.t / act.dur, 0, 1), { ...POSES.down, lean: 0, headZ: 0, headX: 0 }, t);
+    if (r.kind === 'act' && r.name === 'peekIn') {
+      const drop = widget.span * 0.5 + 0.75 * anim.scale; // all the way below the card's bottom edge
+      const k = clamp((u - 0.15) / 0.4, 0, 1), back = 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2);
+      root.position.y -= drop * (u < 0.15 ? smooth(u / 0.15) : 1 - back);
+    }
+    if (r.kind === 'act' && r.name === 'nudge') root.position.z = 0.35 * anim.scale * envelope(u, 0.2, 0.25); // up to the glass
+    if (r.kind === 'stir' && !reduceMotion) headG.rotation.z = Math.sin(u * Math.PI * 3) * 0.07 * wave;
+    if (r.kind === 'ghost') {
+      if (reduceMotion) ghostMat.opacity = Math.min(0.85, ghostMat.opacity * (1 + 0.35 * wave)); // brighter, not moving
+      else { ghostG.position.y += 0.1 * wave; ghostG.rotation.z += Math.sin(u * Math.PI * 2) * 0.12 * wave; }
+    }
+    if (r.t >= r.dur || ((r.kind === 'act' || r.kind === 'face') && act.name !== r.action)) finishReaction();
+  }
+  frameWidget(dt);
+}
+onFrame(null, widgetTick); // after the pose and the gravestone, before the arms are kept clear
+
+// About 30 frames a second in a card. Off screen ('pause') nothing is drawn at all, a reaction
+// still playing is cut short, and the scene's own welcome-back wave (Host API, 'pause') is
+// skipped: in a card the host chooses what plays when it scrolls back into view.
+const fullFrame = frame;
+frame = function widgetFrame(now) {
+  if (!widget.on) { fullFrame(now); return; }
+  if (anim.paused) { rafId = 0; anim.pausedAt = Infinity; finishReaction(); return; }
+  if (now - widget.drawnAt < 1000 / WIDGET_FPS - 4) { rafId = requestAnimationFrame(frame); return; }
+  widget.drawnAt = now;
+  fullFrame(now);
+};
+
+/* =====================================================================
    Host API
    ===================================================================== */
 function setLookFromHost(look, o = {}) {
@@ -4297,6 +4511,8 @@ function handle(msg) {
       for (const f of FACES) { drawFace(cx, cv.width, cv.height, { expr: f.id, col, glow: 0.9, t: 1.3 }); thumbs[f.id] = cv.toDataURL('image/png'); }
       emitHost('faceThumbs', { led: msg.led, thumbs }); break; }
     case 'itemThumbs': queueItemThumbs(msg.ids); break; // 3D pictures of things to wear, for the host's shop tiles
+    case 'widget': setWidget(!!msg.on, !!msg.rtl); break; // in a dashboard card (Widget mode)
+    case 'react': if (widget.on) startReaction(msg); else emitHost('reactionDone', { id: String(msg.id ?? ''), name: String(msg.name ?? '') }); break;
     default:
   }
 }

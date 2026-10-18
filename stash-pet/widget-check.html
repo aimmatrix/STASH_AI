@@ -1,0 +1,175 @@
+<!-- Stash Bot in a dashboard card (stash-pet/scene.js, Widget mode). Serve this file with the built
+     scene next to it as scene.js (marketing-site/pet/scene.js): .claude/launch.json "stash-bot-widget-check". -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stash Bot widget check</title>
+<style>
+  /* The scene makes html, body and #stage see-through in widget mode, so the page paints on <main>. */
+  :root { color-scheme: dark; --page: #0b1220; --text: #e2e8f0; --muted: #94a3b8; --line: rgba(148,163,184,.24); --mint: #34d399; }
+  body { margin: 0; font: 15px system-ui, -apple-system, sans-serif; color: var(--text); }
+  main { min-height: 100vh; box-sizing: border-box; padding: 20px 16px 40px; background: var(--page); }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.lede { margin: 0 0 16px; color: var(--muted); max-width: 60ch; }
+  .card { position: relative; width: 343px; height: 140px; border-radius: 20px; overflow: hidden;
+    background: radial-gradient(circle at 1px 1px, rgba(255,255,255,.09) 1px, transparent 0) 0 0 / 12px 12px, linear-gradient(135deg, #1d3557, #142238);
+    box-shadow: 0 0 0 1px var(--line); }
+  .card.light { background: radial-gradient(circle at 1px 1px, rgba(15,23,42,.08) 1px, transparent 0) 0 0 / 12px 12px, linear-gradient(135deg, #f8fafc, #e2e8f0); color: #0f172a; }
+  #stage { position: absolute; inset: 0; }
+  #c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .copy { position: absolute; top: 18px; bottom: 18px; left: 140px; right: 16px; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
+  .card[dir="rtl"] .copy { left: 16px; right: 140px; text-align: right; }
+  .copy b { font-size: 16px; } .copy span { font-size: 13px; opacity: .75; }
+  .copy .btn { align-self: flex-end; pointer-events: auto; background: var(--mint); color: #04140e; border: 0; border-radius: 999px; padding: 8px 16px; font-weight: 700; }
+  .card[dir="rtl"] .copy .btn { align-self: flex-start; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; max-width: 680px; }
+  .row button { padding: 9px 14px; border-radius: 10px; border: 1px solid var(--line); background: #18233a; color: var(--text); font: inherit; cursor: pointer; }
+  .row button:hover { border-color: var(--mint); }
+  .row label { display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+  select { font: inherit; background: #18233a; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+  #meter { margin-top: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  pre { white-space: pre-wrap; background: #0e1626; border: 1px solid var(--line); border-radius: 10px; padding: 12px; max-width: 680px; max-height: 320px; overflow: auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Stash Bot widget check</h1>
+  <p class="lede">The bot at dashboard-card size (343×140). Tap a reaction to play it; the log shows each reactionDone.</p>
+  <div class="card" id="card">
+    <div id="stage"><canvas id="c" role="img" aria-label="Stash"></canvas></div>
+    <div class="copy"><div><b>Stash Bot</b><br><span>Card words sit here</span></div><button class="btn" type="button">Say hi</button></div>
+  </div>
+  <div id="meter">Starting…</div>
+  <div class="row" id="reactions"></div>
+  <div class="row">
+    <label><input type="checkbox" id="pause"> Pause</label>
+    <label><input type="checkbox" id="reduced"> Reduced motion</label>
+    <label><input type="checkbox" id="asleep"> Asleep</label>
+    <label><input type="checkbox" id="dead"> Dead</label>
+    <label><input type="checkbox" id="rtl"> Right to left</label>
+    <label><input type="checkbox" id="light"> Light card</label>
+    <label><input type="checkbox" id="widgetOn" checked> Widget mode</label>
+    <label>Stage <select id="stage-pick"><option>baby</option><option>kid</option><option selected>teen</option><option>grown</option></select></label>
+    <label>Holding <select id="held"><option value="">nothing</option><option>coffee</option><option>phone</option></select></label>
+  </div>
+  <div class="row"><button type="button" id="run">Run checks</button></div>
+  <pre id="log">Ready.</pre>
+</main>
+<script>
+  const events = [];
+  window.onStashEvent = (e) => { if (e.type === 'track') return; events.push({ ...e, at: performance.now() }); if (e.type === 'reactionDone' || e.type === 'tap') say(`${e.type} ${JSON.stringify(e)}`); };
+  const say = (line) => { log.textContent = `${line}\n${log.textContent}`.slice(0, 6000); };
+</script>
+<script src="scene.js"></script>
+<script>
+  const S = StashScene, D = S.debug;
+  const REACTIONS = ['peekIn', 'wave', 'point', 'celebrate', 'worried', 'sleepy', 'nudge'];
+  const DUR = { peekIn: 1.8, wave: 1.8, point: 2.2, celebrate: 2.0, worried: 2.0, sleepy: 2.4, nudge: 1.8 };
+  const $ = (id) => document.getElementById(id);
+  let n = 0;
+  const look = () => ({ colour: 'cloud', led: 'green', face: 'dots', wear: { hand: $('held').value || null } });
+  const status = () => ({ stage: $('stage-pick').value, life: $('dead').checked ? 'dead' : 'ok', mood: 'happy' });
+  function boot() {
+    S.handle({ type: 'init', sound: false, status: status(), look: look(), tomb: { name: 'Penny', dates: '2026 – 2026', epitaph: 'Saved every penny but the last.' } });
+    S.handle({ type: 'clock', hour: 14 });
+    S.handle({ type: 'widget', on: $('widgetOn').checked, rtl: $('rtl').checked });
+  }
+  boot();
+  for (const name of REACTIONS) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.id = `r-${name}`;
+    b.onclick = () => S.handle({ type: 'react', name, id: `${name}-${++n}` });
+    $('reactions').append(b);
+  }
+  $('pause').onchange = (e) => S.handle({ type: 'pause', on: e.target.checked });
+  $('reduced').onchange = (e) => S.handle({ type: 'reducedMotion', on: e.target.checked });
+  $('asleep').onchange = (e) => { S.handle({ type: 'clock', hour: e.target.checked ? 1 : 14 }); S.handle({ type: 'bedtime', asleep: e.target.checked, instant: true }); };
+  $('dead').onchange = () => S.handle({ type: 'status', status: status() });
+  $('stage-pick').onchange = () => S.handle({ type: 'status', status: status() });
+  $('held').onchange = () => S.handle({ type: 'look', look: look(), quiet: true });
+  $('rtl').onchange = (e) => { $('card').dir = e.target.checked ? 'rtl' : 'ltr'; S.handle({ type: 'widget', on: $('widgetOn').checked, rtl: e.target.checked }); };
+  $('light').onchange = (e) => $('card').classList.toggle('light', e.target.checked);
+  $('widgetOn').onchange = (e) => S.handle({ type: 'widget', on: e.target.checked, rtl: $('rtl').checked });
+
+  // Frames actually drawn: the scene's clock only moves when it draws.
+  let drawn = 0, drawnTotal = 0, lastT = D.anim.t;
+  (function watch() { if (D.anim.t !== lastT) { drawn++; drawnTotal++; lastT = D.anim.t; } requestAnimationFrame(watch); })();
+  setInterval(() => { $('meter').textContent = `Drawing ${drawn} frames a second${D.anim.paused ? ' (paused)' : ''} · action: ${D.act.name || 'idle'}`; drawn = 0; }, 1000);
+
+  // Automated checks: every reaction at every stage, with and without reduced motion, asleep and gone, plus pause.
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  function runReaction(name, max = 4) {
+    const id = `check-${name}-${++n}`, start = events.length;
+    let minY = 0, maxMove = 0, faces = new Set(), t = 0;
+    S.handle({ type: 'react', name, id });
+    while (t < max) {
+      D.simulate(1 / 30, 1 / 30); t += 1 / 30;
+      minY = Math.min(minY, D.root.position.y); maxMove = Math.max(maxMove, Math.abs(D.root.position.x), Math.abs(D.root.position.y));
+      faces.add(D.faceParams(D.anim.t).expr);
+      if (events.slice(start).some((e) => e.type === 'reactionDone' && e.id === id)) break;
+    }
+    const done = events.slice(start).filter((e) => e.type === 'reactionDone' && e.id === id);
+    return { done: done.length, t, minY, maxMove, faces, wokeEvents: events.slice(start).filter((e) => e.type === 'bedtime' && e.asleep === false).length };
+  }
+  async function runChecks() {
+    D.pause(true); await wait(100);
+    const fail = []; let count = 0;
+    const reset = (o = {}) => {
+      S.handle({ type: 'reducedMotion', on: !!o.reduced });
+      S.handle({ type: 'init', sound: false, status: { stage: o.stage || 'teen', life: o.life || 'ok', mood: 'happy' }, look: { colour: 'cloud', wear: { hand: o.held || null } } });
+      S.handle({ type: 'clock', hour: o.hour ?? 14 }); S.handle({ type: 'widget', on: true });
+      if (D.act.name) { D.startAction('hello'); D.simulate(2, 1 / 30); } // out of bed, or whatever it was doing
+      D.simulate(0.5, 1 / 30);
+    };
+    for (const stage of ['baby', 'kid', 'teen', 'grown']) for (const reduced of [false, true]) for (const held of [null, 'coffee']) for (const name of REACTIONS) {
+      reset({ stage, reduced, held }); const r = runReaction(name); count++;
+      const tag = `${name} ${stage}${reduced ? ' reduced' : ''}${held ? ' holding' : ''}`;
+      if (r.done !== 1) fail.push(`${tag}: reactionDone ${r.done}x`);
+      if (r.t < 1.2 - 0.05 || r.t > 2.5 + 0.05) fail.push(`${tag}: lasted ${r.t.toFixed(2)}s`);
+      if (D.act.name && D.act.name.startsWith('widget')) fail.push(`${tag}: still playing ${D.act.name}`);
+      if (reduced && r.maxMove > 0.02) fail.push(`${tag}: moved ${r.maxMove.toFixed(3)} with reduced motion`);
+      if (!reduced && name === 'peekIn' && r.minY > -0.8) fail.push(`${tag}: did not start below the card (${r.minY.toFixed(2)})`);
+    }
+    for (const reduced of [false, true]) for (const name of REACTIONS) { // asleep: stays asleep
+      reset({ reduced, hour: 1 }); D.sleep(true); D.simulate(0.3, 1 / 30);
+      const r = runReaction(name); count++;
+      if (r.done !== 1 || D.act.name !== 'sleep' || r.wokeEvents) fail.push(`asleep ${name}${reduced ? ' reduced' : ''}: done ${r.done}, now ${D.act.name}, woke ${r.wokeEvents}`);
+      if (r.t > 2.5 + 0.05) fail.push(`asleep ${name}: lasted ${r.t.toFixed(2)}s`);
+    }
+    for (const name of REACTIONS) { // gone: only sleepy plays (the ghost), the rest answer at once
+      reset({ life: 'dead' }); D.simulate(0.5, 1 / 30);
+      const r = runReaction(name); count++;
+      if (r.done !== 1) fail.push(`dead ${name}: reactionDone ${r.done}x`);
+      if (name === 'sleepy' ? r.t < 1.2 : r.t > 0.05) fail.push(`dead ${name}: lasted ${r.t.toFixed(2)}s`);
+    }
+    // a new reaction cuts the old one short, and both answer
+    reset(); const before = events.length;
+    S.handle({ type: 'react', name: 'celebrate', id: 'cut-1' }); D.simulate(0.5, 1 / 30); S.handle({ type: 'react', name: 'wave', id: 'cut-2' }); D.simulate(2.2, 1 / 30);
+    const ids = events.slice(before).filter((e) => e.type === 'reactionDone').map((e) => e.id).join(',');
+    if (ids !== 'cut-1,cut-2') fail.push(`cut short: got ${ids}`); count++;
+    // unknown names and widget mode off: answered straight away
+    const b2 = events.length; S.handle({ type: 'react', name: 'moonwalk', id: 'x-1' }); S.handle({ type: 'widget', on: false }); S.handle({ type: 'react', name: 'wave', id: 'x-2' });
+    if (events.slice(b2).filter((e) => e.type === 'reactionDone').length !== 2) fail.push('unknown name / widget off: not answered'); count++;
+    if (document.body.style.background !== '') fail.push('widget off: page background not restored'); count++;
+    // pause: nothing drawn while off screen; a reaction playing is cut short
+    reset(); D.pause(false); await wait(1100);
+    const f0 = drawnTotal; await wait(1000); const fps = drawnTotal - f0;
+    if (fps < 20 || fps > 34) fail.push(`drawing ${fps} frames a second, not about 30`); count++;
+    S.handle({ type: 'react', name: 'sleepy', id: 'pause-1' }); await wait(300);
+    const b3 = events.length; S.handle({ type: 'pause', on: true }); await wait(150);
+    const t0 = D.anim.t; await wait(600);
+    if (D.anim.t !== t0) fail.push(`paused but still drawing (${(D.anim.t - t0).toFixed(2)}s)`); count++;
+    if (!events.slice(b3).some((e) => e.type === 'reactionDone' && e.id === 'pause-1')) fail.push('pause: playing reaction not answered'); count++;
+    if (D.anim.pausedAt !== Infinity) fail.push('pause: the welcome-back wave would still play after a long pause'); count++;
+    S.handle({ type: 'pause', on: false }); await wait(700);
+    if (D.act.name === 'hello') fail.push('unpaused: the scene waved on its own'); count++;
+    boot();
+    say(`${count} checks (drawing ${fps} fps), ${fail.length ? `${fail.length} failed:\n  ${fail.join('\n  ')}` : 'all passed'}`);
+    return fail;
+  }
+  $('run').onclick = () => runChecks();
+  window.runChecks = runChecks;
+</script>
+</body>
+</html>

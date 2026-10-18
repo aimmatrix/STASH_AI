@@ -115,6 +115,15 @@
         "/Users/ammad/Downloads/Projects/STASH_AI-main/docs/design/student-onboarding"
       ],
       "port": 8765
+    },
+    {
+      "name": "stash-bot-widget-check",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "-e",
+        "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');const u=decodeURIComponent(q.url.split('?')[0]);const f=u==='/scene.js'?p.join(process.cwd(),'marketing-site/pet/scene.js'):u==='/'||u==='/widget-check.html'?p.join(process.cwd(),'stash-pet/widget-check.html'):null;if(!f){r.writeHead(404);return r.end('404')}fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}r.writeHead(200,{'Content-Type':f.endsWith('.js')?'text/javascript':'text/html'});r.end(d)})}).listen(8917,()=>console.log('stash bot widget check up 8917'))"
+      ],
+      "port": 8917
     }
   ]
 }
