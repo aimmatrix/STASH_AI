@@ -25,6 +25,9 @@ import { Text } from '../components/Text';
 import { canShowStash3D, StashScene, type StashSceneHandle, type StashSceneEvent } from '../components/stashPet/StashScene';
 import { useStashBot, type BotSay } from '../hooks/useStashBot';
 import { useStashPet } from '../hooks/useStashPet';
+import { useProStatus } from '../context/ProStatusContext';
+import { canUseStashBot } from '../lib/stashBot/access';
+import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 import { track } from '../lib/analytics';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
@@ -125,6 +128,17 @@ function CoinIcon({ size = 16 }: { size?: number }) {
 }
 
 export default function StashScreen() {
+    const router = useRouter();
+    const { viewerIsPro, proStatusLoading } = useProStatus();
+    const allowed = canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO });
+    useEffect(() => {
+        if (!proStatusLoading && !allowed) router.replace('/(tabs)');
+    }, [allowed, proStatusLoading, router]);
+    return allowed ? <StashScreenContent /> : null;
+}
+
+// No pet sync, mind hook or WebView mounts before access is resolved.
+function StashScreenContent() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { width, height } = useWindowDimensions();

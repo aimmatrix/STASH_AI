@@ -29,6 +29,8 @@ import Animated, {
     withTiming,
 } from 'react-native-reanimated';
 import { useAuth } from '../../context/AuthContext';
+import { useProStatus } from '../../context/ProStatusContext';
+import { canUseStashBot } from '../../lib/stashBot/access';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { cleanLook, type StashLife, type StashLook, type StashMood, type StashStage } from '../../lib/stashPet/catalog';
 import { STASH_PET_DEMO } from '../../lib/stashPet/demoServer';
@@ -181,7 +183,14 @@ export interface StashBotWidgetProps {
     viewport: ViewportSource | null;
 }
 
-export function StashBotWidget({ viewport }: StashBotWidgetProps) {
+// Keep cache reads, nudge hooks and the scene outside the denied/loading host.
+export function StashBotWidget(props: StashBotWidgetProps) {
+    const { viewerIsPro, proStatusLoading } = useProStatus();
+    if (!canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO })) return null;
+    return <StashBotWidgetContent {...props} />;
+}
+
+function StashBotWidgetContent({ viewport }: StashBotWidgetProps) {
     const router = useRouter();
     const pet = useCachedStashPet();
     const { nudge, markShown, markTapped } = useStashBotNudge();

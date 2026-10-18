@@ -53,7 +53,7 @@ export interface BotReply {
     memories: BotMemory[];
 }
 
-export type BotCallError = 'unavailable' | 'offline' | 'rate_limited' | 'dead' | 'unknown';
+export type BotCallError = 'pro_required' | 'unavailable' | 'offline' | 'rate_limited' | 'dead' | 'unknown';
 
 const MISSING = new Set(['PGRST202', '42883', 'PGRST205', '42P01']);
 const ms = (v: unknown) => { const n = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(n) ? n : null; };
@@ -108,6 +108,7 @@ async function invoke(body: Record<string, unknown>): Promise<{ ok: true; data: 
         const { data, error } = await supabase.functions.invoke('stash-bot-mind', { body });
         if (!error && data && typeof data === 'object') return { ok: true, data: data as Record<string, unknown> };
         const status = (error as { context?: { status?: number } } | null)?.context?.status;
+        if (status === 402) return { ok: false, error: 'pro_required' };
         if (status === 404 || status === 503) return { ok: false, error: 'unavailable' };
         if (status === 429) return { ok: false, error: 'rate_limited' };
         if (status === 409) return { ok: false, error: 'dead' };

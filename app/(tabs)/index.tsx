@@ -211,6 +211,8 @@ import { NEXT_STEP_PRIORITY, isQuietDayCandidate, pickNextStep, type NextStepId 
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import { formatDayMonth } from '../../lib/plan/planMath';
 import { StashBotWidget } from '../../components/stashBot/StashBotWidget';
+import { canUseStashBot } from '../../lib/stashBot/access';
+import { STASH_PET_DEMO } from '../../lib/stashPet/demoServer';
 import { useScrollViewport } from '../../hooks/useInViewport';
 
 interface CardAlert {
@@ -3099,7 +3101,8 @@ export default function DashboardScreen() {
 
       case 'stashBot':
         // Self-hides until the user has a bot; wakes only while on screen.
-        return user ? <StashBotWidget viewport={scrollViewport.source} /> : null;
+        return (user || STASH_PET_DEMO) && canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO })
+          ? <StashBotWidget viewport={scrollViewport.source} /> : null;
 
       case 'topGoal':
         return topGoal && topGoal.percentage < 100 ? (
@@ -3723,6 +3726,7 @@ export default function DashboardScreen() {
                   const meta = getWidgetMeta(id);
                   // A retired widget (solonCall, family, ...) can never be listed or added.
                   if (!meta || meta.retired) return null;
+                  if (id === 'stashBot' && !canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO })) return null;
                   // Only a RESOLVED non-Pro gets the lock — viewerIsPro reads
                   // `false` while entitlement is still loading, and the lock
                   // routes taps to the paywall.

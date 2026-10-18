@@ -19,7 +19,8 @@
 //
 // Providers: Gemini (GEMINI_API_KEY), then OpenAI (OPENAI_API_KEY) if it is set.
 
-import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, requireAuthenticatedUser, requireProUser } from '../_shared/auth.ts';
+import { STASH_BOT_PRO_ONLY } from '../../../lib/stashBot/access.ts';
 import { DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODEL } from '../_shared/geminiModel.ts';
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
 import {
@@ -140,7 +141,7 @@ Deno.serve(async (req) => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
     try {
-        const { user, userClient, serviceClient } = await requireAuthenticatedUser(req);
+        const { user, userClient, serviceClient } = await (STASH_BOT_PRO_ONLY ? requireProUser(req) : requireAuthenticatedUser(req));
         const limited = await assertUserRateLimit(serviceClient, user.id, [
             { bucket: 'stash_bot:min', limit: 8, windowSecs: 60 },
             { bucket: 'stash_bot:day', limit: 80, windowSecs: 86400 },
