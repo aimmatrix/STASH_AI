@@ -345,6 +345,9 @@ export type DismissHow = (typeof DISMISS_HOW)[number];
 
 export const STASH_STAGES = ['baby', 'kid', 'teen', 'grown'] as const;
 export const STASH_BATTERY = ['ok', 'low', 'glitch', 'critical', 'dead'] as const;
+/** Mirrors lib/stashBot/nudges.ts STASH_BOT_NUDGE_KINDS and StashBotReaction (a test keeps them equal). */
+export const STASH_BOT_NUDGES = ['log_today', 'hungry', 'bill_tomorrow', 'over_budget', 'goal_close', 'streak', 'late_night', 'hello'] as const;
+export const STASH_BOT_REACTIONS = ['peekIn', 'wave', 'point', 'celebrate', 'worried', 'sleepy', 'nudge'] as const;
 export const STASH_KINDS = ['shell', 'led', 'face', 'hat', 'top', 'neck', 'hand', 'back', 'bag', 'glasses', 'watch'] as const;
 
 // ─── Canonical event specs ───────────────────────────────────────────────────
@@ -795,6 +798,30 @@ export const CANONICAL_EVENTS = {
       stage: { t: 'enum', values: STASH_STAGES, req: true },
       workout: { t: 'enum', values: ['weights', 'bench', 'pilates', 'treadmill', 'star_jumps'], req: true },
       meals_out: { t: 'int', min: 0, max: 200, req: true },
+    },
+  },
+  stash_bot_nudge_shown: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'exposure',
+    questions: ['Q5', 'Q7'],
+    decision: 'Which Stash Bot nudges people see; the denominator for whether they act on them',
+    fires_on: 'The dashboard Stash Bot card showed a nudge (once per nudge per screen visit).',
+    props: {
+      nudge: { t: 'enum', values: STASH_BOT_NUDGES, req: true },
+      reaction: { t: 'enum', values: STASH_BOT_REACTIONS, req: true },
+    },
+  },
+  stash_bot_nudge_tapped: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q5', 'Q7'],
+    decision: 'Which Stash Bot nudges get acted on (keep, reword or cut each one)',
+    fires_on: 'The nudge button on the dashboard Stash Bot card was tapped.',
+    props: {
+      nudge: { t: 'enum', values: STASH_BOT_NUDGES, req: true },
+      reaction: { t: 'enum', values: STASH_BOT_REACTIONS, req: true },
     },
   },
 } as const satisfies { readonly [name: string]: CanonicalSpec };

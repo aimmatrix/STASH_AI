@@ -1795,6 +1795,86 @@
       "since": 2,
       "status": "canonical"
     },
+    "stash_bot_nudge_shown": {
+      "decision": "Which Stash Bot nudges people see; the denominator for whether they act on them",
+      "evidence": "exposure",
+      "fires_on": "The dashboard Stash Bot card showed a nudge (once per nudge per screen visit).",
+      "props": {
+        "nudge": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "log_today",
+            "hungry",
+            "bill_tomorrow",
+            "over_budget",
+            "goal_close",
+            "streak",
+            "late_night",
+            "hello"
+          ]
+        },
+        "reaction": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "peekIn",
+            "wave",
+            "point",
+            "celebrate",
+            "worried",
+            "sleepy",
+            "nudge"
+          ]
+        }
+      },
+      "questions": [
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "stash_bot_nudge_tapped": {
+      "decision": "Which Stash Bot nudges get acted on (keep, reword or cut each one)",
+      "evidence": "observed",
+      "fires_on": "The nudge button on the dashboard Stash Bot card was tapped.",
+      "props": {
+        "nudge": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "log_today",
+            "hungry",
+            "bill_tomorrow",
+            "over_budget",
+            "goal_close",
+            "streak",
+            "late_night",
+            "hello"
+          ]
+        },
+        "reaction": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "peekIn",
+            "wave",
+            "point",
+            "celebrate",
+            "worried",
+            "sleepy",
+            "nudge"
+          ]
+        }
+      },
+      "questions": [
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "stash_gym": {
       "decision": "Do people spend points working off their eating-out habit, and does eating out then fall",
       "evidence": "observed",
@@ -2739,6 +2819,28 @@
       ],
       "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
       "event": "stash_gym",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "nudge",
+        "reaction"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_bot_nudge_shown",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "nudge",
+        "reaction"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_bot_nudge_tapped",
       "kind": "added",
       "removed_props": [],
       "schema": 2
