@@ -1,0 +1,427 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}body{margin:0;font:14px system-ui}img{max-width:100%}[hidden]{display:none!important}</style></head><body>
+<title>Stash Pet Playground</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="Meet Stash, the money pet that grows when you log your spending. Dress it up, play its life, and tell us what you think.">
+<script>
+/* Tester analytics: PostHog (eu), project "Astra AI" 156279. No autocapture, no
+   recordings, no person profiles. Every event carries is_tester so it never
+   mixes with app users. Add ?ref=<name> to a tester link to tag a cohort. */
+!function(t,e){var o,n,p,r;e.__SV||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}(p=t.createElement("script")).type="text/javascript",p.crossOrigin="anonymous",p.async=!0,p.src=s.api_host.replace(".i.posthog.com","-assets.i.posthog.com")+"/static/array.js",(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r);var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],u.toString=function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e},u.people.toString=function(){return u.toString(1)+".people (stub)"},o="init capture register register_once unregister opt_out_capturing has_opted_out_capturing opt_in_capturing reset identify get_distinct_id get_property".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);
+(function(){
+  var ref = '';
+  try { ref = (new URLSearchParams(location.search).get('ref') || '').replace(/[^\w.-]/g, '').slice(0, 40); } catch (e) {}
+  var returning = false;
+  try { returning = localStorage.getItem('stash-pet-opened') === '1'; localStorage.setItem('stash-pet-opened', '1'); } catch (e) {}
+  var w = window.innerWidth || 0;
+  try {
+    posthog.init('phc_oowTK96y7boVrVCzvsYnjWrnpVmeikHYrtPxv6zhxqKE', {
+      api_host: 'https://eu.i.posthog.com', ui_host: 'https://eu.posthog.com',
+      autocapture: false, capture_pageview: false, capture_pageleave: false,
+      disable_session_recording: true, person_profiles: 'identified_only', persistence: 'localStorage'
+    });
+    posthog.register({ is_tester: true, traffic_type: 'tester', app_surface: 'pet_playground', playground_version: '2026-10-16', tester_ref: ref || null });
+  } catch (e) {}
+  window.petTrack = function (name, props) { try { window.posthog.capture(name, props || {}); } catch (e) {} };
+  petTrack('pet_opened', { returning: returning, screen: w < 600 ? 'phone' : w < 1024 ? 'tablet' : 'desktop' });
+})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700;9..40,800&family=Fredoka:wght@500;600;700&display=swap">
+<style>
+/* Layout: one-screen toy. A 3D stage on top (left on desktop), a dress-up drawer below (right on desktop), one primary button at the bottom. Dark only, like the app. */
+:root{
+  --ink:#0b1220; --ink-2:#0e1626; --card:#121b2c; --card-2:#18233a; --line:rgba(148,163,184,.14); --line-2:rgba(148,163,184,.24);
+  --text:#e2e8f0; --soft:#cbd5e1; --muted:#94a3b8;
+  --accent:#10b981; --accent-ink:#04140e; --mint:#34d399; --gold:#fbbf24; --amber:#fbbf24; --red:#f87171;
+  --display:'Fredoka','DM Sans',ui-rounded,system-ui,sans-serif;
+  --body:'DM Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  color-scheme:dark;
+}
+html,body{height:100%;background:var(--ink);color:var(--text)}
+body{font-family:var(--body);font-size:14px;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+*{box-sizing:border-box}
+button{font:inherit;color:inherit}
+button:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+#app{height:100%;display:flex;flex-direction:column}
+
+/* ---------- stage ---------- */
+.stage{position:relative;flex:1 1 auto;min-height:280px;overflow:hidden;
+  background:radial-gradient(110% 75% at 50% 40%,#1c2c4b 0%,#111c31 48%,#0b1220 100%);transition:background .9s ease}
+.stage.dead{background:radial-gradient(110% 75% at 50% 40%,#232a36 0%,#151a23 50%,#0b0e14 100%)}
+#c{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;z-index:1;cursor:grab}
+#c:active{cursor:grabbing}
+.hud{position:absolute;z-index:2;left:16px;right:16px;top:14px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;pointer-events:none}
+.who .eyebrow{font-size:12px;color:var(--muted);letter-spacing:.02em}
+.who .name{font-family:var(--display);font-size:28px;font-weight:600;line-height:1.05}
+.hud-right{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.pill{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:14px;background:rgba(11,18,32,.62);border:1px solid var(--line);font-size:13px;color:var(--soft);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);white-space:nowrap}
+.pill b{color:var(--text);font-weight:700}
+.batt-fill{transition:width .6s ease,fill .6s ease}
+.icon-btn{position:absolute;z-index:3;right:12px;bottom:12px;width:44px;height:44px;border-radius:22px;border:1px solid var(--line);background:rgba(11,18,32,.62);display:grid;place-items:center;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.icon-btn svg{width:20px;height:20px}
+.caption{position:absolute;z-index:2;left:16px;right:68px;bottom:14px;pointer-events:none;transition:opacity .35s ease,transform .35s ease}
+.caption.hide{opacity:0;transform:translateY(6px)}
+.caption .tag{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--mint);margin-bottom:3px}
+.caption .tag.warn{color:var(--amber)} .caption .tag.bad{color:var(--red)}
+.caption p{margin:0;font-size:14px;line-height:1.38;color:var(--text);max-width:34ch;text-shadow:0 1px 12px rgba(0,0,0,.6);text-wrap:pretty}
+.hint{position:absolute;z-index:2;left:16px;top:64px;max-width:46%;color:#a7f3d0;font-size:13px;line-height:1.35;pointer-events:none;transition:opacity .5s ease}
+.hint.gone{opacity:0}
+.ask{position:absolute;z-index:3;left:12px;right:12px;bottom:12px;padding:14px 14px 12px;border-radius:20px;background:rgba(11,18,32,.92);border:1px solid var(--line-2);box-shadow:0 10px 30px rgba(0,0,0,.35);text-align:center}
+.ask p{margin:0 0 10px;font-family:var(--display);font-size:18px;font-weight:600;color:var(--text)}
+.ask .row{display:flex;gap:8px}
+.ask .row button{flex:1;height:46px;border-radius:23px;border:1px solid var(--line-2);background:var(--card-2);color:var(--text);font:inherit;font-size:15px;font-weight:700;cursor:pointer}
+.ask .row button:active{transform:scale(.97)}
+@media (min-width:900px){.ask{left:24px;right:auto;bottom:24px;width:360px}}
+.toast{position:absolute;z-index:4;left:50%;top:50%;transform:translate(-50%,-50%);max-width:min(320px,calc(100% - 32px));padding:12px 16px;border-radius:16px;background:rgba(11,18,32,.88);border:1px solid var(--line-2);font-size:14px;line-height:1.4;text-align:center;pointer-events:none;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.loading{position:absolute;inset:0;z-index:5;display:grid;place-items:center;background:var(--ink);color:var(--muted);font-size:15px;transition:opacity .6s ease;text-align:center;padding:0 24px}
+.loading.done{opacity:0;pointer-events:none}
+.loading .dot{display:inline-block;width:10px;height:10px;border-radius:5px;background:var(--mint);margin-right:8px;animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25;transform:scale(.7)}}
+
+/* ---------- drawer ---------- */
+.panel{flex:0 0 auto;display:flex;flex-direction:column;background:var(--ink);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
+.tabs{display:flex;gap:4px;padding:10px 12px 6px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{flex:0 0 auto;height:36px;padding:0 12px;border-radius:18px;border:none;background:transparent;color:var(--muted);font-size:15px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.tab[aria-selected="true"]{background:var(--card-2);color:var(--text)}
+.body{height:clamp(210px,37vh,330px);overflow-y:auto;padding:6px 16px 10px;overscroll-behavior:contain}
+.intro{margin:2px 0 10px;font-size:13px;line-height:1.4;color:var(--muted)}
+.label{font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:2px 0 7px}
+.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -16px 10px;padding:0 16px}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:0 0 auto;height:34px;padding:0 13px;border-radius:17px;border:1px solid var(--line-2);background:transparent;color:var(--soft);font-size:14px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.chip[aria-pressed="true"]{border-color:var(--accent);background:rgba(16,185,129,.14);color:var(--mint)}
+.chip .on{width:6px;height:6px;border-radius:3px;background:var(--mint)}
+.chip:disabled{opacity:.35;cursor:default}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:8px}
+.item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:86px;padding:8px 6px 8px;border-radius:16px;border:1.5px solid var(--line);background:var(--card);cursor:pointer;text-align:center}
+.item:active{transform:scale(.97)}
+.item[aria-pressed="true"]{border-color:var(--accent);background:rgba(16,185,129,.10)}
+.item .ic{width:44px;height:36px;display:grid;place-items:center}
+.item .ic svg{width:44px;height:35px;overflow:visible}
+.item .nm{font-size:13px;font-weight:500;line-height:1.2;color:var(--text)}
+.item .pr{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.item[aria-pressed="true"] .pr{color:var(--mint)}
+.item .gd{position:absolute;top:8px;right:8px;width:7px;height:7px;border-radius:4px;background:var(--gold)}
+.swatch{width:34px;height:34px;border-radius:17px;box-shadow:inset 0 -5px 0 rgba(0,0,0,.14),0 0 0 1px rgba(255,255,255,.08)}
+.ledsw{width:26px;height:26px;border-radius:13px}
+.facec{width:64px;height:44px;border-radius:14px;display:block}
+.grid.faces{grid-template-columns:repeat(auto-fill,minmax(98px,1fr))}
+.life-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px}
+.step{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:58px;padding:8px 2px;border-radius:14px;border:1.5px solid var(--line);background:var(--card);cursor:pointer;text-align:center}
+.step .sn{font-size:13px;font-weight:700;line-height:1.15}
+.step .ss{font-size:11px;color:var(--muted);line-height:1.2}
+.step[aria-pressed="true"]{border-color:var(--accent);background:rgba(16,185,129,.12)}
+.step.warn[aria-pressed="true"]{border-color:var(--amber);background:rgba(251,191,36,.10)}
+.step.bad[aria-pressed="true"]{border-color:var(--red);background:rgba(248,113,113,.10)}
+.step.done .sn::after{content:"";display:inline-block;width:5px;height:5px;border-radius:3px;background:var(--mint);margin-left:4px;vertical-align:middle}
+.actions{display:flex;flex-direction:column;align-items:center;gap:0;padding:8px 16px 10px;border-top:1px solid var(--line)}
+.primary{width:100%;height:54px;border-radius:27px;border:none;background:var(--accent);color:var(--accent-ink);font-size:16px;font-weight:700;cursor:pointer;transition:transform .12s ease,background .2s ease}
+.primary:active{transform:scale(.985)}
+.primary.dead{background:#e2e8f0;color:#0b1220}
+.link{height:30px;border:none;background:none;color:var(--muted);font-size:14px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.note{font-size:12px;color:var(--muted);text-align:center;line-height:1.35;margin:0 0 6px}
+
+@media (min-width:900px){
+  #app{flex-direction:row}
+  .stage{min-height:0}
+  .panel{width:420px;border-top:none;border-left:1px solid var(--line)}
+  .body{flex:1 1 auto;height:auto}
+  .tabs{padding-top:18px}
+  .hud{left:24px;right:24px;top:22px}
+  .hint{left:24px;top:76px}
+  .caption{left:24px;bottom:24px}
+  .caption p{font-size:17px}
+}
+@media (prefers-reduced-motion:reduce){.loading .dot{animation:none}}
+</style>
+
+<div id="app">
+  <section class="stage" id="stage" aria-label="Stash, your pet">
+    <canvas id="c" role="img" aria-label="Stash, a small soft robot with a screen face"></canvas>
+    <div class="hud">
+      <div class="who"><div class="eyebrow">Your pet</div><div class="name">Stash</div></div>
+      <div class="hud-right">
+        <span class="pill" id="stagePill"><b id="stageName">Grown</b><span id="stageSub">2,500 points</span></span>
+        <span class="pill" id="battPill">
+          <svg width="26" height="13" viewBox="0 0 34 16" aria-hidden="true"><rect x="1" y="1" width="28" height="14" rx="3" fill="none" stroke="#94a3b8" stroke-width="2"></rect><rect x="30" y="5" width="3" height="6" rx="1" fill="#94a3b8"></rect><rect class="batt-fill" id="battFill" x="4" y="4" width="22" height="8" rx="1.5" fill="#34d399"></rect></svg>
+          <span id="battText">Charged today</span>
+        </span>
+      </div>
+    </div>
+    <div class="hint" id="hint">Drag to spin. Pinch to zoom. Tap Stash.</div>
+    <div class="caption" id="caption"><span class="tag" id="capTag">Stage 4</span><p id="capText">Fully grown.</p></div>
+    <button class="icon-btn" id="soundBtn" type="button" aria-label="Turn sound off" aria-pressed="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"></path><path id="soundWave" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"></path><path id="soundX" d="M17 9l5 6M22 9l-5 6" hidden></path></svg>
+    </button>
+    <div class="ask" id="ask" role="group" aria-labelledby="askQ" hidden><p id="askQ">Would you check on Stash every day?</p><div class="row"><button type="button" data-ans="yes">Yes</button><button type="button" data-ans="maybe">Maybe</button><button type="button" data-ans="no">No</button></div></div>
+    <div class="toast" id="toast" hidden></div>
+    <div class="loading" id="loading"><div><span class="dot"></span>Waking Stash up</div></div>
+  </section>
+
+  <section class="panel" aria-label="Play with Stash">
+    <div class="tabs" role="tablist" id="tabs">
+      <button class="tab" role="tab" data-tab="life" id="tab-life">Life</button>
+      <button class="tab" role="tab" data-tab="wear" id="tab-wear">Wear</button>
+      <button class="tab" role="tab" data-tab="colour" id="tab-colour">Colour</button>
+      <button class="tab" role="tab" data-tab="face" id="tab-face">Face</button>
+      <button class="tab" role="tab" data-tab="light" id="tab-light">Light</button>
+    </div>
+    <div class="body" id="body" role="tabpanel"></div>
+    <div class="actions">
+      <p class="note" id="note" hidden></p>
+      <button class="primary" id="primary" type="button">Play Stash's life</button>
+      <button class="link" id="secondary" type="button" hidden>Take it all off</button>
+    </div>
+  </section>
+</div>
+
+<script>
+  // Shows a plain message if the 3D engine can't load (old browser, no WebGL).
+  setTimeout(function(){ if(!window.__stashBooted){ var l=document.getElementById('loading'); if(l) l.innerHTML='<div>Stash needs a newer browser to show in 3D.<br>Try Safari or Chrome on your phone.</div>'; if(window.petTrack) petTrack('pet_load_failed', { reason: 'engine_timeout' }); } }, 12000);
+  // Events from the shared scene (stash-pet/scene.js). Set before it loads.
+  window.__stashEvents = [];
+  window.onStashEvent = function (msg) { (window.__stashUi ? window.__stashUi(msg) : window.__stashEvents.push(msg)); };
+</script>
+<script src="scene.js"></script>
+<script>
+(function () {
+'use strict';
+/* The playground UI. The 3D scene itself is the app's (scene.js, built from stash-pet/scene.js),
+   so this page always shows exactly what the app shows. Everything here is free to try. */
+const S = window.StashScene;
+if (!S) return;
+const $ = (s) => document.querySelector(s);
+const track = (name, props) => { if (window.petTrack) window.petTrack(name, props); };
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const { SHELLS, LEDS, SLOTS, BABY_OK } = S.catalogue;
+// The founder's set is one person's only: not in the playground.
+const FACES = S.catalogue.FACES.filter((f) => !f.founder);
+const ITEMS = Object.fromEntries(Object.entries(S.catalogue.ITEMS).map(([slot, list]) => [slot, list.filter((it) => !it.founder)]));
+const priceOf = (list, id) => (list.find((x) => x.id === id) || {}).price ?? null;
+const ptsLabel = (p) => p === 0 ? 'Free' : `${p.toLocaleString('en-GB')} pts`;
+
+const TEE = 'M12 4 L4 10 L8 16 L12 14 L12 30 L28 30 L28 14 L32 16 L36 10 L28 4 C26 8 14 8 12 4 Z';
+const DOT = (cx, cy, r) => `M${cx - r} ${cy} a${r} ${r} 0 1 0 ${2 * r} 0 a${r} ${r} 0 1 0 ${-2 * r} 0`;
+const P = (d, f) => `<path d="${d}" fill="${f}"/>`;
+const ICON = {
+  bow: P('M20 16 L6 6 L6 26 Z M20 16 L34 6 L34 26 Z', '#f472b6') + P(DOT(20, 16, 4), '#db2777'),
+  beanie: P('M6 24 C6 4 34 4 34 24 Z', '#f97316') + P('M4 20 h32 v8 h-32 Z', '#c2410c') + P(DOT(20, 4, 3.5), '#fdba74'),
+  cap: P('M4 22 C4 6 28 6 28 22 Z', '#2563eb') + P('M24 18 h14 v4 h-14 Z', '#1e3a8a'),
+  bucket: P('M10 20 L13 6 L27 6 L30 20 Z', '#84cc16') + P('M3 19 h34 v6 h-34 Z', '#4d7c0f'),
+  headphones: P('M5 22 C5 0 35 0 35 22 L31 22 C31 5 9 5 9 22 Z', '#1f2937') + P('M2 15 h9 v13 h-9 Z M29 15 h9 v13 h-9 Z', '#f43f5e'),
+  crown: P('M6 26 L8 6 L15 15 L20 3 L25 15 L32 6 L34 26 Z', '#fbbf24') + P(DOT(20, 20, 2.6), '#ef4444'),
+  tee: P(TEE, '#10b981') + P(DOT(20, 17, 3.5), '#fbbf24'),
+  stripes: P(TEE, '#f8fafc') + P('M12 13 h16 v3 h-16 Z M12 19 h16 v3 h-16 Z M12 25 h16 v3 h-16 Z', '#1e3a8a'),
+  hawaiian: P(TEE, '#f97316') + P(DOT(16, 16, 2.5) + ' ' + DOT(24, 22, 2.5) + ' ' + DOT(17, 26, 2), '#fde68a'),
+  hoodie: P(TEE, '#64748b') + P('M14 20 h12 v7 h-12 Z', '#475569'),
+  varsity: P(TEE, '#1e3a8a') + P('M12 27 h16 v3 h-16 Z', '#f8fafc'),
+  suit: P(TEE, '#111827') + P('M18 8 h4 l1 14 l-3 4 l-3 -4 Z', '#dc2626'),
+  bowtie: P('M20 16 L6 8 L6 24 Z M20 16 L34 8 L34 24 Z', '#f43f5e') + P(DOT(20, 16, 3.5), '#be123c'),
+  scarf: P('M4 8 C14 14 26 14 36 8 L36 16 C26 22 14 22 4 16 Z', '#10b981') + P('M24 16 h7 v14 h-7 Z', '#047857'),
+  chain: P('M4 4 C10 22 30 22 36 4 L33 4 C28 18 12 18 7 4 Z', '#fbbf24') + P(DOT(20, 23, 5), '#fbbf24'),
+  chain67: '<path d="M5 3 C9 18 31 18 35 3" fill="none" stroke="#e5e7eb" stroke-width="2.4" stroke-dasharray="2.2 1.3"/><rect x="10.5" y="14" width="19" height="15" rx="3.5" fill="#fbbf24"/><text x="20" y="25.6" text-anchor="middle" font-family="DM Sans,Arial,sans-serif" font-weight="800" font-size="11" fill="#78350f">67</text>',
+  matcha: '<rect x="10" y="5" width="20" height="4" rx="2" fill="#cbd5e1"/><path d="M12 9 h16 l-.8 6 h-14.4 Z" fill="#e2e8f0" opacity=".7"/><path d="M12.8 15 h14.4 l-.9 8 h-12.6 Z" fill="#84cc16"/><path d="M13.7 23 h12.6 l-.8 7 h-11 Z" fill="#f4f1e6"/><path d="M22 6 L27 0" stroke="#34d399" stroke-width="2.6" stroke-linecap="round"/>',
+  boba: '<rect x="10" y="5" width="20" height="4" rx="2" fill="#cbd5e1"/><path d="M12 9 h16 l-2.2 21 h-11.6 Z" fill="#c08457"/><circle cx="16" cy="27" r="1.8" fill="#1f1308"/><circle cx="20" cy="26" r="1.8" fill="#1f1308"/><circle cx="24" cy="27" r="1.8" fill="#1f1308"/><circle cx="18" cy="23.5" r="1.8" fill="#1f1308"/><circle cx="22.5" cy="23.5" r="1.8" fill="#1f1308"/><path d="M22 6 L26 0" stroke="#f472b6" stroke-width="3.4" stroke-linecap="round"/>',
+  coin: '<circle cx="20" cy="16" r="12" fill="#fbbf24"/><circle cx="20" cy="16" r="8.5" fill="none" stroke="#b45309" stroke-width="1.6"/><text x="20" y="20.6" text-anchor="middle" font-family="DM Sans,Arial,sans-serif" font-weight="800" font-size="12" fill="#92400e">£</text>',
+  balloon: '<ellipse cx="20" cy="12" rx="9" ry="10.5" fill="#fb7185"/><path d="M18.5 22.5 h3 l-1.5 2.5 Z" fill="#e11d48"/><path d="M20 25 C17 28 23 29 20 32" fill="none" stroke="#cbd5e1" stroke-width="1.4"/>',
+  backpack: P('M10 4 h20 a6 6 0 0 1 6 6 v20 h-32 v-20 a6 6 0 0 1 6 -6 Z', '#f59e0b') + P('M12 18 h16 v8 h-16 Z', '#b45309'),
+  cape: P('M12 4 L28 4 L36 28 C26 31 14 31 4 28 Z', '#8b5cf6'),
+  wings: P('M20 16 C10 2 0 6 2 16 C4 24 14 22 20 18 Z M20 16 C30 2 40 6 38 16 C36 24 26 22 20 18 Z', '#bae6fd'),
+  jetpack: P('M6 3 h10 v22 h-10 Z M24 3 h10 v22 h-10 Z', '#94a3b8') + P('M7 25 L11 31 L15 25 Z M25 25 L29 31 L33 25 Z', '#f97316'),
+  bumbag: P('M0 15 h40 v4 h-40 Z', '#1f2937') + P('M10 10 h20 a4 4 0 0 1 4 4 v8 a4 4 0 0 1 -4 4 h-20 a4 4 0 0 1 -4 -4 v-8 a4 4 0 0 1 4 -4 Z', '#ec4899'),
+  crossbody: P('M4 2 L30 18 L28 21 L2 5 Z', '#7c2d12') + P('M20 15 h18 v15 h-18 Z', '#a16207'),
+  moneysack: P('M8 24 C8 14 14 10 20 10 C26 10 32 14 32 24 C32 32 8 32 8 24 Z', '#d6b37a') + P('M15 10 h10 l-2 -6 h-6 Z', '#a16207') + '<text x="20" y="27" text-anchor="middle" font-family="DM Sans,Arial,sans-serif" font-weight="800" font-size="10" fill="#78350f">£</text>',
+  round: '<circle cx="10" cy="16" r="6.5" fill="none" stroke="#f59e0b" stroke-width="2.4"/><circle cx="30" cy="16" r="6.5" fill="none" stroke="#f59e0b" stroke-width="2.4"/><path d="M16.5 15 h7" stroke="#f59e0b" stroke-width="2"/>',
+  star: P('M10 7 L12.5 13 L18 13 L13.5 16.5 L15.5 22.5 L10 19 L4.5 22.5 L6.5 16.5 L2 13 L7.5 13 Z M30 7 L32.5 13 L38 13 L33.5 16.5 L35.5 22.5 L30 19 L24.5 22.5 L26.5 16.5 L22 13 L27.5 13 Z', '#f472b6'),
+  shades: P('M2 10 h15 v11 h-15 Z M23 10 h15 v11 h-15 Z M17 13 h6 v2 h-6 Z', '#111827'),
+  visor: P('M2 11 h36 v10 h-36 Z', '#22d3ee') + P('M6 13 h10 v2 h-10 Z', '#ffffff'),
+  sport: P('M15 1 h10 v30 h-10 Z', '#a3e635') + P(DOT(20, 16, 7), '#0b1220'),
+  classic: P('M15 1 h10 v30 h-10 Z', '#92400e') + P(DOT(20, 16, 8), '#fde68a'),
+  smart: P('M15 1 h10 v30 h-10 Z', '#111827') + P('M12 8 h16 v16 h-16 Z', '#34d399'),
+  diamond: P('M15 1 h10 v30 h-10 Z', '#e5e7eb') + P('M20 6 L28 16 L20 26 L12 16 Z', '#7dd3fc'),
+  party: P('M20 2 L30 28 L10 28 Z', '#f472b6') + P('M14 18 L26 10 L27 13 L13 21 Z M12 25 L28 17 L29 20 L11 28 Z', '#fde047') + P(DOT(20, 3, 3), '#fde047'),
+  beret: P('M3 20 C3 10 37 8 37 18 C37 24 3 26 3 20 Z', '#b91c1c') + P('M19 6 h3 v4 h-3 Z', '#b91c1c'),
+  chef: P('M10 30 h20 v-8 h-20 Z', '#e2e8f0') + P(DOT(13, 15, 7) + ' ' + DOT(20, 11, 8) + ' ' + DOT(27, 15, 7), '#f8fafc'),
+  tophat: P('M4 26 h32 v3 h-32 Z', '#111827') + P('M11 4 h18 v22 h-18 Z', '#111827') + P('M11 20 h18 v3 h-18 Z', '#dc2626'),
+  flowercrown: P('M3 22 C12 28 28 28 37 22 L37 24 C28 30 12 30 3 24 Z', '#16a34a') + P(DOT(9, 21, 4), '#f9a8d4') + P(DOT(17, 24, 4), '#fde047') + P(DOT(25, 24, 4), '#ffffff') + P(DOT(32, 21, 4), '#c4b5fd'),
+  tiedye: P(TEE, '#f472b6') + P(DOT(20, 18, 7), '#fde047') + P(DOT(20, 18, 4), '#60a5fa'),
+  football: P(TEE, '#16a34a') + '<text x="20" y="25" text-anchor="middle" font-family="DM Sans,Arial,sans-serif" font-weight="800" font-size="11" fill="#f8fafc">10</text>',
+  denim: P(TEE, '#3b6ea5') + P('M15 13 h5 v5 h-5 Z M21 13 h5 v5 h-5 Z', '#f59e0b'),
+  puffer: P(TEE, '#0ea5e9') + P('M12 13 h16 v2 h-16 Z M12 19 h16 v2 h-16 Z M12 25 h16 v2 h-16 Z', '#0369a1'),
+  bandana: P('M6 6 L34 6 L20 26 Z', '#dc2626') + P(DOT(14, 10, 1.6) + ' ' + DOT(20, 13, 1.6) + ' ' + DOT(26, 10, 1.6) + ' ' + DOT(20, 19, 1.6), '#ffffff'),
+  medal: P('M12 2 L18 16 L22 16 L16 2 Z', '#2563eb') + P('M28 2 L22 16 L18 16 L24 2 Z', '#dc2626') + P(DOT(20, 22, 8), '#fbbf24') + '<text x="20" y="26" text-anchor="middle" font-family="DM Sans,Arial,sans-serif" font-weight="800" font-size="10" fill="#7c4a03">1</text>',
+  pearls: P(DOT(8, 8, 2.6) + ' ' + DOT(11, 14, 2.6) + ' ' + DOT(15, 19, 2.6) + ' ' + DOT(20, 21, 2.6) + ' ' + DOT(25, 19, 2.6) + ' ' + DOT(29, 14, 2.6) + ' ' + DOT(32, 8, 2.6), '#fdf8f2'),
+  receipt: P('M13 2 h14 v28 l-2.3 -2 l-2.3 2 l-2.3 -2 l-2.3 2 l-2.3 -2 l-2.5 2 Z', '#fafaf9') + P('M16 7 h8 v2 h-8 Z M16 12 h6 v2 h-6 Z M16 17 h8 v2 h-8 Z', '#a8a29e'),
+  icecream: P('M14 15 L26 15 L20 31 Z', '#d6a061') + P(DOT(20, 12, 6.5), '#f9a8d4') + P(DOT(20, 5, 5), '#a7f3d0'),
+  coffee: P('M12 6 h16 l-2 24 h-12 Z', '#f8fafc') + P('M12.8 14 h14.4 l-0.6 8 h-13.2 Z', '#92400e') + P('M11 3 h18 v4 h-18 Z', '#1f2937'),
+  piggy: P('M6 18 C6 10 14 7 21 7 C29 7 34 12 34 18 C34 25 28 28 20 28 C12 28 6 25 6 18 Z', '#f9a8d4') + P('M30 14 h6 v7 h-6 Z', '#f472b6') + P('M17 6 h7 v2 h-7 Z', '#111827') + P(DOT(26, 14, 1.4), '#111827'),
+  phone: P('M13 2 h14 a3 3 0 0 1 3 3 v22 a3 3 0 0 1 -3 3 h-14 a3 3 0 0 1 -3 -3 v-22 a3 3 0 0 1 3 -3 Z', '#111827') + P('M12.5 6 h15 v19 h-15 Z', '#0b1220') + P('M14 20 L18 15 L21 18 L26 11', '#0b1220') + '<path d="M14 20 L18 15 L21 18 L26 11" fill="none" stroke="#34d399" stroke-width="2"/>',
+  skateboard: P('M14 3 h12 a4 4 0 0 1 4 4 v18 a4 4 0 0 1 -4 4 h-12 a4 4 0 0 1 -4 -4 v-18 a4 4 0 0 1 4 -4 Z', '#a78bfa') + P(DOT(12, 8, 2.4) + ' ' + DOT(28, 8, 2.4) + ' ' + DOT(12, 24, 2.4) + ' ' + DOT(28, 24, 2.4), '#fde68a'),
+  guitar: P(DOT(16, 23, 8) + ' ' + DOT(20, 15, 6), '#c2763a') + P('M21 2 h4 v14 h-4 Z', '#3f2a1d') + P(DOT(17, 21, 2.4), '#1c1008'),
+  tote: P('M8 12 h24 v18 h-24 Z', '#ece4d4') + '<path d="M14 12 C14 4 26 4 26 12" fill="none" stroke="#ece4d4" stroke-width="2.4"/>' + '<text x="20" y="24" text-anchor="middle" font-family="DM Sans,Arial,sans-serif" font-weight="800" font-size="6.5" fill="#10b981">STASH</text>',
+  hearts: P('M10 22 C2 16 4 9 10 12 C16 9 18 16 10 22 Z M30 22 C22 16 24 9 30 12 C36 9 38 16 30 22 Z', '#ef4444') + P('M17 13 h6 v2 h-6 Z', '#ef4444'),
+  goggles: P('M3 11 h34 a3 3 0 0 1 3 3 v4 a3 3 0 0 1 -3 3 h-34 Z', '#2563eb') + P('M6 9 h28 a4 4 0 0 1 4 4 v6 a4 4 0 0 1 -4 4 h-28 a4 4 0 0 1 -4 -4 v-6 a4 4 0 0 1 4 -4 Z', '#111827') + P('M8 11 h24 v10 h-24 Z', '#f97316'),
+  beads: P(DOT(8, 16, 3.2), '#f472b6') + P(DOT(14, 22, 3.2), '#fde047') + P(DOT(20, 24, 3.2), '#60a5fa') + P(DOT(26, 22, 3.2), '#34d399') + P(DOT(32, 16, 3.2), '#a78bfa') + P(DOT(20, 8, 3.2), '#fb923c'),
+  fitband: P('M15 1 h10 v30 h-10 Z', '#1f2937') + P('M13 11 h14 v10 h-14 Z', '#0b0f19') + P(DOT(24, 13, 1.4), '#34d399')
+};
+const svgIcon = (id) => `<svg viewBox="0 0 40 32" aria-hidden="true">${ICON[id] || ''}</svg>`;
+
+const LIFE = [
+  { id: 'baby', stage: 'baby', life: 'ok', name: 'Baby', sub: 'Start', tag: 'Stage 1 · Baby', cls: '', batt: [1, 'Charged today'], text: 'Stash is born. Everyone starts as a tiny pod with a screen face and little feet.' },
+  { id: 'kid', stage: 'kid', life: 'ok', name: 'Kid', sub: '300 pts', tag: 'Stage 2 · 300 points', cls: '', batt: [1, 'Charged today'], text: 'Logging spending every day earns points. At 300, Stash grows a body, arms and legs.' },
+  { id: 'teen', stage: 'teen', life: 'ok', name: 'Teen', sub: '1,000 pts', tag: 'Stage 3 · 1,000 points', cls: '', batt: [1, 'Charged today'], text: 'Ear pods and an antenna. Teen Stash waves at you when you open the app.' },
+  { id: 'grown', stage: 'grown', life: 'ok', name: 'Grown', sub: '2,500 pts', tag: 'Stage 4 · 2,500 points', cls: '', batt: [1, 'Charged today'], text: 'Fully grown, with a glowing antenna and a chest light. Spending points never shrinks Stash.' },
+  { id: 'low', stage: 'grown', life: 'low', name: 'Low', sub: '2 days', tag: 'No log for 2 days', cls: 'warn', batt: [.6, '60%'], text: 'Logging charges Stash. Two days without a log and the battery runs low. Stash gets sleepy.' },
+  { id: 'glitch', stage: 'grown', life: 'glitch', name: 'Glitch', sub: '4 days', tag: 'No log for 4 days', cls: 'warn', batt: [.3, '30%'], text: 'The screen starts to glitch. The app sends you a nudge.' },
+  { id: 'critical', stage: 'grown', life: 'critical', name: 'Critical', sub: '6 days', tag: 'No log for 6 days', cls: 'bad', batt: [.06, '5%'], text: 'Cracked screen and sparks. This is your last warning.' },
+  { id: 'dead', stage: 'grown', life: 'dead', name: 'Shut down', sub: '7 days', tag: 'No log for 7 days', cls: 'bad', batt: [0, 'Empty'], text: 'Stash ran out of battery and shut down. A flower grows out of the cracked screen.' }
+];
+const LIFE_IDX = Object.fromEntries(LIFE.map((l, i) => [l.id, i]));
+const SLOT_FOCUS = { hat: 'head', glasses: 'head', top: 'body', neck: 'body', bag: 'body', hand: 'body', watch: 'body', back: 'back' };
+
+const EMPTY = { hat: null, top: null, neck: null, hand: null, back: null, bag: null, glasses: null, watch: null };
+const DEFAULT_LOOK = { colour: 'cloud', led: 'green', face: 'dots', wear: { ...EMPTY, hat: 'bow', hand: 'matcha' } };
+function loadLook() {
+  try { const v = JSON.parse(localStorage.getItem('stash-pet-look-v2') || 'null'); if (v && v.wear) { const wear = { ...EMPTY, ...v.wear }; Object.keys(wear).forEach((s) => { if (wear[s] && !(ITEMS[s] || []).some((it) => it.id === wear[s])) wear[s] = null; }); const look = { ...DEFAULT_LOOK, ...v, wear }; if (!FACES.some((f) => f.id === look.face)) look.face = DEFAULT_LOOK.face; return look; } } catch (e) {}
+  return JSON.parse(JSON.stringify(DEFAULT_LOOK));
+}
+const ui = { ...loadLook(), life: 'grown', mood: 'happy', tab: 'life', slot: 'hat', playing: false };
+const saveLook = () => { try { localStorage.setItem('stash-pet-look-v2', JSON.stringify({ colour: ui.colour, led: ui.led, face: ui.face, wear: ui.wear })); } catch (e) {} };
+const lifeDef = () => LIFE[LIFE_IDX[ui.life]];
+const stage = () => lifeDef().stage;
+const isDecay = () => ['low', 'glitch', 'critical'].includes(lifeDef().life);
+const lookMsg = () => ({ colour: ui.colour, led: ui.led, face: ui.face, wear: ui.wear });
+const sendLook = (o = {}) => S.handle({ type: 'look', look: lookMsg(), ...o });
+const sendStatus = (quiet) => S.handle({ type: 'status', status: { stage: stage(), life: lifeDef().life, mood: ui.mood }, quiet: !!quiet });
+let soundOn = true; try { soundOn = localStorage.getItem('stash-pet-sound') !== 'off'; } catch (e) {}
+S.handle({ type: 'init', look: lookMsg(), status: { stage: stage(), life: lifeDef().life, mood: ui.mood }, sound: soundOn });
+
+window.__stashUi = (msg) => {
+  if (msg.type === 'ready') { $('#loading').classList.add('done'); track('pet_ready', { ms: msg.ms }); }
+  else if (msg.type === 'error') { $('#loading').innerHTML = '<div>Your browser has 3D switched off, so Stash can\'t show here.</div>'; track('pet_load_failed', { reason: msg.reason }); }
+  else if (msg.type === 'tap') { track('pet_tapped', { part: msg.part, stage: ui.life }); try { navigator.vibrate && navigator.vibrate(8); } catch (e) {} if (ui.life === 'dead' && ui.tab !== 'life') toast('Stash is shut down. Open Life and tap Reboot.'); }
+  else if (msg.type === 'track') track(msg.name, msg.props);
+};
+(window.__stashEvents || []).splice(0).forEach((m) => window.__stashUi(m));
+
+function setLife(id, o = {}) {
+  if (ui.life === id && !o.force) return;
+  ui.life = id; if (id === 'dead') ui.mood = 'happy';
+  sendStatus(o.quiet);
+  renderHud(); renderPanel();
+}
+let playTimer = null;
+function playLife() {
+  stopPlay(false); ui.playing = true; ui.mood = 'happy'; hideAsk();
+  track('pet_life_played'); track('pet_life_stage_viewed', { stage: 'baby', source: 'playback' });
+  ui.life = 'baby'; sendStatus(true); S.handle({ type: 'fx', name: 'surprise' }); renderHud(); renderPanel();
+  const order = LIFE.map((l) => l.id); let i = 0;
+  const next = () => { i++; if (i >= order.length) { ui.playing = false; renderPanel(); track('pet_life_finished'); showAsk(); return; } setLife(order[i]); track('pet_life_stage_viewed', { stage: order[i], source: 'playback' }); playTimer = setTimeout(next, order[i] === 'grown' ? 3800 : 3300); };
+  playTimer = setTimeout(next, 3000);
+}
+function stopPlay(render = true) { if (playTimer) clearTimeout(playTimer); playTimer = null; ui.playing = false; if (render) renderPanel(); }
+
+const bodyEl = $('#body'), primary = $('#primary'), secondary = $('#secondary'), noteEl = $('#note');
+function renderHud() {
+  const L = lifeDef(); const st = stage();
+  const stageNames = { baby: ['Baby', 'Start'], kid: ['Kid', '300 points'], teen: ['Teen', '1,000 points'], grown: ['Grown', '2,500 points'] };
+  $('#stageName').textContent = ui.life === 'dead' ? 'Shut down' : stageNames[st][0];
+  $('#stageSub').textContent = ui.life === 'dead' ? '' : stageNames[st][1];
+  const [lvl, label] = L.batt; const fillEl = $('#battFill');
+  fillEl.setAttribute('width', String(Math.max(0, 22 * lvl)));
+  fillEl.setAttribute('fill', lvl <= 0.1 ? '#f87171' : lvl <= 0.35 ? '#fbbf24' : '#34d399');
+  $('#battText').textContent = label;
+  $('#capTag').textContent = L.tag; $('#capTag').className = 'tag ' + (L.cls || '');
+  $('#capText').textContent = L.text;
+  $('#caption').classList.toggle('hide', ui.tab !== 'life' || !$('#ask').hidden);
+}
+function lifeTab() {
+  const step = (l) => `<button class="step ${l.cls}" type="button" data-life="${l.id}" aria-pressed="${ui.life === l.id}"><span class="sn">${esc(l.name)}</span><span class="ss">${esc(l.sub)}</span></button>`;
+  const alive = ui.life !== 'dead' && !isDecay();
+  const moods = [['happy', 'Happy', 'On budget'], ['worried', 'Worried', 'Over budget'], ['cheer', 'Cheering', 'Hit a goal']];
+  return `<p class="intro">Tap a stage, or play Stash's whole life from Baby to shut down.</p>
+    <div class="label">Growing up</div><div class="life-grid">${LIFE.slice(0, 4).map(step).join('')}</div>
+    <div class="label">If you stop logging</div><div class="life-grid">${LIFE.slice(4).map(step).join('')}</div>
+    <div class="label">Mood comes from your money</div>
+    <div class="chips" style="margin-bottom:4px">${moods.map(([id, n, s]) => `<button class="chip" type="button" data-mood="${id}" aria-pressed="${ui.mood === id && alive}" ${alive ? '' : 'disabled'}>${n}<span style="color:var(--muted);font-size:12px">${s}</span></button>`).join('')}</div>`;
+}
+function wearTab() {
+  const slotChips = SLOTS.map(([id, n]) => `<button class="chip" type="button" data-slot="${id}" aria-pressed="${ui.slot === id}">${n}${ui.wear[id] ? '<span class="on" aria-hidden="true"></span>' : ''}</button>`).join('');
+  const items = ITEMS[ui.slot].map((it) => { const on = ui.wear[ui.slot] === it.id; return `<button class="item" type="button" data-wear="${ui.slot}:${it.id}" aria-pressed="${on}" aria-label="${esc(it.name)}${on ? ', wearing' : ''}, ${it.price} points in the app"><span class="ic">${svgIcon(it.id)}</span><span class="nm">${esc(it.name)}</span><span class="pr">${on ? 'Wearing' : ptsLabel(it.price)}</span></button>`; }).join('');
+  return `<p class="intro">Free to try here. In the app, good money habits earn the points.</p><div class="chips" role="group" aria-label="Slots">${slotChips}</div><div class="grid">${items}</div>`;
+}
+function colourTab() {
+  return `<p class="intro">The colour of Stash's shell. Gold dot means it costs points in the app.</p><div class="grid">${SHELLS.map((s) => { const on = ui.colour === s.id; return `<button class="item" type="button" data-colour="${s.id}" aria-pressed="${on}" aria-label="${esc(s.name)}${on ? ', in use' : ''}">${s.price ? '<span class="gd" aria-hidden="true"></span>' : ''}<span class="ic"><span class="swatch" style="background:radial-gradient(circle at 35% 30%, #ffffff 0%, ${s.shell} 38%, ${s.shade} 100%)"></span></span><span class="nm">${esc(s.name)}</span><span class="pr">${on ? 'In use' : ptsLabel(s.price)}</span></button>`; }).join('')}</div>`;
+}
+function faceTab() {
+  return `<p class="intro">Stash's everyday face. Moods and warnings take over when they need to.</p><div class="grid faces">${FACES.map((f) => { const on = ui.face === f.id; return `<button class="item" type="button" data-face="${f.id}" aria-pressed="${on}" aria-label="${esc(f.name)} face${on ? ', in use' : ''}">${f.price ? '<span class="gd" aria-hidden="true"></span>' : ''}<span class="ic" style="height:46px"><canvas class="facec" width="128" height="87" data-facethumb="${f.id}"></canvas></span><span class="nm">${esc(f.name)}</span><span class="pr">${on ? 'In use' : ptsLabel(f.price)}</span></button>`; }).join('')}</div>`;
+}
+function lightTab() {
+  return `<p class="intro">The light for Stash's eyes, mouth and antenna. Amber and red are kept for warnings.</p><div class="grid">${LEDS.map((l) => { const on = ui.led === l.id; return `<button class="item" type="button" data-led="${l.id}" aria-pressed="${on}" aria-label="${esc(l.name)} light${on ? ', in use' : ''}">${l.price ? '<span class="gd" aria-hidden="true"></span>' : ''}<span class="ic"><span class="ledsw" style="background:${l.hex};box-shadow:0 0 14px 3px ${l.hex}88, inset 0 0 0 3px rgba(255,255,255,.35)"></span></span><span class="nm">${esc(l.name)}</span><span class="pr">${on ? 'In use' : ptsLabel(l.price)}</span></button>`; }).join('')}</div>`;
+}
+function renderPanel() {
+  document.querySelectorAll('.tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === ui.tab)));
+  const keep = bodyEl.scrollTop;
+  bodyEl.innerHTML = { life: lifeTab, wear: wearTab, colour: colourTab, face: faceTab, light: lightTab }[ui.tab]();
+  bodyEl.scrollTop = keep; bodyEl.setAttribute('aria-labelledby', 'tab-' + ui.tab);
+  const ledHex = (LEDS.find((l) => l.id === ui.led) || LEDS[0]).hex;
+  bodyEl.querySelectorAll('canvas[data-facethumb]').forEach((cv) => S.drawFace(cv.getContext('2d'), cv.width, cv.height, { expr: cv.dataset.facethumb, col: ledHex, glow: 0.8, t: 1.3 }));
+  const chip = bodyEl.querySelector('.chip[aria-pressed="true"][data-slot]'); if (chip) chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  primary.className = 'primary'; noteEl.hidden = true; secondary.hidden = true;
+  if (ui.tab === 'life') {
+    if (ui.playing) primary.textContent = 'Pause';
+    else if (ui.life === 'dead') { primary.textContent = 'Reboot Stash'; primary.className = 'primary dead'; noteEl.hidden = false; noteEl.textContent = 'In the app a reboot costs all your points. Stash goes back to Baby and keeps its clothes.'; }
+    else if (isDecay()) { primary.textContent = 'Log spending to charge Stash'; noteEl.hidden = false; noteEl.textContent = 'Logging today\'s spending charges the battery back to full.'; }
+    else primary.textContent = "Play Stash's life";
+  } else { primary.textContent = 'Surprise me'; secondary.hidden = false; secondary.textContent = 'Take it all off'; }
+  renderHud();
+}
+let toastTimer = null;
+function toast(msg) { const el = $('#toast'); el.textContent = msg; el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 2600); }
+function growIfBaby() { if (stage() === 'baby') { setLife('kid'); toast('Stash grew up to Kid to wear this. Babies only wear hats and glasses.'); } }
+
+$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('.tab'); if (!b) return; hideAsk(); ui.tab = b.dataset.tab; track('pet_tab_opened', { tab: ui.tab }); renderPanel(); S.handle({ type: 'focus', kind: ui.tab === 'wear' ? SLOT_FOCUS[ui.slot] : (ui.tab === 'face' || ui.tab === 'light') ? 'head' : 'all' }); });
+bodyEl.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b || b.disabled) return; S.handle({ type: 'touch' });
+  const d = b.dataset;
+  if (d.life) { S.handle({ type: 'focus', kind: 'all' }); stopPlay(false); track('pet_life_stage_viewed', { stage: d.life, source: 'tap' }); setLife(d.life); return; }
+  if (d.mood) { ui.mood = d.mood; sendStatus(false); renderPanel(); return; }
+  if (d.slot) { ui.slot = d.slot; S.handle({ type: 'focus', kind: SLOT_FOCUS[d.slot] }); renderPanel(); return; }
+  if (d.wear) { const [slotId, id] = d.wear.split(':'); const on = ui.wear[slotId] === id; ui.wear[slotId] = on ? null : id; if (!on) { track('pet_item_worn', { slot: slotId, item: id, price: priceOf(ITEMS[slotId], id), stage: ui.life }); if (!BABY_OK.has(slotId)) growIfBaby(); } saveLook(); sendLook({ slot: slotId }); renderPanel(); return; }
+  if (d.colour) { ui.colour = d.colour; track('pet_colour_changed', { colour: d.colour, price: priceOf(SHELLS, d.colour), source: 'pick' }); saveLook(); sendLook({ kind: 'shell' }); renderPanel(); return; }
+  if (d.face) { ui.face = d.face; track('pet_face_changed', { face: d.face, price: priceOf(FACES, d.face), source: 'pick' }); if (ui.mood !== 'happy') { ui.mood = 'happy'; sendStatus(true); } saveLook(); sendLook({ kind: 'face' }); renderPanel(); return; }
+  if (d.led) { ui.led = d.led; track('pet_light_changed', { light: d.led, price: priceOf(LEDS, d.led), source: 'pick' }); saveLook(); sendLook({ kind: 'led' }); renderPanel(); return; }
+});
+primary.addEventListener('click', () => {
+  S.handle({ type: 'touch' });
+  if (ui.tab === 'life') {
+    if (ui.playing) return stopPlay();
+    if (ui.life === 'dead') { track('pet_rebooted'); ui.life = 'baby'; ui.mood = 'happy'; sendStatus(false); renderHud(); renderPanel(); setTimeout(() => toast('Stash is back as a Baby. Everything it wore is still here.'), 1900); return; }
+    if (isDecay()) { track('pet_charged', { from: ui.life }); ui.life = 'grown'; ui.mood = 'cheer'; sendStatus(false); renderHud(); renderPanel(); setTimeout(() => { if (ui.mood === 'cheer') { ui.mood = 'happy'; sendStatus(true); renderPanel(); } }, 4200); return; }
+    return playLife();
+  }
+  if (ui.tab === 'colour') ui.colour = pick(SHELLS.filter((s) => s.id !== ui.colour)).id;
+  else if (ui.tab === 'face') ui.face = pick(FACES.filter((s) => s.id !== ui.face)).id;
+  else if (ui.tab === 'light') ui.led = pick(LEDS.filter((s) => s.id !== ui.led)).id;
+  else { const baby = stage() === 'baby'; SLOTS.forEach(([s]) => { ui.wear[s] = (baby && !BABY_OK.has(s)) ? ui.wear[s] : (Math.random() < (s === 'hat' || s === 'top' ? 0.85 : 0.45) ? pick(ITEMS[s]).id : null); }); if (Math.random() < 0.5) ui.colour = pick(SHELLS).id; if (Math.random() < 0.5) ui.led = pick(LEDS).id; }
+  track('pet_surprise_me', { tab: ui.tab, result: ui.tab === 'colour' ? ui.colour : ui.tab === 'face' ? ui.face : ui.tab === 'light' ? ui.led : SLOTS.map(([s]) => ui.wear[s]).filter(Boolean).join(',') });
+  saveLook(); sendLook({ quiet: true }); S.handle({ type: 'fx', name: 'surprise' }); renderPanel();
+});
+secondary.addEventListener('click', () => { Object.keys(ui.wear).forEach((k) => { ui.wear[k] = null; }); saveLook(); sendLook(); renderPanel(); });
+const ASK_KEY = 'stash-pet-daily-answer';
+function showAsk() { try { if (localStorage.getItem(ASK_KEY)) return; } catch (e) {} $('#caption').classList.add('hide'); $('#ask').hidden = false; track('pet_daily_check_shown'); }
+function hideAsk() { if ($('#ask').hidden) return; $('#ask').hidden = true; renderHud(); }
+$('#ask').addEventListener('click', (e) => { const b = e.target.closest('button[data-ans]'); if (!b) return; track('pet_daily_check_answered', { answer: b.dataset.ans }); try { localStorage.setItem(ASK_KEY, b.dataset.ans); } catch (err) {} hideAsk(); toast('Thanks. That helps us build Stash.'); });
+const syncSoundBtn = () => { $('#soundBtn').setAttribute('aria-pressed', String(soundOn)); $('#soundBtn').setAttribute('aria-label', soundOn ? 'Turn sound off' : 'Turn sound on'); $('#soundWave').toggleAttribute('hidden', !soundOn); $('#soundX').toggleAttribute('hidden', soundOn); };
+$('#soundBtn').addEventListener('click', () => { soundOn = !soundOn; try { localStorage.setItem('stash-pet-sound', soundOn ? 'on' : 'off'); } catch (e) {} S.handle({ type: 'sound', on: soundOn }); syncSoundBtn(); });
+syncSoundBtn();
+$('#c').addEventListener('pointerdown', () => $('#hint').classList.add('gone'), { once: true });
+setTimeout(() => $('#hint').classList.add('gone'), 9000);
+if (/[?&]debug=clip\b/.test(location.search)) { window.stashClip = () => S.debug.clipReport('all'); window.stashClipSweep = (o) => S.debug.clipSweep(o); } // this moment / everything (slow)
+renderPanel();
+})();
+</script>
+</body></html>

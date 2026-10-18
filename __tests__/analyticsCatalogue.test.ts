@@ -283,6 +283,17 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
         prompt_id: 'R local_id',
         how: 'R enum',
     },
+    stash_opened: { stage: 'R enum', battery: 'R enum', points: 'R int 0-1000000', first: 'O bool' },
+    stash_points_earned: { reason: 'R enum', points: 'R int 0-10000' },
+    stash_item_bought: { kind: 'R enum', item_id: 'R code 24', cost_points: 'R int 0-100000', stage: 'R enum' },
+    stash_tab_opened: { tab: 'R enum' },
+    stash_tapped: { part: 'R enum' },
+    stash_battery_state: { battery: 'R enum', days: 'R int 0-7' },
+    stash_shut_down: { reboots: 'R int 0-1000' },
+    stash_rebooted: { points_lost: 'R int 0-1000000', reboots: 'R int 1-1000' },
+    stash_gym: { stage: 'R enum', workout: 'R enum', meals_out: 'R int 0-200' },
+    stash_bot_nudge_shown: { nudge: 'R enum', reaction: 'R enum' },
+    stash_bot_nudge_tapped: { nudge: 'R enum', reaction: 'R enum' },
 };
 
 /** The enums §A.2/§A.3 spell out inline for one event (literal design values). */
@@ -310,6 +321,10 @@ const EXPECTED_INLINE_ENUMS: Record<string, readonly string[]> = {
     'expense_record_changed.direction': ['expense', 'income', 'transfer', 'unknown'],
     'expense_record_changed.fields': ['amount', 'name', 'category', 'date', 'budget_exclusion', 'direction'],
     'expense_record_changed.amount_change': ['same', 'down_small', 'down_large', 'up_small', 'up_large', 'decimal_slip'],
+    'stash_bot_nudge_shown.nudge': ['log_today', 'hungry', 'bill_tomorrow', 'over_budget', 'goal_close', 'streak', 'late_night', 'hello'],
+    'stash_bot_nudge_shown.reaction': ['peekIn', 'wave', 'point', 'celebrate', 'worried', 'sleepy', 'nudge'],
+    'stash_bot_nudge_tapped.nudge': ['log_today', 'hungry', 'bill_tomorrow', 'over_budget', 'goal_close', 'streak', 'late_night', 'hello'],
+    'stash_bot_nudge_tapped.reaction': ['peekIn', 'wave', 'point', 'celebrate', 'worried', 'sleepy', 'nudge'],
     'offline_record_resolved.origin': [
         'qe_offline',
         'qe_net_fallback',
@@ -341,6 +356,10 @@ const EXPECTED_INLINE_ENUMS: Record<string, readonly string[]> = {
     'feedback_prompt_shown.question': ['intent', 'discovery'],
     'feedback_prompt_shown.placement': ['post_expense_save'],
     'feedback_prompt_dismissed.how': ['not_now', 'ignored_timeout', 'navigated_away', 'backgrounded', 'undo'],
+    'stash_points_earned.reason': ['welcome', 'daily_log', 'goal_deposit', 'week_under_budget'],
+    'stash_tab_opened.tab': ['today', 'wear', 'colour', 'face', 'light'],
+    'stash_tapped.part': ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'],
+    'stash_gym.workout': ['weights', 'bench', 'pilates', 'treadmill', 'star_jumps'],
 };
 
 function describeProp(p: PropSpec): string {
@@ -352,7 +371,7 @@ function describeProp(p: PropSpec): string {
 }
 
 describe('(a) catalogue integrity', () => {
-    it('is schema 2 with exactly the 14 events of final_design.md §A.2/§A.3', () => {
+    it('is schema 2 with exactly the 25 events of final_design.md §A.2/§A.3/§A.3b', () => {
         expect(ANALYTICS_SCHEMA).toBe(2);
         expect(NAMES).toEqual([
             'expense_journey_started',
@@ -369,6 +388,17 @@ describe('(a) catalogue integrity', () => {
             'feedback_prompt_shown',
             'feedback_prompt_answered',
             'feedback_prompt_dismissed',
+            'stash_opened',
+            'stash_points_earned',
+            'stash_item_bought',
+            'stash_tab_opened',
+            'stash_tapped',
+            'stash_battery_state',
+            'stash_shut_down',
+            'stash_rebooted',
+            'stash_gym',
+            'stash_bot_nudge_shown',
+            'stash_bot_nudge_tapped',
         ]);
         expect(new Set(NAMES).size).toBe(NAMES.length);
     });
