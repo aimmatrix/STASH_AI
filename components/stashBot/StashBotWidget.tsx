@@ -34,21 +34,12 @@ import { cleanLook, type StashLife, type StashLook, type StashMood, type StashSt
 import { STASH_PET_DEMO } from '../../lib/stashPet/demoServer';
 import { moodFromHabits, type StashHabits } from '../../lib/stashPet/habits';
 import { useInViewport, type ViewportSource } from '../../hooks/useInViewport';
+import { useStashBotNudge, type StashBotReaction } from '../../hooks/useStashBotNudge';
 import { QUIET } from '../dashboard/QuietCard';
 import { Pressable } from '../Pressable';
 import { canShowStash3D, StashScene, type StashSceneHandle } from '../stashPet/StashScene';
 import { StashFlat } from '../stashPet/StashFlat';
 import { Text } from '../Text';
-
-// ── Shared contract with lib/stashBot/nudges.ts (built in parallel) ──────────
-export type StashBotReaction = 'peekIn' | 'wave' | 'point' | 'celebrate' | 'worried' | 'sleepy' | 'nudge';
-export interface StashBotNudge {
-    id: string;
-    reaction: StashBotReaction;
-    line: string;
-    cta?: { label: string; route: string };
-    analyticsKey: string;
-}
 
 // ── What the Stash screen last knew about the bot (read-only) ────────────────
 // The same per-user cache hooks/useStashPet.ts writes. Reading it costs no
@@ -104,56 +95,24 @@ function useCachedStashPet(): CachedStashPet | null {
     return pet;
 }
 
-// ── Local stand-in for lib/stashBot/nudges.ts until that PR lands ────────────
-// Same names and shape; swap these two for the real import.
-export function pickStashBotNudge(input: Pick<CachedStashPet, 'life' | 'loggedToday'>): StashBotNudge | null {
-    // Lines the Stash screen already uses, so the stand-in is translated everywhere.
-    const log = { label: 'Log expense', route: '/quick-expense' };
-    if (input.life === 'dead') return { id: 'dead', reaction: 'sleepy', line: 'Nothing was logged for 7 days, so Stash Bot ran out of battery.', cta: { label: 'Reboot Stash Bot', route: '/stash' }, analyticsKey: 'stub_dead' };
-    if (input.life === 'critical') return { id: 'critical', reaction: 'worried', line: 'Log today or Stash Bot dies tomorrow. If it dies, it’s gone for good.', cta: log, analyticsKey: 'stub_critical' };
-    if (input.life === 'low' || input.life === 'glitch') return { id: 'sleepy', reaction: 'sleepy', line: 'Stash Bot is sleepy. Log today to charge it.', cta: log, analyticsKey: 'stub_low' };
-    if (!input.loggedToday) return { id: 'log', reaction: 'point', line: 'Log today’s spending to earn 10 points.', cta: log, analyticsKey: 'stub_log' };
-    return null;
-}
-
-function useStashBotNudge(): StashBotNudge | null {
-    const pet = useCachedStashPet();
-    return useMemo(() => (pet ? pickStashBotNudge(pet) : null), [pet]);
-}
-
 // ── Scene adapter ────────────────────────────────────────────────────────────
-// The scene terminal adds `widget` and `react` messages and a `reactionDone`
-// event. Until StashSceneHandle exposes send(), reactions fall back to the
-// scene's existing one-off effects and every message is logged in dev.
+// stash-pet/scene.js Widget mode, through StashScene's widget(), react() and
+// pause(). The scene mirrors itself for right-to-left cards, so the bot still
+// points at the button.
 export type StashBotSceneMessage =
     | { type: 'widget'; on: boolean }
     | { type: 'react'; name: StashBotReaction; id: string }
     | { type: 'pause'; on: boolean };
 
-const FX_FALLBACK: Record<StashBotReaction, string | null> = {
-    peekIn: 'surprise', wave: 'wave', point: 'wave', celebrate: 'cheer', worried: 'shake', sleepy: null, nudge: 'buzz',
-};
-
-type SendableHandle = StashSceneHandle & { send?: (msg: Record<string, unknown>) => void };
-
-/** True once the scene accepts the widget messages directly. */
-export function sceneSpeaksWidget(handle: StashSceneHandle | null): boolean {
-    return typeof (handle as SendableHandle | null)?.send === 'function';
-}
-
 export function sendStashBotScene(handle: StashSceneHandle | null, msg: StashBotSceneMessage): void {
-    if (__DEV__) console.log('[StashBotWidget] scene', JSON.stringify(msg));
     if (!handle) return;
-    const h = handle as SendableHandle;
-    if (typeof h.send === 'function') { h.send(msg); return; }
-    if (msg.type === 'react') {
-        const fx = FX_FALLBACK[msg.name];
-        if (fx) handle.fx(fx);
-    }
+    if (msg.type === 'widget') handle.widget(msg.on, I18nManager.isRTL);
+    else if (msg.type === 'react') handle.react(msg.name, msg.id);
+    else handle.pause(msg.on);
 }
 
-// How long each reaction takes when nothing reports it finished (flat, or a
-// scene without reactionDone). A scene that reports it gets a generous backstop.
+// How long each flat reaction takes. The 3D scene always answers reactionDone,
+// so it only gets a generous backstop.
 const REACTION_MS: Record<StashBotReaction, number> = {
     peekIn: 700, wave: 1100, point: 1000, celebrate: 1300, worried: 1000, sleepy: 1400, nudge: 800,
 };
@@ -225,7 +184,7 @@ export interface StashBotWidgetProps {
 export function StashBotWidget({ viewport }: StashBotWidgetProps) {
     const router = useRouter();
     const pet = useCachedStashPet();
-    const nudge = useStashBotNudge();
+    const { nudge, markShown, markTapped } = useStashBotNudge();
     const reduceMotion = useReducedMotion();
     const { fontScale } = useWindowDimensions();
     const stacked = fontScale >= 1.3; // large text: the button goes under the line
@@ -261,7 +220,7 @@ export function StashBotWidget({ viewport }: StashBotWidgetProps) {
         let wait = REACTION_MS[name];
         if (in3D) {
             sendStashBotScene(scene.current, { type: 'react', name, id });
-            if (sceneSpeaksWidget(scene.current)) wait = SCENE_DONE_BACKSTOP_MS;
+            wait = SCENE_DONE_BACKSTOP_MS;
         } else {
             if (__DEV__) console.log('[StashBotWidget] flat', JSON.stringify({ name, id }));
             flat.play(name);
@@ -278,6 +237,8 @@ export function StashBotWidget({ viewport }: StashBotWidgetProps) {
 
     const nudgeRef = useRef(nudge);
     nudgeRef.current = nudge;
+    const markShownRef = useRef(markShown);
+    markShownRef.current = markShown;
     // A 3D scene that is still booting plays the entry's reaction once it is ready.
     const waitingForScene = useRef(false);
     const sceneReadyRef = useRef(false);
@@ -290,6 +251,7 @@ export function StashBotWidget({ viewport }: StashBotWidgetProps) {
         stopReactions();
         const n = nudgeRef.current;
         queue.current = n ? [n.reaction] : ['peekIn', 'wave'];
+        if (n) markShownRef.current();
         if (mode.current.owns3D && !sceneReadyRef.current) { waitingForScene.current = true; return; }
         playNext();
     }, [playNext, stopReactions]);
@@ -325,16 +287,20 @@ export function StashBotWidget({ viewport }: StashBotWidgetProps) {
     }, [onReactionDone, playNext]);
 
     const openStash = useCallback(() => router.push('/stash' as Href), [router]);
-    const onCta = useCallback(() => {
-        const route = nudgeRef.current?.cta?.route;
-        if (route) router.push(route as Href);
-    }, [router]);
+    const onCta = useCallback((route: string) => {
+        if (nudgeRef.current?.cta?.route === route) markTapped(); // the gravestone's Reboot is not a nudge
+        router.push(route as Href);
+    }, [router, markTapped]);
 
     if (!pet) return null;
 
     const status = { stage: pet.stage, life: pet.life, mood: pet.mood };
-    const line = nudge?.line ?? 'You logged today, so Stash Bot is happy.';
-    const cta = nudge?.cta ?? null;
+    // No nudge: the bot died (lib/stashBot/nudges.ts has nothing for a gravestone),
+    // or it has said enough today. The card still says where things stand.
+    const line = nudge?.line
+        ?? (dead ? 'Nothing was logged for 7 days, so Stash Bot ran out of battery.'
+            : pet.loggedToday ? 'You logged today, so Stash Bot is happy.' : 'Log today’s spending to earn 10 points.');
+    const cta = nudge?.cta ?? (dead ? { label: 'Reboot Stash Bot', route: '/stash' } : null);
     const flatBot = <StashFlat look={pet.look} status={status} size={BOT_SIZE} />;
 
     return (
@@ -349,9 +315,8 @@ export function StashBotWidget({ viewport }: StashBotWidgetProps) {
                         testID="stash-bot-widget-open"
                     >
                         {show3D ? (
-                            // Taps and scrolls go to the card, not the WebView. In RTL the scene is
-                            // mirrored so the bot still faces and points towards the button.
-                            <View style={[styles.botFill, I18nManager.isRTL && styles.mirror]} pointerEvents="none" testID="stash-bot-3d">
+                            // Taps and scrolls go to the card, not the WebView.
+                            <View style={styles.botFill} pointerEvents="none" testID="stash-bot-3d">
                                 <StashScene
                                     ref={scene}
                                     look={pet.look}
@@ -370,7 +335,7 @@ export function StashBotWidget({ viewport }: StashBotWidgetProps) {
                 </View>
                 {cta ? (
                     <Pressable
-                        onPress={onCta}
+                        onPress={() => onCta(cta.route)}
                         style={[styles.cta, stacked && styles.ctaStacked]}
                         accessibilityRole="button"
                         hitSlop={6}
@@ -405,7 +370,6 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     botFill: { width: BOT_SIZE, height: BOT_SIZE },
-    mirror: { transform: [{ scaleX: -1 }] },
     cover: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0b1220' },
     line: {
         flex: 1,

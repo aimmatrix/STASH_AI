@@ -4,7 +4,8 @@
  * for a user who has a bot (the Stash screen's cache), wakes when seen, plays one
  * reaction per fresh entry and pauses the scene when it leaves. 3D only where the
  * build has react-native-webview, and only one scene on the dashboard; otherwise
- * (and for a dead bot) the flat bot with light Reanimated moves.
+ * (and for a dead bot) the flat bot with light Reanimated moves. The nudge itself
+ * comes from hooks/useStashBotNudge (tested in useStashBotNudge.test.tsx); here it is set by hand.
  */
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
@@ -13,7 +14,14 @@ import { DEFAULT_LOOK } from '../lib/stashPet/catalog';
 
 const mockPush = jest.fn();
 const mock3D = { current: false };
-const mockHandle = { fx: jest.fn(), focus: jest.fn(), requestFaceThumbs: jest.fn(), requestItemThumbs: jest.fn(), send: jest.fn() as jest.Mock | undefined };
+const mockHandle = {
+    fx: jest.fn(), focus: jest.fn(), requestFaceThumbs: jest.fn(), requestItemThumbs: jest.fn(),
+    widget: jest.fn(), react: jest.fn(), pause: jest.fn(),
+};
+type MockNudge = { id: string; reaction: string; line: string; cta?: { label: string; route: string }; analyticsKey: string };
+const mockNudge: { current: MockNudge | null } = { current: null };
+const mockMarkShown = jest.fn();
+const mockMarkTapped = jest.fn();
 const mockScenes: { onEvent: (e: object) => void }[] = [];
 const mockViewport: { opts: any; enter: (fresh?: boolean) => void; leave: () => void } = { opts: null, enter: () => {}, leave: () => {} };
 
@@ -24,6 +32,9 @@ jest.mock('@react-navigation/native', () => ({
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 jest.mock('../components/Text', () => ({ Text: require('react-native').Text }));
+jest.mock('../hooks/useStashBotNudge', () => ({
+    useStashBotNudge: () => ({ nudge: mockNudge.current, markShown: mockMarkShown, markTapped: mockMarkTapped }),
+}));
 jest.mock('react-native-reanimated', () => {
     const { View } = require('react-native');
     const id = (v: unknown) => v;
@@ -72,10 +83,19 @@ jest.mock('../hooks/useInViewport', () => ({
     },
 }));
 
-import { StashBotWidget, pickStashBotNudge } from '../components/stashBot/StashBotWidget';
+import { StashBotWidget } from '../components/stashBot/StashBotWidget';
 
 const pet = (over: Record<string, unknown> = {}) => JSON.stringify({ look: DEFAULT_LOOK, stage: 'kid', life: 'ok', dead: false, loggedToday: true, daysSinceLog: 0, habits: null, ...over });
-const sent = () => mockHandle.send!.mock.calls.map(([m]) => m);
+// Everything the card told the scene, in order, as the scene's own messages.
+const sent = () => {
+    const all = [
+        ...mockHandle.widget.mock.calls.map(([on], i) => ({ at: mockHandle.widget.mock.invocationCallOrder[i], m: { type: 'widget', on } })),
+        ...mockHandle.react.mock.calls.map(([name, id], i) => ({ at: mockHandle.react.mock.invocationCallOrder[i], m: { type: 'react', name, id } })),
+        ...mockHandle.pause.mock.calls.map(([on], i) => ({ at: mockHandle.pause.mock.invocationCallOrder[i], m: { type: 'pause', on } })),
+    ];
+    return all.sort((a, b) => a.at - b.at).map((x) => x.m as any);
+};
+const LOG_NUDGE: MockNudge = { id: 'log_today', reaction: 'nudge', line: 'Nothing logged yet today.', cta: { label: 'Scan a screenshot', route: '/scan-expenses' }, analyticsKey: 'log_today' };
 let log: jest.SpyInstance;
 const flatPlayed = () => log.mock.calls.filter(([tag]) => tag === '[StashBotWidget] flat').map(([, json]) => JSON.parse(json).name);
 
@@ -91,8 +111,8 @@ beforeEach(async () => {
     await AsyncStorage.clear();
     mockPush.mockClear();
     mock3D.current = false;
-    mockHandle.send = jest.fn();
-    mockHandle.fx.mockClear();
+    [mockHandle.fx, mockHandle.widget, mockHandle.react, mockHandle.pause, mockMarkShown, mockMarkTapped].forEach((f) => f.mockClear());
+    mockNudge.current = null;
     mockScenes.length = 0;
     mockEveryCard.length = 0;
     log = jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -120,18 +140,33 @@ describe('StashBotWidget', () => {
     });
 
     it('shows the nudge line and its one button; the button and the bot each open their route', async () => {
+        mockNudge.current = LOG_NUDGE;
         await mount(pet({ loggedToday: false }));
-        expect(screen.getByText('Log today’s spending to earn 10 points.')).toBeTruthy();
+        expect(screen.getByText('Nothing logged yet today.')).toBeTruthy();
+        expect(screen.getByText('Scan a screenshot')).toBeTruthy();
         fireEvent.press(screen.getByTestId('stash-bot-widget-cta'));
-        expect(mockPush).toHaveBeenLastCalledWith('/quick-expense');
+        expect(mockPush).toHaveBeenLastCalledWith('/scan-expenses');
+        expect(mockMarkTapped).toHaveBeenCalledTimes(1);
         fireEvent.press(screen.getByTestId('stash-bot-widget-open'));
         expect(mockPush).toHaveBeenLastCalledWith('/stash');
+        expect(mockMarkShown).not.toHaveBeenCalled(); // not seen yet
         act(() => mockViewport.enter(true));
-        expect(flatPlayed()).toEqual(['point']);
+        expect(flatPlayed()).toEqual(['nudge']);
+        expect(mockMarkShown).toHaveBeenCalledTimes(1);
+    });
+
+    it('capped for today: a status line without a button, and the hello reactions', async () => {
+        await mount(pet({ loggedToday: false }));
+        expect(screen.getByText('Log today’s spending to earn 10 points.')).toBeTruthy();
+        expect(screen.queryByTestId('stash-bot-widget-cta')).toBeNull();
+        act(() => mockViewport.enter(true));
+        expect(flatPlayed()).toEqual(['peekIn']);
+        expect(mockMarkShown).not.toHaveBeenCalled();
     });
 
     it('3D: mounts the scene on the first entry, plays the reaction once ready, pauses on leave', async () => {
         mock3D.current = true;
+        mockNudge.current = { ...LOG_NUDGE, reaction: 'point' };
         await mount(pet({ loggedToday: false }));
         expect(screen.queryByTestId('webview-scene')).toBeNull(); // nothing to boot until seen
         act(() => mockViewport.enter(true));
@@ -158,27 +193,19 @@ describe('StashBotWidget', () => {
         expect(sent().filter((m) => m.type === 'react').map((m) => m.name)).toEqual(['peekIn', 'wave']);
     });
 
-    it('3D before the scene speaks the widget contract: reactions fall back to its effects', async () => {
-        mock3D.current = true;
-        mockHandle.send = undefined;
-        await mount(pet());
-        act(() => mockViewport.enter(true));
-        act(() => mockScenes[mockScenes.length - 1].onEvent({ type: 'ready' }));
-        expect(mockHandle.fx).toHaveBeenLastCalledWith('surprise');
-        act(() => { jest.advanceTimersByTime(700); });
-        expect(mockHandle.fx).toHaveBeenLastCalledWith('wave');
-        expect(log.mock.calls.some(([tag, json]) => tag === '[StashBotWidget] scene' && json.includes('"type":"pause"'))).toBe(true);
-    });
 
     it('a dead bot is a flat gravestone that never reacts, even where 3D works', async () => {
         mock3D.current = true;
         await mount(pet({ dead: true, life: 'dead' }));
         expect(screen.getByText('gravestone')).toBeTruthy();
         expect(screen.getByText('Nothing was logged for 7 days, so Stash Bot ran out of battery.')).toBeTruthy();
+        fireEvent.press(screen.getByTestId('stash-bot-widget-cta'));
+        expect(mockPush).toHaveBeenLastCalledWith('/stash');
+        expect(mockMarkTapped).not.toHaveBeenCalled(); // Reboot is not a nudge
         act(() => { mockViewport.enter(true); jest.advanceTimersByTime(5000); });
         expect(screen.queryByTestId('webview-scene')).toBeNull();
         expect(flatPlayed()).toEqual([]);
-        expect(mockHandle.fx).not.toHaveBeenCalled();
+        expect(mockHandle.react).not.toHaveBeenCalled();
     });
 
     it('only one card on the dashboard ever gets the WebView', async () => {
@@ -190,14 +217,5 @@ describe('StashBotWidget', () => {
         act(() => mockEveryCard.forEach((c) => c.enter(true)));
         expect(screen.getAllByTestId('webview-scene')).toHaveLength(1);
         expect(screen.getAllByTestId('stash-bot-flat')).toHaveLength(1);
-    });
-});
-
-describe('pickStashBotNudge (local stand-in)', () => {
-    it('picks one thing to do, or nothing when the bot is fine', () => {
-        expect(pickStashBotNudge({ life: 'ok', loggedToday: true })).toBeNull();
-        expect(pickStashBotNudge({ life: 'ok', loggedToday: false })?.reaction).toBe('point');
-        expect(pickStashBotNudge({ life: 'critical', loggedToday: false })?.reaction).toBe('worried');
-        expect(pickStashBotNudge({ life: 'dead', loggedToday: false })?.cta?.route).toBe('/stash');
     });
 });
