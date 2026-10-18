@@ -30,6 +30,7 @@ import { resetSolonSwearingStore } from '../hooks/useSolonSwearing';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
+import { clearWidgetBot } from '../lib/widgetBot';
 import { clearStrategicAuditStorage } from '../lib/auditStorage';
 import { clearAllStatementScanData } from '../lib/statementScanStore';
 import { resetWebAuditSessionState } from '../lib/webAudit';
@@ -604,6 +605,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                         // Wipe the home/lock-screen widget so the previous
                         // account's money never lingers on a shared device.
                         clearWidgetSnapshot();
+                        clearWidgetBot();
                     } catch {
                         // Widgets are a mirror, never a dependency.
                     }
