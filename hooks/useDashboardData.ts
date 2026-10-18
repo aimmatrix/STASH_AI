@@ -4,6 +4,7 @@ import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { useExchangeRates } from '../lib/currencyAggregation';
 import { writeWidgetSnapshot } from '../lib/widgetSnapshot';
+import { writeWidgetBot } from '../lib/widgetBot';
 import { computeBankNetWorth, type BankNetWorthRow } from '../lib/bankNetWorth';
 import { hydrateRateCache, peekRates } from '../lib/exchangeRates';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
@@ -1208,6 +1209,12 @@ export function useDashboardData() {
                 subscriptions: (activeSubsRaw ?? []).filter(s => s.is_active !== false),
                 // Same ordinals BalanceHeader shows (it re-runs this after a live rename).
                 accounts: widgetAccountPages(disambiguateAccountLabels(safeToSpendPages)),
+            });
+            // The Stash Bot widget: its mood follows the same weekly figure (no money is passed).
+            if (currentUserIdRef.current === user.id && isCurrent()) void writeWidgetBot({
+                userId: user.id,
+                weekly: sts.weekly,
+                rows: [...((recentFeedRows ?? []) as RecentFeedRow[]), ...allTransactions],
             });
 
             // Yesterday's daily allowance for the hero's trend arrow (audit B7):

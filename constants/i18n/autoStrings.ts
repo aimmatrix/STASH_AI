@@ -105,6 +105,7 @@ import { PAYDAY_CATCH_UP_TRANSLATIONS } from './paydayCatchUpStrings';
 import { FEEDBACK_PROMPT_TRANSLATIONS } from './feedbackPromptStrings';
 import { ONBOARDING_IDENTITY_TRANSLATIONS } from './onboardingIdentityStrings';
 import { USERNAME_STEP_TRANSLATIONS } from './usernameStepStrings';
+import { WIDGET_BOT_TRANSLATIONS } from './widgetBotStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -413,6 +414,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Save screen and the optional username step after sign-up. Only new sources.
     Object.assign(table, ONBOARDING_IDENTITY_TRANSLATIONS[code]);
     Object.assign(table, USERNAME_STEP_TRANSLATIONS[code]);
+    // Stash Bot home screen widget (2026-10-18, lib/widgetBotMood.ts): the
+    // characters' lines and the days sub-lines. Only new sources.
+    Object.assign(table, WIDGET_BOT_TRANSLATIONS[code]);
     return table;
 }
 
