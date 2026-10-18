@@ -224,6 +224,8 @@ kind ∈ {shell, led, face, hat, top, neck, hand, back, bag, glasses, watch}.
 | `stash_shut_down` | The screen first showed a shut-down pet | R `reboots` int 0–1,000 | SDK uuid | Q4 (is 7 days too harsh) |
 | `stash_rebooted` | The server confirmed a reboot | R `points_lost` int 0–1,000,000, R `reboots` int 1–1,000 | SDK uuid | Q4/Q7 (do rebooted users return) |
 | `stash_gym` | The server confirmed a gym session (25 points, once a day) | R `stage`, R `workout` ∈ {weights, bench, pilates, treadmill, star_jumps}, R `meals_out` int 0–200 (eating-out count, last 14 days) | SDK uuid | Q3/Q5 (do people work off the habit, and does eating out fall) |
+| `stash_bot_nudge_shown` | The dashboard Stash Bot card showed a nudge (once per nudge per screen visit) | R `nudge` ∈ {log_today, hungry, bill_tomorrow, over_budget, goal_close, streak, late_night, hello}, R `reaction` ∈ {peekIn, wave, point, celebrate, worried, sleepy, nudge} | SDK uuid | Q5/Q7 (denominator for acting on nudges) |
+| `stash_bot_nudge_tapped` | The nudge button on the dashboard Stash Bot card was tapped | R `nudge` ∈ {log_today, hungry, bill_tomorrow, over_budget, goal_close, streak, late_night, hello}, R `reaction` ∈ {peekIn, wave, point, celebrate, worried, sleepy, nudge} | SDK uuid | Q5/Q7 (which nudges get acted on: keep, reword or cut) |
 
 ### A.4 Legacy events: additive properties (meaning unchanged)
 

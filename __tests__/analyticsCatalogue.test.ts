@@ -292,6 +292,8 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     stash_shut_down: { reboots: 'R int 0-1000' },
     stash_rebooted: { points_lost: 'R int 0-1000000', reboots: 'R int 1-1000' },
     stash_gym: { stage: 'R enum', workout: 'R enum', meals_out: 'R int 0-200' },
+    stash_bot_nudge_shown: { nudge: 'R enum', reaction: 'R enum' },
+    stash_bot_nudge_tapped: { nudge: 'R enum', reaction: 'R enum' },
 };
 
 /** The enums §A.2/§A.3 spell out inline for one event (literal design values). */
@@ -319,6 +321,10 @@ const EXPECTED_INLINE_ENUMS: Record<string, readonly string[]> = {
     'expense_record_changed.direction': ['expense', 'income', 'transfer', 'unknown'],
     'expense_record_changed.fields': ['amount', 'name', 'category', 'date', 'budget_exclusion', 'direction'],
     'expense_record_changed.amount_change': ['same', 'down_small', 'down_large', 'up_small', 'up_large', 'decimal_slip'],
+    'stash_bot_nudge_shown.nudge': ['log_today', 'hungry', 'bill_tomorrow', 'over_budget', 'goal_close', 'streak', 'late_night', 'hello'],
+    'stash_bot_nudge_shown.reaction': ['peekIn', 'wave', 'point', 'celebrate', 'worried', 'sleepy', 'nudge'],
+    'stash_bot_nudge_tapped.nudge': ['log_today', 'hungry', 'bill_tomorrow', 'over_budget', 'goal_close', 'streak', 'late_night', 'hello'],
+    'stash_bot_nudge_tapped.reaction': ['peekIn', 'wave', 'point', 'celebrate', 'worried', 'sleepy', 'nudge'],
     'offline_record_resolved.origin': [
         'qe_offline',
         'qe_net_fallback',
@@ -365,7 +371,7 @@ function describeProp(p: PropSpec): string {
 }
 
 describe('(a) catalogue integrity', () => {
-    it('is schema 2 with exactly the 23 events of final_design.md §A.2/§A.3/§A.3b', () => {
+    it('is schema 2 with exactly the 25 events of final_design.md §A.2/§A.3/§A.3b', () => {
         expect(ANALYTICS_SCHEMA).toBe(2);
         expect(NAMES).toEqual([
             'expense_journey_started',
@@ -391,6 +397,8 @@ describe('(a) catalogue integrity', () => {
             'stash_shut_down',
             'stash_rebooted',
             'stash_gym',
+            'stash_bot_nudge_shown',
+            'stash_bot_nudge_tapped',
         ]);
         expect(new Set(NAMES).size).toBe(NAMES.length);
     });
