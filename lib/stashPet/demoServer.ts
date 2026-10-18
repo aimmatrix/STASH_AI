@@ -93,9 +93,12 @@ export async function demoRpc(fn: string, args?: Row): Promise<Row> {
     }
     if (fn === 'stash_pet_reboot') {
         if (!pet.dead) return { ok: false, error: 'not_shut_down', ...state() };
-        const lost = pet.balance;
-        pet.balance = 0; pet.lifetime = 0; pet.dead = false; pet.days = 0; pet.reboots += 1;
-        return { ok: true, points_lost: lost, ...state() };
+        // Gone for good (20261017150000_stash_bot_soul.sql): every bought thing and the look go too.
+        const lost = pet.balance, kept = pet.owned.filter((k) => ALL_ITEMS.find((i) => itemKey(i) === k)?.founder);
+        const itemsLost = pet.owned.length - kept.length;
+        pet.balance = 0; pet.lifetime = 0; pet.dead = false; pet.days = 0; pet.reboots += 1; pet.owned = kept; pet.look = { wear: {} };
+        workouts.clear();
+        return { ok: true, points_lost: lost, items_lost: itemsLost, ...state() };
     }
     return { ok: false, error: 'unknown' };
 }

@@ -13,7 +13,7 @@
 
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Volume2, VolumeX } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Heart, Volume2, VolumeX } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,11 +23,16 @@ import { Pressable } from '../components/Pressable';
 import { Disclosure } from '../components/ui/Disclosure';
 import { Text } from '../components/Text';
 import { canShowStash3D, StashScene, type StashSceneHandle, type StashSceneEvent } from '../components/stashPet/StashScene';
+import { useStashBot, type BotSay } from '../hooks/useStashBot';
 import { useStashPet } from '../hooks/useStashPet';
+import { useProStatus } from '../context/ProStatusContext';
+import { canUseStashBot } from '../lib/stashBot/access';
+import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 import { track } from '../lib/analytics';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
 import {
+    ALL_ITEMS,
     batteryLevel,
     DEFAULT_LOOK,
     FACES,
@@ -49,6 +54,7 @@ import {
 } from '../lib/stashPet/catalog';
 import { BODY_SIZES, FITNESS_STEP, MAX_DAILY_WORKOUTS, bodyFromHabits, bodySizeTarget, budgetMood, GYM_COST, habitLines, habitReaction, moodFromHabits, WORKOUTS, type HabitLine, type StashWorkout } from '../lib/stashPet/habits';
 import { stashItemIconXml } from '../lib/stashPet/icons';
+import { memoryLabel, moodName, roman, voiceName } from '../lib/stashBot/words';
 
 // Two tabs: how Stash is doing, and dressing it up. Everything to wear, plus its colour,
 // face and light, sits in one row of categories under Dress up.
@@ -79,17 +85,17 @@ const C = {
     card3: '#1e2a44', stage: '#131c2f', // the raised tab and chips; the floor every shop picture sits on
 };
 const SOUND_KEY = 'stash_pet_sound_v1';
-const WOKE_KEY = 'stash_pet_woke_at_v1'; // when the user last woke Stash at night, so it stays up the rest of that night
+const WOKE_KEY = 'stash_pet_woke_at_v1'; // when the user last woke Stash Bot at night, so it stays up the rest of that night
 
 const t = (s: string, vars?: Record<string, string>) => (vars ? fillTokens(translateUiString(s), vars) : translateUiString(s));
 const pts = (n: number) => n.toLocaleString('en-GB');
 
 function moodLine(s: { life: string; loggedToday: boolean; daysSinceLog: number }): { tag: string; text: string; tone: 'ok' | 'warn' | 'bad' } {
-    if (s.life === 'dead') return { tag: t('Shut down'), text: t('Nothing was logged for 7 days, so Stash ran out of battery.'), tone: 'bad' };
-    if (s.life === 'critical') return { tag: t('Last warning'), text: t('Log today or Stash shuts down tomorrow.'), tone: 'bad' };
-    if (s.life === 'glitch') return { tag: t('Glitching'), text: t('{n} days without a log. Stash needs charging.', { '{n}': String(s.daysSinceLog) }), tone: 'warn' };
-    if (s.life === 'low') return { tag: t('Low battery'), text: t('Stash is sleepy. Log today to charge it.'), tone: 'warn' };
-    if (s.loggedToday) return { tag: t('Charged today'), text: t('You logged today, so Stash is happy.'), tone: 'ok' };
+    if (s.life === 'dead') return { tag: t('Shut down'), text: t('Nothing was logged for 7 days, so Stash Bot ran out of battery.'), tone: 'bad' };
+    if (s.life === 'critical') return { tag: t('Last warning'), text: t('Log today or Stash Bot dies tomorrow. If it dies, it’s gone for good.'), tone: 'bad' };
+    if (s.life === 'glitch') return { tag: t('Glitching'), text: t('{n} days without a log. At 7 days Stash Bot dies for good.', { '{n}': String(s.daysSinceLog) }), tone: 'warn' };
+    if (s.life === 'low') return { tag: t('Low battery'), text: t('Stash Bot is sleepy. Log today to charge it.'), tone: 'warn' };
+    if (s.loggedToday) return { tag: t('Charged today'), text: t('You logged today, so Stash Bot is happy.'), tone: 'ok' };
     return { tag: t('Charged'), text: t('Log today’s spending to earn 10 points.'), tone: 'ok' };
 }
 
@@ -123,13 +129,24 @@ function CoinIcon({ size = 16 }: { size?: number }) {
 
 export default function StashScreen() {
     const router = useRouter();
+    const { viewerIsPro, proStatusLoading } = useProStatus();
+    const allowed = canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO });
+    useEffect(() => {
+        if (!proStatusLoading && !allowed) router.replace('/(tabs)');
+    }, [allowed, proStatusLoading, router]);
+    return allowed ? <StashScreenContent /> : null;
+}
+
+// No pet sync, mind hook or WebView mounts before access is resolved.
+function StashScreenContent() {
+    const router = useRouter();
     const insets = useSafeAreaInsets();
     const { width, height } = useWindowDimensions();
     const { state, previous, loading, error, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf, refresh } = useStashPet();
     const scene = useRef<StashSceneHandle>(null);
     const [tab, setTab] = useState<Tab>('today');
     const [cat, setCat] = useState<Cat>('hat');
-    const [open, setOpen] = useState<'gym' | 'habits' | null>(null);
+    const [open, setOpen] = useState<'gym' | 'habits' | 'memories' | null>(null);
     const [, setThumbTick] = useState(0);
     const [draft, setDraft] = useState<StashLook | null>(null);
     const [lastChange, setLastChange] = useState<{ slot: string | null; kind: string | null }>({ slot: null, kind: null });
@@ -163,8 +180,8 @@ export default function StashScreen() {
     const sizeReveal = !dead && stage !== 'baby' && seenSize !== bodySize
         ? { id: `${state?.bodySize?.changedOn}:${seenSize}:${bodySize}`, from: BODY_SIZES[seenSize].round, to: BODY_SIZES[bodySize].round } : undefined;
     const sizeMessage = sizeReveal ? t(bodySize > seenSize
-        ? 'Based on your recent spending, Stash has gotten a little rounder.'
-        : 'Stash has slimmed down. Your progress is showing!') : null;
+        ? 'Based on your recent spending, Stash Bot has gotten a little rounder.'
+        : 'Stash Bot has slimmed down. Your progress is showing!') : null;
     useEffect(() => { if (sizeMessage) AccessibilityInfo.announceForAccessibility(sizeMessage); }, [sizeMessage]);
     const note = sizeMessage ?? toast; // a size change or a result message, shown in the growth line
     useEffect(() => () => { if (workoutFallback.current) clearTimeout(workoutFallback.current); }, []);
@@ -180,12 +197,54 @@ export default function StashScreen() {
     }, []);
     useEffect(() => () => { [toastTimer, saveTimer].forEach((r) => { if (r.current) clearTimeout(r.current); }); }, []);
 
+    // ── Stash Bot's mind: it reacts, in its own voice, to how it's treated ─────
+    const tabRef = useRef<Tab>(tab);
+    tabRef.current = tab;
+    const pitchRef = useRef(1);
+    const [botMood, setBotMood] = useState<'happy' | 'worried' | 'angry'>('happy');
+    const onSay = useCallback((say: BotSay) => {
+        scene.current?.fx('talk', { n: Math.min(14, Math.max(3, Math.round(say.text.length / 7))), pitch: pitchRef.current });
+        const move = say.move;
+        if (move !== 'none') setTimeout(() => scene.current?.fx(move), 1100);
+        setBotMood(say.sceneMood);
+        if (tabRef.current !== 'today') showToast(say.text); // on Today it is in the bubble
+        AccessibilityInfo.announceForAccessibility(say.text);
+    }, [showToast]);
+    const bot = useStashBot(state, onSay);
+    pitchRef.current = bot.soul?.pitch ?? 1;
+    const recordRef = useRef(bot.record);
+    recordRef.current = bot.record;
+    const rec = useCallback<typeof bot.record>((kind, extra) => recordRef.current(kind, extra), []);
+    // A burst of taps is one event: a few are pats, a lot in a row is poking.
+    const taps = useRef<{ n: number; timer: ReturnType<typeof setTimeout> | null }>({ n: 0, timer: null });
+    const countTap = useCallback(() => {
+        const tp = taps.current;
+        tp.n += 1;
+        if (tp.timer) clearTimeout(tp.timer);
+        tp.timer = setTimeout(() => { const n = tp.n; tp.n = 0; tp.timer = null; rec(n >= 6 ? 'poke' : 'pet', { n }); }, 1500);
+    }, [rec]);
+    useEffect(() => () => { if (taps.current.timer) clearTimeout(taps.current.timer); }, []);
+
     // Drop an unpaid try-on when the saved look changes underneath it.
     useEffect(() => { if (draft && state && sameLook(draft, state.look)) setDraft(null); }, [state, draft]);
 
     // ── what the last sync changed: points, growing up, shutting down ──────────
     useEffect(() => {
         if (!state) return;
+        // What Stash Bot notices: payouts, its battery, growing up, your habits.
+        state.events.forEach((e) => {
+            if (e.reason === 'daily_log') rec('log');
+            else if (e.reason === 'goal_deposit') rec('goal');
+            else if (e.reason === 'week_under_budget') rec('week_good');
+        });
+        const draining = state.life === 'low' || state.life === 'glitch' || state.life === 'critical';
+        if (draining && (!opened.current || (previous && previous.life !== state.life))) rec('battery', { what: state.life, n: state.daysSinceLog });
+        if (previous && previous.stage !== state.stage && state.lifetime > previous.lifetime) rec('grew', { what: STAGE_NAMES[state.stage] });
+        if (!opened.current && !state.dead) {
+            if (budgetMood(state.habits) === 'over') rec('over_budget');
+            if ((state.habits?.mealsOut ?? 0) >= 6) rec('eating_out');
+            if ((state.habits?.saves ?? 0) >= 2) rec('saving');
+        }
         if (!opened.current) {
             opened.current = true;
             track('stash_opened', { stage: state.stage, battery: state.life, points: Math.min(state.balance, 1000000), first: state.created });
@@ -194,7 +253,7 @@ export default function StashScreen() {
         const reaction = !sizeReveal && !state.dead && !state.created ? habitReaction(previous?.habits ?? null, state.habits) : null;
         if (reaction) setTimeout(() => scene.current?.fx(reaction), 2600);
         if (state.created) {
-            showToast(t('Meet Stash. Here are 100 points to start.'));
+            showToast(t('Meet Stash Bot. Keep it alive by logging. If it dies, it’s gone for good.'));
             setTimeout(() => scene.current?.fx('wave'), 900);
         } else if (state.earned > 0 && !sizeReveal) {
             const reasons: Record<string, string> = {
@@ -215,7 +274,7 @@ export default function StashScreen() {
             state.events.forEach((e) => track('stash_points_earned', { reason: e.reason, points: Math.min(e.points, 10000) }));
         }
         if (previous && previous.stage !== state.stage && STAGE_NAMES[state.stage] && !state.dead && state.lifetime > previous.lifetime) {
-            setTimeout(() => showToast(fillTokens(t('Stash grew up. It’s a {stage} now.'), { '{stage}': t(STAGE_NAMES[state.stage]) })), 1600);
+            setTimeout(() => showToast(fillTokens(t('Stash Bot grew up. It’s a {stage} now.'), { '{stage}': t(STAGE_NAMES[state.stage]) })), 1600);
         }
         if (previous && previous.life !== state.life) {
             track('stash_battery_state', { battery: state.life, days: Math.min(7, state.daysSinceLog) });
@@ -245,7 +304,7 @@ export default function StashScreen() {
         if (!fitsStage({ ...item, minStage: need }, stage)) {
             scene.current?.fx('shake');
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
-            showToast(fillTokens(t('Stash can wear this once it grows to {stage}.'), { '{stage}': t(STAGE_NAMES[need]) }));
+            showToast(fillTokens(t('Stash Bot can wear this once it grows to {stage}.'), { '{stage}': t(STAGE_NAMES[need]) }));
             return;
         }
         Haptics.selectionAsync().catch(() => {});
@@ -256,8 +315,8 @@ export default function StashScreen() {
         else next.wear[item.kind as StashSlot] = look.wear[item.kind as StashSlot] === item.id ? null : item.id;
         setLastChange({ slot: SLOTS.some((s) => s.id === item.kind) ? item.kind : null, kind: item.kind });
         setDraft(next);
-        if (unownedPaidKeys(next, owned, priceOf).length === 0) queueSave(next);
-    }, [state, dead, minStageOf, stage, look, owned, priceOf, queueSave, showToast]);
+        if (unownedPaidKeys(next, owned, priceOf).length === 0) { queueSave(next); rec('dress', { what: item.name }); }
+    }, [state, dead, minStageOf, stage, look, owned, priceOf, queueSave, showToast, rec]);
 
     const onBuy = useCallback(async () => {
         if (!pendingItem || !state || busy) return;
@@ -270,7 +329,7 @@ export default function StashScreen() {
         if (!r.ok) {
             scene.current?.fx('shake');
             const msg = r.reason === 'not_enough_points' ? t('You need more points for this.')
-                : r.reason === 'too_young' ? t('Stash is too young for this one.')
+                : r.reason === 'too_young' ? t('Stash Bot is too young for this one.')
                 : r.reason === 'offline' ? t('You’re offline. Try again when you’re back online.')
                 : t('That didn’t work. Please try again.');
             showToast(msg);
@@ -280,9 +339,10 @@ export default function StashScreen() {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         scene.current?.fx('buy');
         showToast(fillTokens(t('{item} is yours.'), { '{item}': t(pendingItem.name) }));
+        rec('gift', { what: pendingItem.name, n: price });
         const nowOwned = new Set([...owned, key]);
         if (unownedPaidKeys(look, nowOwned, priceOf).length === 0) void saveLook(look);
-    }, [pendingItem, state, busy, priceOf, buy, stage, showToast, owned, look, saveLook]);
+    }, [pendingItem, state, busy, priceOf, buy, stage, showToast, owned, look, saveLook, rec]);
 
     const onReboot = useCallback(() => {
         if (!state || busy) return;
@@ -292,13 +352,13 @@ export default function StashScreen() {
             setBusy(false);
             if (lost === null) { showToast(t('That didn’t work. Please try again.')); return; }
             track('stash_rebooted', { points_lost: Math.min(lost, 1000000), reboots: Math.min(state.reboots + 1, 1000) });
-            setTimeout(() => showToast(t('Stash is back as a Baby. Everything it wore is still here.')), 2000);
+            setTimeout(() => showToast(t('Meet your new Stash Bot. It’s nothing like the last one.')), 2000);
         };
-        if (state.balance === 0) { void go(); return; }
+        // Always ask: the old bot, its things and its memories can't come back.
         Alert.alert(
-            t('Reboot Stash?'),
-            fillTokens(t('This uses all {n} of your points. Stash goes back to Baby and keeps its things.'), { '{n}': pts(state.balance) }),
-            [{ text: t('Cancel'), style: 'cancel' }, { text: t('Reboot'), style: 'destructive', onPress: () => { void go(); } }],
+            t('Start a new Stash Bot?'),
+            t('The old one can’t come back. You start from scratch: no points, no clothes and no memories.'),
+            [{ text: t('Cancel'), style: 'cancel' }, { text: t('Start over'), style: 'destructive', onPress: () => { void go(); } }],
         );
     }, [state, busy, reboot, showToast]);
 
@@ -323,13 +383,14 @@ export default function StashScreen() {
             return;
         }
         track('stash_gym', { stage, workout: workout.track, meals_out: Math.min(habits?.mealsOut ?? 0, 200) });
+        rec('gym', { what: workout.label });
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         showToast(t('Workout complete. Come back tomorrow for a consistency bonus.'));
-    }, [gym, stage, habits?.mealsOut, showToast]);
+    }, [gym, stage, habits?.mealsOut, showToast, rec]);
     const onGym = useCallback((w: StashWorkout) => {
         if (!state || busy || activeWorkout.current || sizeReveal) return;
         if (gymBlock) {
-            showToast(gymBlock === 'baby' ? t('Stash needs arms for the gym. They grow at 300 points.')
+            showToast(gymBlock === 'baby' ? t('Stash Bot needs arms for the gym. They grow at 300 points.')
                 : gymBlock === 'points' ? fillTokens(t('You need {n} more points'), { '{n}': pts(gymCost - state.balance) })
                 : t('Done for today. Come back tomorrow.'));
             return;
@@ -346,6 +407,7 @@ export default function StashScreen() {
 
     const onSceneEvent = useCallback((e: StashSceneEvent) => {
         if (e.type === 'tap') {
+            if (!asleep && !dead) countTap(); // a tap while asleep wakes it: that one is remembered on its own
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
             track('stash_tapped', { part: ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'].includes(e.part) ? e.part : 'body' });
         } else if (e.type === 'error') { void finishWorkout(false);
@@ -357,8 +419,9 @@ export default function StashScreen() {
         else if (e.type === 'bedtime') {
             setAsleep(e.asleep);
             if (!e.asleep && e.wokeAt) AsyncStorage.setItem(WOKE_KEY, String(e.wokeAt)).catch(() => {});
+            if (!e.asleep && e.wokeAt && Date.now() - e.wokeAt < 5000) rec('woke', { hour: new Date().getHours() }); // you woke it up
         }
-    }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout]);
+    }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout, asleep, dead, countTap, rec]);
 
     useEffect(() => { if (tab === 'dress' && cat === 'face' && faceThumbs?.led !== look.led) scene.current?.requestFaceThumbs(look.led); }, [tab, cat, look.led, faceThumbs?.led]);
     // 3D pictures for the category on show, only the ones not drawn yet.
@@ -383,7 +446,7 @@ export default function StashScreen() {
         scene.current?.focus(catFocus(next));
     }, [cat]);
 
-    const toggle = useCallback((which: 'gym' | 'habits') => {
+    const toggle = useCallback((which: 'gym' | 'habits' | 'memories') => {
         Haptics.selectionAsync().catch(() => {});
         setOpen((o) => (o === which ? null : which));
     }, []);
@@ -398,17 +461,22 @@ export default function StashScreen() {
     const sceneH = tab === 'dress'
         ? Math.max(250, Math.min(height * 0.34, width * 0.9))
         : Math.max(300, Math.min(height * 0.44, width * 1.1));
-    const status = { stage, life, mood: dead ? 'happy' as const : mood !== 'happy' ? mood : moodFromHabits(habits) };
+    // A moment (a cheer) wins, then how Stash Bot feels about you, then your habits.
+    const status = { stage, life, mood: dead ? 'happy' as const : mood !== 'happy' ? mood : botMood !== 'happy' ? botMood : moodFromHabits(habits) };
     const battLine = state ? moodLine(state) : null;
     const topHabit = lines[0];
-    const ml = asleep ? { tag: t('Asleep'), text: t('Shh… Stash is asleep. Tap it to wake it up.'), tone: 'ok' as const } : battLine;
+    const ml = asleep ? { tag: t('Asleep'), text: t('Shh… Stash Bot is asleep. Tap it to wake it up.'), tone: 'ok' as const } : battLine;
     const grow = state ? nextStage(state.lifetime) : null;
     const gutter = 20;
     const wearW = Math.floor((width - gutter * 2 - 12) / 2);
     const faceW = Math.floor((width - gutter * 2 - 20) / 3);
     const swatchW = Math.floor((width - gutter * 2 - 30) / 4);
     const faceSources = useMemo(() => Object.fromEntries(Object.entries(faceThumbs?.thumbs ?? {}).map(([id, uri]) => [id, { uri }])), [faceThumbs]);
-    const itemsBought = state ? state.owned.filter((k) => priceOf(k) > 0).length : 0;
+    const itemsBought = state ? state.owned.filter((k) => priceOf(k) > 0 && !ALL_ITEMS.find((i) => itemKey(i) === k)?.founder).length : 0;
+    const tomb = bot.tomb;
+    const tombName = tomb && tomb.lifeNo > 1 ? `Stash Bot ${roman(tomb.lifeNo)}` : 'Stash Bot';
+    const tombDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+    const tombScene = tomb ? { name: tombName, dates: `${tombDate(tomb.bornAt)} – ${tombDate(tomb.diedAt)}`, epitaph: tomb.epitaph } : null;
 
     const tileState = (item: StashCatalogItem) => {
         const key = itemKey(item);
@@ -491,7 +559,7 @@ export default function StashScreen() {
 
     // ── the one primary action ──────────────────────────────────────────────────
     let primary: { label: string; onPress: () => void; disabled?: boolean; tone?: 'light' } | null = null;
-    if (state && dead) primary = { label: state.balance > 0 ? fillTokens(t('Give up {n} points to reboot'), { '{n}': pts(state.balance) }) : t('Reboot Stash'), onPress: onReboot, tone: 'light' };
+    if (state && dead) primary = { label: t('Start a new Stash Bot'), onPress: onReboot, tone: 'light' };
     else if (state && pendingItem) {
         const price = priceOf(itemKey(pendingItem));
         primary = state.balance >= price
@@ -499,7 +567,7 @@ export default function StashScreen() {
             : { label: fillTokens(t('You need {n} more points'), { '{n}': pts(price - state.balance) }), onPress: () => scene.current?.fx('shake'), disabled: true };
     } else if (state && tab === 'today') {
         primary = state.loggedToday && life === 'ok'
-            ? { label: t('Dress up Stash'), onPress: () => openTab('dress') }
+            ? { label: t('Dress up Stash Bot'), onPress: () => openTab('dress') }
             : { label: t('Log today’s spending'), onPress: logToday };
     }
 
@@ -508,7 +576,7 @@ export default function StashScreen() {
         { id: 'goal', label: t('Add money to a goal'), points: 20, done: state.goalToday, onPress: () => router.navigate('/(tabs)/goals' as never) },
         { id: 'week', label: t('Stay under budget this week'), points: 50, done: false, note: t('Paid on Monday'), onPress: undefined },
     ] : [];
-    const gymNote = workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash needs arms first. They grow at 300 points.') : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash strong');
+    const gymNote = workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash Bot needs arms first. They grow at 300 points.') : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash Bot strong');
     const gymOff = busy || workingOut || !!sizeReveal || !!gymBlock;
 
     return (
@@ -524,9 +592,10 @@ export default function StashScreen() {
                     lastKind={lastChange.kind}
                     sound={sound}
                     wokeAt={wokeAt}
+                    tomb={tombScene}
                     onEvent={onSceneEvent}
                     style={StyleSheet.absoluteFill}
-                    accessibilityLabel={fillTokens(t('Stash, your pet. {stage}.'), { '{stage}': t(dead ? 'Shut down' : STAGE_NAMES[stage]) })}
+                    accessibilityLabel={fillTokens(t('Stash Bot, your pet. {stage}.'), { '{stage}': t(dead ? 'Shut down' : STAGE_NAMES[stage]) })}
                 />
                 <View style={[styles.hud, { top: insets.top + 4 }]} pointerEvents="box-none">
                     <Pressable onPress={() => router.back()} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={t('Back')} hitSlop={6}>
@@ -550,27 +619,48 @@ export default function StashScreen() {
                     <View style={styles.center}><ActivityIndicator color={C.mint} /></View>
                 ) : !state ? (
                     <View style={styles.center}>
-                        <Text style={styles.emptyTitle}>{error === 'unavailable' ? 'Stash is almost here' : 'Stash couldn’t load'}</Text>
+                        <Text style={styles.emptyTitle}>{error === 'unavailable' ? 'Stash Bot is almost here' : 'Stash Bot couldn’t load'}</Text>
                         <Text style={styles.emptyText}>{error === 'unavailable' ? 'Your pet is getting ready. Check back soon.' : 'Check your connection, then try again.'}</Text>
                         {error !== 'unavailable' ? (
                             <Pressable onPress={() => { void refresh(); }} style={styles.secondaryBtn} accessibilityRole="button"><Text style={styles.secondaryText}>Try again</Text></Pressable>
                         ) : null}
                     </View>
                 ) : dead ? (
+                    // The gravestone. Stash Bot is gone for good: say so plainly, and what goes with it.
                     <ScrollView contentContainerStyle={styles.body}>
-                        <Text style={styles.deadTitle}>Stash shut down</Text>
-                        <Text style={styles.deadText}>Nothing was logged for 7 days. A little plant is growing in the screen now.</Text>
+                        <Text style={styles.deadKicker} translate={false}>{fillTokens(t('Here lies {name}'), { '{name}': tombName })}</Text>
+                        {tomb ? (
+                            <>
+                                <Text style={styles.epitaph} translate={false}>“{tomb.epitaph}”</Text>
+                                <Text style={styles.deadMeta} translate={false}>{`${voiceName(tomb.soul.voice)} · ${tomb.days === 1 ? t('Lived 1 day') : fillTokens(t('Lived {n} days'), { '{n}': String(tomb.days) })}`}</Text>
+                                <View style={styles.lastWords}>
+                                    <Text style={styles.rowNote} translate={false}>{t('Its last words')}</Text>
+                                    <Text style={styles.lastWordsText} translate={false}>“{tomb.lastWords}”</Text>
+                                </View>
+                            </>
+                        ) : null}
                         <View style={styles.card}>
-                            <View style={[styles.infoRow, styles.divider]}><Text style={styles.infoLabel}>Reboot costs</Text><Text style={[styles.infoValue, { color: '#fca5a5' }]} translate={false}>{state.balance > 0 ? fillTokens(t('All {n} points'), { '{n}': pts(state.balance) }) : t('Nothing')}</Text></View>
-                            <View style={[styles.infoRow, styles.divider]}><Text style={styles.infoLabel}>Stash goes back to</Text><Text style={[styles.infoValue, { color: '#fca5a5' }]}>Baby</Text></View>
-                            <View style={styles.infoRow}><Text style={styles.infoLabel}>You keep</Text><Text style={styles.infoValue} translate={false}>{itemsBought === 1 ? t('Your 1 thing to wear') : fillTokens(t('Your {n} things to wear'), { '{n}': String(itemsBought) })}</Text></View>
+                            <Text style={styles.cardHead} translate={false}>{t('Gone for good')}</Text>
+                            <View style={[styles.infoRow, styles.divider]}><Text style={styles.infoLabel} translate={false}>{t('Points')}</Text><Text style={[styles.infoValue, styles.lost]} translate={false}>{state.balance > 0 ? fillTokens(t('All {n} points'), { '{n}': pts(state.balance) }) : t('None left')}</Text></View>
+                            <View style={[styles.infoRow, styles.divider]}><Text style={styles.infoLabel} translate={false}>{t('Things to wear')}</Text><Text style={[styles.infoValue, styles.lost]} translate={false}>{itemsBought === 0 ? t('None left') : itemsBought === 1 ? t('Your 1 thing to wear') : fillTokens(t('Your {n} things to wear'), { '{n}': String(itemsBought) })}</Text></View>
+                            <View style={[styles.infoRow, styles.divider]}><Text style={styles.infoLabel} translate={false}>{t('Growth')}</Text><Text style={[styles.infoValue, styles.lost]} translate={false}>{t('Back to Baby')}</Text></View>
+                            <View style={styles.infoRow}><Text style={styles.infoLabel} translate={false}>{t('Its personality and memories')}</Text><Text style={[styles.infoValue, styles.lost]} translate={false}>{t('Gone')}</Text></View>
                         </View>
+                        {tomb && tomb.memories.length ? (
+                            <View style={styles.card}>
+                                <Text style={styles.cardHead} translate={false}>{t('What it remembered')}</Text>
+                                {tomb.memories.slice(-3).reverse().map((m, i, list) => (
+                                    <Text key={`${m.at}:${i}`} style={[styles.memory, i < list.length - 1 && styles.divider]} translate={false}>{memoryLabel(m)}</Text>
+                                ))}
+                            </View>
+                        ) : null}
+                        <Text style={styles.rowNote} translate={false}>{t('Nothing was logged for 7 days. A Stash Bot can’t be brought back. The next one starts from scratch, with a new personality.')}</Text>
                     </ScrollView>
                 ) : (
                     <>
                         <View style={styles.growth}>
                             {/* Messages take this line's place for a moment: it never scrolls, so a message
-                                can't land on Stash or on a button. It keeps the line's height, so nothing jumps. */}
+                                can't land on Stash Bot or on a button. It keeps the line's height, so nothing jumps. */}
                             {note ? (
                                 <View style={[styles.growthToast, { minHeight: growthH }]} accessibilityLiveRegion="polite">
                                     <Text style={styles.growthToastText} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{note}</Text>
@@ -579,7 +669,7 @@ export default function StashScreen() {
                                 <View style={styles.growthInner} onLayout={(e) => setGrowthH(e.nativeEvent.layout.height)}>
                                     <View style={styles.growthTop}>
                                         <View style={styles.nameRow}>
-                                            <Text style={styles.petName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>Stash</Text>
+                                            <Text style={styles.petName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>Stash Bot</Text>
                                             <Text style={styles.stageName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{t(STAGE_NAMES[stage])}</Text>
                                         </View>
                                         <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{n} points to {stage}'), { '{n}': pts(Math.max(0, grow.at - state.lifetime)), '{stage}': t(STAGE_NAMES[grow.stage]) }) : t('Fully grown')}</Text>
@@ -611,6 +701,17 @@ export default function StashScreen() {
                         <ScrollView key={tab === 'dress' ? cat : 'today'} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
                             {tab === 'today' ? (
                                 <>
+                                    {bot.soul ? (
+                                        <View style={styles.bubble} accessible accessibilityLabel={`${t('Stash Bot says')}: ${bot.say?.text ?? ''}. ${bot.feelings ? moodName(bot.feelings.mood) : ''}`}>
+                                            <Text style={[styles.bubbleText, !bot.say && { color: C.muted }]} translate={false}>{bot.say?.text ?? '…'}</Text>
+                                            <View style={styles.bubbleMeta}>
+                                                <Text style={styles.bubbleWho} numberOfLines={1} translate={false}>{bot.thinking ? t('Thinking…') : `${voiceName(bot.soul.voice)}${bot.feelings ? ` · ${moodName(bot.feelings.mood)}` : ''}`}</Text>
+                                                <View style={styles.hearts}>
+                                                    {[0, 1, 2, 3, 4].map((i) => <Heart key={i} size={13} color={C.red} fill={i < Math.round((bot.feelings?.love ?? 50) / 20) ? C.red : 'transparent'} strokeWidth={2} />)}
+                                                </View>
+                                            </View>
+                                        </View>
+                                    ) : null}
                                     {ml ? (
                                         <View style={styles.statusRow} accessible accessibilityLabel={`${fillTokens(t('Battery: {state}'), { '{state}': batteryLabel(life, state.daysSinceLog) })}. ${ml.text}`}>
                                             <Battery level={batteryLevel(life, state.daysSinceLog)} />
@@ -638,10 +739,10 @@ export default function StashScreen() {
                                     </View>
 
                                     <View style={styles.card}>
-                                        <Pressable onPress={() => toggle('gym')} style={({ pressed }) => [styles.earnRow, styles.divider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'gym' }} accessibilityLabel={`${t('Take Stash to the gym')}, ${gymNote}`} ph-label="stash.gym.open">
+                                        <Pressable onPress={() => toggle('gym')} style={({ pressed }) => [styles.earnRow, styles.divider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'gym' }} accessibilityLabel={`${t('Take Stash Bot to the gym')}, ${gymNote}`} ph-label="stash.gym.open">
                                             <View style={styles.rowIcon}><Dumbbell size={14} color={C.soft} /></View>
                                             <View style={{ flex: 1 }}>
-                                                <Text style={styles.rowText} translate={false}>{t('Take Stash to the gym')}</Text>
+                                                <Text style={styles.rowText} translate={false}>{t('Take Stash Bot to the gym')}</Text>
                                                 <Text style={styles.rowNote} translate={false}>{gymNote}</Text>
                                             </View>
                                             <Text style={[styles.rowPts, { color: gymBlock ? C.muted : C.goldText }]} translate={false}>{gymCost ? `−${gymCost}` : t('Free')}</Text>
@@ -659,7 +760,7 @@ export default function StashScreen() {
                                                             accessibilityState={{ disabled: gymOff }}
                                                             style={({ pressed }) => [styles.workout, gymOff && { opacity: 0.45 }, pressed && { opacity: 0.7 }]}
                                                             accessibilityRole="button"
-                                                            accessibilityLabel={`${t(w.label)}, ${t('Take Stash to the gym')}`}
+                                                            accessibilityLabel={`${t(w.label)}, ${t('Take Stash Bot to the gym')}`}
                                                             ph-label={`stash.gym.${w.id}`}
                                                         >
                                                             <Text style={styles.workoutEmoji} translate={false}>{w.emoji}</Text>
@@ -672,8 +773,8 @@ export default function StashScreen() {
                                         ) : null}
                                         <Pressable onPress={() => toggle('habits')} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'habits' }} ph-label="stash.habits.open">
                                             <View style={{ flex: 1 }}>
-                                                <Text style={styles.rowNote}>What Stash picked up</Text>
-                                                <Text style={[styles.rowText, topHabit?.tone === 'bad' && { color: '#fca5a5' }, topHabit?.tone === 'good' && { color: C.mint }]} translate={false}>{topHabit ? habitText(topHabit) : t('Stash copies how you spend. Eat out a lot and it gets round; save and it gets strong.')}</Text>
+                                                <Text style={styles.rowNote}>What Stash Bot picked up</Text>
+                                                <Text style={[styles.rowText, topHabit?.tone === 'bad' && { color: '#fca5a5' }, topHabit?.tone === 'good' && { color: C.mint }]} translate={false}>{topHabit ? habitText(topHabit) : t('Stash Bot copies how you spend. Eat out a lot and it gets round; save and it gets strong.')}</Text>
                                             </View>
                                             <ChevronDown size={18} color={C.muted} style={open === 'habits' ? styles.chevronOpen : undefined} />
                                         </Pressable>
@@ -686,10 +787,30 @@ export default function StashScreen() {
                                                         <Text style={[styles.rowText, styles.habitText, l.tone === 'bad' && { color: '#fca5a5' }, l.tone === 'good' && { color: C.mint }]} translate={false}>{habitText(l)}</Text>
                                                     </View>
                                                 ))}
-                                                <Text style={styles.rowNote}>Logging charges Stash. After 7 days without a log, Stash shuts down.</Text>
+                                                <Text style={styles.rowNote} translate={false}>{t('Logging charges Stash Bot. After 7 days without a log it dies, and it’s gone for good: its points, clothes and memories go with it.')}</Text>
                                             </View>
                                         ) : null}
                                     </View>
+                                    {bot.soul ? (
+                                        // What it remembers about how it's been treated, newest first; the newest shows on the row.
+                                        <View style={styles.card}>
+                                            <Pressable onPress={() => toggle('memories')} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'memories' }} ph-label="stash.memories.open">
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={styles.rowNote} translate={false}>{t('What Stash Bot remembers')}</Text>
+                                                    <Text style={styles.rowText} translate={false}>{bot.memories.length ? memoryLabel(bot.memories[bot.memories.length - 1]) : t('Nothing yet. It’s watching how you treat it.')}</Text>
+                                                </View>
+                                                <ChevronDown size={18} color={C.muted} style={open === 'memories' ? styles.chevronOpen : undefined} />
+                                            </Pressable>
+                                            {open === 'memories' ? (
+                                                <View style={styles.expand}>
+                                                    {bot.memories.slice(0, -1).slice(-7).reverse().map((m, i) => (
+                                                        <Text key={`${m.at}:${i}`} style={styles.rowText} translate={false}>{memoryLabel(m)}</Text>
+                                                    ))}
+                                                    <Text style={styles.rowNote} translate={false}>{fillTokens(t('Every Stash Bot is different. This one’s personality: {voice}.'), { '{voice}': voiceName(bot.soul.voice) })}</Text>
+                                                </View>
+                                            ) : null}
+                                        </View>
+                                    ) : null}
                                 </>
                             ) : cat === 'colour' ? renderShop(SHELLS)
                                 : cat === 'face' ? renderShop(shopItems(FACES, owned))
@@ -809,8 +930,19 @@ const styles = StyleSheet.create({
     swatch: { width: 36, height: 36, borderRadius: 18, borderWidth: 3 },
     ledSwatch: { width: 26, height: 26, borderRadius: 13, shadowOpacity: 0.9, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
     faceThumb: { width: 72, height: 49, borderRadius: 12 },
-    deadTitle: { color: C.text, fontSize: 24, fontWeight: '700', marginTop: 8 },
-    deadText: { color: C.soft, fontSize: 15, lineHeight: 21, marginBottom: 6 },
+    deadKicker: { color: C.muted, fontSize: 14, fontWeight: '600', marginTop: 6, textTransform: 'uppercase', letterSpacing: 1.2 },
+    epitaph: { color: C.text, fontSize: 24, lineHeight: 31, fontWeight: '700', fontStyle: 'italic' },
+    deadMeta: { color: C.muted, fontSize: 14 },
+    lastWords: { paddingVertical: 12, paddingHorizontal: 16, borderRadius: 18, backgroundColor: C.card, gap: 4 },
+    lastWordsText: { color: C.soft, fontSize: 16, lineHeight: 22, fontStyle: 'italic' },
+    cardHead: { color: C.muted, fontSize: 13, fontWeight: '600', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 2 },
+    lost: { color: '#fca5a5' },
+    memory: { color: C.soft, fontSize: 15, lineHeight: 21, paddingHorizontal: 16, paddingVertical: 10 },
+    bubble: { backgroundColor: C.card2, borderRadius: 18, borderTopLeftRadius: 6, paddingHorizontal: 16, paddingVertical: 12, gap: 8, borderWidth: 1, borderColor: C.line },
+    bubbleText: { color: C.text, fontSize: 17, lineHeight: 23, fontWeight: '600' },
+    bubbleMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+    bubbleWho: { color: C.muted, fontSize: 13, flexShrink: 1 },
+    hearts: { flexDirection: 'row', gap: 2 },
     infoRow: { minHeight: 50, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
     infoLabel: { color: C.muted, fontSize: 15 },
     infoValue: { color: C.text, fontSize: 15, fontWeight: '700', flexShrink: 1, textAlign: 'right' },

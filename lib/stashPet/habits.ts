@@ -169,15 +169,15 @@ export interface HabitLine { id: string; emoji: string; text: string; count: num
 export function habitLines(h: StashHabits | null, size: BodySizeStage = bodySizeTarget(h)): HabitLine[] {
     if (!h) return [];
     const b = bodyFromHabits(h, size); const out: HabitLine[] = [];
-    if (budgetMood(h) === 'over') out.push({ id: 'over', emoji: '😤', text: 'You’re over this week’s budget, so Stash is cross.', count: 0, tone: 'bad' });
-    else if (budgetMood(h) === 'close') out.push({ id: 'close', emoji: '😬', text: 'Most of this week’s budget is gone. Stash is nervous.', count: 0, tone: 'warn' });
-    if (b.round > 0) out.push({ id: 'meals', emoji: '🍔', text: b.round >= 0.6 ? '{n} meals out in 2 weeks. Stash is stuffed.' : '{n} meals out in 2 weeks. Stash is getting round.', count: h.mealsOut, tone: 'warn' });
-    if (b.jitter > 0) out.push({ id: 'coffee', emoji: '☕', text: '{n} coffees in 2 weeks. Stash is buzzing.', count: h.coffees, tone: 'warn' });
+    if (budgetMood(h) === 'over') out.push({ id: 'over', emoji: '😤', text: 'You’re over this week’s budget, so Stash Bot is cross.', count: 0, tone: 'bad' });
+    else if (budgetMood(h) === 'close') out.push({ id: 'close', emoji: '😬', text: 'Most of this week’s budget is gone. Stash Bot is nervous.', count: 0, tone: 'warn' });
+    if (b.round > 0) out.push({ id: 'meals', emoji: '🍔', text: b.round >= 0.6 ? '{n} meals out in 2 weeks. Stash Bot is stuffed.' : '{n} meals out in 2 weeks. Stash Bot is getting round.', count: h.mealsOut, tone: 'warn' });
+    if (b.jitter > 0) out.push({ id: 'coffee', emoji: '☕', text: '{n} coffees in 2 weeks. Stash Bot is buzzing.', count: h.coffees, tone: 'warn' });
     if (b.bags > 0) out.push({ id: 'shopping', emoji: '🛍️', text: '{n} shopping trips in 2 weeks. The bags are piling up.', count: h.shopping, tone: 'warn' });
-    if (b.pings > 0) out.push({ id: 'subs', emoji: '🔔', text: '{n} subscriptions. Stash keeps getting pinged.', count: h.subs, tone: 'warn' });
-    if (b.party > 0) out.push({ id: 'out', emoji: '🪩', text: '{n} nights out in 2 weeks. Stash is partying.', count: h.goingOut, tone: 'neutral' });
-    if (b.buff > 0) out.push({ id: 'saves', emoji: '💪', text: 'You saved {n} times in 2 weeks. Stash is getting strong.', count: h.saves, tone: 'good' });
-    if (budgetMood(h) === 'under' && h.weekDays >= 3) out.push({ id: 'under', emoji: '😊', text: 'You’re under budget this week. Stash is proud.', count: 0, tone: 'good' });
+    if (b.pings > 0) out.push({ id: 'subs', emoji: '🔔', text: '{n} subscriptions. Stash Bot keeps getting pinged.', count: h.subs, tone: 'warn' });
+    if (b.party > 0) out.push({ id: 'out', emoji: '🪩', text: '{n} nights out in 2 weeks. Stash Bot is partying.', count: h.goingOut, tone: 'neutral' });
+    if (b.buff > 0) out.push({ id: 'saves', emoji: '💪', text: 'You saved {n} times in 2 weeks. Stash Bot is getting strong.', count: h.saves, tone: 'good' });
+    if (budgetMood(h) === 'under' && h.weekDays >= 3) out.push({ id: 'under', emoji: '😊', text: 'You’re under budget this week. Stash Bot is proud.', count: 0, tone: 'good' });
     return out;
 }
 

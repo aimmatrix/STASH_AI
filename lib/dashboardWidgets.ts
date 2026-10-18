@@ -5,6 +5,7 @@
 import type { LucideIcon } from 'lucide-react-native';
 import {
   Activity,
+  Bot,
   CalendarDays,
   CreditCard,
   Gem,
@@ -39,6 +40,7 @@ export type DashboardWidgetId =
   | 'creditCard'
   | 'shoppingLists'
   | 'topGoal'
+  | 'stashBot'
   | 'solonFlags'
   | 'atlasCheckins'
   | 'taxCard'
@@ -236,6 +238,15 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     title: 'Top goal',
     description: 'Progress snapshot of your highest-priority savings goal.',
     icon: Target,
+    defaultHidden: false,
+  },
+  {
+    id: 'stashBot',
+    title: 'Stash Bot',
+    description: 'Your money pet, with one thing to do today.',
+    icon: Bot,
+    // Self-hides until the user has a bot (opened Stash at least once). Read-only
+    // on mount: it reads the Stash screen's cache and never syncs or creates a bot.
     defaultHidden: false,
   },
   {

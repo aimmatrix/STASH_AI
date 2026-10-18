@@ -17,6 +17,9 @@ import { StashFlat } from './StashFlat';
 
 export interface StashSceneStatus { stage: StashStage; life: StashLife; mood: StashMood }
 
+/** Short reactions for Stash Bot in a dashboard card (stash-pet/scene.js, Widget mode); each lasts 1.2–2.5 s. */
+export type StashBotReaction = 'peekIn' | 'wave' | 'point' | 'celebrate' | 'worried' | 'sleepy' | 'nudge';
+
 export type StashSceneEvent =
     | { type: 'ready' }
     | { type: 'sizeComplete'; id: string }
@@ -27,6 +30,8 @@ export type StashSceneEvent =
     | { type: 'faceThumbs'; led: string; thumbs: Record<string, string> }
     /** 3D pictures of things to wear (item id → PNG data URL), sent a few at a time. */
     | { type: 'itemThumbs'; thumbs: Record<string, string> }
+    /** A reaction is over (or was cut short, or had nothing to play). Always sent, once per react(). */
+    | { type: 'reactionDone'; id: string; name: StashBotReaction }
     | { type: 'error'; reason: string };
 
 export interface StashSceneHandle {
@@ -36,6 +41,12 @@ export interface StashSceneHandle {
     requestFaceThumbs: (led: string) => void;
     /** Ask for 3D pictures of these items; they arrive as 'itemThumbs' events. */
     requestItemThumbs: (ids: string[]) => void;
+    /** Dashboard card: head and shoulders, see-through, about 30 fps. rtl: the card is mirrored, so the bot sits on the right. */
+    widget: (on: boolean, rtl?: boolean) => void;
+    /** Play one reaction (widget mode only); a 'reactionDone' event with the same id follows. */
+    react: (name: StashBotReaction, id: string) => void;
+    /** Stop drawing while the card is scrolled off screen (as well as when the screen or the app is hidden). */
+    pause: (on: boolean) => void;
 }
 
 interface Props {
@@ -50,6 +61,8 @@ interface Props {
     sound?: boolean;
     /** When the user last woke Stash at night (ms); kept by the host so Stash stays up for the rest of that night. */
     wokeAt?: number | null;
+    /** After Stash Bot dies: what its gravestone says (stash-pet/scene.js, Gravestone). */
+    tomb?: { name: string; dates: string; epitaph: string } | null;
     onEvent?: (e: StashSceneEvent) => void;
     style?: StyleProp<ViewStyle>;
     accessibilityLabel?: string;
@@ -87,7 +100,7 @@ export function canShowStash3D(): boolean {
 }
 
 export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScene(
-    { look, status, body, sizeReveal, lastSlot, lastKind, sound = true, wokeAt = null, onEvent, style, accessibilityLabel },
+    { look, status, body, sizeReveal, lastSlot, lastKind, sound = true, wokeAt = null, tomb = null, onEvent, style, accessibilityLabel },
     ref,
 ) {
     const WebView = loadWebView();
@@ -96,21 +109,43 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     const queue = useRef<Record<string, unknown>[]>([]);
     const [ready, setReady] = useState(false);
     const [failed, setFailed] = useState(false);
+    const [widgetOn, setWidgetOn] = useState(false);
     const focused = useIsFocused();
-    const latest = useRef({ look, status, sound, body, wokeAt });
-    latest.current = { look, status, sound, body: body && sizeReveal ? { ...body, round: sizeReveal.from } : body, wokeAt };
+    const flat = useRef(false);
+    flat.current = !WebView || failed;
+    const onEventRef = useRef(onEvent);
+    onEventRef.current = onEvent;
+    // Why drawing is paused: another screen on top, the app in the background, or the card off screen.
+    const hidden = useRef({ screen: !focused, app: false, card: false });
+    const pausedSent = useRef<boolean | null>(null);
+    const latest = useRef({ look, status, sound, body, wokeAt, tomb });
+    latest.current = { look, status, sound, body: body && sizeReveal ? { ...body, round: sizeReveal.from } : body, wokeAt, tomb };
 
     const send = useCallback((msg: Record<string, unknown>) => {
         if (!booted.current || !web.current) { queue.current.push(msg); return; }
         web.current.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify(msg)});true;`);
     }, []);
 
+    // Stop drawing when nobody can see it. Any one reason pauses; drawing resumes only when none is left.
+    const syncPause = useCallback(() => {
+        const h = hidden.current, on = h.screen || h.app || h.card;
+        if (on === pausedSent.current) return;
+        pausedSent.current = on;
+        send({ type: 'pause', on });
+    }, [send]);
+
     useImperativeHandle(ref, () => ({
         fx: (name, extra) => send({ type: 'fx', name, ...(extra || {}) }),
         focus: (kind) => send({ type: 'focus', kind }),
         requestFaceThumbs: (led) => send({ type: 'faceThumbs', led }),
         requestItemThumbs: (ids) => send({ type: 'itemThumbs', ids }),
-    }), [send]);
+        widget: (on, rtl) => { setWidgetOn(on); send({ type: 'widget', on, rtl: !!rtl }); },
+        react: (name, id) => {
+            if (flat.current) { setTimeout(() => onEventRef.current?.({ type: 'reactionDone', id, name }), 0); return; } // the flat Stash has nothing to play
+            send({ type: 'react', name, id });
+        },
+        pause: (on) => { hidden.current.card = on; syncPause(); },
+    }), [send, syncPause]);
 
     useEffect(() => {
         let active = true;
@@ -146,6 +181,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [JSON.stringify(body)]);
     useEffect(() => { send({ type: 'sound', on: sound }); }, [sound, send]);
+    useEffect(() => { send({ type: 'tomb', tomb }); }, [tomb?.name, tomb?.dates, tomb?.epitaph, send]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => { if (wokeAt !== null) send({ type: 'bedtime', wokeAt }); }, [wokeAt, send]);
     // DEV ONLY: EXPO_PUBLIC_STASH_PET_DEMO_CLOCK=05:59:45 starts Stash's clock there and runs it in
     // real time, so bedtime and the 06:00 wake-up (stash-pet/scene.js, Bedtime) can be seen on a
@@ -164,26 +200,31 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         return () => clearInterval(id);
     }, [send]);
 
-    // Stop drawing when nobody can see it: off screen or the app in the background.
-    useEffect(() => { send({ type: 'pause', on: !focused }); }, [focused, send]);
+    useEffect(() => { hidden.current.screen = !focused; syncPause(); }, [focused, syncPause]);
     useEffect(() => {
-        const sub = AppState.addEventListener('change', (s) => send({ type: 'pause', on: s !== 'active' }));
+        const sub = AppState.addEventListener('change', (s) => { hidden.current.app = s !== 'active'; syncPause(); });
         return () => sub.remove();
-    }, [send]);
+    }, [syncPause]);
 
     const onMessage = useCallback((e: { nativeEvent: { data: string } }) => {
         let msg: Record<string, unknown>;
         try { msg = JSON.parse(e.nativeEvent.data); } catch { return; }
         if (msg.type === 'booted') {
             booted.current = true;
-            const { look: l, status: s, sound: so, body: b, wokeAt: w } = latest.current;
-            web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'init', look: l, status: s, sound: so, body: b, wokeAt: w })});true;`);
-            const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status' && m.type !== 'body');
+            const { look: l, status: s, sound: so, body: b, wokeAt: w, tomb: tb } = latest.current;
+            web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'init', look: l, status: s, sound: so, body: b, wokeAt: w, tomb: tb })});true;`);
+            const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status' && m.type !== 'body' && m.type !== 'tomb');
             pending.forEach((m) => web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify(m)});true;`));
             return;
         }
         if (msg.type === 'ready') { setReady(true); onEvent?.({ type: 'ready' }); return; }
-        if (msg.type === 'error') { setFailed(true); onEvent?.({ type: 'error', reason: String(msg.reason ?? '') }); return; }
+        if (msg.type === 'error') {
+            setFailed(true);
+            onEvent?.({ type: 'error', reason: String(msg.reason ?? '') });
+            queue.current.filter((m) => m.type === 'react').forEach((m) => onEvent?.({ type: 'reactionDone', id: String(m.id), name: m.name as StashBotReaction }));
+            return;
+        }
+        if (msg.type === 'reactionDone') { onEvent?.({ type: 'reactionDone', id: String(msg.id ?? ''), name: String(msg.name ?? '') as StashBotReaction }); return; }
         if (msg.type === 'sizeComplete') { onEvent?.({ type: 'sizeComplete', id: String(msg.id) }); return; }
         if (msg.type === 'workoutComplete') { onEvent?.({ type: 'workoutComplete', completed: msg.completed === true }); return; }
         if (msg.type === 'tap') { onEvent?.({ type: 'tap', part: String(msg.part ?? 'body') }); return; }
@@ -198,14 +239,14 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
 
     if (!WebView || failed) {
         return (
-            <View style={[styles.wrap, style]} accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
+            <View style={[styles.wrap, widgetOn && styles.clear, style]} accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
                 <StashFlat look={look} status={status} />
             </View>
         );
     }
 
     return (
-        <View style={[styles.wrap, style]} accessible={false}>
+        <View style={[styles.wrap, widgetOn && styles.clear, style]} accessible={false}>
             <WebView
                 ref={web}
                 source={{ html: STASH_SCENE_HTML }}
@@ -224,15 +265,16 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
                 allowsInlineMediaPlayback
                 mediaPlaybackRequiresUserAction={false}
                 androidLayerType="hardware"
-                style={styles.web}
-                containerStyle={styles.web}
+                // In a card the page is see-through; it stays hidden until its first see-through frame.
+                style={[styles.web, widgetOn && styles.clear, widgetOn && !ready && styles.hidden]}
+                containerStyle={[styles.web, widgetOn && styles.clear]}
                 accessibilityLabel={accessibilityLabel}
                 webviewDebuggingEnabled={__DEV__}
             />
             {!ready ? (
-                <View style={styles.loading} pointerEvents="none">
+                <View style={[styles.loading, widgetOn && styles.clear]} pointerEvents="none">
                     <StashFlat look={look} status={status} dim />
-                    <Text style={styles.loadingText}>Waking Stash up</Text>
+                    {!widgetOn ? <Text style={styles.loadingText}>Waking Stash Bot up</Text> : null}
                 </View>
             ) : null}
         </View>
@@ -244,4 +286,6 @@ const styles = StyleSheet.create({
     web: { flex: 1, backgroundColor: '#0b1220' },
     loading: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0b1220', gap: 10 },
     loadingText: { color: '#94a3b8', fontSize: 14 },
+    clear: { backgroundColor: 'transparent' },
+    hidden: { opacity: 0 },
 });
