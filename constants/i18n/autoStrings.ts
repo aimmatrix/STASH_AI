@@ -109,7 +109,6 @@ import { PAYDAY_CATCH_UP_TRANSLATIONS } from './paydayCatchUpStrings';
 import { FEEDBACK_PROMPT_TRANSLATIONS } from './feedbackPromptStrings';
 import { ONBOARDING_IDENTITY_TRANSLATIONS } from './onboardingIdentityStrings';
 import { USERNAME_STEP_TRANSLATIONS } from './usernameStepStrings';
-import { WIDGET_BOT_TRANSLATIONS } from './widgetBotStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -426,9 +425,6 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, STASH_BOT_NUDGE_TRANSLATIONS[code]);
     // The Stash Bot dashboard card (2026-10-18): its editor entry and tap label. Only new sources.
     Object.assign(table, STASH_BOT_WIDGET_TRANSLATIONS[code]);
-    // Stash Bot home screen widget (2026-10-18, lib/widgetBotMood.ts): the
-    // characters' lines and the days sub-lines. Only new sources.
-    Object.assign(table, WIDGET_BOT_TRANSLATIONS[code]);
     return table;
 }
 
