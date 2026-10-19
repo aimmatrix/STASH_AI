@@ -18,13 +18,14 @@
 
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Gift, Heart, Moon, Volume2, VolumeX } from 'lucide-react-native';
+import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Gift, Heart, Moon, TrendingUp, Volume2, VolumeX, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { SvgXml } from 'react-native-svg';
+import Svg, { Circle, SvgXml } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Pressable } from '../components/Pressable';
+import { ScreenOverlay, useScreenOverlaySafeInsets } from '../components/ScreenOverlay';
 import { Disclosure } from '../components/ui/Disclosure';
 import { LifeSettings } from '../components/stashBot/LifeSettings';
 import { Text } from '../components/Text';
@@ -145,6 +146,64 @@ function CoinIcon({ size = 16 }: { size?: number }) {
     return <SvgXml width={size} height={size} xml={BUCK_XML} />;
 }
 
+// The row arrow: points down, turns up when the row is open. The turn is on a wrapper because
+// iOS drops a transform put straight on the icon.
+function Caret({ open }: { open: boolean }) {
+    return <View style={open ? styles.chevronOpen : undefined}><ChevronDown size={18} color={C.muted} /></View>;
+}
+
+// How much of the week is done, as a ring (the count is in the text beside it).
+function ProgressRing({ progress, size = 36 }: { progress: number; size?: number }) {
+    const r = size / 2 - 3;
+    const len = 2 * Math.PI * r;
+    const p = Math.max(0, Math.min(1, progress));
+    return (
+        <Svg width={size} height={size} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <Circle cx={size / 2} cy={size / 2} r={r} stroke="rgba(148,163,184,0.18)" strokeWidth={4} fill="none" />
+            {p > 0 ? <Circle cx={size / 2} cy={size / 2} r={r} stroke={C.accent} strokeWidth={4} fill="none" strokeLinecap="round" strokeDasharray={`${len * p} ${len}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} /> : null}
+        </Svg>
+    );
+}
+
+type WeekRow = { id: string; label: string; points: number; done: boolean; note?: string; progress?: { n: number; total: number } };
+
+// The week's goals, opened from the one "This week" row on Today.
+function WeekSheet({ rows, onClose }: { rows: WeekRow[]; onClose: () => void }) {
+    const insets = useScreenOverlaySafeInsets();
+    return (
+        <View style={styles.sheetWrap}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel={t('Close')} />
+            <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
+                <View style={styles.sheetGrab} />
+                <View style={styles.sheetHead}>
+                    <View style={{ flex: 1 }}>
+                        <Text style={styles.sheetTitle} accessibilityRole="header" translate={false}>{t('This week')}</Text>
+                        <Text style={styles.rowNote} translate={false}>{t('New goals on Monday')}</Text>
+                    </View>
+                    <Pressable onPress={onClose} style={styles.sheetClose} accessibilityRole="button" accessibilityLabel={t('Close')} hitSlop={6} ph-label="stash.week.close">
+                        <X size={18} color={C.soft} />
+                    </Pressable>
+                </View>
+                <View style={[styles.card, { backgroundColor: C.bg }]}>
+                    {rows.map((row, i) => (
+                        <View key={row.id} style={[styles.earnRow, styles.weekGoal, i < rows.length - 1 && styles.divider]} accessible accessibilityLabel={`${row.label}, +${row.points}${row.progress ? `, ${row.progress.n}/${row.progress.total}` : ''}${row.note ? `, ${row.note}` : ''}${row.done ? `, ${t('done')}` : ''}`}>
+                            <View style={[styles.check, row.done && styles.checkDone]}>{row.done ? <Check size={13} color={C.onAccent} strokeWidth={3.2} /> : null}</View>
+                            <View style={{ flex: 1, gap: 6 }}>
+                                <Text style={[styles.rowText, row.done && styles.rowTextDone]} translate={false}>{row.label}</Text>
+                                {row.progress ? (
+                                    <View style={styles.miniTrack}><View style={[styles.miniFill, { width: `${Math.min(1, row.progress.n / row.progress.total) * 100}%` }]} /></View>
+                                ) : row.note ? <Text style={[styles.rowNote, { marginTop: -4 }]} translate={false}>{row.note}</Text> : null}
+                            </View>
+                            {row.progress ? <Text style={styles.rowNote} translate={false}>{`${row.progress.n}/${row.progress.total}`}</Text> : null}
+                            <Text style={[styles.rowPts, row.done && { color: C.muted }]} translate={false}>+{row.points}</Text>
+                        </View>
+                    ))}
+                </View>
+            </View>
+        </View>
+    );
+}
+
 export default function StashScreen() {
     const router = useRouter();
     const { viewerIsPro, proStatusLoading } = useProStatus();
@@ -167,6 +226,7 @@ function StashScreenContent() {
     const [tab, setTab] = useState<Tab>('today');
     const [cat, setCat] = useState<Cat>('hat');
     const [open, setOpen] = useState<'gym' | 'habits' | 'memories' | null>(null);
+    const [weekOpen, setWeekOpen] = useState(false); // the week's goals, in a sheet
     const [, setThumbTick] = useState(0);
     const [draft, setDraft] = useState<StashLook | null>(null);
     const [lastChange, setLastChange] = useState<{ slot: string | null; kind: string | null }>({ slot: null, kind: null });
@@ -573,7 +633,6 @@ function StashScreenContent() {
     // How Stash Bot feels about you wins, then your habits. Celebrations are his life's own actions.
     const status = { stage, life, mood: dead ? 'happy' as const : botMood !== 'happy' ? botMood : moodFromHabits(habits) };
     const battLine = state ? moodLine(state) : null;
-    const topHabit = lines[0];
     const ml = asleep ? { tag: t('Asleep'), text: t('Shh… Stash Bot is asleep. Tap it to wake it up.'), tone: 'ok' as const } : battLine;
     const grow = state ? nextStage(state.lifetime) : null;
     // Tiles fill the row edge to edge: n columns share the width less the (n - 1) gaps of styles.grid.
@@ -718,25 +777,33 @@ function StashScreenContent() {
             : { label: t('Dress up Stash Bot'), onPress: () => openTab('dress') };
     }
 
-    type EarnRow = { id: string; label: string; points: number; done: boolean; note?: string; onPress?: () => void };
+    type EarnRow = { id: string; label: string; points: number; done: boolean; note?: string; goalTag?: boolean; progress?: { n: number; total: number }; onPress?: () => void };
     // Any day you do these, they pay (the first ways to earn, still there).
     const anyDayRows: EarnRow[] = state ? [
-        { id: 'log', label: t('Log today’s spending'), points: 10, done: state.loggedToday, note: goals ? t('On any day you spend') : undefined, onPress: logToday },
+        { id: 'log', label: t('Log today’s spending'), points: 10, done: state.loggedToday, onPress: logToday },
         { id: 'goal', label: t('Add money to a goal'), points: 20, done: state.goalToday, onPress: openGoals },
-        ...(isPro ? [{ id: 'pro', label: t('Open the app'), points: PRO_DAILY_POINTS, done: !!state.proToday, note: t('Pro bonus, every day') }] : []),
+        ...(isPro ? [{ id: 'pro', label: t('Open the app'), points: PRO_DAILY_POINTS, done: !!state.proToday }] : []),
     ] : [];
-    const weekRows: EarnRow[] = state && goals ? [
-        ...goals.week.goals.map((g) => ({
+    // Today is one short list: today's goal first, then the any-day ways to earn. What's done sinks
+    // to the bottom. A goal with nothing to tap (a pat) keeps its how-to, since it can't be a button.
+    const todayRows: EarnRow[] = [
+        ...(state && todayGoal ? [{
+            id: `today:${todayGoal.goal}`, label: t(DAILY_GOAL_LABELS[todayGoal.goal].label), points: todayGoal.points, done: todayGoal.done, goalTag: true,
+            note: !todayGoal.done && !goalAction[todayGoal.goal] ? `${t('Today’s goal')} · ${t(DAILY_GOAL_LABELS[todayGoal.goal].note)}` : t('Today’s goal'),
+            onPress: goalAction[todayGoal.goal],
+        }] : []),
+        ...anyDayRows,
+    ].sort((a, b) => Number(a.done) - Number(b.done));
+    // The week folds into one row on Today; its goals open in a sheet.
+    const weekRows: EarnRow[] = state ? [
+        ...(goals?.week.goals ?? []).map((g) => ({
             id: `week:${g.goal}`, label: t(WEEKLY_GOAL_LABELS[g.goal]), points: g.points, done: g.done,
-            note: g.done ? t('Done this week') : fillTokens(t('{n} of {total} so far'), { '{n}': String(g.progress), '{total}': String(g.target) }),
+            progress: g.done || g.target <= 1 ? undefined : { n: g.progress, total: g.target },
         })),
         { id: 'week', label: t('Stay under budget this week'), points: 50, done: false, note: t('Paid on Monday') },
     ] : [];
-    const earnGroups: { title: string | null; rows: EarnRow[] }[] = state && goals && todayGoal ? [
-        { title: t('Today’s goal'), rows: [{ id: `today:${todayGoal.goal}`, label: t(DAILY_GOAL_LABELS[todayGoal.goal].label), points: todayGoal.points, done: todayGoal.done, note: todayGoal.done ? t('Done. A new goal tomorrow.') : t(DAILY_GOAL_LABELS[todayGoal.goal].note), onPress: goalAction[todayGoal.goal] }] },
-        { title: t('This week'), rows: weekRows },
-        { title: t('Any day'), rows: anyDayRows },
-    ] : [{ title: null, rows: [...anyDayRows.slice(0, 2), { id: 'week', label: t('Stay under budget this week'), points: 50, done: false, note: t('Paid on Monday') }, ...anyDayRows.slice(2)] }];
+    const weekDone = weekRows.filter((r) => r.done).length;
+    const weekPoints = weekRows.reduce((sum, r) => sum + r.points, 0);
     const gymNote = workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash Bot needs arms first. They grow at 300 Stash Bucks.') : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash Bot strong');
     const gymOff = busy || workingOut || !!sizeReveal || !!gymBlock;
 
@@ -833,11 +900,18 @@ function StashScreenContent() {
                                             <Text style={styles.petName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>Stash Bot</Text>
                                             <Text style={styles.stageName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{t(STAGE_NAMES[stage])}</Text>
                                         </View>
-                                        <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{n} Stash Bucks to {stage}'), { '{n}': pts(Math.max(0, grow.at - state.lifetime)), '{stage}': t(STAGE_NAMES[grow.stage]) }) : t('Fully grown')}</Text>
+                                        {/* The battery sits by the name; only a warning gets its own line below. */}
+                                        {ml ? (
+                                            <View style={styles.battChip} accessible accessibilityLabel={fillTokens(t('Battery: {state}'), { '{state}': batteryLabel(life, state.daysSinceLog) })}>
+                                                <Battery level={batteryLevel(life, state.daysSinceLog)} />
+                                                <Text style={[styles.battChipText, ml.tone === 'warn' && { color: C.amber }, ml.tone === 'bad' && { color: C.red }]} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{ml.tag}</Text>
+                                            </View>
+                                        ) : null}
                                     </View>
                                     <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round((grow?.progress ?? 1) * 100) }}>
                                         <View style={[styles.trackFill, { width: `${(grow?.progress ?? 1) * 100}%` }]} />
                                     </View>
+                                    <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{n} Stash Bucks to {stage}'), { '{n}': pts(Math.max(0, grow.at - state.lifetime)), '{stage}': t(STAGE_NAMES[grow.stage]) }) : t('Fully grown')}</Text>
                                 </View>
                             )}
                         </View>
@@ -868,76 +942,68 @@ function StashScreenContent() {
                                             <View style={styles.bubbleMeta}>
                                                 <Text style={styles.bubbleWho} numberOfLines={1} translate={false}>{bot.thinking ? t('Thinking…') : `${personalityName(bot.soul)}${bot.feelings && bot.soul.voice !== 'forming' ? ` · ${moodName(bot.feelings.mood)}` : ''}`}</Text>
                                                 <View style={styles.hearts}>
-                                                    {[0, 1, 2, 3, 4].map((i) => <Heart key={i} size={13} color={C.red} fill={i < Math.round((bot.feelings?.love ?? 50) / 20) ? C.red : 'transparent'} strokeWidth={2} />)}
+                                                    {[0, 1, 2, 3, 4].map((i) => <Heart key={i} size={12} color={C.red} fill={i < Math.round((bot.feelings?.love ?? 50) / 20) ? C.red : 'transparent'} strokeWidth={2} />)}
                                                 </View>
                                             </View>
                                         </View>
                                     ) : null}
-                                    {ml ? (
-                                        <View style={styles.statusRow} accessible accessibilityLabel={`${fillTokens(t('Battery: {state}'), { '{state}': batteryLabel(life, state.daysSinceLog) })}. ${ml.text}`}>
-                                            <Battery level={batteryLevel(life, state.daysSinceLog)} />
-                                            <Text style={[styles.statusText, ml.tone === 'warn' && { color: C.amber }, ml.tone === 'bad' && { color: C.red }]} translate={false}>{ml.text}</Text>
-                                        </View>
+                                    {/* All is well: the battery by the name says so. A warning (or how to wake it) gets a line. */}
+                                    {(ml && ml.tone !== 'ok') || asleep ? (
+                                        <Text style={[styles.statusText, ml?.tone === 'warn' && { color: C.amber }, ml?.tone === 'bad' && { color: C.red }]} translate={false}>{ml?.text}</Text>
                                     ) : null}
-                                    {night && !asleep ? (
-                                        // Woken at night (or up after being dressed): it can go back to bed.
-                                        <View style={styles.card}>
-                                            <Pressable onPress={tuckIn} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${t('Put Stash Bot to bed')}. ${t('It’s late and Stash Bot is tired.')}`} ph-label="stash.tuck">
-                                                <View style={styles.rowIcon}><Moon size={13} color={C.goldText} /></View>
-                                                <View style={{ flex: 1 }}>
-                                                    <Text style={styles.rowText} translate={false}>{t('Put Stash Bot to bed')}</Text>
-                                                    <Text style={styles.rowNote} translate={false}>{t('It’s late and Stash Bot is tired.')}</Text>
-                                                </View>
-                                                <ChevronRight size={18} color={C.muted} />
-                                            </Pressable>
-                                        </View>
-                                    ) : null}
-                                    {earnGroups.map((group) => (
-                                    <View key={group.title ?? 'earn'} style={styles.card}>
-                                        {group.title ? <Text style={styles.cardHead} translate={false} accessibilityRole="header">{group.title}</Text> : null}
-                                        {group.rows.map((row, i, earnRows) => {
+
+                                    <View style={styles.card}>
+                                        {todayRows.map((row, i, rows) => {
                                             const inner = (
                                                 <>
                                                     <View style={[styles.check, row.done && styles.checkDone]}>{row.done ? <Check size={13} color={C.onAccent} strokeWidth={3.2} /> : null}</View>
                                                     <View style={{ flex: 1 }}>
-                                                        <Text style={[styles.rowText, row.done && { color: C.muted }]} translate={false}>{row.label}</Text>
-                                                        {row.note ? <Text style={styles.rowNote} translate={false}>{row.note}</Text> : null}
+                                                        <Text style={[styles.rowText, row.done && styles.rowTextDone]} translate={false}>{row.label}</Text>
+                                                        {row.note ? <Text style={[styles.rowNote, row.goalTag && !row.done && { color: C.goldText }]} translate={false}>{row.note}</Text> : null}
                                                     </View>
-                                                    <Text style={[styles.rowPts, row.done && { color: C.muted }]} translate={false}>+{row.points}</Text>
+                                                    <Text style={[styles.rowPts, row.goalTag && { color: C.goldText }, row.done && { color: C.muted }]} translate={false}>+{row.points}</Text>
                                                     {row.onPress && !row.done ? <ChevronRight size={18} color={C.muted} /> : null}
                                                 </>
                                             );
-                                            const rowStyle = [styles.earnRow, i < earnRows.length - 1 && styles.divider];
+                                            const rowStyle = [styles.earnRow, i < rows.length - 1 && styles.divider];
+                                            const a11y = `${row.label}, +${row.points}${row.note ? `, ${row.note}` : ''}`;
                                             return row.onPress && !row.done ? (
-                                                <Pressable key={row.id} onPress={row.onPress} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${row.label}, +${row.points}${row.note ? `, ${row.note}` : ''}`}>{inner}</Pressable>
-                                            ) : <View key={row.id} style={rowStyle} accessible accessibilityLabel={`${row.label}, +${row.points}${row.note ? `, ${row.note}` : ''}${row.done ? `, ${t('done')}` : ''}`}>{inner}</View>;
+                                                <Pressable key={row.id} onPress={row.onPress} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={a11y}>{inner}</Pressable>
+                                            ) : <View key={row.id} style={rowStyle} accessible accessibilityLabel={`${a11y}${row.done ? `, ${t('done')}` : ''}`}>{inner}</View>;
                                         })}
                                     </View>
-                                    ))}
 
-                                    <View style={styles.card}>
-                                        <Pressable onPress={() => { void shareBot(); }} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={t('Share Stash Bot')} ph-label="stash.share">
-                                            <View style={styles.rowIcon}><Gift size={14} color={C.gold} /></View>
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={styles.rowText} translate={false}>{t('Share Stash Bot')}</Text>
-                                                <Text style={styles.rowNote} translate={false}>{owned.has(INVITE_ITEM_KEY) ? t('You unlocked the Propeller cap. Thanks for bringing a friend!') : t('When a friend signs up with your link, you unlock the Propeller cap.')}</Text>
-                                            </View>
-                                            <ChevronRight size={18} color={C.muted} />
-                                        </Pressable>
-                                    </View>
+                                    {/* The week, folded to one row: how far along, and what it can pay. */}
+                                    <Pressable onPress={() => { Haptics.selectionAsync().catch(() => {}); setWeekOpen(true); }} style={({ pressed }) => [styles.card, styles.weekRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${t('This week')}, ${fillTokens(t('{n} of {total} done · up to {pts} Stash Bucks'), { '{n}': String(weekDone), '{total}': String(weekRows.length), '{pts}': pts(weekPoints) })}`} ph-label="stash.week.open">
+                                        <ProgressRing progress={weekRows.length ? weekDone / weekRows.length : 0} />
+                                        <View style={{ flex: 1 }}>
+                                            <Text style={styles.rowText} translate={false}>{t('This week')}</Text>
+                                            <Text style={styles.rowNote} translate={false}>{fillTokens(t('{n} of {total} done · up to {pts} Stash Bucks'), { '{n}': String(weekDone), '{total}': String(weekRows.length), '{pts}': pts(weekPoints) })}</Text>
+                                        </View>
+                                        <ChevronRight size={18} color={C.muted} />
+                                    </Pressable>
 
+                                    {/* Everything else: one line each, the detail only once opened. */}
                                     <View style={styles.card}>
-                                        <Pressable onPress={() => toggle('gym')} style={({ pressed }) => [styles.earnRow, styles.divider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'gym' }} accessibilityLabel={`${t('Take Stash Bot to the gym')}, ${gymNote}`} ph-label="stash.gym.open">
-                                            <View style={styles.rowIcon}><Dumbbell size={14} color={C.soft} /></View>
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={styles.rowText} translate={false}>{t('Take Stash Bot to the gym')}</Text>
-                                                <Text style={styles.rowNote} translate={false}>{gymNote}</Text>
-                                            </View>
-                                            <Text style={[styles.rowPts, { color: gymBlock ? C.muted : C.goldText }]} translate={false}>{gymCost ? `−${gymCost}` : t('Free')}</Text>
-                                            <ChevronDown size={18} color={C.muted} style={open === 'gym' ? styles.chevronOpen : undefined} />
+                                        {night && !asleep ? (
+                                            // Woken at night (or up after being dressed): it can go back to bed.
+                                            <Pressable onPress={tuckIn} style={({ pressed }) => [styles.moreRow, styles.divider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${t('Put Stash Bot to bed')}. ${t('It’s late and Stash Bot is tired.')}`} ph-label="stash.tuck">
+                                                <Moon size={18} color={C.goldText} />
+                                                <Text style={[styles.rowText, { flex: 1 }]} translate={false}>{t('Put Stash Bot to bed')}</Text>
+                                                <ChevronRight size={18} color={C.muted} />
+                                            </Pressable>
+                                        ) : null}
+                                        <Pressable onPress={() => toggle('gym')} style={({ pressed }) => [styles.moreRow, open !== 'gym' && styles.divider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'gym' }} accessibilityLabel={`${t('Take Stash Bot to the gym')}, ${gymNote}`} ph-label="stash.gym.open">
+                                            <Dumbbell size={18} color={C.soft} />
+                                            <Text style={[styles.rowText, { flex: 1 }]} translate={false}>{t('Gym')}</Text>
+                                            <Caret open={open === 'gym'} />
                                         </Pressable>
                                         {open === 'gym' ? (
                                             <View style={styles.expand}>
+                                                <View style={styles.gymHead}>
+                                                    <Text style={[styles.rowNote, { flex: 1 }]} translate={false}>{gymNote}</Text>
+                                                    <Text style={[styles.rowPts, { color: gymBlock ? C.muted : C.goldText }]} translate={false}>{gymCost ? `−${gymCost}` : t('Free')}</Text>
+                                                </View>
                                                 {newWorkoutRules && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Fitness progress: {n}/12 · Daily streak: {days}'), { '{n}': String((habits?.gymEffort ?? 0) % FITNESS_STEP), '{days}': String(habits?.gymStreak ?? 0) })}</Text> : null}
                                                 <View style={styles.workouts}>
                                                     {WORKOUTS.map((w) => (
@@ -959,49 +1025,50 @@ function StashScreenContent() {
                                                 {newWorkoutRules && stage !== 'baby' ? <Disclosure title="How workouts count"><Text style={styles.rowNote}>12 fitness points offset one body size. First daily workout: +4; consecutive-day bonus: +2; extras: +1. Progress counts for 14 days. Daily limit: 12 fitness points.</Text></Disclosure> : null}
                                             </View>
                                         ) : null}
-                                        <Pressable onPress={() => toggle('habits')} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'habits' }} ph-label="stash.habits.open">
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={styles.rowNote}>What Stash Bot picked up</Text>
-                                                <Text style={[styles.rowText, topHabit?.tone === 'bad' && { color: '#fca5a5' }, topHabit?.tone === 'good' && { color: C.mint }]} translate={false}>{topHabit ? habitText(topHabit) : t('Stash Bot copies how you spend. Eat out a lot and it gets round; save and it gets strong.')}</Text>
-                                            </View>
-                                            <ChevronDown size={18} color={C.muted} style={open === 'habits' ? styles.chevronOpen : undefined} />
+                                        <Pressable onPress={() => toggle('habits')} style={({ pressed }) => [styles.moreRow, open !== 'habits' && styles.divider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'habits' }} ph-label="stash.habits.open">
+                                            <TrendingUp size={18} color={C.soft} />
+                                            <Text style={[styles.rowText, { flex: 1 }]} translate={false}>{t('Habits it picked up')}</Text>
+                                            <Caret open={open === 'habits'} />
                                         </Pressable>
                                         {open === 'habits' ? (
                                             <View style={styles.expand}>
                                                 {habits && stage !== 'baby' ? <Text style={styles.rowNote} translate={false}>{fillTokens(t('Body size {n} of 4'), { '{n}': String(bodySize + 1) })}</Text> : null}
-                                                {lines.slice(1).map((l) => (
+                                                {lines.length ? lines.map((l) => (
                                                     <View key={l.id} style={styles.habitRow} accessible accessibilityLabel={habitText(l)}>
                                                         <Text style={styles.habitEmoji} translate={false}>{l.emoji}</Text>
                                                         <Text style={[styles.rowText, styles.habitText, l.tone === 'bad' && { color: '#fca5a5' }, l.tone === 'good' && { color: C.mint }]} translate={false}>{habitText(l)}</Text>
                                                     </View>
-                                                ))}
+                                                )) : <Text style={styles.rowText} translate={false}>{t('Stash Bot copies how you spend. Eat out a lot and it gets round; save and it gets strong.')}</Text>}
                                                 <Text style={styles.rowNote} translate={false}>{t('Logging charges Stash Bot. After 7 days without a log it dies, and it’s gone for good: its Stash Bucks, clothes and memories go with it.')}</Text>
                                             </View>
                                         ) : null}
+                                        {bot.soul ? (
+                                            <>
+                                                <Pressable onPress={() => toggle('memories')} style={({ pressed }) => [styles.moreRow, open !== 'memories' && styles.divider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'memories' }} ph-label="stash.memories.open">
+                                                    <BookOpen size={18} color={C.soft} />
+                                                    <Text style={[styles.rowText, { flex: 1 }]} translate={false}>{t('What it remembers')}</Text>
+                                                    <Caret open={open === 'memories'} />
+                                                </Pressable>
+                                                {open === 'memories' ? (
+                                                    // What it remembers about how it's been treated, newest first.
+                                                    <View style={styles.expand}>
+                                                        {bot.memories.length ? bot.memories.slice(-8).reverse().map((m, i) => (
+                                                            <Text key={`${m.at}:${i}`} style={styles.rowText} translate={false}>{memoryLabel(m)}</Text>
+                                                        )) : <Text style={styles.rowText} translate={false}>{t('Nothing yet. It’s watching how you treat it.')}</Text>}
+                                                        <Text style={styles.rowNote} translate={false}>{bot.soul.voice === 'forming'
+                                                            ? t('Every Stash Bot is different. This one is still working out who it is, from how you treat it and how you handle money.')
+                                                            : fillTokens(t('Every Stash Bot is different. Yours became this from how you treat it: {voice}.'), { '{voice}': personalityName(bot.soul) })}</Text>
+                                                        <LifeSettings life={botLife} />
+                                                    </View>
+                                                ) : null}
+                                            </>
+                                        ) : null}
+                                        <Pressable onPress={() => { void shareBot(); }} style={({ pressed }) => [styles.moreRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${t('Share Stash Bot')}. ${owned.has(INVITE_ITEM_KEY) ? t('You unlocked the Propeller cap. Thanks for bringing a friend!') : t('When a friend signs up with your link, you unlock the Propeller cap.')}`} ph-label="stash.share">
+                                            <Gift size={18} color={C.gold} />
+                                            <Text style={[styles.rowText, { flex: 1 }]} translate={false}>{owned.has(INVITE_ITEM_KEY) ? t('Share Stash Bot') : t('Share and unlock a cap')}</Text>
+                                            <ChevronRight size={18} color={C.muted} />
+                                        </Pressable>
                                     </View>
-                                    {bot.soul ? (
-                                        // What it remembers about how it's been treated, newest first; the newest shows on the row.
-                                        <View style={styles.card}>
-                                            <Pressable onPress={() => toggle('memories')} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityState={{ expanded: open === 'memories' }} ph-label="stash.memories.open">
-                                                <View style={{ flex: 1 }}>
-                                                    <Text style={styles.rowNote} translate={false}>{t('What Stash Bot remembers')}</Text>
-                                                    <Text style={styles.rowText} translate={false}>{bot.memories.length ? memoryLabel(bot.memories[bot.memories.length - 1]) : t('Nothing yet. It’s watching how you treat it.')}</Text>
-                                                </View>
-                                                <ChevronDown size={18} color={C.muted} style={open === 'memories' ? styles.chevronOpen : undefined} />
-                                            </Pressable>
-                                            {open === 'memories' ? (
-                                                <View style={styles.expand}>
-                                                    {bot.memories.slice(0, -1).slice(-7).reverse().map((m, i) => (
-                                                        <Text key={`${m.at}:${i}`} style={styles.rowText} translate={false}>{memoryLabel(m)}</Text>
-                                                    ))}
-                                                    <Text style={styles.rowNote} translate={false}>{bot.soul.voice === 'forming'
-                                                        ? t('Every Stash Bot is different. This one is still working out who it is, from how you treat it and how you handle money.')
-                                                        : fillTokens(t('Every Stash Bot is different. Yours became this from how you treat it: {voice}.'), { '{voice}': personalityName(bot.soul) })}</Text>
-                                                    <LifeSettings life={botLife} />
-                                                </View>
-                                            ) : null}
-                                        </View>
-                                    ) : null}
                                 </>
                             ) : cat === 'colour' ? renderShop(SHELLS)
                                 : cat === 'face' ? renderShop(shopItems(FACES, owned))
@@ -1031,6 +1098,10 @@ function StashScreenContent() {
                     </View>
                 ) : null}
             </View>
+            {/* In-tree overlay, not a native Modal: see components/ScreenOverlay.tsx (freeze class). */}
+            <ScreenOverlay visible={weekOpen && tab === 'today' && !!state && !dead} onRequestClose={() => setWeekOpen(false)} animationType="fade" accessibilityLabel={t('This week')}>
+                <WeekSheet rows={weekRows} onClose={() => setWeekOpen(false)} />
+            </ScreenOverlay>
         </View>
     );
 }
@@ -1057,7 +1128,7 @@ const styles = StyleSheet.create({
     secondaryText: { color: C.text, fontSize: 15, fontWeight: '600' },
     growth: { paddingHorizontal: 20, paddingTop: 10 },
     growthInner: { gap: 9 },
-    growthTop: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', columnGap: 12, rowGap: 2 },
+    growthTop: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', columnGap: 12, rowGap: 2 },
     nameRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
     petName: { color: C.text, fontSize: 22, fontWeight: '700' },
     stageName: { color: C.muted, fontSize: 15 },
@@ -1079,11 +1150,25 @@ const styles = StyleSheet.create({
     catLine: { height: 2, borderRadius: 1, backgroundColor: 'transparent' },
     catLineOn: { backgroundColor: C.mint },
     // Room under the content for the floating button, so the list never jumps when it appears.
-    body: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 110, gap: 12 },
+    body: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 110, gap: 14 },
     label: { color: C.muted, fontSize: 14 },
     labelGap: { marginTop: 10 },
-    statusRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    statusText: { flex: 1, color: C.soft, fontSize: 16, lineHeight: 22 },
+    statusText: { color: C.soft, fontSize: 15, lineHeight: 21, paddingHorizontal: 4 },
+    battChip: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    battChipText: { color: C.mint, fontSize: 13, fontWeight: '600' },
+    rowTextDone: { color: C.muted },
+    weekRow: { minHeight: 64, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 14 },
+    moreRow: { minHeight: 52, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
+    gymHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+    sheetWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(2,6,15,0.66)' },
+    sheet: { backgroundColor: C.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 20, paddingTop: 10, gap: 16 },
+    sheetGrab: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: 'rgba(148,163,184,0.35)' },
+    sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+    sheetTitle: { color: C.text, fontSize: 20, fontWeight: '700' },
+    sheetClose: { width: 44, height: 44, borderRadius: 22, backgroundColor: C.card2, alignItems: 'center', justifyContent: 'center' },
+    weekGoal: { minHeight: 64 },
+    miniTrack: { height: 4, borderRadius: 2, backgroundColor: 'rgba(148,163,184,0.14)', overflow: 'hidden' },
+    miniFill: { height: 4, borderRadius: 2, backgroundColor: C.accent },
     card: { backgroundColor: C.card, borderRadius: 18, overflow: 'hidden' },
     divider: { borderBottomWidth: 1, borderBottomColor: 'rgba(148,163,184,0.09)' },
     earnRow: { minHeight: 56, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
@@ -1133,7 +1218,7 @@ const styles = StyleSheet.create({
     cardHead: { color: C.muted, fontSize: 13, fontWeight: '600', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 2 },
     lost: { color: '#fca5a5' },
     memory: { color: C.soft, fontSize: 15, lineHeight: 21, paddingHorizontal: 16, paddingVertical: 10 },
-    bubble: { backgroundColor: C.card2, borderRadius: 18, borderTopLeftRadius: 6, paddingHorizontal: 16, paddingVertical: 12, gap: 8, borderWidth: 1, borderColor: C.line },
+    bubble: { paddingHorizontal: 4, gap: 6 }, // its words, no box: the cards below hold the things to do
     bubbleText: { color: C.text, fontSize: 17, lineHeight: 23, fontWeight: '600' },
     bubbleMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
     bubbleWho: { color: C.muted, fontSize: 13, flexShrink: 1 },
