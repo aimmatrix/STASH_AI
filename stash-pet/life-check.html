@@ -138,6 +138,7 @@
       send, onChange: save,
     });
     $('log').textContent = '';
+    $('bubble').firstChild.textContent = '…'; $('who').textContent = `Stash Bot · ${owner}`;
     director.setContext({ stage: $('stagePick').value, battery: 'ok', visible: true, reducedMotion: $('reduced').checked, screenReader: $('sr').checked, offline: $('offline').checked });
     if ($('lessChat').checked) ev({ kind: 'preference', key: 'less_chat', value: true });
     const first = !saved;

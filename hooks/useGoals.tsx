@@ -21,6 +21,7 @@ import { scheduleGoalReachedNotification } from '../lib/notificationService';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { supabase } from '../lib/supabase';
 import { currencyCodeField } from '../lib/walletCurrency';
+import { noteGoalProgress } from '../lib/stashBot/lifeEvents';
 
 export interface Goal {
     id: string;
@@ -508,6 +509,9 @@ function useGoalsStore(enabled: boolean) {
                     translateUiString('The money was added to your goal, but the wallet entry could not be logged.'),
                 );
             }
+
+            // Stash Bot notices: the goal's amount before and the server's new total (lib/stashBot/lifeEvents.ts).
+            noteGoalProgress({ userId: user.id, goalId: goal.id, before: currentAmount, after: newTotal, target: targetAmount });
 
             const wasIncomplete = currentAmount < targetAmount;
             if (wasIncomplete && targetAmount > 0 && newTotal >= targetAmount) {

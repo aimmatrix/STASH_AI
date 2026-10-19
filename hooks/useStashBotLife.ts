@@ -15,7 +15,7 @@ import { AccessibilityInfo, AppState, DeviceEventEmitter } from 'react-native';
 import type { StashSceneEvent, StashSceneHandle } from '../components/stashPet/StashScene';
 import { useAuth } from '../context/AuthContext';
 import { useNetwork } from '../context/NetworkContext';
-import { EXPENSE_LOGGED_EVENT, type ExpenseLoggedEvent } from '../lib/expenseLoggedEvents';
+import { LIFE_APP_EVENT, recentLifeEvents } from '../lib/stashBot/lifeEvents';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 import {
@@ -146,16 +146,17 @@ export function useStashBotLife({ scene, enabled, sceneReady, stage, battery, on
         ingest({ kind: 'offline', on: !isOnline });
     }, [director, isOnline, ingest]);
 
-    // A confirmed expense, from anywhere in the app. While he is hidden it waits a little
-    // (inbox TTL), so coming straight back from logging gets a nod; later, it has expired.
+    // Confirmed outcomes from anywhere in the app (lib/stashBot/lifeEvents.ts): the last ten minutes'
+    // on opening, then live. Each waits only as long as it is worth answering (inbox TTL), so coming
+    // straight back from logging gets a nod and a goal reached a minute ago its celebration.
     useEffect(() => {
         if (!director || !owner) return;
-        const sub = DeviceEventEmitter.addListener(EXPENSE_LOGGED_EVENT, (e: ExpenseLoggedEvent) => {
-            if (e.userId !== owner) return;
-            ingest({ kind: 'expense_saved', id: `expense:${e.id}`, source: 'live' });
+        recentLifeEvents(owner, Date.now()).forEach((e) => director.ingest(e));
+        const sub = DeviceEventEmitter.addListener(LIFE_APP_EVENT, (m: { owner: string; e: CompanionEvent }) => {
+            if (m.owner === owner) director.ingest(m.e);
         });
         return () => sub.remove();
-    }, [director, owner, ingest]);
+    }, [director, owner]);
 
     // ── waking and resting ────────────────────────────────────────────────────
     useEffect(() => {

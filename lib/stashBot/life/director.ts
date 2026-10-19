@@ -95,6 +95,7 @@ export class Director {
     private offlineSaid = false;
     private lastSuccessAt = -Infinity;
     private lastTickAt: number;
+    private lastGoalAt = -Infinity;
     readonly log: LogEntry[] = [];
 
     constructor(private o: DirectorOptions) {
@@ -228,6 +229,7 @@ export class Director {
                 if (e.source === 'import') { this.note('nothing', 'imported rows: noticed, not celebrated'); return null; }
                 return q('expenseNod', { n }, n > 1 ? `${n} expenses saved` : 'an expense was saved');
             case 'goal_progress': {
+                this.lastGoalAt = now;
                 const fresh = crossedMilestones(e.before, e.after).filter((m) => !wasCelebrated(this.memory, `goal:${e.goalId}:${m}`));
                 crossedMilestones(e.before, e.after).forEach((m) => { this.memory = markCelebrated(this.memory, `goal:${e.goalId}:${m}`); });
                 this.changed();
@@ -235,13 +237,16 @@ export class Director {
                 if (!top) return q('goalCheer', { size: 'small' }, 'money into a goal');
                 if (top === 100) {
                     this.memory = addMoment(this.memory, { kind: 'goal_done', at: now });
-                    return { ...q('goalComplete', {}, 'a goal is complete', ['goal_done', 'reply']), priority: 99 };
+                    return { ...q('goalComplete', {}, 'a goal is complete', ['goal_done', 'essential']), priority: 99 };
                 }
                 const line: LineKey = top === 50 ? 'goal_half' : top === 25 ? 'goal_quarter' : 'goal_most';
-                return q('goalCheer', { size: top === 25 ? 'small' : 'medium' }, `goal ${top}% reached`, [line, 'reply']);
+                return q('goalCheer', { size: top === 25 ? 'small' : 'medium' }, `goal ${top}% reached`, [line, 'event']);
             }
-            case 'goal_deposit': return q('goalCheer', { size: 'small' }, 'goal deposit confirmed', ['goal_deposit', 'reply']);
-            case 'week_good': return q('goalCheer', { size: 'medium' }, 'a week under budget', ['week_good', 'reply']);
+            case 'goal_deposit':
+                // the server's payout for a deposit he already celebrated from the goal itself: once is enough
+                if (now - this.lastGoalAt < 10 * 60_000) { this.note('skip', 'goal payout: already celebrated the deposit'); return null; }
+                return q('goalCheer', { size: 'small' }, 'goal deposit confirmed', ['goal_deposit', 'event']);
+            case 'week_good': return q('goalCheer', { size: 'medium' }, 'a week under budget', ['week_good', 'event']);
             case 'grew':
                 this.memory = addMoment(this.memory, { kind: 'grew', at: now, v: { stage: e.stage } });
                 this.changed();
@@ -464,7 +469,9 @@ export class Director {
     }
 
     private speechKindFor(key: LineKey): SpeechKind {
-        return key === 'offline' ? 'essential' : key === 'welcome_back' || key === 'trick_success' || key === 'wave_better' || key.startsWith('budget') ? 'unsolicited' : 'reply';
+        if (key === 'offline' || key === 'goal_done') return 'essential';
+        if (key.startsWith('goal_') || key === 'week_good') return 'event';
+        return key === 'welcome_back' || key === 'trick_success' || key === 'wave_better' || key.startsWith('budget') ? 'unsolicited' : 'reply';
     }
 
     private finish(skipped: boolean): void {

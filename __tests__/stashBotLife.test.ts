@@ -140,6 +140,15 @@ describe('he understands outcomes', () => {
         expect(cheers[1].say).toBeUndefined();
     });
 
+    it('celebrates one deposit once, even when the server pays for it later', () => {
+        const h = harness();
+        h.event({ kind: 'goal_progress', goalId: 'g3', before: 0.1, after: 0.2 });
+        h.run(5000);
+        h.event({ kind: 'goal_deposit' });
+        h.run(5000);
+        expect(h.dos().filter((c) => c.behaviour === 'goalCheer')).toHaveLength(1);
+    });
+
     it('gives a finished goal its own celebration', () => {
         const h = harness();
         h.event({ kind: 'goal_progress', goalId: 'g2', before: 0.9, after: 1 });
@@ -391,6 +400,16 @@ describe('policy for the AI’s words', () => {
         b.newVisit();
         expect(b.canSay('unsolicited', T0 + 16_000)).toBe(true);
         expect(new SpeechBudget(true).canSay('essential', T0)).toBe(true);
+        expect(b.canSay('event', T0 + 20_000)).toBe(true); // a confirmed outcome can follow a line closely
+    });
+
+    it('lets a goal milestone speak right after another line', () => {
+        const h = harness();
+        h.event({ kind: 'outfit_preview', slot: 'hat', item: 'crown' });
+        h.run(4000);
+        h.event({ kind: 'goal_progress', goalId: 'g', before: 0.4, after: 0.55 });
+        h.run(1000);
+        expect(h.says()).toEqual(expect.arrayContaining(['inspect_hat', 'goal_half']));
     });
 });
 

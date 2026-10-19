@@ -13,8 +13,13 @@ import type { BotMove } from '../../../supabase/functions/_shared/stashBotMind';
 
 // ── speech budget ────────────────────────────────────────────────────────────
 
-/** unsolicited: he chose to speak. reply: answering something the user did. essential: the user needs it. */
-export type SpeechKind = 'unsolicited' | 'reply' | 'essential';
+/**
+ * unsolicited: he chose to speak. reply: answering something the user did. event: a confirmed
+ * outcome the user caused (a goal milestone): it may follow another line closely. essential: the
+ * user needs it (offline, a finished goal), even with less chat.
+ */
+export type SpeechKind = 'unsolicited' | 'reply' | 'event' | 'essential';
+const EVENT_GAP_MS = 3_000;
 
 export class SpeechBudget {
     private unsolicitedLeft = 1;
@@ -26,8 +31,8 @@ export class SpeechBudget {
     canSay(kind: SpeechKind, now: number): boolean {
         if (kind === 'essential') return true;
         if (this.lessChat) return false;
-        if (now - this.lastAt < this.gapMs) return false;
-        return kind === 'reply' || this.unsolicitedLeft > 0;
+        if (now - this.lastAt < (kind === 'event' ? EVENT_GAP_MS : this.gapMs)) return false;
+        return kind !== 'unsolicited' || this.unsolicitedLeft > 0;
     }
 
     /** Spend it (call only after canSay). */
