@@ -104,7 +104,6 @@ export function FinanceProp({ character, active, size, calm }: { character: Solo
         transform: [{ translateY: (1-lift.value)*85*size/240 }, { rotate: `${sway.value*1.3}deg` }, { scaleX: 0.88+0.12*lift.value }],
     }));
     const art = useMemo(() => {
-        if (character === 'recap') return null;
         const [skin, sleeve] = palette[character];
         const narrow = character === 'gen_z_bestie' || character === 'desi_aunty';
         const left = narrow ? 98 : 79;

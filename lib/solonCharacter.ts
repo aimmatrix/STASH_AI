@@ -13,7 +13,6 @@
  *   posh_banker  — dry City understatement; "Declined."
  *   gen_z_bestie — chaotic loyal best friend; "bestie, no."
  *   wise_shifu   — mischievous elder with practical wisdom.
- *   recap        — Recap; high energy, warm, repeats the decisive numbers.
  * The character changes DELIVERY only — every number and the verdict are
  * unchanged. Written as affectionate parody: never accent spelling, never a
  * joke at the person. A character replaces the coaching-style dial on Solon
@@ -29,7 +28,7 @@
  * translations (pinned by __tests__/solonCharacterI18n.test.ts).
  */
 
-export type SolonCharacter = 'solon' | 'african_mum' | 'desi_aunty' | 'posh_banker' | 'gen_z_bestie' | 'wise_shifu' | 'recap';
+export type SolonCharacter = 'solon' | 'african_mum' | 'desi_aunty' | 'posh_banker' | 'gen_z_bestie' | 'wise_shifu';
 
 export const SOLON_CHARACTER_ORDER: readonly SolonCharacter[] = [
     'solon',
@@ -38,7 +37,6 @@ export const SOLON_CHARACTER_ORDER: readonly SolonCharacter[] = [
     'posh_banker',
     'gen_z_bestie',
     'wise_shifu',
-    'recap',
 ];
 
 export const DEFAULT_SOLON_CHARACTER: SolonCharacter = 'solon';
@@ -93,12 +91,6 @@ export const SOLON_CHARACTER_META: Record<SolonCharacter, SolonCharacterMeta> = 
         emoji: '💅',
         tagline: 'Chaotic. Loyal. Has seen your bank app.',
         sample: 'Bestie, no. It’s giving overdraft.',
-    },
-    recap: {
-        name: 'Recap',
-        emoji: '🎤',
-        tagline: 'Big hype. Real numbers. One more recap.',
-        sample: 'Whoa, whoa, whoa. So you’re telling me you want to spend £400 on shoes — with £15 left. Nah, bro.',
     },
     wise_shifu: {
         name: 'Wise Shifu',
