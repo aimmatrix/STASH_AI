@@ -1,0 +1,280 @@
+<!-- Stash Bot's life, in the browser: the real 3D scene (scene.js, built from stash-pet/scene.js) and the real
+     director (life-director.js, built from lib/stashBot/life by scripts/build-stash-bot-life-playground.mjs).
+     .claude/launch.json "stash-bot-life-check". A development tool: every money event here is a labelled fixture. -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stash Bot life check</title>
+<style>
+  :root { color-scheme: dark; --page: #0b1220; --panel: #121b2c; --text: #e2e8f0; --muted: #94a3b8; --line: rgba(148,163,184,.24); --mint: #34d399; --gold: #fde68a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px system-ui, -apple-system, sans-serif; color: var(--text); background: var(--page); }
+  main { display: grid; grid-template-columns: minmax(300px, 420px) 1fr; gap: 16px; padding: 16px; min-height: 100vh; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .room { position: relative; height: 560px; border-radius: 20px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
+  #stage { position: absolute; inset: 0; }
+  #c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .bubble { position: absolute; left: 12px; right: 12px; bottom: 12px; padding: 10px 14px; border-radius: 14px; background: rgba(18,27,44,.92); box-shadow: 0 0 0 1px var(--line); min-height: 40px; transition: opacity .3s; }
+  .bubble small { display: block; color: var(--muted); margin-top: 2px; }
+  .caption { position: absolute; left: 12px; right: 12px; top: 12px; padding: 8px 12px; border-radius: 10px; background: rgba(253,230,138,.12); color: var(--gold); font-weight: 600; display: none; }
+  h1 { font-size: 18px; margin: 0 0 4px; } h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 0 6px; }
+  p.lede { margin: 0 0 6px; color: var(--muted); max-width: 70ch; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button, select, input[type=number] { font: inherit; padding: 7px 11px; border-radius: 9px; border: 1px solid var(--line); background: #18233a; color: var(--text); cursor: pointer; }
+  button:hover { border-color: var(--mint); } button.primary { background: var(--mint); color: #04140e; border-color: var(--mint); font-weight: 700; }
+  label.chk { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
+  .fixture { border-style: dashed; }
+  #status { margin-top: 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  pre { white-space: pre-wrap; background: #0e1626; border: 1px solid var(--line); border-radius: 10px; padding: 10px; max-height: 300px; overflow: auto; margin: 0; font-size: 12px; }
+  table { border-collapse: collapse; font-variant-numeric: tabular-nums; } td { padding: 2px 10px 2px 0; }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <div class="room"><div id="stage"><canvas id="c" role="img" aria-label="Stash"></canvas></div><div class="caption" id="caption"></div><div class="bubble" id="bubble">…<small id="who">Stash Bot</small></div></div>
+    <div id="status">Starting…</div>
+  </div>
+  <div>
+    <h1>Stash Bot life check</h1>
+    <p class="lede">The real scene and the real director. Tap him in the room. Dashed buttons are simulated app events (fixtures), not a live account.</p>
+
+    <h2>Run</h2>
+    <div class="row">
+      <label class="chk">Seed <input type="number" id="seed" value="7" style="width:80px"></label>
+      <label class="chk">Account <select id="owner"><option value="alice">Alice</option><option value="bob">Bob</option></select></label>
+      <button id="restart">Restart (keeps memory)</button>
+      <button id="forget">Forget this account</button>
+      <label class="chk">Waiting speed <select id="speed"><option>1</option><option selected>4</option><option>16</option></select>×</label>
+      <button id="idleNow">Next idea now</button>
+      <button class="primary" id="reel">Play the demo reel</button>
+    </div>
+
+    <h2>Visits</h2>
+    <div class="row">
+      <button id="hide">Hide (app in background)</button>
+      <button data-arrive="60000">Back after 1 min</button>
+      <button data-arrive="1800000">Back after 30 min</button>
+      <button data-arrive="14400000">Back after 4 h</button>
+      <button id="tapHead">Tap head</button><button id="tapAnt">Tap antenna</button>
+    </div>
+
+    <h2>App events (fixtures)</h2>
+    <div class="row">
+      <button class="fixture" data-ev='{"kind":"outfit_preview","slot":"hat","item":"crown"}'>Try on a hat</button>
+      <button class="fixture" data-ev='{"kind":"purchase","item":"crown"}'>Purchase succeeded</button>
+      <button class="fixture" data-ev='{"kind":"expense_saved","source":"live"}'>Expense saved</button>
+      <button class="fixture" id="import6">6 imported rows</button>
+      <button class="fixture" id="goalHalf">Goal 40% → 55%</button>
+      <button class="fixture" id="goalDup">Same delivery again</button>
+      <button class="fixture" id="goalDone">Goal 90% → 100%</button>
+      <button class="fixture" id="goalFail">Contribution failed</button>
+      <button class="fixture" data-ev='{"kind":"scan","phase":"processing"}'>Scan reading</button>
+      <button class="fixture" id="scanReview">Scan needs review</button>
+      <button class="fixture" data-ev='{"kind":"scan","phase":"failed"}'>Scan failed</button>
+      <button class="fixture" data-ev='{"kind":"budget","level":"over"}'>Over budget</button>
+    </div>
+
+    <h2>Situations</h2>
+    <div class="row">
+      <label class="chk"><input type="checkbox" id="offline"> Offline</label>
+      <label class="chk"><input type="checkbox" id="formErr"> Form error on screen</label>
+      <label class="chk"><input type="checkbox" id="reduced"> Reduced motion</label>
+      <label class="chk"><input type="checkbox" id="sr"> Screen reader</label>
+      <label class="chk"><input type="checkbox" id="lessChat"> Less chat</label>
+      <label class="chk"><input type="checkbox" id="late"> AI reply arrives late</label>
+      <label class="chk">Stage <select id="stagePick"><option>baby</option><option>kid</option><option selected>teen</option><option>grown</option></select></label>
+      <label class="chk">Hat <select id="hat"><option value="">none</option><option>crown</option><option>beanie</option><option>tophat</option></select></label>
+      <label class="chk">Holding <select id="held"><option value="">nothing</option><option>coffee</option><option>phone</option></select></label>
+    </div>
+
+    <h2>Play one now</h2>
+    <div class="row" id="force"></div>
+
+    <h2>Why he did it (development log)</h2>
+    <pre id="log"></pre>
+    <h2>Memory</h2>
+    <pre id="mem"></pre>
+    <h2>Long observation (headless, same director)</h2>
+    <div class="row"><button id="observe">Simulate 3 hours idle</button></div>
+    <div id="hist"></div>
+  </div>
+</main>
+<script>window.onStashEvent = (e) => window.__host && window.__host(e);</script>
+<script src="scene.js"></script>
+<script src="life-director.js"></script>
+<script>
+  const S = StashScene, D = S.debug, L = StashLife;
+  const $ = (id) => document.getElementById(id);
+  const say = (line) => { $('log').textContent = `${line}\n${$('log').textContent}`.slice(0, 9000); };
+  const KEY = (o) => `stash_bot_life_v1:${o}`;
+  let clock, director, n = 0, logged = new WeakSet(), visible = true, reelOn = false;
+  const look = () => ({ colour: 'cloud', led: 'green', face: 'dots', wear: { hat: $('hat').value || null, hand: $('held').value || null } });
+  const status = () => ({ stage: $('stagePick').value, life: 'ok', mood: 'happy' });
+  const ev = (e) => director.ingest({ id: `pg${++n}`, at: clock.now(), ...e });
+
+  function line(key) {
+    const lines = L.LIFE_LINES[key] || [key];
+    $('bubble').firstChild.textContent = lines[n % lines.length];
+    $('who').textContent = `Stash Bot · ${key}`;
+  }
+  function save() { try { localStorage.setItem(KEY($('owner').value), JSON.stringify(director.snapshot())); } catch (e) {} }
+  function send(cmd) {
+    if (cmd.type === 'do') { S.handle({ type: 'do', id: cmd.id, behaviour: cmd.behaviour, params: cmd.params }); if (cmd.say) line(cmd.say); }
+    else if (cmd.type === 'cancel') S.handle({ type: 'cancel', id: cmd.id });
+    else if (cmd.type === 'attend') S.handle({ type: 'attend', target: cmd.target, holdMs: cmd.holdMs });
+    else if (cmd.type === 'say') line(cmd.key);
+  }
+  function boot() {
+    const owner = $('owner').value, now = Date.now();
+    let saved = null; try { saved = JSON.parse(localStorage.getItem(KEY(owner)) || 'null'); } catch (e) {}
+    clock = L.manualClock(now);
+    director = new L.Director({
+      seed: Number($('seed').value) || 1, clock, owner, placement: 'room',
+      memory: saved ? L.parseMemory(saved.memory, owner, now) : undefined,
+      life: saved ? L.parseLifeState(saved.life, now) : undefined,
+      send, onChange: save,
+    });
+    $('log').textContent = '';
+    $('bubble').firstChild.textContent = '…'; $('who').textContent = `Stash Bot · ${owner}`;
+    director.setContext({ stage: $('stagePick').value, battery: 'ok', visible: true, reducedMotion: $('reduced').checked, screenReader: $('sr').checked, offline: $('offline').checked });
+    if ($('lessChat').checked) ev({ kind: 'preference', key: 'less_chat', value: true });
+    const first = !saved;
+    ev({ kind: 'arrive', awayMs: first ? 0 : now - (saved.memory?.visits?.lastAt || now), first });
+  }
+  window.__host = (e) => {
+    if (!director) return;
+    if (e.type === 'did') director.ack(e);
+    else if (e.type === 'tap') ev({ kind: e.part === 'pat' ? 'pat' : 'tap', part: e.part });
+    else if (e.type === 'lifeFacts') director.setContext({ held: e.held, hat: e.hat, asleep: e.asleep, night: e.night });
+  };
+
+  S.handle({ type: 'init', sound: false, status: status(), look: look() });
+  S.handle({ type: 'clock', hour: 14 });
+  S.handle({ type: 'life', on: true });
+  boot();
+
+  // The director's clock: real time while he is doing something, sped up while he waits.
+  let last = performance.now();
+  (function loop(t) {
+    const dt = t - last; last = t;
+    if (visible) { clock.advance(director.running() ? dt : dt * Number($('speed').value)); director.tick(); }
+    director.log.forEach((l) => { if (!logged.has(l)) { logged.add(l); say(`${new Date(l.at).toISOString().slice(11, 19)}  ${l.kind.padEnd(7)} ${l.text}`); } });
+    requestAnimationFrame(loop);
+  })(last);
+  setInterval(() => {
+    const d = director.dials(), m = director.memorySnapshot(), life = D.life();
+    $('status').textContent = `${visible ? 'visible' : 'hidden'} · doing: ${director.running() || 'nothing'} · tone ${director.tone()} · energy ${d.energy.toFixed(2)} curiosity ${d.curiosity.toFixed(2)} stimulation ${d.stimulation.toFixed(2)} · coin: ${life.coin}`;
+    $('mem').textContent = JSON.stringify({ owner: m.owner, visits: m.visits.count, signature: m.signature, tricks: { wave: +m.tricks.wave.skill.toFixed(2), coinBalance: +m.tricks.coinBalance.skill.toFixed(2) }, prefs: m.prefs.map((p) => `${p.key}=${p.value} (${p.provenance}, ${p.confidence.toFixed(2)})`), moments: m.moments.map((x) => x.kind), intention: m.intention, celebrated: m.celebrated.length }, null, 1);
+  }, 500);
+
+  // ── controls ────────────────────────────────────────────────────────────────
+  $('restart').onclick = () => { save(); S.handle({ type: 'life', on: false }); S.handle({ type: 'life', on: true }); boot(); };
+  $('forget').onclick = () => { localStorage.removeItem(KEY($('owner').value)); $('restart').onclick(); };
+  $('owner').onchange = () => $('restart').onclick();
+  $('idleNow').onclick = () => director.debugIdleNow();
+  $('hide').onclick = () => { visible = false; director.setContext({ visible: false }); S.handle({ type: 'pause', on: true }); say('— hidden —'); };
+  document.querySelectorAll('[data-arrive]').forEach((b) => b.onclick = () => {
+    const away = Number(b.dataset.arrive);
+    if (visible) $('hide').onclick();
+    clock.advance(away); visible = true; S.handle({ type: 'pause', on: false }); director.setContext({ visible: true });
+    ev({ kind: 'arrive', awayMs: away });
+  });
+  $('tapHead').onclick = () => D.tap('head');
+  $('tapAnt').onclick = () => D.tap('antenna');
+  document.querySelectorAll('[data-ev]').forEach((b) => b.onclick = () => ev(JSON.parse(b.dataset.ev)));
+  $('import6').onclick = () => { for (let i = 0; i < 6; i++) ev({ kind: 'expense_saved', source: 'import' }); };
+  let goalId = 1;
+  $('goalHalf').onclick = () => { goalId++; director.ingest({ id: `goal-${goalId}-a`, at: clock.now(), kind: 'goal_progress', goalId: `g${goalId}`, before: 0.4, after: 0.55 }); };
+  $('goalDup').onclick = () => { director.ingest({ id: `goal-${goalId}-a`, at: clock.now(), kind: 'goal_progress', goalId: `g${goalId}`, before: 0.4, after: 0.55 }); say('(fixture) delivered the same goal event again'); };
+  $('goalDone').onclick = () => { goalId++; ev({ kind: 'goal_progress', goalId: `g${goalId}`, before: 0.9, after: 1 }); };
+  $('goalFail').onclick = () => say('(fixture) the contribution failed on the server: the app sends nothing, so he does nothing');
+  $('scanReview').onclick = () => { ev({ kind: 'scan', phase: 'needs_review' }); ev({ kind: 'focus', on: true, why: 'scan_review' }); setTimeout(() => ev({ kind: 'focus', on: false, why: 'scan_review' }), 6000); };
+  $('offline').onchange = (e) => { director.setContext({ offline: e.target.checked }); ev({ kind: 'offline', on: e.target.checked }); };
+  $('formErr').onchange = (e) => ev({ kind: 'focus', on: e.target.checked, why: 'form_error' });
+  $('reduced').onchange = (e) => { S.handle({ type: 'reducedMotion', on: e.target.checked }); director.setContext({ reducedMotion: e.target.checked }); };
+  $('sr').onchange = (e) => director.setContext({ screenReader: e.target.checked });
+  $('lessChat').onchange = (e) => ev({ kind: 'preference', key: 'less_chat', value: e.target.checked });
+  $('stagePick').onchange = () => { S.handle({ type: 'status', status: status() }); director.setContext({ stage: $('stagePick').value }); };
+  $('hat').onchange = () => { S.handle({ type: 'look', look: look(), slot: 'hat' }); if ($('hat').value) ev({ kind: 'outfit_preview', slot: 'hat', item: $('hat').value }); };
+  $('held').onchange = () => S.handle({ type: 'look', look: look(), quiet: true });
+  $('late').onchange = (e) => {
+    if (!e.target.checked) return;
+    // An AI reply asked for now, answered after the user has tapped: the policy drops it.
+    const asked = director.contextVersion();
+    D.tap('head');
+    setTimeout(() => {
+      const v = L.checkDecision({ contextVersion: asked, expressionId: 'happy', utterance: 'You have 340 Stash Bucks!', factRefs: ['points'], expiresAt: clock.now() + 60000 }, { version: director.contextVersion(), at: clock.now() }, [{ id: 'points', value: 340 }], { calm: true });
+      say(`AI reply (late): ${v.ok ? 'acted out' : `dropped: ${v.reason}`}`); e.target.checked = false;
+    }, 2500);
+  };
+  ['coinBalance', 'antennaSpark', 'tidy', 'practiceWave', 'greet', 'inspectItem', 'goalCheer', 'goalComplete', 'expenseNod', 'attentive', 'scanWatch', 'proud', 'sit', 'stretch', 'dance', 'walk'].forEach((b) => {
+    const el = document.createElement('button'); el.textContent = b; el.onclick = () => { if (!director.debugPlay(b)) say(`${b}: not possible now`); }; $('force').append(el);
+  });
+
+  // ── long observation: the same director with a stand-in scene that answers on time ──
+  $('observe').onclick = () => {
+    const c = L.manualClock(Date.now()), pend = [];
+    const d = new L.Director({ seed: Number($('seed').value) || 1, clock: c, owner: 'observe', placement: 'room', send: (cmd) => { if (cmd.type === 'do') pend.push({ due: c.now() + cmd.expectMs, a: { id: cmd.id, behaviour: cmd.behaviour, outcome: 'done', success: Number(cmd.params.successAt) > 0 } }); } });
+    d.setContext({ stage: $('stagePick').value, battery: 'ok', visible: true, hat: $('hat').value || null });
+    d.ingest({ id: 'o1', at: c.now(), kind: 'arrive', awayMs: 0, first: true });
+    for (let t = 0; t < 3 * 3600; t++) { c.advance(1000); pend.filter((p) => p.due <= c.now()).forEach((p) => { pend.splice(pend.indexOf(p), 1); d.ack(p.a); }); d.tick(); }
+    const counts = {}; let still = 0;
+    d.log.forEach((l) => { if (l.kind === 'do') { const b = l.text.split(':')[0]; counts[b] = (counts[b] || 0) + 1; } if (l.kind === 'nothing') still++; });
+    $('hist').innerHTML = `<table>${Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([b, k]) => `<tr><td>${b}</td><td>${k}</td><td>${'█'.repeat(k)}</td></tr>`).join('')}<tr><td>chose stillness</td><td>${still}</td><td></td></tr></table><p class="lede">Last 200 decisions of 3 simulated hours (log is bounded). Seed ${$('seed').value}.</p>`;
+  };
+
+
+  // ── frame review (development): play one behaviour on the scene's own clock and tile frames ──
+  // lifeDev.setup('coinBalance', { tries: 2, successAt: 2, skill: 0.2 }); lifeDev.sheet([1, 2.2, 2.75, 3.2]);
+  window.lifeDev = {
+    setup(beh, params = {}, pre) {
+      director.setContext({ visible: false }); visible = false;
+      if (!document.getElementById('big')) { const st = document.createElement('style'); st.id = 'big'; st.textContent = '.room{position:fixed!important;inset:0;height:100vh!important;width:100vw;z-index:10;border-radius:0}.bubble,.caption{display:none!important}#sheet{position:fixed;inset:0;z-index:20;background:#000;width:100vw;height:100vh;object-fit:contain}'; document.head.append(st); window.dispatchEvent(new Event('resize')); }
+      const cur = D.life().cmd; if (cur) S.handle({ type: 'cancel', id: cur.id });
+      D.coinTo('hidden'); D.pause(true); if (pre) pre(D); D.simulate(2);
+      S.handle({ type: 'do', id: `dev${++n}`, behaviour: beh, params });
+    },
+    stepTo(s) { const cur = D.act.t; if (s > cur) D.simulate(s - cur); D.render(); },
+    sheet(times, crop = [0.22, 0, 0.56, 0.78]) {
+      const c = $('c'), cw = Math.round(c.width * crop[2]), ch = Math.round(c.height * crop[3]);
+      const out = document.createElement('canvas'); out.width = cw * times.length; out.height = ch; const x = out.getContext('2d');
+      times.forEach((t, i) => { this.stepTo(t); x.drawImage(c, c.width * crop[0], c.height * crop[1], cw, ch, i * cw, 0, cw, ch); x.fillStyle = '#fde68a'; x.font = `${Math.round(ch / 16)}px sans-serif`; x.fillText(`${t}s ${D.act.face || ''}`, i * cw + 8, ch / 14); });
+      let img = $('sheet'); if (!img) { img = document.createElement('img'); img.id = 'sheet'; img.onclick = () => { img.style.display = 'none'; }; document.body.append(img); }
+      img.src = out.toDataURL(); img.style.display = 'block';
+    },
+  };
+
+  // ── the demo reel: the six signature moments, labelled ─────────────────────
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const cap = (text) => { $('caption').style.display = text ? 'block' : 'none'; $('caption').textContent = text || ''; };
+  $('reel').onclick = async () => {
+    if (reelOn) return; reelOn = true;
+    $('owner').value = 'alice'; localStorage.removeItem(KEY('alice')); localStorage.removeItem(KEY('bob'));
+    $('stagePick').value = 'teen'; S.handle({ type: 'status', status: status() });
+    S.handle({ type: 'life', on: false }); S.handle({ type: 'life', on: true }); boot();
+    cap('1 · He notices you: a first visit'); await wait(4500);
+    $('hide').onclick(); await wait(600); document.querySelector('[data-arrive="60000"]').onclick();
+    cap('Reopened a minute later: a glance, no grand entrance'); await wait(3500);
+    cap('2 · He has intentions: his coin project'); director.debugPlay('coinBalance'); await wait(3600);
+    cap('…interrupted by a tap: he keeps the coin'); D.tap('head'); await wait(3000);
+    cap('…and later picks it back up'); director.debugIdleNow(); await wait(9000);
+    cap('3 · He understands an outcome (fixture: goal 40% → 55%)'); $('goalHalf').onclick(); await wait(1200);
+    cap('The same delivery again: no second celebration'); $('goalDup').onclick(); await wait(3500);
+    cap('A goal finished (fixture): its own celebration'); $('goalDone').onclick(); await wait(7000);
+    cap('4 · He remembers: practising his wave…'); director.debugPlay('practiceWave'); await wait(5800);
+    cap('…restart, back after 4 h: the better wave'); $('restart').onclick(); await wait(300); document.querySelector('[data-arrive="14400000"]').onclick(); await wait(4000);
+    cap('Another account sees a brand-new bot'); $('owner').value = 'bob'; $('restart').onclick(); await wait(4000);
+    $('owner').value = 'alice'; $('restart').onclick(); await wait(1500);
+    cap('5 · He surprises you: the antenna spark'); director.debugPlay('antennaSpark'); await wait(7000);
+    cap('6 · He knows when to be quiet: a form error appears'); director.debugPlay('tidy'); await wait(1500); $('formErr').checked = true; ev({ kind: 'focus', on: true, why: 'form_error' }); await wait(3500);
+    $('formErr').checked = false; ev({ kind: 'focus', on: false, why: 'form_error' });
+    cap('Reduce Motion on: the same coin story, told by his face'); $('reduced').checked = true; $('reduced').onchange({ target: $('reduced') }); director.debugPlay('coinBalance'); await wait(9000);
+    $('reduced').checked = false; $('reduced').onchange({ target: $('reduced') });
+    cap(''); reelOn = false;
+  };
+</script>
+</body>
+</html>

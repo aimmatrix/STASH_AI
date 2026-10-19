@@ -33,9 +33,10 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { askBot, askEulogy, fetchBotSoul, type BotGrave } from '../lib/stashBot/api';
 import { epitaphFor, fallbackText, lastWordsFallback, moveFor, queueEvent } from '../lib/stashBot/words';
-import { getActiveTranslationLanguage } from '../lib/i18n/translationStore';
+import { getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 import type { StashPetState } from '../lib/stashPet/api';
+import { checkDecision, citeFacts, GUILT_FALLBACK_KEYS, LIFE_LINES, type Fact } from '../lib/stashBot/life';
 
 const KEY = 'stash_bot_mind_v1:';
 const MIN_GAP_MS = 10_000; // between two calls
@@ -82,7 +83,21 @@ function freshSaved(seed: number, lifeNo: number, now: number): Saved {
     };
 }
 
-export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => void) {
+export interface StashBotOptions {
+    /** The life layer's context version (hooks/useStashBotLife.ts): a reply asked under an older one is not acted out. */
+    contextVersion?: () => number;
+    /** No guilt, loneliness or shame in what it says (lib/stashBot/life/policy.ts). */
+    calm?: boolean;
+}
+
+/** A warm hello in place of the mind's lines that guilt you for being away (calm policy). */
+const warmHello = (seed: number, now: number) => translateUiString(LIFE_LINES.welcome_back[(seed + Math.floor(now / 60000)) % LIFE_LINES.welcome_back.length]);
+
+export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => void, options: StashBotOptions = {}) {
+    const optionsRef = useRef(options);
+    optionsRef.current = options;
+    const petRef = useRef(pet);
+    petRef.current = pet;
     const { user } = useAuth();
     const userId = user?.id ?? (STASH_PET_DEMO ? 'demo' : null);
     const [saved, setSaved] = useState<Saved | null>(null);
@@ -163,6 +178,7 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
         const calls = s.calls.day === today() ? s.calls : { day: today(), n: 0 };
         inFlight.current = true; setThinking(true);
         const startedFor = userId;
+        const askedAt = optionsRef.current.contextVersion?.();
         commit({ ...s, pending: [], unsent: [], lastCallAt: now, calls: { ...calls, n: calls.n + 1 } });
         const r = calls.n < DAILY_CALLS
             ? await askBot(events, getActiveTranslationLanguage(), new Date().getHours())
@@ -178,11 +194,23 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
             return;
         }
         let say: BotSay;
+        const calm = optionsRef.current.calm === true;
+        const phoneLine = (key: string) => (calm && GUILT_FALLBACK_KEYS.has(key) ? warmHello(cur.seed, now) : fallbackText(key, cur.seed, now));
+        // The AI's line is checked like any decision: numbers it uses must be the app's own, and
+        // with the calm policy nothing that guilts or shames. Otherwise the phone's own line.
+        const p = petRef.current;
+        const facts: Fact[] = p ? [{ id: 'points', value: p.balance }, { id: 'days_since_log', value: p.daysSinceLog }, { id: 'life_no', value: cur.lifeNo }] : [];
+        const usable = (line: string | null) => {
+            if (!line) return false;
+            const v = checkDecision({ contextVersion: 0, expressionId: 'happy', utterance: line, factRefs: citeFacts(line, facts), expiresAt: Date.now() + 60_000 }, { version: 0, at: Date.now() }, facts, { calm });
+            return v.ok;
+        };
         if (r.ok) {
             const key = r.value.fallbackKey;
+            const line = usable(r.value.line) ? r.value.line : null;
             say = {
-                text: r.value.line ?? fallbackText(key ?? 'idle', cur.seed, now),
-                move: r.value.line ? r.value.move : moveFor(key ?? 'idle', r.value.feelings),
+                text: line ?? phoneLine(key ?? 'idle'),
+                move: line ? r.value.move : moveFor(key ?? 'idle', r.value.feelings),
                 sceneMood: r.value.sceneMood,
                 at: now,
             };
@@ -192,12 +220,15 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
             const key = fallbackKey(events, cur.feelings);
             const angry = cur.feelings.mood === 'sulking' || cur.feelings.mood === 'cold';
             const worried = cur.feelings.mood === 'scared' || cur.feelings.mood === 'hurt';
-            say = { text: fallbackText(key, cur.seed, now), move: moveFor(key, cur.feelings), sceneMood: angry ? 'angry' : worried ? 'worried' : 'happy', at: now };
+            say = { text: phoneLine(key), move: moveFor(key, cur.feelings), sceneMood: angry ? 'angry' : worried ? 'worried' : 'happy', at: now };
             // Offline: the server hears about it next time. Not live yet: nobody to tell.
             const unsent = r.error === 'offline' || r.error === 'unknown' ? [...cur.unsent, ...events].slice(-30) : cur.unsent;
             commit({ ...cur, say, unsent });
         }
-        onSayRef.current?.(say);
+        // The user did something while it was thinking: the line stays in its bubble history, but it is
+        // not acted out or announced over what the user is doing now.
+        const stale = askedAt !== undefined && optionsRef.current.contextVersion?.() !== askedAt;
+        if (!stale) onSayRef.current?.(say);
         // Something loud happened while it was thinking: answer that too, after a breath.
         if (ref.current?.pending.some(isLoud)) { if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => { void think(); }, MIN_GAP_MS); }
     }, [soul, dead, userId, commit]);
