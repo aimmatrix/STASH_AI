@@ -4,13 +4,18 @@
 // the server (stash_pet_sync) every time the screen comes into focus, which is
 // when logged spending turns into points and the battery recharges. Every
 // change goes through the server; this hook never edits a balance itself.
+// Pro users also collect their daily +5 here (stash_pet_pro_daily); the app
+// collects it on open too (hooks/useStashProDaily.ts), so here it is usually
+// already in and only marks the earn row done.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useProStatus } from '../context/ProStatusContext';
 import {
     buyStashItem,
+    claimProDaily,
     fetchStashPrices,
     rebootStashPet,
     saveStashLook,
@@ -34,6 +39,8 @@ const DEFAULT_PRICES: Map<string, StashPrice> = new Map(ALL_ITEMS.map((i) => [it
 
 export function useStashPet() {
     const { user } = useAuth();
+    const { viewerIsPro } = useProStatus();
+    const isPro = viewerIsPro || STASH_PET_DEMO;
     // The dev-only demo (lib/stashPet/demoServer.ts) runs without an account.
     const userId = user?.id ?? (STASH_PET_DEMO ? 'demo' : null);
     const [state, setState] = useState<StashPetState | null>(null);
@@ -97,13 +104,19 @@ export function useStashPet() {
             const [r, p] = await Promise.all([syncStashPet(), fetchStashPrices()]);
             if (owner.current !== userId) return;
             if (p && p.size) setPrices(p);
-            if (r.ok) commit(r.value);
-            else setError(r.error);
+            if (!r.ok) { setError(r.error); return; }
+            // After the sync, so the pet exists and the battery clock has run.
+            const bonus = isPro ? await claimProDaily() : null;
+            if (owner.current !== userId) return;
+            if (bonus?.ok) {
+                const events = bonus.claimed ? [...r.value.events, { reason: 'pro_daily' as const, points: bonus.points }] : r.value.events;
+                commit({ ...bonus.state, earned: r.value.earned + (bonus.claimed ? bonus.points : 0), events, created: r.value.created, proToday: true });
+            } else commit(r.value);
         } finally {
             if (inFlight.current === userId) inFlight.current = null;
             if (owner.current === userId) setLoading(false);
         }
-    }, [userId, commit]);
+    }, [userId, commit, isPro]);
 
     useFocusEffect(useCallback(() => { void refresh(); }, [refresh]));
 

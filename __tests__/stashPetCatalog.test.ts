@@ -12,7 +12,9 @@ import {
     ALL_ITEMS,
     FOUNDER_PRICE,
     FACES,
+    INVITE_ITEM_KEY,
     LEDS,
+    PRO_DAILY_POINTS,
     SHELLS,
     SLOTS,
     WEAR,
@@ -27,12 +29,15 @@ import {
     shopItems,
     stageForLifetime,
     unownedPaidKeys,
+    withoutProPieces,
 } from '../lib/stashPet/catalog';
 
 const root = join(__dirname, '..');
 const scene = readFileSync(join(root, 'stash-pet/scene.js'), 'utf8');
 const sql = readFileSync(join(root, 'supabase/migrations/20261016120000_stash_pet.sql'), 'utf8');
 const founderSql = readFileSync(join(root, 'supabase/migrations/20261016150000_stash_pet_founder.sql'), 'utf8');
+const proSql = readFileSync(join(root, 'supabase/migrations/20261019120000_stash_pet_pro_perks.sql'), 'utf8');
+const inviteSql = readFileSync(join(root, 'supabase/migrations/20261019130000_stash_pet_invite_unlock.sql'), 'utf8');
 
 function sceneIds(constName: string): string[] {
     const start = scene.indexOf(`const ${constName} = [`);
@@ -53,7 +58,7 @@ function sceneWear(): Record<string, string[]> {
 }
 
 const seed = new Map<string, { price: number; minStage: string }>(
-    [...(sql + founderSql).matchAll(/\('([a-z]+:[a-z0-9]+)', (\d+), '(baby|kid|teen|grown)'(?:, (?:true|false))?\)/g)].map((m) => [m[1], { price: Number(m[2]), minStage: m[3] }]),
+    [...(sql + founderSql + proSql + inviteSql).matchAll(/\('([a-z]+:[a-z0-9]+)', (\d+), '(baby|kid|teen|grown)'(?:, (?:true|false))?\)/g)].map((m) => [m[1], { price: Number(m[2]), minStage: m[3] }]),
 );
 
 describe('Stash catalogue', () => {
@@ -97,8 +102,52 @@ describe('Stash catalogue', () => {
         // the scene marks them too, and the public playground filters them out
         expect(scene).toMatch(/id: 'foundercap', name: 'Founder cap', price: 100000, founder: true/);
         const page = readFileSync(join(root, 'marketing-site/pet/index.html'), 'utf8');
-        expect(page).toMatch(/list\.filter\(\(it\) => !it\.founder\)/);
+        expect(page).toMatch(/list\.filter\(\(it\) => !it\.founder( && !it\.pro && !it\.invite)?\)/);
         expect(page).toMatch(/FACES = S\.catalogue\.FACES\.filter\(\(f\) => !f\.founder\)/);
+    });
+
+    it('gives Pro its own wardrobe in every slot: free for Pro, sold to nobody else', () => {
+        const pro = ALL_ITEMS.filter((i) => i.pro).map(itemKey).sort();
+        expect(pro).toEqual(['back:goldpack', 'bag:designer', 'glasses:aviators', 'hand:trophy', 'hat:cowboy', 'hat:halo', 'hat:viking', 'hat:wizard',
+            'neck:icechain', 'shell:holo', 'top:galaxy', 'top:tracksuit', 'watch:goldwatch']);
+        for (const s of SLOTS) expect(WEAR[s.id].some((i) => i.pro)).toBe(true); // something in every slot
+        for (const k of pro) {
+            const item = ALL_ITEMS.find((i) => itemKey(i) === k)!;
+            // hats, glasses and the shell fit a Baby (day one); the body pieces need a body (Kid)
+            const stage = ['hat', 'glasses', 'shell'].includes(item.kind) ? 'baby' : 'kid';
+            expect(item).toMatchObject({ price: 0, minStage: stage });
+            expect(item.founder).toBeUndefined();
+            expect(proSql).toContain(`('${k}', 0, '${stage}', true)`); // pro_only on the server
+        }
+        // the server checks Pro on buying, on saving a look and for the daily bonus
+        expect(proSql).toMatch(/if v_item\.pro_only and not public\.stash_pet_is_pro\(v_user\)/);
+        expect((proSql.match(/and \(not c\.pro_only or v_pro\)/g) ?? []).length).toBe(2);
+        expect(proSql).toMatch(/values \(v_user, 5, 'pro_daily', v_today::text\)/);
+        expect(PRO_DAILY_POINTS).toBe(5);
+        // Pro hats stay out of the free shops' price lists: shopItems lists them (the screen locks them)
+        expect(shopItems(WEAR.hat, new Set()).filter((i) => i.pro).map((i) => i.id).sort()).toEqual(['cowboy', 'halo', 'viking', 'wizard']);
+        // the scene marks them, and the public playground filters them out
+        expect(scene).toMatch(/id: 'wizard', name: 'Wizard hat', price: 0, pro: true/);
+        const page = readFileSync(join(root, 'marketing-site/pet/index.html'), 'utf8');
+        expect(page).toMatch(/list\.filter\(\(it\) => !it\.founder && !it\.pro && !it\.invite\)/);
+        expect(page).toMatch(/SHELLS = S\.catalogue\.SHELLS\.filter\(\(s\) => !s\.pro\)/);
+    });
+
+    it('keeps the invite reward unsold and granted by a friend joining', () => {
+        const invite = ALL_ITEMS.filter((i) => i.invite);
+        expect(invite.map(itemKey)).toEqual([INVITE_ITEM_KEY]);
+        expect(invite[0]).toMatchObject({ kind: 'hat', id: 'propeller', price: FOUNDER_PRICE, minStage: 'baby' });
+        expect(inviteSql).toContain(`('${INVITE_ITEM_KEY}', ${FOUNDER_PRICE}, 'baby', false)`); // inactive: never sold
+        expect(inviteSql).toMatch(/after insert on public\.referral_redemptions/);
+        expect(shopItems(WEAR.hat, new Set()).some((i) => i.invite)).toBe(true); // listed for everyone (locked until owned)
+        expect(scene).toMatch(/id: 'propeller', name: 'Propeller cap', price: 100000, invite: true/);
+    });
+
+    it('takes Pro pieces off a look when there is no Pro, and keeps the rest', () => {
+        const look = { colour: 'holo', led: 'pink', face: 'heart', wear: { hat: 'wizard', glasses: 'aviators', top: 'hoodie' } };
+        expect(withoutProPieces(look)).toEqual({ colour: 'cloud', led: 'pink', face: 'heart', wear: { hat: null, glasses: null, top: 'hoodie' } });
+        const plain = { colour: 'mint', led: 'green', face: 'dots', wear: { hat: 'bow' } };
+        expect(withoutProPieces(plain)).toEqual(plain);
     });
 
     it('has Black and no Halloween costumes', () => {

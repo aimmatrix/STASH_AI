@@ -13,7 +13,7 @@
 
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Heart, Volume2, VolumeX } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Gift, Heart, Volume2, VolumeX } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,6 +29,7 @@ import { useProStatus } from '../context/ProStatusContext';
 import { canUseStashBot } from '../lib/stashBot/access';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 import { track } from '../lib/analytics';
+import { shareStashBotInvite } from '../lib/referral';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
 import {
@@ -47,6 +48,9 @@ import {
     unownedPaidKeys,
     WEAR,
     itemKey,
+    PRO_DAILY_POINTS,
+    INVITE_ITEM_KEY,
+    withoutProPieces,
     type StashCatalogItem,
     type StashLook,
     type StashMood,
@@ -143,6 +147,8 @@ function StashScreenContent() {
     const insets = useSafeAreaInsets();
     const { width, height } = useWindowDimensions();
     const { state, previous, loading, error, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf, refresh } = useStashPet();
+    const { viewerIsPro, openPaywall } = useProStatus();
+    const isPro = viewerIsPro || STASH_PET_DEMO;
     const scene = useRef<StashSceneHandle>(null);
     const [tab, setTab] = useState<Tab>('today');
     const [cat, setCat] = useState<Cat>('hat');
@@ -169,7 +175,8 @@ function StashScreenContent() {
     useEffect(() => { AsyncStorage.getItem(WOKE_KEY).then((v) => { const n = Number(v); if (v && Number.isFinite(n)) setWokeAt(n); }).catch(() => {}); }, []);
 
     const owned = useMemo(() => new Set(state?.owned ?? []), [state?.owned]);
-    const look = draft ?? state?.look ?? DEFAULT_LOOK;
+    // Pro pieces come off while there is no Pro (the rest of the outfit stays).
+    const look = draft ?? (isPro ? state?.look ?? DEFAULT_LOOK : withoutProPieces(state?.look ?? DEFAULT_LOOK));
     const stage = state?.stage ?? 'baby';
     const life = state?.life ?? 'ok';
     const dead = life === 'dead';
@@ -260,6 +267,7 @@ function StashScreenContent() {
                 daily_log: t('+{n} for logging your spending'),
                 goal_deposit: t('+{n} for adding to a goal'),
                 week_under_budget: t('+{n} for a week under budget'),
+                pro_daily: t('+{n} Pro bonus for opening the app'),
             };
             const top = state.events.find((e) => e.reason !== 'welcome');
             showToast(top ? fillTokens(reasons[top.reason] ?? t('+{n} points'), { '{n}': String(state.earned) }) : fillTokens(t('+{n} points'), { '{n}': String(state.earned) }));
@@ -297,9 +305,26 @@ function StashScreenContent() {
         saveTimer.current = setTimeout(() => { void saveLook(next); }, 450);
     }, [saveLook]);
 
+    // Share Stash Bot: a friend who signs up with the link unlocks the invite piece (the server grants it).
+    const shareBot = useCallback(async () => {
+        Haptics.selectionAsync().catch(() => {});
+        track('stash_shared', { has_invite_item: owned.has(INVITE_ITEM_KEY) });
+        if (await shareStashBotInvite()) {
+            showToast(owned.has(INVITE_ITEM_KEY) ? t('Sent. Thanks for sharing Stash Bot.') : t('Sent. When your friend signs up, the Propeller cap is yours.'));
+        }
+    }, [owned, showToast]);
+
     const pick = useCallback((item: StashCatalogItem) => {
         if (!state || dead) { scene.current?.fx('shake'); return; }
         if (item.founder && !owned.has(itemKey(item))) return; // never offered, never tried on
+        if (item.invite && !owned.has(itemKey(item))) { void shareBot(); return; } // locked until a friend joins
+        if (item.pro && !isPro) {
+            // Pro pieces are never tried on without Pro: the tap opens the upgrade instead.
+            Haptics.selectionAsync().catch(() => {});
+            track('stash_pro_item_tapped', { kind: item.kind, item_id: item.id });
+            openPaywall('stash_bot_pro_item');
+            return;
+        }
         const need = minStageOf(itemKey(item));
         if (!fitsStage({ ...item, minStage: need }, stage)) {
             scene.current?.fx('shake');
@@ -316,7 +341,7 @@ function StashScreenContent() {
         setLastChange({ slot: SLOTS.some((s) => s.id === item.kind) ? item.kind : null, kind: item.kind });
         setDraft(next);
         if (unownedPaidKeys(next, owned, priceOf).length === 0) { queueSave(next); rec('dress', { what: item.name }); }
-    }, [state, dead, minStageOf, stage, look, owned, priceOf, queueSave, showToast, rec]);
+    }, [state, dead, isPro, openPaywall, shareBot, minStageOf, stage, look, owned, priceOf, queueSave, showToast, rec]);
 
     const onBuy = useCallback(async () => {
         if (!pendingItem || !state || busy) return;
@@ -472,7 +497,7 @@ function StashScreenContent() {
     const faceW = Math.floor((width - gutter * 2 - 20) / 3);
     const swatchW = Math.floor((width - gutter * 2 - 30) / 4);
     const faceSources = useMemo(() => Object.fromEntries(Object.entries(faceThumbs?.thumbs ?? {}).map(([id, uri]) => [id, { uri }])), [faceThumbs]);
-    const itemsBought = state ? state.owned.filter((k) => priceOf(k) > 0 && !ALL_ITEMS.find((i) => itemKey(i) === k)?.founder).length : 0;
+    const itemsBought = state ? state.owned.filter((k) => { const i = ALL_ITEMS.find((x) => itemKey(x) === k); return priceOf(k) > 0 && !i?.founder && !i?.invite; }).length : 0; // granted pieces stay
     const tomb = bot.tomb;
     const tombName = tomb && tomb.lifeNo > 1 ? `Stash Bot ${roman(tomb.lifeNo)}` : 'Stash Bot';
     const tombDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -482,9 +507,11 @@ function StashScreenContent() {
         const key = itemKey(item);
         const price = priceOf(key);
         const on = item.kind === 'shell' ? look.colour === item.id : item.kind === 'led' ? look.led === item.id : item.kind === 'face' ? look.face === item.id : look.wear[item.kind as StashSlot] === item.id;
-        const locked = !fitsStage({ ...item, minStage: minStageOf(key) }, stage);
-        const isOwned = price === 0 || owned.has(key);
-        return { on, locked, isOwned, price, need: minStageOf(key) };
+        const proLocked = !!item.pro && !isPro;
+        const inviteLocked = !!item.invite && !owned.has(key);
+        const locked = proLocked || inviteLocked || !fitsStage({ ...item, minStage: minStageOf(key) }, stage);
+        const isOwned = (price === 0 && !proLocked) || owned.has(key);
+        return { on, locked, proLocked, inviteLocked, isOwned, price, need: minStageOf(key) };
     };
 
     const renderTile = (item: StashCatalogItem) => {
@@ -493,8 +520,8 @@ function StashScreenContent() {
         const w = kind === 'wear' ? wearW : kind === 'face' ? faceW : swatchW;
         const trying = s.on && !s.isOwned;
         // One short word or the price under the picture; a tick on the picture shows what Stash has on.
-        const meta = trying ? t('Trying on') : s.on && kind !== 'wear' ? t('In use') : s.isOwned ? (s.price === 0 ? t('Free') : t('Owned')) : pts(s.price);
-        const priced = !trying && !s.isOwned;
+        const meta = s.inviteLocked ? t('Invite a friend') : item.invite && !s.on ? t('Unlocked') : s.proLocked ? t('With Pro') : trying ? t('Trying on') : s.on && kind !== 'wear' ? t('In use') : item.pro ? t('Free with Pro') : s.isOwned ? (s.price === 0 ? t('Free') : t('Owned')) : pts(s.price);
+        const priced = !trying && !s.isOwned && !s.proLocked && !s.inviteLocked;
         let art: React.ReactNode = null;
         if (item.kind === 'shell') art = <View style={[styles.swatch, { backgroundColor: item.hex, borderColor: item.id === 'black' || item.id === 'graphite' ? 'rgba(226,232,240,0.35)' : item.shade }]} />;
         else if (item.kind === 'led') art = <View style={[styles.ledSwatch, { backgroundColor: item.hex, shadowColor: item.hex }]} />;
@@ -507,20 +534,22 @@ function StashScreenContent() {
             art = src ? <Image source={src} style={styles.itemThumb} resizeMode="contain" accessibilityIgnoresInvertColors />
                 : xml ? <SvgXml xml={xml} width={64} height={51} /> : null;
         }
-        const a11y = `${t(item.name)}, ${s.locked ? fillTokens(t('unlocks at {stage}'), { '{stage}': t(STAGE_NAMES[s.need]) }) : s.on ? (trying ? t('Trying on') : t(kind === 'wear' ? 'Wearing' : 'In use')) : priced ? `${pts(s.price)} ${t('pts')}` : meta}`;
+        const a11y = `${t(item.name)}, ${s.inviteLocked ? t('Invite a friend to unlock. Opens sharing') : s.proLocked ? t('Pro only. Opens Stash Pro') : s.locked ? fillTokens(t('unlocks at {stage}'), { '{stage}': t(STAGE_NAMES[s.need]) }) : s.on ? (trying ? t('Trying on') : t(kind === 'wear' ? 'Wearing' : 'In use')) : priced ? `${pts(s.price)} ${t('pts')}` : meta}`;
         return (
             <Pressable
                 key={itemKey(item)}
                 onPress={() => pick(item)}
-                style={({ pressed }) => [{ width: w }, styles.tile, s.locked && styles.tileLocked, pressed && { transform: [{ scale: 0.97 }] }]}
+                style={({ pressed }) => [{ width: w }, styles.tile, s.locked && !s.proLocked && !s.inviteLocked && styles.tileLocked, pressed && { transform: [{ scale: 0.97 }] }]}
                 accessibilityRole="button"
-                accessibilityState={{ selected: s.on, disabled: s.locked }}
+                accessibilityState={{ selected: s.on, disabled: s.locked && !s.proLocked && !s.inviteLocked }}
                 accessibilityLabel={a11y}
                 ph-label={`stash.item.${item.kind}.${item.id}`}
             >
                 <View style={[styles.art, kind === 'wear' ? { height: Math.round(wearW * 0.74) } : kind === 'face' ? styles.artFace : styles.artSwatch, s.on && styles.artOn, trying && styles.artTrying]}>
                     {art}
                     {s.on && s.isOwned ? <View style={styles.tick}><Check size={13} color={C.onAccent} strokeWidth={3.2} /></View> : null}
+                    {item.invite ? <View style={[styles.proBadge, styles.inviteBadge]}><Gift size={11} color="#ffffff" strokeWidth={2.6} /></View> : null}
+                    {item.pro ? <View style={[styles.proBadge, s.proLocked && styles.proBadgeLocked]}><Text style={[styles.proBadgeText, s.proLocked && { color: C.goldText }]} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>PRO</Text></View> : null}
                 </View>
                 <View style={[styles.tileText, kind !== 'wear' && styles.tileTextCenter]}>
                     <Text style={[styles.tileName, kind !== 'wear' && styles.tileNameSmall]} numberOfLines={1}>{item.name}</Text>
@@ -529,24 +558,41 @@ function StashScreenContent() {
                             <CoinIcon size={12} />
                             <Text style={[styles.tileMeta, !s.locked && { color: C.goldText }]} translate={false}>{meta}</Text>
                         </View>
-                    ) : <Text style={[styles.tileMeta, trying && { color: C.goldText }]} numberOfLines={1} translate={false}>{meta}</Text>}
+                    ) : <Text style={[styles.tileMeta, (trying || item.pro || item.invite) && { color: C.goldText }]} numberOfLines={1} translate={false}>{meta}</Text>}
                 </View>
             </Pressable>
         );
     };
 
-    // What Stash can have now, then the rest grouped by the stage that unlocks them.
+    // Pro pieces first (Pro users wear them free; without Pro they sit under "With Pro"), then what
+    // Stash can have now, then the rest grouped by the stage that unlocks them.
     const renderShop = (items: readonly StashCatalogItem[]) => {
+        const pro: StashCatalogItem[] = [];
+        const invite: StashCatalogItem[] = [];
         const ready: StashCatalogItem[] = [];
         const later = new Map<string, StashCatalogItem[]>();
         items.forEach((i) => {
             const s = tileState(i);
-            if (!s.locked) ready.push(i);
+            if (i.invite) invite.push(i);
+            else if (i.pro) pro.push(i);
+            else if (!s.locked) ready.push(i);
             else later.set(s.need, [...(later.get(s.need) ?? []), i]);
         });
         return (
             <>
-                {ready.length ? <View style={styles.grid}>{ready.map(renderTile)}</View> : null}
+                {pro.length ? (
+                    <View style={{ gap: 10 }}>
+                        <Text style={[styles.label, { color: C.goldText }]} translate={false}>{isPro ? t('Pro: yours free') : t('With Pro')}</Text>
+                        <View style={styles.grid}>{pro.map(renderTile)}</View>
+                    </View>
+                ) : null}
+                {invite.length ? (
+                    <View style={[{ gap: 10 }, pro.length > 0 && styles.labelGap]}>
+                        <Text style={[styles.label, { color: C.goldText }]} translate={false}>{invite.every((i) => owned.has(itemKey(i))) ? t('Yours for bringing a friend') : t('Invite a friend to unlock')}</Text>
+                        <View style={styles.grid}>{invite.map(renderTile)}</View>
+                    </View>
+                ) : null}
+                {ready.length ? <View style={[styles.grid, (pro.length > 0 || invite.length > 0) && styles.labelGap]}>{ready.map(renderTile)}</View> : null}
                 {[...later.entries()].map(([need, list]) => (
                     <View key={need} style={{ gap: 10 }}>
                         <Text style={[styles.label, ready.length > 0 && styles.labelGap]} translate={false}>{fillTokens(t('Unlocks at {stage}'), { '{stage}': t(STAGE_NAMES[need as keyof typeof STAGE_NAMES]) })}</Text>
@@ -575,6 +621,7 @@ function StashScreenContent() {
         { id: 'log', label: t('Log today’s spending'), points: 10, done: state.loggedToday, onPress: logToday },
         { id: 'goal', label: t('Add money to a goal'), points: 20, done: state.goalToday, onPress: () => router.navigate('/(tabs)/goals' as never) },
         { id: 'week', label: t('Stay under budget this week'), points: 50, done: false, note: t('Paid on Monday'), onPress: undefined },
+        ...(isPro ? [{ id: 'pro', label: t('Open the app'), points: PRO_DAILY_POINTS, done: !!state.proToday, note: t('Pro bonus, every day'), onPress: undefined }] : []),
     ] : [];
     const gymNote = workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash Bot needs arms first. They grow at 300 points.') : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash Bot strong');
     const gymOff = busy || workingOut || !!sizeReveal || !!gymBlock;
@@ -736,6 +783,17 @@ function StashScreenContent() {
                                                 <Pressable key={row.id} onPress={row.onPress} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${row.label}, +${row.points}`}>{inner}</Pressable>
                                             ) : <View key={row.id} style={rowStyle} accessible accessibilityLabel={`${row.label}, +${row.points}${row.done ? `, ${t('done')}` : ''}`}>{inner}</View>;
                                         })}
+                                    </View>
+
+                                    <View style={styles.card}>
+                                        <Pressable onPress={() => { void shareBot(); }} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={t('Share Stash Bot')} ph-label="stash.share">
+                                            <View style={styles.rowIcon}><Gift size={14} color={C.gold} /></View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.rowText} translate={false}>{t('Share Stash Bot')}</Text>
+                                                <Text style={styles.rowNote} translate={false}>{owned.has(INVITE_ITEM_KEY) ? t('You unlocked the Propeller cap. Thanks for bringing a friend!') : t('When a friend signs up with your link, you unlock the Propeller cap.')}</Text>
+                                            </View>
+                                            <ChevronRight size={18} color={C.muted} />
+                                        </Pressable>
                                     </View>
 
                                     <View style={styles.card}>
@@ -920,6 +978,10 @@ const styles = StyleSheet.create({
     artOn: { borderColor: C.accent },
     artTrying: { borderColor: C.gold, backgroundColor: '#1f1c17' },
     tick: { position: 'absolute', top: 8, right: 8, width: 22, height: 22, borderRadius: 11, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center' },
+    proBadge: { position: 'absolute', top: 8, left: 8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: C.gold },
+    inviteBadge: { backgroundColor: '#8b5cf6', paddingHorizontal: 5, paddingVertical: 3 },
+    proBadgeLocked: { backgroundColor: C.card3, borderWidth: 1, borderColor: C.gold },
+    proBadgeText: { color: '#422006', fontSize: 10, fontWeight: '800', letterSpacing: 0.6 },
     itemThumb: { width: '100%', height: '100%' },
     tileText: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6, paddingHorizontal: 4 },
     tileTextCenter: { flexDirection: 'column', alignItems: 'center', gap: 0 },

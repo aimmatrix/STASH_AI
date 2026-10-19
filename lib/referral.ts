@@ -46,7 +46,7 @@ const PENDING_REFERRAL_SOURCE_KEY = 'pending:referral_source';
 export const UNSEEN_REFERRAL_GRANTED_KEY = 'unseen:referral_granted';
 const UNSEEN_REFERRAL_FAILED_PREFIX = 'unseen:referral_failed:';
 
-export type ReferralContext = 'profile' | 'share_card' | 'friends' | 'goal_completed' | 'summer_today' | 'giveaway';
+export type ReferralContext = 'profile' | 'share_card' | 'friends' | 'goal_completed' | 'summer_today' | 'giveaway' | 'stash_bot';
 export type ReferralCaptureSource = 'deeplink' | 'typed';
 
 /**
@@ -573,6 +573,57 @@ export async function shareSummerInvite(): Promise<void> {
     }
   } catch {
     // user cancelled / share failed — silent
+  }
+}
+
+/**
+ * Share Stash Bot with a friend. Same link + code mechanics as shareInvite; the
+ * lead shows off the bot. When the friend signs up with the code, the server
+ * gives the sharer the Propeller cap (20261019130000_stash_pet_invite_unlock.sql).
+ * Returns true when the share sheet reports it was sent.
+ */
+export async function shareStashBotInvite(): Promise<boolean> {
+  if (_shareInFlight) return false;
+  _shareInFlight = true;
+  try {
+    let username: string | null = null;
+    let code: string | null = null;
+    try {
+      // getSession, not getUser: no network round trip before the share sheet opens.
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.user) return false;
+      const { data } = await supabase
+        .from('profiles')
+        .select('username, referral_code')
+        .eq('id', session.user.id)
+        .maybeSingle();
+      username = (data?.username as string | null) ?? null;
+      code = (data?.referral_code as string | null) ?? null;
+    } catch {
+      // fall through to the username guard
+    }
+    username = await usernameForShare(username);
+    if (!username) return false;
+
+    const { webLink } = buildAddFriendLinks(username, code);
+    const lead = translateUiString('Meet my Stash Bot 🤖 It lives on my money habits. Get Stash AI and hatch your own:');
+    const title = translateUiString('Meet my Stash Bot');
+    const codeLine = code
+      ? `\n${translateUiString('Your invite code (enter it when you sign up):')} ${code}`
+      : '';
+    const message = `${lead}\n${webLink}${codeLine}`;
+    try {
+      const res = await Share.share({ message, url: webLink, title }, { subject: title });
+      if (res.action === Share.sharedAction) {
+        Analytics.referralLinkShared({ context: 'stash_bot', has_code: !!code });
+        return true;
+      }
+    } catch {
+      // user cancelled / share failed — silent
+    }
+    return false;
+  } finally {
+    _shareInFlight = false;
   }
 }
 

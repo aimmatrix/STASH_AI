@@ -6,6 +6,7 @@ import Header from '../../components/ui/Header';
 import { useTranslation } from '../../context/LanguageContext';
 import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
 import { useUnreadChatGroupCount } from '../../hooks/useUnreadChatGroupCount';
+import { useStashProDaily } from '../../hooks/useStashProDaily';
 
 const renderHeader = () => <Header />;
 
@@ -21,6 +22,7 @@ const screenListeners = {
 export default function TabLayout() {
   const { count: pendingFriendRequests } = usePendingFriendRequestCount();
   const { count: unreadChatGroups } = useUnreadChatGroupCount();
+  useStashProDaily(); // Pro: Stash Bot's +5 for opening the app today
   const { t } = useTranslation();
   return (
     <Tabs

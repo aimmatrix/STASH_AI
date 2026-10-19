@@ -17,7 +17,7 @@ import {
 } from './catalog';
 import { parseHabits, type BodySizeProgress, type StashHabits } from './habits';
 
-export type StashEarnReason = 'welcome' | 'daily_log' | 'goal_deposit' | 'week_under_budget';
+export type StashEarnReason = 'welcome' | 'daily_log' | 'goal_deposit' | 'week_under_budget' | 'pro_daily';
 
 export interface StashPetState {
     /** Server-local day for visual pacing, when supplied by the current server. */
@@ -41,6 +41,8 @@ export interface StashPetState {
     earned: number;
     events: { reason: StashEarnReason; points: number }[];
     created: boolean;
+    /** Today's Pro +5 is in (Pro only; false until stash_pet_pro_daily answers). */
+    proToday?: boolean;
 }
 
 export type StashPetError = 'unavailable' | 'offline' | 'signed_out' | 'unknown';
@@ -90,6 +92,7 @@ export function parseState(raw: unknown): StashPetState | null {
         earned: Math.max(0, num(r.earned)),
         events,
         created: r.created === true,
+        proToday: r.pro_today === true,
     };
 }
 
@@ -115,13 +118,13 @@ export async function syncStashPet(): Promise<Result<StashPetState>> {
     return s ? { ok: true, value: s } : { ok: false, error: 'unknown' };
 }
 
-export type BuyFailure = 'not_enough_points' | 'too_young' | 'shut_down' | 'unknown_item' | StashPetError;
+export type BuyFailure = 'not_enough_points' | 'too_young' | 'shut_down' | 'unknown_item' | 'pro_required' | StashPetError;
 
 export async function buyStashItem(key: string): Promise<{ ok: true; state: StashPetState; price: number } | { ok: false; reason: BuyFailure; shortBy?: number }> {
     const r = await call('stash_pet_buy', { p_item_key: key });
     if (!r.ok) return { ok: false, reason: r.error };
     if (r.value.ok !== true) {
-        const reason = (['not_enough_points', 'too_young', 'shut_down', 'unknown_item'] as const).find((x) => x === r.value.error);
+        const reason = (['not_enough_points', 'too_young', 'shut_down', 'unknown_item', 'pro_required'] as const).find((x) => x === r.value.error);
         return { ok: false, reason: reason ?? 'unknown', shortBy: num(r.value.short_by) || undefined };
     }
     const s = parseState(r.value);
@@ -142,6 +145,25 @@ export async function rebootStashPet(): Promise<Result<{ state: StashPetState; p
     if (r.value.ok !== true) return { ok: false, error: 'unknown', detail: String(r.value.error ?? '') };
     const s = parseState(r.value);
     return s ? { ok: true, value: { state: s, pointsLost: num(r.value.points_lost) } } : { ok: false, error: 'unknown' };
+}
+
+export type ProDailyResult =
+    | { ok: true; claimed: boolean; points: number; state: StashPetState }
+    | { ok: false; reason: 'pro_required' | 'no_pet' | 'shut_down' | StashPetError };
+
+/**
+ * Pro: +5 the first time the app is opened each day (stash_pet_pro_daily). Safe to
+ * call on every open: the server pays once per local day and says whether this call did.
+ */
+export async function claimProDaily(): Promise<ProDailyResult> {
+    const r = await call('stash_pet_pro_daily');
+    if (!r.ok) return { ok: false, reason: r.error };
+    if (r.value.ok !== true) {
+        const reason = (['pro_required', 'no_pet', 'shut_down'] as const).find((x) => x === r.value.error);
+        return { ok: false, reason: reason ?? 'unknown' };
+    }
+    const s = parseState(r.value);
+    return s ? { ok: true, claimed: r.value.claimed === true, points: num(r.value.points), state: s } : { ok: false, reason: 'unknown' };
 }
 
 /** The live price list (owner tunes prices in stash_pet_catalog). */

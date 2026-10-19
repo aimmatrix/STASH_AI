@@ -32,6 +32,12 @@ export interface StashCatalogItem {
     /** The founder's own set: never sold, never listed in the shop. The server grants it to one
      *  account (20261016150000_stash_pet_founder.sql) and the app shows it only once it is owned. */
     founder?: boolean;
+    /** Pro only: free while the user has Pro, never sold to anyone else
+     *  (20261019120000_stash_pet_pro_perks.sql). Every Pro piece fits a Baby. */
+    pro?: boolean;
+    /** Unlocked by inviting a friend who signs up with your code; never sold
+     *  (20261019130000_stash_pet_invite_unlock.sql). Listed for everyone, locked until owned. */
+    invite?: boolean;
 }
 
 export const STAGES: readonly StashStage[] = ['baby', 'kid', 'teen', 'grown'];
@@ -63,6 +69,16 @@ export const FOUNDER_PRICE = 100000;
 const founderWear = (kind: StashSlot, id: string, name: string, minStage: StashStage): StashCatalogItem =>
     ({ kind, id, name, price: FOUNDER_PRICE, minStage, founder: true });
 
+/** A Pro piece: price 0, wearable from day one, only while the user has Pro. */
+const proWear = (kind: StashSlot, id: string, name: string, minStage: StashStage = 'baby'): StashCatalogItem =>
+    ({ kind, id, name, price: 0, minStage, pro: true });
+/** The invite reward: never sold (an inactive row at the ceiling price), granted by the server. */
+const inviteWear = (kind: StashSlot, id: string, name: string): StashCatalogItem =>
+    ({ kind, id, name, price: FOUNDER_PRICE, minStage: 'baby', invite: true });
+export const INVITE_ITEM_KEY = 'hat:propeller';
+/** Points a Pro user gets the first time they open the app each day. */
+export const PRO_DAILY_POINTS = 5;
+
 export const SHELLS: readonly StashCatalogItem[] = [
     shell('cloud', 'Cloud', '#eef2f7', '#c3ccd9'),
     shell('mint', 'Mint', '#c6f6dd', '#7fd6ad'),
@@ -77,6 +93,7 @@ export const SHELLS: readonly StashCatalogItem[] = [
     shell('cherry', 'Cherry', '#fb7185', '#be123c', 150),
     shell('ocean', 'Ocean', '#60a5fa', '#1d4ed8', 150),
     shell('gold', 'Gold', '#fcd34d', '#c08a0c', 250),
+    { kind: 'shell', id: 'holo', name: 'Holo', hex: '#eef0ff', shade: '#b9b4ee', price: 0, minStage: 'baby', pro: true },
 ];
 
 /** Amber and red are kept for warnings, so they are never a light colour. */
@@ -109,6 +126,9 @@ export const WEAR: Record<StashSlot, readonly StashCatalogItem[]> = {
         wear('hat', 'party', 'Party hat', 70, 'baby'), wear('hat', 'beret', 'Beret', 90, 'baby'), wear('hat', 'chef', 'Chef hat', 110, 'baby'),
         wear('hat', 'tophat', 'Top hat', 140, 'baby'), wear('hat', 'flowercrown', 'Flower crown', 160, 'baby'),
         founderWear('hat', 'foundercap', 'Founder cap', 'baby'),
+        proWear('hat', 'halo', 'Golden halo'), proWear('hat', 'wizard', 'Wizard hat'),
+        proWear('hat', 'viking', 'Viking helmet'), proWear('hat', 'cowboy', 'Cowboy hat'),
+        inviteWear('hat', 'propeller', 'Propeller cap'),
     ],
     top: [
         wear('top', 'tee', 'Coin tee', 60), wear('top', 'stripes', 'Stripes', 90), wear('top', 'hawaiian', 'Hawaiian', 120),
@@ -116,34 +136,40 @@ export const WEAR: Record<StashSlot, readonly StashCatalogItem[]> = {
         wear('top', 'tiedye', 'Tie-dye', 110), wear('top', 'football', 'Football shirt', 140), wear('top', 'denim', 'Denim jacket', 180),
         wear('top', 'puffer', 'Puffer jacket', 220),
         founderWear('top', 'founderjacket', 'Founder jacket', 'kid'),
+        proWear('top', 'galaxy', 'Galaxy hoodie', 'kid'), proWear('top', 'tracksuit', 'Gold tracksuit', 'kid'),
     ],
     neck: [
         wear('neck', 'bowtie', 'Bow tie', 50), wear('neck', 'scarf', 'Scarf', 100),
         wear('neck', 'chain', 'Gold chain', 180), wear('neck', 'chain67', '67 chain', 67),
         wear('neck', 'bandana', 'Bandana', 70), wear('neck', 'medal', 'Gold medal', 120), wear('neck', 'pearls', 'Pearls', 160),
+        proWear('neck', 'icechain', 'Iced-out chain', 'kid'),
     ],
     hand: [
         wear('hand', 'coin', 'Gold coin', 50), wear('hand', 'balloon', 'Balloon', 70),
         wear('hand', 'matcha', 'Iced matcha', 90), wear('hand', 'boba', 'Boba tea', 90),
         wear('hand', 'receipt', 'Receipt', 40), wear('hand', 'icecream', 'Ice cream', 60), wear('hand', 'coffee', 'Coffee', 80),
         wear('hand', 'piggy', 'Piggy bank', 100), wear('hand', 'phone', 'Phone', 130),
+        proWear('hand', 'trophy', 'Gold trophy', 'kid'),
     ],
     back: [
         wear('back', 'backpack', 'Backpack', 150), wear('back', 'wings', 'Wings', 350, 'teen'),
         wear('back', 'cape', 'Cape', 300, 'grown'), wear('back', 'jetpack', 'Jetpack', 400, 'grown'),
         wear('back', 'skateboard', 'Skateboard', 220), wear('back', 'guitar', 'Guitar', 280, 'teen'),
+        proWear('back', 'goldpack', 'Gold backpack', 'kid'),
     ],
-    bag: [wear('bag', 'bumbag', 'Bum bag', 90), wear('bag', 'crossbody', 'Crossbody', 120), wear('bag', 'moneysack', 'Money sack', 200), wear('bag', 'tote', 'Tote bag', 100)],
+    bag: [wear('bag', 'bumbag', 'Bum bag', 90), wear('bag', 'crossbody', 'Crossbody', 120), wear('bag', 'moneysack', 'Money sack', 200), wear('bag', 'tote', 'Tote bag', 100), proWear('bag', 'designer', 'Designer bag', 'kid')],
     glasses: [
         wear('glasses', 'round', 'Round specs', 90, 'baby'), wear('glasses', 'star', 'Star specs', 120, 'baby'),
         wear('glasses', 'shades', 'Shades', 150, 'baby'), wear('glasses', 'visor', 'Cyber visor', 200, 'baby'),
         wear('glasses', 'hearts', 'Heart specs', 110, 'baby'), wear('glasses', 'goggles', 'Ski goggles', 170, 'baby'),
         founderWear('glasses', 'foundershades', 'Founder shades', 'baby'),
+        proWear('glasses', 'aviators', 'Gold aviators'),
     ],
     watch: [
         wear('watch', 'sport', 'Sport', 80), wear('watch', 'classic', 'Classic', 120),
         wear('watch', 'smart', 'Smart', 150), wear('watch', 'diamond', 'Diamond', 500),
         wear('watch', 'beads', 'Bead bracelet', 60), wear('watch', 'fitband', 'Fitness band', 160),
+        proWear('watch', 'goldwatch', 'Gold watch', 'kid'),
     ],
 };
 
@@ -164,6 +190,16 @@ export function findItem(kind: StashKind, id: string | null | undefined): StashC
 /** What the shop lists for a slot: everything on sale, plus founder pieces only for the account that owns them. */
 export function shopItems(items: readonly StashCatalogItem[], owned: ReadonlySet<string>): StashCatalogItem[] {
     return items.filter((i) => !i.founder || owned.has(itemKey(i)));
+}
+
+/** The look without any Pro piece, for a user without Pro (a lapsed Pro user keeps the rest of the outfit). */
+export function withoutProPieces(look: StashLook): StashLook {
+    const out: StashLook = { ...look, wear: { ...look.wear } };
+    if (findItem('shell', out.colour)?.pro) out.colour = DEFAULT_LOOK.colour;
+    if (findItem('led', out.led)?.pro) out.led = DEFAULT_LOOK.led;
+    if (findItem('face', out.face)?.pro) out.face = DEFAULT_LOOK.face;
+    for (const s of SLOTS) if (findItem(s.id, out.wear[s.id])?.pro) out.wear[s.id] = null;
+    return out;
 }
 
 export function stageForLifetime(lifetime: number): StashStage {

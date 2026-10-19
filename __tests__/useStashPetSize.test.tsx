@@ -19,6 +19,7 @@ jest.mock('@react-navigation/native', () => ({
     useFocusEffect: (effect: () => void) => require('react').useEffect(effect, [effect]),
 }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: mockUserId } }) }));
+jest.mock('../context/ProStatusContext', () => ({ useProStatus: () => ({ viewerIsPro: false }) }));
 jest.mock('../lib/stashPet/demoServer', () => ({ STASH_PET_DEMO: false }));
 jest.mock('../lib/stashPet/api', () => ({
     syncStashPet: () => mockSync(),

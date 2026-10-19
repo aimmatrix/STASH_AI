@@ -196,10 +196,12 @@ const $ = (s) => document.querySelector(s);
 const track = (name, props) => { if (window.petTrack) window.petTrack(name, props); };
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const { SHELLS, LEDS, SLOTS, BABY_OK } = S.catalogue;
-// The founder's set is one person's only: not in the playground.
+const { LEDS, SLOTS, BABY_OK } = S.catalogue;
+// The founder's set is one person's only, the Pro pieces are the app's Pro perk and the Propeller cap is the
+// in-app invite reward: none of them is in the playground.
+const SHELLS = S.catalogue.SHELLS.filter((s) => !s.pro);
 const FACES = S.catalogue.FACES.filter((f) => !f.founder);
-const ITEMS = Object.fromEntries(Object.entries(S.catalogue.ITEMS).map(([slot, list]) => [slot, list.filter((it) => !it.founder)]));
+const ITEMS = Object.fromEntries(Object.entries(S.catalogue.ITEMS).map(([slot, list]) => [slot, list.filter((it) => !it.founder && !it.pro && !it.invite)]));
 const priceOf = (list, id) => (list.find((x) => x.id === id) || {}).price ?? null;
 const ptsLabel = (p) => p === 0 ? 'Free' : `${p.toLocaleString('en-GB')} pts`;
 

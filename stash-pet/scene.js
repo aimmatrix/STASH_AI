@@ -49,7 +49,9 @@ const SHELLS = [
   { id: 'ocean', name: 'Ocean', shell: '#60a5fa', shade: '#1d4ed8', price: 150 },
   { id: 'gold', name: 'Gold', shell: '#fcd34d', shade: '#c08a0c', price: 250, metal: true },
   // Black is lifted a touch off pure black and kept glossy, so the rim light still draws its shape on a dark stage.
-  { id: 'black', name: 'Black', shell: '#23272f', shade: '#121419', price: 150, gloss: true }
+  { id: 'black', name: 'Black', shell: '#23272f', shade: '#121419', price: 150, gloss: true },
+  // Pro: a pearly shell that shifts colour as the light moves over it
+  { id: 'holo', name: 'Holo', shell: '#eef0ff', shade: '#b9b4ee', price: 0, holo: true, pro: true }
 ];
 const LEDS = [
   { id: 'green', name: 'Green', hex: '#34d399', price: 0 },
@@ -74,20 +76,22 @@ const FACES = [
 ];
 const SLOTS = [['hat', 'Hats'], ['top', 'Tops'], ['neck', 'Neck'], ['hand', 'Hand'], ['back', 'Back'], ['bag', 'Bags'], ['glasses', 'Glasses'], ['watch', 'Watches']];
 const ITEMS = {
-  hat: [{ id: 'bow', name: 'Bow', price: 60 }, { id: 'beanie', name: 'Beanie', price: 80 }, { id: 'cap', name: 'Cap', price: 100 }, { id: 'bucket', name: 'Bucket hat', price: 120 }, { id: 'headphones', name: 'Headphones', price: 150 }, { id: 'crown', name: 'Crown', price: 600 }, { id: 'party', name: 'Party hat', price: 70 }, { id: 'beret', name: 'Beret', price: 90 }, { id: 'chef', name: 'Chef hat', price: 110 }, { id: 'tophat', name: 'Top hat', price: 140 }, { id: 'flowercrown', name: 'Flower crown', price: 160 }, { id: 'foundercap', name: 'Founder cap', price: 100000, founder: true }],
-  top: [{ id: 'tee', name: 'Coin tee', price: 60 }, { id: 'stripes', name: 'Stripes', price: 90 }, { id: 'hawaiian', name: 'Hawaiian', price: 120 }, { id: 'hoodie', name: 'Hoodie', price: 150 }, { id: 'varsity', name: 'Varsity', price: 200 }, { id: 'suit', name: 'Suit', price: 250 }, { id: 'tiedye', name: 'Tie-dye', price: 110 }, { id: 'football', name: 'Football shirt', price: 140 }, { id: 'denim', name: 'Denim jacket', price: 180 }, { id: 'puffer', name: 'Puffer jacket', price: 220 }, { id: 'founderjacket', name: 'Founder jacket', price: 100000, founder: true }],
-  neck: [{ id: 'bowtie', name: 'Bow tie', price: 50 }, { id: 'scarf', name: 'Scarf', price: 100 }, { id: 'chain', name: 'Gold chain', price: 180 }, { id: 'chain67', name: '67 chain', price: 67 }, { id: 'bandana', name: 'Bandana', price: 70 }, { id: 'medal', name: 'Gold medal', price: 120 }, { id: 'pearls', name: 'Pearls', price: 160 }],
-  hand: [{ id: 'matcha', name: 'Iced matcha', price: 90 }, { id: 'boba', name: 'Boba tea', price: 90 }, { id: 'coin', name: 'Gold coin', price: 50 }, { id: 'balloon', name: 'Balloon', price: 70 }, { id: 'receipt', name: 'Receipt', price: 40 }, { id: 'icecream', name: 'Ice cream', price: 60 }, { id: 'coffee', name: 'Coffee', price: 80 }, { id: 'piggy', name: 'Piggy bank', price: 100 }, { id: 'phone', name: 'Phone', price: 130 }],
-  back: [{ id: 'backpack', name: 'Backpack', price: 150 }, { id: 'cape', name: 'Cape', price: 300 }, { id: 'wings', name: 'Wings', price: 350 }, { id: 'jetpack', name: 'Jetpack', price: 400 }, { id: 'skateboard', name: 'Skateboard', price: 220 }, { id: 'guitar', name: 'Guitar', price: 280 }],
-  bag: [{ id: 'bumbag', name: 'Bum bag', price: 90 }, { id: 'crossbody', name: 'Crossbody', price: 120 }, { id: 'moneysack', name: 'Money sack', price: 200 }, { id: 'tote', name: 'Tote bag', price: 100 }],
-  glasses: [{ id: 'round', name: 'Round specs', price: 90 }, { id: 'star', name: 'Star specs', price: 120 }, { id: 'shades', name: 'Shades', price: 150 }, { id: 'visor', name: 'Cyber visor', price: 200 }, { id: 'hearts', name: 'Heart specs', price: 110 }, { id: 'goggles', name: 'Ski goggles', price: 170 }, { id: 'foundershades', name: 'Founder shades', price: 100000, founder: true }],
-  watch: [{ id: 'sport', name: 'Sport', price: 80 }, { id: 'classic', name: 'Classic', price: 120 }, { id: 'smart', name: 'Smart', price: 150 }, { id: 'diamond', name: 'Diamond', price: 500 }, { id: 'beads', name: 'Bead bracelet', price: 60 }, { id: 'fitband', name: 'Fitness band', price: 160 }]
+  hat: [{ id: 'bow', name: 'Bow', price: 60 }, { id: 'beanie', name: 'Beanie', price: 80 }, { id: 'cap', name: 'Cap', price: 100 }, { id: 'bucket', name: 'Bucket hat', price: 120 }, { id: 'headphones', name: 'Headphones', price: 150 }, { id: 'crown', name: 'Crown', price: 600 }, { id: 'party', name: 'Party hat', price: 70 }, { id: 'beret', name: 'Beret', price: 90 }, { id: 'chef', name: 'Chef hat', price: 110 }, { id: 'tophat', name: 'Top hat', price: 140 }, { id: 'flowercrown', name: 'Flower crown', price: 160 }, { id: 'foundercap', name: 'Founder cap', price: 100000, founder: true }, { id: 'halo', name: 'Golden halo', price: 0, pro: true }, { id: 'wizard', name: 'Wizard hat', price: 0, pro: true }, { id: 'viking', name: 'Viking helmet', price: 0, pro: true }, { id: 'cowboy', name: 'Cowboy hat', price: 0, pro: true }, { id: 'propeller', name: 'Propeller cap', price: 100000, invite: true }],
+  top: [{ id: 'tee', name: 'Coin tee', price: 60 }, { id: 'stripes', name: 'Stripes', price: 90 }, { id: 'hawaiian', name: 'Hawaiian', price: 120 }, { id: 'hoodie', name: 'Hoodie', price: 150 }, { id: 'varsity', name: 'Varsity', price: 200 }, { id: 'suit', name: 'Suit', price: 250 }, { id: 'tiedye', name: 'Tie-dye', price: 110 }, { id: 'football', name: 'Football shirt', price: 140 }, { id: 'denim', name: 'Denim jacket', price: 180 }, { id: 'puffer', name: 'Puffer jacket', price: 220 }, { id: 'founderjacket', name: 'Founder jacket', price: 100000, founder: true }, { id: 'galaxy', name: 'Galaxy hoodie', price: 0, pro: true }, { id: 'tracksuit', name: 'Gold tracksuit', price: 0, pro: true }],
+  neck: [{ id: 'bowtie', name: 'Bow tie', price: 50 }, { id: 'scarf', name: 'Scarf', price: 100 }, { id: 'chain', name: 'Gold chain', price: 180 }, { id: 'chain67', name: '67 chain', price: 67 }, { id: 'bandana', name: 'Bandana', price: 70 }, { id: 'medal', name: 'Gold medal', price: 120 }, { id: 'pearls', name: 'Pearls', price: 160 }, { id: 'icechain', name: 'Iced-out chain', price: 0, pro: true }],
+  hand: [{ id: 'matcha', name: 'Iced matcha', price: 90 }, { id: 'boba', name: 'Boba tea', price: 90 }, { id: 'coin', name: 'Gold coin', price: 50 }, { id: 'balloon', name: 'Balloon', price: 70 }, { id: 'receipt', name: 'Receipt', price: 40 }, { id: 'icecream', name: 'Ice cream', price: 60 }, { id: 'coffee', name: 'Coffee', price: 80 }, { id: 'piggy', name: 'Piggy bank', price: 100 }, { id: 'phone', name: 'Phone', price: 130 }, { id: 'trophy', name: 'Gold trophy', price: 0, pro: true }],
+  back: [{ id: 'backpack', name: 'Backpack', price: 150 }, { id: 'cape', name: 'Cape', price: 300 }, { id: 'wings', name: 'Wings', price: 350 }, { id: 'jetpack', name: 'Jetpack', price: 400 }, { id: 'skateboard', name: 'Skateboard', price: 220 }, { id: 'guitar', name: 'Guitar', price: 280 }, { id: 'goldpack', name: 'Gold backpack', price: 0, pro: true }],
+  bag: [{ id: 'bumbag', name: 'Bum bag', price: 90 }, { id: 'crossbody', name: 'Crossbody', price: 120 }, { id: 'moneysack', name: 'Money sack', price: 200 }, { id: 'tote', name: 'Tote bag', price: 100 }, { id: 'designer', name: 'Designer bag', price: 0, pro: true }],
+  glasses: [{ id: 'round', name: 'Round specs', price: 90 }, { id: 'star', name: 'Star specs', price: 120 }, { id: 'shades', name: 'Shades', price: 150 }, { id: 'visor', name: 'Cyber visor', price: 200 }, { id: 'hearts', name: 'Heart specs', price: 110 }, { id: 'goggles', name: 'Ski goggles', price: 170 }, { id: 'foundershades', name: 'Founder shades', price: 100000, founder: true }, { id: 'aviators', name: 'Gold aviators', price: 0, pro: true }],
+  watch: [{ id: 'sport', name: 'Sport', price: 80 }, { id: 'classic', name: 'Classic', price: 120 }, { id: 'smart', name: 'Smart', price: 150 }, { id: 'diamond', name: 'Diamond', price: 500 }, { id: 'beads', name: 'Bead bracelet', price: 60 }, { id: 'fitband', name: 'Fitness band', price: 160 }, { id: 'goldwatch', name: 'Gold watch', price: 0, pro: true }]
 };
+// invite: true = unlocked by inviting a friend who signs up (the server grants it; never sold).
+// pro: true = only for Pro users, free while they have Pro (supabase/migrations/20261019120000_stash_pet_pro_perks.sql).
 // founder: true = the founder's own set. Never sold or shown in a shop; the server grants it to one account
 // (supabase/migrations/20261016150000_stash_pet_founder.sql), and the app lists it only once it is owned.
 // Hats and glasses fit a Baby. Everything else needs arms and a body (Kid and up).
 const BABY_OK = new Set(['hat', 'glasses']);
-const HIDES_ANTENNA = new Set(['beanie', 'cap', 'foundercap', 'bucket', 'headphones', 'tophat', 'beret', 'chef']); // hats over the crown cover the stalk; the crown, bow, party hat and flowers leave it standing
+const HIDES_ANTENNA = new Set(['beanie', 'cap', 'foundercap', 'bucket', 'headphones', 'tophat', 'beret', 'chef', 'wizard', 'viking', 'cowboy', 'propeller']); // hats over the crown cover the stalk; the crown, bow, party hat, flowers and halo leave it standing
 // Growth (stage) and battery (life) are separate: a Teen can be low on battery.
 const STAGES = ['baby', 'kid', 'teen', 'grown'];
 const LIVES = ['ok', 'low', 'glitch', 'critical', 'dead'];
@@ -780,6 +784,17 @@ const TOPS = {
   denim: { base: '#3b6ea5', sleeve: '#3b6ea5', long: true, hem: '#284f78', all: (x, W, H) => { x.strokeStyle = 'rgba(255,255,255,0.08)'; x.lineWidth = 2; for (let i = -H; i < W; i += 6) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + H, H); x.stroke(); } }, front: (x, W, H) => { x.strokeStyle = '#f59e0b'; x.setLineDash([6, 5]); x.lineWidth = 3; [[0.28, 0.25], [0.6, 0.25]].forEach(([px, py]) => { x.strokeRect(W * px, H * py, W * 0.12, H * 0.2); }); x.beginPath(); x.moveTo(W * 0.5, 0); x.lineTo(W * 0.5, H); x.stroke(); x.setLineDash([]); x.fillStyle = '#d1d5db'; [0.2, 0.45, 0.7].forEach((ty) => { x.beginPath(); x.arc(W * 0.52, H * ty, 6, 0, 7); x.fill(); }); } },
   football: { base: '#16a34a', sleeve: '#f8fafc', hem: '#f8fafc', all: (x, W, H) => { x.fillStyle = '#15803d'; for (let i = 0; i < W; i += 40) x.fillRect(i, 0, 20, H); }, front: (x, W, H) => { x.fillStyle = '#f8fafc'; x.font = `800 ${H * 0.55}px -apple-system, Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('10', W * 0.5, H * 0.5); }, back: (x, W, H) => { x.fillStyle = '#f8fafc'; x.font = `800 ${H * 0.25}px -apple-system, Arial`; x.textAlign = 'center'; x.fillText('STASH', W / 2, H * 0.3); x.font = `800 ${H * 0.5}px -apple-system, Arial`; x.fillText('10', W / 2, H * 0.75); } },
   tiedye: { base: '#f472b6', sleeve: '#f472b6', hem: '#be185d', all: (x, W, H) => { const cs = ['#f472b6', '#fde047', '#60a5fa', '#a78bfa', '#34d399']; for (let r = Math.max(W, H); r > 0; r -= 18) { x.fillStyle = cs[Math.floor(r / 18) % cs.length]; x.beginPath(); for (let a = 0; a < Math.PI * 2; a += 0.1) { const rr2 = r + Math.sin(a * 6 + r * 0.05) * 10; x.lineTo(W / 2 + Math.cos(a) * rr2, H * 0.45 + Math.sin(a) * rr2 * 0.8); } x.fill(); } } },
+  // Pro tops
+  galaxy: { base: '#2e1065', sleeve: '#2e1065', long: true, hem: '#1e1b4b',
+    all: (x, W, H) => {
+      const rnd = mulberry(7);
+      [['rgba(168,85,247,0.35)', 0.3, 0.4], ['rgba(59,130,246,0.3)', 0.72, 0.62], ['rgba(236,72,153,0.25)', 0.5, 0.15]].forEach(([c, u, v]) => { const g = x.createRadialGradient(W * u, H * v, 0, W * u, H * v, W * 0.35); g.addColorStop(0, c); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, W, H); });
+      for (let i = 0; i < 160; i++) { x.fillStyle = rnd() < 0.8 ? 'rgba(255,255,255,0.85)' : '#fde68a'; const r = rnd() < 0.9 ? 1.2 : 2.6; x.beginPath(); x.arc(rnd() * W, rnd() * H, r, 0, 7); x.fill(); }
+    },
+    front: (x, W, H) => { x.fillStyle = '#fde047'; x.beginPath(); for (let j = 0; j < 10; j++) { const a = (j / 10) * Math.PI * 2 - Math.PI / 2, r = j % 2 ? H * 0.06 : H * 0.15; x.lineTo(W * 0.5 + Math.cos(a) * r, H * 0.48 + Math.sin(a) * r); } x.fill(); } },
+  tracksuit: { base: '#111827', sleeve: '#111827', long: true, hem: '#c9a227',
+    all: (x, W, H) => { x.fillStyle = '#c9a227'; [0.02, 0.47, 0.51, 0.96].forEach((u) => x.fillRect(W * u, 0, W * 0.02, H)); },
+    front: (x, W, H) => { x.fillStyle = '#d1d5db'; x.fillRect(W * 0.497, 0, W * 0.006, H); drawLogo(x, W * 0.3, H * 0.4, H * 0.22, { fg: '#e9b949', dot: '#22c55e' }); } },
   // the founder's jacket: brown faux leather, worn open over a black tee, the Stash mark on the chest and back
   founderjacket: { base: '#6b4226', sleeve: '#6b4226', long: true, hem: '#4a2c18', extra: 'founder_collar', leather: true, open: 0.13,
     all: (x, W, H) => { // a fine grain and a few soft creases
@@ -1022,6 +1037,7 @@ const GRIPS = {
   balloon: { type: 'fist', kind: 'balloon' },
   phone: { type: 'flat', w: 0.13, t: 0.018, kind: 'phone' },
   piggy: { type: 'cradle', h: 0.122, kind: 'piggy' },
+  trophy: { type: 'wrap', r: 0.06, dz: 0.005, dt: -0.01, rf: [0, 0, -0.006], kind: 'trophy' }, // the hand wraps the stem
 };
 // A six-panel cap: panels meeting at a button, the Stash mark on the front, and a curved brim.
 function makeCap(hd, o) {
@@ -1179,6 +1195,28 @@ const BUILD = {
     onFrame(pend, (t) => { pend.rotation.z = Math.sin(t * 1.7) * 0.06; });
     pend.userData.sparkle = true; return g;
   },
+  // ---- Pro: one for every slot (neck, hand, back, bag, watch; hats, tops and glasses are with theirs) ----
+  icechain: () => {
+    // a heavy silver chain with a big round diamond pendant that catches the light
+    const g = grp(null), ring = neckRing(0.024, { dip: 0.2 }), f = ring[ring.length / 2];
+    const mat = M.silver.clone(); mat.bumpMap = chainBump; mat.bumpScale = 3; soft(tube(ring, 0.024, mat, g, true, 120));
+    const cy = f.y - 0.08, pend = firm(grp(g, 0, cy, surfZ(BODY, BODY_R, 0, cy - BODY_Y) + 0.035));
+    mesh(new THREE.TorusGeometry(0.07, 0.016, 12, 36), M.silver, pend, 'item');
+    const gem = mesh(new THREE.OctahedronGeometry(0.06, 0), new THREE.MeshPhysicalMaterial({ color: '#e0f2fe', roughness: 0, clearcoat: 1, emissive: '#7dd3fc', emissiveIntensity: 0.45 }), pend, 'item');
+    gem.scale.set(1, 1, 0.45); onFrame(gem, (t) => { gem.rotation.z = Math.sin(t * 1.3) * 0.3; });
+    pend.userData.sparkle = true; return g;
+  },
+  trophy: () => {
+    // a gold cup: the hand wraps the stem, the bowl and its two handles stand above the fist
+    const g = grp(null), gold = new THREE.MeshPhysicalMaterial({ color: '#f5c542', metalness: 0.55, roughness: 0.25, clearcoat: 0.8, emissive: new THREE.Color('#7c5a00'), emissiveIntensity: 0.25 });
+    mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.18, 28), gold, g, 'item');
+    mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.04, 28), gold, g, 'item').position.y = -0.11;
+    const bowl = mesh(new THREE.LatheGeometry([[0.06, 0], [0.11, 0.04], [0.15, 0.12], [0.16, 0.22], [0.15, 0.23]].map(([x, y]) => new THREE.Vector2(x, y)), 40), new THREE.MeshPhysicalMaterial({ color: '#f5c542', metalness: 0.55, roughness: 0.22, clearcoat: 0.8, emissive: new THREE.Color('#7c5a00'), emissiveIntensity: 0.25, side: THREE.DoubleSide }), g, 'item');
+    bowl.position.y = 0.09;
+    [-1, 1].forEach((sd) => { const h = mesh(new THREE.TorusGeometry(0.055, 0.014, 10, 24, Math.PI * 1.2), gold, g, 'item'); h.position.set(sd * 0.16, 0.22, 0); h.rotation.z = sd > 0 ? -Math.PI * 0.6 : Math.PI * 1.6; });
+    const star = mesh(new THREE.CircleGeometry(0.04, 5), col('#ffffff', { roughness: 0.3 }), g, 'item'); star.position.set(0, 0.2, 0.152);
+    g.userData.sparkle = true; return g;
+  },
   /* hand (left hand, kept upright) */
   matcha: () => {
     const g = grp(null, 0, 0.0, 0.0);
@@ -1295,6 +1333,19 @@ const BUILD = {
     shoulderStraps(g, col('#1f2937', { roughness: 0.6 }), cy - 0.14, cy + 0.18);
     g.userData.hover = true; return g;
   },
+  goldpack: () => {
+    // the backpack in black and gold, with a gold Stash badge
+    const g = grp(null); const m = col('#111827', { roughness: 0.5, clearcoat: 0.4 }), dk = col('#c9a227', { roughness: 0.3, metalness: 0.8 });
+    const W = 0.6, H = 0.46, D = 0.24, cy = 0.47, z0 = -0.312;
+    const pack = new RoundedBoxGeometry(W, H, D, 6, 0.1); pack.translate(0, cy, z0 - D / 2); hugBody(pack, -1, z0, D, 0.008);
+    mesh(pack, m, g, 'item');
+    const pk = new RoundedBoxGeometry(0.42, 0.24, 0.09, 4, 0.04); pk.translate(0, cy - 0.07, z0 - D + 0.015); mesh(pk, col('#1f2937', { roughness: 0.5 }), g, 'item');
+    const badge = logoBadge(g, 0.15, { bg: '#c9a227', fg: '#111827', size: 0.8, roughness: 0.3 }); badge.rotation.y = Math.PI; badge.position.set(0, cy - 0.06, z0 - D - 0.032);
+    tube([new THREE.Vector3(-0.22, cy + 0.17, z0 - D + 0.01), new THREE.Vector3(-0.1, cy + 0.215, z0 - D * 0.55), new THREE.Vector3(0.1, cy + 0.215, z0 - D * 0.55), new THREE.Vector3(0.22, cy + 0.17, z0 - D + 0.01)], 0.008, dk, g, false, 24);
+    const handle = soft(mesh(new THREE.TorusGeometry(0.06, 0.016, 8, 20, Math.PI), dk, g, 'item')); // the carry loop gives way to a backward head tilt handle.position.set(0, cy + H / 2 - 0.01, z0 - D * 0.75);
+    shoulderStraps(g, col('#c9a227', { roughness: 0.35, metalness: 0.6 }), cy - 0.16, cy + 0.2);
+    g.userData.sparkle = true; return g;
+  },
   /* bags */
   bumbag: () => {
     // a belt pressed round the waist and a pouch that sits on the tummy
@@ -1317,6 +1368,20 @@ const BUILD = {
     const flap = mesh(new RoundedBoxGeometry(0.25, 0.1, 0.02, 3, 0.008), col('#854d0e', { roughness: 0.55 }), g, 'item'); flap.position.set(-0.26, 0.37, fz); flap.rotation.y = -0.35;
     const badge = logoBadge(g, 0.07, { bg: '#fde68a', fg: '#78350f', dot: '#16a34a', size: 0.8, round: true }); badge.position.set(-0.26, 0.36, fz + 0.012); badge.rotation.y = -0.35;
     return g;
+  },
+  designer: () => {
+    // a quilted black bag on a gold chain, worn across the body, with a gold clasp
+    const g = grp(null);
+    const pts = [new THREE.Vector3(0.3, 0.8, 0.0), new THREE.Vector3(0.22, 0.7, 0.3), new THREE.Vector3(0, 0.52, 0.33), new THREE.Vector3(-0.24, 0.36, 0.3), new THREE.Vector3(-0.42, 0.3, 0.0), new THREE.Vector3(-0.24, 0.38, -0.3), new THREE.Vector3(0.02, 0.56, -0.33), new THREE.Vector3(0.24, 0.72, -0.28)];
+    const chain = M.gold.clone(); chain.bumpMap = chainBump; chain.bumpScale = 2;
+    mesh(strapGeo(bodySdf, pts, { w: 0.026, t: 0.014, off: 0.01, closed: true, seg: 120 }), chain, g, 'item').userData.underHead = true;
+    const quilt = canvasTex(256, 256, (x, W, H) => { x.fillStyle = '#111111'; x.fillRect(0, 0, W, H); x.strokeStyle = 'rgba(255,255,255,0.13)'; x.lineWidth = 3; for (let i = -W; i < W * 2; i += 42) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + H, H); x.stroke(); x.beginPath(); x.moveTo(i, H); x.lineTo(i + H, 0); x.stroke(); } });
+    const z0 = 0.27; const bag = new RoundedBoxGeometry(0.27, 0.2, 0.08, 3, 0.03); bag.translate(-0.26, 0.31, z0 + 0.04); hugBody(bag, 1, z0, 0.08, 0.012);
+    mesh(bag, new THREE.MeshPhysicalMaterial({ map: quilt, roughness: 0.45, clearcoat: 0.5 }), g, 'item');
+    const fz = surfZ(BODY, BODY_R, -0.26, 0.36 - BODY_Y) + 0.012 + 0.08;
+    const flap = mesh(new RoundedBoxGeometry(0.27, 0.1, 0.02, 3, 0.008), col('#0a0a0a', { roughness: 0.4, clearcoat: 0.6 }), g, 'item'); flap.position.set(-0.26, 0.37, fz); flap.rotation.y = -0.35;
+    const clasp = mesh(new THREE.TorusGeometry(0.022, 0.008, 8, 20), M.gold, g, 'item'); clasp.position.set(-0.255, 0.335, fz + 0.016); clasp.rotation.y = -0.35;
+    g.userData.sparkle = true; return g;
   },
   moneysack: () => { const g = grp(null, 0.85, 0, 0.3); const prof = [[0.001, 0], [0.12, 0.01], [0.2, 0.06], [0.23, 0.15], [0.2, 0.25], [0.12, 0.31], [0.06, 0.34], [0.08, 0.38], [0.11, 0.41], [0.001, 0.42]].map(([x, y]) => new THREE.Vector2(x, y)); const sackT = canvasTex(256, 128, (x, W, H) => { x.fillStyle = '#d6b37a'; x.fillRect(0, 0, W, H); x.fillStyle = '#78350f'; x.font = `800 ${H * 0.5}px 'DM Sans', Arial`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('£', W * 0.5, H * 0.58); }); const sack = mesh(new THREE.LatheGeometry(prof, 36, Math.PI), new THREE.MeshPhysicalMaterial({ map: sackT, roughness: 0.9, sheen: 0.6 }), g, 'item'); sack.scale.set(1, 1, 0.9); const tie = mesh(new THREE.TorusGeometry(0.065, 0.015, 8, 20), col('#a16207', { roughness: 0.8 }), g, 'item'); tie.rotation.x = Math.PI / 2; tie.position.y = 0.345; g.rotation.set(0, -0.6, -0.05); g.userData.sparkle = true; return g; },
   /* glasses (anchor: between the eyes on the screen) */
@@ -1393,6 +1458,127 @@ const BUILD = {
       for (let b = 0; b < 5; b++) { const ang = (b / 5) * Math.PI * 2; const pet = mesh(new THREE.SphereGeometry(0.035, 12, 10), col(c2, { roughness: 0.5, sheen: 1 }), fl, 'item'); pet.position.set(Math.cos(ang) * 0.038, Math.sin(ang) * 0.038, 0); pet.scale.z = 0.45; }
       mesh(new THREE.SphereGeometry(0.022, 10, 8), col('#f59e0b'), fl, 'item').position.z = 0.012;
     });
+    return g;
+  },
+  /* ---- Pro hats (anchor: top of head). Pro only, and every one fits a Baby ---- */
+  halo: (hd = HEADFIT.full) => {
+    // a gold ring floating over the head, tipped a little toward you, with a soft glow; it bobs as Stash moves
+    const g = grp(null, 0, -hd.half[1], 0), k = hd.half[0] / HEADFIT.full.half[0];
+    const y0 = headPt(hd, 0, Math.PI / 2, 0).y + 0.15 * k, R = hd.half[0] * 0.6;
+    const ringG = grp(g, 0, y0, -0.02); ringG.rotation.x = 0.28;
+    const goldGlow = new THREE.MeshPhysicalMaterial({ color: '#fcd34d', emissive: new THREE.Color('#f59e0b'), emissiveIntensity: 0.85, metalness: 0.6, roughness: 0.18, clearcoat: 1 });
+    const ring = mesh(new THREE.TorusGeometry(R, 0.03 * k, 16, 72), goldGlow, ringG, 'item'); ring.rotation.x = Math.PI / 2; ring.castShadow = false;
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfde68a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.5 }));
+    glow.scale.set(R * 3.2, R * 1.3, 1); glow.userData.noHit = true; ringG.add(glow);
+    onFrame(ringG, (t) => { ringG.position.y = y0 + Math.sin(t * 2.1) * 0.014 * k; });
+    g.userData.sparkle = true;
+    return g;
+  },
+  wizard: (hd = HEADFIT.full) => {
+    // a tall starry cone off a rim that hugs the head; the tip leans back and flops, with a gold star on the end
+    const g = grp(null, 0, -hd.half[1], 0), k = hd.half[0] / HEADFIT.full.half[0];
+    const starry = canvasTex(512, 512, (x, W, H) => {
+      x.fillStyle = '#4c1d95'; x.fillRect(0, 0, W, H);
+      const r = mulberry(11);
+      for (let i = 0; i < 30; i++) {
+        const cx = r() * W, cy = r() * H, s = 7 + r() * 11; x.fillStyle = i % 3 ? '#fde047' : '#e9d5ff'; x.beginPath();
+        for (let j = 0; j < 10; j++) { const a = (j / 10) * Math.PI * 2 - Math.PI / 2, rr = j % 2 ? s * 0.42 : s; x.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+        x.fill();
+      }
+    });
+    const felt = new THREE.MeshPhysicalMaterial({ map: starry, roughness: 0.8, sheen: 0.7, sheenColor: new THREE.Color('#c4b5fd'), side: THREE.DoubleSide });
+    const A = ringAngles(72), y0 = hd.half[1] - 0.1, H = 0.95 * k;
+    const rim = A.map((a) => headAt(hd, a, y0, 0.03));
+    const at = (v) => { const s = 0.98 * (1 - v) + 0.02 * Math.pow(1 - v, 3), back = 0.26 * k * v * v * v, y = y0 + H * v - 0.2 * k * Math.pow(v, 4); return rim.map((p) => new THREE.Vector3(p.x * s, y, p.z * s - back)); };
+    const rings = []; for (let j = 0; j <= 20; j++) rings.push(at(j / 20));
+    mesh(loft(rings), felt, g, 'item');
+    tube(rim.map((p) => new THREE.Vector3(p.x * 1.01, y0 + 0.035, p.z * 1.01)), 0.024, M.gold, g, true, 144); // the band
+    const brim = mesh(brimGeo(rim.map((p) => new THREE.Vector3(p.x, y0 + 0.004, p.z)), A, { w: () => 0.15 * k, dy: (t) => -0.035 * t * t, thick: 0.022 }), col('#3b0764', { roughness: 0.8, side: THREE.DoubleSide }), g, 'item'); brim.castShadow = true;
+    const tip = at(1)[0], shp = new THREE.Shape();
+    for (let j = 0; j < 10; j++) { const a = (j / 10) * Math.PI * 2 + Math.PI / 2, rr = (j % 2 ? 0.032 : 0.075) * k; j ? shp.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : shp.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+    const star = mesh(new THREE.ExtrudeGeometry(shp, { depth: 0.022 * k, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 2 }), new THREE.MeshPhysicalMaterial({ color: '#fde047', emissive: new THREE.Color('#f59e0b'), emissiveIntensity: 0.6, metalness: 0.5, roughness: 0.25 }), g, 'item');
+    star.position.copy(tip).add(new THREE.Vector3(0, 0.02 * k, -0.01));
+    onFrame(star, (t) => { star.rotation.y = Math.sin(t * 1.4) * 0.5; });
+    g.userData.sparkle = true;
+    return g;
+  },
+  viking: (hd = HEADFIT.full) => {
+    // a steel dome down to just above the screen, a brass band with rivets and a ridge over the top, and two ivory horns
+    const g = grp(null, 0, -hd.half[1], 0), st = hd.screenTop, k = hd.half[0] / HEADFIT.full.half[0];
+    const steel = new THREE.MeshPhysicalMaterial({ color: '#cbd5e1', metalness: 0.85, roughness: 0.3, clearcoat: 0.6, side: THREE.DoubleSide });
+    const brass = col('#c08a0c', { roughness: 0.35, metalness: 0.8 });
+    const rim = (a) => st + 0.03 - 0.06 * (1 - Math.cos(a)) / 2;
+    const dome = hatShell(hd, { yb: rim, off: (v) => 0.03 + 0.02 * Math.sin(v * Math.PI) });
+    mesh(dome.geo, steel, g, 'item');
+    tube(dome.rings[0], 0.03, brass, g, true, 144);
+    const ridge = [], frontPhi = phiAt(hd, 0, rim(0), 0.06), backPhi = phiAt(hd, Math.PI, rim(Math.PI), 0.06);
+    for (let j = 0; j <= 20; j++) { const u = lerp(frontPhi, Math.PI - backPhi, j / 20); ridge.push(headPt(hd, u < Math.PI / 2 ? 0 : Math.PI, u < Math.PI / 2 ? u : Math.PI - u, 0.06)); }
+    tube(ridge, 0.022, brass, g, false, 48);
+    for (let i = 0; i < 72; i += 6) { const p = dome.rings[0][i], out = new THREE.Vector3(p.x, 0, p.z).normalize(); mesh(new THREE.SphereGeometry(0.016, 10, 8), M.gold, g, 'item').position.copy(p).addScaledVector(out, 0.028); }
+    const ivory = col('#f5ecd7', { roughness: 0.45, clearcoat: 0.4 });
+    [-1, 1].forEach((sd) => {
+      // a horn: a tube that tapers from the helmet out, up and curling in at the tip
+      const b = headAt(hd, sd * Math.PI / 2, hd.half[1] - 0.2 * k, 0.035);
+      const curve = new THREE.CatmullRomCurve3([[0, 0, 0], [0.16, 0.05, 0.01], [0.29, 0.2, 0.02], [0.32, 0.4, 0.03], [0.25, 0.53, 0.04]].map(([x, y, z]) => new THREE.Vector3(b.x + sd * x * k, b.y + y * k, b.z + z * k)));
+      const F = curve.computeFrenetFrames(24, false), rings = [];
+      for (let j = 0; j <= 24; j++) {
+        const v = j / 24, c = curve.getPointAt(v), r = lerp(0.085, 0.008, Math.pow(v, 0.9)) * k;
+        rings.push(Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * Math.PI * 2; return c.clone().addScaledVector(F.normals[j], Math.cos(a) * r).addScaledVector(F.binormals[j], Math.sin(a) * r); }));
+      }
+      mesh(loft(rings), ivory, g, 'item').castShadow = true;
+    });
+    return g;
+  },
+  cowboy: (hd = HEADFIT.full) => {
+    // a creased crown with a dark band and a gold star, on a wide brim that curls up at the sides
+    const g = grp(null, 0, -hd.half[1], 0), k = hd.half[0] / HEADFIT.full.half[0];
+    const felt = col('#7a4a22', { roughness: 0.8, clearcoat: 0.05, sheen: 0.25, sheenColor: new THREE.Color('#c08457'), side: THREE.DoubleSide });
+    const A = ringAngles(72), y0 = hd.half[1] - 0.1, H = 0.4 * k;
+    const rim = A.map((a) => headAt(hd, a, y0, 0.03));
+    // crown: straight-ish sides, then a top that dips along the middle (the crease) and pinches at the front
+    // crease = 0 on the sides, 1 at the top; the dip is deepest along the middle, front to back
+    const ring = (s, y, crease = 0) => rim.map((p, i) => {
+      const pinch = 1 - 0.18 * crease * Math.max(0, Math.cos(A[i])), mid = 1 - Math.min(1, Math.abs(p.x) / hd.half[0]);
+      return new THREE.Vector3(p.x * s * pinch, y - 0.06 * k * crease * mid, p.z * s);
+    });
+    const rings = [[0, 1], [0.35, 1.02], [0.75, 0.98], [0.95, 0.9]].map(([t, s]) => ring(s, y0 + t * H, t * t));
+    rings.push(ring(0.8, y0 + H, 1), ring(0.5, y0 + H - 0.02 * k, 1), ring(0.2, y0 + H - 0.035 * k, 1), ring(0, y0 + H - 0.04 * k, 1));
+    mesh(loft(rings), felt, g, 'item');
+    mesh(loft([ring(1.014, y0 + 0.012), ring(1.018, y0 + 0.07)]), col('#3f2a14', { roughness: 0.55, side: THREE.DoubleSide }), g, 'item');
+    const shp = new THREE.Shape();
+    for (let j = 0; j < 10; j++) { const a = (j / 10) * Math.PI * 2 + Math.PI / 2, rr = (j % 2 ? 0.018 : 0.042) * k; j ? shp.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : shp.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+    const star = mesh(new THREE.ExtrudeGeometry(shp, { depth: 0.01, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 2 }), M.gold, g, 'item');
+    star.position.copy(ring(1.018, y0 + 0.041)[36]).add(new THREE.Vector3(0, 0, 0.004));
+    const brim = mesh(brimGeo(ring(1, y0 + 0.004), A, { w: () => 0.25 * k, dy: (t, a) => (0.17 * Math.pow(Math.sin(a), 2) - 0.035) * t * t * k, thick: 0.024 }), felt, g, 'item'); brim.castShadow = true;
+    return g;
+  },
+  propeller: (hd = HEADFIT.full) => {
+    // the invite reward: a rainbow beanie cap with a little propeller on top that spins
+    const g = grp(null, 0, -hd.half[1], 0), st = hd.screenTop, k = hd.half[0] / HEADFIT.full.half[0];
+    const rainbow = canvasTex(1024, 128, (x, W, H) => { ['#ef4444', '#f97316', '#facc15', '#22c55e', '#3b82f6', '#a855f7'].forEach((c, i) => { x.fillStyle = c; x.fillRect((i * W) / 6, 0, W / 6 + 1, H); }); });
+    const rim = (a) => st + 0.04 - 0.08 * (1 - Math.cos(a)) / 2;
+    const cap = hatShell(hd, { yb: rim, off: (v) => 0.028 + 0.016 * Math.sin(v * Math.PI) });
+    mesh(cap.geo, new THREE.MeshPhysicalMaterial({ map: rainbow, roughness: 0.45, clearcoat: 0.4, side: THREE.DoubleSide }), g, 'item');
+    tube(cap.rings[0], 0.014, col('#1f2937', { roughness: 0.6 }), g, true, 144);
+    const top = headPt(hd, 0, Math.PI / 2, 0.04);
+    const stem = mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.11 * k, 10), col('#f8fafc', { roughness: 0.4 }), g, 'item'); stem.position.copy(top).add(new THREE.Vector3(0, 0.055 * k, 0));
+    const spin = grp(g); spin.position.copy(top).add(new THREE.Vector3(0, 0.115 * k, 0));
+    mesh(new THREE.SphereGeometry(0.03, 14, 10), col('#facc15', { roughness: 0.3 }), spin, 'item');
+    [['#ef4444', 0], ['#3b82f6', Math.PI]].forEach(([c, a]) => { const bl = mesh(new RoundedBoxGeometry(0.28 * k, 0.014, 0.08 * k, 2, 0.006), col(c, { roughness: 0.35, clearcoat: 0.6 }), spin, 'item'); bl.position.set(Math.cos(a) * 0.15 * k, 0, -Math.sin(a) * 0.15 * k); bl.rotation.set(0.3 * Math.cos(a), 0, 0); });
+    onFrame(spin, (t) => { spin.rotation.y = t * (reduceMotion ? 0.6 : 7); });
+    return g;
+  },
+  // Pro: gold teardrop aviators with a warm, mirrored lens and a double bridge
+  aviators: () => {
+    const g = grp(null), gold = col('#e9b949', { roughness: 0.2, metalness: 0.9, clearcoat: 0.6 });
+    const lens = new THREE.MeshPhysicalMaterial({ color: '#9a3412', roughness: 0.05, clearcoat: 1, metalness: 0.35, transparent: true, opacity: 0.82, iridescence: 0.8, iridescenceIOR: 1.6, side: THREE.DoubleSide });
+    [-1, 1].forEach((sd) => {
+      const pts = Array.from({ length: 40 }, (_, i) => { const a = (i / 40) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a); return new THREE.Vector2(0.135 * c, 0.092 * sn * (sn < 0 ? 1.2 : 1) - 0.028 * Math.max(0, sd * c) * Math.max(0, -sn)); });
+      const shp = new THREE.Shape(pts);
+      const l = mesh(new THREE.ShapeGeometry(shp, 24), lens, g, 'item'); l.position.set(sd * 0.18, 0, 0.045); l.castShadow = false;
+      tube(pts.map((p) => new THREE.Vector3(sd * 0.18 + p.x, p.y, 0.048)), 0.011, gold, g, true, 80);
+    });
+    [0.075, 0.03].forEach((y, i) => { const br = mesh(new THREE.CylinderGeometry(0.009, 0.009, i ? 0.075 : 0.1, 8), gold, g, 'item'); br.rotation.z = Math.PI / 2; br.position.set(0, y, 0.05); });
     return g;
   },
   /* ---- new tops: extras that tops add ---- */
@@ -1604,7 +1790,8 @@ const BUILD = {
     const letter = mesh(new RoundedBoxGeometry(0.04, 0.04, 0.03, 2, 0.008), col('#ffffff', { roughness: 0.3 }), g, 'item'); letter.position.set(0, 0, 0.11);
     return g;
   },
-  sport: () => watch('#a3e635', '#0b1220'), classic: () => watch('#92400e', '#fde68a', true), smart: () => watch('#111827', 'led'), diamond: () => watch('#e5e7eb', 'gem')
+  sport: () => watch('#a3e635', '#0b1220'), classic: () => watch('#92400e', '#fde68a', true), smart: () => watch('#111827', 'led'), diamond: () => watch('#e5e7eb', 'gem'),
+  goldwatch: () => { const g = watch('#c9a227', '#111827', true); g.position.y = -0.03; g.userData.sparkle = true; return g; } // Pro: a gold band and case, black dial
 };
 function watch(band, face, gold) {
   const g = grp(null);
@@ -1664,8 +1851,9 @@ function applyLook() {
   [bagAnchor, backAnchor].forEach((a) => a.scale.set(shirt.visible ? shirt.scale.x * 1.01 : 1, 1, shirt.visible ? shirt.scale.z * 1.01 : 1));
   // materials
   const sd = shellDef();
-  M.shell.metalness = sd.metal ? 0.65 : 0; M.shell.roughness = sd.metal ? 0.25 : sd.gloss ? 0.3 : 0.42;
-  M.shell.clearcoat = sd.gloss ? 1 : 0.6; M.shell.sheen = sd.gloss ? 0.15 : 0.4;
+  M.shell.metalness = sd.metal ? 0.65 : sd.holo ? 0.3 : 0; M.shell.roughness = sd.metal ? 0.25 : sd.gloss || sd.holo ? 0.3 : 0.42;
+  M.shell.clearcoat = sd.gloss || sd.holo ? 1 : 0.6; M.shell.sheen = sd.gloss ? 0.15 : 0.4;
+  M.shell.iridescence = sd.holo ? 1 : 0; M.shell.iridescenceIOR = 1.8; M.shell.iridescenceThicknessRange = [180, 720];
   lookTargets.shell.set(sd.shell); lookTargets.shade.set(sd.shade);
   lookTargets.sleeve = new THREE.Color(sleeve || sd.shell);
   lookTargets.fore = new THREE.Color(longSleeve ? sleeve : sd.shell); lookTargets.longSleeve = longSleeve;
@@ -3049,7 +3237,7 @@ function updateBenchPress(dt, front) {
   barbell.visible = holding && blend > 0.98;
   if (!holding) return;
   const pr = anim.press, half = barbell.userData.halfGrip;
-  barbell.position.set(0, 0.48 + 0.12 * pr, front + 0.11 + 0.09 * pr);
+  barbell.position.set(0, 0.48 + 0.12 * pr, front + 0.125 + 0.09 * pr);
   barbell.quaternion.identity();
   [armL, armR].forEach((a) => {
     const handQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a.s * Math.PI / 2);
@@ -3701,6 +3889,27 @@ function resize() {
 }
 new ResizeObserver(resize).observe(stageEl);
 
+// The new hats extend beyond the old bare-head frame. Cache their mesh bounds in
+// head space so a glow sprite cannot zoom the camera out, and animation cannot
+// make the dashboard camera pump in and out on every nod.
+const FRAMED_HATS = new Set(['halo', 'wizard', 'viking', 'cowboy', 'propeller']);
+function headWearBounds() {
+  const id = state.wear.hat, o = id && built.get(wornKey('hat', id));
+  if (!FRAMED_HATS.has(id) || !o || !visibleChain(o)) return null;
+  if (!o.userData.headBounds) {
+    headG.updateWorldMatrix(true, true);
+    const hd = hatFit(stageOf()), inv = headG.matrixWorld.clone().invert();
+    const box = new THREE.Box3(new THREE.Vector3(...hd.half).negate(), new THREE.Vector3(...hd.half));
+    o.traverseVisible((m) => {
+      if (!m.isMesh || m.userData.noHit) return;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      box.union(m.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld)));
+    });
+    o.userData.headBounds = box.expandByScalar(0.04); // the halo bob and spinning tip
+  }
+  return o.userData.headBounds;
+}
+
 // Glide the camera to what was just picked: head things, body things, or round the back for capes and wings.
 const SLOT_FOCUS = { hat: 'head', glasses: 'head', top: 'body', neck: 'body', bag: 'body', hand: 'body', watch: 'body', back: 'back' };
 const camMove = { on: false, t: 0, fromT: new THREE.Vector3(), toT: new THREE.Vector3(), from: new THREE.Spherical(), to: new THREE.Spherical() };
@@ -3711,7 +3920,15 @@ function focusOn(kind) {
   if (baby && kind !== 'all') kind = 'head';
   const tgt = new THREE.Vector3(); const cur = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
   let dist = 1, theta = Math.abs(cur.theta) > 1.1 ? 0.3 * Math.sign(cur.theta || 1) : cur.theta, phi = 1.42;
-  if (kind === 'head') { headG.getWorldPosition(tgt); tgt.y += 0.04; dist = 0.64; }
+  if (kind === 'head') {
+    headG.getWorldPosition(tgt); tgt.y += 0.04; dist = 0.64;
+    const bounds = headWearBounds();
+    if (bounds) {
+      const sphere = bounds.clone().applyMatrix4(headG.matrixWorld).getBoundingSphere(new THREE.Sphere());
+      const halfV = THREE.MathUtils.degToRad(camera.fov / 2), halfH = Math.atan(Math.tan(halfV) * camera.aspect);
+      tgt.copy(sphere.center); dist = Math.max(dist, sphere.radius * 1.12 / Math.sin(Math.min(halfV, halfH)) / baseDist);
+    }
+  }
   else if (kind === 'body') { body.getWorldPosition(tgt); tgt.y += 0.08; dist = 0.56; phi = 1.4; }
   else if (kind === 'back') { body.getWorldPosition(tgt); tgt.y += 0.26; dist = 0.86; theta = 2.45; phi = 1.32; }
   else { tgt.set(0, 0.9, 0); theta = 0.18; phi = 1.45; }
@@ -4095,26 +4312,29 @@ function clipReport(slots = ['hand'], o = {}) {
 function clipSweep(o = {}) {
   const BODIES = { slim: { round: 0, buff: 0 }, round: { round: 1, buff: 0 }, strong: { round: 0, buff: 1 }, roundstrong: { round: 1, buff: 1 } };
   const POSES = [['happy', {}], ['wave', {}], ['cheer', { mood: 'cheer' }], ['angry', { mood: 'angry' }], ['worried', { mood: 'worried' }], ['low', { life: 'low' }], ['critical', { life: 'critical' }], ['glitch', { life: 'glitch' }], ['dead', { life: 'dead' }]];
-  const ids = (slot) => ITEMS[slot].map((x) => x.id), tops = [null, ...ids('top')], hands = [null, ...ids('hand')];
-  const pickN = (arr, i) => arr[((i % arr.length) + arr.length) % arr.length];
+  const ids = (slot) => ITEMS[slot].filter((x) => !o.items || o.items.includes(x.id)).map((x) => x.id), tops = [null, ...ids('top')], hands = [null, ...ids('hand')];
+  const necks = [null, ...ids('neck')], outfitCount = Math.max(tops.length, hands.length, ...SLOTS.map(([slot]) => ids(slot).length));
+  const pickN = (arr, i) => arr.length ? arr[((i % arr.length) + arr.length) % arr.length] : null;
   // outfits: every top with every neck, back and bag thing; hats, glasses, watches and held things rotate through
-  const outfit = (ti, j) => ({ top: tops[ti % tops.length], neck: j < 7 ? ids('neck')[j] : null, back: pickN(ids('back'), j + ti), bag: pickN(ids('bag'), j + 2 * ti), hat: pickN(ids('hat'), j + ti), glasses: pickN(ids('glasses'), j + ti), watch: pickN(ids('watch'), j), hand: hands[(j + ti) % hands.length] });
+  const outfit = (ti, j, index = ti + j) => ({ top: tops[ti % tops.length], neck: pickN(necks, j), back: pickN(ids('back'), j + ti), bag: pickN(ids('bag'), j + 2 * ti), hat: pickN(ids('hat'), index), glasses: pickN(ids('glasses'), index), watch: pickN(ids('watch'), index), hand: hands[(j + ti) % hands.length] });
   const saved = { stage: state.stage, life: state.life, mood: state.mood, look: { colour: state.colour, led: state.led, face: state.face, wear: { ...state.wear } }, body: { ...state.body } };
   const found = new Map(); let checks = 0;
   const check = (cfg) => { checks++; for (const c of clipReport('all', { tol: o.tol })) { const k = c.item + '|' + c.part, f = found.get(k); if (!f || c.depth < f.depth) found.set(k, { ...c, n: (f ? f.n : 0) + 1, at: cfg }); else f.n++; } };
   const dress = (wear, stage, bk, st = {}) => { endAction(true); setStatus({ stage, life: 'ok', mood: 'happy', ...st }, true); setLookFromHost({ wear }, { quiet: true }); setBody(BODIES[bk], true); anim.nextIdle = 1e9; anim.wave = 0; };
   const stages = o.stages || ['kid', 'teen', 'grown'], bodies = o.bodies || Object.keys(BODIES);
-  if (o.poses !== false) for (let ti = 0; ti < tops.length; ti++) for (let j = 0; j < 8; j++) for (const stage of stages) for (const bk of bodies) for (const [pn, st] of POSES) {
+  if (o.poses !== false) for (let ti = 0; ti < tops.length; ti++) for (let j = 0; j < outfitCount; j++) for (const stage of stages) for (const bk of bodies) for (const [pn, st] of POSES) {
     const wear = outfit(ti, j); dress(wear, stage, bk, st); if (pn === 'wave') anim.wave = 1.4; simulate(1.2); check({ wear, stage, body: bk, pose: pn });
   }
   if (o.actions !== false) {
     const HOLD = { drink: 'matcha', coin: 'coin', balloon: 'balloon', phone: 'phone', icecream: 'icecream', piggy: 'piggy', receipt: 'receipt' };
-    for (const name of o.actionNames || Object.keys(ACTIONS)) for (let j = 0; j < (o.outfits ?? 12); j++) for (const stage of stages) for (const bk of o.actionBodies || ['slim', 'round', 'roundstrong']) {
-      const wear = outfit(j, j % 8), need = NEEDS[name];
+    for (const name of o.actionNames || Object.keys(ACTIONS)) for (let j = 0; j < (o.outfits ?? outfitCount); j++) for (const stage of stages) for (const bk of o.actionBodies || ['slim', 'round', 'roundstrong']) {
+      const wear = outfit(j, j % necks.length, j), need = NEEDS[name];
       if (need) wear.hand = need === 'drink' ? ['matcha', 'boba', 'coffee'][j % 3] : HOLD[need];
       dress(wear, stage, bk); simulate(0.6);
-      if (!startAction(name, true)) continue;
-      for (let tt = 0; act.name === name && tt < ACTIONS[name].dur + 0.01; tt += o.step || 0.2) { simulate(o.step || 0.2); check({ wear, stage, body: bk, action: name, t: +tt.toFixed(1) }); }
+      if (name === 'wake' || name === 'morning') { goToBed(true); simulate(0.1); if (name === 'wake') wakeUp(); else startMorning(); }
+      else if (!startAction(name, true)) continue;
+      const duration = Number.isFinite(ACTIONS[name].dur) ? ACTIONS[name].dur : 8;
+      for (let tt = 0; act.name === name && tt < duration + 0.01; tt += o.step || 0.2) { simulate(o.step || 0.2); check({ wear, stage, body: bk, action: name, t: +tt.toFixed(1) }); }
       endAction(true); simulate(0.2);
     }
   }
@@ -4380,6 +4600,13 @@ function frameWidget(dt) {
   widgetHead.setFromMatrixPosition(headG.matrixWorld).sub(widgetRoot.setFromMatrixPosition(root.matrixWorld));
   widgetAim.copy(widgetHead).add(tmpV.set(0, (stageOf() === 'baby' ? -0.1 : -0.08) * anim.scale, 0));
   let span = 1.85 * anim.scale; // the head, its antenna and the shoulders fit the card's height
+  const bounds = headWearBounds();
+  if (bounds) {
+    const low = Math.min(-0.92, bounds.min.y), high = Math.max(0.85, bounds.max.y);
+    const width = 2 * Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x));
+    span = Math.max(1.85, high - low, width) * 1.18 * anim.scale;
+    widgetAim.copy(widgetHead).add(tmpV.set(0, (high + low) / 2 * anim.scale, 0));
+  }
   const g = smooth(tomb.k); // gone: the ghost and the top of the stone
   if (g > 0) { widgetAim.lerp(tmpV.set(0.33, 1.02, 0.2), g); span = lerp(span, 1.45, g); }
   if (!widget.target) { widget.target = widgetAim.clone(); widget.span = span; } else { widget.target.lerp(widgetAim, 1 - Math.exp(-2.5 * dt)); widget.span = damp(widget.span, span, 2.5, dt); }

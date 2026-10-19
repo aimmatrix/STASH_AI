@@ -37,6 +37,21 @@ const ICON: Record<string, string> = {
   star: P('M10 7 L12.5 13 L18 13 L13.5 16.5 L15.5 22.5 L10 19 L4.5 22.5 L6.5 16.5 L2 13 L7.5 13 Z M30 7 L32.5 13 L38 13 L33.5 16.5 L35.5 22.5 L30 19 L24.5 22.5 L26.5 16.5 L22 13 L27.5 13 Z', '#f472b6'),
   shades: P('M2 10 h15 v11 h-15 Z M23 10 h15 v11 h-15 Z M17 13 h6 v2 h-6 Z', '#111827'),
   visor: P('M2 11 h36 v10 h-36 Z', '#22d3ee') + P('M6 13 h10 v2 h-10 Z', '#ffffff'),
+  // the Pro set (free for Pro users)
+  halo: '<ellipse cx="20" cy="16" rx="16" ry="6" fill="none" stroke="#fbbf24" stroke-width="3.4"/><ellipse cx="20" cy="16" rx="16" ry="6" fill="none" stroke="#fde68a" stroke-width="1.2"/>',
+  wizard: P('M8 26 L22 2 L30 26 Z', '#6d28d9') + P('M3 25 h34 v5 h-34 Z', '#3b0764') + P('M8 22 h22 v3 h-22 Z', '#fbbf24') + P(DOT(18, 15, 1.6) + ' ' + DOT(23, 9, 1.3) + ' ' + DOT(14, 20, 1.2), '#fde047'),
+  viking: P('M6 24 C6 8 34 8 34 24 Z', '#cbd5e1') + P('M5 21 h30 v4 h-30 Z', '#c08a0c') + P('M7 18 C2 16 1 8 3 3 C5 9 8 12 11 14 Z M33 18 C38 16 39 8 37 3 C35 9 32 12 29 14 Z', '#f5ecd7'),
+  cowboy: P('M12 20 C12 6 28 6 28 20 Z', '#7a4a22') + P('M12 17 h16 v3 h-16 Z', '#3f2a14') + P('M1 18 C8 26 32 26 39 18 C33 22 7 22 1 18 Z', '#7a4a22'),
+  aviators: '<path d="M3 11 h14 c0 7 -3 11 -8 11 c-4 0 -6 -5 -6 -11 Z M23 11 h14 c0 6 -2 11 -6 11 c-5 0 -8 -4 -8 -11 Z" fill="#9a3412" stroke="#e9b949" stroke-width="1.8"/><path d="M17 12 h6 M17 15 h6" stroke="#e9b949" stroke-width="1.6"/>',
+  galaxy: P(TEE, '#2e1065') + P(DOT(15, 14, 1.2) + ' ' + DOT(25, 20, 1.1) + ' ' + DOT(18, 25, 1) + ' ' + DOT(27, 12, 1), '#ffffff') + P('M20 13 L21.5 17 L25.5 17 L22.3 19.4 L23.5 23.5 L20 21 L16.5 23.5 L17.7 19.4 L14.5 17 L18.5 17 Z', '#fde047'),
+  tracksuit: P(TEE, '#111827') + P('M12 14 h2 v16 h-2 Z M26 14 h2 v16 h-2 Z M19.5 8 h1 v22 h-1 Z', '#c9a227'),
+  icechain: '<path d="M4 3 C8 20 32 20 36 3" fill="none" stroke="#e5e7eb" stroke-width="2.6" stroke-dasharray="2.4 1.2"/><circle cx="20" cy="23" r="6.5" fill="none" stroke="#e5e7eb" stroke-width="2"/><path d="M20 18 L24 23 L20 28 L16 23 Z" fill="#bae6fd"/>',
+  trophy: P('M11 3 h18 v6 c0 6 -4 9 -9 9 c-5 0 -9 -3 -9 -9 Z', '#f5c542') + P('M18 18 h4 v6 h-4 Z M13 25 h14 v4 h-14 Z', '#d4a017') + '<path d="M11 5 h-5 c0 5 3 7 6 7 M29 5 h5 c0 5 -3 7 -6 7" fill="none" stroke="#f5c542" stroke-width="2"/>',
+  goldpack: P('M10 4 h20 a6 6 0 0 1 6 6 v20 h-32 v-20 a6 6 0 0 1 6 -6 Z', '#111827') + P('M12 18 h16 v8 h-16 Z', '#c9a227'),
+  designer: '<path d="M8 12 C10 2 30 2 32 12" fill="none" stroke="#e9b949" stroke-width="2" stroke-dasharray="2 1.2"/>' + P('M6 12 h28 v17 h-28 Z', '#111111') + P('M6 12 h28 v6 h-28 Z', '#262626') + P(DOT(20, 18, 2.2), '#e9b949'),
+  goldwatch: P('M15 1 h10 v30 h-10 Z', '#c9a227') + P(DOT(20, 16, 8), '#e9b949') + P(DOT(20, 16, 6), '#111827'),
+  // the invite reward: a friend signs up with your code
+  propeller: P('M6 24 C6 10 34 10 34 24 Z', '#3b82f6') + P('M6 24 C6 14 14 11 20 11 L20 24 Z', '#ef4444') + P('M20 11 C26 11 34 14 34 24 L20 24 Z', '#22c55e') + P('M19 4 h2 v8 h-2 Z', '#f8fafc') + P('M9 3 h11 v2 h-11 Z', '#ef4444') + P('M20 3 h11 v2 h-11 Z', '#3b82f6'),
   // the founder's set (only ever shown to the account that owns it)
   foundercap: P('M4 22 C4 6 28 6 28 22 Z', '#0a0d0b') + P('M24 18 h14 v4 h-14 Z', '#050605') + P('M24 21.2 h14 v0.8 h-14 Z', '#22c55e') + P('M9 9 h1.4 v9 h-1.4 Z M14 7 h1.4 v12 h-1.4 Z M19 8 h1.4 v8 h-1.4 Z', '#22c55e'),
   founderjacket: P(TEE, '#0a0d0b') + P('M14 8 h1.4 v14 h-1.4 Z M19 12 h1.4 v16 h-1.4 Z M24.6 8 h1.4 v10 h-1.4 Z', '#22c55e') + P('M23 18 h4 v3 h-4 Z', '#fbbf24'),

@@ -390,6 +390,8 @@
     "stash_opened": "stash_pet",
     "stash_points_earned": "stash_pet",
     "stash_item_bought": "stash_pet",
+    "stash_shared": "stash_pet",
+    "stash_pro_item_tapped": "stash_pet",
     "stash_tab_opened": "stash_pet",
     "stash_tapped": "stash_pet",
     "stash_battery_state": "stash_pet",

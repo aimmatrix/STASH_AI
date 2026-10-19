@@ -58,6 +58,7 @@ function fitness() {
 }
 
 let synced = false;
+const proDays = new Set<string>();
 export async function demoRpc(fn: string, args?: Row): Promise<Row> {
     await new Promise((r) => setTimeout(r, 250));
     if (fn === 'stash_pet_sync') {
@@ -68,7 +69,8 @@ export async function demoRpc(fn: string, args?: Row): Promise<Row> {
     if (fn === 'stash_pet_buy') {
         const key = String(args?.p_item_key ?? '');
         const p = price(key);
-        if (p === undefined || ALL_ITEMS.find((i) => itemKey(i) === key)?.founder) return { ok: false, error: 'unknown_item' }; // never sold
+        const granted = ALL_ITEMS.find((i) => itemKey(i) === key);
+        if (p === undefined || granted?.founder || granted?.invite) return { ok: false, error: 'unknown_item' }; // never sold
         if (pet.dead) return { ok: false, error: 'shut_down' };
         if (pet.owned.includes(key)) return { ok: true, already_owned: true, ...state() };
         if (rank(stageForLifetime(pet.lifetime)) < rank(minStage(key))) return { ok: false, error: 'too_young', needs: minStage(key) };
@@ -91,10 +93,18 @@ export async function demoRpc(fn: string, args?: Row): Promise<Row> {
         if (key) requests.add(key);
         return { ok: true, price: cost, ...state() };
     }
+    if (fn === 'stash_pet_pro_daily') {
+        // The demo account is Pro (it skips the Pro gate), so it gets the daily +5 once per day.
+        if (pet.dead) return { ok: false, error: 'shut_down' };
+        const day = bodySizeDay(), claimed = !proDays.has(day);
+        proDays.add(day);
+        if (claimed) { pet.balance += 5; pet.lifetime += 5; }
+        return { ok: true, claimed, points: claimed ? 5 : 0, pro_today: true, ...state() };
+    }
     if (fn === 'stash_pet_reboot') {
         if (!pet.dead) return { ok: false, error: 'not_shut_down', ...state() };
         // Gone for good (20261017150000_stash_bot_soul.sql): every bought thing and the look go too.
-        const lost = pet.balance, kept = pet.owned.filter((k) => ALL_ITEMS.find((i) => itemKey(i) === k)?.founder);
+        const lost = pet.balance, kept = pet.owned.filter((k) => { const i = ALL_ITEMS.find((x) => itemKey(x) === k); return i?.founder || i?.invite; });
         const itemsLost = pet.owned.length - kept.length;
         pet.balance = 0; pet.lifetime = 0; pet.dead = false; pet.days = 0; pet.reboots += 1; pet.owned = kept; pet.look = { wear: {} };
         workouts.clear();

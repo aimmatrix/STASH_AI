@@ -2027,12 +2027,49 @@
             "welcome",
             "daily_log",
             "goal_deposit",
-            "week_under_budget"
+            "week_under_budget",
+            "pro_daily"
           ]
         }
       },
       "questions": [
         "Q3",
+        "Q5"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "stash_pro_item_tapped": {
+      "decision": "Do the Pro-only pieces pull free users toward the paywall",
+      "evidence": "observed",
+      "fires_on": "A user without Pro tapped a Pro-only piece in the Stash shop (the paywall opens).",
+      "props": {
+        "item_id": {
+          "flags": "",
+          "maxLen": 24,
+          "re": "^[a-z0-9_]{1,24}$",
+          "req": true,
+          "t": "code"
+        },
+        "kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "shell",
+            "led",
+            "face",
+            "hat",
+            "top",
+            "neck",
+            "hand",
+            "back",
+            "bag",
+            "glasses",
+            "watch"
+          ]
+        }
+      },
+      "questions": [
         "Q5"
       ],
       "since": 2,
@@ -2059,6 +2096,22 @@
       "questions": [
         "Q4",
         "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "stash_shared": {
+      "decision": "Does the Propeller cap invite reward get people sharing Stash Bot",
+      "evidence": "observed",
+      "fires_on": "Share Stash Bot was tapped (the row on Today, or the locked invite piece).",
+      "props": {
+        "has_invite_item": {
+          "req": true,
+          "t": "bool"
+        }
+      },
+      "questions": [
+        "Q5"
       ],
       "since": 2,
       "status": "canonical"
@@ -2755,6 +2808,27 @@
       ],
       "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
       "event": "stash_item_bought",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "has_invite_item"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_shared",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "kind",
+        "item_id"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_pro_item_tapped",
       "kind": "added",
       "removed_props": [],
       "schema": 2

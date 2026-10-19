@@ -26,6 +26,7 @@ jest.mock('../components/ui/Disclosure', () => ({ Disclosure: () => null }));
 jest.mock('../lib/analytics', () => ({ track: jest.fn() }));
 jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (s: string) => s, fillTokens: (s: string) => s }));
 jest.mock('../lib/quickExpenseEvents', () => ({ requestQuickExpenseOpen: jest.fn() }));
+jest.mock('../lib/referral', () => ({ shareStashBotInvite: jest.fn(async () => false) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 
 

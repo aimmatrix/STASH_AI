@@ -718,7 +718,7 @@ export const CANONICAL_EVENTS = {
     decision: 'Earning rates vs prices; which habits the pet actually drives',
     fires_on: 'A sync paid out points (one event per reason), shown on the Stash screen.',
     props: {
-      reason: { t: 'enum', values: ['welcome', 'daily_log', 'goal_deposit', 'week_under_budget'], req: true },
+      reason: { t: 'enum', values: ['welcome', 'daily_log', 'goal_deposit', 'week_under_budget', 'pro_daily'], req: true },
       points: { t: 'int', min: 0, max: 10000, req: true },
     },
   },
@@ -734,6 +734,27 @@ export const CANONICAL_EVENTS = {
       item_id: { t: 'code', re: /^[a-z0-9_]{1,24}$/, maxLen: 24, req: true },
       cost_points: { t: 'int', min: 0, max: 100000, req: true },
       stage: { t: 'enum', values: STASH_STAGES, req: true },
+    },
+  },
+  stash_shared: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q5'],
+    decision: 'Does the Propeller cap invite reward get people sharing Stash Bot',
+    fires_on: 'Share Stash Bot was tapped (the row on Today, or the locked invite piece).',
+    props: { has_invite_item: { t: 'bool', req: true } },
+  },
+  stash_pro_item_tapped: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q5'],
+    decision: 'Do the Pro-only pieces pull free users toward the paywall',
+    fires_on: 'A user without Pro tapped a Pro-only piece in the Stash shop (the paywall opens).',
+    props: {
+      kind: { t: 'enum', values: STASH_KINDS, req: true },
+      item_id: { t: 'code', re: /^[a-z0-9_]{1,24}$/, maxLen: 24, req: true },
     },
   },
   stash_tab_opened: {
