@@ -1,0 +1,126 @@
+<!-- Local geometry regression viewer; run node scripts/audit/check-stash-workouts.mjs. -->
+<!doctype html>
+<meta charset="utf-8">
+<style>body{margin:0;background:#0b1220;color:white;font:15px system-ui}#stage{position:absolute;top:45px;left:0;width:550px;height:620px}canvas{width:100%;height:100%}#tools{position:relative;z-index:2}button,select{padding:8px}pre{position:absolute;left:560px;white-space:pre-wrap;max-width:700px}</style>
+<div id="stage">
+<canvas id="c">
+</canvas>
+</div>
+<div id="tools">
+<button onclick="run()">Run geometry checks</button>
+<button onclick="footwork()">Check foot contact and jumps</button>
+<select id="exercise">
+<option>bench</option>
+<option>gym</option>
+<option>pilates</option>
+<option>treadmill</option>
+<option>jacks</option>
+</select>
+<button onclick="play()">Play</button>
+<button onclick="D.pause(true)">Pause</button>
+<button onclick="D.simulate(.25);D.render();report()">Step 0.25 seconds</button>
+</div>
+<pre id="results">Ready</pre>
+<script src="scene.js">
+</script>
+<script>
+const S = StashScene, D = S.debug;
+D.pause(true);
+D.bloom(false);
+S.handle({ type: "init", sound: false, status: { stage: "teen", life: "ok" }, body: { round: 0.7, buff: 0.7 }, look: { colour: "black", wear: { top: "founderjacket" } } });
+function play() {
+  D.startAction(exercise.value);
+  D.pause(false);
+}
+function report() {
+  results.textContent = JSON.stringify({ t: D.act.t, clips: D.clipReport([], { objects: D.act.name === "gym" ? D.dumbbells : D.WORKOUT_KIT.bench.filter((x) => x.name === "barbell") }) }, null, 2);
+}
+async function run() {
+  D.pause(true);
+  const failures = [];
+  let samples = 0, maxGripError = 0;
+  const bar = D.WORKOUT_KIT.bench.find((x) => x.name === "barbell");
+  for (const stage of ["kid", "teen", "grown"]) for (const top of [null, "tee", "hoodie", "puffer", "founderjacket"]) for (const [size, buff] of [[0, 0], [0, 1], [1, 0], [1, 1]]) for (const workout of ["bench", "gym", "pilates", "treadmill", "jacks"]) {
+    S.handle({ type: "init", sound: false, status: { stage, life: "ok" }, body: { round: size, buff }, look: { wear: { top } } });
+    D.startAction(workout);
+    let shape = null;
+    for (let i = 0; i < Math.ceil(D.ACTIONS[workout].dur / 0.24) + 1; i++) {
+      D.simulate(0.24, 1 / 60);
+      if (workout === "bench" && bar.visible) {
+        D.root.updateMatrixWorld(true);
+        for (const a of [D.armL, D.armR]) {
+          const actual = a.holdIn.getWorldPosition(a.g.position.clone());
+          const expected = bar.localToWorld(a.g.position.clone().set(a.s * bar.userData.halfGrip, 0, 0));
+          const err = actual.distanceTo(expected);
+          maxGripError = Math.max(maxGripError, err);
+          if (err > 0.01) failures.push({ stage, top, size, workout, t: D.act.t, gripError: err });
+        }
+        const now = JSON.stringify(bar.children.map((x) => [x.position.toArray(), x.scale.toArray()]));
+        if (shape && shape !== now) failures.push({ workout, reason: "bar changed dimensions" });
+        shape = now;
+      }
+      const objects = [...D.dumbbells, ...bar.visible ? [bar] : [], ...[D.armL, D.armR].flatMap((a) => [a.fore, a.hand])];
+      const clips = D.clipReport([], { objects, clothes: true, tol: 8e-3 });
+      if (D.shirt.visible) {
+        const point = D.shirt.parent.localToWorld(D.body.position.clone().set(0, 0.3, 0));
+        const error = Math.abs(D.hemPlane.distanceToPoint(point));
+        if (error > 1e-6) failures.push({ workout, reason: "stale shirt clipping plane", error });
+      }
+      if (clips.length) failures.push({ stage, top, size, workout, t: +D.act.t.toFixed(2), clips });
+      samples++;
+    }
+    results.textContent = JSON.stringify({ samples, maxGripError, failures: failures.slice(0, 35), totalFailures: failures.length }, null, 2);
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  S.handle({ type: "init", sound: false, status: { stage: "teen", life: "ok" }, body: { round: 0.7, buff: 0.7 }, look: { colour: "black", wear: { top: "founderjacket" } } });
+  D.startAction("bench");
+  D.simulate(3.5);
+  D.camAt("all", 0.75, -0.5, 1.4);
+  D.render();
+}
+async function footwork() {
+  D.pause(true);
+  const failures = [];
+  let frames = 0, lowestBeltGap = 99, smallestJump = 99;
+  const machine = D.WORKOUT_KIT.treadmill[0];
+  for (const dt of [1 / 30, 1 / 60]) for (const stage of ["kid", "teen", "grown"]) for (const round of [0, 1]) for (const workout of ["treadmill", "jacks"]) {
+    S.handle({ type: "init", sound: false, status: { stage, life: "ok" }, body: { round, buff: round }, look: { wear: { top: "puffer" } } });
+    D.startAction("bench");
+    D.simulate(3);
+    D.startAction(workout);
+    const peaks = Array(10).fill(0);
+    for (let frame = 0; frame < Math.ceil(D.ACTIONS[workout].dur / dt) + 1; frame++) {
+      D.simulate(dt, dt);
+      D.root.updateMatrixWorld(true);
+      if (D.act.name !== workout) continue;
+      const feet = D.legs.map(D.footY);
+      if (workout === "treadmill" && machine.visible) {
+        const belt = machine.position.y + machine.userData.beltY * machine.scale.y;
+        const gap = Math.min(...feet) - belt;
+        lowestBeltGap = Math.min(lowestBeltGap, gap);
+        if (gap < -1e-3 || gap > 0.012) failures.push({ stage, round, dt, t: D.act.t, gap });
+        if (Math.abs(D.root.position.y + machine.position.y * D.root.scale.y) > 1e-6) failures.push({ reason: "machine floats" });
+      }
+      if (workout === "jacks") {
+        const clearance = Math.min(...feet) + D.root.position.y / D.root.scale.y;
+        const expected = D.jackMotion(D.act.t);
+        if (Math.abs(clearance - expected.height - 4e-3) > 2e-3) failures.push({ stage, round, dt, t: D.act.t, clearance, expected: expected.height });
+        if (expected.active) peaks[Math.min(9, Math.floor((D.act.t - 0.48) / 0.44))] = Math.max(peaks[Math.min(9, Math.floor((D.act.t - 0.48) / 0.44))], clearance);
+      }
+      frames++;
+    }
+    if (workout === "jacks") {
+      smallestJump = Math.min(smallestJump, ...peaks);
+      if (peaks.some((h) => h < 0.22)) failures.push({ stage, round, dt, reason: "insufficient airtime", peaks });
+    }
+    results.textContent = JSON.stringify({ frames, lowestBeltGap, smallestJump, failures: failures.slice(0, 20), totalFailures: failures.length }, null, 2);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  S.handle({ type: "init", sound: false, status: { stage: "teen", life: "ok" }, body: { round: 0.7, buff: 0.7 }, look: { colour: "black", wear: { top: "founderjacket" } } });
+  D.startAction("jacks");
+  D.simulate(0.48 + 0.44 * 0.6, 1 / 60);
+  D.camAt("all", 0.85, 0.25, 1.4);
+  D.render();
+}
+D.render();
+</script>

@@ -207,6 +207,28 @@ Answer codes: `expense_log.intent` v1 → `just_bought` `catching_up` `checking_
 `ease` is not in v1. There is no `feedback_prompt_excluded`, `first_option`, `sr`, `font_scale_band`, `answer_ms_band`,
 holdout or sampling in v1.
 
+### A.3b Stash, the money pet (canonical, since 2; added 2026-10-16)
+
+Points, stage and battery are server truth (`stash_pet_ledger`); these events say what people SAW and DID on
+`app/stash.tsx`. Shared domains: stage ∈ {baby, kid, teen, grown}; battery ∈ {ok, low, glitch, critical, dead};
+kind ∈ {shell, led, face, hat, top, neck, hand, back, bag, glasses, watch}.
+
+| Event | Fires when | Props | Dedupe | Q (decision) |
+|---|---|---|---|---|
+| `stash_opened` | The Stash screen showed a pet state (once per visit) | R `stage`, R `battery`, R `points` (spendable) int 0–1,000,000; O `first` bool | SDK uuid | Q5 (is the pet a daily reason to open) |
+| `stash_points_earned` | A sync paid out points, one per reason | R `reason` ∈ {welcome, daily_log, goal_deposit, week_under_budget, pro_daily}, R `points` int 0–10,000 | SDK uuid | Q3/Q5 (earning rate vs prices; pro_daily = Pro's +5 for opening the app, added 2026-10-19) |
+| `stash_item_bought` | The server confirmed a purchase | R `kind`, R `item_id` code ≤24, R `cost_points` int 0–100,000, R `stage` (points, not money) | SDK uuid | Q5 (what people want; Pro-only candidates) |
+| `stash_shared` | Share Stash Bot was tapped (Today row, or the locked invite piece) — added 2026-10-19 | R `has_invite_item` bool (already unlocked the Propeller cap) | SDK uuid | Q5 (does the invite reward drive sharing) |
+| `stash_pro_item_tapped` | A user without Pro tapped a Pro-only piece; the paywall opens — added 2026-10-19 | R `kind`, R `item_id` code ≤24 | SDK uuid | Q5 (do Pro pieces pull free users to the paywall) |
+| `stash_tab_opened` | A tab was tapped | R `tab` ∈ {today, wear, colour, face, light} | SDK uuid | Q2 |
+| `stash_tapped` | Stash was tapped in 3D | R `part` ∈ {head, body, arm, antenna, slot, item, plant, leg} | SDK uuid | Q5 (do people play with it) |
+| `stash_battery_state` | The screen saw the battery move to a new state | R `battery`, R `days` int 0–7 | SDK uuid | Q4/Q7 (drain, nudge recovery) |
+| `stash_shut_down` | The screen first showed a shut-down pet | R `reboots` int 0–1,000 | SDK uuid | Q4 (is 7 days too harsh) |
+| `stash_rebooted` | The server confirmed a reboot | R `points_lost` int 0–1,000,000, R `reboots` int 1–1,000 | SDK uuid | Q4/Q7 (do rebooted users return) |
+| `stash_gym` | The server confirmed a gym session (25 points, once a day) | R `stage`, R `workout` ∈ {weights, bench, pilates, treadmill, star_jumps}, R `meals_out` int 0–200 (eating-out count, last 14 days) | SDK uuid | Q3/Q5 (do people work off the habit, and does eating out fall) |
+| `stash_bot_nudge_shown` | The dashboard Stash Bot card showed a nudge (once per nudge per screen visit) | R `nudge` ∈ {log_today, hungry, bill_tomorrow, over_budget, goal_close, streak, late_night, hello}, R `reaction` ∈ {peekIn, wave, point, celebrate, worried, sleepy, nudge} | SDK uuid | Q5/Q7 (denominator for acting on nudges) |
+| `stash_bot_nudge_tapped` | The nudge button on the dashboard Stash Bot card was tapped | R `nudge` ∈ {log_today, hungry, bill_tomorrow, over_budget, goal_close, streak, late_night, hello}, R `reaction` ∈ {peekIn, wave, point, celebrate, worried, sleepy, nudge} | SDK uuid | Q5/Q7 (which nudges get acted on: keep, reword or cut) |
+
 ### A.4 Legacy events: additive properties (meaning unchanged)
 
 | Event | Status | Change | Who adds it |
