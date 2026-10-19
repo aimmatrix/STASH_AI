@@ -198,8 +198,8 @@ for frame review.
 
 ### Verification
 
-- Jest: 66 new tests (engine 32, events 4, hook 3, scene protocol 6, i18n 9, plus
-  updated screen test); all 603 Stash tests pass; `tsc` clean; lint clean on
+- Jest: 54 new tests (engine 32, events 4, hook 3, scene protocol 6, i18n 9), plus the
+  updated screen test; all Stash tests pass; `tsc` clean; lint clean on
   changed files except one warning that exists on the base branch.
 - Full suite: 4 failing suites (store billing strings, TextInput patch, iOS widget
   snapshot) fail identically on the untouched base commit dc41f4ee.
