@@ -308,7 +308,7 @@ function StashBotWidgetContent({ viewport }: StashBotWidgetProps) {
     // or it has said enough today. The card still says where things stand.
     const line = nudge?.line
         ?? (dead ? 'Nothing was logged for 7 days, so Stash Bot ran out of battery.'
-            : pet.loggedToday ? 'You logged today, so Stash Bot is happy.' : 'Log today’s spending to earn 10 points.');
+            : pet.loggedToday ? 'You logged today, so Stash Bot is happy.' : 'Log today’s spending to earn 10 Stash Bucks.');
     const cta = nudge?.cta ?? (dead ? { label: 'Reboot Stash Bot', route: '/stash' } : null);
     const flatBot = <StashFlat look={pet.look} status={status} size={BOT_SIZE} />;
 

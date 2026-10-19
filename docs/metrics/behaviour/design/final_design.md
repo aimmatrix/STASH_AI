@@ -216,7 +216,7 @@ kind ∈ {shell, led, face, hat, top, neck, hand, back, bag, glasses, watch}.
 | Event | Fires when | Props | Dedupe | Q (decision) |
 |---|---|---|---|---|
 | `stash_opened` | The Stash screen showed a pet state (once per visit) | R `stage`, R `battery`, R `points` (spendable) int 0–1,000,000; O `first` bool | SDK uuid | Q5 (is the pet a daily reason to open) |
-| `stash_points_earned` | A sync paid out points, one per reason | R `reason` ∈ {welcome, daily_log, goal_deposit, week_under_budget, pro_daily}, R `points` int 0–10,000 | SDK uuid | Q3/Q5 (earning rate vs prices; pro_daily = Pro's +5 for opening the app, added 2026-10-19) |
+| `stash_points_earned` | A sync paid out points, one per reason | R `reason` ∈ {welcome, daily_log, goal_deposit, week_under_budget, pro_daily, daily_goal, weekly_goal}, R `points` int 0–10,000 | SDK uuid | Q3/Q5 (earning rate vs prices; pro_daily = Pro's +5 for opening the app, added 2026-10-19; daily_goal / weekly_goal = Stash Bot goals, added 2026-10-19) |
 | `stash_item_bought` | The server confirmed a purchase | R `kind`, R `item_id` code ≤24, R `cost_points` int 0–100,000, R `stage` (points, not money) | SDK uuid | Q5 (what people want; Pro-only candidates) |
 | `stash_shared` | Share Stash Bot was tapped (Today row, or the locked invite piece) — added 2026-10-19 | R `has_invite_item` bool (already unlocked the Propeller cap) | SDK uuid | Q5 (does the invite reward drive sharing) |
 | `stash_pro_item_tapped` | A user without Pro tapped a Pro-only piece; the paywall opens — added 2026-10-19 | R `kind`, R `item_id` code ≤24 | SDK uuid | Q5 (do Pro pieces pull free users to the paywall) |

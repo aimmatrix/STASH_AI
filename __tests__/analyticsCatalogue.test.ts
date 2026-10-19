@@ -358,7 +358,7 @@ const EXPECTED_INLINE_ENUMS: Record<string, readonly string[]> = {
     'feedback_prompt_shown.question': ['intent', 'discovery'],
     'feedback_prompt_shown.placement': ['post_expense_save'],
     'feedback_prompt_dismissed.how': ['not_now', 'ignored_timeout', 'navigated_away', 'backgrounded', 'undo'],
-    'stash_points_earned.reason': ['welcome', 'daily_log', 'goal_deposit', 'week_under_budget', 'pro_daily'],
+    'stash_points_earned.reason': ['welcome', 'daily_log', 'goal_deposit', 'week_under_budget', 'pro_daily', 'daily_goal', 'weekly_goal'],
     'stash_tab_opened.tab': ['today', 'wear', 'colour', 'face', 'light'],
     'stash_tapped.part': ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'],
     'stash_gym.workout': ['weights', 'bench', 'pilates', 'treadmill', 'star_jumps'],

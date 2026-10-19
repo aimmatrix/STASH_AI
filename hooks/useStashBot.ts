@@ -23,7 +23,7 @@ import {
     isLoud,
     newFeelings,
     seedFromString,
-    soulFromSeed,
+    soulFor,
     type BotEvent,
     type BotFeelings,
     type BotMemory,
@@ -147,7 +147,8 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
         return () => { alive = false; };
     }, [userId, ready, reboots, dead, commit]);
 
-    const soul = useMemo(() => (saved ? soulFromSeed(saved.seed) : null), [saved?.seed]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Born with no personality; it settles into one from how it's treated (stashBotMind soulFor).
+    const soul = useMemo(() => (saved ? soulFor(saved.seed, saved.feelings) : null), [saved?.seed, saved?.feelings.voice]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // ── thinking ─────────────────────────────────────────────────────────────
     const think = useCallback(async () => {
@@ -263,7 +264,7 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
     const tomb: BotTomb | null = useMemo(() => {
         if (!dead) return null;
         const seed = serverGrave?.seed ?? saved?.seed ?? seedFromString(`${userId}:${graveLife}`);
-        const gSoul = soulFromSeed(seed);
+        const gSoul = soulFor(seed, serverGrave?.feelings ?? saved?.feelings);
         const bornAt = serverGrave?.bornAt ?? saved?.bornAt ?? Date.now();
         const diedAt = serverGrave?.diedAt ?? Date.now();
         return {
@@ -277,7 +278,7 @@ export function useStashBot(pet: StashPetState | null, onSay?: (say: BotSay) => 
             memories: serverGrave?.memories.length ? serverGrave.memories : saved?.memories ?? [],
             written: !!eulogy,
         };
-    }, [dead, serverGrave, saved?.seed, saved?.bornAt, saved?.memories, userId, graveLife, eulogy]);
+    }, [dead, serverGrave, saved?.seed, saved?.bornAt, saved?.memories, saved?.feelings, userId, graveLife, eulogy]);
 
     return {
         soul,

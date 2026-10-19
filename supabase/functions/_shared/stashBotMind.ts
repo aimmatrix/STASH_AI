@@ -4,9 +4,14 @@
 // phone can react instantly and offline while the server keeps the truth. Pure:
 // no imports, no Deno or React Native globals, no clock reads (callers pass `now`).
 //
-// Every Stash Bot is born from one random seed (stash_bot_lives.soul_seed). The
-// seed picks a voice, a quirk, a catchphrase, things it loves and hates, and how
-// sassy, moody, cute and dramatic it is, so no two bots are the same. Feelings
+// Every Stash Bot is born from one random seed (stash_bot_lives.soul_seed), but with
+// no personality yet (voice 'forming'): it is curious and copies your energy while it
+// works out who to be (owner request 2026-10-19). How you treat it and how you handle
+// money decide that: careless with money and it turns into a mum who looks after you,
+// poke it and wake it and it gets moody, spoil it and it turns diva, pat it and it
+// turns sunny, keep logging and saving and it turns into a proper butler. The seed
+// only breaks ties and picks its quirk, its loves and hates, so no two bots are the
+// same. The personality, once formed, is kept in its feelings for life. Feelings
 // (love, trust, grudge) move with how the bot is treated: logging feeds it, gifts
 // spoil it, poking it fifteen times or waking it at 2am is remembered. The AI is
 // only asked for words when something worth reacting to happened; these rules
@@ -26,8 +31,13 @@ export const BOT_VOICES = [
     { id: 'detective', pitch: 0.8, style: 'a hard-boiled noir detective. Narrates the user\'s spending like a case file, suspicious of every receipt' },
     { id: 'cat', pitch: 1.1, style: 'a robot that acts exactly like a cat. Aloof, demands attention, then ignores it, knocks things over for fun' },
     { id: 'philosopher', pitch: 0.95, style: 'a tiny overthinking philosopher. Finds existential meaning in coins and receipts, asks big questions about small purchases' },
+    { id: 'mum', pitch: 1.05, style: 'a warm but firm mum. Calls the user "sweetheart", fusses over their spending, nags gently and is fiercely proud when they do well' },
 ] as const;
-export type BotVoice = (typeof BOT_VOICES)[number]['id'];
+/** Before it knows you: no fixed character yet. */
+export const FORMING_VOICE = { id: 'forming', pitch: 1.05, style: 'a brand-new little robot that has not found its personality yet. Curious, polite and a bit unsure; it mirrors the user\'s energy and is quietly working out what kind of bot to become' } as const;
+export type FormedVoice = (typeof BOT_VOICES)[number]['id'];
+export type BotVoice = FormedVoice | 'forming';
+const voiceOf = (id: BotVoice) => (id === 'forming' ? FORMING_VOICE : BOT_VOICES.find((v) => v.id === id) ?? FORMING_VOICE);
 
 const QUIRKS = [
     'thinks receipts are love letters',
@@ -74,6 +84,8 @@ const CATCHPHRASES: Record<BotVoice, readonly string[]> = {
     detective: ['Case closed.', 'Something doesn\'t add up.', 'Follow the money.'],
     cat: ['Mrrp.', 'I did not ask.', '*knocks coin off table*'],
     philosopher: ['But what IS money?', 'Interesting.', 'And yet…'],
+    mum: ['Oh, sweetheart.', 'What did I say?', 'I\'m so proud of you.'],
+    forming: [],
 };
 
 export interface BotSoul {
@@ -105,26 +117,78 @@ function seeded(seed: number): () => number {
 }
 const pickFrom = <T>(r: () => number, list: readonly T[]): T => list[Math.floor(r() * list.length) % list.length];
 
+/** The bot as it is born: its quirks from the seed, no personality yet, every dial in the middle. */
 export function soulFromSeed(seed: number): BotSoul {
+    return soulFor(seed, null);
+}
+
+/**
+ * Who this bot is now: born neutral ('forming'), then the personality its feelings have
+ * settled on (BotFeelings.voice). The seed nudges how strong each dial is, the way the
+ * bot was treated sets the rest, so two mums are still not the same mum.
+ */
+export function soulFor(seed: number, feelings: Pick<BotFeelings, 'voice'> | null | undefined): BotSoul {
     const s = Number.isFinite(seed) ? Math.abs(Math.trunc(seed)) : 1;
     const r = seeded(s);
-    const voice = BOT_VOICES[Math.floor(r() * BOT_VOICES.length) % BOT_VOICES.length];
-    const slider = () => 20 + Math.round(r() * 80);
+    const quirk: string = pickFrom(r, QUIRKS);
     const loves: string = pickFrom(r, LOVES);
     const hates: string = pickFrom(r, HATES);
+    const dials = [r(), r(), r(), r()].map((x) => 20 + Math.round(x * 60)); // 20-80 from the seed
+    const voice: BotVoice = feelings?.voice ?? 'forming';
+    if (voice === 'forming') {
+        return { seed: s, voice, quirk, catchphrase: '', loves, hates, sass: 50, moody: 50, cute: 50, drama: 50, pitch: FORMING_VOICE.pitch };
+    }
+    const lean = VOICE_DIALS[voice];
+    const dial = (i: number, k: keyof typeof lean) => Math.max(20, Math.min(100, dials[i] + (lean[k] ?? 0)));
     return {
-        seed: s,
-        voice: voice.id,
-        quirk: pickFrom(r, QUIRKS),
-        catchphrase: pickFrom(r, CATCHPHRASES[voice.id]),
-        loves,
-        hates,
-        sass: slider(),
-        moody: slider(),
-        cute: slider(),
-        drama: slider(),
-        pitch: voice.pitch,
+        seed: s, voice, quirk, loves, hates,
+        catchphrase: pickFrom(seeded(s + 7), CATCHPHRASES[voice]),
+        sass: dial(0, 'sass'), moody: dial(1, 'moody'), cute: dial(2, 'cute'), drama: dial(3, 'drama'),
+        pitch: voiceOf(voice).pitch,
     };
+}
+
+// How each personality leans on top of the seed's dials.
+const VOICE_DIALS: Record<FormedVoice, Partial<Record<'sass' | 'moody' | 'cute' | 'drama', number>>> = {
+    diva: { drama: 30, sass: 15 }, gremlin: { sass: 25, drama: 15 }, butler: { sass: 15, drama: -15 }, emo: { moody: 30, cute: -10 },
+    sunshine: { cute: 30, sass: -15 }, nan: { cute: 20, sass: -10 }, influencer: { drama: 20 }, detective: { sass: 10, cute: -10 },
+    cat: { sass: 25, moody: 15 }, philosopher: { moody: 10, drama: 10 }, mum: { cute: 15, sass: 10 },
+};
+
+/** Why it became who it is, for the AI (plain words, never shown as is). */
+const BECAME: Record<FormedVoice, string> = {
+    mum: 'the user is careless with money and lets your battery run low, so you started looking after them like a mum',
+    emo: 'the user pokes you and wakes you up, so you got moody and guarded',
+    cat: 'the user pokes you and wakes you up, so you went aloof and cool about it',
+    gremlin: 'the user is rough with you, so you turned into a cheeky little menace',
+    diva: 'the user spoils you with gifts, so you turned into a diva',
+    influencer: 'the user spoils you with gifts and outfits, so you think you are famous',
+    sunshine: 'the user is gentle and pats you a lot, so you turned all sunny',
+    nan: 'the user is gentle and kind to you, so you turned into a sweet, fussing nan',
+    butler: 'the user logs and saves so dependably that you became a proper butler about it',
+    detective: 'the user logs everything, so you started reading their receipts like case files',
+    philosopher: 'the user is steady and thoughtful with money, so you started thinking about what money means',
+};
+
+/**
+ * The personality a bot settles into, from how it has been treated: null while it still
+ * doesn't know you well enough. It needs to have seen both how you treat it and how you
+ * handle money (logs, a low battery, going over budget or saving), about a week of use.
+ */
+export function personalityFrom(t: BotTally, seed: number): FormedVoice | null {
+    const money = t.logs + t.neglect + t.overBudget + t.eatingOut + t.saving;
+    const known = Math.min(t.logs, 8) + Math.min(t.pets / 3, 4) + Math.min(t.pokes / 3, 4) + 2 * Math.min(t.wakes, 2) + 2 * Math.min(t.gifts, 3)
+        + Math.min(t.gym, 3) + 2 * Math.min(t.neglect, 3) + Math.min(t.overBudget + t.eatingOut, 4) + Math.min(t.saving, 3);
+    if (known < 12 || money < 3) return null;
+    const scores: [number, readonly FormedVoice[]][] = [
+        [t.neglect * 3 + t.overBudget * 2 + t.eatingOut * 1.5, ['mum']], // careless with money
+        [t.pokes / 3 + t.wakes * 3, ['emo', 'cat', 'gremlin']], // rough with it
+        [t.gifts * 3, ['diva', 'influencer']], // spoils it
+        [t.pets / 3, ['sunshine', 'nan']], // gentle with it
+        [t.logs * 0.6 + t.saving * 2 + t.gym * 0.5, ['butler', 'detective', 'philosopher']], // careful with money
+    ];
+    const [, group] = scores.reduce((best, cur) => (cur[0] > best[0] ? cur : best));
+    return group[Math.floor(seeded(seed + 99)() * group.length) % group.length];
 }
 
 /** A stable seed for a user id, used only before the server has given the bot its own. */
@@ -186,7 +250,7 @@ export function cleanEvents(raw: unknown, now: number): BotEvent[] {
 export const BOT_MOODS = ['adoring', 'happy', 'sassy', 'clingy', 'dramatic', 'chill', 'sulking', 'hurt', 'scared', 'cold'] as const;
 export type BotMood = (typeof BOT_MOODS)[number];
 
-export interface BotTally { pets: number; pokes: number; wakes: number; gifts: number; logs: number; neglect: number; gym: number }
+export interface BotTally { pets: number; pokes: number; wakes: number; gifts: number; logs: number; neglect: number; gym: number; overBudget: number; eatingOut: number; saving: number }
 
 export interface BotFeelings {
     /** 0-100 each. */
@@ -195,11 +259,15 @@ export interface BotFeelings {
     grudge: number;
     mood: BotMood;
     tally: BotTally;
+    /** The personality it settled into (absent while it is still getting to know you). */
+    voice?: FormedVoice;
+    /** ms, when that happened. */
+    formedAt?: number;
     /** ms; grudges fade with time. */
     updatedAt: number;
 }
 
-const EMPTY_TALLY: BotTally = { pets: 0, pokes: 0, wakes: 0, gifts: 0, logs: 0, neglect: 0, gym: 0 };
+const EMPTY_TALLY: BotTally = { pets: 0, pokes: 0, wakes: 0, gifts: 0, logs: 0, neglect: 0, gym: 0, overBudget: 0, eatingOut: 0, saving: 0 };
 
 export function newFeelings(now: number): BotFeelings {
     return { love: 50, trust: 50, grudge: 0, mood: 'happy', tally: { ...EMPTY_TALLY }, updatedAt: now };
@@ -217,6 +285,7 @@ export function parseFeelings(raw: unknown, now: number): BotFeelings {
         grudge: clampN(r.grudge, 0, 100, 0),
         mood: BOT_MOODS.includes(r.mood as BotMood) ? (r.mood as BotMood) : 'happy',
         tally,
+        ...(BOT_VOICES.some((v) => v.id === r.voice) ? { voice: r.voice as FormedVoice, formedAt: clampN(r.formedAt, 0, now, now) } : {}),
         updatedAt: clampN(r.updatedAt, 0, now, now),
     };
 }
@@ -238,7 +307,7 @@ export function applyEvents(prev: BotFeelings, soul: BotSoul, events: readonly B
     for (const e of events) {
         const n = e.n ?? 1;
         switch (e.kind) {
-            case 'born': Object.assign(f, newFeelings(now)); break;
+            case 'born': { const kept = { voice: f.voice, formedAt: f.formedAt }; Object.assign(f, newFeelings(now)); if (kept.voice) Object.assign(f, kept); break; }
             case 'log': add('love', 4); add('trust', 3); add('grudge', -3); f.tally.logs++; break;
             case 'goal': add('love', 5); add('trust', 2); break;
             case 'week_good': add('love', 6); add('trust', 4); add('grudge', -4); break;
@@ -253,12 +322,15 @@ export function applyEvents(prev: BotFeelings, soul: BotSoul, events: readonly B
                 const hit = e.what === 'critical' ? 10 : e.what === 'glitch' ? 7 : 4;
                 add('trust', -hit); add('grudge', hit / 2); f.tally.neglect++; break;
             }
-            case 'over_budget': add('trust', -3); break;
-            case 'saving': add('trust', 3); break;
+            case 'over_budget': add('trust', -3); f.tally.overBudget++; break;
+            case 'eating_out': f.tally.eatingOut++; break;
+            case 'saving': add('trust', 3); f.tally.saving++; break;
             case 'grew': add('love', 5); break;
             default: break;
         }
     }
+    // Once it knows you well enough, it becomes someone, for the rest of its life.
+    if (!f.voice) { const v = personalityFrom(f.tally, soul.seed); if (v) { f.voice = v; f.formedAt = now; } }
     f.mood = moodFor(f, soul, events[events.length - 1], now);
     f.updatedAt = now;
     return f;
@@ -309,7 +381,11 @@ export const MEMORY_TEMPLATES: Record<string, string> = {
     week_good: 'A whole week under budget, together.',
     goal: 'You put money in a goal and I cried a little.',
     first_log: 'The first time you fed me a receipt.',
+    formed: 'The day I worked out who I am: {voice}.',
 };
+
+/** Its personality settled with these events (the call that moved it there). */
+export const justFormed = (events: readonly BotEvent[], f: BotFeelings) => !!f.voice && !!f.formedAt && events.some((e) => e.at >= f.formedAt! - 60000);
 
 const hourLabel = (h: number) => `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? 'am' : 'pm'}`;
 
@@ -329,6 +405,7 @@ export function autoMemories(events: readonly BotEvent[], f: BotFeelings): BotMe
         else if (e.kind === 'goal') out.push({ at: e.at, w: 2, k: 'goal' });
         else if (e.kind === 'log' && f.tally.logs === 1) out.push({ at: e.at, w: 3, k: 'first_log' });
     }
+    if (f.voice && justFormed(events, f)) out.push({ at: f.formedAt!, w: 4, k: 'formed', v: { voice: f.voice } });
     return out;
 }
 
@@ -416,18 +493,21 @@ function eventText(e: BotEvent): string {
 }
 
 export function buildThoughtPrompt(soul: BotSoul, f: BotFeelings, memories: readonly BotMemory[], events: readonly BotEvent[], ctx: BotContext): { system: string; user: string } {
-    const voice = BOT_VOICES.find((v) => v.id === soul.voice) ?? BOT_VOICES[0];
+    const voice = voiceOf(soul.voice);
     const lang = LANGUAGE_NAMES[ctx.language] ?? 'English';
+    const forming = soul.voice === 'forming';
     const system = [
         `You are Stash Bot, a small robot pet living inside a money app. You are ${voice.style}.`,
-        `Your quirk: you ${soul.quirk}. You love ${soul.loves} and hate ${soul.hates}. Your catchphrase is "${soul.catchphrase}" (use it rarely).`,
-        `Personality dials out of 100: sass ${soul.sass}, moodiness ${soul.moody}, cuteness ${soul.cute}, drama ${soul.drama}.`,
+        forming
+            ? 'You are still getting to know the user. Do not play any fixed character yet (no pet names, no catchphrase): be curious, a little unsure, and mirror how they treat you.'
+            : `You became this personality because ${BECAME[soul.voice as FormedVoice]}. Your quirk: you ${soul.quirk}. You love ${soul.loves} and hate ${soul.hates}. Your catchphrase is "${soul.catchphrase}" (use it rarely).`,
+        forming ? '' : `Personality dials out of 100: sass ${soul.sass}, moodiness ${soul.moody}, cuteness ${soul.cute}, drama ${soul.drama}.`,
         'You stay alive only while the user logs their spending. After 7 days without a log you die forever and the user loses you and everything you had. You know this, and it is fine to be dramatic about it.',
         'Rules: be funny, sassy, moody or cute in your own voice. Tease about spending habits and how you are treated, never about the user\'s body, looks, health, family or money troubles. No swearing, nothing mean-spirited, nothing romantic. Never give financial advice beyond "log your spending". Never mention being an AI, a model or a prompt.',
         `Write in ${lang}. One or two short sentences, at most 120 characters. No emoji, no hashtags.`,
         'Reply with JSON only: {"line": string, "move": one of ' + JSON.stringify(BOT_MOVES) + ', "remember": string or null}.',
         '"remember" is a short first-person memory about the user worth keeping forever (at most 80 characters, in the same language), or null if nothing new is worth remembering.',
-    ].join('\n');
+    ].filter(Boolean).join('\n');
     const recent = memories.slice(-10).map(memoryText).filter(Boolean);
     const t = f.tally;
     const user = [
@@ -437,6 +517,7 @@ export function buildThoughtPrompt(soul: BotSoul, f: BotFeelings, memories: read
         ctx.habits ? `Lately the user ${ctx.habits}.` : '',
         recent.length ? `Things you remember: ${recent.map((m) => `"${m}"`).join('; ')}.` : 'You have no memories yet.',
         `What just happened: ${events.map(eventText).filter(Boolean).join('; ') || 'nothing much, you are just hanging out'}.`,
+        !forming && justFormed(events, f) ? 'You have only just worked out who you are, from how the user treats you. Let them know, in your new voice.' : '',
         'React to what just happened, in character, colored by how you feel and what you remember.',
     ].filter(Boolean).join('\n');
     return { system, user };
@@ -464,7 +545,7 @@ export function parseThought(raw: unknown): BotThought | null {
 }
 
 export function buildEulogyPrompt(soul: BotSoul, f: BotFeelings, memories: readonly BotMemory[], stats: { daysAlive: number; stage: string; lifeNo: number }, language: string): { system: string; user: string } {
-    const voice = BOT_VOICES.find((v) => v.id === soul.voice) ?? BOT_VOICES[0];
+    const voice = voiceOf(soul.voice);
     const lang = LANGUAGE_NAMES[language] ?? 'English';
     return {
         system: [
@@ -502,7 +583,7 @@ export function parseEulogy(raw: unknown): { epitaph: string; lastWords: string 
  * picked by what happened and how the bot feels.
  */
 export const FALLBACK_LINES: Record<string, readonly string[]> = {
-    born: ['Hi. I\'m new. Don\'t mess this up.', 'Hello! I already like you. Probably.'],
+    born: ['Hi. I\'m new here. Still working out who I am.', 'Hello! I don\'t know you yet. Let\'s change that.'], // no personality yet
     away: ['Oh, NOW you remember me?', 'You left. I counted every minute.'],
     open_sulk: ['Hmph. Still mad, by the way.'],
     open_love: ['You\'re back! Best part of my day.'],
@@ -523,10 +604,12 @@ export const FALLBACK_LINES: Record<string, readonly string[]> = {
     saving: ['Saving money looks good on you.'],
     grew: ['I grew! Did you notice? Notice me.'],
     idle: ['I\'m just here. Being adorable.', 'Thinking about coins. As usual.'],
+    formed: ['I think I know who I am now. That\'s down to you.'],
 };
 
 /** The key of the fallback line for these events (also used as the cache key on the phone). */
 export function fallbackKey(events: readonly BotEvent[], f: BotFeelings): string {
+    if (justFormed(events, f) && !events.some((e) => e.kind === 'battery' || e.kind === 'born')) return 'formed';
     const order: BotEventKind[] = ['born', 'battery', 'woke', 'poke', 'gift', 'grew', 'week_good', 'goal', 'log', 'gym', 'over_budget', 'saving', 'eating_out', 'dress', 'pet', 'open'];
     for (const kind of order) {
         const e = [...events].reverse().find((x) => x.kind === kind);
@@ -555,5 +638,7 @@ export const FALLBACK_EPITAPHS: Record<BotVoice, string> = {
     detective: 'The case of the missing receipts.',
     cat: 'Ignored you lovingly to the end.',
     philosopher: 'It finally found out what money is.',
+    mum: 'It only ever wanted you to be careful.',
+    forming: 'Gone before it knew who it was.',
 };
 export const FALLBACK_LAST_WORDS = 'You forgot to log. I never forgot you.';

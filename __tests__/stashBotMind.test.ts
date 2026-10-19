@@ -15,29 +15,76 @@ import {
     parseFeelings,
     parseMemories,
     parseThought,
+    personalityFrom,
     sceneMoodFor,
+    soulFor,
     soulFromSeed,
     type BotEvent,
+    type BotTally,
 } from '../supabase/functions/_shared/stashBotMind';
 import { STASH_BOT_UI_STRINGS } from '../constants/i18n/stashBotStrings';
 
 const NOW = Date.UTC(2026, 9, 17, 12);
 const ev = (kind: BotEvent['kind'], extra: Partial<BotEvent> = {}): BotEvent => ({ kind, at: NOW, ...extra });
 
+const TALLY: BotTally = { pets: 0, pokes: 0, wakes: 0, gifts: 0, logs: 0, neglect: 0, gym: 0, overBudget: 0, eatingOut: 0, saving: 0 };
+const tally = (t: Partial<BotTally>): BotTally => ({ ...TALLY, ...t });
+
 describe('every Stash Bot is different', () => {
     it('a seed always makes the same bot', () => {
         expect(soulFromSeed(12345)).toEqual(soulFromSeed(12345));
     });
 
-    it('many seeds make many different bots', () => {
+    it('a new bot has no personality yet: no voice, no catchphrase, every dial in the middle', () => {
         const souls = Array.from({ length: 200 }, (_, i) => soulFromSeed(i * 7919 + 1));
-        const kinds = new Set(souls.map((s) => `${s.voice}|${s.quirk}|${s.catchphrase}`));
-        expect(new Set(souls.map((s) => s.voice)).size).toBe(10);
-        expect(kinds.size).toBeGreaterThan(150);
         souls.forEach((s) => {
-            [s.sass, s.moody, s.cute, s.drama].forEach((v) => { expect(v).toBeGreaterThanOrEqual(20); expect(v).toBeLessThanOrEqual(100); });
+            expect(s).toMatchObject({ voice: 'forming', catchphrase: '', sass: 50, moody: 50, cute: 50, drama: 50 });
             expect(s.loves).not.toBe(s.hates);
         });
+        expect(new Set(souls.map((s) => s.quirk)).size).toBeGreaterThan(20); // its quirks still differ
+    });
+
+    it('once formed, two bots with the same personality still differ', () => {
+        const mums = Array.from({ length: 50 }, (_, i) => soulFor(i * 104729 + 3, { voice: 'mum' }));
+        mums.forEach((s) => {
+            expect(s.voice).toBe('mum');
+            [s.sass, s.moody, s.cute, s.drama].forEach((v) => { expect(v).toBeGreaterThanOrEqual(20); expect(v).toBeLessThanOrEqual(100); });
+        });
+        expect(new Set(mums.map((s) => `${s.quirk}|${s.catchphrase}|${s.cute}`)).size).toBeGreaterThan(30);
+    });
+});
+
+describe('its personality comes from how you treat it', () => {
+    it('stays unformed until it knows you: a few taps or a day is not enough', () => {
+        expect(personalityFrom(TALLY, 1)).toBeNull();
+        expect(personalityFrom(tally({ pets: 60 }), 1)).toBeNull(); // lots of pats, but it hasn't seen your money
+        expect(personalityFrom(tally({ logs: 2, pets: 3 }), 1)).toBeNull();
+    });
+
+    it('careless with money: it turns into a mum', () => {
+        expect(personalityFrom(tally({ logs: 3, neglect: 3, overBudget: 2, eatingOut: 2 }), 5)).toBe('mum');
+    });
+
+    it('rough with it, spoiling it, gentle with it, careful with money: each makes a different kind of bot', () => {
+        expect(['emo', 'cat', 'gremlin']).toContain(personalityFrom(tally({ logs: 4, pokes: 18, wakes: 2 }), 5));
+        expect(['diva', 'influencer']).toContain(personalityFrom(tally({ logs: 5, gifts: 4, pets: 3 }), 5));
+        expect(['sunshine', 'nan']).toContain(personalityFrom(tally({ logs: 8, pets: 30 }), 5));
+        expect(['butler', 'detective', 'philosopher']).toContain(personalityFrom(tally({ logs: 10, saving: 3, gym: 2 }), 5));
+    });
+
+    it('settles once, remembers the day, and keeps it for life (even through more events)', () => {
+        let f = { ...newFeelings(NOW), tally: tally({ logs: 3, neglect: 2, overBudget: 2, eatingOut: 1 }) };
+        const born = soulFromSeed(11);
+        f = applyEvents(f, born, [ev('battery', { what: 'low', n: 2 })], NOW);
+        expect(f.voice).toBe('mum');
+        expect(f.formedAt).toBe(NOW);
+        expect(soulFor(11, f).voice).toBe('mum');
+        expect(autoMemories([ev('battery', { what: 'low', n: 2 })], f).map(memoryText)).toContain('The day I worked out who I am: mum.');
+        const later = applyEvents(f, soulFor(11, f), Array.from({ length: 40 }, () => ev('gift', { n: 200, what: 'Crown' })), NOW + 86400000);
+        expect(later.voice).toBe('mum');
+        expect(parseFeelings(JSON.parse(JSON.stringify(later)), NOW + 86400000).voice).toBe('mum'); // survives the server round trip
+        expect(parseFeelings({ voice: 'forming' }, NOW).voice).toBeUndefined();
+        expect(parseFeelings({ voice: 'evil' }, NOW).voice).toBeUndefined();
     });
 });
 
@@ -74,7 +121,7 @@ describe('feelings follow how the bot is treated', () => {
     });
 
     it('being born starts from nothing', () => {
-        const old = { ...newFeelings(NOW), love: 99, grudge: 80, tally: { pets: 9, pokes: 9, wakes: 9, gifts: 9, logs: 9, neglect: 9, gym: 9 } };
+        const old = { ...newFeelings(NOW), love: 99, grudge: 80, tally: tally({ pets: 9, pokes: 9, wakes: 9, gifts: 9, logs: 9, neglect: 9, gym: 9 }) };
         const f = applyEvents(old, soul, [ev('born')], NOW);
         expect(f.love).toBe(50);
         expect(f.tally.pokes).toBe(0);
@@ -121,13 +168,23 @@ describe('the server only trusts clean events', () => {
 });
 
 describe('talking to the AI', () => {
-    const soul = soulFromSeed(7);
-    it('the prompt carries the personality, feelings, memories and what happened', () => {
+    const ctx = { stage: 'kid', life: 'full', daysSinceLog: 0, points: 120, habits: 'has been eating out a lot', localHour: 3, language: 'fr', lifeNo: 2, daysAlive: 5 };
+    it('a new bot is asked to be curious, not to play a character', () => {
+        const born = soulFromSeed(7);
+        const p = buildThoughtPrompt(born, newFeelings(NOW), [], [ev('born')], ctx);
+        expect(p.system).toMatch(/not found its personality yet/);
+        expect(p.system).toMatch(/still getting to know the user/);
+        expect(p.system).not.toContain(born.quirk);
+        expect(p.system).not.toMatch(/dials/);
+    });
+
+    it('the prompt carries the personality, why it became that, feelings, memories and what happened', () => {
+        const soul = soulFor(7, { voice: 'mum' });
         const f = applyEvents(newFeelings(NOW), soul, [ev('woke', { hour: 3 })], NOW);
-        const p = buildThoughtPrompt(soul, f, [{ at: NOW, w: 3, k: 'gift', v: { item: 'Crown' } }], [ev('woke', { hour: 3 })], {
-            stage: 'kid', life: 'full', daysSinceLog: 0, points: 120, habits: 'has been eating out a lot', localHour: 3, language: 'fr', lifeNo: 2, daysAlive: 5,
-        });
+        const p = buildThoughtPrompt(soul, f, [{ at: NOW, w: 3, k: 'gift', v: { item: 'Crown' } }], [ev('woke', { hour: 3 })], ctx);
         expect(p.system).toContain(soul.quirk);
+        expect(p.system).toMatch(/warm but firm mum/);
+        expect(p.system).toMatch(/careless with money/);
         expect(p.system).toContain('French');
         expect(p.system).toMatch(/never about the user's body/);
         expect(p.user).toContain('You bought me the Crown.');

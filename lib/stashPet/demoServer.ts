@@ -8,6 +8,7 @@
 //   foodie: eats out a lot, buys coffee, over budget; saver: saving, under budget
 //   founder: owns and wears the founder's set (the grant in 20261016150000_stash_pet_founder.sql)
 
+import { dailyGoalFor, weekGoalsFor } from './goals';
 import { bodySizeDay, workoutEffort } from './habits';
 import { ALL_ITEMS, itemKey, stageForLifetime, type StashStage } from './catalog';
 
@@ -59,6 +60,11 @@ function fitness() {
 
 let synced = false;
 const proDays = new Set<string>();
+// Goals (stash_pet_goals in 20261019160000_stash_pet_goals.sql): two daily goals already done earlier this week.
+const claims = new Set<string>();
+const goalPaid = new Set<string>();
+const weekStart = (day: string) => { const d = new Date(`${day}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+const earlierDailyGoals = 2;
 export async function demoRpc(fn: string, args?: Row): Promise<Row> {
     await new Promise((r) => setTimeout(r, 250));
     if (fn === 'stash_pet_sync') {
@@ -100,6 +106,26 @@ export async function demoRpc(fn: string, args?: Row): Promise<Row> {
         proDays.add(day);
         if (claimed) { pet.balance += 5; pet.lifetime += 5; }
         return { ok: true, claimed, points: claimed ? 5 : 0, pro_today: true, ...state() };
+    }
+    if (fn === 'stash_pet_goals') {
+        if (pet.dead) return { ok: false, error: 'shut_down' };
+        const day = bodySizeDay(), stage = stageForLifetime(pet.lifetime), goal = dailyGoalFor(day, stage), start = weekStart(day);
+        const claim = typeof args?.p_claim === 'string' ? args.p_claim : null;
+        if (claim && claim === goal && (claim === 'pat' || claim === 'dress')) claims.add(`${day}:${claim}`);
+        const doneToday = goal === 'log' ? pet.loggedToday : goal === 'gym' ? workouts.has(day) : goal === 'goal' ? false : claims.has(`${day}:${goal}`);
+        const events: Row[] = [];
+        let earned = 0;
+        const pay = (key: string, points: number, reason: string, g: string) => { if (goalPaid.has(key)) return; goalPaid.add(key); earned += points; events.push({ reason, points, goal: g }); };
+        if (doneToday) pay(`d:${day}`, 15, 'daily_goal', goal);
+        const dailyDone = earlierDailyGoals + (goalPaid.has(`d:${day}`) ? 1 : 0);
+        const week = weekGoalsFor(start, stage).map((g) => {
+            const target = g === 'daily4' ? 4 : g === 'goal1' ? 1 : 3, points = g === 'daily4' ? 40 : 30;
+            const progress = Math.min(target, g === 'daily4' ? dailyDone : g === 'log3' ? habits.week_days : g === 'gym3' ? [...workouts.keys()].filter((d) => d >= start).length : 0);
+            if (progress >= target) pay(`w:${start}:${g}`, points, 'weekly_goal', g);
+            return { goal: g, progress, target, points, done: progress >= target };
+        });
+        pet.balance += earned; pet.lifetime += earned;
+        return { ok: true, earned, events, today: { day, goal, points: 15, done: doneToday }, week: { start, goals: week } };
     }
     if (fn === 'stash_pet_reboot') {
         if (!pet.dead) return { ok: false, error: 'not_shut_down', ...state() };
