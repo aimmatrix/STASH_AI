@@ -17,6 +17,37 @@ Pro Max class). Upload in this order (`6.9-inch/`):
 Frames 6–9 are optional extras (ASC allows up to 10 per size) — drop any of
 them if 5–7 reads tighter in the listing.
 
+## 2026-10-19: Stash Bot, new Atlas and weekly safe-to-spend (frames 10–12)
+
+Three new frames, `1320×2868` RGB PNG like the rest. Real captures from the iPhone 17
+simulator (1206×2622, signed in as the Alex Carter demo account, 9:41 status bar) of the
+latest `main` code (2.3.4), framed the same way as frames 1–9. They are downscaled into
+the phone slot, not upscaled.
+
+- `10-weekly-safe-to-spend.png`: "Know what's left this week" (the weekly ring)
+- `11-atlas-new.png`: "Ask Atlas. Get a straight answer" (the new Atlas screen)
+- `12-stash-bot.png`: "Meet Stash Bot" (Dress up tab with the Pro pieces, free wizard hat on)
+
+ASC allows 10 screenshots per size, and there are now 12 files. **Suggested upload set of 8–9:**
+
+1. `12-stash-bot.png`
+2. `11-atlas-new.png`
+3. `10-weekly-safe-to-spend.png`
+4. `02-call-solon.png`
+5. `04-goals.png`
+6. `05-scan-receipt.png`
+7. `06-weekly-budgets.png`
+8. `07-split-bills.png`
+9. `01-home.png` (optional)
+
+**Drop `03-ask-atlas.png`** (replaced by 11, the Atlas screen was redesigned) and **`08-meet-recap.png` / `09-character-picker.png`**
+(the Recap character was removed from the app in PR 128, so they show something users can't get).
+Frames 02, 04–07 and 01 were captured 2026-09-11 on build 129: reshoot any that no longer
+match the live app before uploading.
+
+The Stash Bot frame shows Pro-only items ("Free with Pro", PRO badges). Stash Bot is
+Pro-only today (`STASH_BOT_PRO_ONLY`), so the listing copy should say so.
+
 ## Provenance
 
 Frames 1–7: real captures from the iOS Simulator on the demo/marketing
