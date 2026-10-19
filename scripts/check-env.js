@@ -87,6 +87,11 @@ const OPTIONAL_NAMES = new Set([
   // `__DEV__`, so a release bundle ignores it; production must NOT set it —
   // the 2.3.3 version gate alone decides who sees Focused Home.
   'EXPO_PUBLIC_FORCE_FOCUSED_HOME',
+
+  // Dev-only Stash Bot demo switches (lib/stashPet/demoServer.ts, components/stashPet/StashScene.tsx).
+  // Both are read behind `__DEV__`, so a release bundle ignores them; production must NOT set them.
+  'EXPO_PUBLIC_STASH_PET_DEMO',
+  'EXPO_PUBLIC_STASH_PET_DEMO_CLOCK',
 ]);
 
 const colour = process.stdout.isTTY;
