@@ -615,6 +615,8 @@ function StashScreenContent() {
         scene.current?.focus(catFocus(next));
     }, [cat]);
 
+    useEffect(() => { if (tab !== 'today') setWeekOpen(false); }, [tab]); // leaving Today closes the week sheet for good
+
     const toggle = useCallback((which: 'gym' | 'habits' | 'memories') => {
         Haptics.selectionAsync().catch(() => {});
         setOpen((o) => (o === which ? null : which));
