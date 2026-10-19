@@ -81,6 +81,8 @@ const catTab = (c: Cat) => (isSlot(c) ? 'wear' : c);
 // 3D pictures of things to wear, drawn by the scene. Kept for the session, so a second visit is instant.
 // Each keeps one source object: a new { uri } every render makes the image decode again on the UI thread.
 const itemThumbs = new Map<string, { uri: string }>();
+/** Space between shop tiles; the tile widths are worked out from it. */
+const GRID_GAP = 12;
 
 const C = {
     bg: '#0b1220', card: '#121b2c', card2: '#18233a', line: 'rgba(148,163,184,0.14)', line2: 'rgba(148,163,184,0.24)',
@@ -492,10 +494,12 @@ function StashScreenContent() {
     const topHabit = lines[0];
     const ml = asleep ? { tag: t('Asleep'), text: t('Shh… Stash Bot is asleep. Tap it to wake it up.'), tone: 'ok' as const } : battLine;
     const grow = state ? nextStage(state.lifetime) : null;
+    // Tiles fill the row edge to edge: n columns share the width less the (n - 1) gaps of styles.grid.
     const gutter = 20;
-    const wearW = Math.floor((width - gutter * 2 - 12) / 2);
-    const faceW = Math.floor((width - gutter * 2 - 20) / 3);
-    const swatchW = Math.floor((width - gutter * 2 - 30) / 4);
+    const colW = (n: number) => Math.floor((width - gutter * 2 - GRID_GAP * (n - 1)) / n);
+    const wearW = colW(2);
+    const faceW = colW(3);
+    const swatchW = colW(4);
     const faceSources = useMemo(() => Object.fromEntries(Object.entries(faceThumbs?.thumbs ?? {}).map(([id, uri]) => [id, { uri }])), [faceThumbs]);
     const itemsBought = state ? state.owned.filter((k) => { const i = ALL_ITEMS.find((x) => itemKey(x) === k); return priceOf(k) > 0 && !i?.founder && !i?.invite; }).length : 0; // granted pieces stay
     const tomb = bot.tomb;
@@ -520,14 +524,16 @@ function StashScreenContent() {
         const w = kind === 'wear' ? wearW : kind === 'face' ? faceW : swatchW;
         const trying = s.on && !s.isOwned;
         // One short word or the price under the picture; a tick on the picture shows what Stash has on.
-        const meta = s.inviteLocked ? t('Invite a friend') : item.invite && !s.on ? t('Unlocked') : s.proLocked ? t('With Pro') : trying ? t('Trying on') : s.on && kind !== 'wear' ? t('In use') : item.pro ? t('Free with Pro') : s.isOwned ? (s.price === 0 ? t('Free') : t('Owned')) : pts(s.price);
+        const meta = s.inviteLocked ? t('Invite a friend') : item.invite && !s.on ? t('Unlocked') : s.proLocked ? t('With Pro') : trying ? t('Trying on') : s.on && kind !== 'wear' ? t('In use') : item.pro ? t(kind === 'wear' ? 'Free with Pro' : 'Free') : s.isOwned ? (s.price === 0 ? t('Free') : t('Owned')) : pts(s.price);
         const priced = !trying && !s.isOwned && !s.proLocked && !s.inviteLocked;
         let art: React.ReactNode = null;
         if (item.kind === 'shell') art = <View style={[styles.swatch, { backgroundColor: item.hex, borderColor: item.id === 'black' || item.id === 'graphite' ? 'rgba(226,232,240,0.35)' : item.shade }]} />;
         else if (item.kind === 'led') art = <View style={[styles.ledSwatch, { backgroundColor: item.hex, shadowColor: item.hex }]} />;
         else if (item.kind === 'face') {
             const src = faceSources[item.id];
-            art = src ? <Image source={src} style={styles.faceThumb} /> : <View style={[styles.faceThumb, { backgroundColor: C.bg }]} />;
+            // The pictures are drawn by the 3D scene, so they arrive once it has loaded; a spinner until then.
+            art = src ? <Image source={src} style={styles.faceThumb} />
+                : canShowStash3D() ? <ActivityIndicator color={C.muted} /> : null;
         } else {
             const src = itemThumbs.get(item.id);
             const xml = src ? null : stashItemIconXml(item.id); // flat icon until the 3D picture arrives, or on a build without 3D
@@ -969,7 +975,7 @@ const styles = StyleSheet.create({
     workout: { minHeight: 64, flexGrow: 1, flexBasis: '30%', borderRadius: 14, backgroundColor: C.card3, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 6, paddingVertical: 8 },
     workoutEmoji: { fontSize: 20 },
     workoutText: { color: C.text, fontSize: 13, fontWeight: '600' },
-    grid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 16 },
+    grid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: GRID_GAP, rowGap: 16 },
     tile: { gap: 8 },
     tileLocked: { opacity: 0.45 },
     art: { borderRadius: 20, borderWidth: 2, borderColor: 'transparent', backgroundColor: C.stage, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
