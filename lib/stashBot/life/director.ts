@@ -140,6 +140,12 @@ export class Director {
         this.note('event', `${e.kind}${'part' in e ? ` (${e.part})` : ''}`);
         // These change what he may do straight away.
         if (e.kind === 'tap' || e.kind === 'pat' || e.kind === 'outfit_preview' || e.kind === 'purchase' || e.kind === 'focus' || e.kind === 'arrive') this.version++;
+        // What the user said in his settings counts at once, seen or not, so the switch shows it straight away.
+        if (e.kind === 'preference') {
+            this.memory = setPreference(this.memory, e.key, e.value, now);
+            if (e.key === 'less_chat') this.speech.lessChat = e.value;
+            this.changed();
+        }
         if (e.kind === 'focus') {
             if (e.on) this.focus.add(e.why); else this.focus.delete(e.why);
             if (e.on && this.current && this.current.def.interruptible) this.stop('focus');
@@ -268,11 +274,7 @@ export class Director {
                 if (e.on && !this.offlineSaid) { this.offlineSaid = true; this.say('offline', 'essential'); }
                 if (!e.on) this.offlineSaid = false;
                 return null;
-            case 'preference':
-                this.memory = setPreference(this.memory, e.key, e.value, now);
-                if (e.key === 'less_chat') this.speech.lessChat = e.value;
-                this.changed();
-                return null;
+            case 'preference': return null; // already applied when it arrived (ingest)
             case 'focus': return null;
             default: return null;
         }
