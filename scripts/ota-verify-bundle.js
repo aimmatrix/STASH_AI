@@ -38,6 +38,9 @@ const OPTIONAL_NAMES = new Set([
   // Dev-only Focused Home override, read behind __DEV__ (lib/homeFocused.ts).
   // Production must NOT set it, so it can never be required here.
   'EXPO_PUBLIC_FORCE_FOCUSED_HOME',
+  // Dev-only Stash Bot demo switches, read behind __DEV__; production must NOT set them.
+  'EXPO_PUBLIC_STASH_PET_DEMO',
+  'EXPO_PUBLIC_STASH_PET_DEMO_CLOCK',
 ]);
 
 /**
