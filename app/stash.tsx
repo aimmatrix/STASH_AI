@@ -5,15 +5,18 @@
 // how to earn, the gym and its habits folded into rows) and Dress up (one row of
 // categories over a shop of real 3D pictures from the scene). One primary button at
 // the bottom, and it changes with the state: log today, buy what Stash is trying
-// on, or reboot after a shut-down. Points, stage and battery all come from the
+// on, or reboot after a shut-down. Stash Bucks (the points), stage and battery all come from the
 // server (hooks/useStashPet.ts); tapping an item only previews it until it is
 // owned. Stash also wears the user's spending habits (lib/stashPet/habits.ts):
 // eating out makes it round, saving makes it strong, going over budget makes it
 // cross. The gym rewards consistent daily sessions and smaller gains from extras.
+// Goals (lib/stashPet/goals.ts): one goal a day that changes every day, most of them
+// needing no spending, and goals for the week. At night Stash Bot is in bed: Dress up
+// gets it up (tired and yawning) and Today can put it back to bed.
 
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Gift, Heart, Volume2, VolumeX } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Gift, Heart, Moon, Volume2, VolumeX } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -58,7 +61,8 @@ import {
 } from '../lib/stashPet/catalog';
 import { BODY_SIZES, FITNESS_STEP, MAX_DAILY_WORKOUTS, bodyFromHabits, bodySizeTarget, budgetMood, GYM_COST, habitLines, habitReaction, moodFromHabits, WORKOUTS, type HabitLine, type StashWorkout } from '../lib/stashPet/habits';
 import { stashItemIconXml } from '../lib/stashPet/icons';
-import { memoryLabel, moodName, roman, voiceName } from '../lib/stashBot/words';
+import { DAILY_GOAL_LABELS, WEEKLY_GOAL_LABELS } from '../lib/stashPet/goals';
+import { memoryLabel, moodName, personalityName, roman } from '../lib/stashBot/words';
 
 // Two tabs: how Stash is doing, and dressing it up. Everything to wear, plus its colour,
 // face and light, sits in one row of categories under Dress up.
@@ -102,7 +106,7 @@ function moodLine(s: { life: string; loggedToday: boolean; daysSinceLog: number 
     if (s.life === 'glitch') return { tag: t('Glitching'), text: t('{n} days without a log. At 7 days Stash Bot dies for good.', { '{n}': String(s.daysSinceLog) }), tone: 'warn' };
     if (s.life === 'low') return { tag: t('Low battery'), text: t('Stash Bot is sleepy. Log today to charge it.'), tone: 'warn' };
     if (s.loggedToday) return { tag: t('Charged today'), text: t('You logged today, so Stash Bot is happy.'), tone: 'ok' };
-    return { tag: t('Charged'), text: t('Log today’s spending to earn 10 points.'), tone: 'ok' };
+    return { tag: t('Charged'), text: t('Log today’s spending to earn 10 Stash Bucks.'), tone: 'ok' };
 }
 
 // Text on top of the scene (only the back, points and sound row, above Stash's head)
@@ -129,8 +133,13 @@ function Battery({ level }: { level: number }) {
     );
 }
 
+// A Stash Buck: a gold coin with the Stash mark struck into it (the same coin as in the 3D scene).
+const BUCK_XML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#f5c542"/><circle cx="12" cy="12" r="9.2" fill="none" stroke="#b7791f" stroke-width="1.2"/>'
+    + '<text x="12" y="13.2" text-anchor="middle" font-size="10.5" font-weight="800" font-family="Arial" fill="#8a5a07">$</text>'
+    + '<path d="M6.9 13.1l2.2 1.9M17.1 13.1l-2.2 1.9M6.9 15.4L12 18.5l5.1-3.1" fill="none" stroke="#8a5a07" stroke-width="1.5" stroke-linejoin="round"/>'
+    + '<circle cx="15.8" cy="7.6" r="1.15" fill="#8a5a07"/></svg>';
 function CoinIcon({ size = 16 }: { size?: number }) {
-    return <SvgXml width={size} height={size} xml={'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#fbbf24"/><circle cx="12" cy="12" r="5.5" fill="none" stroke="#b45309" stroke-width="2"/></svg>'} />;
+    return <SvgXml width={size} height={size} xml={BUCK_XML} />;
 }
 
 export default function StashScreen() {
@@ -148,7 +157,7 @@ function StashScreenContent() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { width, height } = useWindowDimensions();
-    const { state, previous, loading, error, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf, refresh } = useStashPet();
+    const { state, previous, loading, error, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf, refresh, goals, claimGoal, refreshGoals } = useStashPet();
     const { viewerIsPro, openPaywall } = useProStatus();
     const isPro = viewerIsPro || STASH_PET_DEMO;
     const scene = useRef<StashSceneHandle>(null);
@@ -173,7 +182,10 @@ function StashScreenContent() {
     const [workingOut, setWorkingOut] = useState(false);
     // Late at night Stash is in bed (the scene keeps the hours); the caption says how to wake it.
     const [asleep, setAsleep] = useState(false);
+    const [night, setNight] = useState(false); // bedtime hours on the scene's clock: awake then, it can be put back to bed
     const [wokeAt, setWokeAt] = useState<number | null>(null);
+    // A quick line of its own (dizzy, "Stop!") that shows in the bubble for a moment, before any AI line.
+    const [quickSay, setQuickSay] = useState<{ text: string; at: number } | null>(null);
     useEffect(() => { AsyncStorage.getItem(WOKE_KEY).then((v) => { const n = Number(v); if (v && Number.isFinite(n)) setWokeAt(n); }).catch(() => {}); }, []);
 
     const owned = useMemo(() => new Set(state?.owned ?? []), [state?.owned]);
@@ -270,9 +282,11 @@ function StashScreenContent() {
                 goal_deposit: t('+{n} for adding to a goal'),
                 week_under_budget: t('+{n} for a week under budget'),
                 pro_daily: t('+{n} Pro bonus for opening the app'),
+                daily_goal: t('+{n} for today’s goal'),
+                weekly_goal: t('+{n} for a weekly goal'),
             };
             const top = state.events.find((e) => e.reason !== 'welcome');
-            showToast(top ? fillTokens(reasons[top.reason] ?? t('+{n} points'), { '{n}': String(state.earned) }) : fillTokens(t('+{n} points'), { '{n}': String(state.earned) }));
+            showToast(top ? fillTokens(reasons[top.reason] ?? t('+{n} Stash Bucks'), { '{n}': String(state.earned) }) : fillTokens(t('+{n} Stash Bucks'), { '{n}': String(state.earned) }));
             setTimeout(() => scene.current?.fx('earn', { points: state.earned }), 700);
             if (state.earned >= 20) setTimeout(() => scene.current?.fx('dance'), 2000); // a bigger payout gets a dance
             // Hitting a goal or a good week is worth a proper cheer.
@@ -342,8 +356,8 @@ function StashScreenContent() {
         else next.wear[item.kind as StashSlot] = look.wear[item.kind as StashSlot] === item.id ? null : item.id;
         setLastChange({ slot: SLOTS.some((s) => s.id === item.kind) ? item.kind : null, kind: item.kind });
         setDraft(next);
-        if (unownedPaidKeys(next, owned, priceOf).length === 0) { queueSave(next); rec('dress', { what: item.name }); }
-    }, [state, dead, isPro, openPaywall, shareBot, minStageOf, stage, look, owned, priceOf, queueSave, showToast, rec]);
+        if (unownedPaidKeys(next, owned, priceOf).length === 0) { queueSave(next); rec('dress', { what: item.name }); void claimGoal('dress'); }
+    }, [state, dead, isPro, openPaywall, shareBot, minStageOf, stage, look, owned, priceOf, queueSave, showToast, rec, claimGoal]);
 
     const onBuy = useCallback(async () => {
         if (!pendingItem || !state || busy) return;
@@ -355,7 +369,7 @@ function StashScreenContent() {
         setBusy(false);
         if (!r.ok) {
             scene.current?.fx('shake');
-            const msg = r.reason === 'not_enough_points' ? t('You need more points for this.')
+            const msg = r.reason === 'not_enough_points' ? t('You need more Stash Bucks for this.')
                 : r.reason === 'too_young' ? t('Stash Bot is too young for this one.')
                 : r.reason === 'offline' ? t('You’re offline. Try again when you’re back online.')
                 : t('That didn’t work. Please try again.');
@@ -368,8 +382,8 @@ function StashScreenContent() {
         showToast(fillTokens(t('{item} is yours.'), { '{item}': t(pendingItem.name) }));
         rec('gift', { what: pendingItem.name, n: price });
         const nowOwned = new Set([...owned, key]);
-        if (unownedPaidKeys(look, nowOwned, priceOf).length === 0) void saveLook(look);
-    }, [pendingItem, state, busy, priceOf, buy, stage, showToast, owned, look, saveLook, rec]);
+        if (unownedPaidKeys(look, nowOwned, priceOf).length === 0) { void saveLook(look); void claimGoal('dress'); }
+    }, [pendingItem, state, busy, priceOf, buy, stage, showToast, owned, look, saveLook, rec, claimGoal]);
 
     const onReboot = useCallback(() => {
         if (!state || busy) return;
@@ -384,7 +398,7 @@ function StashScreenContent() {
         // Always ask: the old bot, its things and its memories can't come back.
         Alert.alert(
             t('Start a new Stash Bot?'),
-            t('The old one can’t come back. You start from scratch: no points, no clothes and no memories.'),
+            t('The old one can’t come back. You start from scratch: no Stash Bucks, no clothes and no memories.'),
             [{ text: t('Cancel'), style: 'cancel' }, { text: t('Start over'), style: 'destructive', onPress: () => { void go(); } }],
         );
     }, [state, busy, reboot, showToast]);
@@ -413,12 +427,13 @@ function StashScreenContent() {
         rec('gym', { what: workout.label });
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         showToast(t('Workout complete. Come back tomorrow for a consistency bonus.'));
-    }, [gym, stage, habits?.mealsOut, showToast, rec]);
+        void refreshGoals(); // a workout can finish today's goal or a weekly one
+    }, [gym, stage, habits?.mealsOut, showToast, rec, refreshGoals]);
     const onGym = useCallback((w: StashWorkout) => {
         if (!state || busy || activeWorkout.current || sizeReveal) return;
         if (gymBlock) {
-            showToast(gymBlock === 'baby' ? t('Stash Bot needs arms for the gym. They grow at 300 points.')
-                : gymBlock === 'points' ? fillTokens(t('You need {n} more points'), { '{n}': pts(gymCost - state.balance) })
+            showToast(gymBlock === 'baby' ? t('Stash Bot needs arms for the gym. They grow at 300 Stash Bucks.')
+                : gymBlock === 'points' ? fillTokens(t('You need {n} more Stash Bucks'), { '{n}': pts(gymCost - state.balance) })
                 : t('Done for today. Come back tomorrow.'));
             return;
         }
@@ -435,6 +450,7 @@ function StashScreenContent() {
     const onSceneEvent = useCallback((e: StashSceneEvent) => {
         if (e.type === 'tap') {
             if (!asleep && !dead) countTap(); // a tap while asleep wakes it: that one is remembered on its own
+            if (!asleep && !dead && (e.part === 'pat' || e.part === 'head')) void claimGoal('pat');
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
             track('stash_tapped', { part: ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'].includes(e.part) ? e.part : 'body' });
         } else if (e.type === 'error') { void finishWorkout(false);
@@ -447,8 +463,31 @@ function StashScreenContent() {
             setAsleep(e.asleep);
             if (!e.asleep && e.wokeAt) AsyncStorage.setItem(WOKE_KEY, String(e.wokeAt)).catch(() => {});
             if (!e.asleep && e.wokeAt && Date.now() - e.wokeAt < 5000) rec('woke', { hour: new Date().getHours() }); // you woke it up
+        } else if (e.type === 'night') setNight(e.on);
+        else if (e.type === 'annoyed') {
+            // Too many taps: dizzy first, then cross. The poke itself is remembered by countTap.
+            const text = e.level === 2 ? t('Stop! That’s enough.') : t('Whoa… my head is spinning.');
+            if (e.level === 2) {
+                scene.current?.fx('shout', { text: t('Stop!') });
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+                setBotMood('angry'); setTimeout(() => setBotMood('happy'), 6000);
+            }
+            setQuickSay({ text, at: Date.now() });
+            if (tabRef.current !== 'today') showToast(text);
+            AccessibilityInfo.announceForAccessibility(text);
         }
-    }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout, asleep, dead, countTap, rec]);
+    }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout, asleep, dead, countTap, rec, claimGoal, showToast]);
+    useEffect(() => { if (!quickSay) return; const id = setTimeout(() => setQuickSay(null), 4500); return () => clearTimeout(id); }, [quickSay]);
+
+    // At night Stash Bot gets out of bed to be dressed (tired and yawning) and goes back after.
+    useEffect(() => { scene.current?.dressing(tab === 'dress'); }, [tab]);
+    // Woken at night: put it back to bed. It then sleeps the rest of the night, even when you come back.
+    const tuckIn = useCallback(() => {
+        Haptics.selectionAsync().catch(() => {});
+        setWokeAt(null);
+        AsyncStorage.removeItem(WOKE_KEY).catch(() => {});
+        scene.current?.tuckIn();
+    }, []);
 
     useEffect(() => { if (tab === 'dress' && cat === 'face' && faceThumbs?.led !== look.led) scene.current?.requestFaceThumbs(look.led); }, [tab, cat, look.led, faceThumbs?.led]);
     // 3D pictures for the category on show, only the ones not drawn yet.
@@ -503,6 +542,8 @@ function StashScreenContent() {
     const faceSources = useMemo(() => Object.fromEntries(Object.entries(faceThumbs?.thumbs ?? {}).map(([id, uri]) => [id, { uri }])), [faceThumbs]);
     const itemsBought = state ? state.owned.filter((k) => { const i = ALL_ITEMS.find((x) => itemKey(x) === k); return priceOf(k) > 0 && !i?.founder && !i?.invite; }).length : 0; // granted pieces stay
     const tomb = bot.tomb;
+    // The bubble: a quick line of its own (dizzy, "Stop!") wins for a moment over its last line.
+    const sayText = quickSay && (!bot.say || bot.say.at < quickSay.at) ? quickSay.text : bot.say?.text ?? null;
     const tombName = tomb && tomb.lifeNo > 1 ? `Stash Bot ${roman(tomb.lifeNo)}` : 'Stash Bot';
     const tombDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
     const tombScene = tomb ? { name: tombName, dates: `${tombDate(tomb.bornAt)} – ${tombDate(tomb.diedAt)}`, epitaph: tomb.epitaph } : null;
@@ -540,7 +581,7 @@ function StashScreenContent() {
             art = src ? <Image source={src} style={styles.itemThumb} resizeMode="contain" accessibilityIgnoresInvertColors />
                 : xml ? <SvgXml xml={xml} width={64} height={51} /> : null;
         }
-        const a11y = `${t(item.name)}, ${s.inviteLocked ? t('Invite a friend to unlock. Opens sharing') : s.proLocked ? t('Pro only. Opens Stash Pro') : s.locked ? fillTokens(t('unlocks at {stage}'), { '{stage}': t(STAGE_NAMES[s.need]) }) : s.on ? (trying ? t('Trying on') : t(kind === 'wear' ? 'Wearing' : 'In use')) : priced ? `${pts(s.price)} ${t('pts')}` : meta}`;
+        const a11y = `${t(item.name)}, ${s.inviteLocked ? t('Invite a friend to unlock. Opens sharing') : s.proLocked ? t('Pro only. Opens Stash Pro') : s.locked ? fillTokens(t('unlocks at {stage}'), { '{stage}': t(STAGE_NAMES[s.need]) }) : s.on ? (trying ? t('Trying on') : t(kind === 'wear' ? 'Wearing' : 'In use')) : priced ? `${pts(s.price)} ${t('Stash Bucks')}` : meta}`;
         return (
             <Pressable
                 key={itemKey(item)}
@@ -615,21 +656,45 @@ function StashScreenContent() {
     else if (state && pendingItem) {
         const price = priceOf(itemKey(pendingItem));
         primary = state.balance >= price
-            ? { label: fillTokens(t('Buy {item} for {n} points'), { '{item}': t(pendingItem.name), '{n}': pts(price) }), onPress: () => { void onBuy(); } }
-            : { label: fillTokens(t('You need {n} more points'), { '{n}': pts(price - state.balance) }), onPress: () => scene.current?.fx('shake'), disabled: true };
-    } else if (state && tab === 'today') {
-        primary = state.loggedToday && life === 'ok'
-            ? { label: t('Dress up Stash Bot'), onPress: () => openTab('dress') }
-            : { label: t('Log today’s spending'), onPress: logToday };
+            ? { label: fillTokens(t('Buy {item} for {n} Stash Bucks'), { '{item}': t(pendingItem.name), '{n}': pts(price) }), onPress: () => { void onBuy(); } }
+            : { label: fillTokens(t('You need {n} more Stash Bucks'), { '{n}': pts(price - state.balance) }), onPress: () => scene.current?.fx('shake'), disabled: true };
     }
 
-    const earnRows = state ? [
-        { id: 'log', label: t('Log today’s spending'), points: 10, done: state.loggedToday, onPress: logToday },
-        { id: 'goal', label: t('Add money to a goal'), points: 20, done: state.goalToday, onPress: () => router.navigate('/(tabs)/goals' as never) },
-        { id: 'week', label: t('Stay under budget this week'), points: 50, done: false, note: t('Paid on Monday'), onPress: undefined },
-        ...(isPro ? [{ id: 'pro', label: t('Open the app'), points: PRO_DAILY_POINTS, done: !!state.proToday, note: t('Pro bonus, every day'), onPress: undefined }] : []),
+    // What each of today's goals asks you to do (a pat is done on Stash Bot itself).
+    const openGoals = useCallback(() => router.navigate('/(tabs)/goals' as never), [router]);
+    const goalAction: Record<string, (() => void) | undefined> = {
+        pat: undefined, log: logToday, dress: () => openTab('dress'), gym: () => setOpen('gym'), goal: openGoals,
+    };
+    const todayGoal = goals?.today ?? null;
+    if (!primary && state && tab === 'today') {
+        // Keeping Stash Bot charged comes first; then today's goal; then dressing it up. Not every day
+        // has spending in it, so logging is no longer the button every day.
+        const act = todayGoal && !todayGoal.done ? goalAction[todayGoal.goal] : undefined;
+        primary = life !== 'ok' || (!goals && !state.loggedToday) ? { label: t('Log today’s spending'), onPress: logToday }
+            : act && todayGoal ? { label: t(DAILY_GOAL_LABELS[todayGoal.goal].label), onPress: act }
+            : { label: t('Dress up Stash Bot'), onPress: () => openTab('dress') };
+    }
+
+    type EarnRow = { id: string; label: string; points: number; done: boolean; note?: string; onPress?: () => void };
+    // Any day you do these, they pay (the first ways to earn, still there).
+    const anyDayRows: EarnRow[] = state ? [
+        { id: 'log', label: t('Log today’s spending'), points: 10, done: state.loggedToday, note: goals ? t('On any day you spend') : undefined, onPress: logToday },
+        { id: 'goal', label: t('Add money to a goal'), points: 20, done: state.goalToday, onPress: openGoals },
+        ...(isPro ? [{ id: 'pro', label: t('Open the app'), points: PRO_DAILY_POINTS, done: !!state.proToday, note: t('Pro bonus, every day') }] : []),
     ] : [];
-    const gymNote = workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash Bot needs arms first. They grow at 300 points.') : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash Bot strong');
+    const weekRows: EarnRow[] = state && goals ? [
+        ...goals.week.goals.map((g) => ({
+            id: `week:${g.goal}`, label: t(WEEKLY_GOAL_LABELS[g.goal]), points: g.points, done: g.done,
+            note: g.done ? t('Done this week') : fillTokens(t('{n} of {total} so far'), { '{n}': String(g.progress), '{total}': String(g.target) }),
+        })),
+        { id: 'week', label: t('Stay under budget this week'), points: 50, done: false, note: t('Paid on Monday') },
+    ] : [];
+    const earnGroups: { title: string | null; rows: EarnRow[] }[] = state && goals && todayGoal ? [
+        { title: t('Today’s goal'), rows: [{ id: `today:${todayGoal.goal}`, label: t(DAILY_GOAL_LABELS[todayGoal.goal].label), points: todayGoal.points, done: todayGoal.done, note: todayGoal.done ? t('Done. A new goal tomorrow.') : t(DAILY_GOAL_LABELS[todayGoal.goal].note), onPress: goalAction[todayGoal.goal] }] },
+        { title: t('This week'), rows: weekRows },
+        { title: t('Any day'), rows: anyDayRows },
+    ] : [{ title: null, rows: [...anyDayRows.slice(0, 2), { id: 'week', label: t('Stay under budget this week'), points: 50, done: false, note: t('Paid on Monday') }, ...anyDayRows.slice(2)] }];
+    const gymNote = workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash Bot needs arms first. They grow at 300 Stash Bucks.') : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash Bot strong');
     const gymOff = busy || workingOut || !!sizeReveal || !!gymBlock;
 
     return (
@@ -658,7 +723,7 @@ function StashScreenContent() {
                         <Pressable onPress={toggleSound} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={sound ? t('Turn sound off') : t('Turn sound on')}>
                             {sound ? <Volume2 size={19} color={C.soft} /> : <VolumeX size={19} color={C.soft} />}
                         </Pressable>
-                        <View style={styles.pill} accessible accessibilityLabel={fillTokens(t('{n} points to spend'), { '{n}': pts(state?.balance ?? 0) })}>
+                        <View style={styles.pill} accessible accessibilityLabel={fillTokens(t('{n} Stash Bucks to spend'), { '{n}': pts(state?.balance ?? 0) })}>
                             <CoinIcon />
                             <Text style={styles.pillStrong} translate={false} maxFontSizeMultiplier={HUD_MAX_SCALE}>{pts(state?.balance ?? 0)}</Text>
                         </View>
@@ -685,7 +750,7 @@ function StashScreenContent() {
                         {tomb ? (
                             <>
                                 <Text style={styles.epitaph} translate={false}>“{tomb.epitaph}”</Text>
-                                <Text style={styles.deadMeta} translate={false}>{`${voiceName(tomb.soul.voice)} · ${tomb.days === 1 ? t('Lived 1 day') : fillTokens(t('Lived {n} days'), { '{n}': String(tomb.days) })}`}</Text>
+                                <Text style={styles.deadMeta} translate={false}>{`${personalityName(tomb.soul)} · ${tomb.days === 1 ? t('Lived 1 day') : fillTokens(t('Lived {n} days'), { '{n}': String(tomb.days) })}`}</Text>
                                 <View style={styles.lastWords}>
                                     <Text style={styles.rowNote} translate={false}>{t('Its last words')}</Text>
                                     <Text style={styles.lastWordsText} translate={false}>“{tomb.lastWords}”</Text>
@@ -694,7 +759,7 @@ function StashScreenContent() {
                         ) : null}
                         <View style={styles.card}>
                             <Text style={styles.cardHead} translate={false}>{t('Gone for good')}</Text>
-                            <View style={[styles.infoRow, styles.divider]}><Text style={styles.infoLabel} translate={false}>{t('Points')}</Text><Text style={[styles.infoValue, styles.lost]} translate={false}>{state.balance > 0 ? fillTokens(t('All {n} points'), { '{n}': pts(state.balance) }) : t('None left')}</Text></View>
+                            <View style={[styles.infoRow, styles.divider]}><Text style={styles.infoLabel} translate={false}>{t('Stash Bucks')}</Text><Text style={[styles.infoValue, styles.lost]} translate={false}>{state.balance > 0 ? fillTokens(t('All {n} Stash Bucks'), { '{n}': pts(state.balance) }) : t('None left')}</Text></View>
                             <View style={[styles.infoRow, styles.divider]}><Text style={styles.infoLabel} translate={false}>{t('Things to wear')}</Text><Text style={[styles.infoValue, styles.lost]} translate={false}>{itemsBought === 0 ? t('None left') : itemsBought === 1 ? t('Your 1 thing to wear') : fillTokens(t('Your {n} things to wear'), { '{n}': String(itemsBought) })}</Text></View>
                             <View style={[styles.infoRow, styles.divider]}><Text style={styles.infoLabel} translate={false}>{t('Growth')}</Text><Text style={[styles.infoValue, styles.lost]} translate={false}>{t('Back to Baby')}</Text></View>
                             <View style={styles.infoRow}><Text style={styles.infoLabel} translate={false}>{t('Its personality and memories')}</Text><Text style={[styles.infoValue, styles.lost]} translate={false}>{t('Gone')}</Text></View>
@@ -725,7 +790,7 @@ function StashScreenContent() {
                                             <Text style={styles.petName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>Stash Bot</Text>
                                             <Text style={styles.stageName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{t(STAGE_NAMES[stage])}</Text>
                                         </View>
-                                        <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{n} points to {stage}'), { '{n}': pts(Math.max(0, grow.at - state.lifetime)), '{stage}': t(STAGE_NAMES[grow.stage]) }) : t('Fully grown')}</Text>
+                                        <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{n} Stash Bucks to {stage}'), { '{n}': pts(Math.max(0, grow.at - state.lifetime)), '{stage}': t(STAGE_NAMES[grow.stage]) }) : t('Fully grown')}</Text>
                                     </View>
                                     <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round((grow?.progress ?? 1) * 100) }}>
                                         <View style={[styles.trackFill, { width: `${(grow?.progress ?? 1) * 100}%` }]} />
@@ -755,10 +820,10 @@ function StashScreenContent() {
                             {tab === 'today' ? (
                                 <>
                                     {bot.soul ? (
-                                        <View style={styles.bubble} accessible accessibilityLabel={`${t('Stash Bot says')}: ${bot.say?.text ?? ''}. ${bot.feelings ? moodName(bot.feelings.mood) : ''}`}>
-                                            <Text style={[styles.bubbleText, !bot.say && { color: C.muted }]} translate={false}>{bot.say?.text ?? '…'}</Text>
+                                        <View style={styles.bubble} accessible accessibilityLabel={`${t('Stash Bot says')}: ${sayText ?? ''}. ${bot.feelings ? moodName(bot.feelings.mood) : ''}`}>
+                                            <Text style={[styles.bubbleText, !sayText && { color: C.muted }]} translate={false}>{sayText ?? '…'}</Text>
                                             <View style={styles.bubbleMeta}>
-                                                <Text style={styles.bubbleWho} numberOfLines={1} translate={false}>{bot.thinking ? t('Thinking…') : `${voiceName(bot.soul.voice)}${bot.feelings ? ` · ${moodName(bot.feelings.mood)}` : ''}`}</Text>
+                                                <Text style={styles.bubbleWho} numberOfLines={1} translate={false}>{bot.thinking ? t('Thinking…') : `${personalityName(bot.soul)}${bot.feelings && bot.soul.voice !== 'forming' ? ` · ${moodName(bot.feelings.mood)}` : ''}`}</Text>
                                                 <View style={styles.hearts}>
                                                     {[0, 1, 2, 3, 4].map((i) => <Heart key={i} size={13} color={C.red} fill={i < Math.round((bot.feelings?.love ?? 50) / 20) ? C.red : 'transparent'} strokeWidth={2} />)}
                                                 </View>
@@ -771,8 +836,23 @@ function StashScreenContent() {
                                             <Text style={[styles.statusText, ml.tone === 'warn' && { color: C.amber }, ml.tone === 'bad' && { color: C.red }]} translate={false}>{ml.text}</Text>
                                         </View>
                                     ) : null}
-                                    <View style={styles.card}>
-                                        {earnRows.map((row, i) => {
+                                    {night && !asleep ? (
+                                        // Woken at night (or up after being dressed): it can go back to bed.
+                                        <View style={styles.card}>
+                                            <Pressable onPress={tuckIn} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${t('Put Stash Bot to bed')}. ${t('It’s late and Stash Bot is tired.')}`} ph-label="stash.tuck">
+                                                <View style={styles.rowIcon}><Moon size={13} color={C.goldText} /></View>
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={styles.rowText} translate={false}>{t('Put Stash Bot to bed')}</Text>
+                                                    <Text style={styles.rowNote} translate={false}>{t('It’s late and Stash Bot is tired.')}</Text>
+                                                </View>
+                                                <ChevronRight size={18} color={C.muted} />
+                                            </Pressable>
+                                        </View>
+                                    ) : null}
+                                    {earnGroups.map((group) => (
+                                    <View key={group.title ?? 'earn'} style={styles.card}>
+                                        {group.title ? <Text style={styles.cardHead} translate={false} accessibilityRole="header">{group.title}</Text> : null}
+                                        {group.rows.map((row, i, earnRows) => {
                                             const inner = (
                                                 <>
                                                     <View style={[styles.check, row.done && styles.checkDone]}>{row.done ? <Check size={13} color={C.onAccent} strokeWidth={3.2} /> : null}</View>
@@ -786,10 +866,11 @@ function StashScreenContent() {
                                             );
                                             const rowStyle = [styles.earnRow, i < earnRows.length - 1 && styles.divider];
                                             return row.onPress && !row.done ? (
-                                                <Pressable key={row.id} onPress={row.onPress} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${row.label}, +${row.points}`}>{inner}</Pressable>
-                                            ) : <View key={row.id} style={rowStyle} accessible accessibilityLabel={`${row.label}, +${row.points}${row.done ? `, ${t('done')}` : ''}`}>{inner}</View>;
+                                                <Pressable key={row.id} onPress={row.onPress} style={({ pressed }) => [rowStyle, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${row.label}, +${row.points}${row.note ? `, ${row.note}` : ''}`}>{inner}</Pressable>
+                                            ) : <View key={row.id} style={rowStyle} accessible accessibilityLabel={`${row.label}, +${row.points}${row.note ? `, ${row.note}` : ''}${row.done ? `, ${t('done')}` : ''}`}>{inner}</View>;
                                         })}
                                     </View>
+                                    ))}
 
                                     <View style={styles.card}>
                                         <Pressable onPress={() => { void shareBot(); }} style={({ pressed }) => [styles.earnRow, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={t('Share Stash Bot')} ph-label="stash.share">
@@ -851,7 +932,7 @@ function StashScreenContent() {
                                                         <Text style={[styles.rowText, styles.habitText, l.tone === 'bad' && { color: '#fca5a5' }, l.tone === 'good' && { color: C.mint }]} translate={false}>{habitText(l)}</Text>
                                                     </View>
                                                 ))}
-                                                <Text style={styles.rowNote} translate={false}>{t('Logging charges Stash Bot. After 7 days without a log it dies, and it’s gone for good: its points, clothes and memories go with it.')}</Text>
+                                                <Text style={styles.rowNote} translate={false}>{t('Logging charges Stash Bot. After 7 days without a log it dies, and it’s gone for good: its Stash Bucks, clothes and memories go with it.')}</Text>
                                             </View>
                                         ) : null}
                                     </View>
@@ -870,7 +951,9 @@ function StashScreenContent() {
                                                     {bot.memories.slice(0, -1).slice(-7).reverse().map((m, i) => (
                                                         <Text key={`${m.at}:${i}`} style={styles.rowText} translate={false}>{memoryLabel(m)}</Text>
                                                     ))}
-                                                    <Text style={styles.rowNote} translate={false}>{fillTokens(t('Every Stash Bot is different. This one’s personality: {voice}.'), { '{voice}': voiceName(bot.soul.voice) })}</Text>
+                                                    <Text style={styles.rowNote} translate={false}>{bot.soul.voice === 'forming'
+                                                        ? t('Every Stash Bot is different. This one is still working out who it is, from how you treat it and how you handle money.')
+                                                        : fillTokens(t('Every Stash Bot is different. Yours became this from how you treat it: {voice}.'), { '{voice}': personalityName(bot.soul) })}</Text>
                                                 </View>
                                             ) : null}
                                         </View>

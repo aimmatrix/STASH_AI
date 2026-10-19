@@ -15,9 +15,10 @@ import {
     type StashLook,
     type StashStage,
 } from './catalog';
+import { parseGoals, type ClaimableGoal, type StashGoals } from './goals';
 import { parseHabits, type BodySizeProgress, type StashHabits } from './habits';
 
-export type StashEarnReason = 'welcome' | 'daily_log' | 'goal_deposit' | 'week_under_budget' | 'pro_daily';
+export type StashEarnReason = 'welcome' | 'daily_log' | 'goal_deposit' | 'week_under_budget' | 'pro_daily' | 'daily_goal' | 'weekly_goal';
 
 export interface StashPetState {
     /** Server-local day for visual pacing, when supplied by the current server. */
@@ -164,6 +165,16 @@ export async function claimProDaily(): Promise<ProDailyResult> {
     }
     const s = parseState(r.value);
     return s ? { ok: true, claimed: r.value.claimed === true, points: num(r.value.points), state: s } : { ok: false, reason: 'unknown' };
+}
+
+/**
+ * Today's goal and this week's goals (stash_pet_goals), paying whatever is newly done. claim:
+ * a goal only the phone can see (a pat, a new outfit); the server counts it only on the day it
+ * is today's goal. null = not live yet (migration not applied), offline, or shut down.
+ */
+export async function fetchStashGoals(claim?: ClaimableGoal): Promise<StashGoals | null> {
+    const r = await call('stash_pet_goals', claim ? { p_claim: claim } : {});
+    return r.ok ? parseGoals(r.value) : null;
 }
 
 /** The live price list (owner tunes prices in stash_pet_catalog). */

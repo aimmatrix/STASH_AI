@@ -27,6 +27,10 @@ export type StashSceneEvent =
     | { type: 'tap'; part: string }
     /** Late at night Stash goes to bed (stash-pet/scene.js Bedtime); a tap wakes it. */
     | { type: 'bedtime'; asleep: boolean; wokeAt: number | null }
+    /** Bedtime hours started or ended on the scene's clock (23:00–06:00), so the host can offer "put to bed". */
+    | { type: 'night'; on: boolean }
+    /** Tapped too much: 1 = dizzy, 2 = cross (the host says "Stop!" with fx('shout', { text })). */
+    | { type: 'annoyed'; level: 1 | 2 }
     | { type: 'faceThumbs'; led: string; thumbs: Record<string, string> }
     /** 3D pictures of things to wear (item id → PNG data URL), sent a few at a time. */
     | { type: 'itemThumbs'; thumbs: Record<string, string> }
@@ -41,6 +45,10 @@ export interface StashSceneHandle {
     requestFaceThumbs: (led: string) => void;
     /** Ask for 3D pictures of these items; they arrive as 'itemThumbs' events. */
     requestItemThumbs: (ids: string[]) => void;
+    /** The Dress up tab is open: at night Stash gets up to be dressed (tired, yawning) and goes back to bed after. */
+    dressing: (on: boolean) => void;
+    /** Put Stash back to bed after it was woken at night; it sleeps the rest of the night. */
+    tuckIn: () => void;
     /** Dashboard card: head and shoulders, see-through, about 30 fps. rtl: the card is mirrored, so the bot sits on the right. */
     widget: (on: boolean, rtl?: boolean) => void;
     /** Play one reaction (widget mode only); a 'reactionDone' event with the same id follows. */
@@ -137,6 +145,8 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     useImperativeHandle(ref, () => ({
         fx: (name, extra) => send({ type: 'fx', name, ...(extra || {}) }),
         focus: (kind) => send({ type: 'focus', kind }),
+        dressing: (on) => send({ type: 'dressing', on }),
+        tuckIn: () => send({ type: 'bedtime', asleep: true, tuck: true }),
         requestFaceThumbs: (led) => send({ type: 'faceThumbs', led }),
         requestItemThumbs: (ids) => send({ type: 'itemThumbs', ids }),
         widget: (on, rtl) => { setWidgetOn(on); send({ type: 'widget', on, rtl: !!rtl }); },
@@ -229,6 +239,8 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         if (msg.type === 'workoutComplete') { onEvent?.({ type: 'workoutComplete', completed: msg.completed === true }); return; }
         if (msg.type === 'tap') { onEvent?.({ type: 'tap', part: String(msg.part ?? 'body') }); return; }
         if (msg.type === 'bedtime') { onEvent?.({ type: 'bedtime', asleep: msg.asleep === true, wokeAt: typeof msg.wokeAt === 'number' ? msg.wokeAt : null }); return; }
+        if (msg.type === 'night') { onEvent?.({ type: 'night', on: msg.on === true }); return; }
+        if (msg.type === 'annoyed') { onEvent?.({ type: 'annoyed', level: msg.level === 2 ? 2 : 1 }); return; }
         if (msg.type === 'faceThumbs' && msg.thumbs && typeof msg.thumbs === 'object') {
             onEvent?.({ type: 'faceThumbs', led: String(msg.led ?? ''), thumbs: msg.thumbs as Record<string, string> });
         }

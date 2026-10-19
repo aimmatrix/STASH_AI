@@ -7,6 +7,8 @@
 // Pro users also collect their daily +5 here (stash_pet_pro_daily); the app
 // collects it on open too (hooks/useStashProDaily.ts), so here it is usually
 // already in and only marks the earn row done.
+// Goals (lib/stashPet/goals.ts) come with every sync: today's goal and the week's,
+// paid by the server once each is done. A pat or a new outfit is claimed from here.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
@@ -16,6 +18,7 @@ import { useProStatus } from '../context/ProStatusContext';
 import {
     buyStashItem,
     claimProDaily,
+    fetchStashGoals,
     fetchStashPrices,
     rebootStashPet,
     saveStashLook,
@@ -26,7 +29,8 @@ import {
     type StashPetError,
     type StashPetState,
 } from '../lib/stashPet/api';
-import { ALL_ITEMS, itemKey, type StashLook, type StashStage } from '../lib/stashPet/catalog';
+import { ALL_ITEMS, itemKey, stageForLifetime, type StashLook, type StashStage } from '../lib/stashPet/catalog';
+import type { ClaimableGoal, StashGoals } from '../lib/stashPet/goals';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 
 import { advanceBodySize, bodySizeDay, bodySizeTarget, readBodySize } from '../lib/stashPet/habits';
@@ -47,6 +51,9 @@ export function useStashPet() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<StashPetError | null>(null);
     const [prices, setPrices] = useState<Map<string, StashPrice>>(DEFAULT_PRICES);
+    /** Today's goal and the week's (null until stash_pet_goals is live, or while offline). */
+    const [goals, setGoals] = useState<StashGoals | null>(null);
+    const goalsRef = useRef<StashGoals | null>(null);
     /** The state before the latest sync, so the screen can celebrate what changed. */
     const [previous, setPrevious] = useState<StashPetState | null>(null);
     const stateRef = useRef<StashPetState | null>(null);
@@ -75,7 +82,7 @@ export function useStashPet() {
     useEffect(() => {
         let alive = true;
         stateRef.current = null;
-        setState(null); setPrevious(null); setLoading(true);
+        setState(null); setPrevious(null); setLoading(true); setGoals(null); goalsRef.current = null;
         if (!userId) { setLoading(false); return; }
         cacheReady.current = AsyncStorage.getItem(CACHE_PREFIX + userId)
             .then((raw) => {
@@ -107,11 +114,16 @@ export function useStashPet() {
             if (!r.ok) { setError(r.error); return; }
             // After the sync, so the pet exists and the battery clock has run.
             const bonus = isPro ? await claimProDaily() : null;
+            const g = await fetchStashGoals();
             if (owner.current !== userId) return;
+            let next: StashPetState = r.value;
             if (bonus?.ok) {
                 const events = bonus.claimed ? [...r.value.events, { reason: 'pro_daily' as const, points: bonus.points }] : r.value.events;
-                commit({ ...bonus.state, earned: r.value.earned + (bonus.claimed ? bonus.points : 0), events, created: r.value.created, proToday: true });
-            } else commit(r.value);
+                next = { ...bonus.state, earned: r.value.earned + (bonus.claimed ? bonus.points : 0), events, created: r.value.created, proToday: true };
+            }
+            goalsRef.current = g; setGoals(g);
+            // One celebration for everything this visit paid: the sync, the Pro bonus and any goal.
+            commit(g ? withGoalPayout(next, g, next.earned, next.events) : next);
         } finally {
             if (inFlight.current === userId) inFlight.current = null;
             if (owner.current === userId) setLoading(false);
@@ -128,6 +140,22 @@ export function useStashPet() {
         stateRef.current = seen; setPrevious(seen); setState(seen);
         if (userId) AsyncStorage.setItem(CACHE_PREFIX + userId, JSON.stringify(seen)).catch(() => {});
     }, [userId]);
+
+    /** After something the server can see (a workout), so its goal ticks off at once. */
+    const refreshGoals = useCallback(async (claim?: ClaimableGoal) => {
+        const g = await fetchStashGoals(claim);
+        if (owner.current !== userId || !g) return;
+        goalsRef.current = g; setGoals(g);
+        const cur = stateRef.current;
+        if (cur && g.earned > 0) commit(withGoalPayout(cur, g, 0, []));
+    }, [userId, commit]);
+    // A goal only the phone can see (a pat, a new outfit), when it is today's and not done yet.
+    const claimGoal = useCallback(async (goal: ClaimableGoal) => {
+        const cur = goalsRef.current;
+        if (!cur || cur.today.goal !== goal || cur.today.done) return;
+        goalsRef.current = { ...cur, today: { ...cur.today, done: true } }; // once, however many pats
+        await refreshGoals(goal);
+    }, [refreshGoals]);
 
     const priceOf = useCallback((key: string) => prices.get(key)?.price ?? 0, [prices]);
     const minStageOf = useCallback((key: string): StashStage => prices.get(key)?.minStage ?? 'baby', [prices]);
@@ -159,5 +187,19 @@ export function useStashPet() {
         return r.value.pointsLost;
     }, [commit]);
 
-    return { state, previous, loading, error, refresh, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf };
+    return { state, previous, loading, error, refresh, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf, goals, claimGoal, refreshGoals };
+}
+
+/** The state with a goal payout added (the server already moved the balance; stash_pet_goals doesn't return it). */
+function withGoalPayout(s: StashPetState, g: StashGoals, earned: number, events: StashPetState['events']): StashPetState {
+    if (g.earned <= 0) return { ...s, earned, events };
+    const lifetime = s.lifetime + g.earned;
+    return {
+        ...s,
+        balance: s.balance + g.earned,
+        lifetime,
+        stage: stageForLifetime(lifetime),
+        earned: earned + g.earned,
+        events: [...events, ...g.events.map((e) => ({ reason: e.reason, points: e.points }))],
+    };
 }

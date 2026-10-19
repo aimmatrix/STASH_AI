@@ -12,6 +12,7 @@ import {
     type BotMemory,
     type BotMood,
     type BotMove,
+    type BotSoul,
     type BotVoice,
 } from '../../supabase/functions/_shared/stashBotMind';
 import { fillTokens, translateUiString } from '../i18n/translationStore';
@@ -29,6 +30,8 @@ export const VOICE_NAMES: Record<BotVoice, string> = {
     detective: 'Detective',
     cat: 'Robot cat',
     philosopher: 'Tiny philosopher',
+    mum: 'Caring mum',
+    forming: 'Getting to know you',
 };
 
 export const MOOD_NAMES: Record<BotMood, string> = {
@@ -44,7 +47,9 @@ export const MOOD_NAMES: Record<BotMood, string> = {
     cold: 'Giving you the cold shoulder',
 };
 
-export const voiceName = (v: BotVoice) => t(VOICE_NAMES[v]);
+export const voiceName = (v: BotVoice) => t(VOICE_NAMES[v] ?? VOICE_NAMES.forming);
+/** Who it is, for the bubble and the gravestone: "Getting to know you" until it settles into someone. */
+export const personalityName = (soul: Pick<BotSoul, 'voice'>) => voiceName(soul.voice);
 export const moodName = (m: BotMood) => t(MOOD_NAMES[m]);
 
 /** One of the phone's own lines for a fallback key, the same one for the same minute. */
@@ -59,7 +64,7 @@ export function memoryLabel(m: BotMemory): string {
     const template = MEMORY_TEMPLATES[m.k ?? ''];
     if (!template) return '';
     const vars: Record<string, string> = {};
-    for (const [k, v] of Object.entries(m.v ?? {})) vars[`{${k}}`] = k === 'item' || k === 'stage' ? t(v) : v;
+    for (const [k, v] of Object.entries(m.v ?? {})) vars[`{${k}}`] = k === 'item' || k === 'stage' ? t(v) : k === 'voice' ? voiceName(v as BotVoice) : v;
     return fillTokens(t(template), vars);
 }
 
@@ -75,7 +80,7 @@ export function moveFor(key: string, f: BotFeelings): BotMove {
         case 'gift': case 'week_good': return 'dance';
         case 'log': case 'goal': return 'cheer';
         case 'gym': return 'flex';
-        case 'grew': return 'surprise';
+        case 'grew': case 'formed': return 'surprise';
         case 'critical': case 'glitch': case 'over_budget': return 'shake';
         default: return 'none';
     }

@@ -718,7 +718,7 @@ export const CANONICAL_EVENTS = {
     decision: 'Earning rates vs prices; which habits the pet actually drives',
     fires_on: 'A sync paid out points (one event per reason), shown on the Stash screen.',
     props: {
-      reason: { t: 'enum', values: ['welcome', 'daily_log', 'goal_deposit', 'week_under_budget', 'pro_daily'], req: true },
+      reason: { t: 'enum', values: ['welcome', 'daily_log', 'goal_deposit', 'week_under_budget', 'pro_daily', 'daily_goal', 'weekly_goal'], req: true },
       points: { t: 'int', min: 0, max: 10000, req: true },
     },
   },

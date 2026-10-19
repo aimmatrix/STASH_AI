@@ -28,6 +28,7 @@ jest.mock('../lib/stashPet/api', () => ({
     syncStashPet: () => mockSync(),
     claimProDaily: () => mockClaim(),
     fetchStashPrices: async () => null,
+    fetchStashGoals: async () => null, // goals not live: the screen shows the old earn rows
 }));
 import { useStashPet } from '../hooks/useStashPet';
 import { useStashProDaily } from '../hooks/useStashProDaily';

@@ -1,6 +1,7 @@
 // supabase/functions/stash-bot-mind/index.ts
 //
-// Stash Bot's mind. NOT DEPLOYED YET (needs migration 20261017150000_stash_bot_soul first).
+// Stash Bot's mind (live as v1 since 19 Oct 2026). v2: a bot is born with no personality and
+// settles into one from how it is treated (supabase/functions/_shared/stashBotMind.ts soulFor).
 //
 // POST { action: 'react', events: BotEvent[], lang, hour }
 //   → moves the living bot's feelings for what happened, keeps what is worth
@@ -36,7 +37,7 @@ import {
     parseMemories,
     parseThought,
     sceneMoodFor,
-    soulFromSeed,
+    soulFor,
     type BotContext,
 } from '../_shared/stashBotMind.ts';
 
@@ -165,8 +166,8 @@ Deno.serve(async (req) => {
             const grave = soulRow.grave;
             if (!grave) return json({ error: 'Stash Bot is alive', code: 'alive' }, 409);
             if (grave.epitaph && grave.last_words) return json({ epitaph: grave.epitaph, last_words: grave.last_words, source: 'kept' });
-            const soul = soulFromSeed(Number(grave.seed));
             const f = parseFeelings(grave.feelings, now);
+            const soul = soulFor(Number(grave.seed), f);
             const stats = grave.final_stats ?? {};
             const prompt = buildEulogyPrompt(soul, f, parseMemories(grave.memories), {
                 daysAlive: Number(stats.days) || 1, stage: String(stats.stage ?? 'baby'), lifeNo: Number(grave.life_no) || 1,
@@ -183,10 +184,10 @@ Deno.serve(async (req) => {
         // ── a reaction ──
         const life = soulRow.life;
         if (!life) return json({ error: 'Stash Bot has died', code: 'dead' }, 409);
-        const soul = soulFromSeed(Number(life.seed));
         const events = cleanEvents(body.events, now);
         const prev = parseFeelings(life.feelings, Date.parse(life.born_at) || now);
-        const feelings = applyEvents(prev, soul, events, now);
+        const feelings = applyEvents(prev, soulFor(Number(life.seed), prev), events, now);
+        const soul = soulFor(Number(life.seed), feelings); // who it is now (it may have just become someone)
         let memories = addMemories(parseMemories(life.memories), autoMemories(events, feelings), now);
 
         const { data: pet } = await serviceClient.rpc('stash_pet_state', { p_user: user.id });

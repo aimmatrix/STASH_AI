@@ -140,7 +140,7 @@ camera.position.set(0.9, 1.3, 5);
 // watch screens) bloom. Everything else is swapped to black for the glow pass, so a brightly lit white
 // shell never haloes. The glow is then added on top of the normal picture.
 let composer = null, bloomComposer = null, bloomPass = null;
-const darkMat = new THREE.MeshBasicMaterial({ color: 0x000000 }), darkLine = new THREE.LineBasicMaterial({ color: 0x000000 });
+const darkMat = new THREE.MeshBasicMaterial({ color: 0x000000 }), darkLine = new THREE.LineBasicMaterial({ color: 0x000000 }), darkSprite = new THREE.SpriteMaterial({ color: 0x000000, transparent: true, opacity: 0 });
 const swapped = new Map();
 const glows = (o) => {
   const m = o.material; if (!m || Array.isArray(m)) return false;
@@ -169,7 +169,11 @@ const perf = { frames: 0, time: 0, checked: false };
 const draw = () => {
   if (!composer || !bloomComposer) { renderer.render(scene, camera); return; }
   const bg = scene.background; scene.background = null;
-  scene.traverse((o) => { if ((o.isMesh && !glows(o)) || o.isLine) { swapped.set(o, o.material); o.material = o.isLine ? darkLine : darkMat; } });
+  scene.traverse((o) => {
+    if (o.isSprite && o.userData.noGlow) { swapped.set(o, o.material); o.material = darkSprite; }
+    else if (o.isMesh && o.material === screenMat) { swapped.set(o, o.material); o.material = screenGlowMat; }
+    else if ((o.isMesh && !glows(o)) || o.isLine) { swapped.set(o, o.material); o.material = o.isLine ? darkLine : darkMat; }
+  });
   bloomComposer.render();
   swapped.forEach((m, o) => { o.material = m; }); swapped.clear();
   scene.background = bg;
@@ -261,7 +265,11 @@ const FW = 512, FH = 348;
 const faceCanvas = document.createElement('canvas'); faceCanvas.width = FW; faceCanvas.height = FH;
 const faceCtx = faceCanvas.getContext('2d');
 const faceTex = new THREE.CanvasTexture(faceCanvas); faceTex.colorSpace = THREE.SRGBColorSpace; faceTex.anisotropy = 8;
-const screenMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: faceTex, emissive: 0xffffff, emissiveMap: faceTex, emissiveIntensity: 1.3, roughness: 0.16, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, alphaTest: 0.5 });
+// A soft, satin glass: the face glows through it, but the key light and the room no longer
+// leave a bright white streak across it (a mirror-like clearcoat used to glare over the eyes).
+const screenMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: faceTex, emissive: 0xffffff, emissiveMap: faceTex, emissiveIntensity: 1.3, roughness: 0.6, metalness: 0, clearcoat: 0.18, clearcoatRoughness: 0.55, specularIntensity: 0.2, envMapIntensity: 0.2, alphaTest: 0.5 });
+// In the glow pass the screen is only its picture, so light on the glass never blooms into a haze.
+const screenGlowMat = new THREE.MeshBasicMaterial({ map: faceTex, alphaTest: 0.5 });
 
 function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 
@@ -729,11 +737,7 @@ grass.scale.setScalar(0.001); grass.visible = false;
    Textures for clothes
    ===================================================================== */
 function printTex(base, draw, w = 512, h = 256, repeat) { return canvasTex(w, h, (x, W, H) => { x.fillStyle = base; x.fillRect(0, 0, W, H); if (draw) draw(x, W, H); }, repeat ? { repeat } : {}); }
-const coinDraw = (x, cx, cy, r, sign = '£') => {
-  x.fillStyle = '#fbbf24'; x.beginPath(); x.arc(cx, cy, r, 0, 7); x.fill();
-  x.strokeStyle = '#b45309'; x.lineWidth = r * 0.12; x.beginPath(); x.arc(cx, cy, r * 0.72, 0, 7); x.stroke();
-  x.fillStyle = '#92400e'; x.font = `800 ${r * 1.1}px 'DM Sans', Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(sign, cx, cy + r * 0.06);
-};
+const coinDraw = (x, cx, cy, r) => buckFace(x, cx, cy, r); // a Stash Buck
 const stripeDraw = (x, W, H) => { x.fillStyle = '#1e3a8a'; for (let y = H * 0.06; y < H; y += H / 5.2) x.fillRect(0, y, W, H / 14); };
 const flowerDraw = (x, W, H) => {
   const rnd = mulberry(7);
@@ -991,6 +995,30 @@ function drawLogo(x, cx, cy, s, o = {}) {
   x.restore();
 }
 const logoTex = (o = {}) => canvasTex(256, 256, (x, W, H) => { if (o.fill) { x.fillStyle = o.fill; x.fillRect(0, 0, W, H); } drawLogo(x, W / 2, H / 2, W * (o.size || 0.86), o); });
+// A Stash Buck's face: warm gold with the Stash mark struck into it (a darker cut with a light
+// lip under it, all in gold), so the mark reads as part of the metal, not a sticker on it.
+function buckFace(x, cx, cy, r) {
+  const g = x.createRadialGradient(cx - r * 0.25, cy - r * 0.35, r * 0.05, cx, cy, r);
+  g.addColorStop(0, '#fff1b8'); g.addColorStop(0.55, '#f5c542'); g.addColorStop(1, '#c48a14');
+  x.fillStyle = g; x.beginPath(); x.arc(cx, cy, r, 0, 7); x.fill();
+  x.strokeStyle = 'rgba(138,90,7,0.55)'; x.lineWidth = r * 0.07; x.beginPath(); x.arc(cx, cy, r * 0.84, 0, 7); x.stroke(); // the raised rim
+  x.strokeStyle = 'rgba(255,246,214,0.45)'; x.lineWidth = r * 0.03; x.beginPath(); x.arc(cx, cy, r * 0.9, Math.PI * 0.15, Math.PI * 0.85); x.stroke();
+  const s = r * 1.18, lip = 'rgba(255,248,222,0.6)', cut = '#8a5a07';
+  drawLogo(x, cx + r * 0.018, cy + r * 0.03, s, { fg: lip, dot: lip });
+  drawLogo(x, cx, cy, s, { fg: cut, dot: cut });
+}
+const buckFaceTex = canvasTex(256, 256, (x, W, H) => buckFace(x, W / 2, H / 2, W / 2));
+const buckFaceMat = new THREE.MeshPhysicalMaterial({ map: buckFaceTex, metalness: 0.75, roughness: 0.32, clearcoat: 0.35, clearcoatRoughness: 0.4 });
+// A Stash Buck facing +z: a gold edge and a round face each side, both upright (a cylinder's
+// own caps map their picture sideways, which is why the old coin's £ lay on its side).
+function buckMesh(r, depth, parent, part) {
+  const g = new THREE.Group(); if (parent) parent.add(g);
+  const edge = mesh(new THREE.CylinderGeometry(r, r, depth, 40), M.gold, g, part); edge.rotation.x = Math.PI / 2;
+  const front = mesh(new THREE.CircleGeometry(r * 0.998, 40), buckFaceMat, g, part); front.position.z = depth / 2 + 0.0006;
+  const back = mesh(new THREE.CircleGeometry(r * 0.998, 40), buckFaceMat, g, part); back.position.z = -depth / 2 - 0.0006; back.rotation.y = Math.PI;
+  front.castShadow = back.castShadow = false;
+  return g;
+}
 // a round or square badge with the mark, facing +z
 function logoBadge(parent, size, o = {}) {
   const m = new THREE.Mesh(o.round ? new THREE.CircleGeometry(size / 2, 40) : new THREE.PlaneGeometry(size, size), new THREE.MeshPhysicalMaterial({ map: logoTex(o), transparent: !o.fill && !o.bg, roughness: o.roughness ?? 0.5, clearcoat: o.clearcoat ?? 0.3, alphaTest: 0.05 }));
@@ -1242,7 +1270,7 @@ const BUILD = {
     const straw = mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.38, 14), col('#f472b6', { roughness: 0.3 }), g, 'item'); straw.position.set(0.025, 0.19, 0); straw.rotation.z = -0.16;
     return g;
   },
-  coin: () => { const g = grp(null, 0, 0, 0); g.userData.baseY = 0.11; const faceT = canvasTex(256, 256, (x, W, H) => { x.fillStyle = '#f5c542'; x.fillRect(0, 0, W, H); coinDraw(x, W / 2, H / 2, W * 0.46); }); const fm = new THREE.MeshPhysicalMaterial({ map: faceT, metalness: 0.9, roughness: 0.25, clearcoat: 0.6 }); const c = mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.034, 48), [M.gold, fm, fm], g, 'item'); c.rotation.x = Math.PI / 2; g.userData.sparkle = true; return g; },
+  coin: () => { const g = grp(null, 0, 0, 0); g.userData.baseY = 0.11; buckMesh(0.13, 0.034, g, 'item'); g.userData.sparkle = true; return g; }, // a Stash Buck
   // The string leans out from the hand so the balloon floats beside the head, never through it.
   balloon: () => {
     // a string of 10 links hanging off the fist, pulled up by the balloon and swung by Stash's moves (verlet)
@@ -1600,9 +1628,12 @@ const BUILD = {
   /* ---- new neck things (bodyG) ---- */
   medal: () => {
     const g = grp(null);
-    [-1, 1].forEach((s) => { const r = soft(mesh(new RoundedBoxGeometry(0.07, 0.26, 0.012, 2, 0.004), col(s < 0 ? '#2563eb' : '#dc2626', { roughness: 0.6 }), g, 'item')); r.position.set(s * 0.055, 0.6, surfZ(BODY, BODY_R, s * 0.055, 0.6 - BODY_Y) + 0.012); r.rotation.z = s * 0.38; }); // up round the neck, under the head
+    [-1, 1].forEach((s) => { const r = soft(mesh(new RoundedBoxGeometry(0.07, 0.26, 0.012, 2, 0.004), col(s < 0 ? '#2563eb' : '#dc2626', { roughness: 0.6 }), g, 'item')); r.position.set(s * 0.055, 0.6, surfZ(BODY, BODY_R, s * 0.055, 0.6 - BODY_Y) + 0.012); r.rotation.z = -s * 0.38; }); // a V: they meet at the medal and part up round the neck, under the head
     const faceT = canvasTex(256, 256, (x, W, H) => { const gr = x.createRadialGradient(W * 0.4, H * 0.35, 10, W / 2, H / 2, W / 2); gr.addColorStop(0, '#fff3c4'); gr.addColorStop(0.6, '#f5c542'); gr.addColorStop(1, '#b7791f'); x.fillStyle = gr; x.fillRect(0, 0, W, H); x.fillStyle = '#7c4a03'; x.font = `800 ${H * 0.55}px -apple-system, Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('1', W / 2, H * 0.54); });
-    const disc = firm(mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.02, 40), [M.gold, new THREE.MeshPhysicalMaterial({ map: faceT, metalness: 0.8, roughness: 0.25, clearcoat: 0.7 }), M.gold], g, 'item')); disc.rotation.x = Math.PI / 2; disc.position.set(0, 0.47, surfZ(BODY, BODY_R, 0, 0.47 - BODY_Y) + 0.03);
+    // a gold edge with a round face in front, so the 1 stands upright (a cylinder's own cap turned it on its side)
+    const disc = firm(grp(g, 0, 0.47, surfZ(BODY, BODY_R, 0, 0.47 - BODY_Y) + 0.03));
+    mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.02, 40), M.gold, disc, 'item').rotation.x = Math.PI / 2;
+    mesh(new THREE.CircleGeometry(0.0848, 40), new THREE.MeshPhysicalMaterial({ map: faceT, metalness: 0.75, roughness: 0.3, clearcoat: 0.5 }), disc, 'item').position.z = 0.0106;
     g.userData.sparkle = true; return g;
   },
   pearls: () => {
@@ -1935,10 +1966,9 @@ function updateParts(dt) {
   }
 }
 const coins = [];
-const coinGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.018, 28);
 function popCoin(from, n = 1, spread = 1) {
   for (let i = 0; i < n; i++) {
-    const m = new THREE.Mesh(coinGeo, M.gold); m.castShadow = true; m.position.copy(from); scene.add(m);
+    const m = buckMesh(0.07, 0.018, scene); m.position.copy(from); m.traverse((o) => { o.userData.noHit = true; });
     coins.push({ m, v: new THREE.Vector3(rand(-0.5, 0.5) * spread, rand(2.0, 2.8), rand(0.4, 0.9)), w: new THREE.Vector3(rand(4, 9), rand(-3, 3), rand(-2, 2)), age: 0, bounced: 0 });
   }
 }
@@ -2001,7 +2031,7 @@ function firstTouch() { if (touched) return; touched = true; audio(); }
    Animation state
    ===================================================================== */
 const anim = { t: 0, blink: 0, nextBlink: 2, look: new THREE.Vector2(), lookTarget: new THREE.Vector2(), lastPointer: -10, nextWander: 1,
-  squint: 0, dizzy: 0, taps: [], spin: 0, bounceY: 0, bounceV: 0, scale: STAGE_SCALE.grown, scaleV: 0, crt: 0, crtOn: false, boot: 0, charge: 0, plant: 0, plantWiggle: 0, deadAt: -1, lean: 0, flicker: 1, nextZ: 0, nextSpark: 0, nextCheer: 0, hoverY: 0, glitchJit: 0, sparkle: 0, flash: 0, surprise: 0, idleFace: null, idleFaceT: 0, nextIdle: 7, wave: 0, paused: false };
+  squint: 0, dizzy: 0, taps: [], spin: 0, bounceY: 0, bounceV: 0, scale: STAGE_SCALE.grown, scaleV: 0, crt: 0, crtOn: false, boot: 0, charge: 0, plant: 0, plantWiggle: 0, deadAt: -1, lean: 0, flicker: 1, nextZ: 0, nextSpark: 0, nextCheer: 0, hoverY: 0, glitchJit: 0, sparkle: 0, flash: 0, surprise: 0, idleFace: null, idleFaceT: 0, nextIdle: 7, wave: 0, paused: false, dizzyAt: -99, madUntil: 0 };
 const ARM_KEYS = ['lz', 'lx', 'lez', 'lex', 'rz', 'rx', 'rez', 'rex'];
 const arms = { lz: -0.38, lx: 0, lez: 0.18, lex: -0.1, rz: 0.38, rx: 0, rez: -0.18, rex: -0.1 };
 const armV = {}; // arm speeds, for the spring
@@ -2981,6 +3011,20 @@ function wakeUp() {
   return true;
 }
 
+// Dressing up at night. The host says when its Dress up tab is open: Stash gets out of bed to be
+// dressed (that isn't waking it, so nothing is remembered and it goes back to bed when you're done)
+// and stays up, tired and yawning, until you leave the tab. Without this every try-on got it up and
+// the next bedtime check put it straight back to bed.
+let dressing = false;
+function setDressing(on) {
+  if (dressing === on) return;
+  dressing = on; nextBedCheck = 0;
+  if (!on) return;
+  anim.nextIdle = Math.min(anim.nextIdle, 4); // a first yawn soon
+  if (!asleep()) return;
+  if (reduceMotion) { endAction(true); emitHost('bedtime', { asleep: false, wokeAt }); return; }
+  act.name = 'wake'; act.t = 0; act.dur = ACTIONS.wake.dur; act.fired = {}; act.duvetPull = null; // up it gets, yawning
+}
 // Morning. Only when the clock crosses 06:00 while Stash is still in bed: it gets up on its own,
 // drinks a coffee and throws the cup in the bin, and that is what wakes it up. A tap at night,
 // or opening the app later in the day, never plays it.
@@ -3073,7 +3117,7 @@ function updateMorning(dt) {
 // up over Stash and settles with a little overshoot instead of sliding linearly.
 const bedDuvet = { k: 1, v: 0 };
 // Checked every few seconds: past bedtime, idle and not woken tonight, Stash goes to bed.
-let nextBedCheck = 0, hostAt = null;
+let nextBedCheck = 0, hostAt = null, lastNight = null;
 function updateBedtime(dt, t) {
   // while in bed: the bed rises out of the floor, the duvet is pulled up or kicked off, and breathes
   if (bedKit.visible) {
@@ -3107,11 +3151,13 @@ function updateBedtime(dt, t) {
   updateMorning(dt);
   if (t < nextBedCheck) return;
   nextBedCheck = t + 5;
+  const night = isBedtime();
+  if (night !== lastNight) { lastNight = night; emitHost('night', { on: night }); } // so the host can offer "put to bed"
   if (asleep() && !isBedtime()) { startMorning(); return; } // 06:00 came round while it slept
   // Wait for the host's first word (its status and when Stash was last woken) before deciding; the
   // playground sends none, so after a moment it goes ahead without. Asleep on open: no climbing in.
   if (hostAt === null && t < 1.2) { nextBedCheck = 0; return; }
-  if (isBedtime() && !wokenTonight() && state.life === 'ok' && !act.name && !sizeReveal && !anim.kit) goToBed(t - (hostAt ?? 0) < 1.5);
+  if (isBedtime() && !wokenTonight() && !dressing && state.life === 'ok' && !act.name && !sizeReveal && !anim.kit) goToBed(t - (hostAt ?? 0) < 1.5);
 }
 // Where a sleeper is in its breath: 0 the snore, rising to 1 just before the next.
 const snorePhase = (t) => ((t + SNORE_S * 0.25) / SNORE_S) % 1;
@@ -3449,7 +3495,13 @@ function react(part, point) {
   const now = anim.t; anim.taps = anim.taps.filter((x) => now - x < 2.2); anim.taps.push(now);
   if (L === 'dead') { anim.plantWiggle = 1; tone(220, 0.4, { vol: 0.05, slide: 0.8 }); return; }
   if (inBed()) { wakeUp(); return; } // a tap wakes it (and a tap while it wakes does nothing more)
-  if (anim.taps.length >= 5 && L !== 'critical') { anim.taps = []; anim.spin = 1; anim.dizzy = 1.8; SFX.whoosh(); setTimeout(() => SFX.giggle(), 500); return; }
+  // Too many taps: first it gets dizzy, and if you keep going it gets cross ("Stop!") and stops enjoying it.
+  if (now < anim.madUntil) { anim.bounceV += 0.4; SFX.grr(); anim.taps = []; return; }
+  if (L !== 'critical' && now - anim.dizzyAt < 6) { // still reeling: more taps only make it worse, and three is too many
+    if (anim.taps.length >= 3) { getMad(); return; }
+    anim.dizzy = Math.max(anim.dizzy, 1.2); anim.spin = Math.max(anim.spin, 0.5); anim.bounceV += 0.3; SFX.whoosh(); return;
+  }
+  if (anim.taps.length >= 5 && L !== 'critical') { anim.taps = []; anim.dizzyAt = now; anim.spin = 1; anim.dizzy = 1.8; SFX.whoosh(); setTimeout(() => SFX.giggle(), 500); emitHost('annoyed', { level: 1 }); return; }
   if (L === 'critical') { sparks(10); SFX.zap(); anim.bounceV += 0.6; return; }
   if (L === 'glitch') { anim.glitchJit = rand(-0.2, 0.2); SFX.zap(); return; }
   if (L === 'low') { anim.squint = 0.6; SFX.snore(); return; }
@@ -3469,6 +3521,25 @@ function react(part, point) {
   anim.squint = 1.1; anim.bounceV += 1.5; SFX.boop();
   const c = new THREE.Vector3(); headG.getWorldPosition(c);
   for (let i = 0; i < 5; i++) emit('heart', c.clone().add(new THREE.Vector3(rand(-0.5, 0.5), rand(0.1, 0.5), 0.5)), { v: new THREE.Vector3(rand(-0.3, 0.3), rand(0.7, 1.2), 0.1), size: rand(0.1, 0.17), life: rand(1, 1.5), wob: 0.4 });
+}
+function getMad() {
+  anim.taps = []; anim.dizzy = 0; anim.spin = 0; anim.squint = 0; anim.surprise = 0; anim.idleFaceT = 0; anim.dizzyAt = -99; anim.madUntil = anim.t + 4;
+  startAction('stomp', true); // fists out, a stamp, steam: the angry face
+  emitHost('annoyed', { level: 2 }); // the host says "Stop!" in the user's language (FX.shout)
+}
+// Words over Stash's head for a moment (the host sends them already translated).
+function shoutText(text) {
+  if (!text || widget.on) return;
+  const p = new THREE.Vector3(); headG.getWorldPosition(p);
+  const tex = canvasTex(512, 160, (x, W, H) => {
+    rr(x, 8, 8, W - 16, H - 40, 44); x.fillStyle = '#ffffff'; x.fill();
+    x.beginPath(); x.moveTo(W * 0.3, H - 34); x.lineTo(W * 0.24, H - 4); x.lineTo(W * 0.42, H - 34); x.fill(); // the tail
+    x.font = `800 ${H * 0.42}px -apple-system, 'Helvetica Neue', Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillStyle = '#dc2626'; x.fillText(String(text).slice(0, 18), W / 2, (H - 32) / 2 + 6);
+  });
+  TEX._shout = tex; emit('_shout', p.add(new THREE.Vector3(0.6, 0.42, 0.6)), { v: new THREE.Vector3(0, 0.08, 0), size: 0.25, aspect: 3.2, life: 2.2 }); // by the top of the head, never off the edge
+  const last = parts[parts.length - 1];
+  if (last) { last.s.userData.noGlow = true; last.s.material.depthTest = false; last.s.renderOrder = 10; } // words, not light: no halo, and never behind a hat
 }
 function isHeldPart(point) { const it = state._held && built.get(state._held); if (!it) return false; it.getWorldPosition(tmpV); return tmpV.distanceTo(point) < 0.45; }
 function sparks(n) { const p = new THREE.Vector3(); pods[1].getWorldPosition(p); for (let i = 0; i < n; i++) emit('spark', p.clone().add(new THREE.Vector3(0.06, 0.05, 0.05)), { v: new THREE.Vector3(rand(0.2, 1.4), rand(0.4, 1.6), rand(-0.4, 0.6)), g: 4, size: rand(0.04, 0.09), life: rand(0.35, 0.7), add: true }); }
@@ -3511,7 +3582,7 @@ const stoneDark = phys('#69727f', { roughness: 0.96, clearcoat: 0 });
   };
   tomb.flowers = [flower(-0.2, 0.62, '#f9a8d4', 0.2), flower(0.06, 0.74, '#fef3c7', 0.16), flower(0.24, 0.58, '#c4b5fd', 0.22)];
   // the coin it loved, leaning on the stone
-  const coin = mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.022, 28), M.gold, tombG, 'tomb'); coin.rotation.set(Math.PI / 2 - 0.35, 0, 0.1); coin.position.set(0.3, 0.2, TOMB_D / 2 + 0.06);
+  const coin = buckMesh(0.09, 0.022, tombG, 'tomb'); coin.rotation.set(-0.35, 0, 0.1); coin.position.set(0.3, 0.2, TOMB_D / 2 + 0.06);
   // a candle
   const candle = mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.16, 16), col('#f8fafc', { roughness: 0.6 }), tombG, 'tomb'); candle.position.set(-0.36, 0.2, TOMB_D / 2 + 0.12);
   tomb.flame = mesh(new THREE.SphereGeometry(0.025, 12, 8), glowMat('#fbbf24', 2.4), tombG); tomb.flame.position.set(-0.36, 0.31, TOMB_D / 2 + 0.12); tomb.flame.scale.set(1, 1.7, 1);
@@ -3680,7 +3751,12 @@ function update(dt) {
   anim.nextIdle -= dt;
   if (anim.nextIdle <= 0 && !inBed()) {
     anim.nextIdle = rand(8, 15);
-    if (L === 'ok' && state.mood === 'angry' && !reduceMotion && stage !== 'baby' && !act.name) startAction(Math.random() < 0.6 ? 'stomp' : pick(idleActions()));
+    const upLate = L === 'ok' && isLate() && !reduceMotion && !act.name && !widget.on;
+    if (upLate && Math.random() < (dressing ? 0.8 : 0.5)) { // up late (or being dressed at night): it yawns and nods off
+      anim.nextIdle = rand(5, 9);
+      if (stage === 'baby') { anim.idleFace = 'yawn'; anim.idleFaceT = 1.6; SFX.yawn(); } // no arms to stretch
+      else startAction(Math.random() < 0.65 ? 'stretch' : 'nod');
+    } else if (L === 'ok' && state.mood === 'angry' && !reduceMotion && stage !== 'baby' && !act.name) startAction(Math.random() < 0.6 ? 'stomp' : pick(idleActions()));
     else if (L === 'ok' && state.mood === 'happy' && !reduceMotion) {
       const r = Math.random();
       if (stage !== 'baby' && !act.name && r < 0.55) startAction(pick(idleActions()));
@@ -3817,7 +3893,7 @@ function update(dt) {
   halo.material.color.copy(ledCol); halo.material.opacity = (L === 'low' ? 0.4 : 0.9) + anim.flash * 0.6; halo.scale.setScalar(0.5 + Math.sin(t * 3) * 0.04 + anim.flash * 0.5);
   chestHalo.material.color.copy(ledCol); chestHalo.material.opacity = dead ? 0 : 0.7; chestHalo.visible = !dead;
   ledLight.color.copy(ledCol); ledLight.intensity = dead ? 0 : (L === 'low' ? 0.35 : 0.9) * (L === 'critical' ? anim.flicker : 1);
-  screenMat.emissiveIntensity = dead ? 0.6 : (L === 'low' ? 0.85 : 1.3);
+  screenMat.emissiveIntensity = dead ? 0.6 : (L === 'low' ? 0.85 : 1.3); screenGlowMat.color.setScalar(screenMat.emissiveIntensity / 1.3); // the glow dims with it
 
   // face
   const fp = faceParams(t);
@@ -4708,6 +4784,7 @@ const FX = {
   act: (o) => o && startAction(o.action, true),
   shake: () => { anim.bounceV += 0.5; tone(300, 0.12, { type: 'triangle', vol: 0.05, slide: 0.7 }); },
   talk: (o) => botTalk(o), // Stash Bot says something (Gravestone section)
+  shout: (o) => shoutText(o && o.text), // "Stop!" after too many taps, in the user's language
 };
 function handle(msg) {
   if (!msg || typeof msg !== 'object') return;
@@ -4719,6 +4796,7 @@ function handle(msg) {
     case 'sizeReveal': revealSize(msg); break;
     case 'reducedMotion': reduceMotion = !!msg.on; break;
     case 'focus': focusOn(msg.kind || 'all'); break;
+    case 'dressing': setDressing(!!msg.on); break; // the Dress up tab is open (Bedtime)
     case 'fx': // asleep, the app's own reactions (a habit, a mood, points) wait; only what you do wakes it
       if (sizeReveal || !FX[msg.name] || (asleep() && !WAKING_FX.has(msg.name))) break;
       if (asleep()) { markWoken(); endAction(true); }
@@ -4726,7 +4804,7 @@ function handle(msg) {
     case 'clock': clockHour = Number.isInteger(msg.hour) && msg.hour >= 0 && msg.hour < 24 ? msg.hour : null; nextBedCheck = 0; break;
     case 'bedtime': // the host's memory of when Stash was woken, or a request (playground) to sleep or wake
       if (Number.isFinite(msg.wokeAt)) { wokeAt = msg.wokeAt; if (asleep() && wokenTonight()) endAction(true); } // already woken tonight: no bed
-      if (msg.asleep === true) goToBed(!!msg.instant); else if (msg.asleep === false) wakeUp();
+      if (msg.asleep === true) { if (msg.tuck) wokeAt = null; goToBed(!!msg.instant); } else if (msg.asleep === false) wakeUp(); // tuck: put back to bed by you, so it sleeps the rest of the night
       break;
     case 'sound': soundOn = !!msg.on; if (soundOn) SFX.pick(); break;
     case 'tomb': setTomb(msg.tomb); break;

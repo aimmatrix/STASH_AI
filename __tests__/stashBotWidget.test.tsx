@@ -165,7 +165,7 @@ describe('StashBotWidget', () => {
 
     it('capped for today: a status line without a button, and the hello reactions', async () => {
         await mount(pet({ loggedToday: false }));
-        expect(screen.getByText('Log today’s spending to earn 10 points.')).toBeTruthy();
+        expect(screen.getByText('Log today’s spending to earn 10 Stash Bucks.')).toBeTruthy();
         expect(screen.queryByTestId('stash-bot-widget-cta')).toBeNull();
         act(() => mockViewport.enter(true));
         expect(flatPlayed()).toEqual(['peekIn']);

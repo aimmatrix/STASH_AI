@@ -2028,7 +2028,9 @@
             "daily_log",
             "goal_deposit",
             "week_under_budget",
-            "pro_daily"
+            "pro_daily",
+            "daily_goal",
+            "weekly_goal"
           ]
         }
       },

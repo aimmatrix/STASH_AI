@@ -24,6 +24,7 @@ jest.mock('../lib/stashPet/demoServer', () => ({ STASH_PET_DEMO: false }));
 jest.mock('../lib/stashPet/api', () => ({
     syncStashPet: () => mockSync(),
     fetchStashPrices: async () => null,
+    fetchStashGoals: async () => null, // goals not live: the screen shows the old earn rows
     stashGym: () => mockGym(),
 }));
 import { useStashPet } from '../hooks/useStashPet';
