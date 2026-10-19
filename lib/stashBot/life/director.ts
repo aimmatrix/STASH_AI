@@ -94,6 +94,7 @@ export class Director {
     private speech: SpeechBudget;
     private offlineSaid = false;
     private lastSuccessAt = -Infinity;
+    private lastTickAt: number;
     readonly log: LogEntry[] = [];
 
     constructor(private o: DirectorOptions) {
@@ -106,6 +107,7 @@ export class Director {
         this.speech = new SpeechBudget(prefers(this.memory, 'less_chat', now));
         this.nextIdleAt = now + this.rng.range(8_000, 20_000); // the first idea comes a little sooner
         this.nextGlanceAt = now + this.rng.range(...GLANCE);
+        this.lastTickAt = now;
     }
 
     // ── reading ────────────────────────────────────────────────────────────────
@@ -140,7 +142,7 @@ export class Director {
         if (e.kind === 'focus') {
             if (e.on) this.focus.add(e.why); else this.focus.delete(e.why);
             if (e.on && this.current && this.current.def.interruptible) this.stop('focus');
-            if (e.on) this.attend('down', 2500, `stepping back: ${e.why}`);
+            if (e.on && e.why !== 'sheet') this.attend('down', 2500, `stepping back: ${e.why}`);
         }
         if (e.kind === 'tap' || e.kind === 'pat') {
             this.life = nudge(this.life, { stimulation: 0.12, curiosity: -0.05 }, now);
@@ -178,8 +180,9 @@ export class Director {
             this.finish(false);
         }
         this.life = settleTone(decay(this.life, now), { night: this.ctx.night, attentive: this.focus.size > 0 }, now);
-        // being up and about slowly uses a little energy
-        if (this.ctx.visible) this.life = nudge(this.life, { energy: -0.0004 }, now);
+        // being up and about uses a little energy: per minute visible, however often tick is called
+        if (this.ctx.visible) this.life = nudge(this.life, { energy: -0.004 * Math.min(5, (now - this.lastTickAt) / 60_000) }, now);
+        this.lastTickAt = now;
         this.pump();
     }
 
@@ -188,7 +191,9 @@ export class Director {
     private pump(): void {
         const now = this.now();
         if (!this.ctx.visible) return;
-        for (const { e, n } of this.inbox.take(now)) {
+        // while a task needs the screen, celebrations wait (they keep until it closes, or expire)
+        const busy = this.criticalFocus();
+        for (const { e, n } of this.inbox.take(now, (e) => !busy || e.kind === 'focus' || e.kind === 'offline' || e.kind === 'preference' || e.kind === 'tap' || e.kind === 'pat')) {
             const reaction = this.react(e, n, now);
             if (reaction) this.offer(reaction);
         }
@@ -296,6 +301,12 @@ export class Director {
         return this.canAct() && this.focus.size === 0 && this.o.placement === 'room' && this.queue.length === 0;
     }
 
+    /** Anything but browsing a sheet (Dress up) needs him out of the way entirely. */
+    private criticalFocus(): boolean {
+        for (const why of this.focus) if (why !== 'sheet') return true;
+        return false;
+    }
+
     private canAct(): boolean {
         return this.ctx.visible && this.ctx.battery === 'ok' && !this.ctx.asleep;
     }
@@ -344,9 +355,15 @@ export class Director {
             return;
         }
         const why = `idle: ${pick} (${scored.slice(0, 3).map((x) => `${x.b} ${x.s.toFixed(2)}`).join(', ')}; rest ${rest.toFixed(2)})`;
-        const cmd = pick === 'coinBalance' ? this.coinCommand(false, why) : this.command(pick, {}, why);
+        const cmd = pick === 'coinBalance' ? this.coinCommand(false, why) : this.command(pick, this.idleParams(pick), why);
         if (cmd) this.start(cmd, 10);
         this.nextIdleAt = now + this.rng.range(...IDLE_ROOM) * (1 + c.stimulation) * quiet;
+    }
+
+    /** What the scene needs to know to play an idle behaviour well (how good his wave is). */
+    private idleParams(b: LifeBehaviour): CommandParams {
+        if (b === 'practiceWave') return { skill: round2(this.memory.tricks.wave.skill) };
+        return {};
     }
 
     /** A small look somewhere: eyes lead, the scene lets the head follow. */
@@ -413,6 +430,8 @@ export class Director {
     }
 
     private offer(q: Queued): void {
+        // a task that needs the screen (a form error, a keyboard, a purchase in flight): reactions wait it out
+        if (this.criticalFocus()) { this.note('skip', `${q.label}: a task is on screen`); return; }
         const cur = this.current;
         if (!cur) { const cmd = q.make(); if (cmd) this.start(cmd, q.priority); return; }
         if (q.priority > cur.priority && cur.def.interruptible) {
@@ -493,6 +512,22 @@ export class Director {
         this.log.push({ at: this.now(), kind, text });
         if (this.log.length > 200) this.log.splice(0, this.log.length - 200);
     }
+
+    /** Development only (the playground): play this behaviour now, through the normal checks. */
+    debugPlay(behaviour: LifeBehaviour): boolean {
+        if (this.current) this.stop('playground');
+        const P: Partial<Record<LifeBehaviour, CommandParams>> = {
+            goalCheer: { size: 'medium' }, inspectItem: { slot: 'hat', target: 'hat' }, expenseNod: { n: 1 },
+            greet: { style: this.memory.signature ?? 'wave', skill: round2(this.memory.tricks.wave.skill) },
+        };
+        const cmd = behaviour === 'coinBalance' ? this.coinCommand(false, 'playground') : this.command(behaviour, P[behaviour] ?? this.idleParams(behaviour), 'playground');
+        if (!cmd) return false;
+        this.start(cmd, 20);
+        return true;
+    }
+
+    /** Development only: the next idle choice (or a waiting project) happens now. */
+    debugIdleNow(): void { this.nextIdleAt = this.now(); if (this.resumeAt !== null) this.resumeAt = this.now(); }
 
     /** Forget what he learned (Stash screen, "Reset what Stash Bot learned"). His soul's memories are untouched. */
     reset(): void {

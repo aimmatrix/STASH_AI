@@ -13,6 +13,8 @@
 // Goals (lib/stashPet/goals.ts): one goal a day that changes every day, most of them
 // needing no spending, and goals for the week. At night Stash Bot is in bed: Dress up
 // gets it up (tired and yawning) and Today can put it back to bed.
+// What Stash Bot does from moment to moment (noticing you, his coin project, reacting to a
+// try-on or a goal) is chosen by his director (hooks/useStashBotLife.ts, lib/stashBot/life).
 
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
@@ -24,9 +26,11 @@ import { SvgXml } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Pressable } from '../components/Pressable';
 import { Disclosure } from '../components/ui/Disclosure';
+import { LifeSettings } from '../components/stashBot/LifeSettings';
 import { Text } from '../components/Text';
 import { canShowStash3D, StashScene, type StashSceneHandle, type StashSceneEvent } from '../components/stashPet/StashScene';
 import { useStashBot, type BotSay } from '../hooks/useStashBot';
+import { useStashBotLife, type LifeLine } from '../hooks/useStashBotLife';
 import { useStashPet } from '../hooks/useStashPet';
 import { useProStatus } from '../context/ProStatusContext';
 import { canUseStashBot } from '../lib/stashBot/access';
@@ -56,7 +60,6 @@ import {
     withoutProPieces,
     type StashCatalogItem,
     type StashLook,
-    type StashMood,
     type StashSlot,
 } from '../lib/stashPet/catalog';
 import { BODY_SIZES, FITNESS_STEP, MAX_DAILY_WORKOUTS, bodyFromHabits, bodySizeTarget, budgetMood, GYM_COST, habitLines, habitReaction, moodFromHabits, WORKOUTS, type HabitLine, type StashWorkout } from '../lib/stashPet/habits';
@@ -167,7 +170,6 @@ function StashScreenContent() {
     const [, setThumbTick] = useState(0);
     const [draft, setDraft] = useState<StashLook | null>(null);
     const [lastChange, setLastChange] = useState<{ slot: string | null; kind: string | null }>({ slot: null, kind: null });
-    const [mood, setMood] = useState<StashMood>('happy');
     const [toast, setToast] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [sound, setSound] = useState(true);
@@ -231,8 +233,25 @@ function StashScreenContent() {
         if (tabRef.current !== 'today') showToast(say.text); // on Today it is in the bubble
         AccessibilityInfo.announceForAccessibility(say.text);
     }, [showToast]);
-    const bot = useStashBot(state, onSay);
+    // ── his life: what he does from moment to moment (lib/stashBot/life) ──────
+    const [sceneReady, setSceneReady] = useState(() => !canShowStash3D());
+    const lastAnnounce = useRef(0);
+    const onLifeLine = useCallback((l: LifeLine) => {
+        setQuickSay({ text: l.text, at: l.at });
+        if (tabRef.current !== 'today') showToast(l.text);
+        // spoken reactions only, and not too often for a screen reader
+        if (l.at - lastAnnounce.current > 10_000) { lastAnnounce.current = l.at; AccessibilityInfo.announceForAccessibility(l.text); }
+    }, [showToast]);
+    const botLife = useStashBotLife({
+        scene, enabled: !!state && !state.dead, sceneReady,
+        stage: state?.stage ?? 'baby', battery: state?.life ?? 'ok',
+        onLine: onLifeLine,
+    });
+    const bot = useStashBot(state, onSay, { contextVersion: botLife.contextVersion, calm: true });
     pitchRef.current = bot.soul?.pitch ?? 1;
+    const soulDials = bot.soul ? { cute: bot.soul.cute, drama: bot.soul.drama, sass: bot.soul.sass, moody: bot.soul.moody } : null;
+    const lifeIngest = botLife.ingest;
+    useEffect(() => { if (soulDials) botLife.setSoul(soulDials); }, [soulDials?.cute, soulDials?.drama, soulDials?.sass, soulDials?.moody]); // eslint-disable-line react-hooks/exhaustive-deps
     const recordRef = useRef(bot.record);
     recordRef.current = bot.record;
     const rec = useCallback<typeof bot.record>((kind, extra) => recordRef.current(kind, extra), []);
@@ -258,6 +277,18 @@ function StashScreenContent() {
             else if (e.reason === 'goal_deposit') rec('goal');
             else if (e.reason === 'week_under_budget') rec('week_good');
         });
+        // His life notices payouts the server confirmed. The lifetime total only grows with a payout,
+        // so it keys each one: the same sync seen twice is celebrated once.
+        state.events.forEach((e) => {
+            if (e.reason === 'goal_deposit') lifeIngest({ kind: 'goal_deposit', id: `pet:goal:${state.lifetime}` });
+            else if (e.reason === 'week_under_budget') lifeIngest({ kind: 'week_good', id: `pet:week:${state.lifetime}` });
+            else if (e.reason === 'daily_log') lifeIngest({ kind: 'expense_saved', id: `pet:log:${state.today ?? state.lifetime}`, source: 'live' });
+        });
+        if (!state.dead) {
+            const mood = budgetMood(state.habits);
+            lifeIngest({ kind: 'budget', level: mood === 'over' ? 'over' : mood === 'close' ? 'near' : 'ok' });
+        }
+        if (previous && previous.stage !== state.stage && state.lifetime > previous.lifetime) lifeIngest({ kind: 'grew', stage: state.stage });
         const draining = state.life === 'low' || state.life === 'glitch' || state.life === 'critical';
         if (draining && (!opened.current || (previous && previous.life !== state.life))) rec('battery', { what: state.life, n: state.daysSinceLog });
         if (previous && previous.stage !== state.stage && state.lifetime > previous.lifetime) rec('grew', { what: STAGE_NAMES[state.stage] });
@@ -269,13 +300,12 @@ function StashScreenContent() {
         if (!opened.current) {
             opened.current = true;
             track('stash_opened', { stage: state.stage, battery: state.life, points: Math.min(state.balance, 1000000), first: state.created });
-            if (!sizeReveal && !state.dead && budgetMood(state.habits) === 'over') setTimeout(() => scene.current?.fx('cross'), 1400); // it lets you know
+            // Over budget used to get a cross stomp here; his life answers it calmly instead (attentive, one factual line).
         }
         const reaction = !sizeReveal && !state.dead && !state.created ? habitReaction(previous?.habits ?? null, state.habits) : null;
         if (reaction) setTimeout(() => scene.current?.fx(reaction), 2600);
         if (state.created) {
-            showToast(t('Meet Stash Bot. Keep it alive by logging. If it dies, it’s gone for good.'));
-            setTimeout(() => scene.current?.fx('wave'), 900);
+            showToast(t('Meet Stash Bot. Keep it alive by logging. If it dies, it’s gone for good.')); // his first hello is his life's greeting
         } else if (state.earned > 0 && !sizeReveal) {
             const reasons: Record<string, string> = {
                 daily_log: t('+{n} for logging your spending'),
@@ -288,12 +318,7 @@ function StashScreenContent() {
             const top = state.events.find((e) => e.reason !== 'welcome');
             showToast(top ? fillTokens(reasons[top.reason] ?? t('+{n} Stash Bucks'), { '{n}': String(state.earned) }) : fillTokens(t('+{n} Stash Bucks'), { '{n}': String(state.earned) }));
             setTimeout(() => scene.current?.fx('earn', { points: state.earned }), 700);
-            if (state.earned >= 20) setTimeout(() => scene.current?.fx('dance'), 2000); // a bigger payout gets a dance
-            // Hitting a goal or a good week is worth a proper cheer.
-            if (state.events.some((e) => e.reason === 'goal_deposit' || e.reason === 'week_under_budget')) {
-                setTimeout(() => setMood('cheer'), 1200);
-                setTimeout(() => setMood('happy'), 5200);
-            }
+            // A goal or a good week gets its celebration from his life (one, sized to the moment), not a second dance here.
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
             state.events.forEach((e) => track('stash_points_earned', { reason: e.reason, points: Math.min(e.points, 10000) }));
         }
@@ -356,8 +381,10 @@ function StashScreenContent() {
         else next.wear[item.kind as StashSlot] = look.wear[item.kind as StashSlot] === item.id ? null : item.id;
         setLastChange({ slot: SLOTS.some((s) => s.id === item.kind) ? item.kind : null, kind: item.kind });
         setDraft(next);
+        // trying something on (not owned, nothing spent): he looks at it, checks the fit
+        if (SLOTS.some((sl) => sl.id === item.kind) && next.wear[item.kind as StashSlot]) lifeIngest({ kind: 'outfit_preview', slot: item.kind, item: item.id });
         if (unownedPaidKeys(next, owned, priceOf).length === 0) { queueSave(next); rec('dress', { what: item.name }); void claimGoal('dress'); }
-    }, [state, dead, isPro, openPaywall, shareBot, minStageOf, stage, look, owned, priceOf, queueSave, showToast, rec, claimGoal]);
+    }, [state, dead, isPro, openPaywall, shareBot, minStageOf, stage, look, owned, priceOf, queueSave, showToast, rec, claimGoal, lifeIngest]);
 
     const onBuy = useCallback(async () => {
         if (!pendingItem || !state || busy) return;
@@ -381,9 +408,10 @@ function StashScreenContent() {
         scene.current?.fx('buy');
         showToast(fillTokens(t('{item} is yours.'), { '{item}': t(pendingItem.name) }));
         rec('gift', { what: pendingItem.name, n: price });
+        lifeIngest({ kind: 'purchase', item: pendingItem.id }); // only now that the server said yes
         const nowOwned = new Set([...owned, key]);
         if (unownedPaidKeys(look, nowOwned, priceOf).length === 0) { void saveLook(look); void claimGoal('dress'); }
-    }, [pendingItem, state, busy, priceOf, buy, stage, showToast, owned, look, saveLook, rec, claimGoal]);
+    }, [pendingItem, state, busy, priceOf, buy, stage, showToast, owned, look, saveLook, rec, claimGoal, lifeIngest]);
 
     const onReboot = useCallback(() => {
         if (!state || busy) return;
@@ -448,6 +476,8 @@ function StashScreenContent() {
     }, [router]);
 
     const onSceneEvent = useCallback((e: StashSceneEvent) => {
+        if (e.type === 'ready') setSceneReady(true);
+        if (botLife.onSceneEvent(e)) return; // his life's own messages (what he did, what he holds)
         if (e.type === 'tap') {
             if (!asleep && !dead) countTap(); // a tap while asleep wakes it: that one is remembered on its own
             if (!asleep && !dead && (e.part === 'pat' || e.part === 'head')) void claimGoal('pat');
@@ -476,8 +506,21 @@ function StashScreenContent() {
             if (tabRef.current !== 'today') showToast(text);
             AccessibilityInfo.announceForAccessibility(text);
         }
-    }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout, asleep, dead, countTap, rec, claimGoal, showToast]);
+    }, [acknowledgeSize, bodySize, sizeReveal?.id, finishWorkout, asleep, dead, countTap, rec, claimGoal, showToast, botLife]);
     useEffect(() => { if (!quickSay) return; const id = setTimeout(() => setQuickSay(null), 4500); return () => clearTimeout(id); }, [quickSay]);
+
+    // Tasks that need the screen: he steps back and saves his celebrations until they're done.
+    // Browsing Dress up only stops his wandering, so the close-up stays on him.
+    const focusNow = useRef<Record<string, boolean>>({});
+    const setFocus = useCallback((why: 'purchase' | 'reveal' | 'workout' | 'sheet', on: boolean) => {
+        if (!!focusNow.current[why] === on) return;
+        focusNow.current[why] = on;
+        lifeIngest({ kind: 'focus', on, why });
+    }, [lifeIngest]);
+    useEffect(() => { setFocus('purchase', busy); }, [busy, setFocus]);
+    useEffect(() => { setFocus('reveal', !!sizeReveal); }, [!!sizeReveal, setFocus]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { setFocus('workout', workingOut); }, [workingOut, setFocus]);
+    useEffect(() => { setFocus('sheet', tab === 'dress'); }, [tab, setFocus]);
 
     // At night Stash Bot gets out of bed to be dressed (tired and yawning) and goes back after.
     useEffect(() => { scene.current?.dressing(tab === 'dress'); }, [tab]);
@@ -527,8 +570,8 @@ function StashScreenContent() {
     const sceneH = tab === 'dress'
         ? Math.max(250, Math.min(height * 0.34, width * 0.9))
         : Math.max(300, Math.min(height * 0.44, width * 1.1));
-    // A moment (a cheer) wins, then how Stash Bot feels about you, then your habits.
-    const status = { stage, life, mood: dead ? 'happy' as const : mood !== 'happy' ? mood : botMood !== 'happy' ? botMood : moodFromHabits(habits) };
+    // How Stash Bot feels about you wins, then your habits. Celebrations are his life's own actions.
+    const status = { stage, life, mood: dead ? 'happy' as const : botMood !== 'happy' ? botMood : moodFromHabits(habits) };
     const battLine = state ? moodLine(state) : null;
     const topHabit = lines[0];
     const ml = asleep ? { tag: t('Asleep'), text: t('Shh… Stash Bot is asleep. Tap it to wake it up.'), tone: 'ok' as const } : battLine;
@@ -954,6 +997,7 @@ function StashScreenContent() {
                                                     <Text style={styles.rowNote} translate={false}>{bot.soul.voice === 'forming'
                                                         ? t('Every Stash Bot is different. This one is still working out who it is, from how you treat it and how you handle money.')
                                                         : fillTokens(t('Every Stash Bot is different. Yours became this from how you treat it: {voice}.'), { '{voice}': personalityName(bot.soul) })}</Text>
+                                                    <LifeSettings life={botLife} />
                                                 </View>
                                             ) : null}
                                         </View>

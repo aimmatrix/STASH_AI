@@ -85,11 +85,12 @@ export class Inbox {
 
     /**
      * Everything still worth answering, most important first (then oldest first). Events whose
-     * burst window is still open stay, so a burst is answered once, at its end.
+     * burst window is still open stay, so a burst is answered once, at its end; so do events
+     * `allow` holds back (they wait until allowed, or until they expire).
      */
-    take(now: number): Pending[] {
+    take(now: number, allow: (e: CompanionEvent) => boolean = () => true): Pending[] {
         this.waiting = this.waiting.filter((p) => now - p.e.at <= TTL_MS[p.e.kind]);
-        const ready = this.waiting.filter((p) => now - p.e.at >= settleMs(p.e.kind));
+        const ready = this.waiting.filter((p) => now - p.e.at >= settleMs(p.e.kind) && allow(p.e));
         this.waiting = this.waiting.filter((p) => !ready.includes(p));
         ready.forEach((p) => this.latest.set(topicOf(p.e), Math.max(this.latest.get(topicOf(p.e)) ?? -Infinity, p.e.at)));
         return ready.sort((a, b) => EVENT_PRIORITY[b.e.kind] - EVENT_PRIORITY[a.e.kind] || a.e.at - b.e.at);

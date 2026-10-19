@@ -191,6 +191,24 @@ describe('he knows when to be quiet', () => {
         expect(h.dos().length).toBeGreaterThan(0);
     });
 
+    it('lets a try-on through while the shop is open, but nothing through a form error', () => {
+        const h = harness();
+        h.event({ kind: 'focus', on: true, why: 'sheet' });
+        h.event({ kind: 'outfit_preview', slot: 'hat', item: 'crown' });
+        h.run(1000);
+        expect(h.dos().map((c) => c.behaviour)).toEqual(['inspectItem']);
+        h.run(10_000);
+        h.event({ kind: 'focus', on: true, why: 'form_error' });
+        h.event({ kind: 'outfit_preview', slot: 'hat', item: 'tophat' });
+        h.event({ kind: 'goal_progress', goalId: 'g', before: 0.4, after: 0.6 });
+        h.run(5000);
+        expect(h.dos()).toHaveLength(1);
+        // the goal waited: it is celebrated once the error is fixed
+        h.event({ kind: 'focus', on: false, why: 'form_error' });
+        h.run(1000);
+        expect(h.dos().filter((c) => c.behaviour === 'goalCheer')).toHaveLength(1);
+    });
+
     it('does nothing at all while hidden, and does not replay what he missed', () => {
         const h = harness();
         h.d.setContext({ visible: false });
@@ -379,5 +397,15 @@ describe('policy for the AI’s words', () => {
 describe('every behaviour is cosmetic', () => {
     it('has no row that can touch money', () => {
         Object.values(CATALOGUE).forEach((d) => expect(d.cosmetic).toBe(true));
+    });
+});
+
+describe('his energy', () => {
+    it('drains by the minute, not by how often the host ticks', () => {
+        const fast = harness(), slow = harness();
+        for (let i = 0; i < 600; i++) { fast.clock.advance(100); fast.d.tick(); } // 10 ticks a second
+        for (let i = 0; i < 60; i++) { slow.clock.advance(1000); slow.d.tick(); }
+        expect(fast.d.dials().energy).toBeCloseTo(slow.d.dials().energy, 3);
+        expect(fast.d.dials().energy).toBeGreaterThan(0.6);
     });
 });

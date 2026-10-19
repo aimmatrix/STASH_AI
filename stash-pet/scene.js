@@ -2045,7 +2045,7 @@ let faceKey = '';
 function setLookFromPointer(e) {
   const r = canvas.getBoundingClientRect();
   const nx = ((e.clientX - r.left) / r.width) * 2 - 1, ny = -((e.clientY - r.top) / r.height) * 2 + 1;
-  anim.lookTarget.set(clamp(nx * 1.2, -1, 1), clamp((ny - 0.15) * 1.2, -1, 1)); anim.lastPointer = anim.t;
+  anim.lookTarget.set(clamp(nx * 1.2, -1, 1), clamp((ny - 0.15) * 1.2, -1, 1)); anim.lastPointer = anim.t; anim.fingerAt = anim.t;
 }
 
 // Arm poses. z = shoulder out (left arm negative), x = forward (negative), lez/rez + lex/rex = elbow.
@@ -3554,6 +3554,7 @@ function onTap(e) {
 }
 function react(part, point) {
   const L = state.life; emitHost('tap', { part });
+  if (lifeMode.cmd && !LIFE_TAP_KEEPS.has(lifeMode.cmd.behaviour)) lifeEnd('interrupted'); // he stops to answer you; the director picks it up later
   const now = anim.t; anim.taps = anim.taps.filter((x) => now - x < 2.2); anim.taps.push(now);
   if (L === 'dead') { anim.plantWiggle = 1; tone(220, 0.4, { vol: 0.05, slide: 0.8 }); return; }
   if (inBed()) { wakeUp(); return; } // a tap wakes it (and a tap while it wakes does nothing more)
@@ -3811,7 +3812,7 @@ function update(dt) {
   if (anim.blinkT > 0) { anim.blinkT -= dt; anim.blink = Math.sin(clamp(1 - anim.blinkT / 0.16, 0, 1) * Math.PI); } else anim.blink = 0;
   // now and then a flash of personality, so Stash never feels frozen
   anim.nextIdle -= dt;
-  if (anim.nextIdle <= 0 && !inBed()) {
+  if (anim.nextIdle <= 0 && !inBed() && !lifeMode.on) { // in life mode the host's director chooses
     anim.nextIdle = rand(8, 15);
     const upLate = L === 'ok' && isLate() && !reduceMotion && !act.name && !widget.on;
     if (upLate && Math.random() < (dressing ? 0.8 : 0.5)) { // up late (or being dressed at night): it yawns and nods off
@@ -3967,6 +3968,7 @@ function update(dt) {
 
   // face
   const fp = faceParams(t);
+  if (lifeMode.on && fp.lx !== undefined) { fp.lx *= 1.9; fp.ly = (fp.ly || 0) * 2.2; } // in life mode the eyes lead clearly: further than the head turns
   if (fp.expr === 'munch') {
     const phase = clamp((act.t / act.dur - 0.30) / 0.12, 0, 3);
     fp.chew = reduceMotion ? 0 : Math.round(Math.sin(phase * Math.PI) ** 2 * 12) / 12;
@@ -4814,6 +4816,514 @@ frame = function widgetFrame(now) {
 };
 
 /* =====================================================================
+   Life mode. The host's director (lib/stashBot/life) decides what Stash
+   Bot does; the scene only acts it out. With life mode on, the scene stops
+   picking its own idle actions and its own wandering gaze.
+     host → scene  {type:'life', on}
+     host → scene  {type:'do', id, behaviour, params}
+     host → scene  {type:'cancel', id}
+     host → scene  {type:'attend', target, holdMs}   where the eyes go; the head follows
+     scene → host  {type:'did', id, behaviour, outcome, progress?, success?}
+                   exactly once per 'do': done, interrupted (a tap, another action),
+                   cancelled, or skipped (it can't, here and now)
+     scene → host  {type:'lifeFacts', held, hat, asleep, night}  when they change
+   Every behaviour reads as notice → orient → act → settle: the eyes move
+   first, the head follows, then the body. Props are put away however a
+   behaviour ends, except the coin, which he keeps in his hand when you
+   interrupt him so he can pick up where he left off. Reduced motion: the
+   face and light tell the same story, nothing moves.
+   ===================================================================== */
+const lifeMode = { on: false, cmd: null, gaze: null, factsKey: '', coinHeldUntil: 0 };
+const LIFE_TAP_KEEPS = new Set(['goalCheer', 'goalComplete']); // a celebration plays through a tap
+const LIFE_SCENE_ACTIONS = new Set(['stretch', 'sit', 'nod', 'dance', 'walk', 'sip', 'flip', 'tug', 'scroll', 'lick', 'shake', 'read', 'wrist']);
+const lifeLook = (x, y) => { anim.lookTarget.set(clamp(x, -1, 1), clamp(y, -1, 1)); anim.lastPointer = anim.t; };
+const lifeP = () => (lifeMode.cmd && lifeMode.cmd.params) || {};
+const phase = (s, a, b) => clamp((s - a) / (b - a), 0, 1); // 0 before a, 1 after b
+const inPhase = (s, a, b) => s >= a && s < b;
+
+// ── the toy coin: in his hand, on his head, or tumbling on the floor ─────────
+const LIFE_COIN_R = 0.1;
+const lifeCoin = buckMesh(LIFE_COIN_R, 0.022, null, 'item');
+lifeCoin.traverse((o) => { o.userData.noHit = true; });
+lifeCoin.visible = false; scene.add(lifeCoin);
+const coinPhys = { where: 'hidden', v: new THREE.Vector3(), spin: 0, from: new THREE.Vector3(), t: 0, dur: 0, to: null };
+const COIN_TOP = new THREE.Vector3(0.3, 0.54, 0.06); // on top of the head, beside the antenna (head space)
+function coinTopY() { const b = headWearBounds(); return b ? b.max.y - 0.03 : state.wear.hat ? 0.62 : 0.54; }
+function coinTo(where) {
+  coinPhys.where = where; lifeCoin.visible = where !== 'hidden';
+  if (where === 'hand') { setGrip(armR, 'pinch'); armR.holdFix.attach(lifeCoin); lifeCoin.position.set(0, 0.03, 0); lifeCoin.rotation.set(0, Math.PI / 2, 0); } // its face to the room, not its edge
+  else if (where === 'head') { headG.attach(lifeCoin); lifeCoin.position.set(COIN_TOP.x, coinTopY() + LIFE_COIN_R, COIN_TOP.z); lifeCoin.rotation.set(0, 0, 0); }
+  else if (where === 'free' || where === 'flying') scene.attach(lifeCoin);
+  else { if (lifeCoin.parent !== scene) scene.attach(lifeCoin); if (armR.grip.startsWith('pinch')) setGrip(armR, 'open'); }
+}
+/** Knock the coin off its perch: it tumbles, bounces and lies on the floor. */
+function coinDrop(side) {
+  coinTo('free');
+  coinPhys.v.set(0.55 * side, 0.7, 0.25); coinPhys.spin = 7 * side; coinPhys.bounced = 0;
+}
+/** The coin hops back to where it belongs (his hand, or a baby's head) along an arc. */
+function coinFly(to, dur = 0.45) {
+  lifeCoin.getWorldPosition(coinPhys.from); coinTo('flying');
+  coinPhys.t = 0; coinPhys.dur = dur; coinPhys.to = to; SFX.pick();
+}
+function coinTarget(to, out) {
+  if (to === 'hand') return armR.holdFix.getWorldPosition(out);
+  out.set(COIN_TOP.x, coinTopY() + LIFE_COIN_R, COIN_TOP.z); return headG.localToWorld(out);
+}
+const coinTmp = new THREE.Vector3();
+function updateCoin(dt) {
+  if (coinPhys.where === 'free') {
+    const p = lifeCoin.position, v = coinPhys.v;
+    v.y -= 6.5 * dt; p.addScaledVector(v, dt);
+    lifeCoin.rotation.z += coinPhys.spin * dt;
+    if (p.y < 0.03) { // the floor: bounce, then lie flat and slide to a stop
+      p.y = 0.03;
+      if (v.y < -0.4 && coinPhys.bounced < 3) { v.y *= -0.38; v.x *= 0.7; coinPhys.spin *= 0.5; coinPhys.bounced++; SFX.coin(); }
+      else { v.set(v.x * Math.exp(-6 * dt), 0, v.z * Math.exp(-6 * dt)); coinPhys.spin = 0; }
+      lifeCoin.rotation.x = damp(lifeCoin.rotation.x, -Math.PI / 2, 10, dt); lifeCoin.rotation.z = damp(lifeCoin.rotation.z, 0, 10, dt);
+    }
+  } else if (coinPhys.where === 'flying') {
+    coinPhys.t += dt; const k = smooth(coinPhys.t / coinPhys.dur);
+    coinTarget(coinPhys.to, coinTmp);
+    lifeCoin.position.lerpVectors(coinPhys.from, coinTmp, k); lifeCoin.position.y += Math.sin(k * Math.PI) * 0.35;
+    lifeCoin.rotation.x = lerp(lifeCoin.rotation.x, 0, k); lifeCoin.rotation.y += dt * 12;
+    if (coinPhys.t >= coinPhys.dur) coinTo(coinPhys.to);
+  }
+}
+/** Where the eyes go to look at a point in the world (the head follows the eyes). */
+const lookHead = new THREE.Vector3(), lookP = new THREE.Vector3();
+function lookAtWorld(p) {
+  lookP.copy(p); headG.getWorldPosition(lookHead);
+  lifeLook((lookP.x - lookHead.x) * 1.3, (lookP.y - lookHead.y) * 1.1 + 0.05);
+}
+
+// ── the spark that lands on his antenna ──────────────────────────────────────
+const mote = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfde68a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+mote.scale.setScalar(0.24); mote.visible = false; mote.renderOrder = 5; mote.userData.noHit = true; scene.add(mote);
+function antennaPoint(out) { if (antenna.visible) return tip.getWorldPosition(out); headG.getWorldPosition(out); out.y += 0.62 * anim.scale; return out; }
+
+// ── the behaviours ───────────────────────────────────────────────────────────
+// Each has `dur` (s), a `pose` for the arms (skipped for a baby, which has none) and a
+// `beat(s, cmd)` timeline that runs every frame for every stage: gaze, face, props, sound.
+const LIFE = {};
+const holdingCoin = () => coinPhys.where === 'hand';
+
+// He notices you: eyes first, then the head, a tiny lift, his greeting, and he settles.
+LIFE.greet = {
+  dur: 3.2,
+  pose: (u, p, t) => {
+    const P = lifeP(), s = act.t, e = phase(s, 0.7, 1.0) * (1 - phase(s, 2.4, 2.9));
+    const skill = Number(P.skill) || 0, style = String(P.style || 'wave');
+    if (style === 'nod' || (holdingCoin() && style !== 'doubleWave')) {
+      if (holdingCoin()) mixPose(p, { rz: 0.32, rx: -1.0, rez: -0.7, rex: -0.4 }, e); // the coin comes down a little while he says hi
+      p.headX += Math.sin(phase(s, 0.8, 2.2) * Math.PI * 2) * 0.14 * e;
+      return;
+    }
+    if (style === 'antennaBlink') { p.headZ += 0.1 * e; return; }
+    // a wave that gets smoother and bigger as he learns it
+    const amp = 0.12 + 0.32 * skill, speed = 8 + 8 * skill, raw = Math.sin(t * speed);
+    const swing = skill < 0.3 ? Math.round(raw * 2) / 2 : raw; // a beginner's wave is a bit stiff
+    mixPose(p, { rz: 1.25 + 0.15 * skill, rx: 0, rez: 0.9 + 0.35 * skill + swing * amp, rex: 0, headZ: -0.06 }, e);
+    if (style === 'doubleWave' && !state._held) mixPose(p, { lz: -1.25 - 0.15 * skill, lx: 0, lez: -0.9 - 0.35 * skill - swing * amp, lex: 0 }, e);
+    if (style === 'salute') { mixPose(p, { rz: 1.75, rez: 1.65, rx: -0.25 }, e); setGrip(armR, phase(s, 0.8, 1.0) > 0 && s < 2.4 ? 'peace' : 'open'); }
+  },
+  beat: (s) => {
+    const P = lifeP(), big = P.style !== 'nod';
+    if (s < 2.6) lifeLook(0, 0.12); // eye contact first; the head turns after the eyes
+    act.face = s < 0.35 ? null : s < 0.75 ? 'big' : s < 2.5 ? (P.first ? 'sparkle' : 'sunny') : 'content';
+    act.bob = s > 0.35 && s < 0.7 ? -0.025 * Math.sin(phase(s, 0.35, 0.7) * Math.PI) : 0; // a tiny dip before the hello
+    if (act.once('hi', s > 0.7)) { if (big) { anim.bounceV += 0.7; SFX.boop(); } else SFX.pick(); if (P.first) setTimeout(() => SFX.giggle(), 250); }
+    if (P.style === 'antennaBlink' && act.beat(0.45) && s > 0.8 && s < 2.4) { anim.flash = 0.9; SFX.ding(); }
+  },
+};
+
+// His project: balance a Stash Buck on his head. It slides off, he looks for it, tries again;
+// when it stays, he checks that you saw, takes a bow and puts it away.
+LIFE.coinBalance = {
+  dur: 10, // set per run from the plan below
+  plan: () => {
+    const P = lifeP(), tries = clamp(Number(P.tries) || 1, 1, 3), at = clamp(Number(P.successAt) || 0, 0, tries);
+    const fetch = holdingCoin() ? 0.7 : 1.2, used = at || tries;
+    return { tries, successAt: at, fetch, used, end: fetch + used * 2.4 + (at ? 2.4 : 1.3) };
+  },
+  pose: (u, p, t) => {
+    const pl = act.plan, s = act.t;
+    if (!pl) return;
+    const fetchE = s < pl.fetch ? smooth(s / Math.min(0.5, pl.fetch)) : 0;
+    mixPose(p, { rz: 0.25, rx: -1.7, rez: -1.1, rex: -0.4 }, fetchE); // the coin up in front of him, where he can see it
+    const k = Math.floor((s - pl.fetch) / 2.4), a = s - pl.fetch - k * 2.4;
+    if (k >= 0 && k < pl.used) {
+      const up = phase(a, 0, 0.35) * (1 - phase(a, 0.5, 0.75));
+      mixPose(p, { rz: 2.15, rx: -0.2, rez: 0.35, rex: 0 }, up); // reaching up to put it on his head
+      const out = phase(a, 0.55, 0.85) * (1 - phase(a, 1.9, 2.3));
+      const wob = Math.sin(t * 7) * 0.12 * (1.1 - Number(lifeP().skill || 0));
+      mixPose(p, freeArms({ lz: -1.2 - wob, lx: 0, lez: -0.25, lex: 0, rz: 1.2 - wob, rx: 0, rez: 0.25, rex: 0 }), out); // arms out for balance
+      const failed = k + 1 !== pl.successAt;
+      if (failed) { const look = phase(a, 1.7, 1.95) * (1 - phase(a, 2.25, 2.4)); p.headX += 0.28 * look; p.headZ += 0.16 * look * (act.side || 1); p.lean += 0.05 * look; }
+    } else if (pl.successAt && s >= pl.fetch + pl.used * 2.4) {
+      const b = s - pl.fetch - pl.used * 2.4;
+      const bow = phase(b, 0.6, 0.85) * (1 - phase(b, 1.1, 1.4));
+      p.headX += 0.3 * bow; p.lean += 0.02 * bow;
+      const catchE = phase(b, 0.75, 0.95) * (1 - phase(b, 1.7, 2.1));
+      mixPose(p, { rz: 0.42, rx: tummyReach(), rez: -0.7, rex: -0.35 }, phase(b, 1.25, 1.55) * (1 - phase(b, 1.9, 2.3))); // into the slot
+      mixPose(p, { rz: 0.3, rx: -1.0, rez: -0.8, rex: -0.4 }, catchE * (1 - phase(b, 1.25, 1.55)));
+    } else if (!pl.successAt) {
+      const b = s - pl.fetch - pl.used * 2.4, sh = phase(b, 0, 0.3) * (1 - phase(b, 0.9, 1.3));
+      mixPose(p, freeArms({ lz: -0.7, lez: 0.75, rz: 0.7, rez: -0.75, headZ: 0.1 }), sh); // a little shrug
+    }
+  },
+  beat: (s) => {
+    const pl = act.plan; if (!pl) return;
+    const P = lifeP(), baby = stageOf() === 'baby';
+    lifeMode.coinHeldUntil = 0;
+    if (reduceMotion) { // no tumbling: the coin is simply on his head, and his face says how it went
+      const k = Math.floor((s - pl.fetch) / 2.4);
+      if (s >= pl.fetch && k < pl.used && coinPhys.where !== 'head') coinTo('head');
+      act.face = s < pl.fetch ? 'focus' : k < pl.used ? (k + 1 === pl.successAt || !pl.successAt ? 'focus' : 'surprised') : pl.successAt ? 'smirk' : 'tongue';
+      act.progress = clamp((s - pl.fetch) / (pl.used * 2.4), 0, 1); act.success = pl.successAt ? true : undefined;
+      if (k >= pl.used) { act.success = !!pl.successAt; if (act.once('away', s > pl.end - 0.5)) coinTo('hidden'); }
+      return;
+    }
+    // fetch: from the slot in his chest (or he already has it)
+    if (s < pl.fetch) {
+      if (act.once('fetch', true)) {
+        if (holdingCoin() && !baby) { act.face = 'focus'; }
+        else { coinTo('hidden'); slot.getWorldPosition(lifeCoin.position); lifeCoin.rotation.set(0, 0, 0); lifeCoin.visible = true; coinFly(baby ? 'head' : 'hand', baby ? 0.7 : 0.5); SFX.coin(); }
+      }
+      if (lifeCoin.visible) lookAtWorld(lifeCoin.getWorldPosition(tmpV)); else lifeLook(0.4, -0.5);
+      act.face = P.resuming ? 'focus' : 'big';
+      return;
+    }
+    const k = Math.floor((s - pl.fetch) / 2.4), a = s - pl.fetch - k * 2.4;
+    if (k < pl.used) {
+      const failed = k + 1 !== pl.successAt;
+      if (!baby && act.once('place' + k, a >= 0.5) && coinPhys.where !== 'head') { coinTo('head'); SFX.lift(); }
+      if (baby && act.once('place' + k, a >= 0.1) && coinPhys.where !== 'head' && coinPhys.where !== 'flying') coinFly('head', 0.5);
+      // balancing: the coin rocks with his head
+      const wob = coinPhys.where === 'head' ? Math.sin(anim.t * 6.5) * (0.07 + 0.08 * (1 - Number(P.skill || 0))) * phase(a, 0.55, 0.8) : 0;
+      headG.rotation.z = wob * (failed ? 1 + phase(a, 0.9, 1.25) * 1.6 : Math.max(0, 1 - phase(a, 0.9, 1.7)));
+      if (coinPhys.where === 'head') lifeCoin.rotation.z = -wob * 1.8;
+      if (failed && act.once('drop' + k, a >= 1.25)) { act.side = wob >= 0 ? 1 : -1; coinDrop(act.side); headG.rotation.z = 0; anim.surprise = 0.6; }
+      // eyes: up at the coin, then after it as it falls, then underneath where it landed
+      if (coinPhys.where === 'head' || coinPhys.where === 'flying' || coinPhys.where === 'hand') lifeLook(0.25, a < 0.5 && !baby ? -0.2 : 0.85);
+      else lookAtWorld(lifeCoin.getWorldPosition(tmpV));
+      act.face = a < 0.55 ? 'focus' : coinPhys.where === 'free' ? (a < 1.7 ? 'surprised' : 'big') : 'big'; // wide-eyed while it balances, curious when he looks for it
+      if (failed && act.once('fetchBack' + k, a >= 2.1)) coinFly(baby ? 'head' : 'hand', 0.4);
+      act.progress = (k + phase(a, 0, 2.4)) / pl.tries;
+      return;
+    }
+    headG.rotation.z = damp(headG.rotation.z, 0, 8, 1 / 30);
+    const b = s - pl.fetch - pl.used * 2.4;
+    if (pl.successAt) {
+      // it stayed up: hold still, did you see that?, a bow, and back in the slot
+      act.success = true; act.progress = 1;
+      if (b < 0.6) { lifeLook(0, 0.12); act.face = 'smirk'; }
+      else if (b < 1.2) { act.face = 'sunny'; lifeLook(0.1, -0.3); }
+      else { act.face = 'content'; lifeLook(0.2, -0.5); }
+      if (act.once('glance', b >= 0.05)) SFX.ding();
+      if (act.once('bowOff', b >= 0.85) && !baby) coinFly('hand', 0.25);
+      if (act.once('away', b >= 1.75)) { coinTo('hidden'); SFX.coin(); emit('plus', slot.getWorldPosition(tmpV).add(new THREE.Vector3(0, 0.15, 0.2)), { v: new THREE.Vector3(0, 0.5, 0), size: 0.2, aspect: 2, life: 0.8 }); }
+    } else {
+      act.success = false; act.progress = 1;
+      act.face = b < 0.9 ? 'tongue' : 'calm'; lifeLook(0, 0.1);
+      if (act.once('away', b >= 0.8)) { coinTo('hidden'); SFX.coin(); }
+    }
+  },
+  /** A tap mid-balance: he catches the coin and keeps it in his hand. */
+  interrupt: () => {
+    if (coinPhys.where === 'head' || coinPhys.where === 'free' || coinPhys.where === 'flying') coinTo(stageOf() === 'baby' ? 'hidden' : 'hand');
+    headG.rotation.z = 0;
+    if (holdingCoin()) lifeMode.coinHeldUntil = anim.t + 40; // put away if he isn't asked to carry on
+  },
+  cleanup: () => { headG.rotation.z = 0; if (coinPhys.where !== 'hidden') LIFE.coinBalance.interrupt(); }, // still out: he was interrupted, and keeps it
+};
+
+// A spark drifts down; his eyes follow it; he grabs and misses; it lands on his antenna,
+// which lights up, and he goes cross-eyed with delight.
+LIFE.antennaSpark = {
+  dur: 6.5,
+  pose: (u, p) => {
+    const s = act.t, reach = phase(s, 2.3, 2.75) * (1 - phase(s, 3.3, 3.9));
+    mixPose(p, { rz: 2.0, rx: -0.35, rez: 0.6, rex: 0 }, reach);
+    if (s > 2.6 && s < 3.4) setGrip(armR, 'fist'); else if (armR.grip.startsWith('fist')) setGrip(armR, 'open');
+    const look = phase(s, 3.6, 3.9) * (1 - phase(s, 5.4, 6.0));
+    p.headX -= 0.16 * look;
+  },
+  beat: (s) => {
+    const start = act.moteFrom || (act.moteFrom = antennaPoint(new THREE.Vector3()).add(new THREE.Vector3(0.85, 0.85, 0.3)));
+    const end = antennaPoint(new THREE.Vector3()).add(new THREE.Vector3(0, 0.07, 0));
+    if (s < 3.6) {
+      const k = smooth(s / 3.6);
+      mote.visible = !reduceMotion;
+      mote.position.lerpVectors(start, end, k);
+      mote.position.x += Math.sin(k * Math.PI * 3) * 0.32 * (1 - k); mote.position.z += 0.25 * (1 - k);
+      if (s > 2.55 && s < 3.15) mote.position.x += 0.28 * Math.sin(phase(s, 2.55, 3.15) * Math.PI); // it dodges the grab
+      mote.material.opacity = 0.6 + 0.4 * Math.sin(anim.t * 9);
+      lookAtWorld(mote.position);
+      act.face = s < 0.4 ? null : s < 2.5 ? 'big' : s < 3.2 ? 'focus' : 'surprised';
+      if (act.once('grab', s > 2.75) && stageOf() !== 'baby') SFX.whoosh();
+    } else {
+      mote.visible = false;
+      if (act.once('land', true)) { anim.flash = 1.4; SFX.ding(); burst('star', 5); }
+      if (s < 5.4) { lifeLook(0, 1); act.face = s < 4.2 ? 'surprised' : 'sparkle'; }
+      else { lifeLook(0, 0.12); act.face = 'content'; } // and did you see?
+      if (s > 4 && s < 5.2 && act.beat(0.4)) anim.flash = Math.max(anim.flash, 0.7);
+    }
+  },
+  cleanup: () => { mote.visible = false; },
+};
+
+// Trying something on: eyes to it first, the head follows, a hand checks the fit, then a proud look.
+LIFE.inspectItem = {
+  dur: 3.4,
+  pose: (u, p) => {
+    const s = act.t, P = lifeP(), hat = P.target === 'hat';
+    const touch = phase(s, 0.45, 0.8) * (1 - phase(s, 1.5, 1.85));
+    // his arms can't reach over that big head: a hand at the side of it, and a wiggle of the head to test the fit
+    if (hat) { mixPose(p, { rz: 1.7, rx: -0.25, rez: 1.25 + Math.sin(phase(s, 0.8, 1.5) * Math.PI * 4) * 0.12, rex: 0 }, touch); p.headZ += Math.sin(phase(s, 0.85, 1.6) * Math.PI * 3) * 0.09; }
+    else if (P.slot === 'hand' && state._held) mixPose(p, { lx: -0.55, lex: -1.45 }, touch);
+    const proud = phase(s, 1.9, 2.2) * (1 - phase(s, 3.0, 3.4));
+    mixPose(p, freeArms({ lz: -0.95, lx: 0.12, lez: 1.75, lex: 0.25 }), proud * (state._held ? 0 : 1));
+    mixPose(p, { rz: 0.95, rx: 0.12, rez: -1.75, rex: 0.25, headX: -0.07 }, proud);
+  },
+  beat: (s) => {
+    const P = lifeP(), target = P.target === 'hat' ? [0.05, 0.95] : P.slot === 'glasses' ? [0.1, 0.55] : P.slot === 'hand' ? [-0.55, -0.45] : P.slot === 'watch' ? [0.7, -0.6] : [0, -0.8];
+    if (s < 1.85) lifeLook(target[0] + Math.sin(anim.t * 5) * 0.03, target[1]);
+    else lifeLook(0, 0.12);
+    act.face = s < 0.25 ? null : s < 1.85 ? 'big' : s < 3.0 ? 'smirk' : 'content';
+    if (act.once('fit', s > 1.0) && P.target === 'hat') SFX.pick();
+    if (act.once('proud', s > 2.0)) { anim.bounceV += 0.5; burst('star', 4); }
+  },
+};
+
+// Signature habit: he straightens what he wears, gets distracted, comes back and finishes the job.
+LIFE.tidy = {
+  dur: 4.2,
+  pose: (u, p) => {
+    const s = act.t, hat = !!state.wear.hat;
+    const first = phase(s, 0.35, 0.7) * (1 - phase(s, 1.5, 1.85)), last = phase(s, 3.0, 3.3) * (1 - phase(s, 3.7, 4.0));
+    const reach = hat ? { rz: 1.7, rx: -0.25, rez: 1.25, rex: 0 } : { rz: 0.42, rx: tummyReach(), rez: -0.7, rex: -0.35 }; // a hand to the hat's brim, or a dust of his chest light
+    mixPose(p, reach, Math.max(first, last));
+    const fuss = Math.sin(s * 14) * 0.06 * (first + last);
+    p.rez += fuss; p.headZ += (hat ? 0.07 : 0) * first - 0.03 * last;
+  },
+  beat: (s) => {
+    const hat = !!state.wear.hat;
+    if (s < 1.9) lifeLook(0.05, hat ? 0.9 : -0.85);
+    else if (s < 2.6) lifeLook(act.side || (act.side = Math.random() < 0.5 ? -0.8 : 0.8), 0.1); // something caught his eye…
+    else if (s < 3.75) lifeLook(0.05, hat ? 0.9 : -0.85); // …back to the job
+    else lifeLook(0, 0.12);
+    act.face = s < 0.3 ? null : s < 1.9 ? 'focus' : s < 2.6 ? 'big' : s < 3.75 ? 'focus' : 'content';
+    if (act.once('done', s > 3.75)) SFX.pick();
+  },
+};
+
+// Practising his wave: he looks at his hand, tries, looks again, tries a little better.
+LIFE.practiceWave = {
+  dur: 5.2,
+  pose: (u, p, t) => {
+    const s = act.t, q = Number(lifeP().skill) || 0;
+    const look = Math.max(phase(s, 0.2, 0.6) * (1 - phase(s, 0.9, 1.1)), phase(s, 2.2, 2.4) * (1 - phase(s, 2.7, 2.9)));
+    mixPose(p, { rz: 1.3, rx: -0.6, rez: 1.05, rex: 0 }, look); // the hand held up where he can see it
+    const go = (a, b, k) => phase(s, a, a + 0.25) * (1 - phase(s, b - 0.25, b)) * k;
+    const w1 = go(1.0, 2.2, 1), w2 = go(2.8, 4.4, 1), qq = s < 2.6 ? q : Math.min(1, q + 0.15);
+    const raw = Math.sin(t * (6 + 9 * qq)), swing = qq < 0.3 ? Math.round(raw * 2) / 2 : raw;
+    mixPose(p, { rz: 1.25 + 0.15 * qq, rx: 0, rez: 0.9 + 0.3 * qq + swing * (0.1 + 0.3 * qq), rex: 0 }, Math.max(w1, w2));
+  },
+  beat: (s) => {
+    const inspecting = inPhase(s, 0.2, 1.0) || inPhase(s, 2.2, 2.8);
+    if (inspecting) lifeLook(0.75, 0.25); else if (s > 4.4) lifeLook(0, 0.12); else lifeLook(0.2, 0.05);
+    act.face = inspecting ? 'focus' : s > 4.4 ? 'smirk' : 'sunny';
+    if (act.once('try2', s > 2.8)) SFX.giggle();
+  },
+};
+
+// An expense was saved: a look and a small nod. Not a cheer: logging is good, the purchase is the user's business.
+LIFE.expenseNod = {
+  dur: 1.8,
+  pose: (u, p) => { const s = act.t, n = Number(lifeP().n) || 1; p.headX += Math.sin(phase(s, 0.3, n > 1 ? 1.5 : 1.1) * Math.PI * (n > 1 ? 2 : 1)) * 0.12; },
+  beat: (s) => {
+    lifeLook(0, 0.12); act.face = s < 0.25 ? null : 'content';
+    if (stageOf() === 'baby') headG.rotation.z = Math.sin(phase(s, 0.3, 1.1) * Math.PI) * 0.06;
+    if (act.once('tick', s > 0.4)) { anim.flash = 0.4; SFX.ding(); }
+  },
+  cleanup: () => { headG.rotation.z = 0; },
+};
+
+// Money into a goal: he looks over to it first, then celebrates as much as it deserves.
+LIFE.goalCheer = {
+  dur: 3.6,
+  pose: (u, p, t) => {
+    const s = act.t, medium = lifeP().size === 'medium';
+    const e = phase(s, 0.7, 1.0) * (1 - phase(s, 2.6, 3.1));
+    if (medium) { const w = Math.sin(t * 9) * POSES.cheer.swing; mixPose(p, { ...POSES.cheer, lz: POSES.cheer.lz - w, rz: POSES.cheer.rz + w, headX: -0.06 }, e); }
+    else mixPose(p, { rz: 1.5, rx: 0, rez: 0.6, rex: 0 }, e); // one fist up
+  },
+  beat: (s) => {
+    const medium = lifeP().size === 'medium';
+    if (s < 0.7) lifeLook(0.75, 0.55); else if (s < 2.8) lifeLook(0.35, 0.3); else lifeLook(0, 0.12);
+    act.face = s < 0.25 ? null : s < 0.7 ? 'big' : s < 2.8 ? (medium ? 'cheer' : 'sunny') : 'content';
+    if (act.once('pop', s > 0.75)) { anim.bounceV += medium ? 1.4 : 0.8; burst('star', medium ? 12 : 6); SFX.up(); }
+    if (medium && act.once('pop2', s > 1.6)) anim.bounceV += 1.0;
+  },
+};
+
+// A whole goal finished: its own celebration. A crouch, a spinning jump, confetti, a dance, a hand on his heart.
+LIFE.goalComplete = {
+  dur: 6.2,
+  pose: (u, p, t) => {
+    const s = act.t;
+    const crouch = phase(s, 0.4, 0.75) * (1 - phase(s, 0.8, 0.9));
+    p.headX += 0.12 * crouch;
+    const up = phase(s, 0.85, 1.05) * (1 - phase(s, 3.2, 3.5));
+    const w = Math.sin(t * 9) * POSES.cheer.swing;
+    mixPose(p, { ...POSES.cheer, lz: POSES.cheer.lz - w, rz: POSES.cheer.rz + w }, up);
+    const dance = phase(s, 3.4, 3.6) * (1 - phase(s, 5.0, 5.2)), beat = Math.sin(t * 9);
+    mixPose(p, freeArms({ lz: -1.6 + beat * 0.5, lez: -0.7 - beat * 0.5, rz: 1.6 + beat * 0.5, rez: 0.7 - beat * 0.5, headZ: beat * 0.12 }), dance);
+    act.sway = Math.sin(t * 4.5) * 0.3 * dance;
+    mixPose(p, { rz: 0.42, rx: tummyReach() * 0.85, rez: -0.7, rex: -0.35, headX: -0.05 }, phase(s, 5.2, 5.5)); // a hand on his heart
+  },
+  beat: (s) => {
+    if (s < 0.4) lifeLook(0.75, 0.55); else if (s < 5.2) lifeLook(Math.sin(anim.t * 2) * 0.3, 0.35); else lifeLook(0, 0.12);
+    act.face = s < 0.4 ? 'big' : s < 0.85 ? 'focus' : s < 3.4 ? 'cheer' : s < 5.2 ? 'sunny' : 'heart';
+    act.bob = -0.08 * phase(s, 0.4, 0.75) * (1 - phase(s, 0.8, 0.9));
+    if (act.once('jump', s > 0.85)) { anim.bounceV += 2.4; if (!reduceMotion) anim.spin = 1; SFX.up(); burst('star', 24); popFromSlot(4); }
+    if (act.once('more', s > 2.0)) { burst('heart', 6); SFX.giggle(); }
+    if (act.beat(0.42) && s > 3.4 && s < 5.2) { headG.getWorldPosition(tmpV); emit('note', tmpV.clone().add(new THREE.Vector3(rand(-0.6, 0.6), 0.4, 0.3)), { v: new THREE.Vector3(rand(-0.2, 0.2), 0.6, 0), size: 0.16, life: 1.4, wob: 0.6, color: 0xa7f3d0 }); SFX.note(); }
+  },
+};
+
+// Budget pressure, a failed scan: calm and attentive. Hands together, a small tilt, steady light.
+LIFE.attentive = {
+  dur: 3.0,
+  pose: (u, p) => { const e = envelope(u, 0.25, 0.25); mixPose(p, freeArms({ lz: -0.3, lx: -0.45, lez: 0.75, lex: -0.55, rz: 0.3, rx: -0.45, rez: -0.75, rex: -0.55, headZ: 0.06, headX: 0.03 }), e); },
+  beat: (s) => { lifeLook(0, s < 0.3 ? 0 : 0.1); act.face = s < 0.3 ? null : 'calm'; },
+};
+
+// A scan is reading: he leans in a little and watches, quietly. It follows the real scan; nothing is faked.
+LIFE.scanWatch = {
+  dur: 4.0,
+  pose: (u, p) => { const e = envelope(u, 0.2, 0.2); p.headX += 0.08 * e; p.lean += 0.015 * e; },
+  beat: (s) => { lifeLook(-0.55 + Math.sin(anim.t * 1.3) * 0.08, -0.25); act.face = s < 0.3 ? null : 'focus'; act.bob = -0.015 * envelope(s / 4, 0.2, 0.2); },
+};
+
+// A task needs the screen: he leans back, looks down and to the side, and keeps still.
+LIFE.giveSpace = {
+  dur: 1.6,
+  pose: (u, p) => { const e = envelope(u, 0.3, 0.01); p.headX -= 0.04 * e; },
+  beat: () => { lifeLook(0.45, -0.6); act.face = 'calm'; },
+};
+
+// Something new is his: a proud pose, hands on hips, and a look to see that you saw.
+LIFE.proud = {
+  dur: 2.6,
+  pose: (u, p) => {
+    const e = envelope(u, 0.3, 0.25);
+    if (!state._held) mixPose(p, { lz: -0.95, lx: 0.12, lez: 1.75, lex: 0.25 }, e);
+    mixPose(p, { rz: 0.95, rx: 0.12, rez: -1.75, rex: 0.25, headX: -0.08 }, e);
+  },
+  beat: (s) => {
+    if (s < 0.9) lifeLook(0, 0.35); else lifeLook(0, 0.12);
+    act.face = s < 0.2 ? null : s < 1.6 ? 'smirk' : lifeP().grew ? 'sparkle' : 'sunny';
+    if (act.once('pop', s > 0.5)) { anim.bounceV += 0.8; burst('star', 8); SFX.up(); }
+  },
+};
+
+// Each one becomes an action ('life_<name>'), so it eases, ends and cleans up like every other.
+Object.entries(LIFE).forEach(([name, def]) => {
+  ACTIONS['life_' + name] = {
+    dur: def.dur, cleanup: def.cleanup,
+    pose: (u, p, t) => {
+      if (reduceMotion) return;
+      // the head follows the eyes, a beat behind them (both ease; the head eases from where the eyes are)
+      act.headY = anim.look.x * 0.42; p.headX -= anim.look.y * 0.16;
+      def.pose(u, p, t);
+    },
+  };
+});
+
+function lifeAck(outcome) {
+  const c = lifeMode.cmd; if (!c) return;
+  lifeMode.cmd = null;
+  emitHost('did', { id: c.id, behaviour: c.behaviour, outcome, ...(Number.isFinite(c.progress) ? { progress: Math.round(c.progress * 100) / 100 } : {}), ...(typeof c.success === 'boolean' ? { success: c.success } : {}) });
+}
+function lifeDo(msg) {
+  const id = String(msg.id ?? ''), name = String(msg.behaviour ?? '');
+  const skip = () => emitHost('did', { id, behaviour: name, outcome: 'skipped' });
+  if (lifeMode.cmd) { const prev = lifeMode.cmd; lifeEnd('interrupted', prev); }
+  // can't now: gone, in bed, not on full battery, a reveal or workout under way, or in a card
+  if (!lifeMode.on || !isAlive() || inBed() || state.life !== 'ok' || sizeReveal || widget.on || (act.name && WORKOUT_KIT[act.name])) return skip();
+  const params = msg.params && typeof msg.params === 'object' ? msg.params : {};
+  if (LIFE[name]) {
+    const action = 'life_' + name;
+    lifeMode.cmd = { id, behaviour: name, action, params, progress: undefined, success: undefined, t0: anim.t };
+    if (!startAction(action, true)) { lifeMode.cmd = null; return skip(); }
+    Object.assign(act, { plan: null, side: 0, moteFrom: null, progress: undefined, success: undefined }); // nothing carries over from the last one
+    if (name === 'coinBalance') { act.plan = LIFE.coinBalance.plan(); act.dur = act.plan.end; if (holdingCoin()) lifeMode.coinHeldUntil = 0; }
+    return;
+  }
+  if (LIFE_SCENE_ACTIONS.has(name)) {
+    if (reduceMotion || stageOf() === 'baby' || !startAction(name, true)) return skip(); // the older actions have no still version
+    lifeMode.cmd = { id, behaviour: name, action: name, params, t0: anim.t };
+    return;
+  }
+  skip();
+}
+/** End the current behaviour now (cancel, a tap, something else taking over). */
+function lifeEnd(outcome, c = lifeMode.cmd) {
+  if (!c) return;
+  if (c.behaviour === 'coinBalance') c.progress = Number.isFinite(act.progress) ? act.progress : c.progress;
+  if (act.name === c.action) endAction(true);
+  lifeMode.cmd = c; lifeAck(outcome);
+}
+function lifeAttend(msg) {
+  const map = { user: [0, 0.12], aside: [Math.random() < 0.5 ? -0.75 : 0.75, 0.02], down: [0.15, -0.7], up: [0.1, 0.85], antenna: [0, 1], hat: [0.05, 0.95], hand: [0.7, -0.35], item: [-0.5, -0.45], goal: [0.75, 0.55], none: [0, -0.1] };
+  const xy = map[msg.target]; if (!xy) return;
+  lifeMode.gaze = { x: xy[0], y: xy[1], until: anim.t + clamp(Number(msg.holdMs) || 1500, 200, 6000) / 1000, sacc: 0 };
+}
+function lifeFacts() {
+  const kind = state._held && GRIPS[state._held] ? GRIPS[state._held].kind : null;
+  const facts = { held: kind, hat: state.wear.hat || null, asleep: inBed(), night: isLate() };
+  const key = JSON.stringify(facts);
+  if (key !== lifeMode.factsKey) { lifeMode.factsKey = key; emitHost('lifeFacts', facts); }
+}
+let lifeFactsAt = 0;
+onFrame(null, (t, dt) => {
+  updateCoin(dt);
+  if (!lifeMode.on) return;
+  if (t - lifeFactsAt > 0.5) { lifeFactsAt = t; lifeFacts(); }
+  const c = lifeMode.cmd;
+  if (c) {
+    if (act.name === c.action) {
+      const def = LIFE[c.behaviour];
+      if (def && def.beat) def.beat(act.t, c);
+      if (reduceMotion) { headG.rotation.z = 0; act.bob = 0; anim.bounceV = 0; anim.spin = 0; } // the face tells it; nothing moves
+      c.progress = act.progress; c.success = act.success;
+      if (act.t >= act.dur - dt * 1.5) { c.progress = c.behaviour === 'coinBalance' ? 1 : c.progress; lifeAck('done'); }
+    } else lifeAck(act.name ? 'interrupted' : 'done'); // replaced by another action, or ended by itself
+  }
+  // no behaviour: the eyes rest where the director last pointed them, with small natural saccades
+  if (!act.name && !(t - (anim.fingerAt ?? -10) < 2.5)) {
+    const g = lifeMode.gaze;
+    const tx = g && t < g.until ? g.x : 0, ty = g && t < g.until ? g.y : -0.08;
+    if (!g || t > (g.sacc || 0)) { if (g) g.sacc = t + rand(0.35, 1.1); lifeMode.jit = { x: rand(-0.05, 0.05), y: rand(-0.04, 0.04) }; }
+    const j = lifeMode.jit || { x: 0, y: 0 };
+    lifeLook(tx + j.x, ty + j.y);
+    if (g && t >= g.until) lifeMode.gaze = null;
+  }
+  if (holdingCoin() && !act.name && !armR.grip.startsWith('pinch')) setGrip(armR, 'pinch');
+  if (holdingCoin() && act.name && !act.name.startsWith('life_')) { coinTo('hidden'); SFX.coin(); } // his hand is needed for something else
+  // a coin kept in his hand after an interruption goes back in the slot if he isn't asked to carry on
+  if (holdingCoin() && !act.name && lifeMode.coinHeldUntil && t > lifeMode.coinHeldUntil) { coinTo('hidden'); SFX.coin(); lifeMode.coinHeldUntil = 0; }
+});
+function setLife(on) {
+  if (on === lifeMode.on) return;
+  lifeMode.on = on;
+  if (!on) { lifeEnd('cancelled'); lifeMode.gaze = null; coinTo('hidden'); mote.visible = false; }
+  else { lifeMode.factsKey = ''; lifeFacts(); }
+}
+
+/* =====================================================================
    Host API
    ===================================================================== */
 function setLookFromHost(look, o = {}) {
@@ -4833,7 +5343,7 @@ function setLookFromHost(look, o = {}) {
     anim.bounceV += 0.8; burst('star', 6); SFX.pick();
     if (o.slot) setTimeout(() => focusOn(SLOT_FOCUS[o.slot] || 'all'), 60);
     // a new thing gets shown off: held things get used, worn things get a twirl
-    if (o.slot && state.wear[o.slot] && state.life === 'ok' && stageOf() !== 'baby') {
+    if (o.slot && state.wear[o.slot] && state.life === 'ok' && stageOf() !== 'baby' && !lifeMode.on) {
       const kind = o.slot === 'hand' && GRIPS[state.wear.hand] ? GRIPS[state.wear.hand].kind : null;
       const use = { drink: 'sip', coin: 'flip', balloon: 'tug', phone: 'selfie', icecream: 'lick', piggy: 'shake', receipt: 'read' }[kind];
       setTimeout(() => startAction(use || (o.slot === 'watch' ? 'wrist' : 'admire'), true), 700);
@@ -4884,7 +5394,7 @@ function handle(msg) {
       break;
     case 'sound': soundOn = !!msg.on; if (soundOn) SFX.pick(); break;
     case 'tomb': setTomb(msg.tomb); break;
-    case 'pause': if (msg.on) { anim.paused = true; anim.pausedAt = performance.now(); } else if (anim.paused) { anim.paused = false; const away = performance.now() - (anim.pausedAt || 0); last = performance.now(); if (!rafId) rafId = requestAnimationFrame(frame); if (away > 8000 && state.life === 'ok' && stageOf() !== 'baby' && !inBed()) setTimeout(() => { if (!inBed()) startAction('hello', true); }, 400); nextBedCheck = 0; } break;
+    case 'pause': if (msg.on) { anim.paused = true; anim.pausedAt = performance.now(); } else if (anim.paused) { anim.paused = false; const away = performance.now() - (anim.pausedAt || 0); last = performance.now(); if (!rafId) rafId = requestAnimationFrame(frame); if (!lifeMode.on && away > 8000 && state.life === 'ok' && stageOf() !== 'baby' && !inBed()) setTimeout(() => { if (!inBed()) startAction('hello', true); }, 400); nextBedCheck = 0; } break;
     case 'touch': firstTouch(); break;
     case 'faceThumbs': { // pictures of every face for the host's Face tab, in the given light colour
       const col = (LEDS.find((l) => l.id === msg.led) || LEDS[0]).hex; const thumbs = {};
@@ -4894,6 +5404,10 @@ function handle(msg) {
     case 'itemThumbs': queueItemThumbs(msg.ids); break; // 3D pictures of things to wear, for the host's shop tiles
     case 'widget': setWidget(!!msg.on, !!msg.rtl); break; // in a dashboard card (Widget mode)
     case 'react': if (widget.on) startReaction(msg); else emitHost('reactionDone', { id: String(msg.id ?? ''), name: String(msg.name ?? '') }); break;
+    case 'life': setLife(!!msg.on); break; // the host's director decides what Stash Bot does (Life mode)
+    case 'do': lifeDo(msg); break;
+    case 'cancel': if (lifeMode.cmd && lifeMode.cmd.id === String(msg.id ?? '')) lifeEnd('cancelled'); break;
+    case 'attend': if (lifeMode.on) lifeAttend(msg); break;
     default:
   }
 }
@@ -4909,6 +5423,9 @@ window.StashScene = {
     render: () => draw(), ACTIONS, sleep: (instant) => goToBed(!!instant), wake: () => wakeUp(), morning: () => startMorning(), setHour: (h) => handle({ type: 'clock', hour: h }), inBed: () => inBed(), bedKit, sleepMask, GRIPS, NEEDS, gymProps, WORKOUT_KIT, dumbbells, headShell, body, shirt, hemPlane, torso, root, legs, lowestY, footY, jackMotion, setBody, bodyNow, armL, armR, setGrip, applyLook, poseTarget,
     bloom: (on) => { if (!on) { composer = null; bloomComposer = null; } return !!composer; },
     pause: (on) => handle({ type: "pause", on: !!on }),
+    tap: (part = 'head') => { headG.getWorldPosition(tmpV); react(part, tmpV.clone()); },
+    lifeCoin, coinTo, LIFE, mote,
+    life: () => ({ on: lifeMode.on, cmd: lifeMode.cmd && { id: lifeMode.cmd.id, behaviour: lifeMode.cmd.behaviour }, coin: coinPhys.where, action: act.name }),
     cam: () => ({ pos: camera.position.toArray().map((v) => +v.toFixed(2)), target: controls.target.toArray().map((v) => +v.toFixed(2)), baseDist, min: controls.minDistance }),
     // lab camera: frame one part from a given angle (theta round the pet, phi from the top)
     camAt: (part = 'all', dist = 1, theta = 0.25, phi = 1.4) => {

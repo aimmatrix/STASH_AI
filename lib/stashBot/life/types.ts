@@ -48,6 +48,9 @@ export type CompanionEvent =
     | { kind: 'preference'; id: string; at: number; key: PreferenceKey; value: boolean };
 
 export type CompanionEventKind = CompanionEvent['kind'];
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+/** An event as the app sends it: id and time are filled in when missing. */
+export type CompanionEventInput = DistributiveOmit<CompanionEvent, 'id' | 'at'> & { id?: string; at?: number };
 export type FocusReason = 'keyboard' | 'sheet' | 'form_error' | 'scan_review' | 'purchase' | 'reveal' | 'workout' | 'dialog';
 export type PreferenceKey = 'less_chat' | 'likes_coin_trick' | 'likes_antenna' | 'no_greeting';
 

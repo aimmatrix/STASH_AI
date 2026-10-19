@@ -16,6 +16,8 @@ jest.mock('../context/ProStatusContext', () => ({ useProStatus: () => mockPro })
 jest.mock('../lib/stashPet/demoServer', () => ({ get STASH_PET_DEMO() { return mockDemo; } }));
 jest.mock('../hooks/useStashPet', () => ({ useStashPet: () => mockPet() }));
 jest.mock('../hooks/useStashBot', () => ({ useStashBot: () => mockBot() }));
+// His life (hooks/useStashBotLife.ts) is covered by stashBotLife.test.ts; here it only has to be mountable.
+jest.mock('../hooks/useStashBotLife', () => ({ useStashBotLife: () => ({ ingest: jest.fn(), onSceneEvent: () => false, contextVersion: () => 0, memory: null, lessChat: false, setLessChat: jest.fn(), setSoul: jest.fn(), reset: jest.fn() }) }));
 jest.mock('../components/stashPet/StashScene', () => ({
     canShowStash3D: () => false,
     StashScene: require('react').forwardRef(() => { mockScene(); return null; }),

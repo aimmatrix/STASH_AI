@@ -14,6 +14,7 @@ import type { StashLife, StashLook, StashMood, StashStage } from '../../lib/stas
 import type { StashBody } from '../../lib/stashPet/habits';
 import { STASH_SCENE_HTML } from '../../lib/stashPet/sceneHtml.generated';
 import { StashFlat } from './StashFlat';
+import type { LifeAck, LifeCommand, SceneFacts } from '../../lib/stashBot/life/types';
 
 export interface StashSceneStatus { stage: StashStage; life: StashLife; mood: StashMood }
 
@@ -34,6 +35,10 @@ export type StashSceneEvent =
     | { type: 'faceThumbs'; led: string; thumbs: Record<string, string> }
     /** 3D pictures of things to wear (item id → PNG data URL), sent a few at a time. */
     | { type: 'itemThumbs'; thumbs: Record<string, string> }
+    /** Life mode: the scene's answer to a 'do' (done, interrupted, cancelled or skipped), once per command. */
+    | { type: 'did'; ack: LifeAck }
+    /** Life mode: what the scene knows about itself (what it holds, its hat, in bed, night). */
+    | { type: 'lifeFacts'; facts: SceneFacts }
     /** A reaction is over (or was cut short, or had nothing to play). Always sent, once per react(). */
     | { type: 'reactionDone'; id: string; name: StashBotReaction }
     | { type: 'error'; reason: string };
@@ -55,6 +60,10 @@ export interface StashSceneHandle {
     react: (name: StashBotReaction, id: string) => void;
     /** Stop drawing while the card is scrolled off screen (as well as when the screen or the app is hidden). */
     pause: (on: boolean) => void;
+    /** Life mode (lib/stashBot/life): the host's director decides what Stash Bot does; the scene stops choosing. */
+    life: (on: boolean) => void;
+    /** A director command: do, cancel or attend ('say' stays with the host). Every 'do' gets one 'did' back. */
+    lifeCommand: (cmd: LifeCommand) => void;
 }
 
 interface Props {
@@ -126,6 +135,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     // Why drawing is paused: another screen on top, the app in the background, or the card off screen.
     const hidden = useRef({ screen: !focused, app: false, card: false });
     const pausedSent = useRef<boolean | null>(null);
+    const lifeOn = useRef(false);
     const latest = useRef({ look, status, sound, body, wokeAt, tomb });
     latest.current = { look, status, sound, body: body && sizeReveal ? { ...body, round: sizeReveal.from } : body, wokeAt, tomb };
 
@@ -155,6 +165,19 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
             send({ type: 'react', name, id });
         },
         pause: (on) => { hidden.current.card = on; syncPause(); },
+        life: (on) => { lifeOn.current = on; send({ type: 'life', on }); },
+        lifeCommand: (cmd) => {
+            if (cmd.type === 'say') return;
+            if (cmd.type === 'do' && (flat.current || !booted.current)) {
+                // nothing to play it on (the flat Stash, or the scene still loading): answer at once, so the director moves on
+                setTimeout(() => onEventRef.current?.({ type: 'did', ack: { id: cmd.id, behaviour: cmd.behaviour, outcome: 'skipped' } }), 0);
+                return;
+            }
+            if (flat.current || !booted.current) return;
+            if (cmd.type === 'do') send({ type: 'do', id: cmd.id, behaviour: cmd.behaviour, params: cmd.params });
+            else if (cmd.type === 'cancel') send({ type: 'cancel', id: cmd.id });
+            else send({ type: 'attend', target: cmd.target, holdMs: cmd.holdMs });
+        },
     }), [send, syncPause]);
 
     useEffect(() => {
@@ -223,8 +246,10 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
             booted.current = true;
             const { look: l, status: s, sound: so, body: b, wokeAt: w, tomb: tb } = latest.current;
             web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'init', look: l, status: s, sound: so, body: b, wokeAt: w, tomb: tb })});true;`);
-            const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status' && m.type !== 'body' && m.type !== 'tomb');
+            const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status' && m.type !== 'body' && m.type !== 'tomb' && m.type !== 'life');
             pending.forEach((m) => web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify(m)});true;`));
+            // life mode survives a reload of the page (the WebView's renderer was restarted)
+            if (lifeOn.current) web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'life', on: true })});true;`);
             return;
         }
         if (msg.type === 'ready') { setReady(true); onEvent?.({ type: 'ready' }); return; }
@@ -232,6 +257,19 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
             setFailed(true);
             onEvent?.({ type: 'error', reason: String(msg.reason ?? '') });
             queue.current.filter((m) => m.type === 'react').forEach((m) => onEvent?.({ type: 'reactionDone', id: String(m.id), name: m.name as StashBotReaction }));
+            return;
+        }
+        if (msg.type === 'did') {
+            const outcome = (['done', 'interrupted', 'cancelled', 'skipped'] as const).find((o) => o === msg.outcome) ?? 'skipped';
+            const ack: LifeAck = { id: String(msg.id ?? ''), behaviour: String(msg.behaviour ?? ''), outcome };
+            if (typeof msg.progress === 'number' && Number.isFinite(msg.progress)) ack.progress = Math.max(0, Math.min(1, msg.progress));
+            if (typeof msg.success === 'boolean') ack.success = msg.success;
+            onEvent?.({ type: 'did', ack });
+            return;
+        }
+        if (msg.type === 'lifeFacts') {
+            const str = (v: unknown) => (typeof v === 'string' && v.length <= 24 ? v : null);
+            onEvent?.({ type: 'lifeFacts', facts: { held: str(msg.held), hat: str(msg.hat), asleep: msg.asleep === true, night: msg.night === true } });
             return;
         }
         if (msg.type === 'reactionDone') { onEvent?.({ type: 'reactionDone', id: String(msg.id ?? ''), name: String(msg.name ?? '') as StashBotReaction }); return; }
