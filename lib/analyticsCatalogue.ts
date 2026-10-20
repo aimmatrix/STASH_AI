@@ -539,8 +539,8 @@ export const CANONICAL_EVENTS = {
       direction: { t: 'enum', values: RECORD_DIRECTIONS, req: true },
       fields: {
         t: 'enum_list',
-        values: ['amount', 'name', 'category', 'date', 'budget_exclusion', 'direction'],
-        maxItems: 6,
+        values: ['amount', 'name', 'category', 'date', 'budget_exclusion', 'direction', 'account'],
+        maxItems: 7,
       },
       amount_change: {
         t: 'enum',

@@ -4,12 +4,13 @@
 // feed. Closes the "added an extra zero and couldn't fix it" gap â€” the review
 // queue only covers unverified rows. Both actions keep the wallet correct:
 // editing adjusts by the DELTA, deleting reverses the original effect (see
-// lib/transactionEdit). Wallet rows only; account-linked balances stay on the
-// bank account.
+// lib/transactionEdit). Wallet and manual-card rows can also be moved between
+// those wallets (logged on the wrong card); bank-synced rows stay on their bank
+// account.
 
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
-import { X } from 'lucide-react-native';
+import { Check, ChevronRight, CreditCard, Wallet, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Text } from './Text';
@@ -18,9 +19,13 @@ import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { fetchBankAccountOptions, shortAccountName, type BankAccountOption } from '../lib/accountOptions';
+import { formatUiMoney } from '../lib/i18n/formatting';
+import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { supabase } from '../lib/supabase';
 import { deleteTransaction, editTransactionAmount, mergeEditedDate } from '../lib/transactionEdit';
+import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 
 export interface EditableTransaction {
     id: string;
@@ -35,6 +40,39 @@ export interface EditableTransaction {
 
 function isSameLocalDay(a: Date, b: Date): boolean {
     return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+/** The grey line under a card's name: what kind of account it is. */
+function accountKind(account: BankAccountOption): string {
+    const type = (account.account_type ?? '').toUpperCase();
+    if (type === 'CREDIT_CARD') return 'Credit card';
+    if (type === 'TRANSACTION') return 'Debit card';
+    return 'Account';
+}
+
+/**
+ * What a move will do, said before Save: "Â£5.00 goes back to Wallet and comes
+ * off Monzo." Templates are translated first, then filled (source-keyed i18n
+ * never matches a template literal).
+ */
+export function moveSummary(opts: {
+    isIncome: boolean;
+    oldAmount: string;
+    newAmount: string;
+    from: string;
+    to: string;
+}): string {
+    const same = opts.oldAmount === opts.newAmount;
+    const template = opts.isIncome
+        ? (same ? '{amount} comes off {from} and goes onto {to}.' : '{oldAmount} comes off {from} and {newAmount} goes onto {to}.')
+        : (same ? '{amount} goes back to {from} and comes off {to}.' : '{oldAmount} goes back to {from} and {newAmount} comes off {to}.');
+    return fillTokens(translateUiString(template), {
+        '{amount}': opts.oldAmount,
+        '{oldAmount}': opts.oldAmount,
+        '{newAmount}': opts.newAmount,
+        '{from}': opts.from,
+        '{to}': opts.to,
+    });
 }
 
 interface Props {
@@ -57,6 +95,13 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
     const [showDatePicker, setShowDatePicker] = useState(false);
     const [excluded, setExcluded] = useState(false);
     const [busy, setBusy] = useState(false);
+    const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
+    // Where the row's money sits: null = Wallet, else a manual card. `undefined`
+    // until read; the Account row only shows once there is a real choice.
+    const [originalAccountId, setOriginalAccountId] = useState<string | null | undefined>(undefined);
+    const [accountId, setAccountId] = useState<string | null>(null);
+    const [accounts, setAccounts] = useState<BankAccountOption[]>([]);
+    const [accountsOpen, setAccountsOpen] = useState(false);
 
     useEffect(() => {
         if (transaction) {
@@ -70,7 +115,61 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
         }
     }, [transaction]);
 
+    // The feed row doesn't carry its account, so read it with the manual cards
+    // it could move to. Linked cards are left out: their balance comes from the
+    // bank sync, so moving money onto them would count it twice.
+    const transactionId = transaction?.id;
+    const userId = user?.id;
+    useEffect(() => {
+        setOriginalAccountId(undefined);
+        setAccountsOpen(false);
+        if (!transactionId || !userId) return;
+        let cancelled = false;
+        (async () => {
+            const [{ data }, options] = await Promise.all([
+                supabase.from('transactions').select('bank_account_id').eq('id', transactionId).eq('user_id', userId).maybeSingle(),
+                fetchBankAccountOptions(userId, { manualOnly: true }),
+            ]);
+            if (cancelled || !data) return;
+            const current = (data as { bank_account_id?: string | null }).bank_account_id ?? null;
+            setAccounts(options);
+            setOriginalAccountId(current);
+            setAccountId(current);
+        })();
+        return () => { cancelled = true; };
+    }, [transactionId, userId]);
+
+    // A choice exists only for Wallet/manual-card rows when there's a manual card.
     const isIncome = (transaction?.amount ?? 0) > 0;
+    const canMove = originalAccountId !== undefined
+        && accounts.length > 0
+        && (originalAccountId === null || accounts.some((a) => a.id === originalAccountId));
+    const optionFor = (id: string | null) => {
+        const account = id ? accounts.find((a) => a.id === id) : undefined;
+        return account
+            ? { id, name: shortAccountName(account) ?? translateUiString('Account'), kind: translateUiString(accountKind(account)), isWallet: false }
+            : { id: null, name: walletLabel, kind: null, isWallet: true };
+    };
+    const accountOptions = [optionFor(null), ...accounts.map((a) => optionFor(a.id))];
+    const current = optionFor(accountId);
+    const accountFieldLabel = isIncome ? 'Paid into' : 'Paid from';
+    const formatAmount = (major: number) => (currencyCode
+        ? formatUiMoney(major, currencyCode, getActiveTranslationLanguage())
+        : `${currencySymbol}${major.toFixed(2)}`);
+    const moveLine = (() => {
+        if (!canMove || !transaction || originalAccountId === undefined || accountId === originalAccountId) return null;
+        const typed = parseMoneyInput(amount, currencyCode);
+        const oldMajor = Math.abs(transaction.amount);
+        const newMajor = Number.isFinite(typed) && typed > 0 ? typed : oldMajor;
+        return moveSummary({
+            isIncome,
+            oldAmount: formatAmount(oldMajor),
+            newAmount: formatAmount(newMajor),
+            from: optionFor(originalAccountId).name,
+            to: current.name,
+        });
+    })();
+
 
     const handleSave = async () => {
         if (!transaction || !user || busy) return;
@@ -97,6 +196,7 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
             createdAt: dateChanged && txnDate ? mergeEditedDate(transaction.created_at, txnDate) : undefined,
             excludeFromBudget:
                 excluded !== (transaction.exclude_from_budget === true) ? excluded : undefined,
+            bankAccountId: canMove && accountId !== originalAccountId ? accountId : undefined,
             analytics: { surface: 'activity_sheet' },
         });
         setBusy(false);
@@ -183,6 +283,53 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
                             placeholderTextColor="#4B5563"
                             accessibilityLabel="Merchant name"
                         />
+
+                        {canMove && (
+                            <>
+                                <Text style={styles.label}>{accountFieldLabel}</Text>
+                                {accountsOpen ? (
+                                    <View style={styles.accountList} accessibilityRole="radiogroup">
+                                        {accountOptions.map((option, index) => {
+                                            const selected = option.id === accountId;
+                                            return (
+                                                <View key={option.id ?? 'wallet'}>
+                                                    {index > 0 && <View style={styles.accountDivider} />}
+                                                    <Pressable
+                                                        style={styles.accountOption}
+                                                        onPress={() => { setAccountId(option.id); setAccountsOpen(false); }}
+                                                        accessibilityRole="radio"
+                                                        accessibilityState={{ checked: selected }}
+                                                        accessibilityLabel={option.kind ? `${option.name}, ${option.kind}` : option.name}
+                                                        testID={`edit-txn-account-${option.id ?? 'wallet'}`}
+                                                    >
+                                                        <AccountIcon isWallet={option.isWallet} active={selected} />
+                                                        <AccountName name={option.name} kind={option.kind} strong={selected} />
+                                                        {selected && <Check size={20} color="#10B981" strokeWidth={2.5} />}
+                                                    </Pressable>
+                                                </View>
+                                            );
+                                        })}
+                                    </View>
+                                ) : (
+                                    <Pressable
+                                        style={styles.accountRow}
+                                        onPress={() => setAccountsOpen(true)}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`${translateUiString(accountFieldLabel)}: ${current.kind ? `${current.name}, ${current.kind}` : current.name}`}
+                                        accessibilityHint={translateUiString('Change account')}
+                                        testID="edit-txn-account"
+                                    >
+                                        <AccountIcon isWallet={current.isWallet} active />
+                                        <AccountName name={current.name} kind={current.kind} strong />
+                                        <Text style={styles.accountChange}>Change</Text>
+                                        <ChevronRight size={18} color="#6B7280" />
+                                    </Pressable>
+                                )}
+                                {moveLine && !accountsOpen && (
+                                    <Text style={styles.moveLine} translate={false} testID="edit-txn-move-line">{moveLine}</Text>
+                                )}
+                            </>
+                        )}
 
                         {txnDate && (
                             <>
@@ -297,6 +444,24 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
     );
 }
 
+function AccountIcon({ isWallet, active }: { isWallet: boolean; active: boolean }) {
+    const color = active ? '#34D399' : '#D1D5DB';
+    return (
+        <View style={[styles.accountIcon, active && styles.accountIconActive]}>
+            {isWallet ? <Wallet size={18} color={color} /> : <CreditCard size={18} color={color} />}
+        </View>
+    );
+}
+
+function AccountName({ name, kind, strong }: { name: string; kind: string | null; strong: boolean }) {
+    return (
+        <View style={styles.accountNameWrap}>
+            <Text style={[styles.accountName, strong && styles.accountNameStrong]} numberOfLines={1} translate={false}>{name}</Text>
+            {kind && <Text style={styles.accountKind} numberOfLines={1} translate={false}>{kind}</Text>}
+        </View>
+    );
+}
+
 const styles = StyleSheet.create({
     root: {
         flex: 1,
@@ -378,6 +543,80 @@ const styles = StyleSheet.create({
         color: '#F9FAFB',
         fontSize: 16,
         fontFamily: 'Inter_600SemiBold',
+    },
+    accountRow: {
+        minHeight: 56,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#1F2937',
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+    },
+    accountList: {
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#10B981',
+        overflow: 'hidden',
+    },
+    accountOption: {
+        minHeight: 56,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+    },
+    accountDivider: {
+        height: 1,
+        backgroundColor: '#1F2937',
+        marginStart: 58,
+    },
+    accountIcon: {
+        width: 32,
+        height: 32,
+        borderRadius: 10,
+        backgroundColor: '#1F2937',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    accountIconActive: {
+        backgroundColor: 'rgba(16,185,129,0.14)',
+    },
+    accountNameWrap: {
+        flex: 1,
+        gap: 2,
+    },
+    accountName: {
+        color: '#E5E7EB',
+        fontSize: 16,
+        fontFamily: 'Inter_500Medium',
+    },
+    accountNameStrong: {
+        color: '#F9FAFB',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    accountKind: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+    },
+    accountChange: {
+        color: '#6B7280',
+        fontSize: 14,
+        fontFamily: 'Inter_500Medium',
+    },
+    moveLine: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 18,
+        marginTop: 8,
+        marginHorizontal: 2,
     },
     datePickerRow: {
         alignItems: 'flex-start',
