@@ -95,6 +95,7 @@ import { STATEMENT_SCAN_TRANSLATIONS } from './statementScanStrings';
 import { SPEND_PLAN_TRANSLATIONS } from './spendPlanStrings';
 import { PAYDAY_CATCH_UP_TRANSLATIONS } from './paydayCatchUpStrings';
 import { FEEDBACK_PROMPT_TRANSLATIONS } from './feedbackPromptStrings';
+import { EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS } from './editTransactionAccountStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -378,6 +379,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // What-if simulator discovery and guidance (2026-10-14): intro, example,
     // ledger, "How the forecast works", errors and actions. Only new sources.
     Object.assign(table, SIMULATOR_TRANSLATIONS[code]);
+    // Edit transaction › Paid from: the label and the move-summary line.
+    Object.assign(table, EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS[code]);
     return table;
 }
 

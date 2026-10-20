@@ -68,7 +68,7 @@ const COVERED_FILES: Record<string, string> = {
 /** Single functions (`file:function`) the dashboard hears about another way. */
 const COVERED_FUNCTIONS: Record<string, string> = {
     'lib/splitBill.ts:rejectParticipantProof': 'reject_proof only resets the participant\'s proof status on the server; no transaction or wallet moves',
-    'lib/transactionEdit.ts:applyWalletAmountEdit': 'a step of editTransactionAmount, which emits once the whole edit has landed',
+    'lib/transactionEdit.ts:applyBalanceStep': 'a step of editTransactionAmount (incl. moving wallets), which emits once the whole edit has landed',
     'lib/transactionEdit.ts:editTransactionAmount > rollbackRow': 'puts the row back after a failed balance step, so nothing the dashboard shows has changed',
     'lib/wallet.ts:insertAuditTransactionWithFallback > attempt': 'the audit row of moveMoneyToPot and withdrawFromPot, which emit after it',
     'components/PotBottomSheet.tsx:PotBottomSheet > handleSubmit': 'creates the pot empty; the money moves through moveMoneyToPot, which emits, and the delete only removes that empty pot if the move fails',
