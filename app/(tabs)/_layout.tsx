@@ -3,12 +3,15 @@ import { Tabs } from 'expo-router';
 import { LayoutDashboard, MessageSquare, Target, User } from 'lucide-react-native';
 import React from 'react';
 import Header from '../../components/ui/Header';
+import { StashDockTabBar } from '../../components/StashDockTabBar';
 import { useTranslation } from '../../context/LanguageContext';
 import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
 import { useUnreadChatGroupCount } from '../../hooks/useUnreadChatGroupCount';
 import { useStashProDaily } from '../../hooks/useStashProDaily';
 
 const renderHeader = () => <Header />;
+// Floating dock with Stash Bot in the middle (components/StashDockTabBar.tsx).
+const renderTabBar = (props: Parameters<typeof StashDockTabBar>[0]) => <StashDockTabBar {...props} />;
 
 // A tab tap has to acknowledge itself immediately. Even when the destination
 // screen takes a moment to settle, the tick of feedback on press is what makes
@@ -27,15 +30,10 @@ export default function TabLayout() {
   return (
     <Tabs
       screenListeners={screenListeners}
+      tabBar={renderTabBar}
       screenOptions={{
         header: renderHeader,
         headerShown: true,
-        tabBarStyle: {
-          backgroundColor: '#111827',
-          borderTopColor: '#1F2937',
-        },
-        tabBarActiveTintColor: '#10B981', // Emerald
-        tabBarInactiveTintColor: '#666666',
       }}>
       <Tabs.Screen
         name="index"
