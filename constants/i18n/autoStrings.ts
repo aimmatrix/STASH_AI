@@ -108,6 +108,7 @@ import { PAYDAY_CATCH_UP_TRANSLATIONS } from './paydayCatchUpStrings';
 import { FEEDBACK_PROMPT_TRANSLATIONS } from './feedbackPromptStrings';
 import { ONBOARDING_IDENTITY_TRANSLATIONS } from './onboardingIdentityStrings';
 import { USERNAME_STEP_TRANSLATIONS } from './usernameStepStrings';
+import { EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS } from './editTransactionAccountStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -422,6 +423,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, STASH_BOT_NUDGE_TRANSLATIONS[code]);
     // The Stash Bot dashboard card (2026-10-18): its editor entry and tap label. Only new sources.
     Object.assign(table, STASH_BOT_WIDGET_TRANSLATIONS[code]);
+    // Edit transaction › Paid from: the label and the move-summary line.
+    Object.assign(table, EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS[code]);
     return table;
 }
 

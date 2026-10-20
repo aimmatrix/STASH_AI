@@ -1102,7 +1102,7 @@
           ]
         },
         "fields": {
-          "maxItems": 6,
+          "maxItems": 7,
           "t": "enum_list",
           "values": [
             "amount",
@@ -1110,7 +1110,8 @@
             "category",
             "date",
             "budget_exclusion",
-            "direction"
+            "direction",
+            "account"
           ]
         },
         "journey_id": {

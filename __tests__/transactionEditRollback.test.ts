@@ -143,7 +143,7 @@ describe('editTransactionAmount when the wallet step fails', () => {
 });
 
 describe('editTransactionAmount on a manual card whose account cannot be read', () => {
-    it('stops and puts the row back instead of skipping the balance step', async () => {
+    it('stops before writing the row instead of skipping the balance step', async () => {
         mockRow = { ...ORIGINAL, bank_account_id: 'acct-1' };
         mockAccountRead = { data: null, error: { message: 'network' } };
         const invalidated = jest.fn();
@@ -151,7 +151,8 @@ describe('editTransactionAmount on a manual card whose account cannot be read', 
         try {
             const result = await editTransactionAmount({ userId: 'u1', id: 't1', newSignedAmount: -25 });
             expect(result.error).toBeInstanceOf(Error);
-            expect(mockUpdates).toEqual([{ amount: -25 }, { amount: -10 }]);
+            // The account is read before the row is written, so nothing changed.
+            expect(mockUpdates).toEqual([]);
             expect(invalidated).not.toHaveBeenCalled();
         } finally {
             sub.remove();
