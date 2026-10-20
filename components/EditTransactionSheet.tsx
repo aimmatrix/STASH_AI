@@ -18,10 +18,10 @@ import { DeleteButton } from './ui/ActionButtons';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { CATEGORIES } from '../constants/Categories';
+import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { fetchBankAccountOptions, shortAccountName, type BankAccountOption } from '../lib/accountOptions';
-import { formatUiMoney } from '../lib/i18n/formatting';
-import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
 import { deleteTransaction, editTransactionAmount, mergeEditedDate } from '../lib/transactionEdit';
@@ -154,7 +154,7 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
     const current = optionFor(accountId);
     const accountFieldLabel = isIncome ? 'Paid into' : 'Paid from';
     const formatAmount = (major: number) => (currencyCode
-        ? formatUiMoney(major, currencyCode, getActiveTranslationLanguage())
+        ? formatMoneyAnyCurrency(major, currencyCode)
         : `${currencySymbol}${major.toFixed(2)}`);
     const moveLine = (() => {
         if (!canMove || !transaction || originalAccountId === undefined || accountId === originalAccountId) return null;
