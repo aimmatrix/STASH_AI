@@ -139,6 +139,57 @@ async function readBalanceAccount(
 
 const ACCOUNT_UNREADABLE = 'Could not read the account for this transaction';
 
+const LINKED_ACCOUNT_MOVE = 'A bank-synced transaction cannot be moved to another wallet';
+
+/** One signed balance move (major units) on the manual Wallet (accountId null) or a manual card. */
+export interface BalanceStep {
+    accountId: string | null;
+    delta: number;
+    currency: string | null;
+}
+
+type BalanceSide = { accountId: string | null; isManual: boolean; currency: string | null };
+
+/**
+ * The balance moves an edit needs. Same wallet: one step by the delta
+ * (new − old). Moved: the old side gets the ORIGINAL amount back and the new
+ * side takes the NEW amount — moving a £5 expense from Wallet to a card is
+ * Wallet +£5, card −£5. A linked (bank-synced) side never moves: its balance
+ * comes from the bank. Zero moves are dropped.
+ */
+export function balanceStepsForEdit(opts: {
+    oldSignedAmount: number;
+    newSignedAmount: number;
+    oldSide: BalanceSide;
+    newSide: BalanceSide;
+}): BalanceStep[] {
+    const { oldSignedAmount, newSignedAmount, oldSide, newSide } = opts;
+    const movesBalance = (side: BalanceSide) => side.accountId === null || side.isManual;
+    const steps: BalanceStep[] = [];
+    if (oldSide.accountId === newSide.accountId) {
+        if (movesBalance(oldSide)) {
+            steps.push({ accountId: oldSide.accountId, delta: walletDeltaForAmountEdit(oldSignedAmount, newSignedAmount), currency: oldSide.currency });
+        }
+    } else {
+        if (movesBalance(oldSide)) {
+            steps.push({ accountId: oldSide.accountId, delta: walletDeltaForDelete(oldSignedAmount), currency: oldSide.currency });
+        }
+        if (movesBalance(newSide) && Number.isFinite(newSignedAmount)) {
+            steps.push({ accountId: newSide.accountId, delta: newSignedAmount, currency: newSide.currency });
+        }
+    }
+    return steps.filter((step) => Number.isFinite(step.delta) && step.delta !== 0);
+}
+
+async function applyBalanceStep(userId: string, step: BalanceStep): Promise<{ error?: unknown }> {
+    if (step.delta === 0) return {};
+    if (step.accountId === null) {
+        const { error } = await supabase.rpc('adjust_wallet_balance', { p_user_id: userId, p_delta: step.delta });
+        return { error: error ?? undefined };
+    }
+    return applyManualAccountDelta(step.accountId, step.delta, step.currency);
+}
+
 /**
  * Route a signed balance delta (major units) to the right account RPC.
  * BOTH RPCs reject non-positive minors server-side ('Amount must be greater
@@ -218,27 +269,6 @@ export function walletDeltaForAmountEdit(oldSignedAmount: number, newSignedAmoun
 }
 
 /**
- * Apply an amount edit to the manual wallet balance by the delta (new − old).
- * No-op when unchanged. Uses the atomic adjust_wallet_balance RPC (single locked
- * UPDATE) rather than a read-then-write, so a concurrent round-up sweep or a
- * second edit can't clobber this delta via a lost update. Best-effort: a failed
- * RPC surfaces its error to the caller but leaves the prior balance intact.
- */
-export async function applyWalletAmountEdit(opts: {
-    userId: string;
-    oldSignedAmount: number;
-    newSignedAmount: number;
-}): Promise<{ error?: unknown }> {
-    const delta = walletDeltaForAmountEdit(opts.oldSignedAmount, opts.newSignedAmount);
-    if (delta === 0) return {};
-    const { error } = await supabase.rpc('adjust_wallet_balance', {
-        p_user_id: opts.userId,
-        p_delta: delta,
-    });
-    return { error: error ?? undefined };
-}
-
-/**
  * Signed wallet delta to REVERSE a transaction on delete — the opposite of its
  * effect on insert. An expense (negative amount) was deducted, so deleting it
  * adds the money back (positive delta); deleting income removes it. Returns 0
@@ -297,6 +327,12 @@ export async function editTransactionAmount(opts: {
     createdAt?: string;
     /** Keep the row visible but out of budgets (lib/transactionFilters). */
     excludeFromBudget?: boolean;
+    /**
+     * Move the row to another wallet: null = the manual Wallet, a string = a
+     * manual (app-owned) card. Undefined leaves it where it is. The old side
+     * gets the original amount back and the new side takes the new amount.
+     */
+    bankAccountId?: string | null;
     /** Analytics only: where the edit came from (`expense_record_changed`). */
     analytics?: RecordChangeAnalytics;
 }): Promise<{ error?: unknown }> {
@@ -339,6 +375,11 @@ export async function editTransactionAmount(opts: {
     if (opts.createdAt !== undefined) patch.created_at = opts.createdAt;
     if (opts.excludeFromBudget !== undefined) patch.exclude_from_budget = opts.excludeFromBudget;
 
+    const oldAccountId = row.bank_account_id ?? null;
+    const moving = opts.bankAccountId !== undefined && (opts.bankAccountId ?? null) !== oldAccountId;
+    const newAccountId = moving ? (opts.bankAccountId ?? null) : oldAccountId;
+    if (moving) patch.bank_account_id = newAccountId;
+
     // Keep `type` consistent with the amount's sign. Consumers (spend analytics,
     // budgets, safe-to-spend) categorise off `type`, so editing an expense to a
     // positive amount (or vice-versa) while leaving type stale misclassifies the
@@ -360,11 +401,19 @@ export async function editTransactionAmount(opts: {
         editedFields.push('budget_exclusion');
     }
     if (patch.type !== undefined) editedFields.push('direction');
+    if (moving) editedFields.push('account');
     const edited = { fields: editedFields, amountChange: amountChange(row.amount, opts.newSignedAmount) };
     const finish = (result: { error?: unknown }): { error?: unknown } => {
         noteRecordChanged('edit', opts.analytics, row, result, edited);
         return result;
     };
+
+    const oldAccount = await readBalanceAccount(oldAccountId);
+    const newAccount = moving ? await readBalanceAccount(newAccountId) : oldAccount;
+    if (oldAccount === null || newAccount === null) return finish({ error: new Error(ACCOUNT_UNREADABLE) });
+    if (moving && ((oldAccountId && !oldAccount.isManual) || (newAccountId && !newAccount.isManual))) {
+        return finish({ error: new Error(LINKED_ACCOUNT_MOVE) });
+    }
 
     let { error: updateErr } = await supabase
         .from('transactions')
@@ -383,7 +432,6 @@ export async function editTransactionAmount(opts: {
     }
     if (updateErr) return finish({ error: updateErr });
 
-    const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
     const oldSignedAmount = Number((row as { amount: number }).amount);
 
     // If the balance move fails, restore the row to the original so a retry
@@ -399,6 +447,7 @@ export async function editTransactionAmount(opts: {
         if (patch.created_at !== undefined) undo.created_at = original.created_at;
         if (patch.merchant !== undefined) undo.merchant = original.merchant;
         if (patch.category !== undefined) undo.category = original.category;
+        if (patch.bank_account_id !== undefined) undo.bank_account_id = oldAccountId;
         if (patch.exclude_from_budget !== undefined && original.exclude_from_budget !== undefined) {
             undo.exclude_from_budget = original.exclude_from_budget;
         }
@@ -420,33 +469,25 @@ export async function editTransactionAmount(opts: {
         return finish({});
     }
 
-    if (!bankAccountId) {
-        const { error: walletErr } = await applyWalletAmountEdit({
-            userId: opts.userId,
-            oldSignedAmount,
-            newSignedAmount: opts.newSignedAmount,
-        });
-        if (walletErr) {
-            await rollbackRow();
-            return finish({ error: walletErr });
-        }
-    } else {
-        const account = await readBalanceAccount(bankAccountId);
-        if (account === null) {
-            await rollbackRow();
-            return finish({ error: new Error(ACCOUNT_UNREADABLE) });
-        }
-        if (account.isManual) {
-            const { error: acctErr } = await applyManualAccountDelta(
-                bankAccountId,
-                walletDeltaForAmountEdit(oldSignedAmount, opts.newSignedAmount),
-                account.currency,
-            );
-            if (acctErr) {
-                await rollbackRow();
-                return finish({ error: acctErr });
+    const steps = balanceStepsForEdit({
+        oldSignedAmount,
+        newSignedAmount: opts.newSignedAmount,
+        oldSide: { accountId: oldAccountId, ...oldAccount },
+        newSide: { accountId: newAccountId, ...newAccount },
+    });
+    // Apply in order; on a failure undo the steps that landed, then the row,
+    // so the row and every balance agree again and a retry starts clean.
+    const applied: BalanceStep[] = [];
+    for (const step of steps) {
+        const { error: stepErr } = await applyBalanceStep(opts.userId, step);
+        if (stepErr) {
+            for (const done of applied.reverse()) {
+                await applyBalanceStep(opts.userId, { ...done, delta: -done.delta });
             }
+            await rollbackRow();
+            return finish({ error: stepErr });
         }
+        applied.push(step);
     }
     emitDashboardInvalidate('transaction-edit');
     return finish({});

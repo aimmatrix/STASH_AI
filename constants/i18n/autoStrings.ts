@@ -104,6 +104,7 @@ import { PAYDAY_CATCH_UP_TRANSLATIONS } from './paydayCatchUpStrings';
 import { FEEDBACK_PROMPT_TRANSLATIONS } from './feedbackPromptStrings';
 import { ONBOARDING_IDENTITY_TRANSLATIONS } from './onboardingIdentityStrings';
 import { USERNAME_STEP_TRANSLATIONS } from './usernameStepStrings';
+import { EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS } from './editTransactionAccountStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -410,6 +411,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Save screen and the optional username step after sign-up. Only new sources.
     Object.assign(table, ONBOARDING_IDENTITY_TRANSLATIONS[code]);
     Object.assign(table, USERNAME_STEP_TRANSLATIONS[code]);
+    // Edit transaction › Paid from: the label and the move-summary line.
+    Object.assign(table, EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS[code]);
     return table;
 }
 
