@@ -1153,5 +1153,6 @@ struct StashWidget: Widget {
 struct StashWidgetBundle: WidgetBundle {
     var body: some Widget {
         StashWidget()
+        StashBotWidget()
     }
 }

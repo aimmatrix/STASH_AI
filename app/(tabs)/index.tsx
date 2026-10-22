@@ -161,6 +161,7 @@ import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
 import { useDashboardData, isDashboardFresh } from '../../hooks/useDashboardData';
 import { useGoals } from '../../hooks/useGoals';
+import { useStashBotHomeWidget } from '../../hooks/useStashBotHomeWidget';
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../components/AddSavingsBottomSheet';
 import { compareGoalsForDisplay } from '../../lib/goalPriority';
 import { useUserRegion } from '../../hooks/useUserRegion';
@@ -441,6 +442,8 @@ export default function DashboardScreen() {
     const memoLanguage = useUiLanguage();
   const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
+  // The Stash Bot Home Screen widget (iOS, Pro only, like the bot): written on each return here.
+  useStashBotHomeWidget({ budgets: data?.categoryBudgets, goals });
   const { activities, categorySpending, loading: feedLoading, error: feedError, refetch: refetchFeed } = useActivityFeed();
   const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
   const { t } = useTranslation();

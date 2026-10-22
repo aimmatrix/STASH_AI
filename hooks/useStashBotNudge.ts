@@ -12,7 +12,6 @@
 // History and `now` are read when the screen comes into focus, so the nudge stays put
 // while it is on screen instead of being capped away by its own markShown.
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAuth } from '../context/AuthContext';
@@ -20,21 +19,14 @@ import { emit } from '../lib/analytics';
 import { getActiveTranslationLanguage, subscribeActiveLanguage } from '../lib/i18n/translationStore';
 import { getLoggingStreak } from '../lib/loggingStreak';
 import { loadNudgeHistory, recordNudge } from '../lib/stashBot/nudgeHistory';
+import { readNudgeCaches } from '../lib/stashBot/nudgeSources';
 import { EMPTY_NUDGE_HISTORY, pickStashBotNudge, type NudgeHistory, type StashBotNudge } from '../lib/stashBot/nudges';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 import type { StashPetState } from '../lib/stashPet/api';
-import { getCachedTile } from '../lib/tileCache';
 import { seedFromString, type BotMood } from '../supabase/functions/_shared/stashBotMind';
-import type { CashflowSummary } from './useCashflowSummary';
 import { useGoals } from './useGoals';
 
 export type { StashBotNudge, StashBotReaction } from '../lib/stashBot/nudges';
-
-/** Mirrors of the keys useStashPet and useStashBot cache under (read here, never written). */
-const PET_CACHE_KEY = 'stash_pet_state_v1:';
-const BOT_CACHE_KEY = 'stash_bot_mind_v1:';
-/** The dashboard's cashflow tile older than this says nothing reliable about tomorrow. */
-const BILLS_MAX_AGE_MS = 24 * 3600_000;
 
 /** What the card already has. Anything left out is read from this phone's caches. */
 export interface StashBotNudgeSources {
@@ -58,28 +50,6 @@ interface Snapshot {
     bills: { id: string; name: string; due: string }[];
 }
 
-async function readJson(key: string): Promise<Record<string, unknown> | null> {
-    try {
-        const raw = await AsyncStorage.getItem(key);
-        const v = raw ? JSON.parse(raw) : null;
-        return v && typeof v === 'object' ? (v as Record<string, unknown>) : null;
-    } catch {
-        return null;
-    }
-}
-
-async function readBills(userId: string): Promise<Snapshot['bills']> {
-    try {
-        const hit = await getCachedTile<CashflowSummary>('cashflow-summary', userId);
-        if (!hit || hit.ageMs > BILLS_MAX_AGE_MS) return [];
-        return (hit.data.subscriptions?.dueThisCycle ?? [])
-            .filter((d) => d && typeof d.name === 'string' && typeof d.nextBillingDate === 'string' && d.amountMinor > 0)
-            .map((d) => ({ id: String(d.id), name: d.name, due: d.nextBillingDate }));
-    } catch {
-        return [];
-    }
-}
-
 export function useStashBotNudge(from: StashBotNudgeSources = {}): { nudge: StashBotNudge | null; markShown(): void; markTapped(): void } {
     const { user } = useAuth();
     const userId = user?.id ?? (STASH_PET_DEMO ? 'demo' : null);
@@ -96,25 +66,13 @@ export function useStashBotNudge(from: StashBotNudgeSources = {}): { nudge: Stas
         if (!userId) { setSnap(null); return; }
         const at = Date.now();
         (async () => {
-            const [history, pet, mind, streakDays, bills] = await Promise.all([
+            const [history, caches, streakDays] = await Promise.all([
                 loadNudgeHistory(userId, at),
-                readJson(PET_CACHE_KEY + userId),
-                readJson(BOT_CACHE_KEY + userId),
+                readNudgeCaches(userId),
                 getLoggingStreak(userId),
-                readBills(userId),
             ]);
             if (!alive || owner.current !== userId) return;
-            const feelings = mind?.feelings as { mood?: unknown } | undefined;
-            setSnap({
-                userId,
-                at,
-                history,
-                pet: pet as StashPetState | null,
-                seed: typeof mind?.seed === 'number' ? mind.seed : null,
-                mood: typeof feelings?.mood === 'string' ? (feelings.mood as BotMood) : null,
-                streakDays,
-                bills,
-            });
+            setSnap({ userId, at, history, ...caches, streakDays });
         })();
         return () => { alive = false; };
     }, [userId]));
