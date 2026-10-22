@@ -242,11 +242,13 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'stashBot',
+    // Retired 2026-10-22: the card took a full row of the dashboard for one line
+    // of mood. Stash Bot stays one tap away in the dock and on the home screen
+    // widget; only this card is gone (saved layouts are cleaned up automatically).
+    retired: true,
     title: 'Stash Bot',
     description: 'Your money pet, with one thing to do today.',
     icon: Bot,
-    // Self-hides until the user has a bot (opened Stash at least once). Read-only
-    // on mount: it reads the Stash screen's cache and never syncs or creates a bot.
     defaultHidden: false,
   },
   {

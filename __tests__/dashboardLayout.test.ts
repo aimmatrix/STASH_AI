@@ -117,6 +117,16 @@ describe('resolveOrder', () => {
     expect(result).toEqual(DEFAULT_WIDGET_ORDER);
   });
 
+  // The Stash Bot mood card took a whole dashboard row for one line (2026-10-22).
+  // A user whose saved layout still lists it must not get it back.
+  it('removes the retired Stash Bot card from an already-saved layout', () => {
+    expect(DASHBOARD_WIDGETS.find((w) => w.id === 'stashBot')?.retired).toBe(true);
+    expect(DEFAULT_WIDGET_ORDER).not.toContain('stashBot');
+    const saved = ['stashBot', ...DEFAULT_WIDGET_ORDER] as DashboardWidgetId[];
+    expect(resolveOrder(saved)).not.toContain('stashBot');
+    expect(sanitizeHidden(['stashBot'] as DashboardWidgetId[])).not.toContain('stashBot');
+  });
+
   it('inserts a newer widget into its canonical slot for a legacy saved order missing it', () => {
     // Simulate a saved order from before the second canonical widget existed:
     // every canonical id EXCEPT that one, in canonical order.
