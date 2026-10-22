@@ -36,6 +36,10 @@ export type StashSceneEvent =
     | { type: 'itemThumbs'; thumbs: Record<string, string> }
     /** A reaction is over (or was cut short, or had nothing to play). Always sent, once per react(). */
     | { type: 'reactionDone'; id: string; name: StashBotReaction }
+    /** One still of the bot for the Home Screen widget (see-through PNG data URL), in answer to widgetArt(). */
+    | { type: 'widgetArtFrame'; key: string; pose: string; png: string }
+    /** The last of them, always sent: `poses` are the ones that were taken. */
+    | { type: 'widgetArtDone'; key: string; poses: string[] }
     | { type: 'error'; reason: string };
 
 export interface StashSceneHandle {
@@ -53,6 +57,8 @@ export interface StashSceneHandle {
     widget: (on: boolean, rtl?: boolean) => void;
     /** Play one reaction (widget mode only); a 'reactionDone' event with the same id follows. */
     react: (name: StashBotReaction, id: string) => void;
+    /** Take stills of the bot in every widget pose (stash-pet/scene.js, Widget art); they arrive as 'widgetArtFrame' events, then 'widgetArtDone'. */
+    widgetArt: (key: string, size: number) => void;
     /** Stop drawing while the card is scrolled off screen (as well as when the screen or the app is hidden). */
     pause: (on: boolean) => void;
 }
@@ -154,6 +160,10 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
             if (flat.current) { setTimeout(() => onEventRef.current?.({ type: 'reactionDone', id, name }), 0); return; } // the flat Stash has nothing to play
             send({ type: 'react', name, id });
         },
+        widgetArt: (key, size) => {
+            if (flat.current) { setTimeout(() => onEventRef.current?.({ type: 'widgetArtDone', key, poses: [] }), 0); return; } // no 3D here: nothing to photograph
+            send({ type: 'widgetArt', key, size });
+        },
         pause: (on) => { hidden.current.card = on; syncPause(); },
     }), [send, syncPause]);
 
@@ -234,6 +244,8 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
             queue.current.filter((m) => m.type === 'react').forEach((m) => onEvent?.({ type: 'reactionDone', id: String(m.id), name: m.name as StashBotReaction }));
             return;
         }
+        if (msg.type === 'widgetArtFrame' && typeof msg.png === 'string') { onEvent?.({ type: 'widgetArtFrame', key: String(msg.key ?? ''), pose: String(msg.pose ?? ''), png: msg.png }); return; }
+        if (msg.type === 'widgetArtDone') { onEvent?.({ type: 'widgetArtDone', key: String(msg.key ?? ''), poses: Array.isArray(msg.poses) ? (msg.poses as unknown[]).map(String) : [] }); return; }
         if (msg.type === 'reactionDone') { onEvent?.({ type: 'reactionDone', id: String(msg.id ?? ''), name: String(msg.name ?? '') as StashBotReaction }); return; }
         if (msg.type === 'sizeComplete') { onEvent?.({ type: 'sizeComplete', id: String(msg.id) }); return; }
         if (msg.type === 'workoutComplete') { onEvent?.({ type: 'workoutComplete', completed: msg.completed === true }); return; }

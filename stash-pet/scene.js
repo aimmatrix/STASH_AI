@@ -4546,7 +4546,7 @@ const WIDGET_REACTIONS = {
   nudge: { action: 'widgetNudge', dur: 1.8, face: 'big' }, // taps on the glass, at you
 };
 const WIDGET_STIR_S = 1.6, WIDGET_GHOST_S = 2.0;
-const widget = { on: false, rtl: false, drawnAt: 0, target: null, view: '', span: 1.3, saved: null };
+const widget = { on: false, rtl: false, drawnAt: 0, target: null, view: '', span: 1.3, saved: null, pad: 1 }; // pad: extra room round the bot (1 in a card; more for the Home Screen widget's pictures)
 let reaction = null; // { name, id, t, dur, kind: 'act' | 'face' | 'stir' | 'ghost' | 'still', action }
 const towardButton = () => (widget.rtl ? -1 : 1); // screen right in a left-to-right card
 // The hand on the button's side. The left hand holds things: busy, Stash only looks that way.
@@ -4675,12 +4675,12 @@ const widgetHead = new THREE.Vector3(), widgetRoot = new THREE.Vector3(), widget
 function frameWidget(dt) {
   widgetHead.setFromMatrixPosition(headG.matrixWorld).sub(widgetRoot.setFromMatrixPosition(root.matrixWorld));
   widgetAim.copy(widgetHead).add(tmpV.set(0, (stageOf() === 'baby' ? -0.1 : -0.08) * anim.scale, 0));
-  let span = 1.85 * anim.scale; // the head, its antenna and the shoulders fit the card's height
+  let span = 1.85 * anim.scale * widget.pad; // the head, its antenna and the shoulders fit the card's height
   const bounds = headWearBounds();
   if (bounds) {
     const low = Math.min(-0.92, bounds.min.y), high = Math.max(0.85, bounds.max.y);
     const width = 2 * Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x));
-    span = Math.max(1.85, high - low, width) * 1.18 * anim.scale;
+    span = Math.max(1.85, high - low, width) * 1.18 * anim.scale * widget.pad;
     widgetAim.copy(widgetHead).add(tmpV.set(0, (high + low) / 2 * anim.scale, 0));
   }
   const g = smooth(tomb.k); // gone: the ghost and the top of the stone
@@ -4730,12 +4730,109 @@ onFrame(null, widgetTick); // after the pose and the gravestone, before the arms
 // skipped: in a card the host chooses what plays when it scrolls back into view.
 const fullFrame = frame;
 frame = function widgetFrame(now) {
+  if (art.busy) { rafId = requestAnimationFrame(frame); return; } // widget pictures are being stepped by hand
   if (!widget.on) { fullFrame(now); return; }
   if (anim.paused) { rafId = 0; anim.pausedAt = Infinity; finishReaction(); return; }
   if (now - widget.drawnAt < 1000 / WIDGET_FPS - 4) { rafId = requestAnimationFrame(frame); return; }
   widget.drawnAt = now;
   fullFrame(now);
 };
+
+/* =====================================================================
+   Widget art. The Home Screen widget is drawn by WidgetKit, which has no WebGL, so it shows
+   still pictures of the bot. The host asks for them here, in the bot's own look and stage:
+     host → scene  {type:'widgetArt', key, poses?: [names], size?: px}
+     scene → host  {type:'widgetArtFrame', key, pose, png}   one per pose: a see-through PNG data URL
+     scene → host  {type:'widgetArtDone', key, poses: [names sent]}   always last, even if some failed
+   The scene is stepped by hand (no clock, no chance), so one look always gives the same pictures.
+   The hidden scene that takes them is thrown away afterwards. Names must match lib/widgetBotArt.ts
+   (__tests__/widgetBotArt.test.ts compares them).
+   ===================================================================== */
+const art = { busy: false };
+const ART_SETTLE = 18, ART_PAD = 1.16, ART_STEP = 1 / 30;
+const ART_POSES = {
+  idle: {}, // arms down, looking ahead, the owner's own face
+  wave: { action: 'hello', at: 0.5 },
+  lookL: { look: [-0.95, 0.1] },
+  lookR: { look: [0.95, 0.1] },
+  happy: { action: 'widgetCheer', at: 0.5 },
+  sad: { action: 'widgetWorry', at: 0.5, mood: 'worried' },
+  angry: { mood: 'angry' }, // hands on hips, the cross face and its orange light
+  shocked: { surprise: true },
+  sleepy: { life: 'low' }, // low battery: dim light, half-shut eyes and its z
+  tired: { action: 'widgetYawn', at: 0.4 }, // up too late: a stretch and a big yawn
+  asleep: { action: 'widgetSnooze' },
+};
+// Teens and grown-ups wave by default (poseTarget), so a calm picture needs the arms put down.
+ACTIONS.widgetStill = { dur: Infinity, pose: (u, p) => { mixPose(p, freeArms({ ...POSES.down }), 1); } };
+ACTIONS.widgetSnooze = {
+  dur: Infinity,
+  pose: (u, p, t) => {
+    mixPose(p, freeArms({ ...POSES.down, headX: 0.3, headZ: 0.2 }), 1); // chin down, head to one side
+    act.face = 'asleep';
+    ['z0', 'z1'].forEach((k, i) => { if (act.once(k, act.t >= i * 0.25)) { headG.getWorldPosition(tmpV); emit('z', tmpV.clone().add(new THREE.Vector3(0.5 + i * 0.12, 0.35 + i * 0.3, 0.15)), { v: new THREE.Vector3(0.14, 0.32, 0), size: 0.2 - i * 0.04, life: 2.4, grow: 0.5, wob: 0.3 }); } });
+  },
+};
+const artResample = (url, size) => new Promise((resolve, reject) => {
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = size; c.height = size;
+    const x = c.getContext('2d'), s = Math.min(img.width, img.height);
+    x.imageSmoothingQuality = 'high'; x.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+    const probe = x.getImageData(0, 0, size, size).data; let seen = false;
+    for (let i = 3; i < probe.length; i += 16) if (probe[i] > 24) { seen = true; break; }
+    if (!seen) reject(new Error('blank')); else resolve(c.toDataURL('image/png'));
+  };
+  img.onerror = () => reject(new Error('decode'));
+  img.src = url;
+});
+async function artFrame(name, size) {
+  const def = ART_POSES[name];
+  endAction(true); if (reaction) finishReaction();
+  Object.assign(anim, { idleFace: null, idleFaceT: 0, squint: 0, surprise: 0, dizzy: 0, wave: 0, blink: 0, blinkT: 0, nextBlink: 1e9, nextIdle: 1e9, nextWander: 1e9, nextZ: 0 });
+  const look = def.look || [0, 0];
+  anim.lookTarget.set(look[0], look[1]); anim.lastPointer = anim.t + 1e6; // no wandering eyes
+  setStatus({ life: def.life || 'ok', mood: def.mood || 'happy' }, true);
+  if (def.surprise) { anim.surprise = 1e6; anim.bounceV += 0.9; }
+  const action = def.action || (def.life || def.mood === 'angry' || def.surprise ? null : 'widgetStill');
+  if (action && startAction(action, true)) {
+    const a = ACTIONS[action];
+    if (Number.isFinite(a.dur) && def.at != null) act.t = Math.max(0, def.at * a.dur - ART_SETTLE * ART_STEP);
+  }
+  for (let i = 0; i < ART_SETTLE; i++) {
+    anim.t += ART_STEP; update(ART_STEP); updateCam(ART_STEP); controls.update();
+    // a baby has no arms, so its actions are skipped (poseTarget): run them for the face
+    if (stageOf() === 'baby' && act.name) ACTIONS[act.name].pose(Number.isFinite(act.dur) ? clamp(act.t / act.dur, 0, 1) : 0, { ...POSES.down, lean: 0, headZ: 0, headX: 0 }, anim.t);
+  }
+  draw(); // toDataURL straight after a draw: drawImage() from the WebGL canvas reads a stale buffer
+  return artResample(canvas.toDataURL('image/png'), size);
+}
+async function captureWidgetArt(msg) {
+  const key = String(msg.key ?? '');
+  const size = clamp(Math.round(Number(msg.size) || 256), 64, 512);
+  const names = Array.isArray(msg.poses) ? msg.poses.filter((n) => ART_POSES[n]) : Object.keys(ART_POSES);
+  const sent = [];
+  if (art.busy) { emitHost('widgetArtDone', { key, poses: sent }); return; }
+  const saved = { reduceMotion, hour: clockHour, pad: widget.pad };
+  art.busy = true;
+  try {
+    if (!widget.on) setWidget(true, false);
+    handle({ type: 'clock', hour: 14 }); // daytime: no bedtime
+    reduceMotion = false;
+    widget.pad = ART_PAD; widget.target = null; widget.view = ''; // frame again from scratch, with room for the antenna
+    for (let i = 0; i < 2 * ART_SETTLE; i++) { anim.t += ART_STEP; update(ART_STEP); updateCam(ART_STEP); controls.update(); } // settle the look, the camera and the light colour first
+    draw();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); // let the page present a frame in widget mode before the first read-back
+    for (const name of names) {
+      try { emitHost('widgetArtFrame', { key, pose: name, png: await artFrame(name, size) }); sent.push(name); } catch (e) { /* a missing picture falls back in the widget */ }
+    }
+  } catch (e) { /* done below */ } finally {
+    reduceMotion = saved.reduceMotion; widget.pad = saved.pad; clockHour = saved.hour;
+    art.busy = false;
+    last = performance.now();
+    emitHost('widgetArtDone', { key, poses: sent });
+  }
+}
 
 /* =====================================================================
    Host API
@@ -4817,6 +4914,7 @@ function handle(msg) {
       emitHost('faceThumbs', { led: msg.led, thumbs }); break; }
     case 'itemThumbs': queueItemThumbs(msg.ids); break; // 3D pictures of things to wear, for the host's shop tiles
     case 'widget': setWidget(!!msg.on, !!msg.rtl); break; // in a dashboard card (Widget mode)
+    case 'widgetArt': captureWidgetArt(msg); break; // stills of the bot for the Home Screen widget
     case 'react': if (widget.on) startReaction(msg); else emitHost('reactionDone', { id: String(msg.id ?? ''), name: String(msg.name ?? '') }); break;
     default:
   }

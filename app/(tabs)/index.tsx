@@ -212,6 +212,7 @@ import { NEXT_STEP_PRIORITY, isQuietDayCandidate, pickNextStep, type NextStepId 
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import { formatDayMonth } from '../../lib/plan/planMath';
 import { StashBotWidget } from '../../components/stashBot/StashBotWidget';
+import { WidgetBotArtist } from '../../components/stashBot/WidgetBotArtist';
 import { canUseStashBot } from '../../lib/stashBot/access';
 import { STASH_PET_DEMO } from '../../lib/stashPet/demoServer';
 import { useScrollViewport } from '../../hooks/useInViewport';
@@ -3311,6 +3312,8 @@ export default function DashboardScreen() {
   const dashboardTree = (
     <BottomSheetModalProvider>
       <View style={styles.container}>
+        {/* Photographs the user's own Stash Bot for the Home Screen widget when its look or stage changed; invisible. */}
+        <WidgetBotArtist />
         <ScrollView
           {...scrollViewport.scrollProps}
           style={styles.scrollView}

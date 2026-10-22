@@ -18,9 +18,16 @@
 // a lost entitlement, and an updatedAt touch every few hours so a quiet day stays ahead
 // of the Swift side's 48h staleness cutoff.
 //
-// Privacy: nudge lines name a bill, goal or category, never an amount. With the
-// balance eye closed the budgets are left out, so the bot doesn't hint at spending
-// the user asked the app to hide.
+// The line is the nudge's own where that names something (a bill, a category, a goal, a failing
+// battery) and lib/widgetBotLine.ts's where it would have been generic (a streak, a goal's
+// progress, a bill this week, the points to the next stage, the outfit, the day, the hour). The
+// payload also carries the two lines for the evening (tired from 21:30, asleep from 23:00): the
+// widget chooses by the clock, because it runs with the app closed. The pictures are separate
+// (lib/widgetBotArt.ts).
+//
+// Privacy: lines name a bill, goal or category, or give a goal's progress as a percentage, never
+// an amount. With the balance eye closed the budgets and goal progress are left out, so the bot
+// doesn't hint at money the user asked the app to hide.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
@@ -28,9 +35,12 @@ import { ExtensionStorage } from '@bacons/apple-targets';
 import { getActiveTranslationLanguage, translateUiString } from './i18n/translationStore';
 import { getLoggingStreak } from './loggingStreak';
 import { readNudgeCaches } from './stashBot/nudgeSources';
-import { EMPTY_NUDGE_HISTORY, pickStashBotNudge } from './stashBot/nudges';
+import { EMPTY_NUDGE_HISTORY, moodFamily, pickStashBotNudge } from './stashBot/nudges';
 import { MOOD_NAMES } from './stashBot/words';
+import { clearWidgetArt } from './widgetBotArt';
+import { nightLines, specificLine, type WidgetLineFacts } from './widgetBotLine';
 import { BOT_CHARACTER, widgetBotState, type BotMood } from './widgetBotMood';
+import type { StashStage } from './stashPet/catalog';
 import { seedFromString } from '../supabase/functions/_shared/stashBotMind';
 
 export const WIDGET_APP_GROUP = 'group.com.ammadd04.stashai';
@@ -64,6 +74,11 @@ export interface WidgetBotPayload {
     line: string;
     sub: string | null;
     deepLink: string;
+    /** The bot's growth stage (baby, kid, teen, grown). */
+    stage: StashStage;
+    /** What the tile says from 21:30 and from 23:00; the widget picks by the clock. */
+    lineTired: string;
+    lineAsleep: string;
     updatedAt: number;
 }
 
@@ -83,10 +98,11 @@ export async function buildWidgetBot(inputs: WidgetBotInputs, now: Date = new Da
     } catch { /* streak stays 0 */ }
 
     const language = getActiveTranslationLanguage();
+    const soulSeed = seed ?? seedFromString(`${inputs.userId}:${(pet.reboots ?? 0) + 1}`); // useStashBotNudge's fallback
     const nudge = pickStashBotNudge({
         now,
         alive: true,
-        seed: seed ?? seedFromString(`${inputs.userId}:${(pet.reboots ?? 0) + 1}`), // useStashBotNudge's fallback
+        seed: soulSeed,
         mood,
         loggedToday: pet.loggedToday === true,
         battery: pet.life,
@@ -101,9 +117,22 @@ export async function buildWidgetBot(inputs: WidgetBotInputs, now: Date = new Da
     });
     if (!nudge) return null;
 
+    const facts: WidgetLineFacts = {
+        now,
+        seed: soulSeed,
+        family: moodFamily(mood, soulSeed),
+        loggedToday: pet.loggedToday === true,
+        streakDays,
+        goals: inputs.goals ?? [],
+        bills,
+        pet: { stage: pet.stage, lifetime: pet.lifetime, look: pet.look },
+        hideMoney: balanceHidden,
+        language,
+    };
     const moodName = mood && MOOD_NAMES[mood] ? translateUiString(MOOD_NAMES[mood], language) : null;
-    const state = widgetBotState(nudge, pet.life, moodName);
-    return { v: 1, character: BOT_CHARACTER, ...state, updatedAt: now.getTime() };
+    const state = widgetBotState({ ...nudge, line: specificLine(nudge, facts) }, pet.life, moodName, mood);
+    const night = nightLines(facts, nudge);
+    return { v: 1, character: BOT_CHARACTER, ...state, stage: pet.stage, lineTired: night.tired, lineAsleep: night.asleep, updatedAt: now.getTime() };
 }
 
 /** Write + reload, iOS only, best-effort, content-debounced. Call only for a viewer who can use Stash Bot. */
@@ -149,6 +178,7 @@ export function clearWidgetBot(): void {
         lastWriteAt = 0;
         const storage = new ExtensionStorage(WIDGET_APP_GROUP);
         storage.remove(WIDGET_BOT_KEY);
+        clearWidgetArt(); // the pictures are this account's bot too
         // Reload when something was showing, and once per launch (a previous run may have left a bot).
         if (hadContent || !reloadedThisLaunch) {
             reloadedThisLaunch = true;

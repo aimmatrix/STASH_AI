@@ -5,6 +5,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
 import { BOT_CACHE_KEY, PET_CACHE_KEY } from '../lib/stashBot/nudgeSources';
 import { NUDGE_LINES } from '../lib/stashBot/nudges';
+import { WIDGET_ART_META_KEY } from '../lib/widgetBotArt';
+import { WIDGET_LINES } from '../lib/widgetBotLine';
 import {
     WIDGET_BOT_KEY,
     WIDGET_BOT_KIND,
@@ -66,9 +68,13 @@ describe('buildWidgetBot — the shared JSON contract', () => {
         await setPet();
         await setMind({ seed: 42, feelings: { mood: 'sassy' } });
         const p = await buildWidgetBot(inputs, NOW);
-        expect(Object.keys(p!).sort()).toEqual(['character', 'deepLink', 'line', 'mood', 'sub', 'updatedAt', 'v']);
-        expect(p).toMatchObject({ v: 1, character: 'stashbot', mood: 'happy', sub: 'Feeling sassy', deepLink: 'stashai:///stash' });
-        expect(linesOf('hello')).toContain(p!.line); // what the card says on a quiet good day
+        expect(Object.keys(p!).sort()).toEqual(['character', 'deepLink', 'line', 'lineAsleep', 'lineTired', 'mood', 'stage', 'sub', 'updatedAt', 'v']);
+        expect(p).toMatchObject({ v: 1, character: 'stashbot', mood: 'happy', stage: 'teen', sub: 'Feeling sassy', deepLink: 'stashai:///stash' });
+        // A quiet good day: the widget says something about THIS user, not the card's generic hello.
+        for (const hello of linesOf('hello')) expect(p!.line).not.toBe(hello);
+        expect(p!.line).toMatch(/points until|New week|Logged today/);
+        expect(p!.lineTired).toBe(WIDGET_LINES.tiredLogged);
+        expect(p!.lineAsleep).toBe(WIDGET_LINES.asleep);
         expect(p!.updatedAt).toBe(NOW.getTime());
     });
 
@@ -82,7 +88,8 @@ describe('buildWidgetBot — the shared JSON contract', () => {
         await setPet({ loggedToday: false });
         const p = await buildWidgetBot(inputs, NOW);
         expect(p).toMatchObject({ mood: 'neutral', deepLink: 'stashai:///scan-expenses?from=log' });
-        expect(linesOf('log_today')).toContain(p!.line);
+        expect(p!.line).toBe(WIDGET_LINES.midday); // noon: what to log from lunch, not the card's generic ask
+        expect(p!.lineTired).toBe(WIDGET_LINES.tiredNotLogged);
     });
 
     it('the battery shows on its face: low → sleepy, critical → shocked', async () => {
@@ -91,7 +98,7 @@ describe('buildWidgetBot — the shared JSON contract', () => {
         await setPet({ loggedToday: false, life: 'critical', daysSinceLog: 5 });
         const p = await buildWidgetBot(inputs, NOW);
         expect(p!.mood).toBe('shocked');
-        expect(linesOf('log_today')).toContain(p!.line); // the card's top nudge; the face carries the battery
+        expect(p!.line).toBe(WIDGET_LINES.midday); // the card's top nudge; the face carries the battery
         await setPet({ loggedToday: true, life: 'critical', daysSinceLog: 0 });
         expect((await buildWidgetBot(inputs, NOW))!.mood).toBe('shocked');
     });
@@ -116,7 +123,7 @@ describe('buildWidgetBot — the shared JSON contract', () => {
     it('ignores the card\'s caps: the tile keeps the top nudge after the card has shown it', async () => {
         await setPet({ loggedToday: false });
         await AsyncStorage.setItem(`stash_bot_nudges_v1:${USER}`, JSON.stringify({ shown: [{ id: 'log_today', at: NOW.getTime() - 60_000 }], tapped: [] }));
-        expect(linesOf('log_today')).toContain((await buildWidgetBot(inputs, NOW))!.line);
+        expect((await buildWidgetBot(inputs, NOW))!.line).toBe(WIDGET_LINES.midday);
     });
 
     it('the same bot always says the same line', async () => {
@@ -167,13 +174,13 @@ describe('writeWidgetBot — encoding, debounce, clearing', () => {
         await setPet({ dead: true, life: 'dead' });
         await writeWidgetBot(inputs);
         expect(setCalls).toHaveLength(1);
-        expect(removeCalls).toEqual([WIDGET_BOT_KEY]);
+        expect(removeCalls).toEqual([WIDGET_BOT_KEY, WIDGET_ART_META_KEY]);
         expect(reloadCalls).toEqual([WIDGET_BOT_KIND, WIDGET_BOT_KIND]);
     });
 
     it('clear removes the key; reloads only when something was showing', async () => {
         clearWidgetBot(); // nothing written since the last clear
-        expect(removeCalls).toEqual([WIDGET_BOT_KEY]);
+        expect(removeCalls).toEqual([WIDGET_BOT_KEY, WIDGET_ART_META_KEY]);
         expect(reloadCalls).toEqual([]);
         await setPet();
         await writeWidgetBot(inputs);
