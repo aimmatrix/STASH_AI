@@ -280,6 +280,9 @@ export interface PlanPreview {
     fits: boolean;
     /** The date is today … the day before payday (a past day or payday itself is not). */
     inWindow: boolean;
+    /** How far ALL the plans in the window (this one included) exceed the whole pool,
+     *  floored at 0 and rounded to the minor unit. > 0 means the other days read 0. */
+    shortfall: number;
 }
 
 /**
@@ -298,6 +301,11 @@ export interface PlanPreview {
  * (when this is the last unplanned day nothing is left to protect, so the whole
  * remainder is available). Stretch-mode results get an inert preview: plans are not
  * supported there.
+ *
+ * `maxAmount` / `fits` describe the COMFORTABLE room, not a limit: the person may plan
+ * more than that when they know they will spend it (an emergency, a trip already booked).
+ * The engine then spreads what is left over the other days, down to 0, and `shortfall`
+ * says how far the plans exceed the whole pool. Callers show that, never refuse it.
  */
 export function previewPlannedDay(
     base: PlanPreviewBase,
@@ -309,7 +317,7 @@ export function previewPlannedDay(
     const factor = factorOf(opts);
     const normalDaily = Math.max(0, Number(base.allowanceWithoutPlans) || 0);
     const inert: PlanPreview = {
-        plannedAllowance: 0, otherDaily: normalDaily, otherDays: 0, normalDaily, maxAmount: 0, fits: false, inWindow: false,
+        plannedAllowance: 0, otherDaily: normalDaily, otherDays: 0, normalDaily, maxAmount: 0, fits: false, inWindow: false, shortfall: 0,
     };
     if (base.isStretchMode) return inert;
 
@@ -350,6 +358,7 @@ export function previewPlannedDay(
         maxAmount,
         fits: wanted <= maxAmount + 1e-9,
         inWindow: true,
+        shortfall: Math.round(Math.max(0, sumOthers + wanted - pool) * factor) / factor,
     };
 }
 

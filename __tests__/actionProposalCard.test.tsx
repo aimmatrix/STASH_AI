@@ -1017,21 +1017,33 @@ describe('ActionProposalCard — plan_day', () => {
         expect(one.queryByText(/Every other day/)).toBeNull();
     });
 
-    it('over the limit it says so, states the plan it WILL write, and the button plans the most', async () => {
+    it('over the comfortable room it is not refused or cut down: it says the other days will be lower and plans what was asked', async () => {
         const ui = setup(proposal({ amount: 100 }));
 
-        expect(await ui.findByText(`The most you can plan is ${money(75)}`)).toBeTruthy();
-        // The lines are for the £75 the button writes, never the £100 that was asked.
-        expect(ui.getByText(`Today: ${money(75)} (usually ${money(10)})`)).toBeTruthy();
-        expect(ui.getByText(`Every other day until payday: ${money(5)} (13 days)`)).toBeTruthy();
-        expect(ui.getByLabelText(`Plan ${money(75)}`)).toBeTruthy();
-        expect(ui.queryByLabelText('Plan it')).toBeNull();
+        expect(await ui.findByText('That’s a big day, so your other days will be lower.')).toBeTruthy();
+        expect(ui.queryByText(/The most you can plan/)).toBeNull();
+        // The lines are for the £100 that was asked, and the button writes exactly that.
+        expect(ui.getByText(`Today: ${money(100)} (usually ${money(10)})`)).toBeTruthy();
+        expect(ui.getByText(`Every other day until payday: ${money(40 / 13)} (13 days)`)).toBeTruthy();
+        expect(ui.queryByLabelText(/^Plan £/)).toBeNull();
 
-        fireEvent.press(ui.getByLabelText(`Plan ${money(75)}`));
+        fireEvent.press(ui.getByLabelText('Plan it'));
 
         await waitFor(() => expect(ui.getByText('Planned.')).toBeTruthy());
         expect(mockPlanBigDay).toHaveBeenCalledTimes(1);
-        expect(mockPlanBigDay).toHaveBeenCalledWith(expect.objectContaining({ amount: 75 }));
+        expect(mockPlanBigDay).toHaveBeenCalledWith(expect.objectContaining({ amount: 100 }));
+    });
+
+    it('more than everything left until payday: still plannable, and the card says by how much', async () => {
+        const ui = setup(proposal({ amount: 200 }));
+
+        expect(await ui.findByText(`That’s ${money(60)} more than you have left until payday.`)).toBeTruthy();
+        expect(ui.getByText(`Every other day until payday: ${money(0)} (13 days)`)).toBeTruthy();
+
+        fireEvent.press(ui.getByLabelText('Plan it'));
+
+        await waitFor(() => expect(ui.getByText('Planned.')).toBeTruthy());
+        expect(mockPlanBigDay).toHaveBeenCalledWith(expect.objectContaining({ amount: 200, dailyAmount: 0 }));
     });
 
     it('confirm writes ONE plan with the card numbers, then shows Planned and tells the screen', async () => {
@@ -1214,13 +1226,13 @@ describe('ActionProposalCard — plan_day', () => {
         expect(mockPlanBigDay).not.toHaveBeenCalled();
     });
 
-    it('Change amount pre-fills the most that fits when the ask was over, and no label when Atlas gave none', async () => {
+    it('Change amount pre-fills what was asked, even over the room, and no label when Atlas gave none', async () => {
         const ui = setup(proposal({ amount: 100, label: 'Bigger day' }));
-        await ui.findByLabelText(`Plan ${money(75)}`);
+        await ui.findByLabelText('Plan it');
 
         fireEvent.press(ui.getByLabelText('Change amount'));
 
-        expect(mockRequestPlanDaySheet).toHaveBeenCalledWith({ date: todayKey, amount: 75, source: 'atlas' });
+        expect(mockRequestPlanDaySheet).toHaveBeenCalledWith({ date: todayKey, amount: 100, source: 'atlas' });
     });
 
     it('Not now dismisses without writing', async () => {
@@ -1266,16 +1278,18 @@ describe('ActionProposalCard — plan_day', () => {
             expect(mockPlanBigDay).not.toHaveBeenCalled();
         });
 
-        it('every other day is already at its floor', async () => {
-            // Two £60 days already planned: nothing is left to give a third.
-            mockLoadPlanDayCheck.mockResolvedValue(check({
-                plans: [{ date: dayKey(1), amount: 65, label: null }, { date: dayKey(2), amount: 65, label: null }],
-            }));
-            const ui = setup(proposal({ date: dayKey(3), amount: 30 }));
+    });
 
-            expect(await ui.findByText("There's no room for a bigger day right now.")).toBeTruthy();
-            expect(ui.queryByLabelText('Plan it')).toBeNull();
-        });
+    it('every other day is already at its floor: still offered, with the shortfall said plainly', async () => {
+        // Two £65 days already planned: the old cap would have refused a third.
+        mockLoadPlanDayCheck.mockResolvedValue(check({
+            plans: [{ date: dayKey(1), amount: 65, label: null }, { date: dayKey(2), amount: 65, label: null }],
+        }));
+        const ui = setup(proposal({ date: dayKey(3), amount: 30 }));
+
+        expect(await ui.findByLabelText('Plan it')).toBeTruthy();
+        expect(ui.queryByText("There's no room for a bigger day right now.")).toBeNull();
+        expect(ui.getByText(`That’s ${money(20)} more than you have left until payday.`)).toBeTruthy();
     });
 
     // Simulator QA 2026-10-01 (content size accessibility-extra-extra-extra-large): the action row

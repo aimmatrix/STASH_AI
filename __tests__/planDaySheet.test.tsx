@@ -211,14 +211,25 @@ describe('PlanDaySheet: planning a day', () => {
         expect(screen.queryByText('Plan a bigger day')).toBeNull();
     });
 
-    it('over the most the day can hold: the limit replaces the other-days line, and the button plans exactly that', async () => {
+    it('over the comfortable room (£210): it is allowed, shows the lower other-days figure, and plans exactly what was typed', async () => {
         render(<PlanDaySheet />);
         await open();
         amount('250');
-        expect(live()).toBe('The most you can plan is £210');
-        expect(primaryLabel()).toBe('Plan £210');
+        expect(live()).toBe('Other days until payday: £11.67');            // (390 − 250) ÷ 12
+        expect(primaryLabel()).toBe('Plan it');
+        expect(primary().props.accessibilityState.disabled).toBeFalsy();
         await act(async () => { fireEvent.press(primary()); });
-        expect(mockPlan).toHaveBeenCalledWith(expect.objectContaining({ amount: 210, day: '2026-09-18' }));
+        expect(mockPlan).toHaveBeenCalledWith(expect.objectContaining({ amount: 250, day: '2026-09-18', dailyAmount: expect.closeTo(140 / 12, 8) }));
+    });
+
+    it('more than the whole pool (£390): still allowed; the line says by how much and the other days read 0', async () => {
+        render(<PlanDaySheet />);
+        await open();
+        amount('500');
+        expect(live()).toBe('That’s £110 more than you have left until payday.');
+        expect(primaryLabel()).toBe('Plan it');
+        await act(async () => { fireEvent.press(primary()); });
+        expect(mockPlan).toHaveBeenCalledWith(expect.objectContaining({ amount: 500, dailyAmount: 0 }));
     });
 
     it('Today, Tomorrow or a picked date: the day chosen is the day planned', async () => {
@@ -302,13 +313,13 @@ describe('PlanDaySheet: planning a day', () => {
         expect(mockPlan).toHaveBeenCalledTimes(1);
     });
 
-    it('with no room left (the other days already at their floor) it says so and cannot save', async () => {
+    it('with the other days already at their floor it still plans, and shows the lower figure', async () => {
         mockLoad.mockResolvedValue(snapshot([row({ day: '2026-09-20', amount: 225 })]));
         render(<PlanDaySheet />);
         await open();
         amount('10');
-        expect(live()).toBe("There's no room for a bigger day right now.");
-        expect(primary().props.accessibilityState.disabled).toBe(true);
+        expect(live()).toBe('Other days until payday: £14.09');
+        expect(primary().props.accessibilityState.disabled).toBeFalsy();
     });
 });
 
@@ -478,7 +489,7 @@ describe('PlanDaySheet: stale numbers at Save', () => {
         });
     });
 
-    it('the amount no longer fits (the other days are at their floor now): nothing is written and the sheet says so', async () => {
+    it('the other days moved since the sheet drew (another plan landed): nothing is written and the sheet says so', async () => {
         render(<PlanDaySheet />);
         await open();
         amount('60');
@@ -486,21 +497,22 @@ describe('PlanDaySheet: stale numbers at Save', () => {
         await act(async () => { fireEvent.press(primary()); });
         expect(mockPlan).not.toHaveBeenCalled();
         expect(screen.getByTestId('plan-day-changed')).toBeTruthy();
-        // The redrawn sheet is honest about it: no room left, and Save cannot go.
-        expect(primary().props.accessibilityState.disabled).toBe(true);
+        // The redrawn sheet shows the new, lower figure; a second tap plans it.
+        expect(live()).toBe('Other days until payday: £9.55');
+        expect(primary().props.accessibilityState.disabled).toBeFalsy();
     });
 
-    it('over the limit at open ("Plan £210"): if the room shrank, it does not write the old £210', async () => {
+    it('an over-the-room plan: if another plan lands before Save, it writes nothing and shows the new figure', async () => {
         render(<PlanDaySheet />);
         await open();
         amount('250');
-        expect(primaryLabel()).toBe('Plan £210');
-        mockLoad.mockResolvedValueOnce(snapshot([row({ id: 'elsewhere', day: '2026-09-25', amount: 90 })]));    // room is now £135
+        expect(live()).toBe('Other days until payday: £11.67');
+        mockLoad.mockResolvedValueOnce(snapshot([row({ id: 'elsewhere', day: '2026-09-25', amount: 90 })]));    // others now (390 − 90 − 250) ÷ 11
         await act(async () => { fireEvent.press(primary()); });
         expect(mockPlan).not.toHaveBeenCalled();
         expect(screen.getByTestId('plan-day-changed')).toBeTruthy();
-        expect(live()).toBe('The most you can plan is £135');
-        expect(primaryLabel()).toBe('Plan £135');
+        expect(live()).toBe('Other days until payday: £4.55');
+        expect(primaryLabel()).toBe('Plan it');
     });
 
     it('midnight passed (today is a different day): the date is not in the window, nothing is written, and the sheet moves to the new today', async () => {

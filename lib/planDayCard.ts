@@ -13,7 +13,9 @@
 //
 // The card IS the confirmation: it states the numbers the plan will write, and the
 // model's text never carries the other-days figure (docs/design/sts-plans-2026-10-01.md).
-// The server does not clamp the amount to the plan room; this does.
+// Nothing clamps the amount: the person may plan more than the comfortable room (an
+// emergency, a trip already booked) and Stash re-spreads what is left over the other
+// days. The card says so, and says when the plans exceed everything left until payday.
 //
 // The IO half (loadPlanDayCheck) requires the engine loader, the runway store and the
 // supabase client lazily, inside the call, not at import: components/chat/
@@ -96,18 +98,17 @@ export type PlanDayView =
     | { kind: 'unsupported'; reason: 'stretch' | 'runway' }
     /** The day is not today … the day before payday (passed, or after payday). */
     | { kind: 'outside' }
-    /** No bigger day fits: every other day is already at its floor. */
-    | { kind: 'no_room' }
     | {
         kind: 'ready';
         date: string;
-        /** What "Plan it" writes: the asked amount, or the most that fits when it was over. */
+        /** What "Plan it" writes: always the amount that was asked for. */
         amount: number;
-        /** What Atlas asked for. */
-        requestedAmount: number;
-        /** `requestedAmount` was over the room, so `amount` is the most that fits. */
-        capped: boolean;
+        /** `amount` is more than the comfortable room: the other days will sit below half their usual number. */
+        beyondRoom: boolean;
+        /** The comfortable room (no other day below half its usual number); informational. */
         maxAmount: number;
+        /** How far the plans exceed everything left until payday (0 when they fit); the other days read 0. */
+        shortfall: number;
         /** The day's usual number. */
         normalDaily: number;
         /** What every other day reads once the plan is in place. */
@@ -129,18 +130,11 @@ export function planDayView(check: PlanDayCheck, ask: { date: string; amount: nu
     if (!check.supported || !check.base) return { kind: 'unsupported', reason: check.unsupportedReason ?? 'stretch' };
 
     const opts = { now: check.now, minorUnitFactor: check.minorUnitFactor };
-    const half = 0.5 / check.minorUnitFactor;
     const asked = previewPlannedDay(check.base, ask.date, ask.amount, check.plans, opts);
     if (!asked.inWindow) return { kind: 'outside' };
 
-    // A "bigger day" needs room above the usual number: when the most that fits is
-    // nothing, or less than a normal day, there is nothing to offer.
-    if (!(asked.maxAmount > half)) return { kind: 'no_room' };
-    const capped = !asked.fits;
-    if (capped && asked.maxAmount < asked.normalDaily - half) return { kind: 'no_room' };
-
-    const amount = capped ? asked.maxAmount : ask.amount;
-    const preview = capped ? previewPlannedDay(check.base, ask.date, amount, check.plans, opts) : asked;
+    // The ask is never refused or cut down for being large: the preview already carries
+    // what every other day reads with it in place, and how far it exceeds the pool.
 
     const targetNum = dayNumberFromKey(ask.date);
     const gap = targetNum == null ? 2 : targetNum - localDayNumber(check.now);
@@ -149,13 +143,13 @@ export function planDayView(check: PlanDayCheck, ask: { date: string; amount: nu
     return {
         kind: 'ready',
         date: ask.date,
-        amount,
-        requestedAmount: ask.amount,
-        capped,
+        amount: ask.amount,
+        beyondRoom: !asked.fits,
         maxAmount: asked.maxAmount,
-        normalDaily: preview.normalDaily,
-        otherDaily: preview.otherDaily,
-        otherDays: preview.otherDays,
+        shortfall: asked.shortfall,
+        normalDaily: asked.normalDaily,
+        otherDaily: asked.otherDaily,
+        otherDays: asked.otherDays,
         existingAmount: existing ? existing.amount : null,
         existingPlan: row ? { id: row.id, updated_at: row.updated_at } : null,
         currencyCode: check.homeCurrency,
@@ -182,7 +176,7 @@ export function samePlanDayView(a: PlanDayReady, b: PlanDayReady, minorUnitFacto
         : a.existingPlan.id === b.existingPlan.id
             && (a.existingPlan.updated_at ?? null) === (b.existingPlan.updated_at ?? null);
     return a.currencyCode === b.currencyCode && a.date === b.date
-        && same(a.amount, b.amount) && same(a.otherDaily, b.otherDaily)
+        && same(a.amount, b.amount) && same(a.otherDaily, b.otherDaily) && same(a.shortfall, b.shortfall)
         && same(a.normalDaily, b.normalDaily) && a.otherDays === b.otherDays
         && sameExisting && sameRow;
 }

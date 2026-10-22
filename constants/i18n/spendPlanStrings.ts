@@ -37,7 +37,9 @@
 // tables), and from atlasActionStrings.ts the plan card's own words: "Plan it",
 // "Plan {max}", "The most you can plan is {max}", "Plans need a payday set.",
 // "Plans aren't available while you're making your money last.", "There's no room for a
-// bigger day right now.". Register: informal throughout (tu / du / tú / tu / je / sen).
+// bigger day right now.". The last three are kept for older builds; a plan is never capped
+// or refused for its size now (lib/planDayCard.ts), so "That's a big day…" and "That's
+// {shortfall} more than you have left…" below say it instead. Register: informal throughout (tu / du / tú / tu / je / sen).
 // "Stash" and "Runway" are names and are never translated.
 
 import type { LanguageCode } from './languages';
@@ -49,6 +51,8 @@ export const SPEND_PLAN_UI_STRINGS = [
     "What’s it for?",
     "Night out",
     "Other days until payday: {amount}",
+    "That’s a big day, so your other days will be lower.",
+    "That’s {shortfall} more than you have left until payday.",
     "Cancel plan",
     "Couldn’t save that. Try again.",
     "Couldn’t load that. Try again.",
@@ -104,6 +108,8 @@ export const SPEND_PLAN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         "What’s it for?": "لأي غرض؟",
         "Night out": "سهرة",
         "Other days until payday: {amount}": "باقي الأيام حتى يوم الراتب: {amount}",
+        "That’s a big day, so your other days will be lower.": "هذا يوم كبير، لذا ستكون باقي أيامك أقل.",
+        "That’s {shortfall} more than you have left until payday.": "هذا أكثر بـ {shortfall} مما تبقّى لك حتى يوم الراتب.",
         "Cancel plan": "إلغاء الخطة",
         "Couldn’t save that. Try again.": "تعذّر الحفظ. حاول مرة أخرى.",
         "Couldn’t load that. Try again.": "تعذّر التحميل. حاول مرة أخرى.",
@@ -157,6 +163,8 @@ export const SPEND_PLAN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         "What’s it for?": "Wofür ist das?",
         "Night out": "Ausgehen",
         "Other days until payday: {amount}": "Alle anderen Tage bis zum Zahltag: {amount}",
+        "That’s a big day, so your other days will be lower.": "Das ist ein großer Tag, deshalb fallen deine anderen Tage niedriger aus.",
+        "That’s {shortfall} more than you have left until payday.": "Das sind {shortfall} mehr, als dir bis zum Zahltag bleiben.",
         "Cancel plan": "Plan abbrechen",
         "Couldn’t save that. Try again.": "Das konnte nicht gespeichert werden. Versuch es noch einmal.",
         "Couldn’t load that. Try again.": "Das konnte nicht geladen werden. Versuch es noch einmal.",
@@ -210,6 +218,8 @@ export const SPEND_PLAN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         "What’s it for?": "C’est pour quoi ?",
         "Night out": "Sortie",
         "Other days until payday: {amount}": "Les autres jours jusqu’à la paie : {amount}",
+        "That’s a big day, so your other days will be lower.": "C’est une grosse journée, donc tes autres jours seront plus bas.",
+        "That’s {shortfall} more than you have left until payday.": "C’est {shortfall} de plus que ce qu’il te reste jusqu’à la paie.",
         "Cancel plan": "Annuler ce plan",
         "Couldn’t save that. Try again.": "Impossible d’enregistrer. Réessaie.",
         "Couldn’t load that. Try again.": "Impossible de charger. Réessaie.",
@@ -263,6 +273,8 @@ export const SPEND_PLAN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         "What’s it for?": "¿Para qué es?",
         "Night out": "Salida",
         "Other days until payday: {amount}": "Resto de días hasta el cobro: {amount}",
+        "That’s a big day, so your other days will be lower.": "Es un día grande, así que tus otros días serán más bajos.",
+        "That’s {shortfall} more than you have left until payday.": "Son {shortfall} más de lo que te queda hasta el cobro.",
         "Cancel plan": "Cancelar plan",
         "Couldn’t save that. Try again.": "No se pudo guardar. Inténtalo de nuevo.",
         "Couldn’t load that. Try again.": "No se pudo cargar. Inténtalo de nuevo.",
@@ -316,6 +328,8 @@ export const SPEND_PLAN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         "What’s it for?": "A cosa serve?",
         "Night out": "Serata fuori",
         "Other days until payday: {amount}": "Gli altri giorni fino allo stipendio: {amount}",
+        "That’s a big day, so your other days will be lower.": "È una giornata importante, quindi gli altri giorni saranno più bassi.",
+        "That’s {shortfall} more than you have left until payday.": "Sono {shortfall} in più di quello che ti resta fino allo stipendio.",
         "Cancel plan": "Annulla il piano",
         "Couldn’t save that. Try again.": "Impossibile salvare. Riprova.",
         "Couldn’t load that. Try again.": "Impossibile caricare. Riprova.",
@@ -369,6 +383,8 @@ export const SPEND_PLAN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         "What’s it for?": "Waar is het voor?",
         "Night out": "Avondje uit",
         "Other days until payday: {amount}": "Overige dagen tot betaaldag: {amount}",
+        "That’s a big day, so your other days will be lower.": "Dat is een grote dag, dus je andere dagen worden lager.",
+        "That’s {shortfall} more than you have left until payday.": "Dat is {shortfall} meer dan je nog hebt tot betaaldag.",
         "Cancel plan": "Plan annuleren",
         "Couldn’t save that. Try again.": "Opslaan is niet gelukt. Probeer het opnieuw.",
         "Couldn’t load that. Try again.": "Laden is niet gelukt. Probeer het opnieuw.",
@@ -422,6 +438,8 @@ export const SPEND_PLAN_TRANSLATIONS: Partial<Record<LanguageCode, Record<string
         "What’s it for?": "Ne için?",
         "Night out": "Gece çıkışı",
         "Other days until payday: {amount}": "Maaş gününe kadar diğer günler: {amount}",
+        "That’s a big day, so your other days will be lower.": "Bu büyük bir gün, bu yüzden diğer günlerin daha düşük olacak.",
+        "That’s {shortfall} more than you have left until payday.": "Bu, maaş gününe kadar kalandan {shortfall} fazla.",
         "Cancel plan": "Planı iptal et",
         "Couldn’t save that. Try again.": "Kaydedilemedi. Tekrar dene.",
         "Couldn’t load that. Try again.": "Yüklenemedi. Tekrar dene.",

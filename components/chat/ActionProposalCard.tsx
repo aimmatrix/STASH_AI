@@ -678,12 +678,8 @@ function MoneyActionProposalCard({
 
     if (dismissed) return null;
 
-    // "Plan {max}" only exists once the numbers are loaded and the ask was over the room.
     const planMoney = (amount: number) => formatIsolatedAmount('', formatMoneyAnyCurrency(amount, planCheck?.homeCurrency || currencyCode));
-    const planConfirmLabel = planReady?.capped
-        ? fillTokens(translateUiString('Plan {max}'), { '{max}': planMoney(planReady.amount) })
-        : undefined;
-    const { title, Icon, doneLabel, confirmLabel } = describe(proposal, planConfirmLabel);
+    const { title, Icon, doneLabel, confirmLabel } = describe(proposal);
     // plan_day shows "Plan it" only for a plan it can price; every other state is one plain line.
     const showConfirm = proposal.kind !== 'plan_day' || planReady !== null;
     const planNote = planView && planView.kind !== 'ready' ? planViewLine(planView) : null;
@@ -808,9 +804,13 @@ function MoneyActionProposalCard({
             {proposal.kind === 'plan_day' && (
                 planReady ? (
                     <>
-                        {planReady.capped && (
+                        {/* Never a refusal: the plan is written as asked. Past the comfortable room the
+                            card says the other days will be lower, and past the whole pool by how much. */}
+                        {planReady.beyondRoom && (
                             <Text style={styles.noticeText} translate={false}>
-                                {fillTokens(translateUiString('The most you can plan is {max}'), { '{max}': planMoney(planReady.maxAmount) })}
+                                {planReady.shortfall > 0
+                                    ? fillTokens(translateUiString('That’s {shortfall} more than you have left until payday.'), { '{shortfall}': planMoney(planReady.shortfall) })
+                                    : translateUiString('That’s a big day, so your other days will be lower.')}
                             </Text>
                         )}
                         <Text style={styles.primary} translate={false}>
@@ -925,8 +925,6 @@ function planViewLine(view: Exclude<PlanDayView, { kind: 'ready' }>): string {
                 : translateUiString('Plans need a payday set.');
         case 'outside':
             return translateUiString('Plans only cover the days until payday.');
-        case 'no_room':
-            return translateUiString("There's no room for a bigger day right now.");
     }
 }
 
@@ -934,7 +932,7 @@ function planViewLine(view: Exclude<PlanDayView, { kind: 'ready' }>): string {
  * Eyebrow, icon, done line and button label per kind. The v2 kinds name what
  * the button does ("Delete", not "Confirm"); the v1 kinds keep their label.
  */
-function describe(proposal: Exclude<ActionProposal, { kind: 'shopping_list' }>, planConfirmLabel?: string) {
+function describe(proposal: Exclude<ActionProposal, { kind: 'shopping_list' }>) {
     const confirm = translateUiString('Confirm');
     switch (proposal.kind) {
         case 'update_budget':
@@ -975,7 +973,7 @@ function describe(proposal: Exclude<ActionProposal, { kind: 'shopping_list' }>, 
                 Icon: CalendarDays,
                 doneLabel: translateUiString('Planned.'),
                 // "Plan {max}" when the ask was over the room (built by the card, which holds the money formatter).
-                confirmLabel: planConfirmLabel ?? translateUiString('Plan it'),
+                confirmLabel: translateUiString('Plan it'),
             };
     }
 }
