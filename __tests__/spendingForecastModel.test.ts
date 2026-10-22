@@ -45,6 +45,15 @@ describe('forecast input and confidence boundaries', () => {
             .toMatchObject({ method: 'trend', expected_amount: 0, backtest_mae: 0, confidence: 'medium' });
     });
 
+    it('rates a trend clamped to zero while last month was still spent as low, even with no held-out months', () => {
+        // £40 last month; the line crosses zero, and there is no backtest to catch it.
+        expect(forecastMonthlySpending(observations([150, 100, 40]), '2026-04'))
+            .toMatchObject({ method: 'trend', expected_amount: 0, backtest_mae: null, confidence: 'low' });
+        // The trend still beats level on a real decline, so it remains the forecast.
+        expect(forecastMonthlySpending(observations([200, 150, 90, 40]), '2026-05'))
+            .toMatchObject({ method: 'trend', expected_amount: 0, confidence: 'low' });
+    });
+
     it('does not turn a lone spike into a rising trend', () => {
         expect(forecastMonthlySpending(observations([300, 301, 900]), '2026-04')).toMatchObject({ method: 'level', expected_amount: 301 });
     });
