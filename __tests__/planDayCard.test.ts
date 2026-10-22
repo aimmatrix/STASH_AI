@@ -61,7 +61,7 @@ describe('planDayView: a plan that fits', () => {
     it('today £60 on a £30 day: the other 12 days read £27.50', () => {
         const v = ready(planDayView(check(), { date: key(0), amount: 60 }));
         expect(v).toMatchObject({
-            date: key(0), amount: 60, requestedAmount: 60, capped: false, maxAmount: 210,
+            date: key(0), amount: 60, beyondRoom: false, shortfall: 0, maxAmount: 210,
             normalDaily: 30, otherDays: 12, existingAmount: null, dayLabel: 'today',
         });
         expect(v.otherDaily).toBeCloseTo(27.5, 8);
@@ -76,7 +76,7 @@ describe('planDayView: a plan that fits', () => {
 
     it('a smaller day than usual is still a plan (£10 on a £30 day lifts the others)', () => {
         const v = ready(planDayView(check(), { date: key(3), amount: 10 }));
-        expect(v.capped).toBe(false);
+        expect(v.beyondRoom).toBe(false);
         expect(v.otherDaily).toBeCloseTo((390 - 10) / 12, 8);
     });
 
@@ -99,28 +99,36 @@ describe('planDayView: a plan that fits', () => {
     });
 });
 
-describe('planDayView: over the room', () => {
-    it('plans the most that fits, and says what that is; the lines are for the capped plan', () => {
-        const v = ready(planDayView(check(), { date: key(0), amount: 500 }));
-        expect(v).toMatchObject({ capped: true, requestedAmount: 500, amount: 210, maxAmount: 210 });
-        // At the max every other day sits exactly on half its number.
-        expect(v.otherDaily).toBeCloseTo(15, 8);
-        expect(v.otherDays).toBe(12);
+describe('planDayView: over the comfortable room (allowed, never cut down or refused)', () => {
+    it('plans exactly what was asked, and shows the lower figure every other day will read', () => {
+        // An emergency: £300 today on a £30 day. The comfortable room is £210, but it is theirs to spend.
+        const v = ready(planDayView(check(), { date: key(0), amount: 300 }));
+        expect(v).toMatchObject({ amount: 300, beyondRoom: true, maxAmount: 210, shortfall: 0, otherDays: 12 });
+        // (390 − 300) ÷ 12: below half of the usual £30, which the old cap would not have allowed.
+        expect(v.otherDaily).toBeCloseTo(7.5, 8);
     });
 
-    it('the max is floored to the minor unit, so "Plan £x" always fits', () => {
-        // A £10.005 usual number: pool 130.065, max = 130.065 − 12 × 5.0025 = 70.035, which is
-        // not a price. The card offers £70.03 (never £70.04, which would not fit).
+    it('the whole pool and more: the other days read 0 and the shortfall says by how much', () => {
+        const v = ready(planDayView(check(), { date: key(0), amount: 500 }));
+        expect(v).toMatchObject({ amount: 500, beyondRoom: true, shortfall: 110, otherDaily: 0, otherDays: 12 });
+    });
+
+    it('stacks with other plans: the shortfall counts every plan in the window', () => {
+        const v = ready(planDayView(check({ plans: [{ date: key(5), amount: 200, label: null }] }), { date: key(0), amount: 300 }));
+        expect(v.shortfall).toBe(110);
+        expect(v.otherDaily).toBe(0);
+    });
+
+    it('the shortfall is rounded to the currency, not left as float dust', () => {
         const odd = check({ base: { allowanceWithoutPlans: 10.005, payCycle: { daysRemaining: 13 }, isStretchMode: false } });
         const v = ready(planDayView(odd, { date: key(0), amount: 1000 }));
-        expect(v.capped).toBe(true);
-        expect(v.amount).toBe(70.03);
-        expect(v.maxAmount).toBe(70.03);
+        expect(v.amount).toBe(1000);
+        expect(v.shortfall).toBe(869.94);
     });
 
-    it('exactly the max is not "over"', () => {
+    it('exactly the comfortable room is not "beyond"', () => {
         const v = ready(planDayView(check(), { date: key(0), amount: 210 }));
-        expect(v).toMatchObject({ capped: false, amount: 210 });
+        expect(v).toMatchObject({ beyondRoom: false, amount: 210, shortfall: 0 });
     });
 });
 
@@ -141,21 +149,16 @@ describe('planDayView: nothing to offer', () => {
         expect(planDayView(check(), { date: key(12), amount: 40 }).kind).toBe('ready');
     });
 
-    it('no room when other plans already hold every day at its floor', () => {
+    it('days already held at their floor still take a plan: it is shown, with the shortfall', () => {
         const crowded = check({ plans: [{ date: key(1), amount: 150, label: null }, { date: key(2), amount: 150, label: null }] });
-        expect(planDayView(crowded, { date: key(3), amount: 30 })).toEqual({ kind: 'no_room' });
+        const v = ready(planDayView(crowded, { date: key(3), amount: 30 }));
+        expect(v).toMatchObject({ amount: 30, beyondRoom: true, shortfall: 0 });
+        expect(v.otherDaily).toBeCloseTo(60 / 10, 8);
     });
 
-    it('no room when the most that fits is less than a normal day', () => {
-        // A £210 plan on the 2nd leaves 390 − 210 − 11 × 15 = £15 for one more: below a usual £30.
-        const nearlyFull = check({ plans: [{ date: key(1), amount: 205, label: null }] });
-        const v = planDayView(nearlyFull, { date: key(3), amount: 100 });
-        expect(v).toEqual({ kind: 'no_room' });
-    });
-
-    it('a £0 usual number leaves no room to plan anything', () => {
-        expect(planDayView(check({ base: { allowanceWithoutPlans: 0, payCycle: { daysRemaining: 13 }, isStretchMode: false } }), { date: key(0), amount: 20 }))
-            .toEqual({ kind: 'no_room' });
+    it('a £0 usual number still takes a plan (an emergency); every pound is a shortfall', () => {
+        const v = ready(planDayView(check({ base: { allowanceWithoutPlans: 0, payCycle: { daysRemaining: 13 }, isStretchMode: false } }), { date: key(0), amount: 20 }));
+        expect(v).toMatchObject({ amount: 20, beyondRoom: true, shortfall: 20, otherDaily: 0 });
     });
 
     it('stretch mode and a runway are unsupported, with the reason', () => {

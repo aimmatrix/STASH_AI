@@ -177,22 +177,22 @@ describe('G+. what Atlas is told and what the plan card offers', () => {
             const view = planDayView(checkInput, { date, amount });
             const offset = numberFromKey(date) - todayNum;
             if (offset < 0 || offset > n - 1) { check(view.kind === 'outside', 'a day outside today..payday-1 must be "outside"', { view }); return; }
-            if (view.kind !== 'ready') { check(view.kind === 'no_room', 'an in-window day is ready or has no room', { view }); bump('card.noRoom'); return; }
+            check(view.kind === 'ready', 'an in-window day is always ready: a plan is never refused for its size', { view });
+            if (view.kind !== 'ready') return;
             const half = 0.5 / factor;
             const room = previewPlannedDay(checkInput.base!, date, 0, plans, { now, minorUnitFactor: factor }).maxAmount;
-            check(view.amount > 0 && view.amount <= room + half, 'the card would write more than the room', { view, room });
-            check(view.capped === (amount > room + 1e-9), 'capped must mean the asked amount was over the room', { view, room, amount });
-            if (view.capped) check(Math.abs(view.amount - room) < 1e-9 && view.requestedAmount === amount, 'a capped card writes exactly the room ("Plan £75")', { view, room });
-            else check(Math.abs(view.amount - amount) < 1e-9, 'an uncapped card writes what was asked', { view });
+            check(Math.abs(view.amount - amount) < 1e-9, 'the card writes exactly what was asked, over the room or not', { view, amount });
+            check(view.beyondRoom === (amount > room + 1e-9), 'beyondRoom must mean the asked amount was over the comfortable room', { view, room, amount });
             const written = previewPlannedDay(checkInput.base!, date, view.amount, plans, { now, minorUnitFactor: factor });
-            check(written.fits && Math.abs(written.otherDaily - view.otherDaily) < 1e-9 && written.otherDays === view.otherDays, 'the card\'s other-days line is not what the write produces', { view, written });
+            check(Math.abs(written.otherDaily - view.otherDaily) < 1e-9 && written.otherDays === view.otherDays, 'the card\'s other-days line is not what the write produces', { view, written });
             check(view.dayLabel === (offset === 0 ? 'today' : offset === 1 ? 'tomorrow' : 'date'), 'dayLabel', { view, offset });
             // Re-deriving from the written amount gives the same card (what the confirm compares), and a moved number differs.
             const again = planDayView(checkInput, { date, amount: view.amount });
             check(again.kind === 'ready' && samePlanDayView(view, again, factor), 'the confirm re-derive differs from the card', { view, again });
             if (again.kind === 'ready' && view.otherDays > 0) check(!samePlanDayView(view, { ...again, otherDaily: again.otherDaily + 2 * half + 0.01 }, factor), 'a moved other-days number must not match');
             bump('card.ready');
-            if (view.capped) bump('card.capped');
+            if (view.beyondRoom) bump('card.capped');
+            if (view.shortfall > 0) bump('card.noRoom');
         });
     });
 });

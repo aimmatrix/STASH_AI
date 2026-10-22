@@ -90,7 +90,6 @@ const UNSUPPORTED_LINE: Record<PlanUnsupportedReason, string> = {
     runway: "Plans aren't available while you're making your money last.",
     no_budget: 'Set a monthly budget to plan a bigger day.',
 };
-const NO_ROOM_LINE = "There's no room for a bigger day right now.";
 /** Space between the footer's last control and the keyboard's Done bar (or the screen's edge). */
 const FOOTER_AIR = 12;
 /** The pinned title stops growing here, so the header can never crowd the form out at the largest text sizes. */
@@ -253,10 +252,10 @@ export function PlanDaySheet({ suspended = false }: PlanDaySheetProps) {
     }, [snapshot, dayKey, hasAmount, amountValue]);
 
     const money = (n: number) => formatPlanMoney(n, snapshot?.currencyCode ?? contextCurrency);
-    const halfUnit = snapshot ? 0.5 / snapshot.minorUnitFactor : 0.005;
+    // Past the comfortable room is allowed (an emergency, a trip already booked): the sheet says
+    // the other days will be lower, and by how much the plans exceed the whole pool, never "no".
     const over = !!preview && hasAmount && preview.inWindow && !preview.fits;
-    const roomLeft = !!preview && preview.inWindow && preview.maxAmount > halfUnit;
-    const canSave = editable && !!preview && hasAmount && roomLeft && !saving;
+    const canSave = editable && !!preview && hasAmount && preview.inWindow && !saving;
 
     const today = snapshot ? localDayKey(snapshot.now) : '';
     const tomorrow = today ? dayAfterKey(today) ?? '' : '';
@@ -302,11 +301,8 @@ export function PlanDaySheet({ suspended = false }: PlanDaySheetProps) {
         setChanged(false);
         try {
             // What the button promised, from the numbers the user is looking at.
-            const amount = roundMoney(over ? preview.maxAmount : amountValue, snapshot.currencyCode);
-            const shown = over
-                ? previewPlannedDay(snapshot.result, dayKey, amount, snapshot.inputs.plannedDays ?? [],
-                    { now: snapshot.now, minorUnitFactor: snapshot.minorUnitFactor })
-                : preview;
+            const amount = roundMoney(amountValue, snapshot.currencyCode);
+            const seen = preview;
 
             // Re-read the world before writing a word of it: the sheet may have been open
             // across midnight, an expense, or a plan made on another device.
@@ -333,9 +329,9 @@ export function PlanDaySheet({ suspended = false }: PlanDaySheetProps) {
                 || targetChanged
                 || !fresh.supported
                 || !final.inWindow
-                || !final.fits
                 // The other-days figure is only on screen when some day is left to share it.
-                || (shown.otherDays > 0 && Math.abs(final.otherDaily - shown.otherDaily) > half)
+                || (seen.otherDays > 0 && Math.abs(final.otherDaily - seen.otherDaily) > half)
+                || Math.abs(final.shortfall - seen.shortfall) > half
                 // The plan being changed was cancelled (or its day ended) elsewhere...
                 || (!!editRow && !freshEdit)
                 // ...or changed there.
@@ -454,25 +450,20 @@ export function PlanDaySheet({ suspended = false }: PlanDaySheetProps) {
         }
     });
 
-    // Nothing can be planned for this day (the other days are already at their floor).
-    const noRoom = !!preview && preview.inWindow && !roomLeft;
-    const liveLine = !preview || !preview.inWindow
+    // Past the whole pool the line says by how much; otherwise it is the other days' number, drawn
+    // as a caution past the comfortable room (the lower figure IS the consequence, so no extra sentence).
+    const otherDaysLine = preview && preview.otherDays > 0
+        ? planTf('Other days until payday: {amount}', { '{amount}': money(preview.otherDaily) })
+        : null;
+    const liveLine = !preview || !preview.inWindow || !hasAmount
         ? null
-        : noRoom
-            ? translateUiString(NO_ROOM_LINE)
-            : !hasAmount
-                ? null
-                : over
-                    ? planTf('The most you can plan is {max}', { '{max}': money(preview.maxAmount) })
-                    : preview.otherDays > 0
-                        ? planTf('Other days until payday: {amount}', { '{amount}': money(preview.otherDaily) })
-                        : null;
+        : over && preview.shortfall > 0
+            ? planTf('That’s {shortfall} more than you have left until payday.', { '{shortfall}': money(preview.shortfall) })
+            : otherDaysLine;
 
     const primaryLabel = saving
         ? translateUiString('Saving…')
-        : over
-            ? planTf('Plan {max}', { '{max}': money(preview?.maxAmount ?? 0) })
-            : translateUiString(editRow ? 'Save changes' : 'Plan it');
+        : translateUiString(editRow ? 'Save changes' : 'Plan it');
 
     // The pinned bottom of the sheet, outside the ScrollView: the one live line, the ONE primary
     // action and the quiet link under it. It is always fully on screen, above the keyboard and its
@@ -507,7 +498,7 @@ export function PlanDaySheet({ suspended = false }: PlanDaySheetProps) {
                             ) : null}
                             {liveLine ? (
                                 <Text
-                                    style={[styles.liveLine, (over || noRoom) && styles.liveLineLimit]}
+                                    style={[styles.liveLine, over && styles.liveLineLimit]}
                                     translate={false}
                                     testID="plan-day-live-line"
                                 >
