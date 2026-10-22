@@ -27,6 +27,7 @@ import { RELEASE_CHECK_TRANSLATIONS } from './releaseCheckStrings';
 import { STASH_BOT_TRANSLATIONS } from './stashBotStrings';
 import { STASH_BOT_NUDGE_TRANSLATIONS } from './stashBotNudgeStrings';
 import { STASH_BOT_WIDGET_TRANSLATIONS } from './stashBotWidgetStrings';
+import { STASH_BOT_WIDGET_LINE_TRANSLATIONS } from './stashBotWidgetLineStrings';
 import { STASH_PET_TRANSLATIONS } from './stashPetStrings';
 import { LANGUAGES, type LanguageCode } from './languages';
 import { EN_STRINGS, STRINGS } from './strings';
@@ -423,6 +424,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, STASH_BOT_NUDGE_TRANSLATIONS[code]);
     // The Stash Bot dashboard card (2026-10-18): its editor entry and tap label. Only new sources.
     Object.assign(table, STASH_BOT_WIDGET_TRANSLATIONS[code]);
+    // The Stash Bot Home Screen widget's own lines (2026-10-22): streak, goal, bill, outfit, time of day. Only new sources.
+    Object.assign(table, STASH_BOT_WIDGET_LINE_TRANSLATIONS[code]);
     // Edit transaction › Paid from: the label and the move-summary line.
     Object.assign(table, EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS[code]);
     return table;

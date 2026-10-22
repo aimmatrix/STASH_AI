@@ -3,6 +3,7 @@ import path from 'path';
 
 import { BOT_CHARACTER, BOT_HOME_ROUTE, widgetBotState, widgetDeepLink, widgetMoodFor, type BotMood } from '../lib/widgetBotMood';
 import type { StashBotNudge, StashBotReaction } from '../lib/stashBot/nudges';
+import type { BotMood as MindMood } from '../supabase/functions/_shared/stashBotMind';
 
 const nudge = (reaction: StashBotReaction, route?: string): StashBotNudge => ({
     id: 'x', reaction, line: 'Hi.', analyticsKey: 'hello', ...(route ? { cta: { label: 'Go', route } } : {}),
@@ -14,14 +15,35 @@ describe('widgetMoodFor', () => {
         ['wave', 'happy'],
         ['peekIn', 'happy'],
         ['worried', 'concerned'],
-        ['sleepy', 'sleepy'],
+        ['sleepy', 'neutral'], // late night: the widget puts the bot to bed by the clock
         ['nudge', 'neutral'],
         ['point', 'neutral'],
     ])('a %s reaction shows the %s picture', (reaction, mood) => {
         expect(widgetMoodFor(nudge(reaction), 'ok')).toBe(mood);
     });
 
+    it.each<[MindMood, BotMood]>([
+        ['sulking', 'angry'],
+        ['cold', 'angry'],
+        ['hurt', 'concerned'],
+        ['clingy', 'concerned'],
+        ['scared', 'shocked'],
+        ['adoring', 'happy'],
+        ['happy', 'happy'],
+        ['sassy', 'neutral'],
+        ['chill', 'neutral'],
+    ])('a %s bot shows the %s picture', (mind, mood) => {
+        expect(widgetMoodFor(nudge('nudge'), 'ok', mind)).toBe(mood);
+    });
+
+    it('a cross bot stays cross through a cheerful nudge, and a worried nudge outranks a happy mood', () => {
+        expect(widgetMoodFor(nudge('celebrate'), 'ok', 'sulking')).toBe('angry');
+        expect(widgetMoodFor(nudge('worried'), 'ok', 'happy')).toBe('concerned');
+    });
+
     it('the battery wins when it is the story', () => {
+        expect(widgetMoodFor(nudge('wave'), 'critical', 'adoring')).toBe('shocked');
+        expect(widgetMoodFor(nudge('wave'), 'low', 'sulking')).toBe('sleepy');
         expect(widgetMoodFor(nudge('celebrate'), 'critical')).toBe('shocked');
         expect(widgetMoodFor(nudge('wave'), 'low')).toBe('sleepy');
         expect(widgetMoodFor(nudge('wave'), 'glitch')).toBe('sleepy');
