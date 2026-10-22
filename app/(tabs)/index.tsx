@@ -211,9 +211,6 @@ import { isFocusedHomeEnabled } from '../../lib/homeFocused';
 import { NEXT_STEP_PRIORITY, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import { formatDayMonth } from '../../lib/plan/planMath';
-import { StashBotWidget } from '../../components/stashBot/StashBotWidget';
-import { canUseStashBot } from '../../lib/stashBot/access';
-import { STASH_PET_DEMO } from '../../lib/stashPet/demoServer';
 import { useScrollViewport } from '../../hooks/useInViewport';
 
 interface CardAlert {
@@ -3102,11 +3099,6 @@ export default function DashboardScreen() {
       case 'shoppingLists':
         return user ? <ShoppingListsCard style={styles.homeClusterMember} /> : null;
 
-      case 'stashBot':
-        // Self-hides until the user has a bot; wakes only while on screen.
-        return (user || STASH_PET_DEMO) && canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO })
-          ? <StashBotWidget viewport={scrollViewport.source} /> : null;
-
       case 'topGoal':
         return topGoal && topGoal.percentage < 100 ? (
           <Pressable ph-label="home.top-goal" style={styles.topGoalCard} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Top goal:')} ${topGoal.name}, ${topGoal.percentage.toFixed(0)}${translateUiString('% complete. Tap to view goals')}`}>
@@ -3729,7 +3721,6 @@ export default function DashboardScreen() {
                   const meta = getWidgetMeta(id);
                   // A retired widget (solonCall, family, ...) can never be listed or added.
                   if (!meta || meta.retired) return null;
-                  if (id === 'stashBot' && !canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO })) return null;
                   // Only a RESOLVED non-Pro gets the lock — viewerIsPro reads
                   // `false` while entitlement is still loading, and the lock
                   // routes taps to the paywall.
