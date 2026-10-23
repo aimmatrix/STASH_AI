@@ -22,12 +22,13 @@ import { AccessContext, type AccessValue, type AccessWorkKind } from './accessVa
 import { AppState } from 'react-native';
 import { useAuth } from './AuthContext';
 import { isAccessPilotEnabled } from '../lib/featureFlags';
-import { getSubscriptionStatus } from '../lib/subscription';
+import { getSubscriptionStatus, syncServerEntitlementNow } from '../lib/subscription';
 import { subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
 import {
     capabilitiesFor,
     estimateServerNow,
     isPilotPhase,
+    refusalAction,
     resolveAccessPhase,
     type AccessPhase,
     type AccessServerState,
@@ -250,6 +251,18 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         return false;
     }, [capabilities, phase, openStart, openSubscribe, refresh]);
 
+    const handleServerRefusal = useCallback((trigger: string) => {
+        const action = refusalAction(phase);
+        emitAccessEvent('access_gate_shown', { kind: 'coreWrite', phase, door: action === 'reconcile' ? 'wait' : action, trigger });
+        if (action === 'start') { openStart(trigger); return; }
+        if (action === 'subscribe') { openSubscribe(trigger); return; }
+        void (async () => {
+            const synced = await syncServerEntitlementNow();
+            await refresh();
+            if (synced) await flushQueueSafe(supabase, undefined, { retryAccessBlocked: true, ignoreBackoff: true, trigger: 'unknown' });
+        })();
+    }, [phase, openStart, openSubscribe, refresh]);
+
     // The home-screen widget must not keep showing a figure that can no longer
     // be kept current (expired / not started): it shows "Open Stash" instead.
     useEffect(() => {
@@ -298,7 +311,8 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         requireAccess,
         openStart,
         openSubscribe,
-    }), [enabled, phase, state, capabilities, fromCache, serverNow, storefront, refresh, prepareOffer, start, requireAccess, openStart, openSubscribe]);
+        handleServerRefusal,
+    }), [enabled, phase, state, capabilities, fromCache, serverNow, storefront, refresh, prepareOffer, start, requireAccess, openStart, openSubscribe, handleServerRefusal]);
 
     return <AccessContext.Provider value={value}>{children}</AccessContext.Provider>;
 }

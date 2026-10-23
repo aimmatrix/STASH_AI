@@ -29,6 +29,8 @@ export interface AccessValue {
     requireAccess: (kind: AccessWorkKind, trigger: string) => boolean;
     openStart: (source: string) => void;
     openSubscribe: (source: string) => void;
+    /** The server refused new work with 402: reconcile a payer, else open the right screen. */
+    handleServerRefusal: (trigger: string) => void;
 }
 
 export const INERT_CAPS = capabilitiesFor('not_in_pilot');
@@ -48,6 +50,7 @@ export const AccessContext = createContext<AccessValue>({
     requireAccess: () => true,
     openStart: () => {},
     openSubscribe: () => {},
+    handleServerRefusal: () => {},
 });
 
 

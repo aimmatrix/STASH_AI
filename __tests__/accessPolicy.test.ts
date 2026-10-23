@@ -12,6 +12,7 @@ import {
     isAccessRecapOpen,
     parseAccessState,
     previewEnd,
+    refusalAction,
     resolveAccessPhase,
     type AccessServerState,
 } from '../lib/access/accessPolicy';
@@ -139,5 +140,16 @@ describe('eligibility messages', () => {
         expect(eligibilityMessage('verification_required')).toMatch(/Confirm your email/);
         expect(eligibilityMessage('storefront_unknown')).toMatch(/try again/);
         expect(eligibilityMessage('enrollment_closed')).toMatch(/Nothing has changed/);
+    });
+});
+
+describe('B08 a server refusal never asks a payer to pay again', () => {
+    test('the store says Pro: reconcile on the server and resend, no paywall', () => {
+        expect(refusalAction('subscribed')).toBe('reconcile');
+    });
+    test('everyone else gets the one way forward', () => {
+        expect(refusalAction('not_started')).toBe('start');
+        expect(refusalAction('eligible')).toBe('start');
+        for (const p of ['active', 'ending_soon', 'expired', 'unknown', 'loading', 'not_in_pilot'] as const) expect(refusalAction(p)).toBe('subscribe');
     });
 });

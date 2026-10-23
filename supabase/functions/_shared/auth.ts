@@ -351,7 +351,7 @@ export async function requireSolonVoiceAccess(req: Request): Promise<AuthContext
     // Pro (incl. fresh-trial RevenueCat fallback) → always allowed.
     if (await reconcileProEntitlement(ctx.serviceClient, ctx.user.id)) return ctx;
     // Seven-day access pilot: an expired/not-started member has no free call.
-    if (await isCoreAccessEnforced(ctx.serviceClient, ctx.user.id)) {
+    if (await isCoreAccessEnforced(ctx.serviceClient, ctx.user.id, reconcileProEntitlement)) {
         throw new AuthError(402, ACCESS_REQUIRED);
     }
 

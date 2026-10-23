@@ -1616,7 +1616,7 @@ Deno.serve(async (req: Request) => {
             if (rateLimited) return rateLimited;
 
             // Seven-day access pilot: an enforced member gets no free statement scan.
-            if (!isAnonymousUser && await isCoreAccessEnforced(serviceClient, userId)) {
+            if (!isAnonymousUser && await isCoreAccessEnforced(serviceClient, userId, reconcileProEntitlement)) {
                 return accessRequiredResponse(getCorsHeaders(req));
             }
 

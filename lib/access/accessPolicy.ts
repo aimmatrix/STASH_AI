@@ -184,6 +184,18 @@ export function capabilitiesFor(phase: AccessPhase): AccessCapabilities {
     }
 }
 
+/**
+ * What to do when the server refuses new work with 402 although this device let
+ * it through (its state was behind). A member the store already calls Pro has a
+ * purchase that has not reached the database yet: re-verify it on the server and
+ * retry, never ask them to pay again (B08). Otherwise show the one way forward.
+ */
+export function refusalAction(phase: AccessPhase): 'reconcile' | 'start' | 'subscribe' {
+    if (phase === 'subscribed') return 'reconcile';
+    if (phase === 'not_started' || phase === 'eligible') return 'start';
+    return 'subscribe';
+}
+
 /** Phases in which the pilot surfaces (banner, offer, recap, expiry) render. */
 export function isPilotPhase(phase: AccessPhase): boolean {
     return phase === 'eligible' || phase === 'not_started' || phase === 'active' || phase === 'ending_soon' || phase === 'expired';

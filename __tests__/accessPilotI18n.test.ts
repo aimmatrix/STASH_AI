@@ -33,7 +33,7 @@ const UI_FILES = [
     'app/access/start.tsx', 'app/access/index.tsx', 'app/access/recap.tsx',
     'components/access/AccessStatusBanner.tsx', 'components/access/AccessFindingCard.tsx', 'components/access/AccessCloseButton.tsx',
     'lib/access/accessPolicy.ts', 'lib/access/accessOffer.ts', 'lib/access/accessRecap.ts', 'lib/access/firstFinding.ts',
-    'lib/access/accessNotifications.ts', 'constants/faqContent.ts',
+    'lib/access/accessNotifications.ts', 'constants/faqContent.ts', 'components/QuickExpenseModal.tsx',
 ];
 const rendered = UI_FILES.map(f => readFileSync(join(__dirname, '..', f), 'utf8')).join('\n');
 const literal = (s: string) => rendered.includes(`'${s}'`) || rendered.includes(`"${s}"`);

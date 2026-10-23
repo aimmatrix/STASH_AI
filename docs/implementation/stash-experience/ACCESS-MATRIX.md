@@ -84,5 +84,8 @@ compatibility, A22).
 - A new mailbox gets a new free week (no fingerprinting; D5).
 - A hoarded lease/scan admission can add ≤30 manual + ≤3×200 scanned entries in the completion window after expiry.
 - An expired member can keep editing existing rows (D3).
-- A paying user whose RevenueCat purchase has not reached the database yet is "enforced" for that window; the client
-  forces `sync-entitlement` on a 402 when RevenueCat says Pro and retries once (B08).
+- A paying user whose RevenueCat purchase has not reached the database yet is "enforced" by the database for that
+  window. Mitigations (B08, never ask a payer to pay again): the edge gate asks RevenueCat (`reconcileProEntitlement`,
+  which also backfills `profiles`) before refusing; on a database 402 the client, when the store already says Pro
+  (`refusalAction` → `reconcile`), awaits `sync-entitlement` and resends the kept rows instead of opening Subscribe.
+  A write refused in that window is kept on the phone, not lost.

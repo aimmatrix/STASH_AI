@@ -293,10 +293,11 @@ function getUserProCacheKey(userId: string): string {
 const SERVER_ENTITLEMENT_SYNC_TTL_MS = 5 * 60 * 1000;
 let _lastServerEntitlementSync: { userId: string; at: number } | null = null;
 
-async function requestServerEntitlementSync(userId: string, force: boolean): Promise<void> {
+/** Resolves true when the server reconcile ran and answered (false: skipped by the TTL, or failed). */
+async function requestServerEntitlementSync(userId: string, force: boolean): Promise<boolean> {
   const last = _lastServerEntitlementSync;
   if (!force && last && last.userId === userId && Date.now() - last.at < SERVER_ENTITLEMENT_SYNC_TTL_MS) {
-    return;
+    return false;
   }
   // Mark attempted up front so concurrent callers don't pile on; restore on
   // failure so a transient error doesn't suppress the next genuine attempt.
@@ -313,10 +314,24 @@ async function requestServerEntitlementSync(userId: string, force: boolean): Pro
     if ((res as { error?: unknown } | null)?.error) {
       throw (res as { error: unknown }).error;
     }
+    return true;
   } catch (e) {
     _lastServerEntitlementSync = last;
     if (__DEV__) console.warn('[entitlement] server reconcile failed:', (e as Error)?.message ?? e);
+    return false;
   }
+}
+
+/**
+ * Re-verify the store entitlement on the server now and wait for it. For the
+ * seven-day access pilot (context/AccessContext.tsx, ACCEPTANCE B08): a member
+ * whose purchase has not reached profiles yet is refused a write with 402, and
+ * must never be asked to pay again — this backfills before the one retry.
+ */
+export async function syncServerEntitlementNow(): Promise<boolean> {
+  const userId = await getCurrentUserId();
+  if (!userId) return false;
+  return requestServerEntitlementSync(userId, true);
 }
 
 async function getCurrentUserId(): Promise<string | null> {

@@ -627,7 +627,7 @@ Deno.serve(async (req: Request) => {
         // not started it) and holds no other entitlement gets no free tier.
         // Every action here is AI analysis or a scan; the app routes them to
         // the subscribe screen first, so this answers direct callers.
-        if (await isCoreAccessEnforced(authContext.serviceClient, authContext.user.id)) {
+        if (await isCoreAccessEnforced(authContext.serviceClient, authContext.user.id, reconcileProEntitlement)) {
             return accessRequiredResponse(getCorsHeaders(req));
         }
 

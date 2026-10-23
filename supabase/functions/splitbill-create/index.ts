@@ -50,6 +50,7 @@
 import {
     AuthError,
     authErrorResponse,
+    reconcileProEntitlement,
     requireAuthenticatedUser,
 } from '../_shared/auth.ts';
 import { ACCESS_REQUIRED, isCoreAccessEnforced } from '../_shared/accessGate.ts';
@@ -467,7 +468,7 @@ Deno.serve(async (req: Request) => {
 
         // Seven-day access pilot: a new shared bill is new core use. Settling an
         // existing one (splitbill-mark-paid / splitbill-submit-proof) stays open.
-        if (await isCoreAccessEnforced(ctx.serviceClient, ctx.user.id)) {
+        if (await isCoreAccessEnforced(ctx.serviceClient, ctx.user.id, reconcileProEntitlement)) {
             return jsonError(402, ACCESS_REQUIRED, ACCESS_REQUIRED, cors);
         }
 

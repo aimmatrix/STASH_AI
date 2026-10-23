@@ -1,7 +1,9 @@
 -- Seven-day access pilot (policy seven_day_v1), 23 Oct 2026.
 --
--- Additive and inert by default: every switch in access_pilot_config starts
--- OFF, so applying this migration changes nothing for any existing account.
+-- Additive and inert by default: enrollment, enforcement and the experiment
+-- start OFF (starts_enabled is on, but with enrollment off nobody is a member,
+-- so nobody can start), so applying this migration changes nothing for any
+-- existing account.
 -- See docs/implementation/stash-experience/ (ACCESS-MATRIX.md, DECISIONS.md
 -- D1-D6, RELEASE-HANDOFF.md) for the contract this implements.
 --

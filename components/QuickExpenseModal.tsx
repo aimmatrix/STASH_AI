@@ -77,6 +77,8 @@ import { useAccess } from '../context/accessValue';
 import { isAccessRequiredError } from '../lib/access/admissionWrites';
 import { currentOfflineLeaseId } from '../lib/access/accessClient';
 import { noteMeaningfulAction } from '../lib/access/accessMilestones';
+import { refusalAction } from '../lib/access/accessPolicy';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
 import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
@@ -933,14 +935,20 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 // it, otherwise it waits for access — and the person is shown
                 // the one way forward instead of a generic failure.
                 if (error && isAccessRequiredError(error)) {
+                    // A payer whose purchase has not reached the server yet is
+                    // re-verified and the kept row resent; nobody pays twice (B08).
+                    const payer = refusalAction(access.phase) === 'reconcile';
                     if (rowQueued) {
                         announceQueued();
                         Alert.alert(
-                            'Kept on your phone',
-                            `${expenseSnapshot.merchant} is saved on this phone and will be added to your records when your Stash Pro access is active.`,
+                            translateUiString('Kept on your phone'),
+                            fillTokens(translateUiString(payer
+                                ? '{merchant} is saved on this phone. Stash is confirming your subscription and will add it in a moment.'
+                                : '{merchant} is saved on this phone and will be added to your records when your Stash Pro access is active.'),
+                            { '{merchant}': expenseSnapshot.merchant }),
                         );
                     }
-                    access.openSubscribe('quick_expense_refused');
+                    access.handleServerRefusal('quick_expense_refused');
                     failedSave({ error_code: 'pro_required', error_status: 402 });
                     return;
                 }

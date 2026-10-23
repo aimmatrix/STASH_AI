@@ -16,8 +16,17 @@ import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 export const ACCESS_REQUIRED = 'access_required';
 
-/** True only when the database says this account is an enforced pilot member. */
-export async function isCoreAccessEnforced(serviceClient: SupabaseClient, userId: string): Promise<boolean> {
+/**
+ * True only when the database says this account is an enforced pilot member
+ * and, when `confirmPaid` is given, the store does not say otherwise. Callers
+ * pass `reconcileProEntitlement` from auth.ts (which imports this module, so it
+ * is handed in rather than imported here).
+ */
+export async function isCoreAccessEnforced(
+    serviceClient: SupabaseClient,
+    userId: string,
+    confirmPaid?: (serviceClient: SupabaseClient, userId: string) => Promise<boolean>,
+): Promise<boolean> {
     try {
         const { data, error } = await serviceClient.rpc('access_core_enforced', { p_user: userId });
         if (error) {
@@ -27,7 +36,13 @@ export async function isCoreAccessEnforced(serviceClient: SupabaseClient, userId
             }
             return false;
         }
-        return data === true;
+        if (data !== true) return false;
+        // Enforced by the database's view of entitlement. A purchase that has
+        // not reached profiles yet (webhook delay) would be refused here, so
+        // ask RevenueCat once before saying no (ACCEPTANCE B08: a payer is never
+        // sent to pay again). A Pro answer also backfills profiles, so the
+        // database triggers agree on the next write.
+        return confirmPaid ? !(await confirmPaid(serviceClient, userId)) : true;
     } catch (e) {
         console.warn('[accessGate] check threw (open; the database still enforces):', e instanceof Error ? e.message : e);
         return false;
