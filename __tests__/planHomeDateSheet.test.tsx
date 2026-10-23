@@ -22,7 +22,9 @@ test('the selected date and submit controls stay outside the scrolling calendar'
     const save = ui.getByRole('button', { name: 'Save' });
     expect(scroll.findAll((node: { props: { children?: unknown } }) => node === save)).toHaveLength(0);
     expect(scroll.findAll((node: { props: { children?: unknown } }) => node.props.children === 'in 28 days')).toHaveLength(0);
-    fireEvent.press(ui.getByRole('button', { name: '2026-10-30' }));
+    // Days are spoken as dates, not ISO keys; the testID keeps the key.
+    expect(ui.getByTestId('plan-day-2026-10-30').props.accessibilityLabel).toBe('Friday 30 October');
+    fireEvent.press(ui.getByRole('button', { name: 'Friday 30 October' }));
     expect(ui.getByText('in 29 days')).toBeTruthy();
     fireEvent.press(save);
     expect(props.onSave).toHaveBeenCalledWith('2026-10-30');
@@ -37,6 +39,14 @@ test('saving prevents duplicate submission, and a failed save keeps the selectio
     expect(ui.getByText('in 28 days')).toBeTruthy();
 });
 
+test('a payment due today or tomorrow says so instead of "in 0 days"', () => {
+    const ui = render(<DateSheet {...props} endDate="2026-10-01" allowToday />);
+    expect(ui.getByText('Today')).toBeTruthy();
+    fireEvent.press(ui.getByTestId('plan-day-2026-10-02'));
+    expect(ui.getByText('Tomorrow')).toBeTruthy();
+    expect(ui.queryByText(/in [01] days/)).toBeNull();
+});
+
 
 test('the existing calendar uses Arabic month and weekday labels without changing calendar-date selection', () => {
     setActiveTranslationLanguage('ar');
@@ -44,7 +54,9 @@ test('the existing calendar uses Arabic month and weekday labels without changin
     const month = new Intl.DateTimeFormat('ar', { month: 'long', year: 'numeric' }).format(new Date(2026, 9, 15));
     expect(ui.getByText(month)).toBeTruthy();
     expect(ui.queryByText('October 2026')).toBeNull();
-    fireEvent.press(ui.getByRole('button', { name: '2026-10-30' }));
+    const day = ui.getByTestId('plan-day-2026-10-30');
+    expect(day.props.accessibilityLabel).not.toBe('2026-10-30');
+    fireEvent.press(day);
     fireEvent.press(ui.getByRole('button', { name: translateUiString('Save') }));
     expect(props.onSave).toHaveBeenCalledWith('2026-10-30');
 });

@@ -1,0 +1,102 @@
+/**
+ * lib/plan/firstUse.ts
+ *
+ * The vNext first-use journey's memory, per account, on this device: the
+ * one-shot "Plan saved." line, the first genuine money action (and what it did
+ * to the balance), the reminder answer and whether the card was closed.
+ *
+ * Owner-scoped by key, so a second account on the same phone never inherits
+ * another person's card. Best-effort like every AsyncStorage store here: a
+ * failed read is "nothing recorded", never a crash and never a false success.
+ */
+
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const key = (userId: string) => `first_use_v1:${userId}`;
+
+export type FirstActionKind = 'scan' | 'manual';
+export type ReminderAnswer = 'set' | 'not_now' | 'denied';
+
+export interface FirstAction {
+    kind: FirstActionKind;
+    /** Expenses saved (or queued to save) by that action. */
+    count: number;
+    /** Of those, rows that were already in the balance the plan started from. */
+    alreadyCounted: number;
+    /** The wallet after the action, when the save reported it. */
+    balanceAfter: number | null;
+    at: string;
+}
+
+export interface FirstUseState {
+    /** The plan was just saved by the vNext onboarding: Home says "Plan saved." once. */
+    savedNoticePending?: boolean;
+    /** Home reported the saved plan visible (analytics), once. */
+    homeSeenAt?: string;
+    firstAction?: FirstAction;
+    reminder?: ReminderAnswer;
+    dismissedAt?: string;
+}
+
+export async function readFirstUse(userId: string): Promise<FirstUseState> {
+    if (!userId) return {};
+    try {
+        const raw = await AsyncStorage.getItem(key(userId));
+        if (!raw) return {};
+        const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+        if (!parsed || typeof parsed !== 'object') return {};
+        const state: FirstUseState = {};
+        if (parsed.savedNoticePending === true) state.savedNoticePending = true;
+        if (typeof parsed.homeSeenAt === 'string') state.homeSeenAt = parsed.homeSeenAt;
+        if (typeof parsed.dismissedAt === 'string') state.dismissedAt = parsed.dismissedAt;
+        if (parsed.reminder === 'set' || parsed.reminder === 'not_now' || parsed.reminder === 'denied') state.reminder = parsed.reminder;
+        const action = parsed.firstAction as Partial<FirstAction> | undefined;
+        if (action && (action.kind === 'scan' || action.kind === 'manual') && typeof action.count === 'number' && action.count > 0) {
+            state.firstAction = {
+                kind: action.kind,
+                count: Math.floor(action.count),
+                alreadyCounted: typeof action.alreadyCounted === 'number' && action.alreadyCounted >= 0 ? Math.floor(action.alreadyCounted) : 0,
+                balanceAfter: typeof action.balanceAfter === 'number' && Number.isFinite(action.balanceAfter) ? action.balanceAfter : null,
+                at: typeof action.at === 'string' ? action.at : '',
+            };
+        }
+        return state;
+    } catch {
+        return {};
+    }
+}
+
+/** Every read-modify-write runs after the one before it: two updates in the same tick cannot drop each other's field. */
+let queue: Promise<unknown> = Promise.resolve();
+
+/** Merge a change in. The first money action is never overwritten by a later one. */
+export async function updateFirstUse(userId: string, change: FirstUseState): Promise<FirstUseState> {
+    if (!userId) return {};
+    const run = queue.then(async () => {
+        const current = await readFirstUse(userId);
+        const next: FirstUseState = { ...current, ...change, ...(current.firstAction ? { firstAction: current.firstAction } : {}) };
+        try {
+            await AsyncStorage.setItem(key(userId), JSON.stringify(next));
+        } catch { /* best-effort */ }
+        return next;
+    });
+    queue = run.catch(() => undefined);
+    return run;
+}
+
+/**
+ * Expenses the person logged themselves since the plan was saved, from Home's
+ * recent feed (pure). Only `type: 'expense'` rows count: a downward balance
+ * check-in, a pot or goal move is a negative 'transfer', not spending; a
+ * statement backfill (`source: 'statement_import'`) is history; and an
+ * overdrawn plan's own "Starting Balance" row is the plan, not a log.
+ */
+export function countLoggedSince(
+    rows: readonly { amount: number; created_at?: string | null; description?: string | null; type?: string | null; source?: string | null }[],
+    savedAt: string,
+): number {
+    const since = Date.parse(savedAt);
+    if (!Number.isFinite(since)) return 0;
+    return rows.filter((tx) => tx.amount < 0 && tx.type === 'expense' && tx.source !== 'statement_import'
+        && tx.description !== 'Starting Balance' && Date.parse(String(tx.created_at ?? '')) >= since).length;
+}

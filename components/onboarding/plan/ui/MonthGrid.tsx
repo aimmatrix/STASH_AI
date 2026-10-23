@@ -20,6 +20,7 @@ import {
 } from '../../../../constants/designTokens';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
+import { formatPlanDate } from './PlanCalendar';
 import { getActiveTranslationLanguage, subscribeActiveLanguage } from '../../../../lib/i18n/translationStore';
 import { isRtlLanguage } from '../../../../constants/i18n/languages';
 
@@ -116,7 +117,9 @@ export function MonthGrid({
                             disabled={past}
                             accessibilityRole="button"
                             accessibilityState={{ selected: isSelected, disabled: past }}
-                            accessibilityLabel={cell.iso}
+                            // A spoken date, not the ISO key (VoiceOver read "2026-10-01").
+                            accessibilityLabel={formatPlanDate(cell.iso, language, today)}
+                            testID={`plan-day-${cell.iso}`}
                         >
                             <Text
                                 style={[

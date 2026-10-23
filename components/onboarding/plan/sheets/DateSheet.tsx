@@ -14,7 +14,7 @@ import { Text } from '../../../Text';
 import { MonthGrid } from '../ui/MonthGrid';
 import { PlanButton } from '../ui/PlanFooter';
 import { PlanSheet } from '../ui/PlanSheet';
-import { tf } from '../ui/format';
+import { t, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 
 export interface DateSheetProps {
@@ -80,9 +80,7 @@ export function DateSheet({
                         {picked ? formatLongDate(picked) : ''}
                     </Text>
                     <Text style={p.labelAccent} translate={false}>
-                        {picked
-                            ? tf('in {days} days', { '{days}': String(daysFromToday(picked)) })
-                            : ''}
+                        {picked ? relativeDays(daysFromToday(picked)) : ''}
                     </Text>
                 </View>
                 {!picked ? <Text style={p.labelPrimary}>Pick a date</Text> : null}
@@ -110,6 +108,13 @@ export function DateSheet({
             />
         </PlanSheet>
     );
+}
+
+/** "Today" / "Tomorrow" read better than "in 0 days" for a payment due now. */
+function relativeDays(days: number): string {
+    if (days === 0) return t('Today');
+    if (days === 1) return t('Tomorrow');
+    return tf('in {days} days', { '{days}': String(days) });
 }
 
 interface Cursor { year: number; month: number }

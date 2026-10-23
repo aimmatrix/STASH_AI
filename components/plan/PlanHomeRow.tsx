@@ -21,8 +21,18 @@ export function PlanHomeRow({ plan, onSetDate }: { plan: UsePlanWeek; onSetDate:
     const label = expired
         ? tf('Your plan ended {date} · Set a new date', { '{date}': formatDayMonth(plan.endDate, language) })
         : t('Improve your plan');
+    // A vNext plan keeps the reveal's qualifier under the number on Home: the
+    // same words, from the saved plan's own data, never a fresh guess.
+    const qualifier = !expired && plan.flow === 'vnext'
+        ? plan.billsUnknown ? t('Before remaining bills')
+            : plan.kind === 'estimate' && plan.daily === 0 ? t('Nothing left after the bills included')
+                : plan.estimatedBills ? t('Includes estimated bills') : null
+        : null;
     return (
         <View style={styles.wrap}>
+            {qualifier ? (
+                <Text translate={false} style={[styles.qualifier, isRtl && styles.labelRTL]} testID="plan-home-qualifier">{qualifier}</Text>
+            ) : null}
             <Pressable
                 ph-label={expired ? 'plan.set-date' : 'plan.improve'}
                 style={[styles.row, isRtl && styles.rowRTL]}
@@ -82,5 +92,6 @@ const styles = StyleSheet.create({
     row: { minHeight: 44, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
     rowRTL: { flexDirection: 'row-reverse' },
     label: { flex: 1, fontSize: 14, lineHeight: 20, color: '#9CA3AF', fontFamily: 'Inter_500Medium' },
+    qualifier: { fontSize: 13, lineHeight: 18, color: '#FBBF24', fontFamily: 'Inter_500Medium', textAlign: 'center' },
     labelRTL: { textAlign: 'right' },
 });

@@ -1,0 +1,381 @@
+/**
+ * The vNext onboarding candidate end to end inside the real PlanOnboardingFlow
+ * (docs/verification/onboarding-vnext). Everything below the screens is real —
+ * the draft store, planBills, computePlan — except the server save, auth and
+ * the native modules this harness cannot load.
+ *
+ *  (a) selection: only an explicit choice starts vNext; a resumed draft keeps
+ *      its own flow; the production default is untouched.
+ *  (b) the journey: Welcome → Money → Date → Bills → Your plan, with errors that
+ *      wait for an attempt and a number that is the shared calculation's.
+ *  (c) every plan state leads with its own words and its own primary action.
+ *  (d) save: a new account goes straight to Home ('home'), a returning account
+ *      is never seeded, and a failure keeps the draft and says so truthfully.
+ */
+
+import React from 'react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }) }));
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: jest.requireActual('react-native').View }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+jest.mock('expo-apple-authentication', () => ({ AppleAuthenticationButton: () => null, AppleAuthenticationButtonType: { CONTINUE: 'CONTINUE' }, AppleAuthenticationButtonStyle: { WHITE: 'WHITE' } }));
+jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
+jest.mock('expo-file-system/legacy', () => ({ EncodingType: { Base64: 'base64' }, readAsStringAsync: jest.fn() }));
+jest.mock('expo-haptics', () => ({
+    impactAsync: jest.fn(() => Promise.resolve()),
+    notificationAsync: jest.fn(() => Promise.resolve()),
+    ImpactFeedbackStyle: { Light: 'light' },
+    NotificationFeedbackType: { Success: 'success' },
+}));
+jest.mock('react-native-gesture-handler', () => {
+    const builder: object = new Proxy({}, { get: () => () => builder });
+    return { Gesture: { Pan: () => builder }, GestureDetector: ({ children }: { children: React.ReactNode }) => children };
+});
+jest.mock('../components/onboarding/plan/ui/useReducedMotion', () => ({ __esModule: true, useReducedMotion: () => true, default: () => true }));
+let mockVNextFlag = false;
+jest.mock('../lib/featureFlags', () => ({ isSwipeOnboardingEnabled: () => true, isOnboardingVNextEnabled: () => mockVNextFlag }));
+jest.mock('../lib/supabase', () => ({
+    supabase: {
+        rpc: jest.fn(),
+        from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { currency_code: null } }) }) }) }),
+        auth: { getSession: jest.fn(), signOut: jest.fn(async () => ({ error: null })), signInAnonymously: jest.fn(), resend: jest.fn(async () => ({ error: null })) },
+    },
+}));
+const mockAnalytics: Record<string, jest.Mock> = {};
+jest.mock('../lib/analytics', () => ({
+    Analytics: new Proxy({}, { get: (_t, key: string) => (mockAnalytics[key] ??= jest.fn()) }),
+    markActivatedOnce: jest.fn(async () => undefined),
+    track: jest.fn(),
+}));
+let mockSession: unknown = null;
+const mockSignInWithApple = jest.fn(async (): Promise<{ error: Error | null }> => ({ error: null }));
+jest.mock('../context/AuthContext', () => ({
+    useAuth: () => ({ session: mockSession, signUp: jest.fn(), signInWithApple: () => mockSignInWithApple(), signInWithGoogle: jest.fn(), refreshProfile: jest.fn() }),
+}));
+// The save screen's offline line reads the network context lazily; this harness is online.
+jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: true }) }));
+jest.mock('../context/ProStatusContext', () => ({ openGlobalPaywall: jest.fn() }));
+jest.mock('../components/CreatorPromoCard', () => ({ CreatorPromoCard: () => null }));
+jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn(async () => undefined) }));
+const mockSavePlan = jest.fn(async (..._args: unknown[]) => true);
+jest.mock('../lib/plan/planPersist', () => ({ savePlan: (...args: unknown[]) => mockSavePlan(...args) }));
+jest.mock('../lib/referral', () => ({ getPendingReferralCode: async () => null, capturePendingReferralCode: jest.fn(async () => undefined) }));
+jest.mock('../lib/plan/spendScan', () => ({ pickSpendScreenshots: jest.fn(), prepareSpendScan: jest.fn(), scanSpendScreenshots: jest.fn() }));
+jest.mock('../lib/scanTransactions', () => ({ deletePickerCacheCopies: jest.fn() }));
+const mockPickStatements = jest.fn();
+const mockScanStatements = jest.fn();
+jest.mock('../lib/plan/statementScan', () => ({
+    ensureScanSession: jest.fn(async () => {}),
+    pickStatementFiles: (...args: unknown[]) => mockPickStatements(...args),
+    scanStatements: (...args: unknown[]) => mockScanStatements(...args),
+}));
+jest.mock('../lib/regionDetector', () => ({ detectDefaultCurrency: () => ({ code: 'GBP', symbol: '£' }) }));
+jest.mock('../lib/webAudit', () => ({ ...jest.requireActual('../lib/webAudit'), loadWebAuditForPrefill: async () => null }));
+
+import * as AppleAuthentication from 'expo-apple-authentication';
+import { PlanOnboardingFlow, __resetPlanScreenTracking } from '../components/onboarding/plan/PlanOnboardingFlow';
+import type { PlanDraft, PlanScreen } from '../components/onboarding/plan/types';
+import { formatMoney } from '../components/onboarding/plan/ui/format';
+import { DEV_FLOW_OVERRIDE_KEY } from '../lib/plan/onboardingFlow';
+import { emptyBill, syncBillPayments, type PlanBill } from '../lib/plan/planBills';
+import { emptyDraft, readPlanDraft, writePlanDraft } from '../lib/plan/planDraft';
+import { addDaysIso, formatDayMonth, todayIso } from '../lib/plan/planMath';
+import { HABIT_CARDS } from '../lib/plan/swipeV3';
+import { PLAN_DRAFT_KEY } from '../components/onboarding/plan/types';
+
+const TODAY = todayIso();
+const END = addDaysIso(TODAY, 10);
+const money = (n: number) => formatMoney(n, '£', 'en');
+const rent = (over: Partial<PlanBill> = {}): PlanBill => ({
+    ...emptyBill('rent', 'bill-rent'), amount: 200, amountBasis: 'entered', due: addDaysIso(TODAY, 3), dueBasis: 'entered', ...over,
+});
+
+/** A vNext draft as the flow stores it: its payment rows synced from its bills. */
+async function seedVNext(screen: PlanScreen, over: Partial<PlanDraft> = {}) {
+    const draft: PlanDraft = {
+        ...emptyDraft({ currencyCode: 'GBP', currencySymbol: '£', languageCode: 'en', today: TODAY }),
+        variant: 'vnext', vnextVersion: 1, screen,
+        balanceText: '500', reserveText: '', endDate: END, dateMode: 'date', dateAnswered: true,
+        bills: [rent()], billsAnswer: 'listed',
+        ...over,
+    };
+    await writePlanDraft({ ...draft, ...syncBillPayments(draft, TODAY) });
+}
+
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+const stored = async () => JSON.parse((await AsyncStorage.getItem(PLAN_DRAFT_KEY)) ?? 'null') as PlanDraft;
+
+beforeEach(async () => {
+    jest.clearAllMocks();
+    __resetPlanScreenTracking();
+    await AsyncStorage.clear();
+    mockSession = null;
+    mockVNextFlag = false;
+    mockSavePlan.mockImplementation(async () => true);
+});
+
+/* ---------------------------------------------------------------------- (a) */
+
+describe('(a) selection', () => {
+    it('a fresh draft stays on the swipe default with no choice made', async () => {
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Let’s learn how you spend.')).toBeTruthy());
+        expect(ui.queryByText('Know what you can spend.')).toBeNull();
+    });
+
+    it('the development flow picker starts a fresh vNext draft, recorded once', async () => {
+        await AsyncStorage.setItem(DEV_FLOW_OVERRIDE_KEY, 'vnext');
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Know what you can spend.')).toBeTruthy());
+        expect(ui.getByText('A simple plan until your next payday, loan or allowance.')).toBeTruthy();
+        expect(ui.getByText('No bank connection needed.')).toBeTruthy();
+        await flush();
+        expect(await stored()).toMatchObject({ variant: 'vnext', vnextVersion: 1, dateAnswered: false, billsAnswer: null, bills: [] });
+        expect(mockAnalytics.setOnboardingFlowVariant).toHaveBeenCalledWith('vnext');
+        expect(mockAnalytics.onboardingStarted).toHaveBeenCalledTimes(1);
+    });
+
+    it('the flag turns vNext on for fresh drafts only; a resumed swipe draft keeps its flow', async () => {
+        mockVNextFlag = true;
+        await writePlanDraft({
+            ...emptyDraft({ currencyCode: 'GBP', currencySymbol: '£', languageCode: 'en', today: TODAY }),
+            variant: 'swipe', swipeVersion: 3, screen: 'welcome',
+            swipeAnswers: Object.fromEntries(HABIT_CARDS.slice(0, 0).map((c) => [c.id, { yes: false }])),
+        });
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Let’s learn how you spend.')).toBeTruthy());
+        expect(ui.queryByText('Know what you can spend.')).toBeNull();
+    });
+});
+
+/* ---------------------------------------------------------------------- (b) */
+
+describe('(b) the journey', () => {
+    it('Welcome → Money → Date → Bills → plan, with the shared number', async () => {
+        await AsyncStorage.setItem(DEV_FLOW_OVERRIDE_KEY, 'vnext');
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Build my plan')).toBeTruthy());
+        fireEvent.press(ui.getByText('Build my plan'));
+
+        // Money: an untouched empty field is not scolded; an attempt is.
+        await waitFor(() => expect(ui.getByText('How much do you have available now?')).toBeTruthy());
+        expect(ui.queryByText('Enter how much you have. 0 is fine.')).toBeNull();
+        fireEvent.press(ui.getByText('Choose my date'));
+        expect(ui.getByText('Enter how much you have. 0 is fine.')).toBeTruthy();
+        fireEvent.changeText(ui.getByTestId('vnext-balance'), '500');
+        await flush();
+        // The plan picture speaks its labels as one element (its legend is hidden from screen readers).
+        expect(ui.getByTestId('vnext-money-shape').props.accessibilityLabel).toBe(`Available now ${money(500)}`);
+        fireEvent.press(ui.getByText('Choose my date'));
+
+        // Date: nothing is pre-chosen; "I don't know yet" names a chosen period.
+        await waitFor(() => expect(ui.getByText('When do you next get money?')).toBeTruthy());
+        expect(ui.getByText('Pick the day it arrives.')).toBeTruthy();
+        fireEvent.press(ui.getByTestId('vnext-date-unknown'));
+        await flush();
+        expect(ui.getByText('A period you chose, not a payday.')).toBeTruthy();
+        // 500 over 28 days, floored to the penny.
+        expect(ui.getByText(`Before bills: about ${money(17.85)} a day`)).toBeTruthy();
+        fireEvent.press(ui.getByText('Add upcoming bills'));
+
+        // Bills: zero rows is unanswered until "Nothing due" is chosen.
+        const end = formatDayMonth(addDaysIso(TODAY, 28), 'en');
+        await waitFor(() => expect(ui.getByText(`What needs paying before ${end}?`)).toBeTruthy());
+        fireEvent.press(ui.getByText('See my plan'));
+        expect(ui.getByText(`Add a bill, or choose Nothing due before ${end}.`)).toBeTruthy();
+        fireEvent.press(ui.getByTestId('vnext-nothing-due'));
+        await flush();
+        fireEvent.press(ui.getByText('See my plan'));
+
+        await waitFor(() => expect(ui.getByText('Your daily spending plan')).toBeTruthy());
+        expect(ui.getByTestId('vnext-hero-amount').props.children).toBe(money(17.85));
+        expect(ui.getByText('You said nothing is due')).toBeTruthy();
+        expect(ui.getByText('Save my plan')).toBeTruthy();
+        const draft = await stored();
+        expect(draft).toMatchObject({ variant: 'vnext', dateMode: 'target', dateAnswered: true, billsAnswer: 'none', paymentsMode: 'none' });
+        expect(mockAnalytics.onboardingRevealViewed).toHaveBeenCalledWith(expect.objectContaining({ result: 'positive', bills_state: 'none_due', has_reserve: false }));
+    });
+
+    it('a bill with an amount gets one factual line; without a date it is an estimate', async () => {
+        await seedVNext('payments', { bills: [], billsAnswer: null });
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByTestId('vnext-kind-rent')).toBeTruthy());
+        fireEvent.press(ui.getByTestId('vnext-kind-rent'));
+        await flush();
+        const bill = (await stored()).bills?.[0];
+        expect(bill).toMatchObject({ kind: 'rent', amount: null });
+        fireEvent.changeText(ui.getByTestId(`vnext-bill-amount-${bill!.id}`), '200');
+        await flush();
+        expect(ui.getByText("We'll include rent before working out spending money.")).toBeTruthy();
+        fireEvent.press(ui.getByText('See my plan'));
+        await waitFor(() => expect(ui.getByText('Estimated daily spending')).toBeTruthy());
+        // 500 − 200 over 10 days.
+        expect(ui.getByTestId('vnext-hero-amount').props.children).toBe(money(30));
+        expect(ui.getByText('Includes estimated bills: Rent')).toBeTruthy();
+    });
+
+    it('Back from the plan keeps every answer', async () => {
+        await seedVNext('reveal');
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Your daily spending plan')).toBeTruthy());
+        fireEvent.press(ui.getByTestId('vnext-back'));
+        await waitFor(() => expect(ui.getByTestId('vnext-kind-rent')).toBeTruthy());
+        expect(await stored()).toMatchObject({ balanceText: '500', billsAnswer: 'listed', bills: [rent()] });
+    });
+
+    it('records when the balance was stated, which the first-use scan anchors on', async () => {
+        await seedVNext('money');
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByTestId('vnext-balance')).toBeTruthy());
+        const before = Date.now();
+        fireEvent.changeText(ui.getByTestId('vnext-balance'), '640');
+        await flush();
+        const draft = await stored();
+        expect(draft.balanceText).toBe('640');
+        expect(Date.parse(draft.balanceAt ?? '')).toBeGreaterThanOrEqual(before - 1000);
+    });
+});
+
+/* ---------------------------------------------------------------------- (c) */
+
+describe('(c) plan states', () => {
+    const cases: [string, Partial<PlanDraft>, string, string, string | null][] = [
+        ['positive, entered bills', {}, 'Your daily spending plan', 'Save my plan', null],
+        ['shortfall from bills', { balanceText: '100', bills: [rent({ amount: 150 })] }, `${money(50)} short for the bills included`, 'Review bills', 'Save current picture'],
+        ['exactly zero', { balanceText: '200' }, 'Nothing left after the bills included', 'Review my plan', 'Save current picture'],
+        ['partly unknown bills', { bills: [rent(), emptyBill('bills', 'bill-x')] }, 'Before remaining bills', 'Save my estimate', 'Add bills'],
+        ['bills added later', { bills: [], billsAnswer: 'later' }, 'Before remaining bills', 'Save my estimate', 'Add bills'],
+        ['shortfall from the reserve', { balanceText: '500', reserveText: '400' }, `${money(100)} short after the money you’re keeping aside`, 'Change money kept aside', 'Save current picture'],
+        ['missing bills answer', { bills: [], billsAnswer: null }, 'Add upcoming bills to see your plan', 'Add upcoming bills', null],
+    ];
+    it.each(cases)('%s', async (_name, over, heading, primary, secondary) => {
+        await seedVNext('reveal', over);
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText(heading)).toBeTruthy());
+        expect(ui.getAllByText(primary).length).toBeGreaterThan(0);
+        if (secondary) expect(ui.getByText(secondary)).toBeTruthy();
+        // A shortfall or zero never shows a celebratory per-day hero.
+        if (/short|Nothing left/.test(heading)) expect(ui.queryByTestId('vnext-hero-amount')).toBeNull();
+    });
+});
+
+/* ---------------------------------------------------------------------- (d) */
+
+describe('(d) save', () => {
+    const user = { user: { id: 'u1', is_anonymous: false, email: 'a@b.co' } };
+
+    it('a new account saves the vNext draft and goes straight to Home', async () => {
+        mockSession = user;
+        await seedVNext('save', { reserveText: '100' });
+        const onComplete = jest.fn();
+        const ui = render(<PlanOnboardingFlow onComplete={onComplete} />);
+        await waitFor(() => expect(ui.getByText('Keep your plan.')).toBeTruthy());
+        expect(ui.getByText('Not saved yet')).toBeTruthy();
+        expect(ui.getByTestId('vnext-save-summary')).toBeTruthy();
+        fireEvent.press(ui.getByText('Save my plan'));
+        await waitFor(() => expect(onComplete).toHaveBeenCalledWith(true, 'home'));
+        expect(mockSavePlan).toHaveBeenCalledTimes(1);
+        expect(mockSavePlan.mock.calls[0][1]).toMatchObject({ variant: 'vnext', reserveText: '100', billsAnswer: 'listed' });
+        expect(mockAnalytics.onboardingCompleted).toHaveBeenCalledWith({ outcome: 'plan_saved' });
+        expect(JSON.parse((await AsyncStorage.getItem('first_use_v1:u1')) ?? '{}')).toMatchObject({ savedNoticePending: true });
+    });
+
+    it('an already-onboarded account writes nothing and is not told its plan was saved', async () => {
+        mockSession = user;
+        mockSavePlan.mockImplementation(async () => false);
+        await seedVNext('save');
+        const onComplete = jest.fn();
+        const ui = render(<PlanOnboardingFlow onComplete={onComplete} />);
+        await waitFor(() => expect(ui.getByText('Save my plan')).toBeTruthy());
+        fireEvent.press(ui.getByText('Save my plan'));
+        await waitFor(() => expect(onComplete).toHaveBeenCalledWith(false, 'home'));
+        expect(mockAnalytics.onboardingCompleted).toHaveBeenCalledWith({ outcome: 'already_onboarded' });
+        expect(await AsyncStorage.getItem('first_use_v1:u1')).toBeNull();
+    });
+
+    it('a failed Apple sign-in keeps every answer and shows one translated line, not the system error', async () => {
+        mockSignInWithApple.mockImplementationOnce(async () => ({ error: new Error('The authorization attempt failed for an unknown reason') }));
+        await seedVNext('save', { reserveText: '100' });
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Keep your plan.')).toBeTruthy());
+        // The native Apple button carries no label in tests; press it by type.
+        fireEvent.press(ui.UNSAFE_getByType(AppleAuthentication.AppleAuthenticationButton));
+        await waitFor(() => expect(ui.getByText(/Sign-in didn.t complete/)).toBeTruthy());
+        expect(ui.queryByText(/unknown reason/)).toBeNull();
+        expect(ui.getByText('Try Apple again')).toBeTruthy();
+        expect(await stored()).toMatchObject({ variant: 'vnext', screen: 'save', reserveText: '100', billsAnswer: 'listed' });
+    });
+
+    it('a failed save keeps the draft, says so only once storage confirms it, and can be retried', async () => {
+        mockSession = user;
+        mockSavePlan.mockImplementationOnce(async () => { throw new Error('plan_save_failed'); });
+        await seedVNext('save');
+        const onComplete = jest.fn();
+        const ui = render(<PlanOnboardingFlow onComplete={onComplete} />);
+        await waitFor(() => expect(ui.getByText('Save my plan')).toBeTruthy());
+        fireEvent.press(ui.getByText('Save my plan'));
+        await waitFor(() => expect(ui.getByText(/Your plan is still on this device/)).toBeTruthy());
+        expect(onComplete).not.toHaveBeenCalled();
+        expect(await stored()).toMatchObject({ variant: 'vnext', screen: 'save' });
+        fireEvent.press(ui.getByText('Save my plan'));
+        await waitFor(() => expect(onComplete).toHaveBeenCalledWith(true, 'home'));
+        expect(mockSavePlan).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('statement bills', () => {
+    const due = addDaysIso(TODAY, 4);
+    const row = (id: string, name: string, amount: number) => ({ id, name, merchant: name, amount, due, kind: 'other', selected: true });
+
+    it('a rescan never adds a second copy of a bill the person edited, and long names keep a valid id', async () => {
+        const longName = 'A very long merchant name that goes on and on past any sensible limit Ltd';
+        const longId = `scan-1-${longName.toLowerCase().replace(/[^a-z]+/g, '-')}`;
+        await seedVNext('payments', { bills: [
+            { ...emptyBill('other', 'bill-stmt-scan-0-netflix'), name: 'Netflix', amount: 12, amountBasis: 'entered', due, dueBasis: 'statement' },
+        ], billsAnswer: 'listed' });
+        mockPickStatements.mockResolvedValue([{ name: 'statement.csv', uri: 'file:///s.csv' }]);
+        mockScanStatements.mockResolvedValue({ fileName: 'statement.csv', bankName: null, closingBalance: null,
+            found: [row('scan-0-netflix', 'Netflix', 11), row(longId, longName, 30)] });
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByLabelText('Find bills from a statement')).toBeTruthy());
+        fireEvent.press(ui.getByLabelText('Find bills from a statement'));
+        const add = await waitFor(() => ui.getByText(/^Add \d+ (payments?|bills?)$/));
+        fireEvent.press(add);
+        await flush();
+        const bills = (await stored()).bills ?? [];
+        expect(bills.filter((b) => b.id === 'bill-stmt-scan-0-netflix')).toEqual([expect.objectContaining({ amount: 12, amountBasis: 'entered' })]);
+        expect(bills).toHaveLength(2);
+        expect(bills.every((b) => b.id.length <= 80)).toBe(true);
+        // The stored draft reads back with both bills (sanitizeBills keeps them).
+        expect((await readPlanDraft())?.bills).toHaveLength(2);
+    });
+});
+
+/* ------------------------------------------------------------- compatibility */
+
+describe('draft compatibility', () => {
+    it('an older bundle that does not know vNext resumes the same answers in the Questions flow', async () => {
+        await seedVNext('payments');
+        const raw = JSON.parse((await AsyncStorage.getItem(PLAN_DRAFT_KEY)) as string) as PlanDraft;
+        // What an older reader keeps: it maps an unknown variant to Questions.
+        await AsyncStorage.setItem(PLAN_DRAFT_KEY, JSON.stringify({ ...raw, variant: 'something-new' }));
+        const asOld = await readPlanDraft();
+        expect(asOld).toMatchObject({ variant: undefined, screen: 'payments', balanceText: '500', paymentsMode: 'added' });
+        expect(asOld?.payments).toHaveLength(1);
+        expect(asOld?.payments[0]).toMatchObject({ amount: 200, kind: 'rent' });
+    });
+
+    it('a vNext draft reads back with its own fields, dropping malformed bills alone', async () => {
+        await seedVNext('reveal', { bills: [rent(), { id: 7 } as unknown as PlanBill], reserveText: '50' });
+        const back = await readPlanDraft();
+        expect(back).toMatchObject({ variant: 'vnext', vnextVersion: 1, reserveText: '50', billsAnswer: 'listed', dateAnswered: true });
+        expect(back?.bills).toEqual([rent()]);
+    });
+
+    it('a vNext draft on a screen it does not have resumes at the date step', async () => {
+        await seedVNext('spend' as PlanScreen);
+        expect((await readPlanDraft())?.screen).toBe('date');
+    });
+});

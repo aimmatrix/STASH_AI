@@ -598,11 +598,14 @@ describe('syncLoggingReminderOnHome', () => {
 });
 
 describe('Home wires the first-days reminder (static)', () => {
-    it('calls syncLoggingReminderOnHome with inFirstDays on focus', () => {
+    it('calls syncLoggingReminderOnHome with inFirstDays on focus (never the quiet default for a vNext plan)', () => {
         const fs = require('fs') as typeof import('fs');
         const path = require('path') as typeof import('path');
         const home = fs.readFileSync(path.join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
-        expect(home).toContain('void syncLoggingReminderOnHome(user.id, { inFirstDays });');
+        // A vNext plan asks for its reminder after the first money action instead
+        // (lib/plan/firstUseReminder.ts); every other account keeps the default.
+        expect(home).toContain("const vnextPlan = marker?.userId === userId && marker.flow === 'vnext';");
+        expect(home).toContain('void syncLoggingReminderOnHome(userId, { inFirstDays: inFirstDays && !vnextPlan });');
         expect(home).not.toMatch(/restoreLoggingReminder\(/);
     });
 });

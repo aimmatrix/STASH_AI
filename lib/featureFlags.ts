@@ -89,6 +89,12 @@ interface FeatureFlags {
      * STASH_SWIPE_ONBOARDING=0 for a Questions rollback. Existing drafts
      * always resume their recorded variant. */
     swipeOnboarding: boolean;
+    /** The vNext onboarding candidate (docs/verification/onboarding-vnext) for
+     * fresh drafts. Default false and NOT read from any environment variable:
+     * the candidate is reached through the __DEV__ flow picker until a
+     * deliberate rollout changes this default. Existing drafts always resume
+     * their recorded variant. */
+    onboardingVNext: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -103,6 +109,7 @@ const DEFAULT_FLAGS: FeatureFlags = {
     offThesisFeatures: false,
     unprovenNav: false,
     swipeOnboarding: true,
+    onboardingVNext: false,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -130,6 +137,8 @@ function resolve(): FeatureFlags {
         unprovenNav: typeof raw.unprovenNav === 'boolean' ? raw.unprovenNav : DEFAULT_FLAGS.unprovenNav,
         swipeOnboarding:
             typeof raw.swipeOnboarding === 'boolean' ? raw.swipeOnboarding : DEFAULT_FLAGS.swipeOnboarding,
+        onboardingVNext:
+            typeof raw.onboardingVNext === 'boolean' ? raw.onboardingVNext : DEFAULT_FLAGS.onboardingVNext,
     };
 }
 
@@ -207,4 +216,11 @@ export function isUnprovenNavEnabled(): boolean {
 // STASH_SWIPE_ONBOARDING=1; no __DEV__ force-on (see the flag's comment).
 export function isSwipeOnboardingEnabled(): boolean {
     return FLAGS.swipeOnboarding;
+}
+
+// The vNext candidate. No __DEV__ force-on here: development builds reach it
+// through the explicit flow picker (lib/plan/onboardingFlow.ts), so the
+// simulator's default flow still matches what users get.
+export function isOnboardingVNextEnabled(): boolean {
+    return FLAGS.onboardingVNext;
 }

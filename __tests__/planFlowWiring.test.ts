@@ -119,7 +119,7 @@ describe('PlanOnboardingFlow wiring', () => {
     it('counts screens from one effect keyed on the draft screen, never from goTo', () => {
         expect(block('goTo')).not.toMatch(/Analytics\./);
         expect(source).toMatch(/Analytics\.onboardingStepViewed\(\{\s*step: s,\s*index: swipeV3 \? \(HABIT_SCREEN_ORDER/);
-        expect(source).toMatch(/\}, \[draft\?\.screen, swipeV3\]\);/);
+        expect(source).toMatch(/\}, \[draft\?\.screen, swipeV3, vnext\]\);/);
         // Only the one call site: a second one would double-count.
         expect(source.match(/Analytics\.onboardingStepViewed\(/g)).toHaveLength(1);
     });

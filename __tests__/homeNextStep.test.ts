@@ -15,6 +15,7 @@ const only = (...ids: NextStepId[]): NextStepCandidate[] =>
 describe('pickNextStep', () => {
     it('keeps the spec priority order', () => {
         expect([...NEXT_STEP_PRIORITY]).toEqual([
+            'first_money_action',
             'income_question',
             'plan_check',
             'runway_setup',
@@ -34,7 +35,8 @@ describe('pickNextStep', () => {
     });
 
     it('picks the highest-priority eligible candidate', () => {
-        expect(pickNextStep(all(true))).toBe('income_question');
+        expect(pickNextStep(all(true))).toBe('first_money_action');
+        expect(pickNextStep(only('income_question', 'plan_check'))).toBe('income_question');
         expect(pickNextStep(only('budget_rebalance', 'habit_change'))).toBe('habit_change');
         expect(pickNextStep(only('layout_offer'))).toBe('layout_offer');
         expect(pickNextStep(only('friend_request', 'reminders_off', 'widget_tip'))).toBe('friend_request');
@@ -54,7 +56,8 @@ describe('pickNextStep', () => {
     });
 
     describe('quiet days', () => {
-        it('only candidates 1-4 may show', () => {
+        it('only candidates 1-5 may show (the first-use task, then the original four)', () => {
+            expect(isQuietDayCandidate('first_money_action')).toBe(true);
             expect(isQuietDayCandidate('income_question')).toBe(true);
             expect(isQuietDayCandidate('plan_check')).toBe(true);
             expect(isQuietDayCandidate('runway_setup')).toBe(true);
@@ -65,14 +68,15 @@ describe('pickNextStep', () => {
 
         it('lets a top-four candidate through', () => {
             expect(pickNextStep(only('friend_request'), { quietDays: true })).toBe('friend_request');
-            expect(pickNextStep(all(true), { quietDays: true })).toBe('income_question');
+            expect(pickNextStep(all(true), { quietDays: true })).toBe('first_money_action');
+            expect(pickNextStep(only('income_question', 'friend_request'), { quietDays: true })).toBe('income_question');
         });
 
-        it('empties the slot when only candidates 5-10 are eligible', () => {
+        it('empties the slot when only candidates 6-11 are eligible', () => {
             expect(pickNextStep(only('reminders_off', 'widget_tip', 'habit_change', 'layout_offer'), { quietDays: true })).toBeNull();
         });
 
-        it('does not block candidates 5-10 outside quiet days', () => {
+        it('does not block candidates 6-11 outside quiet days', () => {
             expect(pickNextStep(only('reminders_off'), { quietDays: false })).toBe('reminders_off');
         });
     });

@@ -28,6 +28,21 @@ export interface PlanHomeMarker {
     dateMode: DateMode;
     /** ISO timestamp the plan was saved to the server. */
     savedAt: string;
+    /**
+     * 'vnext' when the vNext onboarding saved this plan. Gates the Home
+     * qualifiers and first-use card that belong to that candidate.
+     */
+    flow?: 'vnext';
+    /** vNext: some bills before the end date had no amount when the plan was saved. */
+    billsUnknown?: boolean;
+    /**
+     * vNext: the balance typed when the plan was saved — the anchor the
+     * first-use scan explains history against. Device-local; never a number
+     * the plan is computed from (that is always the live wallet).
+     */
+    openingBalance?: number;
+    /** vNext: when that balance was stated (ISO); the first-use scan's anchor. Device-local. */
+    openingBalanceAt?: string;
 }
 
 export async function markPlanHome(marker: PlanHomeMarker): Promise<void> {
@@ -54,6 +69,12 @@ export async function readPlanHome(): Promise<PlanHomeMarker | null> {
             endDate: parsed.endDate,
             dateMode: parsed.dateMode,
             savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+            ...(parsed.flow === 'vnext' ? { flow: 'vnext' as const } : {}),
+            ...(parsed.billsUnknown === true ? { billsUnknown: true } : {}),
+            ...(typeof parsed.openingBalance === 'number' && Number.isFinite(parsed.openingBalance)
+                ? { openingBalance: parsed.openingBalance } : {}),
+            ...(typeof parsed.openingBalanceAt === 'string' && Number.isFinite(Date.parse(parsed.openingBalanceAt))
+                ? { openingBalanceAt: parsed.openingBalanceAt } : {}),
         };
     } catch {
         return null;

@@ -110,6 +110,7 @@ import { FEEDBACK_PROMPT_TRANSLATIONS } from './feedbackPromptStrings';
 import { ONBOARDING_IDENTITY_TRANSLATIONS } from './onboardingIdentityStrings';
 import { USERNAME_STEP_TRANSLATIONS } from './usernameStepStrings';
 import { EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS } from './editTransactionAccountStrings';
+import { ONBOARDING_VNEXT_TRANSLATIONS } from './onboardingVNextStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -428,6 +429,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, STASH_BOT_WIDGET_LINE_TRANSLATIONS[code]);
     // Edit transaction › Paid from: the label and the move-summary line.
     Object.assign(table, EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS[code]);
+    // The vNext onboarding candidate, its Home first-use card and the scanner's first-use lines. Only new sources.
+    Object.assign(table, ONBOARDING_VNEXT_TRANSLATIONS[code]);
     return table;
 }
 

@@ -11,7 +11,8 @@
 //   - Priority is fixed (NEXT_STEP_PRIORITY). The first ELIGIBLE candidate wins.
 //   - Each candidate keeps its own eligibility logic and dismissal storage; the
 //     caller passes in only `eligible`.
-//   - Quiet days (hooks/useInQuietDays): only the first four are allowed.
+//   - Quiet days (hooks/useInQuietDays): only the first five are allowed (the
+//     vNext first-use task, then the original four).
 //   - Dismissed (X) empties the slot for this mount. The next candidate is NOT
 //     promoted until the app is opened again, so the caller passes
 //     `dismissed: true` and gets null back.
@@ -19,6 +20,9 @@
 
 /** Every card that can take the slot, in priority order (highest first). */
 export const NEXT_STEP_PRIORITY = [
+    // The vNext onboarding's first useful action (components/plan/FirstMoneyActionCard):
+    // eligible only for a plan that onboarding saved, so every other account is unchanged.
+    'first_money_action',
     'income_question',
     'plan_check',
     'runway_setup',
@@ -33,8 +37,8 @@ export const NEXT_STEP_PRIORITY = [
 
 export type NextStepId = (typeof NEXT_STEP_PRIORITY)[number];
 
-/** How many of the top candidates may show during quiet days (1-4). */
-export const QUIET_DAY_CANDIDATE_COUNT = 4;
+/** How many of the top candidates may show during quiet days (1-5). */
+export const QUIET_DAY_CANDIDATE_COUNT = 5;
 
 export interface NextStepCandidate {
     id: NextStepId;

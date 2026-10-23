@@ -360,6 +360,10 @@ describe('(b) referral and creator codes in the swipe flow', () => {
         // One completion path: no variant is named, so swipe cannot skip what Questions does.
         expect(route).not.toMatch(/variant|swipe/i);
         expect(route).toMatch(/void redeemPendingReferral\(\)/);
+        // The only way past the post-save steps is the flow's explicit 'home' handoff
+        // (sent for vNext drafts alone), and it still finishes through handleComplete,
+        // which redeems the referral and stamps What's New.
+        expect(route).toMatch(/if \(next === 'home'\) \{ handleComplete\(\); return; \}/);
         expect(route.indexOf('<PlanOnboardingFlow')).toBeLessThan(route.indexOf('<OfferStep'));
         expect(route.indexOf('<OfferStep')).toBeLessThan(route.indexOf('<ReminderStep'));
         // The app root redeems it as soon as a real (non-anonymous) account exists, for any variant.

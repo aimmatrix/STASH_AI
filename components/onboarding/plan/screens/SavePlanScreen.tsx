@@ -120,6 +120,17 @@ export interface SavePlanScreenProps {
     onBack: () => void;
     onViewPlan: () => void;
     onLogIn: () => void;
+    /** vNext: the heading ("Keep your plan."); absent = "Save your plan." */
+    title?: string;
+    /** vNext: the summary card's body (amount or state, unit, date, qualifier); absent = the daily line. */
+    summary?: React.ReactNode;
+    /**
+     * After a failed save: whether the draft was confirmed written to this
+     * device. true/false pick truthful copy; undefined keeps the old copy.
+     */
+    draftKept?: boolean;
+    /** No connection: said once above the sign-in choices, which would fail. */
+    offline?: boolean;
 }
 
 export function SavePlanScreen({
@@ -148,6 +159,10 @@ export function SavePlanScreen({
     onBack,
     onViewPlan,
     onLogIn,
+    title,
+    summary,
+    draftKept,
+    offline = false,
 }: SavePlanScreenProps) {
     const insets = useSafeAreaInsets();
     const { signUp, signInWithApple, signInWithGoogle } = useAuth();
@@ -279,14 +294,14 @@ export function SavePlanScreen({
             const { error: socialError } = provider === 'apple'
                 ? await signInWithApple()
                 : await signInWithGoogle();
-            if (socialError) {
-                setAuthFailed(true);
-                setError(socialError.message || 'Sign-in failed. Please try again.');
-            }
+            // A failure shows the one translated "Sign-in didn't complete" line and
+            // the retry buttons; the provider's own message is untranslated system
+            // text ("The authorization attempt failed…"), so it is not repeated.
+            // A cancel returns no error at all (AuthContext), so it shows nothing.
+            if (socialError) setAuthFailed(true);
             // Success: the session lands via onAuthStateChange and the flow saves.
         } catch {
             setAuthFailed(true);
-            setError('Sign-in could not complete. Please try again.');
         } finally {
             setBusy(null);
         }
@@ -452,17 +467,21 @@ export function SavePlanScreen({
                     {/* Summary — stays "not saved yet" until the server confirms. */}
                     <View style={[p.panel, styles.summary]}>
                         <Text style={p.label}>Not saved yet</Text>
-                        <View style={p.rowBaseline}>
-                            <Text style={p.moneyMedium} translate={false}>{dailyLabel}</Text>
-                            <Text style={[p.label, styles.summaryUnit]} translate={false}>
-                                {shortfall ? tf('short by {date}', { '{date}': endShort }) : tf('a day until {date}', { '{date}': endShort })}
-                            </Text>
-                        </View>
-                        {beforeBills ? <Text style={p.labelAmber}>Before rent and bills</Text> : null}
+                        {summary ?? (
+                            <>
+                                <View style={p.rowBaseline}>
+                                    <Text style={p.moneyMedium} translate={false}>{dailyLabel}</Text>
+                                    <Text style={[p.label, styles.summaryUnit]} translate={false}>
+                                        {shortfall ? tf('short by {date}', { '{date}': endShort }) : tf('a day until {date}', { '{date}': endShort })}
+                                    </Text>
+                                </View>
+                                {beforeBills ? <Text style={p.labelAmber}>Before rent and bills</Text> : null}
+                            </>
+                        )}
                     </View>
 
                     <View style={p.stack10}>
-                        <Text style={p.h1}>Save your plan.</Text>
+                        {title ? <Text style={p.h1} accessibilityRole="header">{title}</Text> : <Text style={p.h1}>Save your plan.</Text>}
                         {signedIn ? (
                             <Text style={p.body16} translate={false}>
                                 {tf(
@@ -516,11 +535,27 @@ export function SavePlanScreen({
                             <Text style={alertTextStyles.strong}>
                                 Account created · plan not saved yet
                             </Text>
-                            <Text style={alertTextStyles.redAction}>
-                                We couldn&apos;t save your plan just now. It&apos;s still on this screen —
-                                try again in a moment.
-                            </Text>
+                            {draftKept === true ? (
+                                <Text style={alertTextStyles.redAction}>
+                                    We couldn&apos;t save your plan just now. Your plan is still on this device. Try again in a moment.
+                                </Text>
+                            ) : draftKept === false ? (
+                                <Text style={alertTextStyles.redAction}>
+                                    We couldn&apos;t save your plan just now. Keep this screen open and try again in a moment.
+                                </Text>
+                            ) : (
+                                <Text style={alertTextStyles.redAction}>
+                                    We couldn&apos;t save your plan just now. It&apos;s still on this screen —
+                                    try again in a moment.
+                                </Text>
+                            )}
                         </PlanAlert>
+                    ) : null}
+
+                    {offline && !signedIn ? (
+                        <AlertText tone="amber">
+                            You&apos;re offline. Your plan stays on this phone. Connect to the internet to create your account.
+                        </AlertText>
                     ) : null}
 
                     {!signedIn && authFailed && !awaitingConfirm ? (

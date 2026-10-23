@@ -20,6 +20,7 @@ import {
 import { planDate } from '../plannedCashflows';
 
 import { calendarDaysBetweenKeys } from '../../utils/calendarDays';
+import { currencyMinorUnitFactor } from '../../constants/Currencies';
 
 function parseLocalDate(iso: string): Date {
     return new Date(`${iso}T00:00:00`);
@@ -97,6 +98,9 @@ export function planSpendingAmount(available: number, days: number): number {
 
 export function computePlan(input: PlanMathInput): PlanResult {
     const { today, balance, endDate, payments, paymentsMode } = input;
+    // The currency's minor unit (OMR keeps its baisa). Without a code every
+    // amount stays in pennies, exactly as before.
+    const minor = currencyMinorUnitFactor(input.currencyCode ?? '');
 
     // A same-day or past end date would divide by zero (or go negative); one
     // day is the smallest honest period and keeps `weekly` finite.
@@ -112,8 +116,8 @@ export function computePlan(input: PlanMathInput): PlanResult {
         .filter((p) => isInPeriod(p.due, endDate))
         .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
 
-    const dueMinor = paymentsInPeriod.reduce((sum, p) => sum + Math.round(p.amount * 100), 0);
-    const dueInPeriod = dueMinor / 100;
+    const dueMinor = paymentsInPeriod.reduce((sum, p) => sum + Math.round(p.amount * minor), 0);
+    const dueInPeriod = dueMinor / minor;
 
     // 'none' and 'later' both subtract nothing; only 'later' has to SAY so.
     const dueCounted = paymentsMode === 'added' && paymentsInPeriod.length > 0 ? dueInPeriod : 0;
@@ -137,9 +141,9 @@ export function computePlan(input: PlanMathInput): PlanResult {
         };
     }
 
-    const protectedMinor = Math.round(Math.max(0, input.protectedAmount ?? 0) * 100);
-    const leftMinor = Math.round(balance * 100) - protectedMinor - Math.round(dueCounted * 100);
-    const left = leftMinor / 100;
+    const protectedMinor = Math.round(Math.max(0, input.protectedAmount ?? 0) * minor);
+    const leftMinor = Math.round(balance * minor) - protectedMinor - Math.round(dueCounted * minor);
+    const left = leftMinor / minor;
 
     if (left < 0) {
         return {
@@ -170,8 +174,11 @@ export function computePlan(input: PlanMathInput): PlanResult {
         // floor, never round: a rounded-up weekly number runs the student out
         // of money before the date they told us about.
         weekly: planSpendingAmount(left, days),
-        // Same rule to the penny, over the same days as the Home plan card.
-        daily: Math.floor(leftMinor / days) / 100,
+        // Same rule, over the same days as the Home plan card, to the hundredth:
+        // every money label shows two decimals, so a 3-decimal currency's daily
+        // is floored there too and is never shown rounded up. (Identical to the
+        // old penny rule for every 2-decimal currency.)
+        daily: Math.floor((leftMinor * 100) / (minor * days)) / 100,
         shortBy: 0,
         nextPayment,
     };
