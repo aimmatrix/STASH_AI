@@ -22,6 +22,7 @@ import {
     ACCESS_PILOT_UI_STRINGS,
 } from '../constants/i18n/accessPilotStrings';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
+import { FAQ_ACCESS_PILOT_ANSWERS, FAQ_SECTIONS } from '../constants/faqContent';
 
 const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en');
 const PLACEHOLDER = /\{[a-zA-Z_]+\}/g;
@@ -32,7 +33,7 @@ const UI_FILES = [
     'app/access/start.tsx', 'app/access/index.tsx', 'app/access/recap.tsx',
     'components/access/AccessStatusBanner.tsx', 'components/access/AccessFindingCard.tsx', 'components/access/AccessCloseButton.tsx',
     'lib/access/accessPolicy.ts', 'lib/access/accessOffer.ts', 'lib/access/accessRecap.ts', 'lib/access/firstFinding.ts',
-    'lib/access/accessNotifications.ts',
+    'lib/access/accessNotifications.ts', 'constants/faqContent.ts',
 ];
 const rendered = UI_FILES.map(f => readFileSync(join(__dirname, '..', f), 'utf8')).join('\n');
 const literal = (s: string) => rendered.includes(`'${s}'`) || rendered.includes(`"${s}"`);
@@ -86,4 +87,14 @@ test('the money-promise list only names sources this module owns, and covers the
         '{renewal} a month. Renews monthly until you cancel.',
         'Billed by {store}. Cancel any time in your store settings.',
     ]));
+});
+
+test('pilot FAQ answers replace real questions, and the FAQ screen only swaps them for pilot members', () => {
+    const questions = new Set(FAQ_SECTIONS.flatMap(sec => sec.entries.map(e => e.q)));
+    for (const q of Object.keys(FAQ_ACCESS_PILOT_ANSWERS)) expect({ q, exists: questions.has(q) }).toEqual({ q, exists: true });
+    const owned = new Set<string>(ACCESS_PILOT_UI_STRINGS);
+    for (const a of Object.values(FAQ_ACCESS_PILOT_ANSWERS)) expect(owned.has(a)).toBe(true);
+    const screen = readFileSync(join(__dirname, '..', 'app/profile/faq.tsx'), 'utf8');
+    expect(screen).toContain("isPilotPhase(phase) || phase === 'subscribed'");
+    expect(screen).toContain('(pilotMember && FAQ_ACCESS_PILOT_ANSWERS[entry.q]) || entry.a');
 });
