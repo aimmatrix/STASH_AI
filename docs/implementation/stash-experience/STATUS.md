@@ -7,7 +7,7 @@ Resume from here after a context loss. Packet: `docs/development/stash-experienc
 
 - Worktree: `/Users/ammad/Downloads/Projects/stash-wt-experience` (created by this session 2026-10-23 00:47 BST)
 - Branch: `feat/stash-experience-7day`, base `3edfb2c4` = `origin/main` (re-fetched 23 Oct ~11:23 BST: unchanged).
-  **Local commits only; nothing pushed.**
+  Pushed to `origin` for a **draft PR, review only** (23 Oct). Not merged, not deployed.
 - Own `node_modules` from `npm ci` against the base lockfile; `package.json` / lockfile unchanged by this work.
 - Executor: claude-opus-5-5. One accountable session; one read-only review subagent for W8 (no other sessions).
 - Parallel work NOT owned here: `stash-wt-onboarding-vnext` (`feat/onboarding-vnext`) — onboarding S02–S04. Not edited.
@@ -26,7 +26,8 @@ Resume from here after a context loss. Packet: `docs/development/stash-experienc
 | `aa1d69a7` | Paying member never sent to Subscribe while a purchase syncs (edge + client) |
 | `45f29b7b` | Lifecycle tests, email-hash retention check, EXPERIMENT / REQUIREMENTS / RELEASE-HANDOFF, D7–D10 |
 | `ef872ed8` | Repairs for the independent review (H1–H8 + normals), D11–D14 |
-| (last) | VERIFICATION.md + this STATUS |
+| `5d046f0b` | VERIFICATION.md + this STATUS |
+| (last) | Terms/privacy drafts moved out of `marketing-site/` into `LEGAL-DRAFTS.md` (held back until legal review); branch pushed for a draft PR |
 
 ## Stage
 

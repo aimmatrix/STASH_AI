@@ -189,7 +189,7 @@ Push delivery: **not verified** — only local scheduling exists and it was not 
 | O06 | not started | — | — |
 | O07 | blocked: compatible release device | — | Required before any OTA |
 | O08 | passed (DB) | DB#30 | — |
-| O09 | implemented/unverified | Translations; draft terms/privacy/FAQ (not published) | Legal and native-speaker review pending |
+| O09 | implemented/unverified | Translations; pilot-only FAQ answers; terms/privacy drafts held back in `LEGAL-DRAFTS.md` (pages unchanged) | Legal and native-speaker review pending |
 | O10 | implemented/unverified | This ledger, VERIFICATION, RELEASE-HANDOFF | Reviewer to confirm |
 
 ## 11. Independent review (W8) — findings and dispositions

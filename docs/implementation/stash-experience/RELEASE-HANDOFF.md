@@ -35,7 +35,7 @@ Re-check every row immediately before acting; these are dated observations.
 | # | Prerequisite | Who | Blocks |
 |---|---|---|---|
 | R1 | Decide to proceed with the pilot model and its terms (free week, then subscribe; legacy unaffected) | Owner | everything |
-| R2 | Legal review of the draft terms and privacy wording (`marketing-site/terms`, `marketing-site/privacy`, marked DRAFT in HTML comments) and a new "Last updated" date | Owner / counsel | enrollment |
+| R2 | Legal review of the draft terms and privacy wording in `LEGAL-DRAFTS.md` (held back: the marketing-site pages on this branch are unchanged from `main`), then insert it as described there with a new "Last updated" date | Owner / counsel | enrollment |
 | R3 | Native-speaker review of the 29 money-promise strings (`ACCESS_PILOT_MONEY_STRINGS`) before non-English UI users can enrol | Reviewer per language | enrollment of non-English UI users |
 | R4 | Verify in App Store Connect / Play Console: `stash_ai_pro_monthly` renews at **£6.99** in the UK and its intro is **£3.99 for 1 month, pay-as-you-go**; record Android base-plan/offer ids | Owner (classifier blocks Claude from store writes; read is fine) | arm A, P06 |
 | R5 | Create the arm B product (monthly, £6.99 UK, **no introductory offer**, same subscription group / RevenueCat entitlement `stash_ai_pro`) on both stores, attach to RevenueCat | Owner | experiment only |
@@ -160,8 +160,7 @@ Enforcement is server-side and applies only to members; legacy accounts can neve
 - The Solon handoff seed from the first finding is English (it is a prompt to Solon, which answers in the user's
   language).
 - No allowlist for an internal-only production pilot; use a staging project or a small `max_members`.
-- Merging this branch also merges the draft marketing-site pages; if the marketing site deploys from `main`, hold
-  those two files back until R2.
+- The terms and privacy drafts are not on the pages (`LEGAL-DRAFTS.md`); merging this branch changes neither page.
 
 ## 9. Running the candidate locally
 
