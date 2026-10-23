@@ -110,6 +110,7 @@ import { FEEDBACK_PROMPT_TRANSLATIONS } from './feedbackPromptStrings';
 import { ONBOARDING_IDENTITY_TRANSLATIONS } from './onboardingIdentityStrings';
 import { USERNAME_STEP_TRANSLATIONS } from './usernameStepStrings';
 import { EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS } from './editTransactionAccountStrings';
+import { ACCESS_PILOT_TRANSLATIONS } from './accessPilotStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -428,6 +429,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, STASH_BOT_WIDGET_LINE_TRANSLATIONS[code]);
     // Edit transaction › Paid from: the label and the move-summary line.
     Object.assign(table, EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS[code]);
+    // Seven-day access pilot: offer, membership, recap, Home banner and first
+    // finding, eligibility answers, store terms and the two local reminders.
+    Object.assign(table, ACCESS_PILOT_TRANSLATIONS[code]);
     return table;
 }
 

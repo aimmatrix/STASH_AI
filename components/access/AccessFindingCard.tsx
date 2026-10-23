@@ -123,7 +123,9 @@ export function AccessFindingCard({ currency }: { currency: string }) {
     return (
         <View style={styles.card} testID="access-finding-card">
             <View style={styles.topRow}>
-                <Text style={styles.text}>{fillTokens(t(finding.template), finding.vars)}</Text>
+                {/* A built-in category name ("Groceries") has its own translation; a custom one stays as typed. */}
+                <Text style={styles.text}>{fillTokens(t(finding.template), finding.vars['{category}']
+                    ? { ...finding.vars, '{category}': t(finding.vars['{category}']) } : finding.vars)}</Text>
                 <Pressable ph-label="access-finding.dismiss" onPress={dismiss} hitSlop={10} accessibilityRole="button"
                     accessibilityLabel={t('Hide this')} style={styles.dismiss} testID="access-finding-dismiss">
                     <X size={14} color={ink.muted} strokeWidth={2.4} />
