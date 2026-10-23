@@ -10,6 +10,362 @@
     "analytics_schema"
   ],
   "canonical_events": {
+    "access_export_result": {
+      "decision": "The free CSV export works in every access state",
+      "evidence": "observed",
+      "fires_on": "A CSV export of transactions finished.",
+      "props": {
+        "outcome": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "shared",
+            "empty",
+            "unavailable",
+            "error"
+          ]
+        },
+        "phase": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        }
+      },
+      "questions": [
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_gate_shown": {
+      "decision": "Where members meet the start/subscribe door, and how often work waits on access",
+      "evidence": "exposure",
+      "fires_on": "New work was routed to the start or subscribe screen (or waited for access), or the expiry screen showed.",
+      "props": {
+        "door": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "start",
+            "subscribe",
+            "wait"
+          ]
+        },
+        "kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "coreWrite",
+            "premium",
+            "expiry_screen"
+          ]
+        },
+        "phase": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        },
+        "trigger": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "t": "code"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_offer_viewed": {
+      "decision": "Whether the free-week offer and its after-week terms render; exposure denominator for the price arms",
+      "evidence": "exposure",
+      "fires_on": "The start-your-free-week screen finished loading its terms (ready or unavailable), once per opening.",
+      "props": {
+        "arm": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "A",
+            "B",
+            "none"
+          ]
+        },
+        "arm_mismatch": {
+          "t": "bool"
+        },
+        "offer_status": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "ready",
+            "unavailable",
+            "loading"
+          ]
+        },
+        "source": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "t": "code"
+        },
+        "terms_kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "intro",
+            "regular",
+            "none"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_recap_viewed": {
+      "decision": "Whether the free-week recap reaches people before the end, and how much it has to say",
+      "evidence": "exposure",
+      "fires_on": "The free-week recap screen loaded its facts.",
+      "props": {
+        "coverage": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "none",
+            "setup_only",
+            "some"
+          ]
+        },
+        "lines": {
+          "max": 10,
+          "min": 0,
+          "t": "int"
+        },
+        "phase": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        }
+      },
+      "questions": [
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_reminder_schedule": {
+      "decision": "How many members can be reminded at all; scheduling is not delivery",
+      "evidence": "system",
+      "fires_on": "The app (re)scheduled the free-week recap/end notifications.",
+      "props": {
+        "outcome": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "scheduled",
+            "no_permission",
+            "unsupported",
+            "nothing_due",
+            "error"
+          ]
+        },
+        "phase": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        }
+      },
+      "questions": [
+        "Q3",
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_start_result": {
+      "decision": "Free-week start reliability; the authoritative start is access_grant_events",
+      "evidence": "observed",
+      "fires_on": "The start request returned (started, existing, or refused with a reason).",
+      "props": {
+        "arm": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "A",
+            "B",
+            "none"
+          ]
+        },
+        "reason": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "t": "code"
+        },
+        "result": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "started",
+            "existing",
+            "refused"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_subscribe_result": {
+      "decision": "Checkout reliability per arm (diagnostic); revenue comes from the store ledger",
+      "evidence": "observed",
+      "fires_on": "A subscribe attempt from the pilot screen ended: purchased, purchased but not yet confirmed, cancelled, pending, failed, terms changed or price unavailable.",
+      "props": {
+        "arm": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "A",
+            "B",
+            "none"
+          ]
+        },
+        "error_code": {
+          "t": "enum",
+          "values": [
+            "network",
+            "timeout",
+            "offline",
+            "auth",
+            "permission",
+            "not_found",
+            "conflict",
+            "constraint",
+            "rate_limited",
+            "pro_required",
+            "server",
+            "bad_request",
+            "cancelled",
+            "store_pending",
+            "store_not_allowed",
+            "store_unavailable",
+            "store_already_owned",
+            "store_ineligible",
+            "store_problem",
+            "store_config",
+            "push_no_fcm",
+            "push_permission",
+            "parse",
+            "unknown",
+            "image_unreadable",
+            "image_too_large",
+            "too_many_pages",
+            "receipt_unreadable",
+            "empty",
+            "unparseable",
+            "parse_rejected",
+            "mic_permission",
+            "dictation_unavailable",
+            "rpc_account_failed",
+            "rpc_wallet_failed",
+            "local_storage",
+            "save_threw",
+            "pending_spends"
+          ]
+        },
+        "phase": {
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        },
+        "result": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "purchased",
+            "unconfirmed",
+            "cancelled",
+            "pending",
+            "failed",
+            "terms_changed",
+            "unavailable"
+          ]
+        },
+        "terms_kind": {
+          "t": "enum",
+          "values": [
+            "intro",
+            "regular",
+            "none"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "account_deletion_result": {
       "decision": "Churn by deletion; input to the person-deletion script",
       "evidence": "observed",
@@ -1191,7 +1547,8 @@
             "missing_name",
             "nothing_included",
             "offline_card_unavailable",
-            "no_session"
+            "no_session",
+            "access_required"
           ]
         },
         "cancel_point": {
@@ -1531,6 +1888,87 @@
       "since": 2,
       "status": "canonical"
     },
+    "finding_event": {
+      "decision": "Whether computed findings are useful (acted on) or noise (dismissed, stale)",
+      "evidence": "observed",
+      "fires_on": "A computed finding was shown, dismissed, acted on, went stale, none was found, or the explanation failed.",
+      "props": {
+        "action_kind": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "t": "code"
+        },
+        "finding_kind": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "t": "code"
+        },
+        "state": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "shown",
+            "dismissed",
+            "acted",
+            "stale",
+            "none_found",
+            "failed"
+          ]
+        }
+      },
+      "questions": [
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "first_value_reached": {
+      "decision": "Frozen first-meaningful-value definition (EXPERIMENT.md): saved plan or reviewed import followed by a rendered grounded result",
+      "evidence": "observed",
+      "fires_on": "The first grounded result rendered after a saved plan or a saved reviewed import, once per account.",
+      "props": {
+        "minutes_since_access_start": {
+          "max": 20160,
+          "min": 0,
+          "t": "int"
+        },
+        "path": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "plan",
+            "scan",
+            "manual",
+            "statement"
+          ]
+        },
+        "phase": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        }
+      },
+      "questions": [
+        "Q1",
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "identity_reset": {
       "decision": "Forced sign-outs are friction (fix session refresh); person boundaries",
       "evidence": "system",
@@ -1550,6 +1988,52 @@
       "questions": [
         "Q4",
         "Q0"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "meaningful_return": {
+      "decision": "Frozen meaningful-return definition: a completed money action on a later day, not an app open",
+      "evidence": "observed",
+      "fires_on": "The first completed financial update / reviewed bill / recap decision / approved action of a calendar day after the first-value day.",
+      "props": {
+        "action": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "expense_saved",
+            "scan_saved",
+            "bill_reviewed",
+            "recap_decision",
+            "plan_updated",
+            "action_approved"
+          ]
+        },
+        "days_since_start": {
+          "max": 400,
+          "min": 0,
+          "t": "int"
+        },
+        "phase": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        }
+      },
+      "questions": [
+        "Q3",
+        "Q5",
+        "Q7"
       ],
       "since": 2,
       "status": "canonical"
@@ -2924,6 +3408,129 @@
       "kind": "added",
       "removed_props": [],
       "schema": 2
+    },
+    {
+      "added_props": [
+        "source",
+        "arm",
+        "offer_status",
+        "terms_kind",
+        "arm_mismatch"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_offer_viewed",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "result",
+        "reason",
+        "arm"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_start_result",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "kind",
+        "phase",
+        "door",
+        "trigger"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_gate_shown",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "result",
+        "arm",
+        "terms_kind",
+        "phase",
+        "error_code"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_subscribe_result",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "phase",
+        "coverage",
+        "lines"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_recap_viewed",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "outcome",
+        "phase"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_reminder_schedule",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "outcome",
+        "phase"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_export_result",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "path",
+        "phase",
+        "minutes_since_access_start"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "first_value_reached",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "action",
+        "phase",
+        "days_since_start"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "meaningful_return",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "finding_kind",
+        "state",
+        "action_kind"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "finding_event",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
     }
   ],
   "legacy_changed": [
@@ -3471,7 +4078,8 @@
         "missing_name",
         "nothing_included",
         "offline_card_unavailable",
-        "no_session"
+        "no_session",
+        "access_required"
       ]
     },
     {

@@ -9,7 +9,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { LEGAL_URLS } from '../../constants/Legal';
-import { FAQ_SECTIONS } from '../../constants/faqContent';
+import { FAQ_ACCESS_PILOT_ANSWERS, FAQ_SECTIONS } from '../../constants/faqContent';
+import { useAccess } from '../../context/accessValue';
+import { isPilotPhase } from '../../lib/access/accessPolicy';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { HOME_ROUTE, safeGoBack } from '../../lib/navigation';
 import { Analytics } from '../../lib/analytics';
@@ -34,6 +36,9 @@ function keyFor(sectionIndex: number, entryIndex: number): string {
 
 export default function FaqScreen() {
     const [openKeys, setOpenKeys] = useState<Set<string>>(new Set());
+    // Seven-day access pilot members read the answers that match their terms.
+    const { phase } = useAccess();
+    const pilotMember = isPilotPhase(phase) || phase === 'subscribed';
 
     useEffect(() => { Analytics.faqOpened(); }, []);
 
@@ -94,7 +99,7 @@ export default function FaqScreen() {
                                             )}
                                         </Pressable>
                                         {expanded ? (
-                                            <Text style={styles.answer}>{translateUiString(entry.a)}</Text>
+                                            <Text style={styles.answer}>{translateUiString((pilotMember && FAQ_ACCESS_PILOT_ANSWERS[entry.q]) || entry.a)}</Text>
                                         ) : null}
                                     </View>
                                 );

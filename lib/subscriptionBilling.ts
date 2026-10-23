@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { accessBlocks } from './access/accessGateRegistry';
 import { hydrateSubscriptionSource, SUBSCRIPTION_WITH_SOURCE_SELECT, Subscription } from './subscriptionDetector';
 import { scheduleSubscriptionReminder } from './subscriptionNotifications';
 import { applyBnplPayment, catchUpBnpl, type BnplAdvance } from './bnpl';
@@ -35,6 +36,10 @@ export interface BillingResult {
  * and next date commit together; another device cannot charge the same cycle.
  */
 export async function processSubscriptionBilling(): Promise<BillingResult | null> {
+    // Seven-day access pilot: auto-posting a due bill adds a ledger row, which
+    // the server refuses for a member without access (the RPC rolls back whole).
+    // Skip quietly instead of failing on every app open; reminders are untouched.
+    if (accessBlocks('coreWrite')) return null;
     try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return null;

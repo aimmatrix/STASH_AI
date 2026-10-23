@@ -39,5 +39,6 @@
   "other": "live",
   "checkins": "live",
   "platform": "live",
-  "stash_pet": "live"
+  "stash_pet": "live",
+  "access_pilot": "off"
 }

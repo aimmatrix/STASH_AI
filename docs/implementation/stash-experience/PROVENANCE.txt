@@ -1,0 +1,16 @@
+# Copied 2026-10-23 from /Users/ammad/Downloads/Projects/STASH_AI-main (untracked there); not committed. sha256  mtime  path
+cf4bdf98946db9f8  2026-10-23T00:31  docs/development/stash-experience-2026-10-23/START-HERE.md
+42dac0fe70e211f5  2026-10-23T00:37  docs/development/stash-experience-2026-10-23/BUILD-BRIEF.md
+fa8ce43fcff7ef7d  2026-10-23T00:36  docs/development/stash-experience-2026-10-23/ACCEPTANCE.md
+3fcb9c5fd4e9e90d  2026-10-10T00:26  docs/development/teamclaude-stash-setup.md
+015a7aa763ae5e77  2026-10-21T00:32  docs/strategy/2026-10-21-stash-seven-day-access-plan.md
+45a8740bbd4c4c8f  2026-10-20T15:26  docs/strategy/2026-10-20-competitor-research-master.md
+505222d5bb386754  2026-10-20T02:42  docs/strategy/2026-10-20-competitor-teardown-cleo.md
+03cb1efd10b682f8  2026-10-20T03:06  docs/strategy/2026-10-20-competitor-teardown-monarch.md
+7df0baadeae4ea9c  2026-10-20T02:40  docs/strategy/2026-10-20-competitor-teardown-snoop.md
+52ef075978f72647  2026-10-23T00:25  docs/design/onboarding-opus-5-5-build-brief-2026-10-23.md
+244f64d4fc939e4d  2026-10-22T13:45  docs/research/onboarding-improvement-plan-2026-10-22.md
+f6ae9f6862c54c2d  2026-10-21T00:30  docs/research/onboarding-research-consolidated-2026-10-21.md
+ea458d7dc0c6396a  2026-10-14T01:19  docs/design/claude-prompts/04-transaction-scan-navigation-redesign.md
+37173b05b1c6c26a  2026-10-20T16:13  docs/research/bank-linking-options-2026-10-20.md
+7558d808fa54e8de  2026-10-10T00:24  .claude/stash-ai-workflow.md

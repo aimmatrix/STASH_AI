@@ -15,6 +15,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { useSubscription } from '../hooks/useSubscription';
 import { ProPaywallModal } from '../components/ProPaywallModal';
 import { paywallTriggerOrUnspecified, UNSPECIFIED_PAYWALL_TRIGGER, type PaywallTrigger } from '../lib/paywallTrigger';
+import { openAccessFor, paywallRedirectsToAccess } from '../lib/access/accessGateRegistry';
 
 interface ProStatusValue {
   viewerIsPro: boolean;
@@ -41,6 +42,7 @@ const ProStatusContext = createContext<ProStatusValue>({
 
 let globalOpenPaywall: ((trigger: PaywallTrigger) => void) | null = null;
 
+
 export function openGlobalPaywall(trigger: PaywallTrigger): boolean {
   if (!globalOpenPaywall) return false;
   globalOpenPaywall(trigger);
@@ -53,6 +55,12 @@ export function ProStatusProvider({ children }: { children: React.ReactNode }) {
   const [paywallTrigger, setPaywallTrigger] = useState<PaywallTrigger>(UNSPECIFIED_PAYWALL_TRIGGER);
 
   const openPaywall = useCallback((trigger: PaywallTrigger) => {
+    // Seven-day access pilot: a member's Pro doors lead to the cohort's own
+    // start/subscribe screens, never the legacy multi-plan paywall (E04).
+    if (paywallRedirectsToAccess()) {
+      openAccessFor(paywallTriggerOrUnspecified(trigger));
+      return;
+    }
     setPaywallTrigger(paywallTriggerOrUnspecified(trigger));
     setPaywallVisible(true);
   }, []);

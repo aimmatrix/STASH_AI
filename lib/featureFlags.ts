@@ -95,6 +95,12 @@ interface FeatureFlags {
      * deliberate rollout changes this default. Existing drafts always resume
      * their recorded variant. */
     onboardingVNext: boolean;
+    /** Seven-day access pilot surfaces (offer, banner, recap, expiry). Default
+     *  off; a bundle built with STASH_ACCESS_PILOT=1 shows them to accounts the
+     *  server has made pilot members. Not forced on in __DEV__: the simulator
+     *  shows what the bundle's users would see. Server switches are separate
+     *  (access_pilot_config) and are the authority. */
+    accessPilot: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -110,6 +116,7 @@ const DEFAULT_FLAGS: FeatureFlags = {
     unprovenNav: false,
     swipeOnboarding: true,
     onboardingVNext: false,
+    accessPilot: false,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -139,6 +146,7 @@ function resolve(): FeatureFlags {
             typeof raw.swipeOnboarding === 'boolean' ? raw.swipeOnboarding : DEFAULT_FLAGS.swipeOnboarding,
         onboardingVNext:
             typeof raw.onboardingVNext === 'boolean' ? raw.onboardingVNext : DEFAULT_FLAGS.onboardingVNext,
+        accessPilot: typeof raw.accessPilot === 'boolean' ? raw.accessPilot : DEFAULT_FLAGS.accessPilot,
     };
 }
 
@@ -223,4 +231,9 @@ export function isSwipeOnboardingEnabled(): boolean {
 // simulator's default flow still matches what users get.
 export function isOnboardingVNextEnabled(): boolean {
     return FLAGS.onboardingVNext;
+}
+
+// Seven-day access pilot surfaces. Off by default; see the flag's comment.
+export function isAccessPilotEnabled(): boolean {
+    return FLAGS.accessPilot;
 }

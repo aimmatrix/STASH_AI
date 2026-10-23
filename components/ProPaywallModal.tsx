@@ -12,6 +12,7 @@ import { getCurrentOffering, isExpoGo, isLifetimePackage, FREE_LIMITS, playStude
 import { Analytics, type ClientPurchaseContext, type ProPlan } from '../lib/analytics';
 import { normalizeScreenPath } from '../lib/screenTimer';
 import { paywallTriggerOrUnspecified, type PaywallTrigger } from '../lib/paywallTrigger';
+import { openAccessFor, paywallRedirectsToAccess } from '../lib/access/accessGateRegistry';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
@@ -622,6 +623,18 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         onClose();
         setTimeout(() => router.push('/student-verification'), PAYWALL_DISMISS_MS);
     };
+
+    // Seven-day access pilot: a member is shown the cohort's own start /
+    // subscribe screen (one monthly membership, E04), never this multi-plan
+    // paywall — including where a screen mounts its own copy of it.
+    const redirectToAccess = visible && paywallRedirectsToAccess();
+    useEffect(() => {
+        if (!redirectToAccess) return;
+        openAccessFor(eventTrigger);
+        onClose();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [redirectToAccess]);
+    if (redirectToAccess) return null;
 
     return (
         <Modal

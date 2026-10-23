@@ -1,6 +1,8 @@
 import { supabase } from './supabase';
 import { Analytics } from './analytics';
 import { currencyCodeField, resolveWalletCurrency } from './walletCurrency';
+import { accessRefusalSource } from './access/accessGateRegistry';
+import { translateUiString } from './i18n/translationStore';
 
 export interface DebtPaymentResult {
     success: boolean;
@@ -47,6 +49,11 @@ export async function payDebt(opts: {
     if (!Number.isFinite(amount) || amount <= 0) {
         return { success: false, error: 'Payment amount must be greater than zero.' };
     }
+
+    // Seven-day access pilot: the balance RPC below is allowed but the ledger
+    // row after it would be refused, so refuse the whole payment up front.
+    const refusal = accessRefusalSource('coreWrite');
+    if (refusal) return { success: false, error: translateUiString(refusal) };
 
     // Before the payment moves money, so a slow lookup never sits between them.
     const walletCurrency = await resolveWalletCurrency(supabase, userId);

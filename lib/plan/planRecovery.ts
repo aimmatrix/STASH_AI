@@ -6,7 +6,7 @@ import { markPlanHome, readPlanHome, type PlanHomeMarker } from './planHome';
 /**
  * PostgREST's answer when a write or read names a column the live table does
  * not have yet (PGRST204 on a payload, 42703 on a query). The vNext columns
- * (supabase/migrations/20261023120000_weekly_plans_vnext_fields.sql) are
+ * (supabase/migrations/20261023130000_weekly_plans_vnext_fields.sql) are
  * written only for vNext plans and are optional until that migration runs.
  */
 function isUnknownColumnError(error: unknown): boolean {

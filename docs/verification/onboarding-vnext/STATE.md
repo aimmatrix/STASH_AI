@@ -48,7 +48,7 @@ lib/analytics.ts lib/analyticsCatalogue.ts lib/featureFlags.ts lib/homeNextStep.
 lib/plan/firstUse.ts lib/plan/firstUseReminder.ts lib/plan/firstUseScan.ts lib/plan/onboardingFlow.ts
 lib/plan/planBills.ts lib/plan/planDraft.ts lib/plan/planHome.ts lib/plan/planMath.ts lib/plan/planPersist.ts
 lib/plan/planRecovery.ts
-supabase/migrations/20261023120000_weekly_plans_vnext_fields.sql
+supabase/migrations/20261023130000_weekly_plans_vnext_fields.sql
 ```
 
 **Not part of the change**: reference copies from the shared checkout, kept untracked for reading. Leave these unstaged:

@@ -10,6 +10,7 @@
  *  5. Dashboard refetch is triggered after sync completes
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isAccessRequiredError, registerAdmittedWrites } from './access/admissionWrites';
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import { toAccountMinor } from '../constants/Currencies';
 import { countBand, errorCode, isUuid, queueAgeBucket, safeEmit } from './analyticsPolicy';
@@ -84,6 +85,20 @@ export interface OfflineTransaction {
     lastAttemptAt?: string;
     /** Message from the last rejection, carried into the dead letter. */
     lastError?: string;
+    /**
+     * Seven-day access pilot (lib/access/accessClient.ts, DECISIONS.md D4): the
+     * offline lease this row was created under, while the account was
+     * entitled. If the insert is refused with access_required, the row's
+     * idempotency key is bound to this admission and the insert retried once.
+     */
+    access_admission_id?: string | null;
+    /**
+     * Set when the server refused the row with access_required and no open
+     * admission covered it. The row is KEPT (it is the person's money history)
+     * and skipped by ordinary flushes until access returns
+     * (flushQueue opts.retryAccessBlocked), instead of burning retries or parking.
+     */
+    access_blocked_at?: string | null;
     /**
      * Analytics only (schema 2): the row's local key, journey and origin for
      * `offline_record_resolved`. Never part of the insert (the payload below is
@@ -605,6 +620,25 @@ export async function markBalanceApplied(localId: string): Promise<void> {
 }
 
 /** Persist an attempt against a still-retryable row. */
+async function markAccessBlocked(localId: string, guard?: WriteGuard): Promise<void> {
+    await withQueueLock(async () => {
+        const queue = await getQueue();
+        const next = queue.map(t => (t.localId === localId ? { ...t, access_blocked_at: new Date().toISOString() } : t));
+        assertOwner(guard);
+        await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+    });
+}
+
+/** Rows kept on this device because the server asked for access (pilot), for one account. */
+export async function countAccessBlocked(userId: string): Promise<number> {
+    try {
+        const queue = await getQueue();
+        return queue.filter(t => t.user_id === userId && !!t.access_blocked_at).length;
+    } catch {
+        return 0;
+    }
+}
+
 async function recordAttempt(
     localId: string,
     attempts: number,
@@ -721,7 +755,7 @@ export type FlushQueueResult = OfflineSyncResult;
 export async function flushQueue(
     supabase: any,
     onComplete?: SyncCallback,
-    opts?: { ignoreBackoff?: boolean; trigger?: FlushTrigger },
+    opts?: { ignoreBackoff?: boolean; trigger?: FlushTrigger; retryAccessBlocked?: boolean },
 ): Promise<FlushQueueResult> {
     // Sign-out fence (see beginSignOut): every write below re-checks this.
     const startGeneration = authGeneration;
@@ -819,6 +853,11 @@ export async function flushQueue(
             continue;
         }
 
+        // Waiting for access (pilot): kept, not retried, until access returns.
+        if (txn.access_blocked_at && !opts?.retryAccessBlocked) {
+            continue;
+        }
+
         try {
             const derivedType: 'income' | 'expense' | 'transfer' = txn.type
                 ?? (Number(txn.amount) < 0 ? 'expense' : 'income');
@@ -843,7 +882,22 @@ export async function flushQueue(
             const currency = normalizeCurrencyCode(txn.currency_code) ?? walletCurrency;
             if (currency) insertPayload.currency_code = currency;
 
-            const { error } = await supabase.from('transactions').insert(insertPayload);
+            let { error } = await supabase.from('transactions').insert(insertPayload);
+
+            // Seven-day access pilot: work admitted while entitled completes
+            // once (D4); anything else is kept on the device, not lost.
+            if (error && isAccessRequiredError(error)) {
+                if (txn.access_admission_id) {
+                    const reg = await registerAdmittedWrites(supabase, txn.access_admission_id, [insertPayload.external_id as string]);
+                    if (reg.admitted.includes(insertPayload.external_id as string)) {
+                        ({ error } = await supabase.from('transactions').insert(insertPayload));
+                    }
+                }
+                if (error && isAccessRequiredError(error)) {
+                    await markAccessBlocked(txn.localId, owns);
+                    continue;
+                }
+            }
 
             if (error && isDuplicateTxnInsertError(error, { sentExternalId: true })) {
                 // The row is ALREADY on the server: a PRIOR attempt of this same
@@ -1037,7 +1091,7 @@ export async function flushQueueSafe(
     supabase: any,
     onComplete?: SyncCallback,
     /** `trigger` (analytics only) names who asked for this flush. */
-    opts?: { ignoreBackoff?: boolean; trigger?: FlushTrigger },
+    opts?: { ignoreBackoff?: boolean; trigger?: FlushTrigger; retryAccessBlocked?: boolean },
 ): Promise<FlushQueueSafeResult> {
     if (syncInProgress) return { synced: 0, failed: 0, parked: 0, started: false };
     syncInProgress = true;

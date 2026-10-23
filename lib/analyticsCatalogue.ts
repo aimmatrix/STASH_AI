@@ -190,6 +190,8 @@ export const BLOCK_REASONS = [
   'nothing_included',
   'offline_card_unavailable',
   'no_session',
+  // Seven-day access pilot: a member without access (draft kept, start/subscribe shown).
+  'access_required',
 ] as const;
 export type BlockReason = (typeof BLOCK_REASONS)[number];
 
@@ -383,6 +385,20 @@ const MAX_MS = 1_800_000;
  * self-report). `req: true` = R; conditional (C) and optional (O) props carry
  * no flag. Any other key is dropped at runtime.
  */
+
+// ─── Seven-day access pilot (docs/implementation/stash-experience/EXPERIMENT.md) ─
+// Behaviour signals only. Grants, assignments and revenue come from the
+// database ledger, never from these events.
+export const ACCESS_PHASES = [
+  'loading', 'unknown', 'not_in_pilot', 'eligible', 'not_started', 'active', 'ending_soon', 'expired', 'subscribed',
+] as const;
+const ACCESS_CODE = { t: 'code', re: /^[a-z0-9_]{1,40}$/, maxLen: 40 } as const;
+const ACCESS_ARMS = ['A', 'B', 'none'] as const;
+const ACCESS_TERMS_KINDS = ['intro', 'regular', 'none'] as const;
+export const FIRST_VALUE_PATHS = ['plan', 'scan', 'manual', 'statement'] as const;
+export const RETURN_ACTIONS = ['expense_saved', 'scan_saved', 'bill_reviewed', 'recap_decision', 'plan_updated', 'action_approved'] as const;
+export const FINDING_STATES = ['shown', 'dismissed', 'acted', 'stale', 'none_found', 'failed'] as const;
+
 export const CANONICAL_EVENTS = {
   expense_journey_started: {
     status: 'canonical',
@@ -847,6 +863,139 @@ export const CANONICAL_EVENTS = {
     props: {
       nudge: { t: 'enum', values: STASH_BOT_NUDGES, req: true },
       reaction: { t: 'enum', values: STASH_BOT_REACTIONS, req: true },
+    },
+  },
+  access_offer_viewed: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'exposure',
+    questions: ['Q4', 'Q7'],
+    decision: 'Whether the free-week offer and its after-week terms render; exposure denominator for the price arms',
+    fires_on: 'The start-your-free-week screen finished loading its terms (ready or unavailable), once per opening.',
+    props: {
+      source: ACCESS_CODE,
+      arm: { t: 'enum', values: ACCESS_ARMS, req: true },
+      offer_status: { t: 'enum', values: ['ready', 'unavailable', 'loading'], req: true },
+      terms_kind: { t: 'enum', values: ACCESS_TERMS_KINDS, req: true },
+      arm_mismatch: { t: 'bool' },
+    },
+  },
+  access_start_result: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q7'],
+    decision: 'Free-week start reliability; the authoritative start is access_grant_events',
+    fires_on: 'The start request returned (started, existing, or refused with a reason).',
+    props: {
+      result: { t: 'enum', values: ['started', 'existing', 'refused'], req: true },
+      reason: ACCESS_CODE,
+      arm: { t: 'enum', values: ACCESS_ARMS, req: true },
+    },
+  },
+  access_gate_shown: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'exposure',
+    questions: ['Q4', 'Q6'],
+    decision: 'Where members meet the start/subscribe door, and how often work waits on access',
+    fires_on: 'New work was routed to the start or subscribe screen (or waited for access), or the expiry screen showed.',
+    props: {
+      kind: { t: 'enum', values: ['coreWrite', 'premium', 'expiry_screen'], req: true },
+      phase: { t: 'enum', values: ACCESS_PHASES, req: true },
+      door: { t: 'enum', values: ['start', 'subscribe', 'wait'], req: true },
+      trigger: ACCESS_CODE,
+    },
+  },
+  access_subscribe_result: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q7'],
+    decision: 'Checkout reliability per arm (diagnostic); revenue comes from the store ledger',
+    fires_on: 'A subscribe attempt from the pilot screen ended: purchased, purchased but not yet confirmed, cancelled, pending, failed, terms changed or price unavailable.',
+    props: {
+      result: { t: 'enum', values: ['purchased', 'unconfirmed', 'cancelled', 'pending', 'failed', 'terms_changed', 'unavailable'], req: true },
+      arm: { t: 'enum', values: ACCESS_ARMS, req: true },
+      terms_kind: { t: 'enum', values: ACCESS_TERMS_KINDS },
+      phase: { t: 'enum', values: ACCESS_PHASES },
+      error_code: { t: 'enum', values: ERROR_CODES },
+    },
+  },
+  access_recap_viewed: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'exposure',
+    questions: ['Q5', 'Q7'],
+    decision: 'Whether the free-week recap reaches people before the end, and how much it has to say',
+    fires_on: 'The free-week recap screen loaded its facts.',
+    props: {
+      phase: { t: 'enum', values: ACCESS_PHASES, req: true },
+      coverage: { t: 'enum', values: ['none', 'setup_only', 'some'], req: true },
+      lines: { t: 'int', min: 0, max: 10 },
+    },
+  },
+  access_reminder_schedule: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'system',
+    questions: ['Q3', 'Q4'],
+    decision: 'How many members can be reminded at all; scheduling is not delivery',
+    fires_on: 'The app (re)scheduled the free-week recap/end notifications.',
+    props: {
+      outcome: { t: 'enum', values: ['scheduled', 'no_permission', 'unsupported', 'nothing_due', 'error'], req: true },
+      phase: { t: 'enum', values: ACCESS_PHASES, req: true },
+    },
+  },
+  access_export_result: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4'],
+    decision: 'The free CSV export works in every access state',
+    fires_on: 'A CSV export of transactions finished.',
+    props: {
+      outcome: { t: 'enum', values: ['shared', 'empty', 'unavailable', 'error'], req: true },
+      phase: { t: 'enum', values: ACCESS_PHASES, req: true },
+    },
+  },
+  first_value_reached: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q1', 'Q5', 'Q7'],
+    decision: 'Frozen first-meaningful-value definition (EXPERIMENT.md): saved plan or reviewed import followed by a rendered grounded result',
+    fires_on: 'The first grounded result rendered after a saved plan or a saved reviewed import, once per account.',
+    props: {
+      path: { t: 'enum', values: FIRST_VALUE_PATHS, req: true },
+      phase: { t: 'enum', values: ACCESS_PHASES, req: true },
+      minutes_since_access_start: { t: 'int', min: 0, max: 20160 },
+    },
+  },
+  meaningful_return: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q3', 'Q5', 'Q7'],
+    decision: 'Frozen meaningful-return definition: a completed money action on a later day, not an app open',
+    fires_on: 'The first completed financial update / reviewed bill / recap decision / approved action of a calendar day after the first-value day.',
+    props: {
+      action: { t: 'enum', values: RETURN_ACTIONS, req: true },
+      phase: { t: 'enum', values: ACCESS_PHASES, req: true },
+      days_since_start: { t: 'int', min: 0, max: 400 },
+    },
+  },
+  finding_event: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q5', 'Q7'],
+    decision: 'Whether computed findings are useful (acted on) or noise (dismissed, stale)',
+    fires_on: 'A computed finding was shown, dismissed, acted on, went stale, none was found, or the explanation failed.',
+    props: {
+      finding_kind: ACCESS_CODE,
+      state: { t: 'enum', values: FINDING_STATES, req: true },
+      action_kind: ACCESS_CODE,
     },
   },
 } as const satisfies { readonly [name: string]: CanonicalSpec };

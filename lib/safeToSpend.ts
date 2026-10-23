@@ -614,6 +614,16 @@ function sumUpcomingBills(
     from: Date,
     untilExclusive: Date,
     homeCurrency?: string | null,
+    /**
+     * Subscriptions whose charge already POSTED today and was matched to them
+     * (sumTrackedSubscriptionCharges.matchedSubs). Their nearest occurrence is
+     * not reserved again while next_billing_date has not advanced yet: the
+     * charge-day handoff below folds that charge into spend, so reserving it
+     * too would take the same bill twice (F08 / ACCEPTANCE M04, 23 Oct 2026).
+     * Only an occurrence due within the posting tolerance of today (2 days,
+     * as billingDateMatches) is skipped, and only once.
+     */
+    settledToday?: ReadonlySet<SafeToSpendSubscription>,
 ): number {
     if (!subscriptions?.length || untilExclusive <= from) return 0;
 
@@ -645,16 +655,27 @@ function sumUpcomingBills(
         // Walk the billing cycle across the window. The guard bounds a stale
         // next_billing_date far in the past (weekly sub untouched for a year).
         let counted = 0;
+        let settledSkipAvailable = settledToday?.has(sub) === true;
         for (let guard = 0; due < untilExclusive && counted < installmentsLeft && guard < 120; guard++) {
             if (due >= from) {
-                total += amount;
-                counted++;
+                if (settledSkipAvailable && calendarDaysBetween(from, due) <= SETTLED_TODAY_TOLERANCE_DAYS) {
+                    // Paid today, row not advanced yet: this occurrence is already spend.
+                    counted++;
+                } else {
+                    total += amount;
+                    counted++;
+                }
+                settledSkipAvailable = false;
             }
             due = startOfLocalDay(getNextCycleDate(due, cycle, billingDay));
         }
     }
     return total;
 }
+
+/** How far ahead of today a just-paid occurrence may sit and still be the one
+ *  today's matched charge settled (billingDateMatches' posting tolerance). */
+const SETTLED_TODAY_TOLERANCE_DAYS = 2;
 
 /** Local calendar day of a transaction as 'YYYY-MM-DD' — the shape
  *  billingDateMatches expects (it re-reads the string at 12:00Z, so the day can
@@ -829,11 +850,12 @@ export function sumTrackedSubscriptionCharges(
     todayStart?: Date | null,
     /** `anyStatus`: match inactive / finished rows too (classifier only). */
     opts?: { anyStatus?: boolean },
-): { total: number; manual: number; matched: SafeToSpendTxn[] } {
-    if (!subscriptions?.length || !txns.length) return { total: 0, manual: 0, matched: [] };
+): { total: number; manual: number; matched: SafeToSpendTxn[]; matchedSubs: SafeToSpendSubscription[] } {
+    if (!subscriptions?.length || !txns.length) return { total: 0, manual: 0, matched: [], matchedSubs: [] };
 
     const consumed = new Set<SafeToSpendTxn>();
     const matched: SafeToSpendTxn[] = [];
+    const matchedSubs: SafeToSpendSubscription[] = [];
     let total = 0;
     let manual = 0;
 
@@ -858,13 +880,14 @@ export function sumTrackedSubscriptionCharges(
 
         consumed.add(best);
         matched.push(best);
+        matchedSubs.push(sub);
         const bestAmt = Math.abs(Number(best.amount));
         const take = bestAmt - subAmount <= absorbTolerance(subAmount) ? bestAmt : subAmount;
         total += take;
         if (!best.bank_account_id) manual += take;
     }
 
-    return { total, manual, matched };
+    return { total, manual, matched, matchedSubs };
 }
 
 /**
@@ -1067,6 +1090,16 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         todayStart,
     );
     const todaySpending = Math.max(0, todayTotalSpending - todaySubCharges.total);
+    // Bills whose charge posted TODAY (not a future-dated row) and matched them:
+    // sumUpcomingBills must not reserve that occurrence a second time.
+    const settleTomorrow = new Date(todayStart);
+    settleTomorrow.setDate(settleTomorrow.getDate() + 1);
+    const settledToday = new Set(sumTrackedSubscriptionCharges(
+        realSpend.filter(t => { const at = new Date(t.created_at); return at >= todayStart && at < settleTomorrow; }),
+        inputs.subscriptions,
+        inputs.homeCurrency,
+        todayStart,
+    ).matchedSubs);
 
     const isStretchMode = shouldUseStretchMode({
         pay_frequency: profile?.pay_frequency ?? null,
@@ -1130,7 +1163,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     if (isStretchMode) {
         const horizonEnd = new Date(todayStart);
         horizonEnd.setDate(horizonEnd.getDate() + Math.max(1, stretchHorizonDays));
-        upcomingBillsReserve = sumUpcomingBills(inputs.subscriptions, todayStart, horizonEnd, inputs.homeCurrency);
+        upcomingBillsReserve = sumUpcomingBills(inputs.subscriptions, todayStart, horizonEnd, inputs.homeCurrency, settledToday);
 
         // The wallet is already NET of pot/goal money (transfer_to_pot removes
         // it at transfer time), so nothing else is subtracted here — deducting
@@ -1201,7 +1234,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             projectedBase = Math.max(0, projectedBase - projectedReserve.appliedPerDay);
         }
     } else {
-        upcomingBillsReserve = sumUpcomingBills(inputs.subscriptions, todayStart, payCycle.nextPayday, inputs.homeCurrency);
+        upcomingBillsReserve = sumUpcomingBills(inputs.subscriptions, todayStart, payCycle.nextPayday, inputs.homeCurrency, settledToday);
 
         const cashKnown = inputs.liquidCash != null && Number.isFinite(Number(inputs.liquidCash));
         const startOfDayLiquid = cashKnown ? Number(inputs.liquidCash) + todayManualSpending : null;

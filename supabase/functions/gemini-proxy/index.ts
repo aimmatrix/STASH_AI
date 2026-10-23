@@ -7,6 +7,7 @@ import { parseShoppingPlan, resolveShoppingContext, SHOPPING_MAX_ITEMS, type Sho
 // eslint-disable-next-line import/no-unresolved
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { accessRequiredResponse, isCoreAccessEnforced } from '../_shared/accessGate.ts';
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
 import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
 import { buildFreeScanReport, hashScanImages, parseScanRequestId, scanOutcomeToHttp, type FreeScanReport } from '../_shared/freeScanRequest.ts';
@@ -343,6 +344,9 @@ const FREE_ACTIONS = new Set<string>([
     'complaint_draft',         // AI Complaint letter drafter — free tier gets 1 lifetime draft (consume_complaint_draft RPC gates it)
     'find_money',              // "Find me money" — inflow-side Atlas answer for the no-income cohort. FREE by design: Pro-gating the one feature aimed at users with no money would be perverse. Counts against the 5/day Atlas cap (see CAPPED_ATLAS_ACTIONS).
 ]);
+// Seven-day access pilot: actions that keep EXISTING records readable, never
+// refused by the access gate (_shared/accessGate.ts).
+const ACCESS_PRESERVED_ACTIONS = new Set<string>(['fetch_exchange_rate', 'categorize_transactions']);
 // Free actions that count toward the 5/day Atlas message cap (consumed
 // server-side per request for non-Pro users). 'chat' (AI Whisper) and the utility
 // actions are deliberately excluded — they're automated, not user chat turns.
@@ -621,6 +625,17 @@ Deno.serve(async (req: Request) => {
             getCorsHeaders(req),
         );
         if (rateLimited) return rateLimited;
+
+        // Seven-day access pilot: a member whose free week ended (or who has
+        // not started it) and holds no other entitlement gets no free tier.
+        // New analysis and scans are refused; the app routes them to the
+        // subscribe screen first, so this answers direct callers. The two
+        // utility actions that only serve records the person already has
+        // (exchange rates for display, categories in the activity feed) stay.
+        if (!ACCESS_PRESERVED_ACTIONS.has(action)
+            && await isCoreAccessEnforced(authContext.serviceClient, authContext.user.id, reconcileProEntitlement)) {
+            return accessRequiredResponse(getCorsHeaders(req));
+        }
 
         // Server-side gate: every action must be explicitly allow-listed.
         // Pro actions require an active entitlement (the client gate is UX

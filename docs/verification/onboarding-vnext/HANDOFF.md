@@ -96,7 +96,7 @@ xcrun simctl openurl 9CC0AB8F-8456-4157-840A-73231ED17FD5 "exp+stash-ai://expo-d
 ## Compatibility
 
 - **Draft**: vNext uses only existing screen names and keeps the old `payments`/`paymentsMode` in sync. An older bundle that resumes a vNext draft continues it in the Questions flow with the same balance, date and bills.
-- **Backend**: no new RPCs and no edge-function changes. `supabase/migrations/20261023120000_weekly_plans_vnext_fields.sql` (nullable `onboarding_flow`, `bills_unknown default false`) is **prepared, not applied**.
+- **Backend**: no new RPCs and no edge-function changes. `supabase/migrations/20261023130000_weekly_plans_vnext_fields.sql` (nullable `onboarding_flow`, `bills_unknown default false`) is **prepared, not applied**.
   - Until it is applied, the client retries without those columns (PGRST204/42703) and keeps them on the device. Numbers are identical either way; only the partial-bills qualifier is device-local.
   - Never apply it with `supabase db push` (see memory: 221 local migrations have no remote row).
 - **Native**: no new native dependencies. `package.json`, `app.json`, `app.config.js` and `eas.json` are unchanged. The JS uses modules already in the base runtime (datetimepicker, netinfo, haptics, reanimated, apple-authentication).

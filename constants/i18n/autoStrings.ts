@@ -111,6 +111,7 @@ import { ONBOARDING_IDENTITY_TRANSLATIONS } from './onboardingIdentityStrings';
 import { USERNAME_STEP_TRANSLATIONS } from './usernameStepStrings';
 import { EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS } from './editTransactionAccountStrings';
 import { ONBOARDING_VNEXT_TRANSLATIONS } from './onboardingVNextStrings';
+import { ACCESS_PILOT_TRANSLATIONS } from './accessPilotStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -431,6 +432,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS[code]);
     // The vNext onboarding candidate, its Home first-use card and the scanner's first-use lines. Only new sources.
     Object.assign(table, ONBOARDING_VNEXT_TRANSLATIONS[code]);
+    // Seven-day access pilot: offer, membership, recap, Home banner and first
+    // finding, eligibility answers, store terms and the two local reminders.
+    Object.assign(table, ACCESS_PILOT_TRANSLATIONS[code]);
     return table;
 }
 

@@ -3,6 +3,7 @@
 // Client wrapper for the splitbill-* edge functions + TrueLayer PIS payment
 // initiation for participants paying via bank.
 
+import { accessBlocks, openAccessFor } from './access/accessGateRegistry';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -350,6 +351,12 @@ export async function createSplitBill(input: {
      */
     claimMode?: 'creator' | 'self';
 }): Promise<{ billId: string; inviteCode: string }> {
+    // Seven-day access pilot: a new shared bill is new use (settling an
+    // existing one is not, and has no gate). The caller keeps its draft.
+    if (accessBlocks('coreWrite')) {
+        openAccessFor('split_bill_create');
+        throw new Error('access_required');
+    }
     return invoke('splitbill-create', input);
 }
 

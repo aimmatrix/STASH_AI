@@ -18,6 +18,7 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
+import { enforcedUsers } from '../_shared/accessGate.ts';
 import {
     pickBestAtlasCheckin,
     WINDOW_DAYS as TXN_WINDOW_DAYS,
@@ -622,7 +623,11 @@ async function runAtlasCheckinJob(serviceClient: SupabaseClient): Promise<RunSum
     // so it must not be short-circuited by an empty cohort below.
     summary.expired = await expireStaleCheckins(serviceClient, now);
 
-    const eligibleUsers = await fetchEligibleUsers(serviceClient, now);
+    const cohort = await fetchEligibleUsers(serviceClient, now);
+    // Seven-day access pilot: no new premium analysis after a member's free
+    // week ends without a subscription.
+    const enforced = await enforcedUsers(serviceClient, cohort.map((u) => u.user_id));
+    const eligibleUsers = cohort.filter((u) => !enforced.has(u.user_id));
     summary.scanned = eligibleUsers.length;
     if (eligibleUsers.length === 0) return summary;
 

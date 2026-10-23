@@ -8,6 +8,7 @@ import Purchases, {
   PACKAGE_TYPE,
 } from 'react-native-purchases';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accessBlocks } from './access/accessGateRegistry';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { supabase } from './supabase';
@@ -292,10 +293,11 @@ function getUserProCacheKey(userId: string): string {
 const SERVER_ENTITLEMENT_SYNC_TTL_MS = 5 * 60 * 1000;
 let _lastServerEntitlementSync: { userId: string; at: number } | null = null;
 
-async function requestServerEntitlementSync(userId: string, force: boolean): Promise<void> {
+/** Resolves true when the server reconcile ran and answered (false: skipped by the TTL, or failed). */
+async function requestServerEntitlementSync(userId: string, force: boolean): Promise<boolean> {
   const last = _lastServerEntitlementSync;
   if (!force && last && last.userId === userId && Date.now() - last.at < SERVER_ENTITLEMENT_SYNC_TTL_MS) {
-    return;
+    return false;
   }
   // Mark attempted up front so concurrent callers don't pile on; restore on
   // failure so a transient error doesn't suppress the next genuine attempt.
@@ -312,10 +314,24 @@ async function requestServerEntitlementSync(userId: string, force: boolean): Pro
     if ((res as { error?: unknown } | null)?.error) {
       throw (res as { error: unknown }).error;
     }
+    return true;
   } catch (e) {
     _lastServerEntitlementSync = last;
     if (__DEV__) console.warn('[entitlement] server reconcile failed:', (e as Error)?.message ?? e);
+    return false;
   }
+}
+
+/**
+ * Re-verify the store entitlement on the server now and wait for it. For the
+ * seven-day access pilot (context/AccessContext.tsx, ACCEPTANCE B08): a member
+ * whose purchase has not reached profiles yet is refused a write with 402, and
+ * must never be asked to pay again — this backfills before the one retry.
+ */
+export async function syncServerEntitlementNow(): Promise<boolean> {
+  const userId = await getCurrentUserId();
+  if (!userId) return false;
+  return requestServerEntitlementSync(userId, true);
 }
 
 async function getCurrentUserId(): Promise<string | null> {
@@ -570,6 +586,22 @@ export async function getOfferingWithStudentPackages(): Promise<PurchasesOfferin
   return loadOffering({ keepStudentPackages: true });
 }
 
+/**
+ * Every offering except the current one (seven-day access pilot): an arm's
+ * product may live in an offering other than the one a RevenueCat paywall test
+ * is serving. Empty on failure.
+ */
+export async function getOtherOfferings(): Promise<PurchasesOffering[]> {
+  if (isExpoGo) return [];
+  try {
+    const offerings = await withTimeout(Purchases.getOfferings(), SYNC_NETWORK_TIMEOUT_MS, 'RC offerings');
+    const currentId = offerings.current?.identifier;
+    return Object.values(offerings.all ?? {}).filter(o => o.identifier !== currentId);
+  } catch {
+    return [];
+  }
+}
+
 async function loadOffering({ keepStudentPackages }: { keepStudentPackages: boolean }): Promise<PurchasesOffering | null> {
   if (isExpoGo) return null;
   try {
@@ -751,6 +783,8 @@ export async function canUseAtlas(): Promise<{
   resetAt: Date | null;
   reason?: string;
 }> {
+  // Seven-day access pilot: a member without access has no free tier.
+  if (accessBlocks('premium')) return { allowed: false, used: 0, limit: 0, resetAt: null, reason: 'access_required' };
   const { isPro } = await getSubscriptionStatus();
   if (isPro) return { allowed: true, used: 0, limit: Infinity, resetAt: null };
 
@@ -851,6 +885,7 @@ export async function canUseSolonCall(): Promise<{
   isFreeCall: boolean;
   resetAt: Date | null;
 }> {
+  if (accessBlocks('premium')) return { allowed: false, isFreeCall: false, resetAt: null };
   const { isPro } = await getSubscriptionStatus();
   if (isPro) return { allowed: true, isFreeCall: false, resetAt: null };
 
@@ -1204,6 +1239,8 @@ export const FREE_LIMITS = {
 // ─── Pot / Goal creation guards ──────────────────────────────────────────────
 
 export async function canCreatePot(userId: string): Promise<boolean> {
+  // Seven-day access pilot: a member without access starts or subscribes first.
+  if (accessBlocks('coreWrite')) return false;
   const { isPro } = await getSubscriptionStatus();
   if (isPro) return true;
 
@@ -1219,6 +1256,7 @@ export async function canCreatePot(userId: string): Promise<boolean> {
 }
 
 export async function canCreateGoal(userId: string): Promise<boolean> {
+  if (accessBlocks('coreWrite')) return false;
   const { isPro } = await getSubscriptionStatus();
   if (isPro) return true;
 

@@ -1,5 +1,7 @@
 import { supabase } from './supabase';
 import { enqueue, type OfflineTransaction } from './offlineQueue';
+import { accessRefusalSource } from './access/accessGateRegistry';
+import { translateUiString } from './i18n/translationStore';
 import { emitDashboardInvalidate } from './offlineEvents';
 // Pure derivation lives in lib/walletMath.ts (no supabase import) so pure
 // consumers like lib/safeToSpend.ts can use it; re-exported here so every
@@ -179,6 +181,9 @@ export async function moveMoneyToPot(
         if (amount <= 0) {
             return { success: false, error: 'Amount must be greater than zero' };
         }
+        // Seven-day access pilot: never move a balance whose audit row would be refused.
+        const refusal = accessRefusalSource('coreWrite');
+        if (refusal) return { success: false, error: translateUiString(refusal) };
         // Before the transfer, so a slow lookup never sits between the balance
         // move and its audit row.
         const walletCurrency = await resolveWalletCurrency(supabase, userId);
@@ -263,6 +268,9 @@ export async function withdrawFromPot(
         if (amount <= 0) {
             return { success: false, error: 'Amount must be greater than zero' };
         }
+        // Seven-day access pilot: never move a balance whose audit row would be refused.
+        const refusal = accessRefusalSource('coreWrite');
+        if (refusal) return { success: false, error: translateUiString(refusal) };
 
         // ── Lock guard ────────────────────────────────────────────────
         // Fetch the pot's lock_until; if it's in the future and the caller
