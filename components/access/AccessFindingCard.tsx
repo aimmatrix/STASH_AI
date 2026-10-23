@@ -58,7 +58,7 @@ export function AccessFindingCard({ currency }: { currency: string }) {
         (async () => {
             const since = new Date(Math.min(grantStart ?? Date.now(), Date.now() - 14 * 86_400_000)).toISOString();
             const [txRes, billRes, dismissed] = await Promise.all([
-                supabase.from('transactions').select('amount, category, created_at, source, type')
+                supabase.from('transactions').select('amount, category, created_at, source, type, currency_code')
                     .eq('user_id', user.id).eq('is_sample', false).gte('created_at', since).limit(500),
                 supabase.from('subscriptions').select('merchant, amount, next_billing_date, is_active, is_sample, currency_code')
                     .eq('user_id', user.id).limit(100),

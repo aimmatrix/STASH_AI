@@ -153,3 +153,24 @@ describe('B08 a server refusal never asks a payer to pay again', () => {
         for (const p of ['active', 'ending_soon', 'expired', 'unknown', 'loading', 'not_in_pilot'] as const) expect(refusalAction(p)).toBe('subscribe');
     });
 });
+
+describe('A23/E12 the app follows the server switches (pause and rollback need no app update)', () => {
+    const after = Date.parse('2026-10-31T09:00:00Z');
+
+    test('starts paused: a member who has not started is released to legacy rules', () => {
+        const s = state({ grant: null, entitled: false, starts_enabled: false });
+        expect(resolveAccessPhase({ state: s, now: after, storePro: false, loading: false })).toBe('not_in_pilot');
+        expect(resolveAccessPhase({ state: state({ grant: null, entitled: false }), now: after, storePro: false, loading: false })).toBe('not_started');
+    });
+
+    test('enforcement off: an ended or unstarted week blocks nothing; on: it routes to subscribe / start', () => {
+        for (const p of ['expired', 'not_started'] as const) {
+            expect(capabilitiesFor(p, false)).toEqual({ coreWrite: 'allow', premium: 'allow', preserved: 'allow' });
+        }
+        expect(capabilitiesFor('expired', true)).toMatchObject({ coreWrite: 'subscribe', premium: 'subscribe' });
+        expect(capabilitiesFor('not_started', true)).toMatchObject({ coreWrite: 'start', premium: 'start' });
+        // The switch never loosens the unknown state (no server answer to trust).
+        expect(capabilitiesFor('unknown', false)).toMatchObject({ premium: 'wait' });
+    });
+});
+

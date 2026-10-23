@@ -42,6 +42,7 @@ type Buy =
     | { kind: 'buying' }
     | { kind: 'changed'; message: string }
     | { kind: 'pending' }
+    | { kind: 'confirming' }
     | { kind: 'failed'; message: string }
     | { kind: 'done' };
 
@@ -146,6 +147,22 @@ export default function AccessScreen() {
         if (res.errorCode === 'store_pending') {
             setBuy({ kind: 'pending' });
             emitAccessEvent('access_subscribe_result', { result: 'pending', arm, terms_kind: fresh.terms.kind });
+            return;
+        }
+        if (res.success) {
+            // The store took the purchase but Pro has not arrived yet (entitlement
+            // lag, or a product not attached to the entitlement). Never say
+            // "nothing was charged": re-verify, and point at Restore if it lingers.
+            setBuy({ kind: 'confirming' });
+            emitAccessEvent('access_subscribe_result', { result: 'unconfirmed', arm, terms_kind: fresh.terms.kind });
+            const status = await ensureStashProSync().catch(() => null);
+            notifySubscriptionsChanged();
+            refreshProStatus();
+            void access.refresh();
+            if (status?.isPro) {
+                setBuy({ kind: 'done' });
+                AccessibilityInfo.announceForAccessibility(t("You're subscribed to Stash Pro."));
+            }
             return;
         }
         const message = res.errorCode === 'store_already_owned'
@@ -264,7 +281,8 @@ export default function AccessScreen() {
                     </View>
                 ) : null}
 
-                {expired && buy.kind !== 'done' ? (
+                {/* Only while the server actually requires a membership (not in a soft pilot or a pause). */}
+                {expired && buy.kind !== 'done' && access.state?.enforcementEnabled ? (
                     <View style={styles.card}>
                         <Text style={base.afterLabel}>{t('Needs a membership')}</Text>
                         <Text style={styles.cardLine}>{t('Logging and scanning new spending, Atlas and Solon, and new plans, bills and goals.')}</Text>
@@ -299,6 +317,10 @@ export default function AccessScreen() {
                 {buy.kind === 'changed' || buy.kind === 'failed' ? (
                     <View style={base.notice} accessibilityRole="alert" accessibilityLiveRegion="polite" testID="access-buy-notice">
                         <Text style={base.noticeText}>{buy.message}</Text>
+                    </View>
+                ) : buy.kind === 'confirming' ? (
+                    <View style={styles.pending} accessibilityRole="alert" accessibilityLiveRegion="polite" testID="access-buy-confirming">
+                        <Text style={base.noticeText}>{t('Your store accepted the purchase. Stash is confirming your membership; this can take a minute. If it does not appear, tap Restore purchases.')}</Text>
                     </View>
                 ) : buy.kind === 'pending' ? (
                     <View style={styles.pending} accessibilityRole="alert" accessibilityLiveRegion="polite" testID="access-buy-pending">

@@ -32,7 +32,9 @@ Server truth: `access_state()` / `access_core_enforced()` (migrations `202610231
 | Statement analysis | L | ✗ → Start | ✓ | ✗ | ✓ | ✗ until known | L (1 anon try) |
 | Atlas / Solon / voice / insights | L (free caps) | ✗ → Start | ✓ (Pro limits shown) | ✗ | ✓ | ✗ until known | L |
 | New plan / budget / goal / pot / bill / runway / rule / split | L | ✗ → Start | ✓ | ✗ | ✓ | draft only | L |
-| Edit / delete / mark existing bill paid | L | ✓ | ✓ | ✓ | ✓ | ✓ | L |
+| Edit / delete / mark existing bill paid (incl. edits saved as upserts) | L | ✓ | ✓ | ✓ | ✓ | ✓ | L |
+| Debt payment, pot deposit/withdrawal (balance + ledger row) | L | ✗ → Start | ✓ | ✗ → Subscribe (stopped before the balance moves) | ✓ | ✓ | L |
+| Automatic posting of due bills | L | paused | ✓ | paused (reminders continue) | ✓ | ✓ | L |
 | Settle an existing shared debt | L | ✓ | ✓ | ✓ (service path, clamped) | ✓ | ✓ | — |
 | Basic CSV export | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 | PDF report export | L (Pro) | ✗ | ✓ | ✗ | ✓ | ✗ | — |
@@ -58,7 +60,7 @@ webhooks, crons); transactions whose `external_id` is bound to an open admission
 | Online, entitled | Client keeps an `offline_lease` (≤30 uses, completable until access end + 72 h) cached per account |
 | Offline manual entry while the cached state says active | Entry saved locally with its idempotency key and the lease id; flush registers the key, then inserts. Exactly once (unique index) |
 | Offline entry when the cached state says expired / not started | Entry kept as a draft marked "needs access"; never silently discarded; not retried in a loop |
-| Scan started while entitled | `scan_review` admission (≤ rows, 24 h, ≤3 per 24 h) requested at scan start; reviewed rows bound to it on save |
+| Scan started in the last 24 h of the week | `scan_review` admission (≤ 200 rows, completable 24 h, ≤3 per 24 h) requested when the scan starts; reviewed rows bound to it before the first insert; queued rows carry it |
 | Device clock moved | Authorisation is the server's `now()`; the client's countdown uses server time + a monotonic offset, so labels are right in any time zone and a moved clock cannot extend anything |
 | Account switch / sign-out | Access cache, lease and access notifications cleared for the previous account |
 
@@ -74,6 +76,10 @@ webhooks, crons); transactions whose `external_id` is bound to an open admission
 | any | off | any | any | Starts paused; not-started members are released from enforcement | ✓ (pause) |
 | on | any | any | on, products missing | refused by CHECK `access_pilot_experiment_needs_products` | ✗ |
 | on, no `eligible_after` | — | — | — | refused by CHECK `access_pilot_enrollment_needs_cutoff` | ✗ |
+
+The app follows these switches (D12): with `starts_enabled` off a not-started member is treated as legacy; with
+`enforcement_enabled` off nothing is gated in the app either, and the expired surfaces stop saying a membership is
+required.
 
 Client flag `accessPilot` (bundle) only decides whether the pilot surfaces render; the server decides who is a member.
 A member on a bundle without the flag still gets the generic 402/paywall behaviour on refused writes (old-client

@@ -18,6 +18,7 @@ import { claimReferrerRewardOnce } from './referral';
 import { buildKey, invalidate } from './cache/persistentCache';
 import { invokeGeminiProxyRaw } from './gemini_v2';
 import { enqueue, flushQueueSafe, isPermanentFailure, type OfflineTransaction } from './offlineQueue';
+import { registerAdmittedWrites } from './access/admissionWrites';
 import { emitDashboardInvalidate } from './offlineEvents';
 import { flagDuplicates, parseScanResult, parseScanBalance, scanResponseShape, duplicateFetchSinceISO, SCAN_MAX_ROWS, type ScanBalance, type ScanDirection, type ScannedTransaction } from './scanParsing';
 import { advanceSubscriptionIfMatch } from './subscriptionBilling';
@@ -341,6 +342,13 @@ export interface ApplyOptions {
     /** Device is offline: skip the network entirely and queue every row. */
     offline?: boolean;
     /**
+     * Seven-day access pilot: a scan_review admission taken when this scan
+     * started (ACCEPTANCE A19). The reviewed rows' idempotency keys are bound
+     * to it before inserting, so a scan reviewed across the end of the free
+     * week still saves once, within the server's bound. Queued rows carry it.
+     */
+    accessAdmissionId?: string | null;
+    /**
      * bank_accounts.id → that account's own currency. Each account's
      * balance_minor is in its currency's minor units (OMR: x1000), so the
      * balance RPC amount is scaled with it, not with the wallet currency. An
@@ -430,7 +438,7 @@ export async function applyScannedTransactions(
     currencyCode = 'GBP',
     options: ApplyOptions = {},
 ): Promise<ApplyResult> {
-    const { skipAdvanceMerchants, handledIds, offline, accountCurrencies } = options;
+    const { skipAdvanceMerchants, handledIds, offline, accountCurrencies, accessAdmissionId } = options;
     // '' is the tracker's no-op journey: nothing to link to.
     const journeyId = options.analytics?.journeyId || undefined;
     // Analytics only: mirrors each count below into the caller's record. Never throws.
@@ -484,6 +492,7 @@ export async function applyScannedTransactions(
                 ? { account_currency: accountCurrencies[row.bankAccountId] }
                 : {}),
             ...(failure ? { lastError: failure.message } : {}),
+            ...(accessAdmissionId ? { access_admission_id: accessAdmissionId } : {}),
         };
         const permanent = failure ? isPermanentFailure(failure) : false;
         // Analytics only: the queued row's local key, journey and origin for
@@ -514,9 +523,21 @@ export async function applyScannedTransactions(
         }
     };
 
+    // With a scan admission, keys are minted up front so they can be bound to it
+    // before the first insert (replays of a bound key are free server-side).
+    // Otherwise each row mints its own key as it is reached.
+    const localIds = new Map<string, string>();
+    if (accessAdmissionId && !offline) {
+        for (const row of rows) if (!handledIds?.has(row.id)) localIds.set(row.id, mintTxnExternalId());
+        if (localIds.size > 0) {
+            await registerAdmittedWrites(supabase, accessAdmissionId, [...localIds.values()].map(txnExternalIdForLocalId))
+                .catch(() => null); // best effort: the inserts below are the authority
+        }
+    }
+
     for (const row of rows) {
         if (handledIds?.has(row.id)) continue;
-        const localId = mintTxnExternalId();
+        const localId = localIds.get(row.id) ?? mintTxnExternalId();
         if (offline) {
             await queueRow(row, localId, null);
             continue;

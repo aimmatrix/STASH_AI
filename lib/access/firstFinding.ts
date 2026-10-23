@@ -26,6 +26,8 @@ export interface FindingTxn {
     created_at: string;
     source?: string | null;
     type?: string | null;
+    /** Rows in another currency are never added to home-currency totals (§9, M11). */
+    currency_code?: string | null;
 }
 
 export interface FindingBill {
@@ -109,9 +111,11 @@ export function computeFindings(input: FindingInput): Finding[] {
     const billFinding = (b: (typeof bills)[number], kind: 'bill_due_soon' | 'bill_upcoming'): Finding => ({
         id: `${kind}:${findingHash([b.name.toLowerCase(), b.amount, b.nextDue])}`,
         kind,
+        // States only the confirmed fact. Whether the amount is already reserved
+        // depends on the plan mode and payday (lib/safeToSpend), so it is not claimed here.
         template: kind === 'bill_due_soon'
-            ? '{name} ({amount}) is due {day}. It is already set aside in your daily amount.'
-            : 'Your next bill is {name} ({amount}) on {day}. It is already set aside in your daily amount.',
+            ? '{name} ({amount}) is due {day}.'
+            : 'Your next bill is {name} ({amount}) on {day}.',
         vars: { '{name}': b.name, '{amount}': formatMoney(b.amount), '{day}': formatDay(b.nextDue) },
         scopeTemplate: 'From the bills you confirmed.',
         scopeVars: {},
@@ -124,7 +128,8 @@ export function computeFindings(input: FindingInput): Finding[] {
     const from = input.sampleFrom ?? new Date(now.getTime() - 14 * DAY);
     const sample = input.transactions.filter(t => {
         const at = Date.parse(t.created_at);
-        return Number.isFinite(at) && at >= from.getTime() && at <= now.getTime() && isReviewedExpense(t);
+        return Number.isFinite(at) && at >= from.getTime() && at <= now.getTime() && isReviewedExpense(t)
+            && (!t.currency_code || t.currency_code.toUpperCase() === currency.toUpperCase());
     });
     if (sample.length >= 3) {
         const byCat = new Map<string, number>();

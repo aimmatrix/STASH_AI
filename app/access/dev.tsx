@@ -65,7 +65,7 @@ export default function AccessDevScreen() {
                 const now = Date.now();
                 const st = fixtureState(p, now);
                 const phaseFor = resolveAccessPhase({ state: st, now, storePro: false, loading: false });
-                const value: AccessValue = { ...access, phase: phaseFor, state: st, grant: st.grant, capabilities: capabilitiesFor(phaseFor), serverNow: () => now };
+                const value: AccessValue = { ...access, phase: phaseFor, state: st, grant: st.grant, capabilities: capabilitiesFor(phaseFor, st.enforcementEnabled), serverNow: () => now };
                 return (
                     <View key={p} style={styles.gallery} testID={`access-dev-banner-${p}`}>
                         <Text style={styles.galleryLabel}>{p}</Text>

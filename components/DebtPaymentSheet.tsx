@@ -9,6 +9,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { CurrencyCode } from '../constants/Currencies';
 import { formatMoney, SUPPORTED_CURRENCIES } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
+import { useAccess } from '../context/accessValue';
 import { payDebt } from '../lib/debtPayments';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
@@ -41,6 +42,7 @@ interface AccountOption {
 export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheetProps>(
     function DebtPaymentSheet({ debt, currencyCode, onClose, onPaid }, ref) {
         const { user } = useAuth();
+        const access = useAccess();
         // Custom name for the manual balance ("Wallet" until the user names it).
         const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
         const [visible, setVisible] = useState(false);
@@ -128,6 +130,14 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
             const debtName = debt.name;
             const snapshot = { userId: user.id, potId: debt.potId, potName: debt.name, amount: n, source };
 
+            // Seven-day access pilot: a payment adds a ledger row. Close this
+            // full-screen sheet first so the access screen is not opened under it.
+            if (access.capabilities.coreWrite !== 'allow') {
+                dismiss();
+                setTimeout(() => access.requireAccess('coreWrite', 'debt_payment'), 450);
+                return;
+            }
+
             setSubmitting(true);
             const result = await payDebt({
                 userId: snapshot.userId,
@@ -151,7 +161,7 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
             void invalidate(buildKey(snapshot.userId, 'debts'));
             setVisible(false);
             onPaid(result.paidOff ?? projectedPaidOff, debtName);
-        }, [user?.id, debt, amount, source, onPaid, currencyCode, submitting]);
+        }, [user?.id, debt, amount, source, onPaid, currencyCode, submitting, access, dismiss]);
 
         return (
             <Modal

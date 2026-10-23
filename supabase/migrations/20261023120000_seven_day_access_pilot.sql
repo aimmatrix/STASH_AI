@@ -74,6 +74,19 @@ alter table public.access_pilot_config enable row level security;
 revoke all on public.access_pilot_config from public, anon, authenticated;
 grant all on public.access_pilot_config to service_role;
 
+-- Keyed hashing for the one-week-per-mailbox rule (DECISIONS D5/D9): a random
+-- per-database pepper that only the definer functions read, so a stored hash
+-- cannot be matched against a list of addresses. Never exported or logged.
+create table if not exists public.access_pilot_secrets (
+  id smallint primary key default 1 check (id = 1),
+  email_pepper bytea not null
+);
+insert into public.access_pilot_secrets (id, email_pepper)
+values (1, sha256(convert_to(gen_random_uuid()::text || gen_random_uuid()::text || clock_timestamp()::text, 'UTF8')))
+on conflict (id) do nothing;
+alter table public.access_pilot_secrets enable row level security;
+revoke all on public.access_pilot_secrets from public, anon, authenticated;
+
 create or replace function public.touch_access_pilot_config() returns trigger
 language plpgsql set search_path = '' as $$
 begin
@@ -119,7 +132,8 @@ create table if not exists public.access_grants (
   policy_version text not null,
   started_at timestamptz not null,
   ends_at timestamptz not null,
-  -- sha256(canonical_email) while retained; cleared by prune_access_pilot_evidence().
+  -- access_email_hash(email): peppered sha256 of the canonical email, while
+  -- retained; cleared by prune_access_pilot_evidence().
   email_hash text check (email_hash is null or email_hash ~ '^[0-9a-f]{64}$'),
   client_request_id uuid,
   created_at timestamptz not null default now(),
@@ -193,10 +207,19 @@ drop trigger if exists trg_protect_access_pro_window on public.profiles;
 create trigger trg_protect_access_pro_window before insert or update on public.profiles
   for each row execute function public.protect_access_pro_window();
 
+create or replace function public.access_email_hash(p_email text) returns text
+language sql stable security definer set search_path = '' as $$
+  select encode(sha256((select email_pepper from public.access_pilot_secrets where id = 1)
+                       || convert_to(public.canonical_email(p_email), 'UTF8')), 'hex');
+$$;
+revoke all on function public.access_email_hash(text) from public, anon, authenticated;
+
 -- ── 5. Entitlement, same rule as the edge gate ─────────────────────────────
 -- MUST match profileEntitlementActive + creatorWindowActive
--- (supabase/functions/_shared/auth.ts) and lib/access/accessPolicy.ts
--- profileEntitled(); __tests__/accessPolicyParity.test.ts runs both.
+-- (supabase/functions/_shared/auth.ts). The app never recomputes it: it reads
+-- `entitled` / `core_enforced` from access_state(), so client and server agree
+-- by construction. The SQL side is exercised by scripts/audit/access-pilot-smoke.mjs;
+-- there is no automated SQL-vs-edge parity test (RELEASE-HANDOFF §8).
 create or replace function public.access_profile_entitled(p_user uuid, p_now timestamptz default now())
 returns boolean language sql stable security definer set search_path = '' as $$
   select coalesce((
@@ -300,7 +323,7 @@ begin
   end if;
   if exists (select 1 from public.access_grants g where g.user_id = p_user) then return 'already_used'; end if;
   if v_user.email is not null then
-    v_hash := encode(sha256(convert_to(public.canonical_email(v_user.email), 'UTF8')), 'hex');
+    v_hash := public.access_email_hash(v_user.email);
     if exists (select 1 from public.access_grants g where g.email_hash = v_hash) then return 'already_used'; end if;
   end if;
   if p_currency is null or length(trim(p_currency)) = 0 then return 'storefront_unknown'; end if;
@@ -400,6 +423,10 @@ begin
   -- Per-account serialisation before any eligibility read.
   perform 1 from public.profiles where id = v_caller for update;
   select * into v_cfg from public.access_pilot_config where id = 1;
+  -- With a cap, joins are serialised so concurrent offer views cannot overshoot it.
+  if v_cfg.max_members is not null then
+    perform pg_advisory_xact_lock(hashtext('access_pilot_members_cap'));
+  end if;
   if exists (select 1 from public.access_pilot_members where user_id = v_caller) then
     return public.access_state_for(v_caller, p_storefront, p_currency);
   end if;
@@ -483,7 +510,7 @@ begin
   else
     select email into v_email from auth.users where id = v_caller;
     if v_email is not null then
-      v_hash := encode(sha256(convert_to(public.canonical_email(v_email), 'UTF8')), 'hex');
+      v_hash := public.access_email_hash(v_email);
       if exists (select 1 from public.access_grants g where g.email_hash = v_hash) then
         v_reason := 'already_used';
       end if;
@@ -682,7 +709,15 @@ begin
     return jsonb_build_object('status', 'would_shorten');
   end if;
   update public.access_grants set ends_at = p_new_ends_at, adjusted_at = now() where id = v_grant.id;
-  update public.profiles set access_pro_until = p_new_ends_at where id = p_user;
+  -- A period end that came from this grant moves with it, so a shortening
+  -- really shortens (the protect trigger keeps the later of the two otherwise).
+  -- A later paid period end is never touched.
+  update public.profiles
+     set access_pro_until = p_new_ends_at,
+         subscription_current_period_end = case
+           when subscription_current_period_end = v_grant.ends_at then p_new_ends_at
+           else subscription_current_period_end end
+   where id = p_user;
   insert into public.access_grant_events (member_id, grant_id, user_id, event, detail)
   values (v_grant.member_id, v_grant.id, p_user, 'adjusted', jsonb_build_object(
     'from', v_grant.ends_at, 'to', p_new_ends_at, 'reason', left(p_reason, 200), 'actor', left(p_actor, 80)));

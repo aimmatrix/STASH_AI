@@ -586,6 +586,22 @@ export async function getOfferingWithStudentPackages(): Promise<PurchasesOfferin
   return loadOffering({ keepStudentPackages: true });
 }
 
+/**
+ * Every offering except the current one (seven-day access pilot): an arm's
+ * product may live in an offering other than the one a RevenueCat paywall test
+ * is serving. Empty on failure.
+ */
+export async function getOtherOfferings(): Promise<PurchasesOffering[]> {
+  if (isExpoGo) return [];
+  try {
+    const offerings = await withTimeout(Purchases.getOfferings(), SYNC_NETWORK_TIMEOUT_MS, 'RC offerings');
+    const currentId = offerings.current?.identifier;
+    return Object.values(offerings.all ?? {}).filter(o => o.identifier !== currentId);
+  } catch {
+    return [];
+  }
+}
+
 async function loadOffering({ keepStudentPackages }: { keepStudentPackages: boolean }): Promise<PurchasesOffering | null> {
   if (isExpoGo) return null;
   try {

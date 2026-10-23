@@ -33,15 +33,24 @@ describe('computeFindings', () => {
         expect(chooseFinding(base({ transactions: sparse.slice(0, 2) }))).toEqual({ found: null, reason: 'no_data' });
     });
 
+    test('H4/M11 expenses in another currency are never added to the home-currency total', () => {
+        const euro = { ...tx(-90, 'Groceries', '2026-10-25T11:00:00'), currency_code: 'EUR' };
+        const gbp = { ...tx(-1, 'Food', '2026-10-25T11:30:00'), currency_code: 'GBP' };
+        const f = computeFindings(base({ transactions: [...sparse, euro, gbp] }))[0];
+        expect(f.vars).toEqual({ '{category}': 'Groceries', '{amount}': '£30.00', '{total}': '£65.00' });
+        expect(f.scopeVars['{count}']).toBe('7');
+    });
+
     test('income, transfers and other people\'s rows never count as spending', () => {
         const f = computeFindings(base({ transactions: [...sparse, tx(500, 'Salary', '2026-10-25T09:00:00')] }))[0];
         expect(f.vars['{total}']).toBe('£64.00');
     });
 
-    test('a confirmed bill due within 3 days comes first, and says it is already set aside', () => {
+    test('H4 a confirmed bill due within 3 days comes first, stating only the confirmed fact (no reserve claim)', () => {
         const [f] = computeFindings(base({ transactions: sparse, bills: [{ name: 'Rent', amount: 400, nextDue: '2026-10-28' }] }));
         expect(f.kind).toBe('bill_due_soon');
-        expect(f.template).toMatch(/already set aside/);
+        expect(f.template).toBe('{name} ({amount}) is due {day}.');
+        expect(f.template).not.toMatch(/set aside|reserved|daily amount/);
         expect(f.action.route).toBe('/obligations');
     });
 

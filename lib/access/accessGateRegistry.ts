@@ -57,3 +57,17 @@ export function openAccessFor(trigger: string): void {
         // Navigation not ready: the banner offers the same door.
     }
 }
+
+/**
+ * The English source of the one-line refusal for blocked new work, or null when
+ * the work may go ahead. Callers translate it where they show it. Used before a
+ * balance moves (debt payments, pot moves) so a balance never changes without
+ * its ledger row (the database refuses the row, not the balance RPC).
+ */
+export function accessRefusalSource(kind: AccessWork): string | null {
+    const d = accessDoor(kind);
+    if (d === 'start') return 'Start your free week to add this. Nothing was changed.';
+    if (d === 'subscribe') return 'Adding this needs Stash Pro now that your free week has ended. Nothing was changed.';
+    return null;
+}
+

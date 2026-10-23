@@ -88,15 +88,18 @@ export function AccessStatusBanner() {
     }
 
     if (phase === 'expired') {
+        // While the server is not requiring a membership (soft pilot / pause),
+        // "Subscribe to keep using Stash" would not be true.
+        const expiredCta = access.state?.enforcementEnabled ? t('Subscribe to keep using Stash') : t('Keep Pro');
         return (
             <View style={[styles.banner, styles.amber]} testID="access-banner-expired">
                 <View style={styles.textWrap}>
                     <Text style={[styles.title, { color: AMBER }]}>{t('Your free week has ended')}</Text>
                     <Text style={styles.body}>{t('No payment was taken. Your records are still here.')}</Text>
                     <Pressable ph-label="access-banner.subscribe" onPress={() => router.push('/access?source=home_banner' as Href)}
-                        accessibilityRole="button" accessibilityLabel={t('Subscribe to keep using Stash')} style={[styles.cta, { backgroundColor: AMBER }]}
+                        accessibilityRole="button" accessibilityLabel={expiredCta} style={[styles.cta, { backgroundColor: AMBER }]}
                         testID="access-banner-subscribe">
-                        <Text style={styles.ctaText}>{t('Subscribe to keep using Stash')}</Text>
+                        <Text style={styles.ctaText}>{expiredCta}</Text>
                     </Pressable>
                 </View>
             </View>

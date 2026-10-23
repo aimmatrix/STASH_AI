@@ -313,7 +313,18 @@ try {
   const g50 = await one(owner('select * from public.access_grants where user_id = $1', [uid(50)]));
   assert.equal(p.access_pro_until.getTime(), g50.ends_at.getTime());
   assert.equal((await one(owner("select count(*)::int n from public.access_grant_events where event = 'adjusted'"))).n, 1);
-  check('Operator correction: reason+actor required, no silent shortening, mirrored to the profile, audited');
+  // An explicit shortening really ends access at the new instant (not at the old period end).
+  res = await one(service("select public.admin_adjust_access_grant($1, now() + interval '1 day', 'granted in error', 'ops', true) r", [uid(50)]));
+  assert.equal(res.r.status, 'adjusted');
+  assert.equal(await entitledAt(50, new Date(Date.now() + 12 * 3600e3)), true);
+  assert.equal(await entitledAt(50, new Date(Date.now() + 2 * 86400e3)), false);
+  // The repeat-week hash is keyed: it is not the plain sha256 of the address.
+  const plain = await one(owner("select encode(sha256(convert_to(public.canonical_email(email), 'UTF8')), 'hex') h from auth.users where id = $1", [uid(50)]));
+  const stored = await one(owner('select email_hash from public.access_grants where user_id = $1', [uid(50)]));
+  assert.ok(stored.email_hash && stored.email_hash !== plain.h);
+  await denied(user(50, 'select * from public.access_pilot_secrets'));
+  await denied(user(50, "select public.access_email_hash('a@b.c')"));
+  check('Operator correction: reason+actor required, no silent shortening, an explicit shortening ends access at the new end, mirrored, audited; repeat-week hash is peppered and its key unreadable');
 
   if (has('_enforcement')) {
     const { runEnforcement } = await import('./access-pilot-enforcement-cases.mjs');

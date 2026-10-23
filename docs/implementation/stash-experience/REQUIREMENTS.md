@@ -20,7 +20,7 @@ Commit for all evidence: see VERIFICATION §1 (final run). Production: nothing d
 | P01 explicit server-owned 168 h start | passed (DB, unit, SIM) | `start_access_period` (migration 120000), `app/access/start.tsx`, `accessClient.startAccessPeriod` (persisted request id) | DB#4, DB#5, DB#8; U:accessPolicy; SIM:s01-started | Not on a device; not against a deployed backend |
 | P02 no store subscription / card; expiry never charges | passed (DB, CODE) | Start path calls only the RPC; no RevenueCat call; S01/S08 copy | DB#4 ("no store/purchase record"); CODE: `app/access/start.tsx` has no purchase import | Store-side "no charge" is by construction (no purchase exists); no sandbox run |
 | P03 all available personal Pro features with visible allowances | implemented/unverified | `profiles.access_pro_until` mirror + protect trigger so every SQL/edge/client Pro gate sees the grant (D1); S01 fair-use line = server caps (`ai:gemini:month` 2500, `ai:statement:month` 100) | DB#4 (Pro mirrored), DB#7; CODE (caps) | Features not exercised one by one in the app; burst limits (30/min, 400/h) not disclosed (abuse controls) |
-| P04 expiry: core creation needs entitlement; records, export, billing, restore, support, sign-out, delete stay | passed (DB), implemented/unverified (app) | Enforcement migration 120100; client gates (`accessGateRegistry`, `QuickExpenseModal`, `subscription.ts` helpers, `splitBill`, `useObligations`); S08 links; `exportRecords.ts` | DB#18, DB#22, DB#23; U:accessLifecycle (CSV); SIM:s08-expired-intro-terms | Each protected route not walked on a device |
+| P04 expiry: core creation needs entitlement; records, export, billing, restore, support, sign-out, delete stay | passed (DB, unit), implemented/unverified (app) | Enforcement migration 120100; client gates (`accessGateRegistry`, `QuickExpenseModal`, `subscription.ts` helpers, `splitBill`, `useObligations`); S08 links; `exportRecords.ts` | DB#18 (incl. upsert edits allowed, upsert creation refused), DB#22, DB#23; U:accessLifecycle (CSV); U:accessBalanceGates; SIM:s08-expired-intro-terms | Each protected route not walked on a device |
 | P05 existing promises preserved | passed (DB, unit) | Eligibility excludes any independent entitlement / previous subscriber; enforcement only for members; protect trigger uses `greatest` | DB#3, DB#7, DB#9, DB#16, DB#21; U:accessPolicy (A08, A14) | Production accounts not inspected individually (no customer reads) |
 | P06 UK price arms; store terms authoritative | blocked: arm B store product + store sandbox | `lib/access/accessOffer.ts` (store-only terms, armMismatch, unavailable), `hooks/useAccessOffer.ts`, `arm_products` config + CHECK | U:accessOffer (9); DB#2, DB#14 | No arm B product exists; no sandbox purchase; £6.99 renewal unverified |
 | P07 persistent eligibility/assignment | passed (DB) | `access_pilot_members` written once at offer view; `access_arm_for` deterministic | DB#5, DB#14 | Reinstall / second device not exercised on devices (server identity is the key) |
@@ -63,11 +63,11 @@ Commit for all evidence: see VERIFICATION §1 (final run). Production: nothing d
 | A16 | passed (unit), implemented/unverified (app) | U:accessMilestones (A16); AccessContext clears cache, lease, reminders, widget per account (CODE) | Account switch not run on device |
 | A17 | passed (DB, unit) | DB#19; U:accessFinancialInvariants | — |
 | A18 | passed (DB, unit) | DB#18; U:accessFinancialInvariants (kept, not parked) | — |
-| A19 | passed (DB) | DB#20 | Client scan path binds admissions (CODE) not run in app |
+| A19 | passed (DB, unit) | DB#20; U:applyScannedTransactions (keys bound before the first insert; queued rows carry the admission) | Not run in the app across a real end-of-week boundary |
 | A20 | passed (DB), implemented/unverified (app) | DB#18; S08 links (SIM:s08-expired-intro-terms) | Each route not walked |
 | A21 | passed (DB) | DB#23 | — |
 | A22 | implemented/unverified | Enforcement is server-side and member-only; old bundles get the generic 402 path (ACCESS-MATRIX) | No old binary exercised; RELEASE-HANDOFF requires a soak with enforcement off |
-| A23 | passed (DB) | DB#12, DB#25, DB#30 | — |
+| A23 | passed (DB, unit) | DB#12, DB#25, DB#30; U:accessPolicy (the app follows the starts/enforcement switches, D12) | — |
 | A24 | passed (DB), implemented/unverified (UX) | DB#22; S01 fair-use line matches caps (CODE) | Rate-limit vs paywall messaging not exercised in app |
 
 ## 4. Financial correctness and import recovery
@@ -83,7 +83,7 @@ Commit for all evidence: see VERIFICATION §1 (final run). Production: nothing d
 | M07 | passed (DB, unit) | DB#19; existing idempotency key reused | — |
 | M08–M10 | not started | — | Existing behaviour, not changed |
 | M11 | passed (unit, finding only) | U:accessFirstFinding (M11) | — |
-| M12 | implemented/unverified | Kept-row path for refused saves (U:accessFinancialInvariants) | Other linked side effects unchanged |
+| M12 | passed (unit) for the pilot's own paths | Kept-row path for refused saves (U:accessFinancialInvariants); debt payment / pot moves / bill auto-posting stop before the balance moves (U:accessBalanceGates) | Other existing linked side effects unchanged |
 | M13 | not started | — | Plan edits not changed |
 | M14 | implemented/unverified | Widget neutral when expired (U:widgetSnapshot N11); finding recomputed on source change (U:accessFirstFinding I04) | Solon facts / recap consistency not run in app |
 | M15 | not started | — | Scanner unchanged |
@@ -99,7 +99,7 @@ Commit for all evidence: see VERIFICATION §1 (final run). Production: nothing d
 | U05 | implemented/unverified | Start/purchase are idempotent server-side; drafts kept (CODE, DB#5) | Interruption not exercised |
 | U06 | passed (SIM, S01 only) | SIM:s01-ax5-largest-text-reflow | S07/S08 at AX5 not captured |
 | U07 | implemented/unverified | Roles, labels, announcements in code | No VoiceOver run |
-| U08 | implemented/unverified | 123 sources × 7 languages, placeholders and brand guarded (U:accessPilotI18n) | RTL (Arabic) layout not captured; Arabic UI is RTL-disabled app-wide |
+| U08 | implemented/unverified | 124 sources × 7 languages, placeholders and brand guarded (U:accessPilotI18n) | RTL (Arabic) layout not captured; Arabic UI is RTL-disabled app-wide |
 | U09 | implemented/unverified | No motion added; amber/green on dark tokens | Contrast not measured |
 | U10 | implemented/unverified | Loading/error/retry states in all three screens (CODE) | Not all captured |
 | U11 | implemented/unverified | S01 auto-shows once per account; weekly recap suppressed while access recap open (CODE) | Modal sequencing not exercised |
@@ -148,9 +148,9 @@ Push delivery: **not verified** — only local scheduling exists and it was not 
 | B01 | passed (DB, CODE) | DB#4 | — |
 | B02 | blocked: store sandbox + verified arm A product | U:accessOffer (UI wiring only) | — |
 | B03 | blocked: arm B product does not exist | U:accessOffer (B product / armMismatch) | — |
-| B04 | passed (unit) | U:accessOffer (ineligible, missing product, termsChanged) | Real eligibility change not observed |
+| B04 | passed (unit) | U:accessOffer (ineligible → regular terms; arm product looked up across offerings, else the default monthly with its true terms and `arm_mismatch`, D13; termsChanged) | Real eligibility change not observed |
 | B05 | passed (DB), implemented/unverified (copy) | DB#21; S08 early-subscribe sentence | No sandbox |
-| B06 | implemented/unverified | Distinct cancel/pending/fail states; grant untouched (CODE) | No sandbox |
+| B06 | implemented/unverified | Distinct cancel / pending / failed / store-accepted-but-unconfirmed states (D14); grant untouched (CODE) | No sandbox |
 | B07 | implemented/unverified | Restore on S08 → existing `restorePurchases` | No sandbox |
 | B08 | implemented/unverified | Edge reconciles with RevenueCat before refusing; client reconciles + resends on 402 for store-Pro (U:accessGateEdge, U:accessPolicy) | No real late-webhook run |
 | B09 | implemented/unverified | Manage billing → store management (existing) | — |
@@ -175,7 +175,7 @@ Push delivery: **not verified** — only local scheduling exists and it was not 
 | E09 | passed (unit) | U:analyticsCatalogue (typed props only) | — |
 | E10 | passed (reporting fixture) | DB#27 (unpriced calls visible) | — |
 | E11 | passed (reporting fixture) | DB#28 | — |
-| E12 | passed (DB) | DB#25 | — |
+| E12 | passed (DB, unit) | DB#25; U:accessPolicy (app gates lift with enforcement off) | — |
 
 ## 10. Integration and release
 
@@ -191,3 +191,31 @@ Push delivery: **not verified** — only local scheduling exists and it was not 
 | O08 | passed (DB) | DB#30 | — |
 | O09 | implemented/unverified | Translations; draft terms/privacy/FAQ (not published) | Legal and native-speaker review pending |
 | O10 | implemented/unverified | This ledger, VERIFICATION, RELEASE-HANDOFF | Reviewer to confirm |
+
+## 11. Independent review (W8) — findings and dispositions
+
+A separate reviewer read the full diff against BUILD-BRIEF and ACCEPTANCE (read-only, 23 Oct). No Critical finding.
+Every High finding was checked against the code before acting.
+
+| Finding | Severity | Disposition | Evidence |
+|---|---|---|---|
+| H1 app ignored the server's starts/enforcement switches (pause/rollback needed an app update) | High | Fixed (D12) | U:accessPolicy |
+| H2 arm product not in the current offering → no purchase path for an expired member | High | Fixed (D13) | U:accessOffer |
+| H3 store-successful purchase without entitlement reported as "Nothing was charged" | High | Fixed (D14) | CODE; catalogue `unconfirmed` |
+| H4 finding claimed bills were "already set aside"; top category mixed currencies | High | Fixed: only the confirmed fact is stated; other-currency rows excluded | U:accessFirstFinding |
+| H5 scan admission (A19) not wired in the app | High | Fixed (D4 app wiring) | U:applyScannedTransactions |
+| H6 debt payment after expiry moved balances and dropped the ledger row | High | Fixed: debt/pot moves/auto-posting stop before balances move (D3 amendment) | U:accessBalanceGates |
+| H7 upsert edits refused by BEFORE INSERT triggers | High | Fixed: AFTER INSERT; confirmed failing with BEFORE | DB#18 |
+| H8 Pro status not refreshed at start / at the end of the week | High | Fixed: subscription change notified on start and on the transition to expired | CODE |
+| H9 offer view makes a member; "Not now" + enforcement limits new records | High (design) | Kept as a deliberate decision, owner flag with a one-line alternative (D11) | DB#17 |
+| Admin shortening did not shorten | Normal | Fixed | DB#15 |
+| Email hash unsalted / prune not scheduled | Normal | Peppered (D9); scheduling the prune is release prerequisite R12 | DB#11, DB#15 |
+| `max_members` could overshoot | Normal | Fixed: joins serialised with an advisory lock when a cap is set | CODE |
+| Parity test cited but missing | Normal | Comment corrected; no SQL-vs-edge parity test (limitation) | — |
+| Report loses deleted accounts' revenue | Normal | Documented (EXPERIMENT §11) | — |
+| gemini-proxy refused record-serving utilities | Normal | Fixed: exchange rates and categorisation stay open | U:accessGateEdge |
+| Bill auto-posting failed on every open | Normal | Fixed: skipped quietly while blocked | U:accessBalanceGates |
+| Future-dated creator gift edge case | Normal | Documented (rare) | — |
+| Legacy paywall shown while access state is unknown | Normal | Accepted: unknown keeps legacy behaviour by design (A11) | U:accessPolicy |
+| STATUS stale | Normal | Updated | STATUS.md |
+

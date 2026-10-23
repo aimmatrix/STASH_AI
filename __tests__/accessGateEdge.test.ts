@@ -63,3 +63,9 @@ test('every edge caller hands the RevenueCat check to the gate', () => {
         ['supabase/functions/splitbill-create/index.ts', 'isCoreAccessEnforced(ctx.serviceClient, ctx.user.id, reconcileProEntitlement)'],
     ]) expect({ file, ok: readFileSync(join(__dirname, '..', file), 'utf8').includes(call) }).toEqual({ file, ok: true });
 });
+
+test('gemini-proxy keeps the two record-serving utilities open to enforced members', () => {
+    const src = readFileSync(join(__dirname, '..', 'supabase/functions/gemini-proxy/index.ts'), 'utf8');
+    expect(src).toContain("const ACCESS_PRESERVED_ACTIONS = new Set<string>(['fetch_exchange_rate', 'categorize_transactions']);");
+    expect(src).toContain('if (!ACCESS_PRESERVED_ACTIONS.has(action)');
+});

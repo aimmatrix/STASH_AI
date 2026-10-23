@@ -23,7 +23,7 @@ import { AppState } from 'react-native';
 import { useAuth } from './AuthContext';
 import { isAccessPilotEnabled } from '../lib/featureFlags';
 import { getSubscriptionStatus, syncServerEntitlementNow } from '../lib/subscription';
-import { subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
+import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
 import {
     capabilitiesFor,
     estimateServerNow,
@@ -40,6 +40,7 @@ import {
     prepareAccessOffer,
     readCachedAccess,
     refreshOfflineLease,
+    requestScanAdmission,
     startAccessPeriod,
     type StartResult,
     type StorefrontHint,
@@ -180,6 +181,16 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [enabled, userId, state, storePro, loading, serverNow, tick, isFixture]);
 
+    // The week ends while the app is open: Pro status must follow at once, not on
+    // the next foreground (otherwise Pro screens stay unlocked while the server
+    // refuses). Fires once per transition into 'expired'.
+    const prevPhase = useRef<AccessPhase>(phase);
+    useEffect(() => {
+        const was = prevPhase.current;
+        prevPhase.current = phase;
+        if (phase === 'expired' && (was === 'active' || was === 'ending_soon')) notifySubscriptionsChanged();
+    }, [phase]);
+
     // Reminders follow the grant; a purchase or any other access cancels them.
     useEffect(() => {
         if (!enabled || !state || fromCache || isFixture) return;
@@ -224,6 +235,9 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         if (res.ok) {
             apply(res.state, res.fetchedAtMono, false);
             void refreshOfflineLease(userId);
+            // Pro status (useSubscription / ProStatusContext) re-reads the
+            // profile now, so Pro doors open at once instead of on next foreground.
+            notifySubscriptionsChanged();
         } else if (res.state) {
             apply(res.state, monoNow(), false);
         }
@@ -237,7 +251,10 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         navigate(`/access?source=${encodeURIComponent(source)}`);
     }, []);
 
-    const capabilities = useMemo(() => capabilitiesFor(phase), [phase]);
+    // The server's enforcement switch decides whether an ended / unstarted week
+    // blocks anything; unknown state keeps the conservative default.
+    const serverEnforces = state ? state.enforcementEnabled : true;
+    const capabilities = useMemo(() => capabilitiesFor(phase, serverEnforces), [phase, serverEnforces]);
 
     const requireAccess = useCallback((kind: AccessWorkKind, trigger: string): boolean => {
         const door = capabilities[kind];
@@ -250,6 +267,11 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         else void refresh();
         return false;
     }, [capabilities, phase, openStart, openSubscribe, refresh]);
+
+    const scanAdmission = useCallback(async (): Promise<string | null> => {
+        if (!enabled || !userId || isFixture) return null;
+        return requestScanAdmission();
+    }, [enabled, userId, isFixture]);
 
     const handleServerRefusal = useCallback((trigger: string) => {
         const action = refusalAction(phase);
@@ -312,7 +334,8 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         openStart,
         openSubscribe,
         handleServerRefusal,
-    }), [enabled, phase, state, capabilities, fromCache, serverNow, storefront, refresh, prepareOffer, start, requireAccess, openStart, openSubscribe, handleServerRefusal]);
+        requestScanAdmission: scanAdmission,
+    }), [enabled, phase, state, capabilities, fromCache, serverNow, storefront, refresh, prepareOffer, start, requireAccess, openStart, openSubscribe, handleServerRefusal, scanAdmission]);
 
     return <AccessContext.Provider value={value}>{children}</AccessContext.Provider>;
 }

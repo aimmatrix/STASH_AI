@@ -269,7 +269,7 @@
     "access_subscribe_result": {
       "decision": "Checkout reliability per arm (diagnostic); revenue comes from the store ledger",
       "evidence": "observed",
-      "fires_on": "A subscribe attempt from the pilot screen ended: purchased, cancelled, pending, failed, terms changed or price unavailable.",
+      "fires_on": "A subscribe attempt from the pilot screen ended: purchased, purchased but not yet confirmed, cancelled, pending, failed, terms changed or price unavailable.",
       "props": {
         "arm": {
           "req": true,
@@ -342,6 +342,7 @@
           "t": "enum",
           "values": [
             "purchased",
+            "unconfirmed",
             "cancelled",
             "pending",
             "failed",

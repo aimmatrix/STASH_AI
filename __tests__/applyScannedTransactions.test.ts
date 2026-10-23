@@ -435,3 +435,32 @@ describe('applyScannedTransactions — the home dashboard hears about the save',
         expect(invalidated).not.toHaveBeenCalled();
     });
 });
+
+describe('applyScannedTransactions — seven-day access pilot scan admission (ACCEPTANCE A19)', () => {
+    it('binds every reviewed row key to the scan admission BEFORE the first insert', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        await applyScannedTransactions(USER, [row({ id: 'a' }), row({ id: 'b', merchant: 'Boots' })], '£', 'GBP', { accessAdmissionId: 'adm-1' });
+        const registerCall = mockRpc.mock.calls.findIndex(c => c[0] === 'register_admitted_writes');
+        expect(registerCall).toBeGreaterThanOrEqual(0);
+        const sentKeys = mockInsert.mock.calls.map(c => c[0].external_id);
+        expect(mockRpc.mock.calls[registerCall][1]).toEqual({ p_admission: 'adm-1', p_external_ids: sentKeys });
+        expect(mockRpc.mock.invocationCallOrder[registerCall]).toBeLessThan(mockInsert.mock.invocationCallOrder[0]);
+    });
+
+    it('no admission: nothing is registered; a refused row is kept on the phone carrying the admission when there is one', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        await applyScannedTransactions(USER, [row()], '£', 'GBP', {});
+        expect(mockRpc.mock.calls.some(c => c[0] === 'register_admitted_writes')).toBe(false);
+
+        mockRpc.mockClear();
+        insertResolves({ data: null, error: { code: 'PT402', message: 'access_required' } });
+        await applyScannedTransactions(USER, [row({ id: 'late' })], '£', 'GBP', { accessAdmissionId: 'adm-2' });
+        expect(mockEnqueue).toHaveBeenCalledWith(expect.objectContaining({ access_admission_id: 'adm-2', source: 'statement_scan' }));
+    });
+
+    it('offline: rows are only queued (with the admission), no network registration', async () => {
+        await applyScannedTransactions(USER, [row({ id: 'off' })], '£', 'GBP', { offline: true, accessAdmissionId: 'adm-3' });
+        expect(mockRpc.mock.calls.some(c => c[0] === 'register_admitted_writes')).toBe(false);
+        expect(mockEnqueue).toHaveBeenCalledWith(expect.objectContaining({ access_admission_id: 'adm-3' }));
+    });
+});

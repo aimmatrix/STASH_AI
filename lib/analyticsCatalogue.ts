@@ -909,9 +909,9 @@ export const CANONICAL_EVENTS = {
     evidence: 'observed',
     questions: ['Q4', 'Q7'],
     decision: 'Checkout reliability per arm (diagnostic); revenue comes from the store ledger',
-    fires_on: 'A subscribe attempt from the pilot screen ended: purchased, cancelled, pending, failed, terms changed or price unavailable.',
+    fires_on: 'A subscribe attempt from the pilot screen ended: purchased, purchased but not yet confirmed, cancelled, pending, failed, terms changed or price unavailable.',
     props: {
-      result: { t: 'enum', values: ['purchased', 'cancelled', 'pending', 'failed', 'terms_changed', 'unavailable'], req: true },
+      result: { t: 'enum', values: ['purchased', 'unconfirmed', 'cancelled', 'pending', 'failed', 'terms_changed', 'unavailable'], req: true },
       arm: { t: 'enum', values: ACCESS_ARMS, req: true },
       terms_kind: { t: 'enum', values: ACCESS_TERMS_KINDS },
       phase: { t: 'enum', values: ACCESS_PHASES },

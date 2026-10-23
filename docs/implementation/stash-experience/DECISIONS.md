@@ -48,6 +48,11 @@ Format: question → evidence → chosen behaviour → rejected alternative → 
   paid, deleting). Reading, basic CSV export, billing, restore, support, sign-out and deletion never consult access.
 - **Rejected.** Blocking updates — would trap corrections and "mark paid" behind a paywall and make expired records
   inaccurate; residual risk (re-using an old row as a scratchpad) is low and documented.
+- **Amended after review (H6, H7).** The core triggers are AFTER INSERT: a BEFORE INSERT trigger also fires for an
+  `INSERT … ON CONFLICT DO UPDATE` that updates an existing row, which refused budget and plan edits (DB#18 now covers
+  both upsert paths; it fails with BEFORE triggers). Actions whose balance RPC is allowed but whose ledger row is
+  refused — debt payments, pot deposits/withdrawals, bill auto-posting — stop in the app before any balance moves
+  (`accessRefusalSource`; U:accessBalanceGates), so a balance never changes without its record.
 
 ## D4 — Offline work and scans that straddle expiry
 
@@ -59,6 +64,11 @@ Format: question → evidence → chosen behaviour → rejected alternative → 
   extends anything; replays hit the existing unique index and cannot consume a second use.
 - **Rejected.** Trusting a client "created before expiry" timestamp (brief §7 forbids it); signed client tokens
   (needs a key-management path for no extra guarantee).
+- **App wiring (after review H5).** In the last 24 h of the week (`ending_soon`) a scan asks for a `scan_review`
+  admission when it starts (bounded 3 s wait, `AccessContext.requestScanAdmission`); the reviewed rows' idempotency
+  keys are bound to it before the first insert and queued rows carry it (`applyScannedTransactions`,
+  U:applyScannedTransactions). Earlier in the week no admission is needed; without one a late row is kept on the
+  phone, not lost.
 - **Residual risk.** A user can hoard a lease and log up to `offline_admission_limit` entries in the completion window
   after expiry. Bounded and documented.
 
@@ -111,7 +121,9 @@ Format: question → evidence → chosen behaviour → rejected alternative → 
 
 - **Question.** D5 keeps a SHA-256 of the canonical email so a deleted-and-recreated account cannot claim a second
   week. That is personal data kept after deletion.
-- **Chosen.** Keep only the hash (never the address), only for accounts that actually started a week, for at most
+- **Chosen.** Keep only a keyed hash (never the address): sha256 of a random per-database pepper
+  (`access_pilot_secrets`, readable only by definer functions) plus the canonical email, so a stored hash cannot be
+  matched against an address list (review finding). Kept only for accounts that actually started a week, for at most
   400 days from the start (`prune_access_pilot_evidence(400)`, minimum 30, service role), then null it. Disclosed in
   the draft privacy wording with legitimate interest (preventing misuse of the offer) as the basis. Scheduling the
   prune job is a release prerequisite owned by the operator.
@@ -129,4 +141,38 @@ Format: question → evidence → chosen behaviour → rejected alternative → 
 - **Rejected.** Trusting the client's store answer in the database (spoofable).
 - **Cost.** One RevenueCat REST call per refused edge request of an enforced member (bounded by user actions).
 - **Verification.** U:accessGateEdge, U:accessPolicy (B08).
+
+## D11 — Membership at the offer view, and members who have not started (owner decision flagged)
+
+- **Question (review H9).** Home auto-opens the offer once for an eligible account; that view makes it a member and
+  assigns the arm. With enforcement on, a member who taps "Not now" cannot add new records until they start the week.
+- **Chosen (for now).** Keep it: the brief makes the offer view the declared assignment point (before arm-specific
+  terms are shown), and new core use for enrolled accounts needs valid access — for a not-started member that is one
+  free tap, not a payment. Their drafts are kept. The soft-pilot stage (enforcement off) shows how often this bites.
+- **Alternative for the owner.** Allow manual logging (not scans/AI) for not-started members, so only the offer
+  view's "Not now" never limits anything. One-line change in `capabilitiesFor` plus the enforcement trigger.
+- **Verification.** DB#17; U:accessPolicy.
+
+## D12 — The app follows the server switches (review H1)
+
+- **Chosen.** `resolveAccessPhase` treats a not-started member as legacy while `starts_enabled` is off, and
+  `capabilitiesFor(phase, enforcementEnabled)` lifts the app's gates while `enforcement_enabled` is off; the expired
+  screen then hides "Needs a membership" and the banner offers "Keep Pro" instead of "Subscribe to keep using Stash".
+  The operator's pause and rollback therefore need no app update.
+- **Verification.** U:accessPolicy (A23/E12); DB#12, DB#25.
+
+## D13 — An arm's product the store does not offer (review H2)
+
+- **Chosen.** Look for the arm's product in the current offering, then in the other offerings (a paywall test may
+  serve a different current one). If it is still missing or not monthly, offer the default monthly package with its
+  own true store terms and report `arm_mismatch`. Never a price that is not the store's, and never an expired member
+  with no way to subscribe.
+- **Rejected.** Showing "price unavailable" (the earlier behaviour): with every paywall redirected to this screen it
+  left no purchase path.
+- **Verification.** U:accessOffer.
+
+## D14 — A store-successful purchase whose entitlement has not arrived (review H3)
+
+- **Chosen.** Show "Your store accepted the purchase. Stash is confirming your membership…", await the server
+  re-verification and point at Restore if it lingers; analytics `unconfirmed`. Never "Nothing was charged".
 

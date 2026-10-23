@@ -144,7 +144,9 @@ export function resolveAccessPhase({ state, now, storePro, loading }: AccessPhas
     if (!state) return loading ? 'loading' : 'unknown';
     if (!state.member) return state.eligibility === 'eligible' ? 'eligible' : 'not_in_pilot';
     if (storePro || state.independentEntitlement) return 'subscribed';
-    if (!state.grant) return 'not_started';
+    // Starts paused: the server releases members who have not started (they
+    // cannot start, so nothing may be asked of them) — legacy rules (A23).
+    if (!state.grant) return state.startsEnabled ? 'not_started' : 'not_in_pilot';
     if (now < state.grant.endsAt) {
         return state.grant.endsAt - now <= ACCESS_ENDING_SOON_MS ? 'ending_soon' : 'active';
     }
@@ -163,7 +165,16 @@ export interface AccessCapabilities {
     preserved: 'allow';
 }
 
-export function capabilitiesFor(phase: AccessPhase): AccessCapabilities {
+/**
+ * `serverEnforces` mirrors access_pilot_config.enforcement_enabled. With it off
+ * (soft pilot, or the operator's pause/rollback) the server refuses nothing, so
+ * the app must not either: a member who has not started or whose week ended
+ * keeps today's rules (A23, E12).
+ */
+export function capabilitiesFor(phase: AccessPhase, serverEnforces = true): AccessCapabilities {
+    if (!serverEnforces && (phase === 'not_started' || phase === 'expired')) {
+        return { coreWrite: 'allow', premium: 'allow', preserved: 'allow' };
+    }
     switch (phase) {
         case 'not_in_pilot':
         case 'eligible':

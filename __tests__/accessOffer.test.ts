@@ -54,16 +54,25 @@ describe('resolveAccessOffer', () => {
         expect(r.status === 'ready' && r.terms).toMatchObject({ kind: 'intro', firstPriceString: '£3.99', armMismatch: true });
     });
 
-    test('B04 a configured product missing from the store is unavailable, never another price', () => {
-        const r = resolveAccessOffer({ offering, experiment: { ...exp('A'), products: { ios: 'not_in_store' } }, platform: 'ios', introEligible: new Set() });
-        expect(r).toEqual({ status: 'unavailable', reason: 'product_missing' });
-        expect(resolveAccessOffer({ offering: null, experiment: exp('A'), platform: 'ios', introEligible: new Set() })).toEqual({ status: 'unavailable', reason: 'no_offering' });
-        expect(resolveAccessOffer({ offering, experiment: { ...exp('A'), products: {} }, platform: 'ios', introEligible: new Set() })).toEqual({ status: 'unavailable', reason: 'product_missing' });
+    test('the arm product found in another offering (a paywall test serving a different current one) is used', () => {
+        const onlyIntro = { availablePackages: [annual, monthlyIntro], monthly: monthlyIntro } as never;
+        const r = resolveAccessOffer({ offering: onlyIntro, otherPackages: [monthlyPlain], experiment: expB, platform: 'ios', introEligible: new Set() });
+        expect(r.status === 'ready' && r.terms).toMatchObject({ productId: 'stash_ai_pro_monthly_standard', kind: 'regular', armMismatch: false });
     });
 
-    test('E04 monthly only: an annual product configured for an arm is refused', () => {
+    test('B04/H2 arm product missing everywhere: the default monthly with ITS true terms, mismatch reported, never a lockout', () => {
+        const r = resolveAccessOffer({ offering, experiment: { ...exp('B'), products: { ios: 'not_in_store' } }, platform: 'ios', introEligible: new Set(['stash_ai_pro_monthly']) });
+        expect(r.status === 'ready' && r.terms).toMatchObject({ productId: 'stash_ai_pro_monthly', kind: 'intro', firstPriceString: '£3.99', arm: 'B', armMismatch: true });
+        const none = resolveAccessOffer({ offering, experiment: { ...exp('A'), products: {} }, platform: 'ios', introEligible: new Set() });
+        expect(none.status === 'ready' && none.terms).toMatchObject({ productId: 'stash_ai_pro_monthly', kind: 'regular', armMismatch: true });
+        expect(resolveAccessOffer({ offering: null, experiment: exp('A'), platform: 'ios', introEligible: new Set() })).toEqual({ status: 'unavailable', reason: 'no_offering' });
+        const noMonthly = { availablePackages: [annual], monthly: null } as never;
+        expect(resolveAccessOffer({ offering: noMonthly, experiment: exp('A'), platform: 'ios', introEligible: new Set() })).toEqual({ status: 'unavailable', reason: 'product_missing' });
+    });
+
+    test('E04 monthly only: an annual product configured for an arm is never sold; the monthly is offered instead', () => {
         const r = resolveAccessOffer({ offering, experiment: { ...exp('A'), products: { ios: 'stash_ai_pro_annual' } }, platform: 'ios', introEligible: new Set() });
-        expect(r).toEqual({ status: 'unavailable', reason: 'not_monthly' });
+        expect(r.status === 'ready' && r.terms).toMatchObject({ productId: 'stash_ai_pro_monthly', armMismatch: true });
     });
 
     test('no experiment: the default monthly package with its true terms', () => {

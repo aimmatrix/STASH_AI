@@ -246,6 +246,17 @@ export async function requestAccessAdmission(kind: 'offline_lease' | 'scan_revie
     }
 }
 
+/**
+ * A scan_review admission for a scan starting now (A19), or null. Bounded wait:
+ * the scan never waits more than a few seconds on it; without one, rows saved
+ * while access lasts are allowed anyway and later ones are kept on the phone.
+ */
+export async function requestScanAdmission(timeoutMs = 3000): Promise<string | null> {
+    const timeout = new Promise<null>(resolve => setTimeout(() => resolve(null), timeoutMs));
+    const res = await Promise.race([requestAccessAdmission('scan_review'), timeout]);
+    return res && (res.status === 'issued' || res.status === 'reused') ? res.admission.id : null;
+}
+
 /** Keep this account's offline lease on the device (refreshed while entitled and online). */
 export async function refreshOfflineLease(userId: string): Promise<AccessAdmission | null> {
     const res = await requestAccessAdmission('offline_lease');

@@ -76,10 +76,10 @@ the catalogue test rejects unknown props.
 | Concept | Event / source | Key properties |
 |---|---|---|
 | Eligibility, assignment | `access_pilot_members` row (server, authoritative) | experiment, arm, assigned_at, offer_config_version |
-| Exposure | `access_offer_viewed` | source, arm, offer_status, terms_kind, arm_mismatch |
+| Exposure | `access_offer_viewed` | source, arm, offer_status, terms_kind, arm_mismatch (the store would apply terms other than the arm's, or the arm's product was unavailable and the default monthly was offered — D13; such accounts stay in their assigned arm for intention to treat and are reported) |
 | Access start | `access_grants` row + `access_grant_events` (server); `access_start_result` (client) | result started/existing/refused, reason, arm |
 | Gate met | `access_gate_shown` | kind, phase, door (start/subscribe/wait), trigger |
-| Checkout | `access_subscribe_result` | purchased/cancelled/pending/failed/terms_changed/unavailable, arm, terms_kind, error_code |
+| Checkout | `access_subscribe_result` | purchased/unconfirmed/cancelled/pending/failed/terms_changed/unavailable, arm, terms_kind, error_code |
 | Revenue, renewals, refunds | `revenuecat_webhook_events` (server, deduplicated by event id) | event type, price in purchased currency, environment |
 | Recap | `access_recap_viewed` | phase, coverage none/setup_only/some, lines |
 | Reminders | `access_reminder_schedule` | scheduled/no_permission/unsupported/nothing_due/error — scheduling only, never delivery |

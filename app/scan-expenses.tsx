@@ -43,6 +43,7 @@ import {
     scanTransactionScreenshotsWithBalance, type ApplyProgress, type ApplyResult, type PickedScreenshot,
     CAPTURED_TOO_LARGE_MSG, CAPTURED_UNREADABLE_MSG, SCREENSHOT_TOO_LARGE_MSG, SCREENSHOT_UNREADABLE_MSG,
 } from '../lib/scanTransactions';
+import { useAccess } from '../context/accessValue';
 import { SCAN_EXPIRED_ERROR, classifyScanGateError, mintScanRequestId } from '../lib/scanRequest';
 import { decideBalanceMatch, reviewDayLabel, shortDayLabel } from '../lib/scanBalanceMatch';
 import { PendingSpendsError, saveBalanceCheckIn } from '../lib/balanceCheckInSave';
@@ -306,6 +307,11 @@ export default function ScanExpensesScreen() {
     const reduceMotion = useReducedMotion();
     const { openPaywall } = useProStatus();
     const access = useScanAccess();
+    // Seven-day access pilot: in the last 24 h of the free week a scan takes a
+    // scan_review admission when it starts, so its review can still be saved
+    // after the week ends (bounded server-side, ACCEPTANCE A19).
+    const pilot = useAccess();
+    const scanAdmissionRef = useRef<string | null>(null);
     const { isPro: accessIsPro, refresh: refreshAccess, applyServerCount } = access;
     const { from } = useLocalSearchParams<{ from?: string }>();
     const fromLog = from === 'log';
@@ -560,6 +566,7 @@ export default function ScanExpensesScreen() {
             journey.stage('extracting');
             extractStarted = Date.now();
             imageCount = picked.length;
+            scanAdmissionRef.current = pilot.phase === 'ending_soon' ? await pilot.requestScanAdmission() : null;
             const { rows: scanned, balance, freeScan, responseShape, droppedInvalid } = await scanTransactionScreenshotsWithBalance(
                 user.id,
                 picked,
@@ -696,7 +703,7 @@ export default function ScanExpensesScreen() {
             scanBusyRef.current = false;
             if (!keepCopies) void deletePickerCacheCopies(cacheUris);
         }
-    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, reReadAfterCeiling, setCeiling, applyServerCount, openPaywall, startScannerJourney, fromLog, keepPending]);
+    }, [user, isOnline, currencyCode, openCamera, accessIsPro, freeLeft, refreshAccess, reReadAfterCeiling, setCeiling, applyServerCount, openPaywall, startScannerJourney, fromLog, keepPending, pilot]);
     // The retry button lives inside the alert raised by the call it retries.
     const handlePickAndScanRef = useRef<(
         source?: 'library' | 'camera',
@@ -781,6 +788,7 @@ export default function ScanExpensesScreen() {
                     skipAdvanceMerchants: merchantsHandled.length ? new Set(merchantsHandled) : undefined,
                     handledIds: progress,
                     offline: !isOnline,
+                    accessAdmissionId: scanAdmissionRef.current,
                     accountCurrencies: Object.fromEntries(bankAccounts.map((a) => [a.id, a.currency])),
                     ...(save?.journey.id && rowCounts
                         ? { analytics: { journeyId: save.journey.id, inputMethod: 'screenshot_scan' as const, progress: rowCounts } }

@@ -43,6 +43,7 @@ export async function runEnforcement(h) {
   // Expired: preservation mode.
   const [kept] = await tx(EXPIRED, { externalId: 'local:kept' });
   await user(EXPIRED, "insert into public.obligations(user_id, name, amount, due_date) values (auth.uid(), 'Rent', 400, current_date + 3)");
+  await user(EXPIRED, "insert into public.category_budgets(user_id, category, amount) values (auth.uid(), 'Bills', 300)");
   const lease = (await rpc(EXPIRED, 'request_access_admission', ['offline_lease', null])).admission;
   assert.equal((await rpc(EXPIRED, 'register_admitted_writes', [lease.id, ['local:offline-1', 'local:offline-2']])).status, 'ok');
   await expire(EXPIRED);
@@ -58,8 +59,16 @@ export async function runEnforcement(h) {
   await user(EXPIRED, "update public.obligations set is_paid = true where name = 'Rent'");
   const exported = await user(EXPIRED, 'select * from public.export_my_transactions(null, null)');
   assert.equal(exported.length, 1); assert.equal(exported[0].category, 'Groceries');
+  // An edit saved as an upsert (budget editor, plan recovery) updates the
+  // existing row; an upsert that would create a new row is refused.
+  const upsert = (cat, amt) => user(EXPIRED, `insert into public.category_budgets(user_id, category, amount) values (auth.uid(), '${cat}', ${amt})
+    on conflict (user_id, category) do update set amount = excluded.amount`);
+  await upsert('Bills', 320);
+  assert.equal((await user(EXPIRED, "select amount::int a from public.category_budgets where category = 'Bills'"))[0].a, 320);
+  await blocked(upsert('Fun', 20));
+  assert.equal((await user(EXPIRED, "select count(*)::int n from public.category_budgets where category = 'Fun'"))[0].n, 0);
   await user(EXPIRED, 'delete from public.transactions where id = $1', [kept.id]);
-  ok('A18/A20/P04 expired member: new records refused (PT402); read, edit, mark-paid, CSV export and delete still work');
+  ok('A18/A20/P04/H7 expired member: new records refused (PT402), also through upsert; read, edit (incl. upsert edits), mark-paid, CSV export and delete still work');
 
   // A17 admitted offline work completes exactly once; unadmitted does not.
   await tx(EXPIRED, { externalId: 'local:offline-1' });

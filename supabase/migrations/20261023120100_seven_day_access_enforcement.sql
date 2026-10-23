@@ -10,7 +10,12 @@
 --   1. INSERTs of new records by the caller's own request (JWT role
 --      'authenticated') into the core tables listed in section 2. UPDATE and
 --      DELETE stay allowed: correcting, marking an existing bill paid and
---      deleting are preservation, not new use (DECISIONS.md D3). Inserts made
+--      deleting are preservation, not new use (DECISIONS.md D3). The core
+--      triggers are AFTER INSERT on purpose: a BEFORE INSERT trigger also fires
+--      for an INSERT ... ON CONFLICT DO UPDATE that ends up updating an
+--      existing row (how the budget editor and plan recovery save edits), and
+--      would refuse an edit. Raising in the AFTER trigger rolls the new row
+--      back, so a refused insert leaves nothing behind. Inserts made
 --      by triggers of an allowed statement (pg_trigger_depth() > 1) and by
 --      service-role edge code are not the caller's direct action and pass;
 --      edge functions enforce their own free paths (_shared/accessGate.ts).
@@ -125,13 +130,13 @@ declare
 begin
   if to_regclass('public.transactions') is not null then
     execute 'drop trigger if exists trg_access_enforce_core on public.transactions';
-    execute 'create trigger trg_access_enforce_core before insert on public.transactions
+    execute 'create trigger trg_access_enforce_core after insert on public.transactions
              for each row execute function public.enforce_core_access_transactions()';
   end if;
   foreach t in array core_tables loop
     if to_regclass('public.' || t) is not null then
       execute format('drop trigger if exists trg_access_enforce_core on public.%I', t);
-      execute format('create trigger trg_access_enforce_core before insert on public.%I
+      execute format('create trigger trg_access_enforce_core after insert on public.%I
                       for each row execute function public.enforce_core_access()', t);
     end if;
   end loop;

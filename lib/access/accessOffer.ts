@@ -14,6 +14,12 @@
 //   offer). If the store would still apply an intro to it, the true terms are
 //   shown and the mismatch is reported as a configuration error (B03).
 // - No experiment: the default monthly package with its true terms.
+// - The arm's product is looked up in the current offering, then in the
+//   other offerings (a RevenueCat paywall test may be serving a different
+//   current offering). If it is still missing or is not monthly, the member
+//   gets the default monthly package with ITS true terms and the mismatch is
+//   reported (armMismatch): a configuration error must never leave an expired
+//   member with no way to subscribe.
 
 import type { PurchasesOffering, PurchasesPackage } from 'react-native-purchases';
 import { paidFirstMonthIntro, type IntroPackageLike } from '../introOffer';
@@ -48,14 +54,22 @@ function isMonthly(pkg: PackageLike): boolean {
 }
 
 /** Android product ids from RevenueCat are "<product>:<base plan>"; match either form. */
-function productMatches(pkg: PackageLike, wanted: string): boolean {
+export function productMatches(pkg: Pick<PackageLike, 'product'>, wanted: string): boolean {
     const id = pkg.product.identifier;
     if (wanted.includes(':')) return id === wanted;
     return id === wanted || id.split(':')[0] === wanted;
 }
 
+/** The product id an arm buys on this platform, if configured. */
+export function armProductFor(experiment: AccessExperiment | null, platform: string): string | undefined {
+    if (!experiment) return undefined;
+    return platform === 'android' ? experiment.products.android : experiment.products.ios;
+}
+
 export function resolveAccessOffer(args: {
     offering: Pick<PurchasesOffering, 'availablePackages' | 'monthly'> | null;
+    /** Packages of the other offerings, searched for the arm's product when the current one lacks it. */
+    otherPackages?: readonly unknown[];
     experiment: AccessExperiment | null;
     platform: 'ios' | 'android' | string;
     /** Product ids the store confirmed this account is eligible for an intro on (trialEligibility.eligibleTrialProducts). */
@@ -64,17 +78,18 @@ export function resolveAccessOffer(args: {
     const { offering, experiment, platform, introEligible } = args;
     if (!offering || !offering.availablePackages?.length) return { status: 'unavailable', reason: 'no_offering' };
     const packages = offering.availablePackages as unknown as PackageLike[];
+    const others = (args.otherPackages ?? []) as PackageLike[];
 
     let pkg: PackageLike | undefined;
+    let armUnavailable = false;
     if (experiment) {
-        const wanted = platform === 'android' ? experiment.products.android : experiment.products.ios;
-        if (!wanted) return { status: 'unavailable', reason: 'product_missing' };
-        pkg = packages.find(p => productMatches(p, wanted));
-        if (!pkg) return { status: 'unavailable', reason: 'product_missing' };
-    } else {
-        pkg = (offering.monthly as unknown as PackageLike | null) ?? packages.find(isMonthly);
-        if (!pkg) return { status: 'unavailable', reason: 'product_missing' };
+        const wanted = armProductFor(experiment, platform);
+        const found = wanted ? (packages.find(p => productMatches(p, wanted)) ?? others.find(p => productMatches(p, wanted))) : undefined;
+        if (found && isMonthly(found)) pkg = found;
+        else armUnavailable = true;
     }
+    if (!pkg) pkg = (offering.monthly as unknown as PackageLike | null) ?? packages.find(isMonthly);
+    if (!pkg) return { status: 'unavailable', reason: 'product_missing' };
     if (!isMonthly(pkg)) return { status: 'unavailable', reason: 'not_monthly' };
 
     const intro = paidFirstMonthIntro(pkg, introEligible as Set<string>);
@@ -84,13 +99,13 @@ export function resolveAccessOffer(args: {
             kind: 'intro', productId: pkg.product.identifier,
             firstPriceString: intro.introPriceString, renewalPriceString: intro.regularPriceString,
             currencyCode: pkg.product.currencyCode ?? null, arm: experiment?.arm ?? null,
-            armMismatch: experiment?.arm === 'B',
+            armMismatch: armUnavailable || experiment?.arm === 'B',
         }
         : {
             kind: 'regular', productId: pkg.product.identifier,
             firstPriceString: regular, renewalPriceString: regular,
             currencyCode: pkg.product.currencyCode ?? null, arm: experiment?.arm ?? null,
-            armMismatch: false,
+            armMismatch: armUnavailable,
         };
     return { status: 'ready', terms, pkg: pkg as unknown as PurchasesPackage };
 }

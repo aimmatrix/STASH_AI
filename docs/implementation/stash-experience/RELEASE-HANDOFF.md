@@ -36,7 +36,7 @@ Re-check every row immediately before acting; these are dated observations.
 |---|---|---|---|
 | R1 | Decide to proceed with the pilot model and its terms (free week, then subscribe; legacy unaffected) | Owner | everything |
 | R2 | Legal review of the draft terms and privacy wording (`marketing-site/terms`, `marketing-site/privacy`, marked DRAFT in HTML comments) and a new "Last updated" date | Owner / counsel | enrollment |
-| R3 | Native-speaker review of the 28 money-promise strings (`ACCESS_PILOT_MONEY_STRINGS`) before non-English UI users can enrol | Reviewer per language | enrollment of non-English UI users |
+| R3 | Native-speaker review of the 29 money-promise strings (`ACCESS_PILOT_MONEY_STRINGS`) before non-English UI users can enrol | Reviewer per language | enrollment of non-English UI users |
 | R4 | Verify in App Store Connect / Play Console: `stash_ai_pro_monthly` renews at **£6.99** in the UK and its intro is **£3.99 for 1 month, pay-as-you-go**; record Android base-plan/offer ids | Owner (classifier blocks Claude from store writes; read is fine) | arm A, P06 |
 | R5 | Create the arm B product (monthly, £6.99 UK, **no introductory offer**, same subscription group / RevenueCat entitlement `stash_ai_pro`) on both stores, attach to RevenueCat | Owner | experiment only |
 | R6 | Store-sandbox purchases: arm A eligible + ineligible, arm B, cancel, pending (Ask to Buy), restore, early purchase during the free week (ACCEPTANCE B02–B07) | Owner + tester | experiment; B-rows |
@@ -45,6 +45,8 @@ Re-check every row immediately before acting; these are dated observations.
 | R9 | Decide `eligible_after` (the policy start instant) and an initial `max_members` cap | Owner | enrollment |
 | R10 | Integrate with the onboarding work (`feat/onboarding-vnext`): route to `/access/start` after the plan is saved; reuse its S02–S04 screens (§9) | Engineering | full journey |
 | R11 | Release-device test of the candidate binary/OTA (ota-safety.md) | Owner + tester | any client release |
+| R12 | Schedule `prune_access_pilot_evidence()` (daily is plenty) with the project's existing cron mechanism, so the 400-day email-hash retention stated in the privacy draft is actually met | Operator | enrollment |
+| R13 | Decide D11: keep "not started = asked to start before new records" or allow manual logging for not-started members | Owner | enforcement |
 
 ## 4. Release order (dependency-aware)
 

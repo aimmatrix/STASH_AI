@@ -7,9 +7,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import type { PurchasesPackage } from 'react-native-purchases';
-import { getCurrentOffering } from '../lib/subscription';
+import { getCurrentOffering, getOtherOfferings } from '../lib/subscription';
 import { eligibleTrialProducts } from '../lib/trialEligibility';
-import { resolveAccessOffer, type AccessOfferTerms } from '../lib/access/accessOffer';
+import { armProductFor, productMatches, resolveAccessOffer, type AccessOfferTerms } from '../lib/access/accessOffer';
 import type { AccessExperiment } from '../lib/access/accessPolicy';
 import { devFixtureTerms, fixtureTermsValue } from '../lib/access/devFixture';
 
@@ -29,8 +29,14 @@ export async function loadAccessOffer(experiment: AccessExperiment | null): Prom
         const offering = await getCurrentOffering();
         if (!offering) return { status: 'unavailable', reason: 'no_offering' };
         const monthlyLike = offering.availablePackages.filter(p => p.packageType === 'MONTHLY' || p.product?.subscriptionPeriod === 'P1M');
-        const eligible = monthlyLike.length ? await eligibleTrialProducts(monthlyLike).catch(() => new Set<string>()) : new Set<string>();
-        const r = resolveAccessOffer({ offering, experiment, platform: Platform.OS, introEligible: eligible });
+        // The arm's product may be in another offering (a paywall test serving a different current one).
+        const wanted = armProductFor(experiment, Platform.OS);
+        const otherPackages = wanted && !offering.availablePackages.some(p => productMatches(p, wanted))
+            ? (await getOtherOfferings()).flatMap(o => o.availablePackages).filter(p => productMatches(p, wanted))
+            : [];
+        const candidates = [...monthlyLike, ...otherPackages];
+        const eligible = candidates.length ? await eligibleTrialProducts(candidates).catch(() => new Set<string>()) : new Set<string>();
+        const r = resolveAccessOffer({ offering, otherPackages, experiment, platform: Platform.OS, introEligible: eligible });
         return r.status === 'ready' ? { status: 'ready', terms: r.terms, pkg: r.pkg } : { status: 'unavailable', reason: r.reason };
     } catch {
         return { status: 'unavailable', reason: 'error' };

@@ -31,6 +31,8 @@ export interface AccessValue {
     openSubscribe: (source: string) => void;
     /** The server refused new work with 402: reconcile a payer, else open the right screen. */
     handleServerRefusal: (trigger: string) => void;
+    /** A scan_review admission id for a scan starting now (A19), or null. */
+    requestScanAdmission: () => Promise<string | null>;
 }
 
 export const INERT_CAPS = capabilitiesFor('not_in_pilot');
@@ -51,6 +53,7 @@ export const AccessContext = createContext<AccessValue>({
     openStart: () => {},
     openSubscribe: () => {},
     handleServerRefusal: () => {},
+    requestScanAdmission: async () => null,
 });
 
 
