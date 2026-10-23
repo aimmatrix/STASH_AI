@@ -76,6 +76,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAccess } from '../context/accessValue';
 import { isAccessRequiredError } from '../lib/access/admissionWrites';
 import { currentOfflineLeaseId } from '../lib/access/accessClient';
+import { noteMeaningfulAction } from '../lib/access/accessMilestones';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
 import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
@@ -1032,6 +1033,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 id: inserted.id, userId: user.id, amount: amountValue, currencySymbol, entry: expenseSnapshot.entry,
                 ...(journeyId ? { journeyId } : {}),
             });
+            void noteMeaningfulAction(user.id, { action: 'expense_saved', phase: access.phase, grantStartedAt: access.grant?.startedAt ?? null });
             openSplit();
 
             safeEmit(() => Analytics.transactionLogged({

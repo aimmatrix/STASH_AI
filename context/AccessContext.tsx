@@ -46,10 +46,12 @@ import {
 import { loadStorefrontHint } from '../lib/access/storefront';
 import { cancelAccessReminders, scheduleAccessReminders } from '../lib/access/accessNotifications';
 import { emitAccessEvent } from '../lib/access/accessEvents';
+import { clearAccessMilestones } from '../lib/access/accessMilestones';
 import { setAccessGateRegistry } from '../lib/access/accessGateRegistry';
 import { devFixturePhase, fixtureState, setDevFixture, subscribeDevFixture, type FixturePhase } from '../lib/access/devFixture';
 import { countAccessBlocked, flushQueueSafe } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
+import { setWidgetAccessUnavailable } from '../lib/widgetSnapshot';
 
 function navigate(path: string): void {
     try {
@@ -124,6 +126,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         const previous = lastUserRef.current;
         if (previous && previous !== userId) {
             void clearAccessCaches(previous);
+            void clearAccessMilestones(previous);
             void cancelAccessReminders();
         }
         lastUserRef.current = userId;
@@ -246,6 +249,13 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         else void refresh();
         return false;
     }, [capabilities, phase, openStart, openSubscribe, refresh]);
+
+    // The home-screen widget must not keep showing a figure that can no longer
+    // be kept current (expired / not started): it shows "Open Stash" instead.
+    useEffect(() => {
+        const frozen = enabled && !isFixture && !!userId && (phase === 'expired' || phase === 'not_started');
+        setWidgetAccessUnavailable(frozen ? userId : null);
+    }, [enabled, isFixture, userId, phase]);
 
     // Rows kept on the phone while access was missing go up once it is back.
     const entitledPhase = phase === 'active' || phase === 'ending_soon' || phase === 'subscribed';

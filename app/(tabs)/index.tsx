@@ -26,6 +26,7 @@ import { NudgeBanner } from '../../components/NudgeBanner';
 import { StudentDiscountBanner } from '../../components/StudentDiscountBanner';
 import { PromoBanner } from '../../components/PromoBanner';
 import { AccessStatusBanner } from '../../components/access/AccessStatusBanner';
+import { AccessFindingCard } from '../../components/access/AccessFindingCard';
 import { useAccess } from '../../context/accessValue';
 import { isAccessRecapOpen } from '../../lib/access/accessPolicy';
 import { UpdateAvailableBanner } from '../../components/UpdateAvailableBanner';
@@ -3384,11 +3385,13 @@ export default function DashboardScreen() {
               // Measured so the Plan Pro card and the tip's upgrade line yield.
               <View collapsable={false} onLayout={(e) => handleProBannerLayout(e.nativeEvent.layout.height)}>
                 <AccessStatusBanner />
+                <AccessFindingCard currency={currencyCode} />
                 <PromoBanner />
               </View>
             ) : (
               <>
                 <AccessStatusBanner />
+                <AccessFindingCard currency={currencyCode} />
                 <PromoBanner />
                 {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
               </>

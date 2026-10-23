@@ -24,6 +24,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useAccessOffer } from '../../hooks/useAccessOffer';
 import { accessTermsCopy } from '../../lib/access/accessOffer';
 import { emitAccessEvent } from '../../lib/access/accessEvents';
+import { noteMeaningfulAction } from '../../lib/access/accessMilestones';
 import { formatAccessEnd } from '../../lib/access/accessPolicy';
 import { ACCESS_RECAP_SEEN_KEY, buildAccessRecap, loadAccessRecapFacts, type AccessRecap } from '../../lib/access/accessRecap';
 import { fillTokens, getActiveTranslationLanguage, translateUiString as t } from '../../lib/i18n/translationStore';
@@ -81,7 +82,10 @@ export default function AccessRecapScreen() {
     const actions = (
         <>
             {!subscribed ? (
-                <Pressable ph-label="access-recap.keep" onPress={() => router.push('/access?source=recap' as Href)} accessibilityRole="button"
+                <Pressable ph-label="access-recap.keep" onPress={() => {
+                    if (user?.id) void noteMeaningfulAction(user.id, { action: 'recap_decision', phase: access.phase, grantStartedAt: grant.startedAt });
+                    router.push('/access?source=recap' as Href);
+                }} accessibilityRole="button"
                     accessibilityLabel={t('See how to keep Pro')} style={base.cta} testID="access-recap-keep">
                     <Text style={base.ctaText}>{t('See how to keep Pro')}</Text>
                 </Pressable>

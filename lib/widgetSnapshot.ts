@@ -89,7 +89,20 @@ let heroOverride: { userId: string; figure: WidgetHeroOverride | WidgetHeroUnava
  *  (no native change), unlike a new snapshot field. */
 export const WIDGET_DAY_UNAVAILABLE = 'unavailable';
 
+// Seven-day access pilot (context/AccessContext.tsx): a member whose free
+// week ended (or never started) cannot log new spending, so the stored figure
+// would go stale while still looking like live spendable cash (N11). The
+// widget shows its neutral "Open Stash" state instead — the same no-native-
+// change path as heroUnavailable.
+let accessUnavailableUserId: string | null = null;
+export function setWidgetAccessUnavailable(userId: string | null): void {
+    if (accessUnavailableUserId === userId) return;
+    accessUnavailableUserId = userId;
+    void refreshWidgetSnapshot();
+}
+
 function applyHeroOverride(inputs: WidgetSnapshotInputs): WidgetSnapshotInputs {
+    if (accessUnavailableUserId && accessUnavailableUserId === inputs.userId) return { ...inputs, heroUnavailable: true };
     if (!heroOverride || heroOverride.userId !== inputs.userId) return inputs;
     if ('unavailable' in heroOverride.figure) return { ...inputs, heroUnavailable: true };
     // A runway is not stretch mode: the hero shows its "of £X/day" caption. A runway or
