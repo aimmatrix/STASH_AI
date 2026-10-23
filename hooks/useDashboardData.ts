@@ -304,6 +304,10 @@ export interface Transaction {
     is_one_off?: boolean;
     /** Friendly bank account label when transaction is tied to bank_accounts */
     bankAccountLabel?: string | null;
+    /** 'expense' | 'income' | 'transfer' (balance check-ins and pot moves are transfers). */
+    type?: string | null;
+    /** 'manual' or 'statement_import' (balance-neutral history). */
+    source?: string | null;
 }
 
 const IS_DEMO = __DEV__ && USE_DEMO_DATA;
@@ -647,7 +651,7 @@ export function useDashboardData() {
                 supabase
                     .from('transactions')
                     .select(
-                        'id, amount, merchant, description, created_at, recorded_at, category, is_one_off, bank_account_id',
+                        'id, amount, merchant, description, created_at, recorded_at, category, is_one_off, bank_account_id, type, source',
                     )
                     .eq('user_id', user.id)
                     .order('created_at', { ascending: false })
@@ -1002,6 +1006,8 @@ export function useDashboardData() {
                 category?: string | null;
                 is_one_off?: boolean | null;
                 bank_account_id?: string | null;
+                type?: string | null;
+                source?: string | null;
             };
             const recentTransactions: Transaction[] = orderByTransactionDate(
                 ((recentFeedRows ?? []) as RecentFeedRow[]),
@@ -1020,6 +1026,8 @@ export function useDashboardData() {
                         created_at: t.created_at,
                         is_one_off: t.is_one_off ?? undefined,
                         bankAccountLabel: acctLabel,
+                        type: t.type ?? null,
+                        source: t.source ?? null,
                     };
                 });
 

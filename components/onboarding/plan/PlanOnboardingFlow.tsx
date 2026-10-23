@@ -41,7 +41,17 @@ import { useRouter } from 'expo-router';
 import { AppState, View } from 'react-native';
 import { Analytics, markActivatedOnce } from '../../../lib/analytics';
 import { bumpLoggingStreak } from '../../../lib/loggingStreak';
-import { isSwipeOnboardingEnabled } from '../../../lib/featureFlags';
+import { chooseFreshFlow, writeDevFlowOverride, type OnboardingFlowChoice } from '../../../lib/plan/onboardingFlow';
+import {
+    VNEXT_SCREENS,
+    isVNextDraft,
+    retuneBills,
+    syncBillPayments,
+    vnextOutcome,
+    type BillKind,
+    type PlanBill,
+} from '../../../lib/plan/planBills';
+import { updateFirstUse } from '../../../lib/plan/firstUse';
 import { SUPPORTED_CURRENCIES } from '../../../constants/Currencies';
 import { HABIT_CARDS, HABIT_SCREEN_ORDER, habitCount, habitRows, isHabitDraft, retuneHabits, syncHabitPayments } from '../../../lib/plan/swipeV3';
 import { HabitCardsScreen, SwipeIntroScreen, SwipeCurrencyScreen, SwipeBalanceScreen, SwipePaydayScreen, SwipePlanScreen } from './screens/SwipeV3Screens';
@@ -66,6 +76,7 @@ import {
     emptyDraft,
     readPlanDraft,
     writePlanDraft,
+    writePlanDraftChecked,
 } from '../../../lib/plan/planDraft';
 import { moneyKeptAside, parsePlanBudget } from '../../../lib/plan/planBudget';
 import { savePlan } from '../../../lib/plan/planPersist';
@@ -136,6 +147,11 @@ import { SavePlanScreen } from './screens/SavePlanScreen';
 import { SwipeCardsScreen } from './screens/SwipeCardsScreen';
 import { SpendTodayScreen } from './screens/SpendTodayScreen';
 import { WelcomeScreen } from './screens/WelcomeScreen';
+import { VNextDate, VNextMoney, VNextReveal, VNextSaveSummary, VNextWelcome } from './screens/VNextScreens';
+import { VNextBillsScreen } from './screens/VNextBillsScreen';
+import { VNextHowSheet } from './sheets/VNextHowSheet';
+import { DevFlowPicker } from './ui/DevFlowPicker';
+import { formatPlanDate } from './ui/PlanCalendar';
 import { AddUpSheet } from './sheets/AddUpSheet';
 import { DateSheet } from './sheets/DateSheet';
 import { HowSheet } from './sheets/HowSheet';
@@ -160,6 +176,15 @@ const WEB_AUDIT_SOURCE_NAME = 'stashai.co.uk';
 
 /** Draft changes after which the swipe variant's payment rows are rebuilt. */
 const SWIPE_SYNC_KEYS = ['payments', 'swipeAnswers', 'endDate', 'currencyCode', 'variant'] as const;
+/** Draft changes after which a vNext draft's payment rows are rebuilt from its bills. */
+const VNEXT_SYNC_KEYS = ['bills', 'billsAnswer', 'endDate', 'currencyCode', 'variant'] as const;
+
+/** A brand-new vNext draft's own fields (lib/plan/planBills.ts). */
+const VNEXT_FRESH: Partial<PlanDraft> = {
+    variant: 'vnext', vnextVersion: 1, reserveText: '', bills: [], billsAnswer: null, dateAnswered: false,
+};
+
+const STATEMENT_KIND: Record<PlanPayment['kind'], BillKind> = { rent: 'rent', bill: 'bills', other: 'other' };
 
 const MONTHS = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -169,7 +194,7 @@ const WEEKDAYS = [
     'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
 ];
 
-type SheetName = 'locale' | 'addup' | 'date' | 'payment' | 'scan' | 'how' | 'spendscan' | 'typespend' | 'swipeamount' | 'swipedate' | null;
+type SheetName = 'locale' | 'addup' | 'date' | 'payment' | 'scan' | 'how' | 'spendscan' | 'typespend' | 'swipeamount' | 'swipedate' | 'billdue' | null;
 
 /** English sources for the spend step's scan problems (translated where rendered). */
 const SPEND_SCAN_MESSAGES = {
@@ -194,7 +219,7 @@ export interface PlanOnboardingFlowProps {
      * onboarding (a returning user who signed in on the save screen), so
      * nothing was written.
      */
-    onComplete: (saved: boolean) => void;
+    onComplete: (saved: boolean, next?: 'home') => void;
 }
 
 /**
@@ -230,6 +255,19 @@ async function carryGuestLanguage(userId: string, code: string): Promise<void> {
     } catch { /* best-effort */ }
 }
 
+/**
+ * Reports the device's connection to the vNext save screen. Required lazily:
+ * the network context loads a native module that nothing else on these
+ * screens needs (and that unit tests of the other variants do not mock).
+ */
+function OfflineProbe({ onChange }: { onChange: (online: boolean) => void }) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { useNetwork } = require('../../../context/NetworkContext') as typeof import('../../../context/NetworkContext');
+    const { isOnline } = useNetwork();
+    useEffect(() => { onChange(isOnline); }, [isOnline, onChange]);
+    return null;
+}
+
 export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const router = useRouter();
     const { session, refreshProfile } = useAuth();
@@ -262,11 +300,15 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 const expired = daysBetweenIso(todayIso(), stored.endDate) <= 0;
                 const resumed = expired && !['welcome', 'swipe', 'currency', 'money'].includes(stored.screen)
                     ? { ...stored, screen: 'date' as const, ...(isHabitDraft(stored) ? { dateMode: 'target' as const } : {}) } : stored;
-                setDraft(isHabitDraft(resumed) ? { ...resumed, payments: syncHabitPayments(resumed, todayIso()) } : resumed);
+                setDraft(isHabitDraft(resumed) ? { ...resumed, payments: syncHabitPayments(resumed, todayIso()) }
+                    : isVNextDraft(resumed) ? { ...resumed, ...syncBillPayments(resumed, todayIso()) } : resumed);
                 return;
             }
-            // The flag decides the variant once, at the start, so a resumed draft stays on it.
-            const variant = isSwipeOnboardingEnabled() ? ('swipe' as const) : undefined;
+            // The flags (and, in development only, the dev flow picker) decide
+            // the variant once, at the start, so a resumed draft stays on it.
+            const choice = await chooseFreshFlow();
+            if (!alive) return;
+            const variant = choice === 'questions' ? undefined : choice;
             try { Analytics.setOnboardingFlowVariant(variant ?? null); } catch { /* best-effort */ }
             // A fresh draft IS the start of the flow. Fired once (a resumed
             // draft has already counted) so the activation funnel has a top.
@@ -279,7 +321,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     languageCode: resolved.code,
                     today,
                 }),
-                ...(variant ? { variant, swipeVersion: 3 as const } : {}),
+                ...(variant === 'swipe' ? { variant, swipeVersion: 3 as const } : variant === 'vnext' ? VNEXT_FRESH : {}),
             });
         })();
         return () => { alive = false; };
@@ -292,11 +334,12 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     // draft's first screen event carries its swipe version.
     const swipe = draft?.variant === 'swipe';
     const swipeV3 = !!draft && isHabitDraft(draft);
+    const vnext = !!draft && isVNextDraft(draft);
     const hasDraft = draft !== null;
     useEffect(() => {
         if (!hasDraft) return;
-        try { Analytics.setOnboardingFlowVariant(swipe ? 'swipe' : null); } catch { /* best-effort */ }
-    }, [hasDraft, swipe]);
+        try { Analytics.setOnboardingFlowVariant(swipe ? 'swipe' : vnext ? 'vnext' : null); } catch { /* best-effort */ }
+    }, [hasDraft, swipe, vnext]);
 
     useEffect(() => {
         const sub = AppState.addEventListener('change', state => {
@@ -318,7 +361,9 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     useEffect(() => {
         if (!draft || finished.current) return;
         if (writeTimer.current) clearTimeout(writeTimer.current);
-        if (draft.screen === 'save' || draft.swipeVersion === 3 || flushDraftNow.current) {
+        // vNext writes every change at once (brief invariant 10): a draft must
+        // survive a kill at any screen, not wait on a debounce that never runs.
+        if (draft.screen === 'save' || draft.swipeVersion === 3 || draft.variant === 'vnext' || flushDraftNow.current) {
             flushDraftNow.current = false;
             void writePlanDraft(draft).catch(() => { /* best-effort; explicit save reports errors */ });
             return;
@@ -332,7 +377,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const patch = useCallback((input: Partial<PlanDraft>) => {
         setDraft((prev) => {
             if (!prev) return prev;
-            const changes = isHabitDraft(prev) ? retuneHabits(prev, input) : input;
+            const changes = isHabitDraft(prev) ? retuneHabits(prev, input)
+                : isVNextDraft(prev) ? retuneBills(prev, input) : input;
             const affectsBudget = (['balanceText', 'budgetText', 'endDate', 'payments', 'paymentsMode', 'currencyCode'] as const)
                 .some(key => key in changes && changes[key] !== prev[key]);
             // budgetText only ever comes from the budget builder now (D18), so it
@@ -341,6 +387,13 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             // The swipe variant's estimate rows are rebuilt from its answers and
             // the current statement rows on every change to either (or to the
             // end date), never edited or deleted in place.
+            if (next.variant === 'vnext') {
+                // The moment the balance was stated anchors the first-use scan.
+                if ('balanceText' in changes && changes.balanceText !== prev.balanceText && !('balanceAt' in changes)) {
+                    next.balanceAt = new Date().toISOString();
+                }
+                return VNEXT_SYNC_KEYS.some((key) => key in changes) ? { ...next, ...syncBillPayments(next, todayIso()) } : next;
+            }
             return next.variant === 'swipe' && SWIPE_SYNC_KEYS.some((key) => key in changes)
                 ? { ...next, payments: isHabitDraft(next) ? syncHabitPayments(next, todayIso()) : syncSwipePayments(next, todayIso()) } : next;
         });
@@ -373,17 +426,19 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     // so forward moves that patched the screen directly were never counted and
     // the funnel only saw people going back. revealInfo is refreshed on every
     // render below, so the reveal event describes the number actually shown.
-    const revealInfo = useRef({ framing: 'missing', has_rent: false, has_overdraft: false, has_spends: false });
+    const revealInfo = useRef<{ framing: string; has_rent: boolean; has_overdraft: boolean; has_spends: boolean; result?: string; bills_state?: string; has_reserve?: boolean }>(
+        { framing: 'missing', has_rent: false, has_overdraft: false, has_spends: false });
     useEffect(() => {
         const s = draft?.screen;
         if (!s || lastTrackedScreen === s) return;
         lastTrackedScreen = s;
         try {
-            Analytics.onboardingStepViewed({ step: s, index: swipeV3 ? (HABIT_SCREEN_ORDER as readonly string[]).indexOf(s) : PLAN_SCREEN_ORDER.indexOf(s), pre_auth: s !== 'save' });
+            Analytics.onboardingStepViewed({ step: s, index: swipeV3 ? (HABIT_SCREEN_ORDER as readonly string[]).indexOf(s)
+                : vnext ? (VNEXT_SCREENS as readonly string[]).indexOf(s) : PLAN_SCREEN_ORDER.indexOf(s), pre_auth: s !== 'save' });
             if (s === 'reveal') Analytics.onboardingRevealViewed(revealInfo.current);
             if (s === 'save') Analytics.signupPromptViewed();
         } catch { /* best-effort */ }
-    }, [draft?.screen, swipeV3]);
+    }, [draft?.screen, swipeV3, vnext]);
 
     const stageRef = useRef<PlanScreen | null>(null);
     const currentStage = useRef(draft?.screen);
@@ -392,11 +447,11 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         const previous = stageRef.current;
         const next = draft?.screen;
         if (previous && next && previous !== next) {
-            const order: readonly string[] = swipeV3 ? HABIT_SCREEN_ORDER : PLAN_SCREEN_ORDER;
+            const order: readonly string[] = swipeV3 ? HABIT_SCREEN_ORDER : vnext ? VNEXT_SCREENS : PLAN_SCREEN_ORDER;
             if (order.indexOf(next) > order.indexOf(previous)) Analytics.onboardingStepCompleted(previous);
         }
         stageRef.current = next ?? null;
-    }, [draft?.screen, swipeV3]);
+    }, [draft?.screen, swipeV3, vnext]);
     useEffect(() => {
         const sub = AppState.addEventListener('change', state => {
             if (state === 'background' && currentStage.current && !finished.current) {
@@ -490,6 +545,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const saveInFlight = useRef(false);
     const [saving, setSaving] = useState(false);
     const [saveFailed, setSaveFailed] = useState(false);
+    /** vNext: after a failed save, whether the draft was confirmed on this device. */
+    const [draftKept, setDraftKept] = useState<boolean | undefined>(undefined);
     const [creatorOfferConfirmedFor, setCreatorOfferConfirmedFor] = useState<string | null>(null);
     const [creatorOfferBusy, setCreatorOfferBusy] = useState(false);
     /** A save was asked for and refused by the creator gate — shown, not swallowed. */
@@ -521,6 +578,45 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             paymentsMode: draft.paymentsMode,
         });
     }, [draft, balance, budget, protectedAmount, today]);
+
+    /* ---------------------------------------------------------------- vNext */
+
+    // The one outcome every vNext screen renders (lib/plan/planBills): the same
+    // computePlan the save and Home use, in the plan currency's minor unit.
+    const vOutcome = useMemo(() => (draft && isVNextDraft(draft) ? vnextOutcome(draft, today) : null), [draft, today]);
+    // Read only on the vNext save screen (OfflineProbe below), so no other
+    // screen or test pulls in the native network module.
+    const [isOnline, setIsOnline] = useState(true);
+    /** The bill whose "When is it next due?" sheet is open. */
+    const [billDueId, setBillDueId] = useState<string | null>(null);
+    /** Development only: the signed-in states with synthetic data (ui/DevVNextPreview). */
+    const [devPreviewOpen, setDevPreviewOpen] = useState(false);
+    // The reveal's one composition plays on its FIRST arrival only: Back,
+    // edits and returning from Save show it settled (brief §4).
+    const revealEverPlayed = useRef(false);
+    const revealEntry = useRef({ on: false, play: false });
+    if (draft?.screen === 'reveal' && !revealEntry.current.on) {
+        revealEntry.current = { on: true, play: !revealEverPlayed.current };
+        revealEverPlayed.current = true;
+    } else if (draft && draft.screen !== 'reveal' && revealEntry.current.on) {
+        revealEntry.current = { on: false, play: false };
+    }
+
+    /** Development only: start a NEW draft on the chosen flow (ui/DevFlowPicker). */
+    const restartWithFlow = useCallback(async (choice: OnboardingFlowChoice) => {
+        if (!__DEV__) return;
+        await writeDevFlowOverride(choice);
+        await clearPlanDraft();
+        // Keep the language and currency already chosen on Welcome; only the answers reset.
+        const prev = draftRef.current;
+        const currency = prev ? { code: prev.currencyCode, symbol: prev.currencySymbol } : detectDefaultCurrency();
+        const base = emptyDraft({ currencyCode: currency.code, currencySymbol: currency.symbol, languageCode: prev?.languageCode ?? 'en', today: todayIso() });
+        lastTrackedScreen = null;
+        revealEverPlayed.current = false;
+        setSheet(null);
+        setDraft(choice === 'vnext' ? { ...base, ...VNEXT_FRESH }
+            : choice === 'swipe' ? { ...base, variant: 'swipe', swipeVersion: 3 } : base);
+    }, []);
 
     /* --------------------------------------------------------- date labels */
 
@@ -580,10 +676,12 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     // renders under the statement offer, so it names the
                     // "Add a payment" row above it rather than pointing down.
                     const anon = !session?.user || session.user.is_anonymous === true;
-                    // The swipe variant's row is called "Add something else".
+                    // The swipe variant's row is called "Add something else"; vNext's kinds sit above.
                     if (anon) setScanBusyMessage(t(draft.variant === 'swipe'
                         ? "You've used your free statement check. Tap Add something else to add what you pay."
-                        : "You've used your free statement check. Tap Add a payment to add what you pay."));
+                        : draft.variant === 'vnext'
+                            ? "You've used your free statement check. Add your bills above instead."
+                            : "You've used your free statement check. Tap Add a payment to add what you pay."));
                     else openGlobalPaywall('scoreBreakdown');
                     break;
                 }
@@ -600,9 +698,9 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 default:
                     // Not the file's fault: no session or an unexpected error.
                     // Never blame the statement — say what to do instead.
-                    setScanBusyMessage(
-                        "We couldn't check a statement just now. Tap Add a payment, or try again in a minute.",
-                    );
+                    setScanBusyMessage(draft.variant === 'vnext'
+                        ? "We couldn't check a statement just now. Add your bills above, or try again in a minute."
+                        : "We couldn't check a statement just now. Tap Add a payment, or try again in a minute.");
                     break;
             }
         }
@@ -611,6 +709,41 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const addFoundPayments = useCallback(() => {
         if (!draft || !scanResult) return;
         const selected = scanResult.found.filter((row) => scanSelectedIds.includes(row.id) && row.due);
+        if (isVNextDraft(draft)) {
+            // vNext: reviewed statement rows become bills marked "From your
+            // statement". A second statement replaces the first one's bills;
+            // anything typed (or edited since) stays. Recurrence is not
+            // inferred: each row is its next due date, once, until the person
+            // says it repeats.
+            const kept = (draft.bills ?? []).filter((bill) => bill.amountBasis !== 'statement');
+            const keptIds = new Set(kept.map((bill) => bill.id));
+            const found: PlanBill[] = selected.map((row): PlanBill => ({
+                // Row ids are "scan-<index>-<slug>": stable across rescans, so the
+                // prefix plus index stays unique when the slug is cut to fit the
+                // draft's id limit (sanitizeBills).
+                id: `bill-stmt-${row.id}`.slice(0, 64), kind: STATEMENT_KIND[row.kind], name: row.name.slice(0, 120),
+                amount: row.amount, amountBasis: 'statement', due: row.due as string, dueBasis: 'statement', repeat: 'once',
+            }))
+                // A row the person already edited (now "entered") stays as they left it, never twice.
+                .filter((bill) => !keptIds.has(bill.id));
+            const bills = [...kept, ...found];
+            patch({
+                bills,
+                billsAnswer: bills.length ? 'listed' : draft.billsAnswer ?? null,
+                statement: { fileName: scanResult.fileName, fileCount: scanFileCount, addedCount: found.length },
+                ...(useClosingBalance && scanResult.closingBalance ? {
+                    balanceText: String(scanResult.closingBalance.amount),
+                    // As of the statement's last day (local noon), when the statement says.
+                    ...(scanResult.closingBalance.date ? { balanceAt: new Date(`${scanResult.closingBalance.date}T12:00:00`).toISOString() } : {}),
+                } : {}),
+            });
+            setStatementState('done');
+            setSheet(null);
+            if (scanFromWebAudit) {
+                try { Analytics.webAudit({ stage: 'prefill_added' }); } catch { /* best-effort */ }
+            }
+            return;
+        }
         const added: PlanPayment[] = selected.map((row) => ({
             id: `stmt-${row.id}`,
             name: row.name,
@@ -966,9 +1099,19 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 void markActivatedOnce('transaction_logged');
                 void bumpLoggingStreak(userId).catch(() => { /* best-effort */ });
             }
+            if (isVNextDraft(draft)) {
+                // Home says "Plan saved." once, for the account that was just written.
+                if (saved) await updateFirstUse(userId, { savedNoticePending: true });
+                try { Analytics.onboardingCompleted({ outcome: saved ? 'plan_saved' : 'already_onboarded' }); } catch { /* best-effort */ }
+                // vNext goes straight to Home: no username, offer, bank or reminder queue.
+                onComplete(saved, 'home');
+                return;
+            }
             try { Analytics.onboardingCompleted(); } catch { /* best-effort */ }
             onComplete(saved);
         } catch {
+            // Say "still on this device" only when that was just confirmed.
+            if (isVNextDraft(draft)) setDraftKept(await writePlanDraftChecked(toSave));
             setSaveFailed(true);
         } finally {
             saveInFlight.current = false;
@@ -1049,12 +1192,27 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const spends = draft.spends ?? [];
     screenNow.current = draft.screen;
     // Read by the step-tracking effect, which runs after this render.
-    revealInfo.current = {
+    revealInfo.current = vOutcome ? {
+        // vNext: closed-enum state only, never an amount.
+        framing: vOutcome.kind === 'positive' || vOutcome.kind === 'thin' || vOutcome.kind === 'zero' ? 'estimate' : vOutcome.kind,
+        has_rent: vOutcome.billsCounted > 0,
+        has_overdraft: (vOutcome.balance ?? 0) < 0,
+        has_spends: false,
+        result: vOutcome.kind,
+        bills_state: vOutcome.billsState ?? 'unanswered',
+        has_reserve: vOutcome.reserve > 0,
+    } : {
         framing: result.kind,
         has_rent: result.dueCounted > 0,
         has_overdraft: balance !== null && balance < 0,
         has_spends: spends.length > 0,
     };
+    // The Questions flow's screens: never drawn for a swipe v3 or vNext draft.
+    const questions = !swipeV3 && !vnext;
+    const devPicker = __DEV__
+        ? <DevFlowPicker current={vnext ? 'vnext' : swipe ? 'swipe' : 'questions'} onPick={(choice) => { void restartWithFlow(choice); }}
+            onPreview={vnext ? () => setDevPreviewOpen(true) : undefined} />
+        : undefined;
 
     const balanceLabel = balance === null ? NO_VALUE : formatMoney(balance, draft.currencySymbol);
     const dailyLabel = formatMoney(result.daily ?? null, draft.currencySymbol);
@@ -1102,10 +1260,93 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
     return (
         <>
+            {vnext && vOutcome && draft.screen === 'welcome' ? (
+                <VNextWelcome
+                    localeLabel={`${draft.languageCode.toUpperCase()} · ${draft.currencySymbol}`}
+                    onOpenLocale={() => setSheet('locale')}
+                    onStart={() => patch({ screen: 'money' })}
+                    onLogIn={() => void handleLogIn()}
+                    devPicker={devPicker}
+                />
+            ) : null}
+            {vnext && vOutcome && draft.screen === 'money' ? (
+                <VNextMoney
+                    currencySymbol={draft.currencySymbol}
+                    currencyCode={draft.currencyCode}
+                    language={draft.languageCode}
+                    balanceText={draft.balanceText}
+                    reserveText={draft.reserveText ?? ''}
+                    onChangeBalance={(balanceText) => patch({ balanceText })}
+                    onChangeReserve={(reserveText) => patch({ reserveText })}
+                    onOpenLocale={() => setSheet('locale')}
+                    onOpenAddUp={() => setSheet('addup')}
+                    onBack={() => goTo('welcome')}
+                    onNext={() => goTo('date')}
+                />
+            ) : null}
+            {vnext && vOutcome && draft.screen === 'date' ? (
+                <VNextDate
+                    today={today}
+                    endDate={draft.endDate}
+                    dateMode={draft.dateMode}
+                    answered={draft.dateAnswered === true}
+                    language={draft.languageCode}
+                    currencySymbol={draft.currencySymbol}
+                    currencyCode={draft.currencyCode}
+                    balance={vOutcome.balance}
+                    reserve={vOutcome.reserve}
+                    onPick={(iso) => patch({ endDate: iso, dateMode: 'date', dateAnswered: true })}
+                    onPlanPeriod={() => patch({ endDate: targetEndDate(today), dateMode: 'target', dateAnswered: true })}
+                    onBack={() => goTo('money')}
+                    onNext={() => goTo('payments')}
+                />
+            ) : null}
+            {vnext && vOutcome && draft.screen === 'payments' ? (
+                <VNextBillsScreen
+                    today={today}
+                    endDate={draft.endDate}
+                    language={draft.languageCode}
+                    currencySymbol={draft.currencySymbol}
+                    currencyCode={draft.currencyCode}
+                    bills={draft.bills ?? []}
+                    billsAnswer={draft.billsAnswer ?? null}
+                    outcome={vOutcome}
+                    onChange={(bills, billsAnswer) => patch({ bills, billsAnswer })}
+                    onNothingDue={() => patch({ billsAnswer: draft.billsAnswer === 'none' ? null : 'none' })}
+                    onLater={() => patch({ billsAnswer: 'later', screen: 'reveal' })}
+                    onPickDue={(id) => { setBillDueId(id); setSheet('billdue'); }}
+                    onFindFromStatement={() => void runScan()}
+                    statementMessage={scanBusyMessage ? t(scanBusyMessage)
+                        : statementState === 'empty' ? t('We didn’t find regular payments in that statement. Add your bills above.')
+                            : statementState === 'failed' ? t('We couldn’t read that file. Try another, or add your bills above.') : null}
+                    statementAddedLine={draft.statement
+                        ? tf('{count} regular payments added · {file}', { '{count}': String(draft.statement.addedCount), '{file}': draft.statement.fileName })
+                        : null}
+                    onBack={() => goTo('date')}
+                    onNext={() => goTo('reveal')}
+                />
+            ) : null}
+            {vnext && vOutcome && draft.screen === 'reveal' ? (
+                <VNextReveal
+                    outcome={vOutcome}
+                    today={today}
+                    endDate={draft.endDate}
+                    language={draft.languageCode}
+                    currencySymbol={draft.currencySymbol}
+                    play={revealEntry.current.play}
+                    onSave={() => { if (vOutcome.kind !== 'missing') goTo('save'); }}
+                    onEditMoney={() => goTo('money')}
+                    onEditDate={() => goTo('date')}
+                    onEditBills={() => goTo('payments')}
+                    onHow={() => setSheet('how')}
+                    onBack={() => goTo('payments')}
+                />
+            ) : null}
+
             {swipeV3 && draft.screen === 'welcome' && <SwipeIntroScreen
                 localeLabel={`${draft.languageCode.toUpperCase()} · ${draft.currencySymbol}`}
                 onOpenLocale={() => setSheet('locale')} onLogIn={() => void handleLogIn()}
-                onStart={() => patch({ screen: 'swipe' })} />}
+                onStart={() => patch({ screen: 'swipe' })} devPicker={devPicker} />}
             {swipeV3 && draft.screen === 'swipe' && <HabitCardsScreen
                 card={HABIT_CARDS[Math.min(habitCount(draft.swipeAnswers), 5)]}
                 index={Math.min(habitCount(draft.swipeAnswers), 5)}
@@ -1140,17 +1381,18 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 onTune={(id, amount) => patch({ swipeAnswers: { ...draft.swipeAnswers, [id]: { yes: true, amount } } })}
                 onBack={() => goTo('date')} onSave={() => { if (!habitRows(draft, today).some(row => row.unit === null)) goTo('save'); }} />}
 
-            {!swipeV3 && draft.screen === 'welcome' ? (
+            {questions && draft.screen === 'welcome' ? (
                 <WelcomeScreen
                     localeLabel={`${draft.languageCode.toUpperCase()} · ${draft.currencySymbol}`}
                     onOpenLocale={() => setSheet('locale')}
                     onStart={(goal) => patch({ goal, screen: 'money' })}
                     onLogIn={() => void handleLogIn()}
                     onTrySwipe={__DEV__ ? () => patch({ goal: 'last', variant: 'swipe', swipeVersion: 3, screen: 'welcome' }) : undefined}
+                    devPicker={devPicker}
                 />
             ) : null}
 
-            {!swipeV3 && draft.screen === 'money' ? (
+            {questions && draft.screen === 'money' ? (
                 <MoneyTodayScreen
                     currencySymbol={draft.currencySymbol}
                     currencyCode={draft.currencyCode}
@@ -1173,7 +1415,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 />
             ) : null}
 
-            {!swipeV3 && draft.screen === 'date' ? (
+            {questions && draft.screen === 'date' ? (
                 <DateToReachScreen
                     picked={draft.dateMode === 'date'}
                     dateBig={formatWeekdayDayMonth(draft.endDate, draft.languageCode)}
@@ -1206,7 +1448,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 />
             ) : null}
 
-            {draft.screen === 'extras' ? (
+            {!vnext && draft.screen === 'extras' ? (
                 <ExtrasScreen
                     currencySymbol={draft.currencySymbol}
                     languageCode={draft.languageCode}
@@ -1231,7 +1473,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 />
             ) : null}
 
-            {draft.screen === 'spend' ? (
+            {!vnext && draft.screen === 'spend' ? (
                 <SpendTodayScreen
                     currencySymbol={draft.currencySymbol}
                     currencyCode={draft.currencyCode}
@@ -1253,7 +1495,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 />
             ) : null}
 
-            {draft.screen === 'payments' ? (
+            {!vnext && draft.screen === 'payments' ? (
                 <PaymentsScreen
                         buildBudget={draft.buildBudget}
                         currencySymbol={draft.currencySymbol}
@@ -1300,7 +1542,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     />
             ) : null}
 
-            {draft.screen === 'budget' && result.kind === 'estimate' && balance !== null && budget !== null ? (
+            {!vnext && draft.screen === 'budget' && result.kind === 'estimate' && balance !== null && budget !== null ? (
                 <BuildBudgetScreen currencySymbol={draft.currencySymbol} currencyCode={draft.currencyCode} balance={balance} budget={budget}
                     bills={result.dueCounted} beforeBills={result.beforeBills} days={result.days} endShort={endShort}
                     initialAmounts={draft.categoryBudget} onBack={() => goTo('reveal')} onEditBills={() => goTo('payments')}
@@ -1309,7 +1551,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                         screen: 'reveal' })} />
             ) : null}
 
-            {!swipeV3 && (draft.screen === 'reveal' || (draft.screen === 'budget' && result.kind !== 'estimate')) ? (
+            {questions && (draft.screen === 'reveal' || (draft.screen === 'budget' && result.kind !== 'estimate')) ? (
                 <RevealScreen
                     result={result}
                     currencySymbol={draft.currencySymbol}
@@ -1335,6 +1577,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 />
             ) : null}
 
+            {vnext && draft.screen === 'save' ? <OfflineProbe onChange={setIsOnline} /> : null}
             {draft.screen === 'save' ? (
                 <SavePlanScreen
                     dailyLabel={result.kind === 'shortfall' ? formatMoney(result.shortBy, draft.currencySymbol) : dailyLabel}
@@ -1372,10 +1615,25 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     // Same path as every other Log in: a pushed login with a
                     // live un-onboarded session was bounced straight back here.
                     onLogIn={() => void handleLogIn()}
+                    {...(vnext && vOutcome ? {
+                        title: 'Keep your plan.',
+                        summary: <VNextSaveSummary outcome={vOutcome} endDate={draft.endDate} today={today} language={draft.languageCode} currencySymbol={draft.currencySymbol} />,
+                        draftKept,
+                        offline: !isOnline,
+                        askName: false,
+                    } : {})}
                 />
             ) : null}
 
             {/* ------------------------------------------------------ sheets */}
+
+            {/* Loaded only once opened: its fixtures pull in Home's reminder and
+                notification modules, which the flow itself never needs. */}
+            {__DEV__ && devPreviewOpen ? (() => {
+                // eslint-disable-next-line @typescript-eslint/no-require-imports
+                const { DevVNextPreview } = require('./ui/DevVNextPreview') as typeof import('./ui/DevVNextPreview');
+                return <DevVNextPreview visible onClose={() => setDevPreviewOpen(false)} />;
+            })() : null}
 
             <LocaleSheet
                 visible={sheet === 'locale'}
@@ -1533,8 +1791,46 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 }}
             />
 
+            {vnext && vOutcome ? (
+                <VNextHowSheet
+                    visible={sheet === 'how'}
+                    onClose={() => setSheet(null)}
+                    outcome={vOutcome}
+                    endDate={draft.endDate}
+                    language={draft.languageCode}
+                    currencySymbol={draft.currencySymbol}
+                    onEditMoney={() => goTo('money')}
+                    onEditDate={() => goTo('date')}
+                    onEditBills={() => goTo('payments')}
+                />
+            ) : null}
+
+            {vnext ? (
+                <DateSheet
+                    visible={sheet === 'billdue'}
+                    onClose={() => { setSheet(null); setBillDueId(null); }}
+                    title="When is it next due?"
+                    saveLabel="Use this date"
+                    allowToday
+                    today={today}
+                    endDate={(draft.bills ?? []).find((bill) => bill.id === billDueId)?.due ?? today}
+                    formatLongDate={(iso) => formatPlanDate(iso, draft.languageCode, today)}
+                    daysFromToday={(iso) => daysBetweenIso(today, iso)}
+                    onSave={(iso) => {
+                        const id = billDueId;
+                        setSheet(null);
+                        setBillDueId(null);
+                        if (!id) return;
+                        patch({
+                            bills: (draft.bills ?? []).map((bill) => (bill.id === id ? { ...bill, due: iso, dueBasis: 'entered' as const } : bill)),
+                            billsAnswer: 'listed',
+                        });
+                    }}
+                />
+            ) : null}
+
             <HowSheet
-                visible={sheet === 'how'}
+                visible={sheet === 'how' && !vnext}
                 onClose={() => setSheet(null)}
                 balanceLabel={formatMoney(budget, draft.currencySymbol)}
                 keptAside={protectedAmount > 0}

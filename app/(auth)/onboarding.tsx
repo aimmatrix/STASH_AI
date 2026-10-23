@@ -52,7 +52,11 @@ const OnboardingScreen = () => {
     return (
         <View style={styles.container}>
             {step === 'plan'
-                ? <PlanOnboardingFlow onComplete={(saved) => { setPlanSaved(saved); setStep('username'); }} />
+                // 'home': the flow asked to land on Home now, with no optional
+                // setup in between (docs/verification/onboarding-vnext). It still
+                // finishes through handleComplete, so What's New, the onboarding
+                // flag and the pending referral are handled exactly as below.
+                ? <PlanOnboardingFlow onComplete={(saved, next) => { if (next === 'home') { handleComplete(); return; } setPlanSaved(saved); setStep('username'); }} />
                 // Top edge only: the step's PlanFooter pads the bottom itself
                 // (Math.max(insets.bottom, 34)). BUILD_SPEC §6 W4.6 wrote all
                 // edges, which would pad the home indicator twice; a single

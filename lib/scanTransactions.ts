@@ -324,6 +324,11 @@ export interface ApplyResult {
     savedRows: SavedScanRow[];
     /** Plain-language reason for the first rejection, for the result screen. */
     lastError: string | null;
+    /**
+     * Of inserted + queued, rows saved as history already in the balance
+     * (ApplyOptions.alreadyCountedIds): they moved no balance. 0 when unused.
+     */
+    alreadyCounted?: number;
 }
 
 export interface ApplyOptions {
@@ -340,6 +345,14 @@ export interface ApplyOptions {
     handledIds?: Set<string>;
     /** Device is offline: skip the network entirely and queue every row. */
     offline?: boolean;
+    /**
+     * Row ids the person confirmed are ALREADY in the balance their plan started
+     * from (the vNext first-use scan, app/scan-expenses.tsx `entry=first_use`).
+     * They are saved as history: source 'statement_import', which every balance
+     * path skips on insert, edit and delete (lib/transactionEdit.ts), with no
+     * wallet or account move and no round-up. Everything else saves as today.
+     */
+    alreadyCountedIds?: ReadonlySet<string>;
     /**
      * bank_accounts.id → that account's own currency. Each account's
      * balance_minor is in its currency's minor units (OMR: x1000), so the
@@ -430,7 +443,7 @@ export async function applyScannedTransactions(
     currencyCode = 'GBP',
     options: ApplyOptions = {},
 ): Promise<ApplyResult> {
-    const { skipAdvanceMerchants, handledIds, offline, accountCurrencies } = options;
+    const { skipAdvanceMerchants, handledIds, offline, accountCurrencies, alreadyCountedIds } = options;
     // '' is the tracker's no-op journey: nothing to link to.
     const journeyId = options.analytics?.journeyId || undefined;
     // Analytics only: mirrors each count below into the caller's record. Never throws.
@@ -448,6 +461,8 @@ export async function applyScannedTransactions(
     let rejected = 0;
     let failed = 0;
     let walletDelta = 0;
+    /** Rows saved (or queued) as history already in the balance: no balance move. */
+    let alreadyCounted = 0;
     let lastError: string | null = null;
     const savedRows: SavedScanRow[] = [];
     const advancedRows: { merchant: string; dateISO: string }[] = [];
@@ -465,6 +480,7 @@ export async function applyScannedTransactions(
     // the (user_id, external_id) unique index instead of duplicating the row.
     const queueRow = async (row: ApplyRow, localId: string, failure: RowFailure | null): Promise<void> => {
         const isExpense = row.direction === 'expense';
+        const history = alreadyCountedIds?.has(row.id) === true;
         const createdAt = new Date(`${row.dateISO}T12:00:00`).toISOString();
         const txn: OfflineTransaction = {
             localId,
@@ -475,7 +491,9 @@ export async function applyScannedTransactions(
             type: row.direction,
             created_at: createdAt,
             queued_at: new Date().toISOString(),
-            source: STATEMENT_SCAN_SOURCE,
+            source: history ? 'statement_import' : STATEMENT_SCAN_SOURCE,
+            // History already in the balance: the flush inserts it and moves nothing.
+            ...(history ? { skipWalletAdjust: true } : {}),
             ...currencyCodeField(walletCurrency),
             ...(row.bankAccountId ? { bank_account_id: row.bankAccountId } : {}),
             // The flush settles the account later, with no picker to ask: the
@@ -501,6 +519,7 @@ export async function applyScannedTransactions(
         try {
             await enqueue(txn);
             if (permanent) rejected += 1; else queued += 1;
+            if (history && !permanent) alreadyCounted += 1;
             noteProgress(permanent ? 'rejected' : 'queued');
             handledIds?.add(row.id);
         } catch (e) {
@@ -527,6 +546,7 @@ export async function applyScannedTransactions(
         // regardless of timezone.
         const createdAt = new Date(`${row.dateISO}T12:00:00`).toISOString();
         const accountId = row.bankAccountId;
+        const history = alreadyCountedIds?.has(row.id) === true;
 
         let insertedId: string | null = null;
         try {
@@ -543,7 +563,9 @@ export async function applyScannedTransactions(
                     // triggers treat it exactly like a manual row (only
                     // 'statement_import' is skipped); the giveaway "import a
                     // statement" quest counts it (giveaway_quests_sync).
-                    source: STATEMENT_SCAN_SOURCE,
+                    // History the balance already holds is 'statement_import', the
+                    // one source every balance path leaves alone.
+                    source: history ? 'statement_import' : STATEMENT_SCAN_SOURCE,
                     external_id: txnExternalIdForLocalId(localId),
                     ...currencyCodeField(walletCurrency),
                     ...(accountId ? { bank_account_id: accountId } : {}),
@@ -571,7 +593,10 @@ export async function applyScannedTransactions(
             continue;
         }
 
-        if (accountId) {
+        if (history) {
+            // Already in the balance the plan started from: nothing moves.
+            alreadyCounted += 1;
+        } else if (accountId) {
             // Expenses debit the account, income credits it — same two RPCs the
             // transaction editor uses (lib/transactionEdit.ts).
             const rpc = isExpense ? 'apply_transaction_to_account' : 'add_income_to_account';
@@ -610,7 +635,7 @@ export async function applyScannedTransactions(
         handledIds?.add(row.id);
         savedRows.push({ merchant: row.merchant, amount: row.amount, direction: row.direction });
         advancedRows.push({ merchant: row.merchant, dateISO: row.dateISO });
-        if (isExpense) sweptExpenses.push({ amount: row.amount, category: row.category });
+        if (isExpense && !history) sweptExpenses.push({ amount: row.amount, category: row.category });
         // Durable on the server now (the balance effect is reported apart, by
         // the journey's balance_update_failed); still before the wallet move.
         safeEmit(() => Analytics.transactionLogged(
@@ -679,6 +704,6 @@ export async function applyScannedTransactions(
     if (inserted > 0 || queued > 0) emitDashboardInvalidate('statement-scan');
 
     return {
-        inserted, queued, rejected, failed, walletDelta, walletBalanceAfter, walletUpdateFailed, savedRows, lastError,
+        inserted, queued, rejected, failed, walletDelta, walletBalanceAfter, walletUpdateFailed, savedRows, lastError, alreadyCounted,
     };
 }

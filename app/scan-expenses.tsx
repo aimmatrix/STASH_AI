@@ -59,7 +59,11 @@ import {
     beginExpenseJourney, classifyExpenseError, noteExpenseEntryPoint,
     type AttemptHandle, type JourneyHandle, type SaveResultInput, type SaveTry,
 } from '../lib/expenseJourney';
-import { logDelayBucket, safeEmit, type ErrorCode } from '../lib/analyticsPolicy';
+import { countBand, logDelayBucket, safeEmit, type ErrorCode } from '../lib/analyticsPolicy';
+import { Analytics } from '../lib/analytics';
+import { alreadyCountedIds, firstUseOutcome, loadBalanceAnchor, splitByAnchor, type BalanceAnchor } from '../lib/plan/firstUseScan';
+import { updateFirstUse } from '../lib/plan/firstUse';
+import { ScanAnchorCard } from '../components/scan/ScanAnchorCard';
 import type { CorrectedField } from '../lib/analyticsCatalogue';
 
 // The navy ramp of constants/designTokens (the "Stash AI Screens" redesign),
@@ -312,6 +316,28 @@ export default function ScanExpensesScreen() {
     // Opened from the statement screen's "Just adding transactions?" link: its
     // own "Analyse statement" link goes back there instead of stacking another.
     const fromStatement = from === 'statement';
+    // The vNext first-use task (Home's first-use card or pill): rows already in
+    // the balance the plan started from are saved as history, never taken off
+    // twice (lib/plan/firstUseScan.ts). Every other entry saves as it always has.
+    const firstUse = from === 'first_use';
+    const [anchor, setAnchor] = useState<BalanceAnchor | null>(null);
+    /** Until the anchor is known, nothing saves: a row could be taken off twice. Bounded (ANCHOR_READ_DEADLINE_MS). */
+    const [anchorLoading, setAnchorLoading] = useState(firstUse);
+    /** Bumped by "Scan more": a balance match in between re-anchors the next batch. */
+    const [anchorToken, setAnchorToken] = useState(0);
+    /** The anchor-day question: were those rows already in the balance? null = unanswered. */
+    const [sameDayIncluded, setSameDayIncluded] = useState<boolean | null>(null);
+    useEffect(() => {
+        if (!firstUse || !user?.id) { setAnchorLoading(false); return; }
+        let alive = true;
+        setAnchorLoading(true);
+        void loadBalanceAnchor(user.id).then((found) => {
+            if (!alive) return;
+            setAnchor(found);
+            setAnchorLoading(false);
+        });
+        return () => { alive = false; };
+    }, [firstUse, user?.id, anchorToken]);
     const leavingRef = useRef(false);
     // The count shown is the SERVER's (access.freeLeft): a scan response carries
     // `free_scan` and the hook takes it as is, so a refund, a charged failure or
@@ -732,6 +758,13 @@ export default function ScanExpensesScreen() {
     }, []);
 
     const includedRows = useMemo(() => rows.filter((r) => r.included), [rows]);
+    // First-use mode: where each included row sits against the balance anchor.
+    const anchorSplit = useMemo(() => (firstUse && anchor ? splitByAnchor(includedRows, anchor.day) : null), [firstUse, anchor, includedRows]);
+    const countedIds = anchorSplit ? alreadyCountedIds(anchorSplit, sameDayIncluded) : null;
+    /** The anchor-day question is open (or the anchor is still loading): nothing may be saved yet. */
+    const anchorQuestionOpen = (firstUse && anchorLoading) || (!!anchorSplit && anchorSplit.sameDay.length > 0 && sameDayIncluded === null);
+    const countedIdsRef = useRef<Set<string> | null>(null);
+    countedIdsRef.current = countedIds;
 
     const includedTotal = useMemo(() => totalOutgoing(includedRows), [includedRows]);
 
@@ -782,12 +815,26 @@ export default function ScanExpensesScreen() {
                     handledIds: progress,
                     offline: !isOnline,
                     accountCurrencies: Object.fromEntries(bankAccounts.map((a) => [a.id, a.currency])),
+                    ...(countedIdsRef.current ? { alreadyCountedIds: countedIdsRef.current } : {}),
                     ...(save?.journey.id && rowCounts
                         ? { analytics: { journeyId: save.journey.id, inputMethod: 'screenshot_scan' as const, progress: rowCounts } }
                         : {}),
                 },
             );
             setResult(applied);
+            if (firstUse && applied.inserted + applied.queued > 0) {
+                // The first genuine money action of a vNext plan: Home turns its
+                // card into "{count} expenses saved." and offers a reminder.
+                const count = applied.inserted + applied.queued;
+                void updateFirstUse(user.id, { firstAction: {
+                    kind: 'scan', count, alreadyCounted: applied.alreadyCounted ?? 0,
+                    balanceAfter: applied.walletBalanceAfter, at: new Date().toISOString(),
+                } });
+                safeEmit(() => {
+                    Analytics.setOnboardingFlowVariant('vnext');
+                    Analytics.onboardingStepCompleted('first_money_action', { action: 'scan', count_band: countBand(count) });
+                });
+            }
             setSavedAllToWallet(prepared.every((row) => row.bankAccountId === null));
             setMatchDismissed(false);
             setMatchSaving(false);
@@ -830,7 +877,7 @@ export default function ScanExpensesScreen() {
             });
             settle(false);
         }
-    }, [user, currencySymbol, currencyCode, isOnline, bankAccounts]);
+    }, [user, currencySymbol, currencyCode, isOnline, bankAccounts, firstUse]);
 
     const runSave = useCallback(async () => {
         if (!user || includedRows.length === 0) {
@@ -926,13 +973,15 @@ export default function ScanExpensesScreen() {
     const guardSave = useSingleFlight();
     const [saveBusy, setSaveBusy] = useState(false);
     const handleSave = useCallback(() => guardSave(async () => {
+        // First-use mode: the anchor-day rows must be placed before anything saves.
+        if (anchorQuestionOpen) return;
         setSaveBusy(true);
         try {
             await runSave();
         } finally {
             setSaveBusy(false);
         }
-    }), [guardSave, runSave]);
+    }), [guardSave, runSave, anchorQuestionOpen]);
     const saveInFlight = saveBusy || (step === 'saving' && reconcileItems.length === 0);
 
     const resetForAnotherScan = useCallback(() => {
@@ -947,6 +996,12 @@ export default function ScanExpensesScreen() {
         setMatchError(null);
         setHandledMerchants([]);
         setInsertedIds(new Set());
+        // First use: the next batch is placed against a fresh anchor (a balance
+        // match just now re-anchors it) and gets its own anchor-day question.
+        if (firstUse) {
+            setSameDayIncluded(null);
+            setAnchorToken((n) => n + 1);
+        }
         setStep('pick');
         // Analytics: "Scan more" is a new task (the last journey ended at the done step).
         journeyRef.current?.end();
@@ -954,7 +1009,7 @@ export default function ScanExpensesScreen() {
         originalsRef.current = new Map();
         noteExpenseEntryPoint('scan_again');
         journeyRef.current = startScannerJourney();
-    }, [startScannerJourney]);
+    }, [startScannerJourney, firstUse]);
 
     // One tap sets Stash's balance to the bank's, through the same check-in as
     // the Home balance sheet. Throws nothing: a failure leaves the card up with
@@ -1029,6 +1084,10 @@ export default function ScanExpensesScreen() {
         : { kind: 'none' as const };
     const matchOfferVisible = balanceMatch.kind === 'offer' && !matchDismissed && !matchDone;
     const money = (n: number) => `${n < 0 ? '−' : ''}${currencySymbol}${Math.abs(n).toFixed(2)}`;
+    // First-use mode: what this save did to the balance (only when it saved anything).
+    const firstUseDone = firstUse && result && !result.walletUpdateFailed ? firstUseOutcome(result) : null;
+    const balanceAfterLabel = result?.walletBalanceAfter !== null && result?.walletBalanceAfter !== undefined
+        ? money(result.walletBalanceAfter) : translateUiString('unchanged');
 
     // Analytics: the journey starts once the access check resolves (the user
     // can see the scanner, or its lock card), once per visit; a "log today"
@@ -1182,6 +1241,17 @@ export default function ScanExpensesScreen() {
                             <Text style={styles.heroBody}>
                                 Pick screenshots of the transaction list. You check them before anything is saved.
                             </Text>
+                            {firstUse && anchor ? (
+                                <Text style={styles.heroBody} translate={false} testID="scan-first-use-anchor">
+                                    {anchor.amount !== null
+                                        ? fillTokens(translateUiString('Your balance of {amount} on {date} already includes what you spent before then. It won’t be taken off twice.'), {
+                                            '{amount}': money(anchor.amount), '{date}': shortDayLabel(anchor.day, getActiveTranslationLanguage()),
+                                        })
+                                        : fillTokens(translateUiString('Your balance from {date} already includes what you spent before then. It won’t be taken off twice.'), {
+                                            '{date}': shortDayLabel(anchor.day, getActiveTranslationLanguage()),
+                                        })}
+                                </Text>
+                            ) : null}
                         </View>
 
                         {/* A pick the paywall interrupted turns the big tile into
@@ -1281,6 +1351,20 @@ export default function ScanExpensesScreen() {
                                         {fillTokens(translateUiString('{count} found. Tap anything to fix it.'), { '{count}': String(rows.length) })}
                                     </Text>
                                 </View>
+
+                                {/* First-use mode: what each row will do to the balance the plan started
+                                    from, said before saving. Anchor-day rows are asked about, never guessed. */}
+                                {anchor && anchorSplit && (anchorSplit.before.length > 0 || anchorSplit.sameDay.length > 0) ? (
+                                    <ScanAnchorCard
+                                        dayLabel={shortDayLabel(anchor.day, getActiveTranslationLanguage())}
+                                        before={anchorSplit.before.length}
+                                        sameDay={anchorSplit.sameDay.length}
+                                        after={anchorSplit.after.length}
+                                        sameDayIncluded={sameDayIncluded}
+                                        onSameDay={setSameDayIncluded}
+                                        disabled={step !== 'review'}
+                                    />
+                                ) : null}
 
                                 {/* Default account applied to all expense rows */}
                                 {bankAccounts.length > 0 && (
@@ -1430,6 +1514,12 @@ export default function ScanExpensesScreen() {
                                                     </Text>
                                                 </View>
                                             )}
+                                            {row.included && countedIds?.has(row.id) ? (
+                                                <View style={styles.dupeStrip}>
+                                                    <Check size={13} color={COLORS.emerald} strokeWidth={3} />
+                                                    <Text style={styles.countedText}>Already in your balance</Text>
+                                                </View>
+                                            ) : null}
                                             {!row.duplicate && row.confidence < 0.6 && (
                                                 <View style={styles.dupeStrip}>
                                                     <TriangleAlert size={13} color={COLORS.amber} />
@@ -1444,7 +1534,11 @@ export default function ScanExpensesScreen() {
 
                         {/* Sticky footer CTA */}
                         <View style={styles.footer}>
-                            {includedRows.length === 0 && rows.length > 0 && rows.every((r) => r.duplicate) ? (
+                            {firstUse && anchorLoading ? (
+                                <Text style={styles.footerHint}>Checking which of these are already in your balance…</Text>
+                            ) : anchorQuestionOpen ? (
+                                <Text style={styles.footerHint}>Answer the question above to save.</Text>
+                            ) : includedRows.length === 0 && rows.length > 0 && rows.every((r) => r.duplicate) ? (
                                 <Text style={styles.footerHint}>All of these look already logged. Tick any you still want to add.</Text>
                             ) : (
                                 <View style={styles.footerSummary}>
@@ -1462,12 +1556,12 @@ export default function ScanExpensesScreen() {
                             <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(300).delay(lastRowDelay + 200)}>
                                 <Pressable
                                     ph-label="scan.save"
-                                    style={[styles.primaryBtn, includedRows.length === 0 && styles.primaryBtnEmpty, saveInFlight && styles.primaryBtnDisabled]}
+                                    style={[styles.primaryBtn, (includedRows.length === 0 || anchorQuestionOpen) && styles.primaryBtnEmpty, saveInFlight && styles.primaryBtnDisabled]}
                                     onPress={handleSave}
-                                    disabled={includedRows.length === 0 || saveInFlight}
+                                    disabled={includedRows.length === 0 || saveInFlight || anchorQuestionOpen}
                                     accessibilityRole="button"
                                     accessibilityLabel={saveLabel}
-                                    accessibilityState={{ disabled: includedRows.length === 0 || saveInFlight, busy: saveInFlight }}
+                                    accessibilityState={{ disabled: includedRows.length === 0 || saveInFlight || anchorQuestionOpen, busy: saveInFlight }}
                                 >
                                     {saveInFlight ? (
                                         <ActivityIndicator color={COLORS.onEmerald} />
@@ -1498,11 +1592,25 @@ export default function ScanExpensesScreen() {
                         {result.walletUpdateFailed && result.queued + result.rejected + result.failed === 0 ? null : (
                             <Text style={styles.doneBody}>
                                 {scanResultCopy(
-                                    result.walletUpdateFailed ? { ...result, inserted: 0 } : result,
+                                    // History-only saves moved no balance: never "balances updated".
+                                    result.walletUpdateFailed || (firstUseDone?.kind === 'history_only') ? { ...result, inserted: 0 } : result,
                                     currencySymbol,
                                 )}
                             </Text>
                         )}
+                        {firstUseDone ? (
+                            <Text style={styles.doneBody} translate={false} testID="scan-first-use-outcome">
+                                {firstUseDone.kind === 'history_only'
+                                    ? fillTokens(translateUiString(firstUseDone.count === 1
+                                        ? 'It was already in your balance, so your balance stays {balance}.'
+                                        : 'They were already in your balance, so your balance stays {balance}.'), { '{balance}': balanceAfterLabel })
+                                    : firstUseDone.kind === 'history_and_new'
+                                        ? fillTokens(translateUiString('{history} were already in your balance. {added} new: your balance is now {balance}.'), {
+                                            '{history}': String(firstUseDone.history), '{added}': String(firstUseDone.added), '{balance}': balanceAfterLabel,
+                                        })
+                                        : fillTokens(translateUiString('Your balance is now {balance}.'), { '{balance}': balanceAfterLabel })}
+                            </Text>
+                        ) : null}
                         {result.walletUpdateFailed && (
                             <Text style={styles.doneWarn}>Saved, but your balance didn’t update.</Text>
                         )}
@@ -1590,8 +1698,11 @@ export default function ScanExpensesScreen() {
                             style={matchOfferVisible ? styles.secondaryBtn : styles.primaryBtn}
                             onPress={leaveScanner}
                             accessibilityRole="button"
+                            testID="scan-done-close"
                         >
-                            <Text style={matchOfferVisible ? styles.secondaryBtnText : styles.primaryBtnText}>Close</Text>
+                            {firstUse
+                                ? <Text style={matchOfferVisible ? styles.secondaryBtnText : styles.primaryBtnText}>Back to my plan</Text>
+                                : <Text style={matchOfferVisible ? styles.secondaryBtnText : styles.primaryBtnText}>Close</Text>}
                         </Pressable>
                         {/* Only while another scan is possible: a spent free scan
                             would turn this into a lock card. */}
@@ -2016,6 +2127,7 @@ const styles = StyleSheet.create({
     dateCalendarCard: { borderRadius: 18, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, overflow: 'hidden', paddingHorizontal: 4 },
     dupeStrip: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingLeft: 38 },
     dupeText: { flex: 1, fontSize: 13, lineHeight: 18, color: '#FBBF24', fontFamily: 'Inter_400Regular' },
+    countedText: { flex: 1, fontSize: 13, lineHeight: 18, color: COLORS.emeraldLight, fontFamily: 'Inter_500Medium' },
 
     footer: {
         borderTopWidth: 1,

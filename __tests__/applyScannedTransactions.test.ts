@@ -435,3 +435,43 @@ describe('applyScannedTransactions — the home dashboard hears about the save',
         expect(invalidated).not.toHaveBeenCalled();
     });
 });
+
+describe('applyScannedTransactions — history already in the balance (vNext first-use scan)', () => {
+    it('saves confirmed history as statement_import with no wallet or account move; new rows move it as before', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        const old = row({ id: 'old', amount: 30, dateISO: '2026-10-20' });
+        const fresh = row({ id: 'new', amount: 10, dateISO: '2026-10-24' });
+        const result = await applyScannedTransactions(USER, [old, fresh], '£', 'GBP', { alreadyCountedIds: new Set(['old']) });
+        expect(result).toMatchObject({ inserted: 2, alreadyCounted: 1, walletDelta: 10 });
+        const [first, second] = mockInsert.mock.calls.map((c) => c[0] as Record<string, unknown>);
+        expect(first).toMatchObject({ amount: -30, source: 'statement_import' });
+        expect(second).toMatchObject({ amount: -10, source: 'statement_scan' });
+        // One wallet move, for the new row only.
+        expect(mockRpc).toHaveBeenCalledTimes(1);
+        expect(mockRpc).toHaveBeenCalledWith('adjust_wallet_balance', { p_user_id: USER, p_delta: -10 });
+    });
+
+    it('history on a manual account moves no account either', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        const result = await applyScannedTransactions(USER, [row({ id: 'old', bankAccountId: 'acc-1' })], '£', 'GBP', { alreadyCountedIds: new Set(['old']) });
+        expect(result).toMatchObject({ inserted: 1, alreadyCounted: 1, walletDelta: 0 });
+        expect(mockRpc).not.toHaveBeenCalledWith('apply_transaction_to_account', expect.anything());
+        expect(mockRpc).not.toHaveBeenCalledWith('adjust_wallet_balance', expect.anything());
+    });
+
+    it('offline history is queued to flush without a balance move', async () => {
+        const result = await applyScannedTransactions(USER, [row({ id: 'old' }), row({ id: 'new' })], '£', 'GBP', { offline: true, alreadyCountedIds: new Set(['old']) });
+        expect(result).toMatchObject({ queued: 2, alreadyCounted: 1 });
+        const queued = mockEnqueue.mock.calls.map((c) => c[0] as Record<string, unknown>);
+        expect(queued[0]).toMatchObject({ source: 'statement_import', skipWalletAdjust: true });
+        expect(queued[1]).toMatchObject({ source: 'statement_scan' });
+        expect(queued[1]).not.toHaveProperty('skipWalletAdjust');
+    });
+
+    it('without the option nothing changes', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        const result = await applyScannedTransactions(USER, [row({ amount: 12.5 })], '£');
+        expect(result).toMatchObject({ inserted: 1, alreadyCounted: 0, walletDelta: 12.5 });
+        expect(mockInsert.mock.calls[0][0]).toMatchObject({ source: 'statement_scan' });
+    });
+});

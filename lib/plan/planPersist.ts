@@ -29,6 +29,7 @@ import { ESTIMATE_ORIGIN_PREFIX, planDate } from '../plannedCashflows';
 import { savePlanHomeToServer } from './planRecovery';
 import { isSwipeRow, swipeCategoryBudget } from './swipeCards';
 import { habitCategoryBudget, habitCount, habitRows, isHabitDraft, syncHabitPayments } from './swipeV3';
+import { billsState, isEstimatedBillRow, isVNextDraft, parseReserve, syncBillPayments, vnextSaveProblem } from './planBills';
 import { MAX_PLAN_SPENDS, isValidPlanSpend, spendMinorFactor, spendsTotal } from './planSpend';
 import { STATEMENT_SCAN_SOURCE } from '../transactionSource';
 import { TXN_EXTERNAL_ID_PREFIX, isDuplicateTxnInsertError } from '../txnIdempotency';
@@ -58,12 +59,25 @@ export async function savePlan(
                 daysBetweenIso(today, draft.endDate) > 182 || parseMoneyInput(draft.balanceText, draft.currencyCode) < 0 || parseMoneyInput(draft.balanceText, draft.currencyCode) > 10_000_000) throw new Error('plan_save_failed');
             draft = { ...draft, payments: syncHabitPayments(draft, today), paymentsMode: 'added' };
         }
+        // vNext (lib/plan/planBills.ts): its bills are the answer; the dated rows
+        // are rebuilt here from them, at the one place that writes them, and the
+        // money kept outside the plan is its own field (never a budget).
+        const vnext = isVNextDraft(draft);
+        let vnextBillsUnknown = false;
+        if (vnext) {
+            if (vnextSaveProblem(draft, today) !== null) throw new Error('plan_save_failed');
+            draft = { ...draft, ...syncBillPayments(draft, today), budgetText: undefined, categoryBudget: undefined, buildBudget: false };
+            const state = billsState(draft.billsAnswer, draft.bills ?? [], today, draft.endDate, draft.currencyCode);
+            vnextBillsUnknown = state === 'partial' || state === 'unknown';
+        }
         // Locale-aware: "1.234,56" is 1234.56, not 1. An unparseable non-empty
         // balance means the draft is corrupt — never flush a guessed wallet.
         const balance = parseMoneyInput(draft.balanceText, draft.currencyCode);
         const budget = parsePlanBudget(draft.budgetText, balance, draft.currencyCode);
         if (budget === null) throw new Error('plan_save_failed');
-        const protectedAmount = moneyKeptAside(balance, budget);
+        const protectedAmount = vnext
+            ? parseReserve(draft.reserveText, balance, draft.currencyCode).amount
+            : moneyKeptAside(balance, budget);
         const days = daysBetweenIso(today, draft.endDate);
         if (!draft.balanceText.trim() || !Number.isFinite(balance) ||
             !planDate(draft.endDate) || !Number.isFinite(days) || days <= 0 ||
@@ -90,7 +104,8 @@ export async function savePlan(
         }
 
         const plan = computePlan({ today, balance, protectedAmount, endDate: draft.endDate,
-            dateMode: draft.dateMode, payments: draft.payments, paymentsMode: draft.paymentsMode });
+            dateMode: draft.dateMode, payments: draft.payments, paymentsMode: draft.paymentsMode,
+            ...(vnext ? { currencyCode: draft.currencyCode } : {}) });
         // The swipe variant (lib/plan/swipeCards.ts) never builds a budget on
         // screen: its category lines are whatever the user said yes to, so
         // they are derived here, at the one place that writes them, and they
@@ -223,7 +238,13 @@ export async function savePlan(
             // window: dated at the payday, which is when the window ends, and marked as estimates
             // so every reader stops reserving them after that date (lib/plannedCashflows). A
             // statement row, or anything typed, is a dated commitment and stays one.
-            const estimate = isHabitDraft(draft) && isSwipeRow(p);
+            // vNext rows that rest on an estimated amount or an assumed date are
+            // estimates too (their id says so, never their name). They keep the
+            // date they were reserved on: an undated bill's rows are already
+            // dated at the end date by lib/plan/planBills. One already past (a
+            // draft resumed days later) is due now: Home drops an estimate the
+            // day after its date, and the reveal just counted it.
+            const estimate = (isHabitDraft(draft) && isSwipeRow(p)) || (vnext && isEstimatedBillRow(p));
             return {
                 user_id: userId,
                 origin_key: `${estimate ? ESTIMATE_ORIGIN_PREFIX : 'weekly-plan:'}${p.id}`,
@@ -232,7 +253,7 @@ export async function savePlan(
                 currency_code: draft.currencyCode,
                 direction: 'expense',
                 source: p.kind,
-                due_date: estimate ? draft.endDate : p.due,
+                due_date: estimate && !vnext ? draft.endDate : estimate && p.due < today ? today : p.due,
                 status: 'planned',
             };
         });
@@ -264,8 +285,14 @@ export async function savePlan(
             })), { onConflict: 'user_id,category_name' });
         if (categoriesError) throw categoriesError;
 
+        const savedAt = new Date().toISOString();
         await savePlanHomeToServer({ userId, endDate: draft.endDate, dateMode: draft.dateMode,
-            paymentsMode: draft.paymentsMode, protectedAmount, savedAt: new Date().toISOString() });
+            paymentsMode: draft.paymentsMode, protectedAmount, savedAt,
+            ...(vnext ? {
+                flow: 'vnext' as const, billsUnknown: vnextBillsUnknown, openingBalance: balance,
+                // Never later than the save (a clock moved back, or a stale stamp).
+                openingBalanceAt: draft.balanceAt && draft.balanceAt < savedAt ? draft.balanceAt : savedAt,
+            } : {}) });
 
         // Completion comes last, after every commitment and the Home metadata are saved.
         // ── Profile ───────────────────────────────────────────────────────

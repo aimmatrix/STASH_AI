@@ -557,6 +557,7 @@
             "statement_import_offer",
             "statement_switch",
             "stash_pet",
+            "first_use",
             "unknown"
           ]
         },
@@ -903,6 +904,7 @@
             "statement_import_offer",
             "statement_switch",
             "stash_pet",
+            "first_use",
             "unknown"
           ]
         },
@@ -932,6 +934,7 @@
             "plan_checkin",
             "scanner",
             "first_wins",
+            "first_use",
             "audit",
             "unknown"
           ]
@@ -3389,6 +3392,7 @@
         "statement_import_offer",
         "statement_switch",
         "stash_pet",
+        "first_use",
         "unknown"
       ]
     },
