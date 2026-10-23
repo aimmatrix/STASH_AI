@@ -89,6 +89,12 @@ interface FeatureFlags {
      * STASH_SWIPE_ONBOARDING=0 for a Questions rollback. Existing drafts
      * always resume their recorded variant. */
     swipeOnboarding: boolean;
+    /** Seven-day access pilot surfaces (offer, banner, recap, expiry). Default
+     *  off; a bundle built with STASH_ACCESS_PILOT=1 shows them to accounts the
+     *  server has made pilot members. Not forced on in __DEV__: the simulator
+     *  shows what the bundle's users would see. Server switches are separate
+     *  (access_pilot_config) and are the authority. */
+    accessPilot: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -103,6 +109,7 @@ const DEFAULT_FLAGS: FeatureFlags = {
     offThesisFeatures: false,
     unprovenNav: false,
     swipeOnboarding: true,
+    accessPilot: false,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -130,6 +137,7 @@ function resolve(): FeatureFlags {
         unprovenNav: typeof raw.unprovenNav === 'boolean' ? raw.unprovenNav : DEFAULT_FLAGS.unprovenNav,
         swipeOnboarding:
             typeof raw.swipeOnboarding === 'boolean' ? raw.swipeOnboarding : DEFAULT_FLAGS.swipeOnboarding,
+        accessPilot: typeof raw.accessPilot === 'boolean' ? raw.accessPilot : DEFAULT_FLAGS.accessPilot,
     };
 }
 
@@ -207,4 +215,9 @@ export function isUnprovenNavEnabled(): boolean {
 // STASH_SWIPE_ONBOARDING=1; no __DEV__ force-on (see the flag's comment).
 export function isSwipeOnboardingEnabled(): boolean {
     return FLAGS.swipeOnboarding;
+}
+
+// Seven-day access pilot surfaces. Off by default; see the flag's comment.
+export function isAccessPilotEnabled(): boolean {
+    return FLAGS.accessPilot;
 }

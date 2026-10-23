@@ -296,6 +296,17 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     stash_gym: { stage: 'R enum', workout: 'R enum', meals_out: 'R int 0-200' },
     stash_bot_nudge_shown: { nudge: 'R enum', reaction: 'R enum' },
     stash_bot_nudge_tapped: { nudge: 'R enum', reaction: 'R enum' },
+    // Seven-day access pilot (docs/implementation/stash-experience/EXPERIMENT.md).
+    access_offer_viewed: { source: 'O code 40', arm: 'R enum', offer_status: 'R enum', terms_kind: 'R enum', arm_mismatch: 'O bool' },
+    access_start_result: { result: 'R enum', reason: 'O code 40', arm: 'R enum' },
+    access_gate_shown: { kind: 'R enum', phase: 'R enum', door: 'R enum', trigger: 'O code 40' },
+    access_subscribe_result: { result: 'R enum', arm: 'R enum', terms_kind: 'O enum', phase: 'O enum', error_code: 'O enum' },
+    access_recap_viewed: { phase: 'R enum', coverage: 'R enum', lines: 'O int 0-10' },
+    access_reminder_schedule: { outcome: 'R enum', phase: 'R enum' },
+    access_export_result: { outcome: 'R enum', phase: 'R enum' },
+    first_value_reached: { path: 'R enum', phase: 'R enum', minutes_since_access_start: 'O int 0-20160' },
+    meaningful_return: { action: 'R enum', phase: 'R enum', days_since_start: 'O int 0-400' },
+    finding_event: { finding_kind: 'O code 40', state: 'R enum', action_kind: 'O code 40' },
 };
 
 /** The enums §A.2/§A.3 spell out inline for one event (literal design values). */
@@ -403,6 +414,16 @@ describe('(a) catalogue integrity', () => {
             'stash_gym',
             'stash_bot_nudge_shown',
             'stash_bot_nudge_tapped',
+            'access_offer_viewed',
+            'access_start_result',
+            'access_gate_shown',
+            'access_subscribe_result',
+            'access_recap_viewed',
+            'access_reminder_schedule',
+            'access_export_result',
+            'first_value_reached',
+            'meaningful_return',
+            'finding_event',
         ]);
         expect(new Set(NAMES).size).toBe(NAMES.length);
     });

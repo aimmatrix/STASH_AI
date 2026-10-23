@@ -73,6 +73,9 @@ import { advanceSubscriptionIfMatch } from '../lib/subscriptionBilling';
 import { unnamedSpendMerchant } from '../lib/unnamedSpend';
 import { cacheCategory } from '../lib/merchantCategoryCache';
 import { useAuth } from '../context/AuthContext';
+import { useAccess } from '../context/accessValue';
+import { isAccessRequiredError } from '../lib/access/admissionWrites';
+import { currentOfflineLeaseId } from '../lib/access/accessClient';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
 import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
@@ -206,6 +209,9 @@ function suggestedCategory(name: string, recents: RecentMerchant[]): Promise<str
 export function QuickExpenseModal({ visible, onClose, suspended = false }: QuickExpenseModalProps) {
     const shown = visible && !suspended;
     const { user } = useAuth();
+    // Seven-day access pilot: new expenses need access for pilot members; the
+    // draft stays in this sheet when they don't have it (context/AccessContext).
+    const access = useAccess();
     // Custom name for the manual balance ("Wallet" until the user names it).
     const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
     const { currencySymbol, currencyCode } = useCurrency();
@@ -571,6 +577,15 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             saveTry?.result({ outcome: 'blocked', blockReason: 'no_session' });
             return;
         }
+        if (!access.requireAccess('coreWrite', 'quick_expense')) {
+            saveTry?.result({ outcome: 'blocked', blockReason: 'access_required' });
+            return;
+        }
+        // Rows queued while the free week runs carry its offline lease, so they
+        // still save once if they only reach the server after it ends (D4).
+        const accessAdmissionId = access.phase === 'active' || access.phase === 'ending_soon'
+            ? await currentOfflineLeaseId(user.id)
+            : null;
         const name = (line ? line.merchant : merchant).trim();
         const named = name.length > 0;
 
@@ -623,6 +638,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     type: 'expense',
                     created_at: loggedAtIso,
                     queued_at: new Date().toISOString(),
+                    ...(accessAdmissionId ? { access_admission_id: accessAdmissionId } : {}),
                     ...queueAnalytics('qe_offline', journey, inputMethod),
                 };
                 journey?.stage('saving_local');
@@ -683,6 +699,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 created_at: loggedAtIso,
                 queued_at: new Date().toISOString(),
                 ...(selectedBankAccountId ? { bank_account_id: selectedBankAccountId, account_currency: bankAccountCurrency } : {}),
+                ...(accessAdmissionId ? { access_admission_id: accessAdmissionId } : {}),
                 ...queueAnalytics('qe_write_ahead', journey, inputMethod),
             // Silent: this row is expected to leave again within moments, and the
             // pending banner must not flash for every online save.
@@ -907,6 +924,23 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 // re-running it would debit the account/wallet twice.
                 if (isDuplicateTxnInsertError(error, { sentExternalId: true })) {
                     await duplicateSave();
+                    return;
+                }
+                // Seven-day access pilot: the server says this account has no
+                // access now (this device was behind). The write-ahead copy stays
+                // on the phone — the flush completes it once if a lease covers
+                // it, otherwise it waits for access — and the person is shown
+                // the one way forward instead of a generic failure.
+                if (error && isAccessRequiredError(error)) {
+                    if (rowQueued) {
+                        announceQueued();
+                        Alert.alert(
+                            'Kept on your phone',
+                            `${expenseSnapshot.merchant} is saved on this phone and will be added to your records when your Stash Pro access is active.`,
+                        );
+                    }
+                    access.openSubscribe('quick_expense_refused');
+                    failedSave({ error_code: 'pro_required', error_status: 402 });
                     return;
                 }
                 if (error && isNetworkFailure(error) && await tryOfflineFallback()) return;

@@ -8,6 +8,7 @@ import Purchases, {
   PACKAGE_TYPE,
 } from 'react-native-purchases';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accessBlocks } from './access/accessGateRegistry';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { supabase } from './supabase';
@@ -751,6 +752,8 @@ export async function canUseAtlas(): Promise<{
   resetAt: Date | null;
   reason?: string;
 }> {
+  // Seven-day access pilot: a member without access has no free tier.
+  if (accessBlocks('premium')) return { allowed: false, used: 0, limit: 0, resetAt: null, reason: 'access_required' };
   const { isPro } = await getSubscriptionStatus();
   if (isPro) return { allowed: true, used: 0, limit: Infinity, resetAt: null };
 
@@ -851,6 +854,7 @@ export async function canUseSolonCall(): Promise<{
   isFreeCall: boolean;
   resetAt: Date | null;
 }> {
+  if (accessBlocks('premium')) return { allowed: false, isFreeCall: false, resetAt: null };
   const { isPro } = await getSubscriptionStatus();
   if (isPro) return { allowed: true, isFreeCall: false, resetAt: null };
 
@@ -1204,6 +1208,8 @@ export const FREE_LIMITS = {
 // ─── Pot / Goal creation guards ──────────────────────────────────────────────
 
 export async function canCreatePot(userId: string): Promise<boolean> {
+  // Seven-day access pilot: a member without access starts or subscribes first.
+  if (accessBlocks('coreWrite')) return false;
   const { isPro } = await getSubscriptionStatus();
   if (isPro) return true;
 
@@ -1219,6 +1225,7 @@ export async function canCreatePot(userId: string): Promise<boolean> {
 }
 
 export async function canCreateGoal(userId: string): Promise<boolean> {
+  if (accessBlocks('coreWrite')) return false;
   const { isPro } = await getSubscriptionStatus();
   if (isPro) return true;
 

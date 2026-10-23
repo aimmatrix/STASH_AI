@@ -25,6 +25,9 @@ import { HeroColorRow } from '../../components/HeroColorRow';
 import { NudgeBanner } from '../../components/NudgeBanner';
 import { StudentDiscountBanner } from '../../components/StudentDiscountBanner';
 import { PromoBanner } from '../../components/PromoBanner';
+import { AccessStatusBanner } from '../../components/access/AccessStatusBanner';
+import { useAccess } from '../../context/accessValue';
+import { isAccessRecapOpen } from '../../lib/access/accessPolicy';
 import { UpdateAvailableBanner } from '../../components/UpdateAvailableBanner';
 import { GiveawayEntryCard } from '../../components/giveaway/GiveawayEntryCard';
 import { GiveawayHomeCard } from '../../components/giveaway/GiveawayHomeCard';
@@ -571,6 +574,11 @@ export default function DashboardScreen() {
   // lock badge (→ paywall) instead of a "+" add badge for free users, mirroring
   // DashboardCustomizeModal's gating.
   const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
+  // Seven-day access pilot (context/AccessContext.tsx). Read through a ref in
+  // the prompt effects below so they do not re-run on every clock tick.
+  const access = useAccess();
+  const accessRef = useRef(access);
+  accessRef.current = access;
   const firstRunHeroBlocking = !user?.id || firstRunReadyUserId !== user.id;
 
   /** The top-goal card's `+` — same sheet the goals list opens. */
@@ -1481,6 +1489,10 @@ export default function DashboardScreen() {
         const today = new Date();
         const day = today.getDay(); // 0 = Sunday
         if (day !== 0 && day !== 1) return;
+        // The free week's own recap covers these days (N02): one recap, not two.
+        const a = accessRef.current;
+        if (a.grant && (a.phase === 'active' || a.phase === 'ending_soon' || a.phase === 'expired')
+            && isAccessRecapOpen(a.grant, a.serverNow())) return;
 
         // ISO week key so we only show once per week
         const d = new Date(today);
@@ -1503,6 +1515,26 @@ export default function DashboardScreen() {
       cancelled = true;
     };
   }, [recapUserId, data, hasBlockingDashboardModal, openWeeklyRecap, inQuietDays]);
+
+  // ── Free week offer (S01), once per account ───────────────────────────────
+  // An eligible account sees the offer once on arriving Home; after that the
+  // banner at the top is the way in. Waits for any other dashboard modal and
+  // is not stamped if it could not show, so it is never silently lost.
+  const accessPhase = access.phase;
+  useEffect(() => {
+    if (!user?.id || accessPhase !== 'eligible') return;
+    let cancelled = false;
+    const key = `access:offer-autoshown:v1:${user.id}`;
+    void AsyncStorage.getItem(key).catch(() => null).then(seen => {
+      if (seen || cancelled) return;
+      setTimeout(() => {
+        if (cancelled || hasBlockingDashboardModal() || accessRef.current.phase !== 'eligible') return;
+        void AsyncStorage.setItem(key, String(Date.now())).catch(() => {});
+        accessRef.current.openStart('home_first_visit');
+      }, 900);
+    });
+    return () => { cancelled = true; };
+  }, [user?.id, accessPhase, hasBlockingDashboardModal]);
 
   // ── "Roast Me" one-time invite ─────────────────────────────────────────────
   //
@@ -3351,10 +3383,12 @@ export default function DashboardScreen() {
               // Focused Home: the Pro banner is the one optional status item.
               // Measured so the Plan Pro card and the tip's upgrade line yield.
               <View collapsable={false} onLayout={(e) => handleProBannerLayout(e.nativeEvent.layout.height)}>
+                <AccessStatusBanner />
                 <PromoBanner />
               </View>
             ) : (
               <>
+                <AccessStatusBanner />
                 <PromoBanner />
                 {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
               </>

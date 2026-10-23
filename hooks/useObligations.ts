@@ -9,6 +9,7 @@
 //     `obligation_monthly_needed`) returns per-row monthly contribution from
 //     billing frequency + due date.
 
+import { accessBlocks, openAccessFor } from '../lib/access/accessGateRegistry';
 import { useCallback, useEffect, useState } from 'react';
 import {
     cancelObligationReminders,
@@ -227,6 +228,11 @@ export function useObligations(): UseObligationsResult {
     const refetch = useCallback(() => fetchData(true), [fetchData]);
 
     const createObligation = useCallback(async (input: CreateObligationInput): Promise<Obligation | null> => {
+        // Seven-day access pilot: new bills need access for members; the form keeps its values.
+        if (accessBlocks('coreWrite')) {
+            openAccessFor('obligation_create');
+            return null;
+        }
         try {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) throw new Error('Not signed in');
