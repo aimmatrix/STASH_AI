@@ -75,5 +75,58 @@ Format: question → evidence → chosen behaviour → rejected alternative → 
   `starts_enabled` (grant starts), `enforcement_enabled` (server write refusal for expired/pre-start members) and
   `experiment_enabled` (arm assignment). Check constraints refuse enrollment without a policy start instant and an
   experiment without both arm products. Turning `starts_enabled` off also stops enforcement for members who have not
-  started (they cannot start, so they must not be locked). Defaults: everything off.
+  started (they cannot start, so they must not be locked). Defaults: enrollment, enforcement and experiment off;
+  `starts_enabled` on, which is inert while nobody can become a member.
 - **Verification.** DB suite covers each switch; RELEASE-HANDOFF lists the operator statements in prose.
+
+## D7 — Starting the free week when the store price cannot be loaded
+
+- **Question.** BUILD-BRIEF §8 S01: "config/product lookup failure must not enroll a person into commercial terms
+  the app cannot explain".
+- **Chosen.** Starting the week stays possible when the post-week price cannot be loaded, because starting commits
+  the person to nothing commercial: no store purchase, no card, no renewal (P02). The screen says so plainly ("The
+  price after your free week couldn't load. You'll see it, and choose, before anything is charged.") and offers a
+  retry. Any purchase later re-reads the store terms and requires a deliberate tap on the terms shown (S08,
+  `termsChanged`). No price is ever assumed or substituted.
+- **Rejected.** Blocking the start until the price loads — it would hold back a free, no-commitment benefit over a
+  store outage, and the brief's concern (an unexplained commercial term) cannot arise because none is taken on.
+- **Verification.** U:accessOffer (unavailable states); SIM:s01-offer-terms-unavailable.
+
+## D8 — Bill reserve on the charge day (F08 / M04)
+
+- **Question.** The isolated reserve invariant (£400, one unpaid £100 bill → £300 before and after payment) failed in
+  the canonical engine: on the due day, a logged payment and the not-yet-advanced bill were both deducted (£200).
+- **Evidence.** `lib/safeToSpend.ts` reserved every bill due within the horizon including today, and separately
+  counted today's matched subscription charge.
+- **Chosen.** `sumUpcomingBills` skips an occurrence that has a matching posted charge dated today
+  (`settledToday`, tolerance 2 days on the scheduled day, matched by merchant/amount through the existing tracked
+  charge matcher). An unpaid bill due today stays reserved; a same-merchant purchase on another day does not release
+  it.
+- **Rejected.** Changing the reserve formula itself or advancing bill rows client-side.
+- **Known gap.** The server mirror `cashflow-summary` lacks the same charge-day matching (pre-existing divergence);
+  RELEASE-HANDOFF §8.
+- **Verification.** U:accessFinancialInvariants (6 money cases, stretch and budget modes).
+
+## D9 — Retaining an email hash after deletion
+
+- **Question.** D5 keeps a SHA-256 of the canonical email so a deleted-and-recreated account cannot claim a second
+  week. That is personal data kept after deletion.
+- **Chosen.** Keep only the hash (never the address), only for accounts that actually started a week, for at most
+  400 days from the start (`prune_access_pilot_evidence(400)`, minimum 30, service role), then null it. Disclosed in
+  the draft privacy wording with legitimate interest (preventing misuse of the offer) as the basis. Scheduling the
+  prune job is a release prerequisite owned by the operator.
+- **Rejected.** Device fingerprinting (brief §7 forbids invasive fingerprinting); keeping the raw email.
+- **Verification.** DB#10 (deleted account cannot start again); DB#11 (hash cleared only after the window, 30-day floor, service role only).
+
+## D10 — A 402 for someone the store already calls Pro
+
+- **Question.** In the seconds between a store purchase and the webhook updating `profiles`, the database enforces a
+  paying member (B08: "no paid user forced to repurchase").
+- **Chosen.** Edge: `isCoreAccessEnforced` takes the caller's `reconcileProEntitlement` and asks RevenueCat before
+  refusing (a Pro answer also backfills `profiles`). Client: `refusalAction(phase)` — when the store says Pro the
+  app awaits `sync-entitlement` and resends the kept rows instead of opening Subscribe; the row is kept on the phone
+  meanwhile.
+- **Rejected.** Trusting the client's store answer in the database (spoofable).
+- **Cost.** One RevenueCat REST call per refused edge request of an enforced member (bounded by user actions).
+- **Verification.** U:accessGateEdge, U:accessPolicy (B08).
+

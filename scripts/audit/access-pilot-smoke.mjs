@@ -94,7 +94,7 @@ try {
   let st = await prepare(1);
   assert.equal(st.eligibility, 'enrollment_closed');
   assert.equal((await one(owner('select count(*)::int n from public.access_pilot_members'))).n, 0);
-  check('P10 defaults: config row exists, every switch off; an offer view enrols nobody');
+  check('P10 defaults: config row exists; enrollment, enforcement and experiment off (starts on, inert without members); an offer view enrols nobody');
 
   await assert.rejects(setConfig({ enrollment_enabled: true }), /access_pilot_enrollment_needs_cutoff/);
   await assert.rejects(setConfig({ experiment_enabled: true }), /access_pilot_experiment_needs_products/);
@@ -224,6 +224,20 @@ try {
   await makeUser(41, { email: 'firstlast@gmail.com' });
   assert.equal((await prepare(41)).eligibility, 'already_used');
   check('D5/E07 deleted account: member + grant kept pseudonymously; same canonical mailbox cannot start another week');
+
+  // ── D9 email-hash retention: cleared after the window, never early ────
+  await owner("update public.access_grants set started_at = now() - interval '401 days', ends_at = now() - interval '394 days' where user_id is null");
+  await denied(user(41, 'select public.prune_access_pilot_evidence(400)'));
+  let pruned = await one(service('select public.prune_access_pilot_evidence(400) as r'));
+  assert.equal(pruned.r.hashes_cleared, 1);
+  assert.equal((await one(owner('select count(*)::int n from public.access_grants where user_id is null and email_hash is not null'))).n, 0);
+  const recentHashes = (await one(owner('select count(*)::int n from public.access_grants where email_hash is not null'))).n;
+  assert.ok(recentHashes >= 1);
+  // A shorter window is floored at 30 days: this week's hashes survive.
+  pruned = await one(service('select public.prune_access_pilot_evidence(0) as r'));
+  assert.equal(pruned.r.hashes_cleared, 0);
+  assert.equal((await one(owner('select count(*)::int n from public.access_grants where email_hash is not null'))).n, recentHashes);
+  check('D9 email hash cleared only after the retention window (service role only, 30-day floor); recent hashes kept');
 
   // ── A23 pause: enrollment off, starts off ─────────────────────────────
   await makeUser(50); await makeUser(51);
