@@ -7,6 +7,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { GoogleGenerativeAI } from 'npm:@google/generative-ai';
 import { PDFDocument } from 'npm:pdf-lib@1.17.1';
 import { reconcileProEntitlement } from '../_shared/auth.ts';
+import { accessRequiredResponse, isCoreAccessEnforced } from '../_shared/accessGate.ts';
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
 import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
 import {
@@ -1613,6 +1614,11 @@ Deno.serve(async (req: Request) => {
                 getCorsHeaders(req),
             );
             if (rateLimited) return rateLimited;
+
+            // Seven-day access pilot: an enforced member gets no free statement scan.
+            if (!isAnonymousUser && await isCoreAccessEnforced(serviceClient, userId)) {
+                return accessRequiredResponse(getCorsHeaders(req));
+            }
 
             // Anonymous sessions are minted per onboarding attempt, so a
             // per-uid bucket alone resets on every sign-in and the free-scan

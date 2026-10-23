@@ -7,6 +7,7 @@ import { parseShoppingPlan, resolveShoppingContext, SHOPPING_MAX_ITEMS, type Sho
 // eslint-disable-next-line import/no-unresolved
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { accessRequiredResponse, isCoreAccessEnforced } from '../_shared/accessGate.ts';
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
 import { clientIpFrom, deriveIpSalt, hashIpForRateLimit, rateLimitKeyForIp } from '../_shared/clientIp.ts';
 import { buildFreeScanReport, hashScanImages, parseScanRequestId, scanOutcomeToHttp, type FreeScanReport } from '../_shared/freeScanRequest.ts';
@@ -621,6 +622,14 @@ Deno.serve(async (req: Request) => {
             getCorsHeaders(req),
         );
         if (rateLimited) return rateLimited;
+
+        // Seven-day access pilot: a member whose free week ended (or who has
+        // not started it) and holds no other entitlement gets no free tier.
+        // Every action here is AI analysis or a scan; the app routes them to
+        // the subscribe screen first, so this answers direct callers.
+        if (await isCoreAccessEnforced(authContext.serviceClient, authContext.user.id)) {
+            return accessRequiredResponse(getCorsHeaders(req));
+        }
 
         // Server-side gate: every action must be explicitly allow-listed.
         // Pro actions require an active entitlement (the client gate is UX

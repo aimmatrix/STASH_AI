@@ -18,6 +18,7 @@ import {
     sandboxAllowedFor,
     type RevenueCatState,
 } from './revenueCatState.ts';
+import { ACCESS_REQUIRED, isCoreAccessEnforced } from './accessGate.ts';
 
 export interface AuthContext {
     user: User;
@@ -349,6 +350,10 @@ export async function requireSolonVoiceAccess(req: Request): Promise<AuthContext
 
     // Pro (incl. fresh-trial RevenueCat fallback) → always allowed.
     if (await reconcileProEntitlement(ctx.serviceClient, ctx.user.id)) return ctx;
+    // Seven-day access pilot: an expired/not-started member has no free call.
+    if (await isCoreAccessEnforced(ctx.serviceClient, ctx.user.id)) {
+        throw new AuthError(402, ACCESS_REQUIRED);
+    }
 
     const { data: profile } = await ctx.serviceClient
         .from('profiles')
