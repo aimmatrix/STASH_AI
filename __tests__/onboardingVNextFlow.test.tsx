@@ -166,8 +166,10 @@ describe('(b) the journey', () => {
         expect(ui.getByText('Enter how much you have. 0 is fine.')).toBeTruthy();
         fireEvent.changeText(ui.getByTestId('vnext-balance'), '500');
         await flush();
-        // The plan picture speaks its labels as one element (its legend is hidden from screen readers).
-        expect(ui.getByTestId('vnext-money-shape').props.accessibilityLabel).toBe(`Available now ${money(500)}`);
+        expect(ui.queryByText('Enter how much you have. 0 is fine.')).toBeNull();
+        // The less common cases wait behind one row until asked for.
+        expect(ui.getByText('More options')).toBeTruthy();
+        expect(ui.queryByTestId('vnext-overdrawn')).toBeNull();
         fireEvent.press(ui.getByText('Choose my date'));
 
         // Date: nothing is pre-chosen; "I don't know yet" names a chosen period.
@@ -176,8 +178,8 @@ describe('(b) the journey', () => {
         fireEvent.press(ui.getByTestId('vnext-date-unknown'));
         await flush();
         expect(ui.getByText('A period you chose, not a payday.')).toBeTruthy();
-        // 500 over 28 days, floored to the penny.
-        expect(ui.getByText(`Before bills: about ${money(17.85)} a day`)).toBeTruthy();
+        // One number, once: no "before bills" preview before the plan.
+        expect(ui.queryByText(/Before bills: about/)).toBeNull();
         fireEvent.press(ui.getByText('Add upcoming bills'));
 
         // Bills: zero rows is unanswered until "Nothing due" is chosen.
@@ -208,7 +210,7 @@ describe('(b) the journey', () => {
         expect(bill).toMatchObject({ kind: 'rent', amount: null });
         fireEvent.changeText(ui.getByTestId(`vnext-bill-amount-${bill!.id}`), '200');
         await flush();
-        expect(ui.getByText("We'll include rent before working out spending money.")).toBeTruthy();
+        expect(ui.getByTestId('vnext-bills-set-aside').props.children).toBe(`${money(200)} set aside for bills`);
         fireEvent.press(ui.getByText('See my plan'));
         await waitFor(() => expect(ui.getByText('Estimated daily spending')).toBeTruthy());
         // 500 − 200 over 10 days.
@@ -221,7 +223,9 @@ describe('(b) the journey', () => {
         const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
         await waitFor(() => expect(ui.getByText('Your daily spending plan')).toBeTruthy());
         fireEvent.press(ui.getByTestId('vnext-back'));
-        await waitFor(() => expect(ui.getByTestId('vnext-kind-rent')).toBeTruthy());
+        // Rent is listed as its bill now, so its Add row is gone.
+        await waitFor(() => expect(ui.getByTestId('vnext-bill-bill-rent')).toBeTruthy());
+        expect(ui.queryByTestId('vnext-kind-rent')).toBeNull();
         expect(await stored()).toMatchObject({ balanceText: '500', billsAnswer: 'listed', bills: [rent()] });
     });
 

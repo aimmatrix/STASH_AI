@@ -1620,6 +1620,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                         summary: <VNextSaveSummary outcome={vOutcome} endDate={draft.endDate} today={today} language={draft.languageCode} currencySymbol={draft.currencySymbol} />,
                         draftKept,
                         offline: !isOnline,
+                        askName: false,
                     } : {})}
                 />
             ) : null}

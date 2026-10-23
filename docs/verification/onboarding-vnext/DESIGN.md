@@ -58,3 +58,7 @@ Full copy lives in `constants/i18n/onboardingVNextStrings.ts` (all eight languag
 
 - **Save screen:** Apple/Google/email are three equal provider buttons by platform rules; the footer's one primary action appears only in states that have one (signed-in save, retry). Unchanged from the existing screen.
 - **Home:** the Plan Pro card ("Keep your plan current with Pro") stays above the hero; the first-use card sits in the next-step slot below the hero with the only filled button in that card. The Pro card's own button is outlined/secondary, so the money task stays dominant without hiding Pro.
+
+## Calmer pass (D16, 23 Oct)
+
+The tables above describe the first candidate. After D16, the visible differences are as follows. There's no ambient glow. Money shows one underlined amount plus a "More options" row, and has no bar. Date has no "Before bills" preview, and the chosen date sits above the button. Bills is one list of bill rows and "Add" rows, with "{amount} set aside for bills" underneath. The plan screen shows the number, date, estimate note and bar, with the sum and edits in How it's worked out. Save has no name field in vNext. The Home card's title is "Add what you've spent". Approved canvas: https://claude.ai/artifact/QitfbkPWGQHPLjGJg5Kshk.

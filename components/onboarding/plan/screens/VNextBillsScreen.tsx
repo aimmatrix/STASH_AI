@@ -22,7 +22,6 @@ import {
     BILL_KIND_LABEL,
     BILL_MAX_AMOUNT,
     addMonthsClamped,
-    billIdOfRow,
     billLines,
     emptyBill,
     typicalBillAmount,
@@ -32,30 +31,21 @@ import {
     type PlanBill,
     type PlanOutcome,
 } from '../../../../lib/plan/planBills';
-import { daysBetweenIso, formatDayMonth } from '../../../../lib/plan/planMath';
+import { formatDayMonth } from '../../../../lib/plan/planMath';
 import { habitPaymentCount } from '../../../../lib/plan/swipeV3';
 import { parseMoneyInput } from '../../../../lib/parseMoneyInput';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
 import { TextInput } from '../../../TextInput';
 import { Disclosure } from '../../../ui/Disclosure';
-import { AMBER_TEXT } from '../ui/Alert';
+import { AMBER_LINE, AMBER_TEXT } from '../ui/Alert';
 import { PlanButton } from '../ui/PlanFooter';
-import { PlanShape } from '../ui/PlanShape';
 import { StageHeader, useFocusOnMount } from '../ui/StageHeader';
 import { formatMoney, t, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 import { VFrame, vnextStyles } from './VNextScreens';
 
 const KIND_ICON: Record<BillKind, typeof Home> = { rent: Home, bills: Zap, subscriptions: Repeat, other: Receipt };
-
-/** One factual line after a bill gains an amount: what the plan will now do. */
-const INCLUDE_LINE: Record<BillKind, string> = {
-    rent: "We'll include rent before working out spending money.",
-    bills: "We'll include bills before working out spending money.",
-    subscriptions: "We'll include subscriptions before working out spending money.",
-    other: "We'll include this payment before working out spending money.",
-};
 
 export interface VNextBillsProps {
     today: string;
@@ -87,13 +77,12 @@ export function VNextBillsScreen({
     const [open, setOpen] = React.useState<string | null>(null);
     const [texts, setTexts] = React.useState<Record<string, string>>({});
     const [invalid, setInvalid] = React.useState<Record<string, boolean>>({});
-    const [feedback, setFeedback] = React.useState<string | null>(null);
     const [attempted, setAttempted] = React.useState(false);
     const [justAdded, setJustAdded] = React.useState<string | null>(null);
     const headingRef = React.useRef<React.ElementRef<typeof Text>>(null);
     useFocusOnMount(headingRef);
-    // Two tiles a row break words mid-way at the largest text sizes; one a row there.
-    const oneTileARow = useWindowDimensions().fontScale > 1.5;
+    // At the largest text sizes an Add row's label and "Add" stack instead of squeezing.
+    const stackedRows = useWindowDimensions().fontScale > 1.5;
 
     const lines = billLines(bills, today, endDate, currencyCode);
     const anyInvalid = bills.some((b) => invalid[b.id]);
@@ -110,13 +99,11 @@ export function VNextBillsScreen({
         onChange([...bills, bill], 'listed');
         setOpen(bill.id);
         setJustAdded(bill.id);
-        setFeedback(null);
     };
     const remove = (id: string) => {
         const next = bills.filter((b) => b.id !== id);
         onChange(next, next.length ? 'listed' : null);
         setOpen(null);
-        setFeedback(null);
     };
     const setAmountText = (bill: PlanBill, raw: string) => {
         setTexts((prev) => ({ ...prev, [bill.id]: raw }));
@@ -130,12 +117,7 @@ export function VNextBillsScreen({
         setInvalid((prev) => ({ ...prev, [bill.id]: !ok }));
         if (!ok) return; // Keep the last good amount; the error says what to fix.
         update(bill.id, { amount: n, amountBasis: 'entered' });
-        setFeedback(t(INCLUDE_LINE[bill.kind]));
     };
-
-    const shapeTicks = outcome.payments
-        .filter((row) => !lines.some((line) => line.assumedDate && line.bill.id === billIdOfRow(row)))
-        .map((row) => (outcome.days > 0 ? Math.max(0, daysBetweenIso(today, row.due)) / outcome.days : 0));
 
     return (
         <VFrame
@@ -158,73 +140,67 @@ export function VNextBillsScreen({
                 <Text style={vnextStyles.lead}>Only what’s still to pay. Anything already gone out is in your balance.</Text>
             </View>
 
-            <View style={s.tiles}>
-                {BILL_KINDS.map((kind) => {
-                    const Icon = KIND_ICON[kind];
-                    const has = kind !== 'other' && bills.some((b) => b.kind === kind);
-                    return (
-                        <Pressable
-                            key={kind}
-                            style={[s.tile, oneTileARow && s.tileFull, has && s.tileOn]}
-                            onPress={() => addKind(kind)}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected: has }}
-                            accessibilityLabel={t(BILL_KIND_LABEL[kind])}
-                            testID={`vnext-kind-${kind}`}
-                        >
-                            <Icon size={20} color={has ? accent.light : textToken.secondary} />
-                            <Text style={[p.labelPrimary, p.rowFill, s.tileText]} maxFontSizeMultiplier={2}>{BILL_KIND_LABEL[kind]}</Text>
-                            {has ? <Check size={16} color={accent.light} /> : null}
-                        </Pressable>
-                    );
-                })}
+            {/* One list: each kind is either its bill (tap to edit) or an "Add" row. */}
+            <View style={[p.card, s.list]}>
+                <View style={s.listInner}>
+                    {BILL_KINDS.map((kind) => {
+                        const ofKind = lines.filter((line) => line.bill.kind === kind);
+                        const canAdd = kind === 'other' || ofKind.length === 0;
+                        return (
+                            <React.Fragment key={kind}>
+                                {ofKind.map((line) => (
+                                    <BillEditor
+                                        key={line.bill.id}
+                                        line={line}
+                                        today={today}
+                                        endDate={endDate}
+                                        endShort={endShort}
+                                        language={language}
+                                        currencySymbol={currencySymbol}
+                                        currencyCode={currencyCode}
+                                        money={money}
+                                        expanded={open === line.bill.id}
+                                        autoFocus={justAdded === line.bill.id}
+                                        text={texts[line.bill.id] ?? (line.bill.amount === null ? '' : String(line.bill.amount))}
+                                        invalid={!!invalid[line.bill.id]}
+                                        onToggle={() => { setOpen(open === line.bill.id ? null : line.bill.id); setJustAdded(null); }}
+                                        onAmountText={(raw) => setAmountText(line.bill, raw)}
+                                        onUseTypical={(amount) => {
+                                            setTexts((prev) => ({ ...prev, [line.bill.id]: String(amount) }));
+                                            setInvalid((prev) => ({ ...prev, [line.bill.id]: false }));
+                                            update(line.bill.id, { amount, amountBasis: 'estimate' });
+                                        }}
+                                        onName={(name) => update(line.bill.id, { name })}
+                                        onPickDue={() => onPickDue(line.bill.id)}
+                                        onClearDue={() => update(line.bill.id, { due: null, dueBasis: null })}
+                                        onRepeat={(on) => update(line.bill.id, { repeat: on ? 'monthly' : 'once' })}
+                                        onRemove={() => remove(line.bill.id)}
+                                    />
+                                ))}
+                                {canAdd ? (
+                                    <AddRow
+                                        kind={kind}
+                                        label={kind === 'other' && ofKind.length > 0 ? 'Add another payment' : BILL_KIND_LABEL[kind]}
+                                        oneLine={!stackedRows}
+                                        onPress={() => addKind(kind)}
+                                    />
+                                ) : null}
+                            </React.Fragment>
+                        );
+                    })}
+                </View>
             </View>
 
-            {bills.length > 0 ? (
-                <View style={[p.card, s.list]}>
-                    {/* Each Disclosure draws a divider above itself; the card's edge hides the first. */}
-                    <View style={s.listInner}>
-                        {lines.map((line) => (
-                            <BillEditor
-                                key={line.bill.id}
-                                line={line}
-                                today={today}
-                                endDate={endDate}
-                                endShort={endShort}
-                                language={language}
-                                currencySymbol={currencySymbol}
-                                currencyCode={currencyCode}
-                                money={money}
-                                expanded={open === line.bill.id}
-                                autoFocus={justAdded === line.bill.id}
-                                text={texts[line.bill.id] ?? (line.bill.amount === null ? '' : String(line.bill.amount))}
-                                invalid={!!invalid[line.bill.id]}
-                                onToggle={() => { setOpen(open === line.bill.id ? null : line.bill.id); setJustAdded(null); }}
-                                onAmountText={(raw) => setAmountText(line.bill, raw)}
-                                onUseTypical={(amount) => {
-                                    setTexts((prev) => ({ ...prev, [line.bill.id]: String(amount) }));
-                                    setInvalid((prev) => ({ ...prev, [line.bill.id]: false }));
-                                    update(line.bill.id, { amount, amountBasis: 'estimate' });
-                                    setFeedback(t(INCLUDE_LINE[line.bill.kind]));
-                                }}
-                                onName={(name) => update(line.bill.id, { name })}
-                                onPickDue={() => onPickDue(line.bill.id)}
-                                onClearDue={() => update(line.bill.id, { due: null, dueBasis: null })}
-                                onRepeat={(on) => update(line.bill.id, { repeat: on ? 'monthly' : 'once' })}
-                                onRemove={() => remove(line.bill.id)}
-                            />
-                        ))}
-                    </View>
+            {outcome.billsCounted > 0 ? (
+                <View style={s.setAside} accessibilityLiveRegion="polite">
+                    <View style={s.setAsideSwatch} />
+                    <Text style={[p.label, p.rowFill]} translate={false} testID="vnext-bills-set-aside">
+                        {tf('{amount} set aside for bills', { '{amount}': money(outcome.billsCounted) })}
+                    </Text>
                 </View>
             ) : null}
 
-            {feedback ? <Text style={s.feedback} translate={false} accessibilityLiveRegion="polite">{feedback}</Text> : null}
-
-            {bills.length > 0 ? (
-                <Pressable onPress={() => addKind('other')} style={s.quiet} accessibilityRole="button" accessibilityLabel="Add another payment">
-                    <Text style={p.labelAccent}>Add another payment</Text>
-                </Pressable>
-            ) : (
+            {bills.length > 0 ? null : (
                 <View style={p.stack8}>
                     <Pressable
                         style={[s.choice, billsAnswer === 'none' && s.choiceOn]}
@@ -245,21 +221,6 @@ export function VNextBillsScreen({
                 </View>
             )}
 
-            {outcome.balance !== null ? (
-                <PlanShape
-                    variant="plan"
-                    balance={outcome.balance}
-                    reserve={outcome.reserve}
-                    // Unanswered or not-yet-priced is not zero: no Bills row until an
-                    // amount counts, or Nothing due makes zero true.
-                    bills={outcome.billsCounted > 0 || billsAnswer === 'none' ? outcome.billsCounted : null}
-                    currencySymbol={currencySymbol}
-                    language={language}
-                    timeline={{ startLabel: t('Today'), endLabel: endShort, hasEnd: true, ticks: shapeTicks, amber: outcome.kind === 'shortfall' }}
-                    testID="vnext-bills-shape"
-                />
-            ) : null}
-
             {onFindFromStatement ? (
                 <Pressable onPress={onFindFromStatement} style={s.statement} accessibilityRole="button" accessibilityLabel="Find bills from a statement">
                     <Text style={p.labelAccent}>Find bills from a statement</Text>
@@ -269,6 +230,28 @@ export function VNextBillsScreen({
                 </Pressable>
             ) : null}
         </VFrame>
+    );
+}
+
+/* --------------------------------------------------------- an Add row */
+
+/** A kind with no bill yet: one tappable row that adds it and opens its editor. */
+function AddRow({ kind, label, oneLine, onPress }: { kind: BillKind; label: string; oneLine: boolean; onPress: () => void }) {
+    const Icon = KIND_ICON[kind];
+    return (
+        <Pressable
+            style={[s.addRow, !oneLine && s.addRowStacked]}
+            onPress={onPress}
+            accessibilityRole="button"
+            accessibilityLabel={`${t(label)}, ${t('Add')}`}
+            testID={`vnext-kind-${kind}`}
+        >
+            <View style={s.addIcon}>
+                <Icon size={18} color={textToken.secondary} />
+            </View>
+            <Text style={[p.labelPrimary, p.rowFill, s.addText]} maxFontSizeMultiplier={2}>{label}</Text>
+            <Text style={p.labelAccent} maxFontSizeMultiplier={2}>Add</Text>
+        </Pressable>
     );
 }
 
@@ -417,15 +400,17 @@ function BillEditor({
 }
 
 const s = StyleSheet.create({
-    tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-    tile: {
-        flexGrow: 1, flexBasis: '45%', minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10,
-        paddingHorizontal: 14, borderRadius: 16, borderWidth: 1, borderColor: border.hairline, backgroundColor: surface.card,
+    // Same divider as a Disclosure row, so bills and Add rows read as one list.
+    addRow: {
+        minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 12,
+        borderTopWidth: 1, borderTopColor: border.hairline,
     },
-    tileFull: { flexBasis: '100%' },
-    // No fixed lineHeight: it would scale past the capped font and leave a tall, top-heavy tile.
-    tileText: { lineHeight: undefined },
-    tileOn: { borderColor: 'rgba(16,185,129,0.45)', backgroundColor: accent.wash },
+    addRowStacked: { flexWrap: 'wrap', paddingVertical: 8 },
+    addIcon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: surface.subtle },
+    // No fixed lineHeight: it would scale past the capped font and leave a tall, top-heavy row.
+    addText: { lineHeight: undefined },
+    setAside: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    setAsideSwatch: { width: 10, height: 10, borderRadius: 3, backgroundColor: AMBER_LINE },
     list: { paddingHorizontal: 14, overflow: 'hidden' },
     listInner: { marginTop: -1 },
     billRow: {},
@@ -440,7 +425,6 @@ const s = StyleSheet.create({
         borderRadius: 16, borderWidth: 1, borderColor: border.hairline, backgroundColor: surface.card,
     },
     choiceOn: { borderColor: 'rgba(16,185,129,0.45)', backgroundColor: accent.wash },
-    feedback: { fontSize: 15, lineHeight: 22, color: accent.light },
     amber: { fontSize: 14, lineHeight: 20, color: AMBER_TEXT },
     statement: { gap: 4, paddingVertical: 8, minHeight: 44 },
 });

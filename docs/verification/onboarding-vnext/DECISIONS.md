@@ -99,3 +99,19 @@ Also from the final native pass:
 - The stage header mirrors in Arabic: Back on the right, pointing right.
 
 (Further decisions appended as the build proceeds.)
+
+## D16 — Calmer visual pass (23 Oct, after the first commit)
+
+**Problem.** Ammad found the screens "too much on the eyes": every screen had extra lines, cards and a second picture of the same numbers.
+**Evidence.** Design canvas approved in chat ("Looks good"): https://claude.ai/artifact/QitfbkPWGQHPLjGJg5Kshk, checked against `docs/design/PRINCIPLES.md`.
+**Chosen behavior.** Same flow, data and maths; fewer things on each screen:
+- Flat navy background (no ambient glow); headings 30/36 weight 700.
+- Welcome: "No bank connection needed." becomes a small tick line under the button.
+- Money: one underlined amount (no box, no bar). Overdrawn, Add up my accounts and money kept outside sit inside one "More options" disclosure, which opens itself for a draft that uses them. The double-count line is gone; the first-use scan already asks about it.
+- Date: no "Before bills" daily preview and no bar. The chosen date and "I don't know yet" are pinned above the button.
+- Bills: one list. Each kind is its bill (tap to edit, as before) or an "Add" row; "Add another payment" is the last row once an Other payment exists. The per-bill "We'll include…" line and the bar are replaced by one "{amount} set aside for bills" line.
+- Plan: number, date, one estimate note and one bar with its labels side by side. The sum table, "not a guarantee" line and the edit rows moved into How it's worked out (which already had the sum and edits).
+- Save: no name field in vNext (`askName: false`); the swipe flow keeps it.
+- Home card: title "Add what you've spent" so it no longer repeats the button; the free-scan count sits beside "Enter an expense instead".
+**Kept deliberately.** The Pro card on Home (workflow rule: eligible users' Pro CTA stays near the top), the Have a code? row on Save, and the existing heading copy (already translated in eight languages).
+**Verification.** tsc 0; eslint 0 errors; onboarding suites 1 423/1 423; full jest fails only `storeBilledI18n` (pre-existing on base). Native: iPhone 17 sim, screenshots `screenshots/clean-*.png`.

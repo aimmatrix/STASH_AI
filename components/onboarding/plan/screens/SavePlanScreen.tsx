@@ -131,6 +131,8 @@ export interface SavePlanScreenProps {
     draftKept?: boolean;
     /** No connection: said once above the sign-in choices, which would fail. */
     offline?: boolean;
+    /** vNext passes false: the optional name waits for later, so signing in is the only task. */
+    askName?: boolean;
 }
 
 export function SavePlanScreen({
@@ -163,6 +165,7 @@ export function SavePlanScreen({
     summary,
     draftKept,
     offline = false,
+    askName = true,
 }: SavePlanScreenProps) {
     const insets = useSafeAreaInsets();
     const { signUp, signInWithApple, signInWithGoogle } = useAuth();
@@ -271,6 +274,7 @@ export function SavePlanScreen({
      * silently dropped after the account exists.
      */
     const checkName = (): boolean => {
+        if (!askName) return true; // No field on screen: nothing to fix, nothing to refuse.
         const result = checkPreferredName(preferredName);
         if (result.ok) { setNameError(null); return true; }
         setNameError(result.reason === 'too_short'
@@ -494,7 +498,7 @@ export function SavePlanScreen({
                         )}
                     </View>
 
-                    {choosing ? (
+                    {choosing && askName ? (
                         <View style={p.stack8} onLayout={(e) => { nameY.current = e.nativeEvent.layout.y; }}>
                             <PlanField
                                 icon={User}

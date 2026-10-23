@@ -59,6 +59,7 @@ export function VNextHowSheet({ visible, onClose, outcome, endDate, language, cu
                 <Text style={p.label}>A bill without a date is counted to be safe. A bill without an amount isn’t counted, and your plan says so.</Text>
                 <Text style={p.label}>The daily amount is rounded down, so your plan never offers more than you have.</Text>
                 <Text style={p.label}>Nothing moves in your bank. This is a plan, not a transfer.</Text>
+                <Text style={p.label}>Based on what you entered. It isn’t a guarantee.</Text>
             </View>
             <View style={p.stack8}>
                 <PlanButton title="Edit balance" variant="grey" onPress={onEditMoney} />

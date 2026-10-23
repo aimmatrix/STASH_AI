@@ -60,8 +60,9 @@ export function FirstMoneyActionCard({
 }: FirstMoneyActionCardProps) {
     const title = mode === 'done' && action
         ? fillTokens(translateUiString(action.count === 1 ? '{count} expense saved.' : '{count} expenses saved.'), { '{count}': String(action.count) })
+        // The task, not the button's words again: the button below already says "Scan bank screenshot".
         : mode === 'scan' || mode === 'checking'
-            ? translateUiString('Scan bank screenshot')
+            ? translateUiString("Add what you've spent")
             : translateUiString('Enter an expense');
 
     return (
@@ -92,17 +93,19 @@ export function FirstMoneyActionCard({
             {mode === 'scan' || mode === 'checking' ? (
                 <>
                     <Text style={styles.detail}>Choose your bank app&apos;s transaction list. Review it before saving.</Text>
-                    {mode === 'checking' ? (
-                        <Text style={styles.meta}>Checking your scans…</Text>
-                    ) : freeScansLabel ? (
-                        <Text style={styles.meta} translate={false}>{freeScansLabel}</Text>
-                    ) : null}
+                    {mode === 'checking' ? <Text style={styles.meta}>Checking your scans…</Text> : null}
                     <Pressable ph-label="first-use.scan" onPress={onScan} style={styles.primary} accessibilityRole="button" accessibilityLabel="Scan bank screenshot" testID="first-use-scan">
                         <Text style={styles.primaryText}>Scan bank screenshot</Text>
                     </Pressable>
-                    <Pressable ph-label="first-use.manual" onPress={onManual} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Enter an expense instead" testID="first-use-manual">
-                        <Text style={styles.quietText}>Enter an expense instead</Text>
-                    </Pressable>
+                    {/* The quiet alternative and the allowance share one line under the button. */}
+                    <View style={styles.footRow}>
+                        <Pressable ph-label="first-use.manual" onPress={onManual} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Enter an expense instead" testID="first-use-manual">
+                            <Text style={styles.quietText}>Enter an expense instead</Text>
+                        </Pressable>
+                        {mode === 'scan' && freeScansLabel ? (
+                            <Text style={styles.scansLeft} translate={false}>{freeScansLabel}</Text>
+                        ) : null}
+                    </View>
                 </>
             ) : null}
 
@@ -175,12 +178,14 @@ export function FirstMoneyActionCard({
 }
 
 const styles = StyleSheet.create({
-    card: { marginBottom: 20, padding: 16, borderRadius: 16, backgroundColor: QUIET.surface, gap: 8 },
+    card: { marginBottom: 20, padding: 20, borderRadius: 20, backgroundColor: QUIET.surface, gap: 8 },
+    footRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
+    scansLeft: { color: QUIET.muted, fontSize: 13, lineHeight: 18, fontFamily: 'Inter_500Medium' },
     headerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
     titleCol: { flex: 1, gap: 4 },
     savedRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     saved: { color: QUIET.accentText, fontSize: 13, lineHeight: 18, fontFamily: 'Inter_600SemiBold' },
-    title: { color: QUIET.text, fontSize: 17, lineHeight: 23, fontFamily: 'Inter_600SemiBold' },
+    title: { color: QUIET.text, fontSize: 19, lineHeight: 25, fontFamily: 'Inter_700Bold' },
     dismiss: { width: 44, height: 44, marginTop: -12, marginRight: -12, alignItems: 'center', justifyContent: 'center' },
     detail: { color: QUIET.muted, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_400Regular' },
     meta: { color: QUIET.accentText, fontSize: 13, lineHeight: 18, fontFamily: 'Inter_500Medium' },

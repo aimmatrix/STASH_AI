@@ -19,6 +19,7 @@ Resume from here after a context loss. Keep this current.
   - States: keyboard, AX XXXL, Reduce Motion A/B, auth failure, dev preview, OMR, Arabic.
   - Fixes: D11–D14 plus the late native fixes in D15.
 - [x] F — Independent review: nine findings, all fixed with tests (D15). Final checks are in `QA.md`; the handoff is in `HANDOFF.md`.
+- [x] G — Calmer visual pass (D16), committed locally as a second commit. Not pushed. Not re-checked on the SE simulator, at AX XXXL, in Arabic or with Reduce Motion.
 
 ## Final checks (final source)
 
