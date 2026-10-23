@@ -133,6 +133,8 @@ export interface SavePlanScreenProps {
     offline?: boolean;
     /** vNext passes false: the optional name waits for later, so signing in is the only task. */
     askName?: boolean;
+    /** Free-access pilot: days of Pro a new account gets, when the server says it is open (null = say nothing). */
+    signupAccessDays?: number | null;
 }
 
 export function SavePlanScreen({
@@ -166,6 +168,7 @@ export function SavePlanScreen({
     draftKept,
     offline = false,
     askName = true,
+    signupAccessDays = null,
 }: SavePlanScreenProps) {
     const insets = useSafeAreaInsets();
     const { signUp, signInWithApple, signInWithGoogle } = useAuth();
@@ -496,6 +499,14 @@ export function SavePlanScreen({
                         ) : (
                             <Text style={p.body16}>Create an account to keep your plan.</Text>
                         )}
+                        {!signedIn && signupAccessDays ? (
+                            <View style={styles.perk} testID="save-signup-access">
+                                <Gift size={16} color={accent.base} strokeWidth={2.4} />
+                                <Text style={styles.perkText} translate={false}>
+                                    {tf('New accounts get {days} days of Stash Pro free. No card needed.', { '{days}': String(signupAccessDays) })}
+                                </Text>
+                            </View>
+                        ) : null}
                     </View>
 
                     {choosing && askName ? (
@@ -766,6 +777,8 @@ const styles = StyleSheet.create({
     // flexGrow, never flex: 1 — flex on a ScrollView's content container stops it scrolling.
     content: { flexGrow: 1, paddingTop: 12 },
     summary: { gap: 2, paddingVertical: 14, paddingHorizontal: 16 },
+    perk: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    perkText: { flex: 1, fontSize: 15, fontFamily: 'Inter_600SemiBold', color: accent.light },
     summaryUnit: { marginLeft: 6 },
     // The first of the bottom-anchored group: takes the free space above it,
     // none once the keyboard has taken the room.

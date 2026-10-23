@@ -10,8 +10,8 @@ Server truth: `access_state()` / `access_core_enforced()` (migrations `202610231
 |---|---|---|
 | Legacy (any pre-pilot or ineligible account) | no `access_pilot_members` row | `not_in_pilot` |
 | Eligible, not yet offered | eligibility `eligible`, no member row | `eligible` |
-| Member, not started | member row, no grant | `not_started` |
-| Active grant | grant, `access_pro_until > now()` | `active` / `ending_soon` (last 24 h) |
+| Member, not started | member row, no grant (only if the automatic start failed, D15) | `not_started` |
+| Active grant | grant, `access_pro_until > now()` | `active` / `ending_soon` (last 3 days: price shown, D16) |
 | Expired pilot | member, grant ended, no other entitlement | `expired` |
 | Active paid | RevenueCat `stash_ai_pro` active / profile paid window | `subscribed` |
 | Paid, renewal off | RevenueCat active, `willRenew=false`, period end in future | `subscribed` (ends shown) |
@@ -60,7 +60,7 @@ webhooks, crons); transactions whose `external_id` is bound to an open admission
 | Online, entitled | Client keeps an `offline_lease` (≤30 uses, completable until access end + 72 h) cached per account |
 | Offline manual entry while the cached state says active | Entry saved locally with its idempotency key and the lease id; flush registers the key, then inserts. Exactly once (unique index) |
 | Offline entry when the cached state says expired / not started | Entry kept as a draft marked "needs access"; never silently discarded; not retried in a loop |
-| Scan started in the last 24 h of the week | `scan_review` admission (≤ 200 rows, completable 24 h, ≤3 per 24 h) requested when the scan starts; reviewed rows bound to it before the first insert; queued rows carry it |
+| Scan started in the last 24 h of the free period | `scan_review` admission (≤ 200 rows, completable 24 h, ≤3 per 24 h) requested when the scan starts; reviewed rows bound to it before the first insert; queued rows carry it |
 | Device clock moved | Authorisation is the server's `now()`; the client's countdown uses server time + a monotonic offset, so labels are right in any time zone and a moved clock cannot extend anything |
 | Account switch / sign-out | Access cache, lease and access notifications cleared for the previous account |
 
@@ -87,7 +87,7 @@ compatibility, A22).
 
 ## Residual risks (documented, accepted for the pilot)
 
-- A new mailbox gets a new free week (no fingerprinting; D5).
+- A new mailbox gets a new 14-day free period (no fingerprinting; D5).
 - A hoarded lease/scan admission can add ≤30 manual + ≤3×200 scanned entries in the completion window after expiry.
 - An expired member can keep editing existing rows (D3).
 - A paying user whose RevenueCat purchase has not reached the database yet is "enforced" by the database for that

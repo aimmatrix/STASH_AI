@@ -28,7 +28,7 @@ import { PromoBanner } from '../../components/PromoBanner';
 import { AccessStatusBanner } from '../../components/access/AccessStatusBanner';
 import { AccessFindingCard } from '../../components/access/AccessFindingCard';
 import { useAccess } from '../../context/accessValue';
-import { isAccessRecapOpen } from '../../lib/access/accessPolicy';
+import { isAccessRecapOpen, isPilotPhase } from '../../lib/access/accessPolicy';
 import { UpdateAvailableBanner } from '../../components/UpdateAvailableBanner';
 import { GiveawayEntryCard } from '../../components/giveaway/GiveawayEntryCard';
 import { GiveawayHomeCard } from '../../components/giveaway/GiveawayHomeCard';
@@ -397,6 +397,8 @@ const asyncTileSkeletonStyles = StyleSheet.create({
 /** Automatic cards that Focused Home draws through the next-step slot instead. */
 const FOCUSED_SLOT_WIDGET_IDS: DashboardWidgetId[] = ['incomeModeCatchUp', 'recalibrate', 'habitChange'];
 
+// Accounts whose failed free-Pro start was already retried in this app session.
+const accessStartRetriedThisSession = new Set<string>();
 /** Focused Home next-step slot: where the runway setup card's "No thanks" is remembered. */
 const RUNWAY_SETUP_DISMISSED_PREFIX = '@stashai:home_runway_setup_dismissed:v1:';
 
@@ -1548,21 +1550,27 @@ export default function DashboardScreen() {
     };
   }, [recapUserId, data, hasBlockingDashboardModal, openWeeklyRecap, inQuietDays]);
 
-  // ── Free week offer (S01), once per account ───────────────────────────────
-  // An eligible account sees the offer once on arriving Home; after that the
-  // banner at the top is the way in. Waits for any other dashboard modal and
-  // is not stamped if it could not show, so it is never silently lost.
+  // ── Free Pro starts on the first Home visit (S01, D15) ─────────────────────
+  // An eligible account arriving Home has its free Pro started and is told so,
+  // once per account. A member whose start failed (offline, server down) is
+  // retried once per app session, so nobody is left unstarted and locked. Waits
+  // for any other dashboard modal and is not stamped if it could not show.
   const accessPhase = access.phase;
   useEffect(() => {
-    if (!user?.id || accessPhase !== 'eligible') return;
+    if (!user?.id || (accessPhase !== 'eligible' && accessPhase !== 'not_started')) return;
+    const userId = user.id;
     let cancelled = false;
-    const key = `access:offer-autoshown:v1:${user.id}`;
+    const key = `access:offer-autoshown:v1:${userId}`;
     void AsyncStorage.getItem(key).catch(() => null).then(seen => {
-      if (seen || cancelled) return;
+      if (cancelled) return;
+      const retry = accessPhase === 'not_started' && !accessStartRetriedThisSession.has(userId);
+      if (seen && !retry) return;
       setTimeout(() => {
-        if (cancelled || hasBlockingDashboardModal() || accessRef.current.phase !== 'eligible') return;
+        const phaseNow = accessRef.current.phase;
+        if (cancelled || hasBlockingDashboardModal() || (phaseNow !== 'eligible' && phaseNow !== 'not_started')) return;
+        accessStartRetriedThisSession.add(userId);
         void AsyncStorage.setItem(key, String(Date.now())).catch(() => {});
-        accessRef.current.openStart('home_first_visit');
+        accessRef.current.openStart(seen ? 'home_retry' : 'home_first_visit');
       }, 900);
     });
     return () => { cancelled = true; };
@@ -3433,13 +3441,15 @@ export default function DashboardScreen() {
               <View collapsable={false} onLayout={(e) => handleProBannerLayout(e.nativeEvent.layout.height)}>
                 <AccessStatusBanner />
                 <AccessFindingCard currency={currencyCode} />
-                <PromoBanner />
+                {/* One Pro message at a time: the free-Pro banner replaces the promo one. */}
+                {isPilotPhase(access.phase) ? null : <PromoBanner />}
               </View>
             ) : (
               <>
                 <AccessStatusBanner />
                 <AccessFindingCard currency={currencyCode} />
-                <PromoBanner />
+                {/* One Pro message at a time: the free-Pro banner replaces the promo one. */}
+                {isPilotPhase(access.phase) ? null : <PromoBanner />}
                 {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
               </>
             )}

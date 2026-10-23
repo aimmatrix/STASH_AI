@@ -1,4 +1,4 @@
-// Behaviour suite for the seven-day access pilot migrations on a REAL,
+// Behaviour suite for the free-access pilot migrations (14-day grant) on a REAL,
 // throwaway PostgreSQL 17 server (concurrency needs real connections; PGlite
 // is single-connection). Synthetic identities only. Each run creates its own
 // database and drops it at the end.
@@ -90,7 +90,8 @@ try {
   await makeUser(1);
   let cfg = await one(owner('select * from public.access_pilot_config'));
   assert.equal(cfg.enrollment_enabled, false); assert.equal(cfg.enforcement_enabled, false);
-  assert.equal(cfg.experiment_enabled, false); assert.equal(cfg.starts_enabled, true); assert.equal(cfg.grant_hours, 168);
+  assert.equal(cfg.experiment_enabled, false); assert.equal(cfg.starts_enabled, true); assert.equal(cfg.grant_hours, 336);
+  assert.equal(cfg.policy_version, 'fourteen_day_v1');
   let st = await prepare(1);
   assert.equal(st.eligibility, 'enrollment_closed');
   assert.equal((await one(owner('select count(*)::int n from public.access_pilot_members'))).n, 0);
@@ -100,7 +101,20 @@ try {
   await assert.rejects(setConfig({ experiment_enabled: true }), /access_pilot_experiment_needs_products/);
   check('D6 legal combinations: enrollment needs a cutoff, an experiment needs both arm products');
 
+  const openFor = async (role, storefront, currency) =>
+    (await one(as(role, role === 'anon' ? null : 1, 'select public.access_offer_open($1, $2) as r', [storefront, currency]))).r;
+  assert.deepEqual(await openFor('anon', 'GBR', 'GBP'), { open: false, grant_hours: 336 });
+  await assert.rejects(setConfig({ grant_hours: 100 }), /check/i);
+  await assert.rejects(setConfig({ grant_hours: 48 }), /check/i);
   await setConfig({ enrollment_enabled: true, eligible_after: new Date(Date.now() - 3600_000) });
+  assert.deepEqual(await openFor('anon', 'GBR', 'GBP'), { open: true, grant_hours: 336 });
+  assert.deepEqual(await openFor('authenticated', null, 'GBP'), { open: true, grant_hours: 336 });
+  assert.equal((await openFor('anon', 'USA', 'USD')).open, false);
+  assert.equal((await openFor('anon', 'GBR', null)).open, false);
+  await setConfig({ starts_enabled: false });
+  assert.equal((await openFor('anon', 'GBR', 'GBP')).open, false);
+  await setConfig({ starts_enabled: true });
+  check('D15 pre-sign-up check: access_offer_open is callable before an account exists, true only while enrolment and starts are on for an eligible store, and reports the 14-day length; grant_hours accepts whole days 3–30 only');
 
   // ── Eligibility (pre-assignment exclusions, E02 / A08) ────────────────
   const cases = [
@@ -141,7 +155,7 @@ try {
   assert.equal(res.status, 'started');
   const g1 = await one(owner('select * from public.access_grants where user_id = $1', [uid(1)]));
   const hours = await one(owner("select extract(epoch from ends_at - started_at)::int as s from public.access_grants where id = $1", [g1.id]));
-  assert.equal(hours.s, 168 * 3600);
+  assert.equal(hours.s, 336 * 3600);
   let p = await profileOf(1);
   assert.equal(p.is_pro, true); assert.equal(p.subscription_tier, 'pro');
   assert.equal(p.access_pro_until.getTime(), g1.ends_at.getTime());
@@ -149,7 +163,7 @@ try {
   assert.equal((await one(owner('select count(*)::int n from public.revenuecat_webhook_events'))).n, 0);
   assert.equal((await one(owner('select count(*)::int n from public.store_subscription_evidence where user_id = $1', [uid(1)]))).n, 0);
   assert.equal(res.state.grant.id, g1.id); assert.equal(res.state.entitled, true);
-  check('A01/B01 explicit start: one server grant, end = start + 168 h exactly, Pro mirrored, no store/purchase record');
+  check('A01/B01 explicit start: one server grant, end = start + 336 h (14 days) exactly, Pro mirrored, no store/purchase record');
 
   // ── A02 duplicate / concurrent / retried ──────────────────────────────
   await makeUser(20);
@@ -303,11 +317,11 @@ try {
   check(`E01 persistent 50/50 assignment at the offer view (400 accounts: A=${arms.A}, B=${arms.B}); never rerolled by retry, start or switching the experiment off`);
 
   // ── Support correction (audited) ──────────────────────────────────────
-  res = await one(service("select public.admin_adjust_access_grant($1, now() + interval '9 days', '', 'ops') r", [uid(50)]));
+  res = await one(service("select public.admin_adjust_access_grant($1, now() + interval '16 days', '', 'ops') r", [uid(50)]));
   assert.equal(res.r.status, 'reason_and_actor_required');
   res = await one(service("select public.admin_adjust_access_grant($1, now() + interval '1 day', 'scan outage', 'ops') r", [uid(50)]));
   assert.equal(res.r.status, 'would_shorten');
-  res = await one(service("select public.admin_adjust_access_grant($1, now() + interval '9 days', 'scan outage 23 Oct', 'ops') r", [uid(50)]));
+  res = await one(service("select public.admin_adjust_access_grant($1, now() + interval '16 days', 'scan outage 23 Oct', 'ops') r", [uid(50)]));
   assert.equal(res.r.status, 'adjusted');
   p = await profileOf(50);
   const g50 = await one(owner('select * from public.access_grants where user_id = $1', [uid(50)]));

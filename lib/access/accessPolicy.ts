@@ -1,6 +1,6 @@
 // lib/access/accessPolicy.ts
 //
-// The seven-day access pilot as the app sees it (docs/implementation/stash-experience/
+// The free-access pilot (14 days, policy fourteen_day_v1) as the app sees it (docs/implementation/stash-experience/
 // ACCESS-MATRIX.md). Pure: no React, no native modules, no network, so every
 // rule here is unit-tested against fixed clocks.
 //
@@ -10,10 +10,15 @@
 // never grant anything the server would refuse. Loading and unknown are
 // separate from expired: a slow network must not flash a paywall at a payer.
 
-export const ACCESS_GRANT_HOURS = 168;
+/** The policy's length when the server has not said (access_state.grant_hours wins). */
+export const ACCESS_GRANT_HOURS = 336;
 export const ACCESS_GRANT_MS = ACCESS_GRANT_HOURS * 3_600_000;
-/** The free week shows "Keep Pro" terms in its last 24 hours. */
-export const ACCESS_ENDING_SOON_MS = 24 * 3_600_000;
+/**
+ * The price first appears in the last 3 days (DECISIONS D16): before that the
+ * free access says only that it is free and when it ends, so nobody meets a
+ * price before Stash has been useful to them.
+ */
+export const ACCESS_ENDING_SOON_MS = 72 * 3_600_000;
 /** The access-period recap opens this long before the end (N01). */
 export const ACCESS_RECAP_LEAD_MS = 24 * 3_600_000;
 /** A cached server answer may stand in for the network for this long. */
@@ -49,6 +54,8 @@ export interface AccessServerState {
     eligibility: AccessEligibility;
     startsEnabled: boolean;
     enforcementEnabled: boolean;
+    /** The policy's grant length (hours) for a start that has not happened yet. */
+    grantHours: number;
     grant: AccessGrant | null;
     experiment: AccessExperiment | null;
     /** Any valid entitlement in the database, the grant included. */
@@ -64,6 +71,17 @@ const ms = (v: unknown): number | null => {
     return Number.isFinite(t) ? t : null;
 };
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** Whole days, 3 to 30, as the config's CHECK allows; anything else is ignored. */
+export function validGrantHours(v: unknown): number | null {
+    return typeof v === 'number' && Number.isInteger(v) && v >= 72 && v <= 720 && v % 24 === 0 ? v : null;
+}
+
+/** Whole days of a grant (or of the policy, before a start), for "{days} days" copy. */
+export function grantDays(grant: AccessGrant | null, grantHours: number = ACCESS_GRANT_HOURS): number {
+    const hours = grant ? (grant.endsAt - grant.startedAt) / 3_600_000 : grantHours;
+    return Math.max(1, Math.round(hours / 24));
+}
 
 /** Validate the access_state / prepare_access_offer payload. Anything malformed is null (unknown), never "expired". */
 export function parseAccessState(raw: unknown): AccessServerState | null {
@@ -103,6 +121,7 @@ export function parseAccessState(raw: unknown): AccessServerState | null {
         eligibility: eligibility as AccessEligibility,
         startsEnabled: raw.starts_enabled !== false,
         enforcementEnabled: raw.enforcement_enabled === true,
+        grantHours: validGrantHours(raw.grant_hours) ?? ACCESS_GRANT_HOURS,
         grant,
         experiment,
         entitled: raw.entitled === true,
@@ -127,7 +146,7 @@ export type AccessPhase =
     | 'eligible'      // may be offered the free week (offer not viewed yet)
     | 'not_started'   // member, free week not started
     | 'active'
-    | 'ending_soon'   // last 24 h of the free week
+    | 'ending_soon'   // last 3 days of the free access: the price is shown
     | 'expired'       // free week over, nothing else valid
     | 'subscribed';   // a member with paid / other valid access
 
@@ -228,7 +247,7 @@ export function hoursLeft(grant: AccessGrant | null, now: number): number {
  * The exact end, in the viewer's own time zone and language: "Friday 30 October, 12:00".
  * The instant is the server's; only the rendering is local. Across a DST change
  * the local clock time differs from the start time by an hour, which is the
- * truthful answer for 168 elapsed hours (never "seven midnights").
+ * truthful answer for N×24 elapsed hours (never "N midnights").
  */
 export function formatAccessEnd(endsAt: number, locale: string, timeZone?: string): string {
     const d = new Date(endsAt);
@@ -254,9 +273,9 @@ export function formatAccessEndShort(endsAt: number, locale: string, timeZone?: 
     }
 }
 
-/** Where a start preview lands: now (server time) + 168 h. Shown before the tap; the server's answer replaces it. */
-export function previewEnd(serverNow: number): number {
-    return serverNow + ACCESS_GRANT_MS;
+/** Where a start would land: now (server time) + the policy's hours. The server's answer replaces it. */
+export function previewEnd(serverNow: number, grantHours: number = ACCESS_GRANT_HOURS): number {
+    return serverNow + grantHours * 3_600_000;
 }
 
 /** Eligibility answers that deserve an explanation instead of silence on the offer screen. */
@@ -264,22 +283,22 @@ export function eligibilityMessage(e: AccessEligibility): string | null {
     switch (e) {
         case 'anonymous':
         case 'unauthenticated':
-            return 'Create your account first so your free week and your records are kept safe.';
+            return 'Create your account first so your free Pro and your records are kept safe.';
         case 'verification_required':
-            return 'Confirm your email address, then start your free week.';
+            return 'Confirm your email address and your free Pro starts.';
         case 'already_used':
-            return 'This account has already had its free week.';
+            return 'This account has already had its free Pro.';
         case 'has_access':
             return 'You already have Stash Pro, so there is nothing to start.';
         case 'previous_subscriber':
-            return 'The free week is for new members. Your subscription options are below.';
+            return 'Free Pro is for new members. Your subscription options are below.';
         case 'storefront_unknown':
             return "We couldn't check the prices for your App Store or Play Store country. Check your connection and try again.";
         case 'unsupported_storefront':
-            return "The free week isn't available in your store country yet.";
+            return "Free Pro isn't available in your store country yet.";
         case 'enrollment_closed':
         case 'full':
-            return 'The free week is paused right now. Nothing has changed on your account.';
+            return 'Free Pro is paused right now. Nothing has changed on your account.';
         default:
             return null;
     }

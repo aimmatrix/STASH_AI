@@ -50,6 +50,7 @@ drop function if exists public.guard_access_pro_window();
 drop function if exists public.start_access_period(uuid);
 drop function if exists public.prepare_access_offer(text, text, text, text);
 drop function if exists public.access_state(text, text);
+drop function if exists public.access_offer_open(text, text);
 drop function if exists public.access_state_for(uuid, text, text);
 drop function if exists public.request_access_admission(text, integer);
 drop function if exists public.register_admitted_writes(uuid, text[]);

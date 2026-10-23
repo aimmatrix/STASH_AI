@@ -142,7 +142,7 @@ Format: question → evidence → chosen behaviour → rejected alternative → 
 - **Cost.** One RevenueCat REST call per refused edge request of an enforced member (bounded by user actions).
 - **Verification.** U:accessGateEdge, U:accessPolicy (B08).
 
-## D11 — Membership at the offer view, and members who have not started (owner decision flagged)
+## D11 — Membership at the offer view, and members who have not started (superseded by D15)
 
 - **Question (review H9).** Home auto-opens the offer once for an eligible account; that view makes it a member and
   assigns the arm. With enforcement on, a member who taps "Not now" cannot add new records until they start the week.
@@ -175,4 +175,51 @@ Format: question → evidence → chosen behaviour → rejected alternative → 
 
 - **Chosen.** Show "Your store accepted the purchase. Stash is confirming your membership…", await the server
   re-verification and point at Restore if it lingers; analytics `unconfirmed`. Never "Nothing was charged".
+
+## D15 — 14 days, started automatically on the first Home visit (owner decision, 23 Oct 2026)
+
+- **Question.** Is seven days enough, and should a new user have to tap Start (with "Not now" leaving them as a
+  member who cannot log anything)?
+- **Chosen (owner).** 14 days of full Pro, started automatically the first time an eligible account reaches Home
+  after onboarding, with one notice screen ("14 days of Stash Pro, free", the exact end, one "Let's go" button). No
+  "Not now": nobody is left unstarted and locked. A start that fails (offline, server) is retried once per app
+  session on Home; the green banner stays as a manual way in. After the 14 days: view, correct and delete existing
+  records, export CSV, manage billing and delete the account stay free; new records, scans, Atlas/Solon and new
+  plans, bills and goals need Stash Pro (unchanged D2/D3).
+- **Why.** Stash's value is periodic (weekly recap, bills, payday): 14 days usually contains two recaps and a bill or
+  payday; manual logging needs time to show a pattern; no card means a longer window costs only time.
+- **Mechanics.** `access_pilot_config.grant_hours` default 336, CHECK whole days 3–30, so the owner can shorten it
+  later without a migration — together with a new `policy_version` (EXPERIMENT §6). `access_state` returns
+  `grant_hours`; copy says "{days} days" from it. Policy `fourteen_day_v1`. Object and file names keep "seven_day"
+  (nothing applied yet; renaming would only churn).
+- **Pre-sign-up line.** Onboarding vNext's Save screen says "New accounts get {days} days of Stash Pro free. No card
+  needed." only when the bundle flag is on and `access_offer_open(storefront, currency)` (anon-callable, reveals
+  nothing personal) says enrolment and starts are on for this store. It says "new accounts", never "you": the
+  per-account rules (verified email, no previous use) still apply at Home.
+- **Email sign-ups.** Eligibility needs a verified email, so an email sign-up that reaches Home before confirming is
+  `not_in_pilot` (today's rules) until it confirms; the auto-start then runs on the next Home visit.
+- **Verification.** U:accessStartScreen (auto start, no Not now, no price, ineligible, retry), U:accessPolicy (D15
+  grant_hours parsing, grantDays), DB smoke check "D15 pre-sign-up check" and A01 (336 h).
+
+## D16 — The price appears only in the last 3 days (owner decision, 23 Oct 2026)
+
+- **Chosen.** No price on the start notice or the Home banner while more than 3 days remain. `ending_soon` is now the
+  last 72 h: the banner turns amber with the store's real terms ("To keep Pro: …") and "Keep Pro"; a local notice
+  fires at end − 3 days ("3 days of free Stash Pro left…", no amount on the lock screen); the recap still opens 24 h
+  before the end. The membership screen hides the terms before then but keeps a "See the price now" link, so
+  someone who wants to subscribe early can.
+- **Experiment.** Assignment stays at the first offer view (now the automatic start), which still precedes the first
+  arm-specific price. Exposure to the price is now the `ending_soon` banner / membership screen.
+- **Verification.** U:accessPolicy (72 h boundary), U:accessLifecycle (three reminders), U:accessStartScreen (no £).
+
+## D17 — Integration with onboarding vNext (23 Oct 2026)
+
+- Branch `feat/stash-experience-onboarding` = origin/main + `feat/onboarding-vnext` + `feat/stash-experience-7day`.
+- The onboarding migration was renumbered `20261023120000_weekly_plans_vnext_fields` →
+  `20261023130000_weekly_plans_vnext_fields` (it collided with the pilot's `20261023120000`).
+- Home: one Pro message at a time — the legacy `PromoBanner` is hidden while a pilot surface shows. The vNext
+  first-use card ("Scan bank screenshot") sees the grant through the normal Pro checks, so it offers a scan during
+  the 14 days.
+- Scanner options `alreadyCountedIds` (vNext history rows) and `accessAdmissionId` (pilot) compose: both apply.
+- Strings: "Back to my plan" is owned by onboarding vNext's module; the pilot reuses it.
 

@@ -1,8 +1,10 @@
 /**
- * S08 — Your free week and your membership (BUILD-BRIEF §8, ACCEPTANCE B01–B14, A20).
+ * S08 — Your free Pro and your membership (BUILD-BRIEF §8, ACCEPTANCE B01–B14, A20).
  *
  * One screen, three states of the same task:
- *   active / ending soon  status + the real terms if you want to keep Pro now
+ *   active                status and the end date; no price until the last 3
+ *                         days (D16) unless the person asks for it
+ *   ending soon           status + the real terms if you want to keep Pro
  *   expired               "No payment was taken. Your records are still here."
  *                         and subscribing is the one dominant action
  *   subscribed            you're covered; manage billing in your store
@@ -58,7 +60,10 @@ export default function AccessScreen() {
     const access = useAccess();
     const { user } = useAuth();
     const { refreshProStatus, openPaywall } = useProStatus();
-    const offer = useAccessOffer(access.state?.experiment ?? null, access.phase !== 'subscribed');
+    // Before the last 3 days the price stays out of the way (D16); someone who
+    // wants to subscribe early can still ask for it.
+    const [priceAsked, setPriceAsked] = useState(false);
+    const offer = useAccessOffer(access.state?.experiment ?? null, access.phase !== 'subscribed' && (access.phase !== 'active' || priceAsked));
     const [shownTerms, setShownTerms] = useState<AccessOfferTerms | null>(null);
     const [buy, setBuy] = useState<Buy>({ kind: 'idle' });
     const [note, setNote] = useState<string | null>(null);
@@ -95,6 +100,7 @@ export default function AccessScreen() {
 
     const expired = access.phase === 'expired';
     const subscribed = access.phase === 'subscribed';
+    const showPrice = expired || access.phase === 'ending_soon' || priceAsked;
     const grant = access.grant;
     const endLabel = grant ? formatAccessEnd(grant.endsAt, locale()) : '';
 
@@ -229,7 +235,7 @@ export default function AccessScreen() {
 
     const actions = (
         <>
-            {!subscribed && buy.kind !== 'done' ? (
+            {!subscribed && buy.kind !== 'done' && !showPrice ? null : !subscribed && buy.kind !== 'done' ? (
                 <Pressable ph-label="access.subscribe" onPress={handleSubscribe} disabled={busy || !shownTerms}
                     accessibilityRole="button" accessibilityState={{ busy, disabled: busy || !shownTerms }}
                     accessibilityLabel={ctaLabel}
@@ -260,12 +266,12 @@ export default function AccessScreen() {
                     </>
                 ) : expired ? (
                     <>
-                        <Text style={base.heading} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{t('Your free week has ended')}</Text>
+                        <Text style={base.heading} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{t('Your free Pro has ended')}</Text>
                         <Text style={base.subtitle}>{t('No payment was taken. Your records are still here.')}</Text>
                     </>
                 ) : (
                     <>
-                        <Text style={base.eyebrow}>{t('Your free week')}</Text>
+                        <Text style={base.eyebrow}>{t('Your free Pro')}</Text>
                         <Text style={base.heading} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{t('Stash Pro until')}</Text>
                         <Text style={styles.endValue}>{endLabel}</Text>
                         <Text style={base.subtitle}>{t('Nothing is charged when it ends. Subscribe only if you want to keep Pro.')}</Text>
@@ -274,7 +280,7 @@ export default function AccessScreen() {
 
                 {recap && (expired || access.phase === 'ending_soon') ? (
                     <View style={styles.card} testID="access-week-summary">
-                        <Text style={base.afterLabel}>{t('Your week')}</Text>
+                        <Text style={base.afterLabel}>{t('So far')}</Text>
                         {recap.lines.slice(0, 4).map(line => (
                             <Text key={line.key} style={styles.cardLine}>{fillTokens(t(line.template), line.vars)}</Text>
                         ))}
@@ -291,9 +297,20 @@ export default function AccessScreen() {
                     </View>
                 ) : null}
 
-                {!subscribed && buy.kind !== 'done' ? (
+                {!subscribed && buy.kind !== 'done' && !showPrice ? (
+                    <View style={base.after} testID="access-terms-later">
+                        <Text style={base.afterLabel}>{t('Keep Pro when it ends')}</Text>
+                        <Text style={base.afterText}>{t("You'll see what it costs 3 days before your free Pro ends. Nothing is charged unless you choose.")}</Text>
+                        <Pressable ph-label="access.price-now" onPress={() => setPriceAsked(true)} accessibilityRole="button"
+                            accessibilityLabel={t('See the price now')} style={base.inlineLink} testID="access-price-now">
+                            <Text style={base.inlineLinkText}>{t('See the price now')}</Text>
+                        </Pressable>
+                    </View>
+                ) : null}
+
+                {!subscribed && buy.kind !== 'done' && showPrice ? (
                     <View style={base.after} testID="access-terms">
-                        <Text style={base.afterLabel}>{expired ? t('Stash Pro membership') : t('Keep Pro after your free week')}</Text>
+                        <Text style={base.afterLabel}>{expired ? t('Stash Pro membership') : t('Keep Pro when it ends')}</Text>
                         {offer.status === 'loading' && !terms ? (
                             <ActivityIndicator color={ink.secondary} style={base.afterSpinner} accessibilityLabel={t('Loading the price')} />
                         ) : terms ? (
@@ -333,7 +350,7 @@ export default function AccessScreen() {
 
                 <View style={styles.links}>
                     {grant && isAccessRecapOpen(grant, access.serverNow()) && !expired ? (
-                        <LinkRow label={t('Review my week')} onPress={() => router.push('/access/recap' as Href)} testID="access-link-recap" />
+                        <LinkRow label={t('See my recap')} onPress={() => router.push('/access/recap' as Href)} testID="access-link-recap" />
                     ) : null}
                     <LinkRow label={t('View my records')} onPress={() => router.replace('/(tabs)' as Href)} testID="access-link-records" />
                     <LinkRow label={busyLink === 'export' ? t('Preparing your export…') : t('Export my transactions (CSV)')}

@@ -1,4 +1,4 @@
-# Release handoff — seven-day access pilot
+# Release handoff — free-access pilot (14 days; see DECISIONS D15–D17)
 
 **Nothing in this document has been done in production.** No migration applied, no function deployed, no flag,
 offering or price changed, no OTA or store build, no user enrolled, no message sent. Every step below needs separate
@@ -34,7 +34,7 @@ Re-check every row immediately before acting; these are dated observations.
 
 | # | Prerequisite | Who | Blocks |
 |---|---|---|---|
-| R1 | Decide to proceed with the pilot model and its terms (free week, then subscribe; legacy unaffected) | Owner | everything |
+| R1 | Decided 23 Oct 2026: 14 days of free Pro started automatically on the first Home visit, then subscribe to add new things; price shown only in the last 3 days; legacy unaffected (D15/D16). Confirm after legal review | Owner | everything |
 | R2 | Legal review of the draft terms and privacy wording in `LEGAL-DRAFTS.md` (held back: the marketing-site pages on this branch are unchanged from `main`), then insert it as described there with a new "Last updated" date | Owner / counsel | enrollment |
 | R3 | Native-speaker review of the 29 money-promise strings (`ACCESS_PILOT_MONEY_STRINGS`) before non-English UI users can enrol | Reviewer per language | enrollment of non-English UI users |
 | R4 | Verify in App Store Connect / Play Console: `stash_ai_pro_monthly` renews at **£6.99** in the UK and its intro is **£3.99 for 1 month, pay-as-you-go**; record Android base-plan/offer ids | Owner (classifier blocks Claude from store writes; read is fine) | arm A, P06 |
@@ -46,7 +46,7 @@ Re-check every row immediately before acting; these are dated observations.
 | R10 | Integrate with the onboarding work (`feat/onboarding-vnext`): route to `/access/start` after the plan is saved; reuse its S02–S04 screens (§9) | Engineering | full journey |
 | R11 | Release-device test of the candidate binary/OTA (ota-safety.md) | Owner + tester | any client release |
 | R12 | Schedule `prune_access_pilot_evidence()` (daily is plenty) with the project's existing cron mechanism, so the 400-day email-hash retention stated in the privacy draft is actually met | Operator | enrollment |
-| R13 | Decide D11: keep "not started = asked to start before new records" or allow manual logging for not-started members | Owner | enforcement |
+| R13 | Resolved by D15: there is no "Not now"; the start is automatic, and a failed start is retried | — | — |
 
 ## 4. Release order (dependency-aware)
 
@@ -55,7 +55,10 @@ Each step is independently reversible and leaves everyone on today's behaviour u
 1. **Database (inert).** Apply, in order, through the project's authorised migration path — never `supabase db push`
    (memory: 221 local migrations have no remote row):
    `20261023120000_seven_day_access_pilot.sql` → `20261023120100_seven_day_access_enforcement.sql` →
-   `20261023120200_seven_day_access_reporting.sql`.
+   `20261023120200_seven_day_access_reporting.sql`. (Onboarding vNext's optional
+   `20261023130000_weekly_plans_vnext_fields.sql` is independent of these.)
+   To shorten the free period later: one config update setting `grant_hours` (whole days, 3–30) AND a new
+   `policy_version` together; grants already running keep their end.
    Before: confirm none of the three names exists in `supabase_migrations.schema_migrations`.
    After: `access_pilot_config` has one row with enrollment, enforcement and experiment off; `access_pilot_members`
    and `access_grants` are empty; a legacy account's insert into `transactions` still succeeds; `access_state()` for
@@ -142,7 +145,7 @@ Enforcement is server-side and applies only to members; legacy accounts can neve
   immediately; grants, members and data are untouched (DB check 25).
 - **Too many members / cost:** turn `enrollment_enabled` off (existing members keep their week and terms) or lower
   `max_members`.
-- **Notification problems:** reminders are local, two per grant, keyed by grant id; a client update that stops
+- **Notification problems:** reminders are local, three per grant (end − 3 days, end − 24 h, end), keyed by grant id; a client update that stops
   scheduling them is the fix; nothing server-side sends them.
 - **Full removal:** `docs/implementation/stash-experience/rollback-seven-day-access.sql`. Part 1 lifts every refusal
   and turns the switches off; part 2 removes the pilot objects and **refuses to run while any grant is still running**

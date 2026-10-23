@@ -1,7 +1,7 @@
 /**
  * __tests__/accessPilotI18n.test.ts
  *
- * The seven-day access pilot's copy (constants/i18n/accessPilotStrings.ts).
+ * The free-access pilot's copy (14 days) (constants/i18n/accessPilotStrings.ts).
  * Source-keyed i18n fails silently (the English key renders), so this guards:
  *   - every source string has a non-empty, different translation in all 7;
  *   - {placeholders} survive verbatim and brand / store names are never translated;
@@ -28,12 +28,13 @@ const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en');
 const PLACEHOLDER = /\{[a-zA-Z_]+\}/g;
 const BRANDS = ['Stash', 'Atlas', 'Solon', 'App Store', 'Play Store', 'CSV', 'Pro'];
 /** Generic sources the access screens render, owned by other modules. */
-const REUSED = ['Try again', 'Not now', 'Close', 'Stash Pro', 'Keep Pro', 'Restore purchases', 'Restoring…', 'Screenshot your bank app to log spending'];
+const REUSED = ['Try again', 'Close', 'Stash Pro', 'Keep Pro', 'Restore purchases', 'Restoring…', 'Screenshot your bank app to log spending', "Let's go", 'Back to my plan', 'Your free Pro has ended'];
 const UI_FILES = [
     'app/access/start.tsx', 'app/access/index.tsx', 'app/access/recap.tsx',
     'components/access/AccessStatusBanner.tsx', 'components/access/AccessFindingCard.tsx', 'components/access/AccessCloseButton.tsx',
     'lib/access/accessPolicy.ts', 'lib/access/accessOffer.ts', 'lib/access/accessRecap.ts', 'lib/access/firstFinding.ts',
     'lib/access/accessNotifications.ts', 'constants/faqContent.ts', 'components/QuickExpenseModal.tsx', 'lib/access/accessGateRegistry.ts',
+    'components/onboarding/plan/screens/SavePlanScreen.tsx',
 ];
 const rendered = UI_FILES.map(f => readFileSync(join(__dirname, '..', f), 'utf8')).join('\n');
 const literal = (s: string) => rendered.includes(`'${s}'`) || rendered.includes(`"${s}"`);

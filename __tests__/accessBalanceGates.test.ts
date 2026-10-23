@@ -27,7 +27,7 @@ jest.mock('../lib/subscriptionNotifications', () => ({ scheduleSubscriptionRemin
 jest.mock('../lib/posthog', () => ({ posthog: { capture: jest.fn() } }));
 jest.mock('../lib/analytics', () => ({ Analytics: new Proxy({}, { get: () => jest.fn() }), markActivatedOnce: jest.fn() }));
 
-const SUBSCRIBE = 'Adding this needs Stash Pro now that your free week has ended. Nothing was changed.';
+const SUBSCRIBE = 'Adding this needs Stash Pro now that your free Pro has ended. Nothing was changed.';
 
 describe('a member without access: no balance moves', () => {
     beforeEach(() => {
@@ -39,7 +39,7 @@ describe('a member without access: no balance moves', () => {
     test('the refusal names the way forward', () => {
         expect(accessRefusalSource('coreWrite')).toBe(SUBSCRIBE);
         setAccessGateRegistry({ door: () => 'start', redirectsPaywall: () => true, openFor: () => {} });
-        expect(accessRefusalSource('coreWrite')).toBe('Start your free week to add this. Nothing was changed.');
+        expect(accessRefusalSource('coreWrite')).toBe('Start your free Pro to add this. Nothing was changed.');
     });
 
     test('debt payment, pot deposit and pot withdrawal stop before any RPC or read', async () => {

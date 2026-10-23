@@ -164,6 +164,7 @@ import { TypeSpendSheet } from './sheets/TypeSpendSheet';
 import { NO_VALUE, formatMoney, formatNegativeMoney, t, tf } from './ui/format';
 import { planStyles as p } from './ui/planStyles';
 import { CreatorPromoCard } from '../../CreatorPromoCard';
+import { useSignupAccessDays } from '../../../hooks/useSignupAccessDays';
 
 const DRAFT_WRITE_DEBOUNCE_MS = 400;
 
@@ -336,6 +337,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const swipeV3 = !!draft && isHabitDraft(draft);
     const vnext = !!draft && isVNextDraft(draft);
     const hasDraft = draft !== null;
+    // Free-access pilot: the Save screen's "New accounts get N days of Pro" line (vNext only).
+    const signupAccessDays = useSignupAccessDays(vnext && draft?.screen === 'save');
     useEffect(() => {
         if (!hasDraft) return;
         try { Analytics.setOnboardingFlowVariant(swipe ? 'swipe' : vnext ? 'vnext' : null); } catch { /* best-effort */ }
@@ -1580,6 +1583,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             {vnext && draft.screen === 'save' ? <OfflineProbe onChange={setIsOnline} /> : null}
             {draft.screen === 'save' ? (
                 <SavePlanScreen
+                    signupAccessDays={vnext ? signupAccessDays : null}
                     dailyLabel={result.kind === 'shortfall' ? formatMoney(result.shortBy, draft.currencySymbol) : dailyLabel}
                     shortfall={result.kind === 'shortfall'}
                     beforeBills={result.beforeBills}

@@ -1,12 +1,15 @@
 /**
- * The free-week status on Home (BUILD-BRIEF §3 and §8 S06; ACCEPTANCE U04).
+ * The free-Pro status on Home (BUILD-BRIEF §3 and §8 S06; ACCEPTANCE U04;
+ * DECISIONS D15/D16).
  *
  * Near the top, in the existing Pro banner's place and visual language
  * (components/PromoBanner.tsx), and never a stack of promotions:
- *   eligible / not started  one green card, "Start my 7 free days"
+ *   eligible / not started  one green card (only if the automatic start on
+ *                           arrival failed), "Start my free Pro"
  *   active                  one quiet line, "Pro access until …" (does not
- *                           compete with the money task below it)
- *   ending soon (last 24 h) amber, the exact end, "Review my week"
+ *                           compete with the money task below it). No price.
+ *   ending soon (last 3 d)  amber, the exact end and the real price from the
+ *                           store, "Keep Pro"; "See my recap" once it is open
  *   expired                 amber, "No payment was taken", "Subscribe"
  * Renders nothing outside the pilot, for subscribers, and while the state is
  * still being read (no flash of a paywall at a payer).
@@ -17,7 +20,9 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { accent, text as ink } from '../../constants/designTokens';
 import { useAccess } from '../../context/accessValue';
-import { formatAccessEndShort, isAccessRecapOpen } from '../../lib/access/accessPolicy';
+import { useAccessOffer } from '../../hooks/useAccessOffer';
+import { accessTermsCopy } from '../../lib/access/accessOffer';
+import { formatAccessEndShort, grantDays, isAccessRecapOpen } from '../../lib/access/accessPolicy';
 import { fillTokens, getActiveTranslationLanguage, translateUiString as t } from '../../lib/i18n/translationStore';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
@@ -32,16 +37,19 @@ const locale = () => {
 export function AccessStatusBanner() {
     const access = useAccess();
     const { phase, grant } = access;
+    // The price is read from the store only once it may be shown (D16).
+    const offer = useAccessOffer(access.state?.experiment ?? null, phase === 'ending_soon');
 
     if (phase === 'eligible' || phase === 'not_started') {
+        const days = grantDays(null, access.state?.grantHours);
         return (
             <View style={[styles.banner, styles.green]} testID="access-banner-start">
                 <View style={styles.textWrap}>
-                    <Text style={[styles.title, { color: accent.light }]}>{t('7 days of Stash Pro, free')}</Text>
-                    <Text style={styles.body}>{t('No payment required. Subscribe afterwards to continue.')}</Text>
+                    <Text style={[styles.title, { color: accent.light }]}>{fillTokens(t('{days} days of Stash Pro, free'), { '{days}': String(days) })}</Text>
+                    <Text style={styles.body}>{t('Every Pro feature is yours. No card, nothing to pay.')}</Text>
                     <Pressable ph-label="access-banner.start" onPress={() => access.openStart('home_banner')} accessibilityRole="button"
-                        accessibilityLabel={t('Start my 7 free days')} style={[styles.cta, { backgroundColor: accent.base }]} testID="access-banner-start-cta">
-                        <Text style={styles.ctaText}>{t('Start my 7 free days')}</Text>
+                        accessibilityLabel={t('Start my free Pro')} style={[styles.cta, { backgroundColor: accent.base }]} testID="access-banner-start-cta">
+                        <Text style={styles.ctaText}>{t('Start my free Pro')}</Text>
                     </Pressable>
                 </View>
             </View>
@@ -52,7 +60,7 @@ export function AccessStatusBanner() {
         const label = fillTokens(t('Pro access until {date}'), { '{date}': formatAccessEndShort(grant.endsAt, locale()) });
         return (
             <Pressable ph-label="access-banner.details" onPress={() => router.push('/access?source=home_banner' as Href)}
-                accessibilityRole="button" accessibilityLabel={`${label}. ${t('Free week details')}`}
+                accessibilityRole="button" accessibilityLabel={`${label}. ${t('Free Pro details')}`}
                 style={styles.quietRow} testID="access-banner-active">
                 <View style={styles.quietDot} />
                 <Text style={styles.quietText} numberOfLines={2}>{label}</Text>
@@ -64,23 +72,30 @@ export function AccessStatusBanner() {
 
     if (phase === 'ending_soon' && grant) {
         const recapOpen = isAccessRecapOpen(grant, access.serverNow());
+        const terms = offer.status === 'ready' ? accessTermsCopy(offer.terms) : null;
         return (
             <View style={[styles.banner, styles.amber]} testID="access-banner-ending">
                 <View style={styles.textWrap}>
                     <Text style={[styles.title, { color: AMBER }]}>
-                        {fillTokens(t('Your free week ends {date}'), { '{date}': formatAccessEndShort(grant.endsAt, locale()) })}
+                        {fillTokens(t('Your free Pro ends {date}'), { '{date}': formatAccessEndShort(grant.endsAt, locale()) })}
                     </Text>
-                    <Text style={styles.body}>{t('No payment is taken. See what you did this week, then decide.')}</Text>
+                    <Text style={styles.body} testID="access-banner-terms">
+                        {terms
+                            ? `${t('To keep Pro:')} ${fillTokens(t(terms.template), terms.vars)}`
+                            : t('Nothing is charged unless you choose to subscribe.')}
+                    </Text>
                     <View style={styles.ctaRow}>
-                        <Pressable ph-label="access-banner.recap" onPress={() => router.push((recapOpen ? '/access/recap' : '/access?source=home_banner') as Href)}
-                            accessibilityRole="button" accessibilityLabel={t('Review my week')} style={[styles.cta, { backgroundColor: AMBER }]}
-                            testID="access-banner-recap">
-                            <Text style={styles.ctaText}>{t('Review my week')}</Text>
-                        </Pressable>
                         <Pressable ph-label="access-banner.keep" onPress={() => router.push('/access?source=home_banner' as Href)}
-                            accessibilityRole="button" accessibilityLabel={t('Keep Pro')} style={styles.link} testID="access-banner-keep">
-                            <Text style={[styles.linkText, { color: AMBER }]}>{t('Keep Pro')}</Text>
+                            accessibilityRole="button" accessibilityLabel={t('Keep Pro')} style={[styles.cta, { backgroundColor: AMBER }]}
+                            testID="access-banner-keep">
+                            <Text style={styles.ctaText}>{t('Keep Pro')}</Text>
                         </Pressable>
+                        {recapOpen ? (
+                            <Pressable ph-label="access-banner.recap" onPress={() => router.push('/access/recap' as Href)}
+                                accessibilityRole="button" accessibilityLabel={t('See my recap')} style={styles.link} testID="access-banner-recap">
+                                <Text style={[styles.linkText, { color: AMBER }]}>{t('See my recap')}</Text>
+                            </Pressable>
+                        ) : null}
                     </View>
                 </View>
             </View>
@@ -94,7 +109,7 @@ export function AccessStatusBanner() {
         return (
             <View style={[styles.banner, styles.amber]} testID="access-banner-expired">
                 <View style={styles.textWrap}>
-                    <Text style={[styles.title, { color: AMBER }]}>{t('Your free week has ended')}</Text>
+                    <Text style={[styles.title, { color: AMBER }]}>{t('Your free Pro has ended')}</Text>
                     <Text style={styles.body}>{t('No payment was taken. Your records are still here.')}</Text>
                     <Pressable ph-label="access-banner.subscribe" onPress={() => router.push('/access?source=home_banner' as Href)}
                         accessibilityRole="button" accessibilityLabel={expiredCta} style={[styles.cta, { backgroundColor: AMBER }]}

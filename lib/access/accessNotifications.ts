@@ -1,10 +1,12 @@
 // lib/access/accessNotifications.ts
 //
-// Two local notifications per free week, scheduled from the grant's exact
-// server timestamps (ACCEPTANCE N01–N10; brief §11):
+// Three local notifications per free-Pro period, scheduled from the grant's
+// exact server timestamps (ACCEPTANCE N01–N10; brief §11; DECISIONS D16):
 //
-//   recap   ends_at − 24 h   "Your week with Stash is ready to review"
-//   ended   ends_at          "Your free week has ended. No payment was taken."
+//   ending  ends_at − 3 days "3 days of free Stash Pro left" (the price is now
+//                            shown in the app; never on the lock screen)
+//   recap   ends_at − 24 h   "Your recap is ready"
+//   ended   ends_at          "Your free Pro has ended. No payment was taken."
 //
 // - Identifiers carry the grant id, so a re-run (foreground, second device
 //   restore, retry) REPLACES rather than duplicates (N05).
@@ -21,15 +23,16 @@ import { Platform } from 'react-native';
 import { canDeliver, getNotificationPermissionState } from '../notificationPermission';
 import { supportsLocalNotifications } from '../notificationService';
 import { translateUiString } from '../i18n/translationStore';
-import { ACCESS_RECAP_LEAD_MS, type AccessGrant } from './accessPolicy';
+import { ACCESS_ENDING_SOON_MS, ACCESS_RECAP_LEAD_MS, type AccessGrant } from './accessPolicy';
 
 export const ACCESS_NOTIFICATION_TYPE = 'access_period';
 const PREFIX = 'access_period:';
+const endingId = (grantId: string) => `${PREFIX}${grantId}:ending`;
 const recapId = (grantId: string) => `${PREFIX}${grantId}:recap`;
 const endedId = (grantId: string) => `${PREFIX}${grantId}:ended`;
 
 export interface AccessReminderPlan {
-    kind: 'recap' | 'ended';
+    kind: 'ending' | 'recap' | 'ended';
     identifier: string;
     fireAt: number;
 }
@@ -37,6 +40,7 @@ export interface AccessReminderPlan {
 /** Pure: what should be scheduled for a grant at `now`. */
 export function planAccessReminders(grant: AccessGrant, now: number): AccessReminderPlan[] {
     const plans: AccessReminderPlan[] = [
+        { kind: 'ending', identifier: endingId(grant.id), fireAt: grant.endsAt - ACCESS_ENDING_SOON_MS },
         { kind: 'recap', identifier: recapId(grant.id), fireAt: grant.endsAt - ACCESS_RECAP_LEAD_MS },
         { kind: 'ended', identifier: endedId(grant.id), fireAt: grant.endsAt },
     ];
@@ -54,9 +58,11 @@ export async function scheduleAccessReminders(grant: AccessGrant, now: number): 
         if (plans.length === 0) return 'nothing_due';
         for (const p of plans) {
             await Notifications.cancelScheduledNotificationAsync(p.identifier).catch(() => {});
-            const body = p.kind === 'recap'
-                ? translateUiString('Your week with Stash is ready to review. Your free access ends tomorrow — no payment is taken.')
-                : translateUiString('Your free week has ended. No payment was taken, and your records are still here.');
+            const body = p.kind === 'ending'
+                ? translateUiString('3 days of free Stash Pro left. Open Stash to see what it costs to keep it — nothing is charged unless you choose.')
+                : p.kind === 'recap'
+                    ? translateUiString('Your Stash recap is ready. Your free Pro ends tomorrow — no payment is taken.')
+                    : translateUiString('Your free Pro has ended. No payment was taken, and your records are still here.');
             await Notifications.scheduleNotificationAsync({
                 identifier: p.identifier,
                 content: {

@@ -15,7 +15,7 @@ export async function runEnforcement(h) {
 
   /** Move one member's whole timeline back so that "now" is 1 h after the end. */
   async function expire(n) {
-    const shift = "interval '169 hours'";
+    const shift = "interval '337 hours'"; // the 336 h (14-day) grant plus one hour
     await owner(`update public.access_grants set started_at = started_at - ${shift}, ends_at = ends_at - ${shift} where user_id = $1`, [uid(n)]);
     await owner(`update public.profiles set access_pro_until = access_pro_until - ${shift},
       subscription_current_period_end = subscription_current_period_end - ${shift} where id = $1`, [uid(n)]);

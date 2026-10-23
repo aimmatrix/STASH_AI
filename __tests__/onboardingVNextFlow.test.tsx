@@ -35,7 +35,7 @@ jest.mock('react-native-gesture-handler', () => {
 });
 jest.mock('../components/onboarding/plan/ui/useReducedMotion', () => ({ __esModule: true, useReducedMotion: () => true, default: () => true }));
 let mockVNextFlag = false;
-jest.mock('../lib/featureFlags', () => ({ isSwipeOnboardingEnabled: () => true, isOnboardingVNextEnabled: () => mockVNextFlag }));
+jest.mock('../lib/featureFlags', () => ({ isSwipeOnboardingEnabled: () => true, isOnboardingVNextEnabled: () => mockVNextFlag, isAccessPilotEnabled: () => false }));
 jest.mock('../lib/supabase', () => ({
     supabase: {
         rpc: jest.fn(),

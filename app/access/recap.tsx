@@ -1,7 +1,7 @@
 /**
- * S07 — Your week with Stash (BUILD-BRIEF §8/§11, ACCEPTANCE N01–N03, U12).
+ * S07 — Your free Pro recap (BUILD-BRIEF §8/§11, ACCEPTANCE N01–N03, U12).
  *
- * The free week's own recap, open from 24 hours before its exact end — on
+ * The free Pro period's own recap, open from 24 hours before its exact end — on
  * whatever weekday that falls — and for a week after. It says only what the
  * person actually did in that window; with little data it recaps setup, not
  * a trend. The decision it leads to is the real one: keep Pro on its real
@@ -25,7 +25,7 @@ import { useAccessOffer } from '../../hooks/useAccessOffer';
 import { accessTermsCopy } from '../../lib/access/accessOffer';
 import { emitAccessEvent } from '../../lib/access/accessEvents';
 import { noteMeaningfulAction } from '../../lib/access/accessMilestones';
-import { formatAccessEnd } from '../../lib/access/accessPolicy';
+import { formatAccessEnd, grantDays } from '../../lib/access/accessPolicy';
 import { ACCESS_RECAP_SEEN_KEY, buildAccessRecap, loadAccessRecapFacts, type AccessRecap } from '../../lib/access/accessRecap';
 import { fillTokens, getActiveTranslationLanguage, translateUiString as t } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
@@ -100,11 +100,13 @@ export default function AccessRecapScreen() {
         <View style={base.root} testID="access-recap">
             <ScrollView contentContainerStyle={[base.scroll, { paddingTop: Platform.OS === 'ios' ? 16 : insets.top + 12, paddingBottom: 24 }]}>
                 <AccessCloseButton onPress={close} />
-                <Text style={base.eyebrow}>{t('Your free week')}</Text>
-                <Text style={base.heading} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{t('Your week with Stash')}</Text>
+                <Text style={base.eyebrow}>{t('Your free Pro')}</Text>
+                <Text style={base.heading} accessibilityRole="header" maxFontSizeMultiplier={1.6}>
+                    {fillTokens(t('Your {days} days with Stash'), { '{days}': String(grantDays(grant)) })}
+                </Text>
                 <Text style={base.subtitle}>
                     {ended
-                        ? fillTokens(t('Your free week ended {date}. No payment was taken.'), { '{date}': formatAccessEnd(grant.endsAt, locale()) })
+                        ? fillTokens(t('Your free Pro ended {date}. No payment was taken.'), { '{date}': formatAccessEnd(grant.endsAt, locale()) })
                         : fillTokens(t('Free until {date}. No payment is taken when it ends.'), { '{date}': formatAccessEnd(grant.endsAt, locale()) })}
                 </Text>
 
@@ -114,7 +116,7 @@ export default function AccessRecapScreen() {
                             <View style={styles.dot} />
                             <Text style={styles.lineText}>{fillTokens(t(line.template), line.vars)}</Text>
                         </View>
-                    )) : <ActivityIndicator color={ink.secondary} accessibilityLabel={t('Loading your week')} />}
+                    )) : <ActivityIndicator color={ink.secondary} accessibilityLabel={t('Loading your recap')} />}
                 </View>
                 {recap?.coverage === 'none' || recap?.coverage === 'setup_only' ? (
                     <Text style={base.fine}>{t("There isn't enough logged yet to show your spending pattern — that's fine.")}</Text>

@@ -1,4 +1,5 @@
--- Seven-day access pilot (policy seven_day_v1), 23 Oct 2026.
+-- Free-access pilot (policy fourteen_day_v1), 23 Oct 2026. The file and object
+-- names keep "seven_day" from the first draft; the grant is 14 days (DECISIONS D15).
 --
 -- Additive and inert by default: enrollment, enforcement and the experiment
 -- start OFF (starts_enabled is on, but with enrollment off nobody is a member,
@@ -13,7 +14,7 @@
 --                         the first access-offer view (also the experiment
 --                         assignment point). Survives account deletion with
 --                         user_id nulled, so the assigned denominator holds.
---   access_grants         the 168-hour grant. One per account, ever; one per
+--   access_grants         the 336-hour (14-day) grant. One per account, ever; one per
 --                         canonical email while its hash is retained.
 --   profiles.access_pro_until  server-only mirror of the live grant end. The
 --                         guard/protect triggers below reuse the pattern of
@@ -31,7 +32,7 @@ begin;
 -- ── 1. Configuration ───────────────────────────────────────────────────────
 create table if not exists public.access_pilot_config (
   id smallint primary key default 1 check (id = 1),
-  policy_version text not null default 'seven_day_v1' check (policy_version ~ '^[a-z0-9_]{1,40}$'),
+  policy_version text not null default 'fourteen_day_v1' check (policy_version ~ '^[a-z0-9_]{1,40}$'),
   -- New members may join (first access-offer view by an eligible account).
   enrollment_enabled boolean not null default false,
   -- Members may start their grant. Off also releases not-started members
@@ -42,7 +43,9 @@ create table if not exists public.access_pilot_config (
   -- Assign new members to a price arm.
   experiment_enabled boolean not null default false,
   experiment_key text not null default 'uk_first_month_price_v1' check (experiment_key ~ '^[a-z0-9_]{1,60}$'),
-  grant_hours integer not null default 168 check (grant_hours = 168),
+  -- Whole days only, 3 to 30. A change of length is a new policy: change
+  -- policy_version in the same update (EXPERIMENT.md §6, RELEASE-HANDOFF).
+  grant_hours integer not null default 336 check (grant_hours between 72 and 720 and grant_hours % 24 = 0),
   -- Accounts created at or after this instant are "new under this policy".
   -- Null means nobody is eligible.
   eligible_after timestamptz,
@@ -387,6 +390,7 @@ begin
     'entitled', v_entitled,
     'independent_entitlement', public.access_independent_entitlement(p_user, v_now),
     'core_enforced', public.access_core_enforced(p_user, v_now),
+    'grant_hours', v_cfg.grant_hours,
     'limits', jsonb_build_object(
       'offline_admission_limit', v_cfg.offline_admission_limit,
       'admission_completion_hours', v_cfg.admission_completion_hours,
@@ -402,6 +406,31 @@ returns jsonb language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.access_state(text, text) from public, anon;
 grant execute on function public.access_state(text, text) to authenticated, service_role;
+
+-- Before an account exists (onboarding's Save screen): may this store country
+-- be promised free access on sign-up right now? Says only whether the pilot is
+-- open and for how long; nothing about any person. Per-account rules (email,
+-- previous use, subscriber) still apply at the first Home visit.
+create or replace function public.access_offer_open(p_storefront text default null, p_currency text default null)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_cfg public.access_pilot_config;
+  v_count integer;
+  v_open boolean;
+begin
+  select * into v_cfg from public.access_pilot_config where id = 1;
+  v_open := v_cfg.enrollment_enabled and v_cfg.starts_enabled and v_cfg.eligible_after is not null
+    and p_currency is not null and upper(trim(p_currency)) = any (v_cfg.eligible_currencies)
+    and (cardinality(v_cfg.eligible_storefronts) = 0 or p_storefront is null
+         or upper(trim(p_storefront)) = any (v_cfg.eligible_storefronts));
+  if v_open and v_cfg.max_members is not null then
+    select count(*) into v_count from public.access_pilot_members where policy_version = v_cfg.policy_version;
+    v_open := v_count < v_cfg.max_members;
+  end if;
+  return jsonb_build_object('open', coalesce(v_open, false), 'grant_hours', v_cfg.grant_hours);
+end $$;
+revoke all on function public.access_offer_open(text, text) from public;
+grant execute on function public.access_offer_open(text, text) to anon, authenticated, service_role;
 
 -- ── 8. First offer view: join the cohort (and assign an arm) ───────────────
 -- Idempotent. Never raises for a normal refusal; returns the caller's state.
@@ -468,7 +497,7 @@ end $$;
 revoke all on function public.prepare_access_offer(text, text, text, text) from public, anon;
 grant execute on function public.prepare_access_offer(text, text, text, text) to authenticated, service_role;
 
--- ── 9. Start: one atomic, idempotent 168-hour grant ────────────────────────
+-- ── 9. Start: one atomic, idempotent grant_hours grant ────────────────────────
 -- Statuses: started | existing | not_member | starts_paused | <eligibility>.
 -- Retries and simultaneous calls return the original grant, never a new week.
 create or replace function public.start_access_period(p_client_request_id uuid default null)

@@ -12,23 +12,25 @@ import {
     isAccessRecapOpen,
     parseAccessState,
     previewEnd,
+    grantDays,
     refusalAction,
     resolveAccessPhase,
     type AccessServerState,
 } from '../lib/access/accessPolicy';
 
-// F04: start 2026-10-23 12:00 UTC, end 2026-10-30 12:00 UTC; Europe/London leaves BST on 25 Oct.
+// F04: start 2026-10-23 12:00 UTC, end 14 days later 2026-11-06 12:00 UTC; Europe/London leaves BST on 25 Oct.
 const START = Date.parse('2026-10-23T12:00:00Z');
-const END = Date.parse('2026-10-30T12:00:00Z');
+const END = Date.parse('2026-11-06T12:00:00Z');
 
 const raw = (over: Record<string, unknown> = {}) => ({
     server_now: '2026-10-24T09:00:00Z',
-    policy_version: 'seven_day_v1',
+    policy_version: 'fourteen_day_v1',
     member: true,
     eligibility: 'member',
     starts_enabled: true,
     enforcement_enabled: true,
-    grant: { id: 'g1', started_at: '2026-10-23T12:00:00Z', ends_at: '2026-10-30T12:00:00Z' },
+    grant_hours: 336,
+    grant: { id: 'g1', started_at: '2026-10-23T12:00:00Z', ends_at: '2026-11-06T12:00:00Z' },
     experiment: null,
     entitled: true,
     independent_entitlement: false,
@@ -43,6 +45,15 @@ describe('parseAccessState', () => {
         expect(s.grant).toEqual({ id: 'g1', startedAt: START, endsAt: END });
         expect(s.experiment).toEqual({ key: 'uk', arm: 'B', offerConfigVersion: 'v1', products: { ios: 'p', android: undefined } });
         expect(END - START).toBe(ACCESS_GRANT_MS);
+        expect(s.grantHours).toBe(336);
+    });
+
+    test('D15 the policy length comes from the server; anything outside whole days 3–30 falls back to 14', () => {
+        expect(state({ grant_hours: 168 }).grantHours).toBe(168);
+        for (const bad of [0, 48, 100, 744, '336', null]) expect(state({ grant_hours: bad }).grantHours).toBe(336);
+        expect(grantDays(null, 168)).toBe(7);
+        expect(grantDays(null)).toBe(14);
+        expect(grantDays({ id: 'g', startedAt: START, endsAt: END }, 168)).toBe(14);
     });
 
     test('malformed answers are unknown (null), never an expired verdict', () => {
@@ -76,7 +87,9 @@ describe('resolveAccessPhase', () => {
         expect(resolveAccessPhase({ state: state({ grant: null }), now: START, storePro: false, loading: false })).toBe('not_started');
         const s = state();
         expect(resolveAccessPhase({ state: s, now: at('2026-10-24T09:00:00Z'), storePro: false, loading: false })).toBe('active');
-        expect(resolveAccessPhase({ state: s, now: END - 24 * 3_600_000, storePro: false, loading: false })).toBe('ending_soon');
+        // D16: the price window is the last 3 days.
+        expect(resolveAccessPhase({ state: s, now: END - 72 * 3_600_000 - 1, storePro: false, loading: false })).toBe('active');
+        expect(resolveAccessPhase({ state: s, now: END - 72 * 3_600_000, storePro: false, loading: false })).toBe('ending_soon');
         expect(resolveAccessPhase({ state: s, now: END - 1, storePro: false, loading: false })).toBe('ending_soon');
         expect(resolveAccessPhase({ state: s, now: END, storePro: false, loading: false })).toBe('expired');
         expect(capabilitiesFor('not_started')).toMatchObject({ coreWrite: 'start', premium: 'start' });
@@ -102,16 +115,17 @@ describe('time', () => {
     test('F04 the end renders in local time across the DST change (12:00 GMT, not "start time")', () => {
         const label = formatAccessEnd(END, 'en-GB', 'Europe/London');
         expect(label).toMatch(/Friday/);
-        expect(label).toMatch(/30 October/);
+        expect(label).toMatch(/6 November/);
         expect(label).toMatch(/12:00/);
         // The same instant started at 13:00 BST: the local clock time moved, the duration did not.
         expect(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' }).format(new Date(START))).toBe('13:00');
         // A07 time-zone change: same instant, local label follows the zone.
-        expect(formatAccessEnd(END, 'en-GB', 'America/New_York')).toMatch(/08:00/);
+        expect(formatAccessEnd(END, 'en-GB', 'America/New_York')).toMatch(/07:00/);
     });
 
-    test('previewEnd is 168 elapsed hours from the server clock', () => {
+    test('previewEnd is the policy\'s elapsed hours from the server clock (336 by default)', () => {
         expect(previewEnd(START)).toBe(END);
+        expect(previewEnd(START, 168)).toBe(START + 168 * 3_600_000);
     });
 
     test('N01 recap opens 24 h before the end regardless of weekday and closes a week after', () => {

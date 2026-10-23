@@ -1,6 +1,6 @@
 // lib/access/accessClient.ts
 //
-// Network + per-account cache for the seven-day access pilot. The server RPCs
+// Network + per-account cache for the free-access pilot (14 days). The server RPCs
 // are in supabase/migrations/20261023120000_seven_day_access_pilot.sql; the
 // rules for what to show are in ./accessPolicy.ts.
 //
@@ -15,7 +15,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '../supabase';
-import { ACCESS_CACHE_MAX_AGE_MS, parseAccessState, type AccessServerState } from './accessPolicy';
+import { ACCESS_CACHE_MAX_AGE_MS, parseAccessState, validGrantHours, type AccessServerState } from './accessPolicy';
 
 const STATE_KEY = (userId: string) => `access:state:v1:${userId}`;
 const LEASE_KEY = (userId: string) => `access:lease:v1:${userId}`;
@@ -144,6 +144,22 @@ export function fetchAccessState(userId: string, hint: StorefrontHint): Promise<
  * The offer is being shown: join the cohort if eligible (and take the price
  * arm). This is the declared assignment point; idempotent on the server.
  */
+/**
+ * Before sign-up (onboarding's Save screen): is free Pro open for this store
+ * country right now, and for how many hours? null = closed, not deployed,
+ * offline or unknown, so the screen promises nothing it cannot keep.
+ */
+export async function fetchSignupAccessHours(hint: StorefrontHint): Promise<number | null> {
+    try {
+        const res = await supabase.rpc('access_offer_open', { p_storefront: hint.storefront, p_currency: hint.currency });
+        if (res.error || !res.data || typeof res.data !== 'object') return null;
+        const data = res.data as { open?: unknown; grant_hours?: unknown };
+        return data.open === true ? validGrantHours(data.grant_hours) : null;
+    } catch {
+        return null;
+    }
+}
+
 export function prepareAccessOffer(userId: string, hint: StorefrontHint): Promise<AccessFetchResult> {
     return fetchVia(userId, 'prepare_access_offer', hint);
 }

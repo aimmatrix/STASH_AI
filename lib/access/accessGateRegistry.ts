@@ -66,8 +66,8 @@ export function openAccessFor(trigger: string): void {
  */
 export function accessRefusalSource(kind: AccessWork): string | null {
     const d = accessDoor(kind);
-    if (d === 'start') return 'Start your free week to add this. Nothing was changed.';
-    if (d === 'subscribe') return 'Adding this needs Stash Pro now that your free week has ended. Nothing was changed.';
+    if (d === 'start') return 'Start your free Pro to add this. Nothing was changed.';
+    if (d === 'subscribe') return 'Adding this needs Stash Pro now that your free Pro has ended. Nothing was changed.';
     return null;
 }
 

@@ -15,7 +15,7 @@
 // the dev screen /access/dev at runtime.
 
 import type { AccessOfferTerms } from './accessOffer';
-import { ACCESS_GRANT_MS, type AccessServerState } from './accessPolicy';
+import { ACCESS_GRANT_HOURS, ACCESS_GRANT_MS, type AccessServerState } from './accessPolicy';
 
 export const FIXTURE_PHASES = ['eligible', 'not_started', 'active', 'ending_soon', 'expired', 'subscribed'] as const;
 export type FixturePhase = (typeof FIXTURE_PHASES)[number];
@@ -56,11 +56,12 @@ export function subscribeDevFixture(listener: () => void): () => void {
 export function fixtureState(p: FixturePhase, now: number): AccessServerState {
     const base: AccessServerState = {
         serverNow: now,
-        policyVersion: 'seven_day_v1',
+        policyVersion: 'fourteen_day_v1',
         member: true,
         eligibility: 'member',
         startsEnabled: true,
         enforcementEnabled: true,
+        grantHours: ACCESS_GRANT_HOURS,
         grant: null,
         experiment: { key: 'uk_first_month_price_v1', arm: 'A', offerConfigVersion: 'fixture', products: { ios: 'stash_ai_pro_monthly' } },
         entitled: false,
@@ -74,9 +75,9 @@ export function fixtureState(p: FixturePhase, now: number): AccessServerState {
         case 'not_started':
             return { ...base, coreEnforced: true };
         case 'active':
-            return { ...base, grant: grantEnding(now + 5 * 86_400_000 + 3 * 3_600_000), entitled: true };
+            return { ...base, grant: grantEnding(now + 9 * 86_400_000 + 3 * 3_600_000), entitled: true };
         case 'ending_soon':
-            return { ...base, grant: grantEnding(now + 20 * 3_600_000), entitled: true };
+            return { ...base, grant: grantEnding(now + 2 * 86_400_000 + 20 * 3_600_000), entitled: true };
         case 'expired':
             return { ...base, grant: grantEnding(now - 3 * 3_600_000), coreEnforced: true };
         case 'subscribed':

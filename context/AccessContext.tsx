@@ -25,6 +25,7 @@ import { isAccessPilotEnabled } from '../lib/featureFlags';
 import { getSubscriptionStatus, syncServerEntitlementNow } from '../lib/subscription';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
 import {
+    ACCESS_GRANT_MS,
     capabilitiesFor,
     estimateServerNow,
     isPilotPhase,
@@ -226,7 +227,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         if (isFixture) {
             setDevFixture({ phase: 'active' });
             const st = { ...fixtureState('active', Date.now()) };
-            st.grant = { id: 'fixture-grant', startedAt: Date.now(), endsAt: Date.now() + 168 * 3_600_000 };
+            st.grant = { id: 'fixture-grant', startedAt: Date.now(), endsAt: Date.now() + ACCESS_GRANT_MS };
             const mono = monoNow();
             apply(st, mono, false);
             return { ok: true, status: 'started', state: st, fetchedAtMono: mono };

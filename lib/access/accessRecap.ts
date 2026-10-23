@@ -81,7 +81,7 @@ export function buildAccessRecap(f: AccessRecapFacts): AccessRecap {
         });
     }
     if (lines.length === 0) {
-        lines.push({ key: 'nothing', template: "You haven't logged anything yet this week.", vars: {} });
+        lines.push({ key: 'nothing', template: "You haven't logged anything yet.", vars: {} });
         return { coverage: 'none', lines };
     }
     const activity = logged + f.statementRows + f.billsSetUp + f.goalsCreated;

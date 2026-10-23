@@ -1,5 +1,19 @@
 # Stash experience — STATUS (authoritative checkpoint)
 
+## Integration update — 23 Oct 2026 (read this first)
+
+- Worktree `/Users/ammad/Downloads/Projects/stash-wt-integration`, branch `feat/stash-experience-onboarding`
+  = `origin/main` (3edfb2c4) + `feat/onboarding-vnext` (2bcc1097) + `feat/stash-experience-7day` (15d82fde), plus the
+  owner's 23 Oct changes: **14 days, started automatically on the first Home visit, no "Not now"; price only in
+  the last 3 days; a "New accounts get 14 days of Stash Pro free" line on the vNext Save screen** (DECISIONS D15–D17).
+- Not pushed, not deployed, no migration applied, nobody enrolled. Both flags (`onboardingVNext`, `accessPilot`)
+  still default off.
+- Verified locally: `tsc` clean; changed app files lint with 0 errors; DB smoke suite 31/31 on a throwaway
+  PostgreSQL 17; jest (see VERIFICATION or the commit message). Not verified: simulator/device run of the merged
+  flow, store sandbox, Android, native-speaker review of the new copy in 7 languages.
+
+The sections below are the pilot branch's original checkpoint (7-day wording is historical).
+
 Resume from here after a context loss. Packet: `docs/development/stash-experience-2026-10-23/`
 (copied, untracked — see `PROVENANCE.txt`; the reference copy is in `/Users/ammad/Downloads/Projects/STASH_AI-main`).
 

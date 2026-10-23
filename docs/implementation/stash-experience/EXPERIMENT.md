@@ -1,4 +1,4 @@
-# Experiment and measurement — seven-day access pilot
+# Experiment and measurement — free-access pilot (14 days, policy fourteen_day_v1)
 
 **State on 23 Oct 2026: prepared, not running.** `access_pilot_config` ships with enrollment, enforcement and the
 experiment off; arm B has no store product; nobody is enrolled. Nothing here is a result. Every number below that is
@@ -8,7 +8,7 @@ not a definition is labelled with its source and date.
 
 | # | Question | Hypothesis (founder-selected, untested) | How this build measures it |
 |---|---|---|---|
-| H1 | Does an explicit no-card week that ends in "subscribe to keep going" produce more paying accounts per new eligible account than today's model? | Yes, if the week delivers repeated value | Pilot cohort vs the pre-pilot baseline is **not causal** (different time, traffic). A causal answer needs a same-price model comparison with real traffic (BUILD-BRIEF §12 step 3); this build does not run one. |
+| H1 | Does a no-card 14-day free Pro period that ends in "subscribe to keep going" produce more paying accounts per new eligible account than today's model? | Yes, if the period delivers repeated value | Pilot cohort vs the pre-pilot baseline is **not causal** (different time, traffic). A causal answer needs a same-price model comparison with real traffic (BUILD-BRIEF §12 step 3); this build does not run one. |
 | H2 | £3.99 first month then £6.99 (A) vs £6.99 from month one (B): which gives more 60-day net contribution per assigned account? | Unknown; A may convert more, B may earn more per payer | `uk_first_month_price_v1`, below |
 
 ## 2. Population (pre-assignment exclusions)
@@ -41,7 +41,7 @@ Sandbox purchases are excluded by RevenueCat `environment` in the readout.
 | Item | Value |
 |---|---|
 | Unit | Account (`auth.users.id`) |
-| Point | First access-offer view by an eligible account (`prepare_access_offer`), **before** any arm-specific terms are shown. This is also cohort entry. |
+| Point | First access-offer view by an eligible account (`prepare_access_offer`) — since D15 the automatic start on the first Home visit — **before** any arm-specific terms are shown (the price first appears in the last 3 days, D16). This is also cohort entry. |
 | Mechanism | `access_arm_for(user, experiment_key)`: first byte of `sha256(user_id || ':' || experiment_key)`, even → A, odd → B. Deterministic, 50/50 in expectation, independent of time, device and retries. |
 | Persistence | `access_pilot_members` (`experiment_key`, `arm`, `arm_assigned_at`, `offer_config_version`, `policy_version`, `eligibility`), one row per account, written once. Reinstall, second device, retry, start or switching the experiment off never reroll it (DB check E01, 400 synthetic accounts). |
 | Deletion | `user_id` is nulled on account deletion; the row stays, so the assigned denominator holds. |
@@ -49,7 +49,7 @@ Sandbox purchases are excluded by RevenueCat `environment` in the readout.
 
 ## 4. Arms and products
 
-Both arms: the same seven-day access, features, screens, copy apart from the price sentence, timing, reminders,
+Both arms: the same 14-day access, features, screens, copy apart from the price sentence, timing, reminders,
 membership screen and later renewal price. Only monthly membership is offered to members (annual and lifetime are not
 shown to either arm; the resolver refuses a non-monthly product, E04). Existing annual, lifetime, creator and gift
 holders are excluded before assignment (§2.5).
@@ -99,7 +99,7 @@ Grant starts are never revenue and never a store trial; the readout reads revenu
 - **Meaningful return** (`meaningful_return`, at most once per local calendar day, only on a day after the first-value
   day): a completed money action — expense saved, scan saved, bill reviewed, recap decision, plan updated, approved
   action. Opens and views never count.
-- **Wired today:** `expense_saved` (expense sheet) and `recap_decision` (free-week recap). `scan_saved`,
+- **Wired today:** `expense_saved` (expense sheet) and `recap_decision` (free-Pro recap). `scan_saved`,
   `bill_reviewed`, `plan_updated` and `action_approved` are defined but not yet emitted, so returns are **undercounted**
   until they are wired (RELEASE-HANDOFF prerequisite R7). Wire them before enrollment so the definition is frozen with
   its full input.
@@ -113,7 +113,7 @@ Grant starts are never revenue and never a store trial; the readout reads revenu
   VAT, passed as `p_takehome`), minus reversals × the same rate, minus attributable variable AI cost (`ai_calls`
   tokens × `p_token_prices`, which must be in **GBP per million tokens**). Non-buyers count as zero revenue with their
   costs. The readout refuses to compute it without an explicit take-home assumption.
-- **Secondary:** paid within 30 days (30-day-matured denominator), free-week start rate, first value and time to it,
+- **Secondary:** paid within 30 days (30-day-matured denominator), free-Pro start rate, first value and time to it,
   meaningful return, checkout success (`access_subscribe_result`), renewals among matured payers, price-related
   cancellations and support contacts (manual).
 - **Guardrails:** wrong charges or terms, paid-access failures (402 to a payer), financial calculation errors,
@@ -153,7 +153,7 @@ minimum sample, recomputed from fresh traffic and variance at that time.
 | Severity | Trigger | Operator action (prose; RELEASE-HANDOFF §Rollback) |
 |---|---|---|
 | Critical | Any wrong charge or terms shown that differ from the store; a payer refused access; data loss; a security finding | Turn `enrollment_enabled` off immediately; if the failure is enforcement-related also turn `enforcement_enabled` off. Existing grants, members, arms and data stay. |
-| High | Repeated 402s to members inside their week; reminder duplication; scan/save failure rate above the pre-pilot baseline; AI cost per member above the agreed ceiling | Pause enrollment; investigate; resume only after a fix is verified. |
+| High | Repeated 402s to members inside their free period; reminder duplication; scan/save failure rate above the pre-pilot baseline; AI cost per member above the agreed ceiling | Pause enrollment; investigate; resume only after a fix is verified. |
 | Normal | Copy or layout issues | Fix in the next release; no pause. |
 
 ## 11. Readout limitations (known, documented)

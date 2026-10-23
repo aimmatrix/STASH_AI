@@ -20,11 +20,12 @@ jest.mock('expo-sharing', () => ({}));
 
 const H = 3_600_000;
 const START = Date.parse('2026-10-23T12:00:00Z');
-const grant = { id: 'g-1', startedAt: START, endsAt: START + 168 * H };
+const grant = { id: 'g-1', startedAt: START, endsAt: START + 336 * H };
 
-describe('free-week reminders (local, from the grant timestamps)', () => {
-    test('N01 recap 24 h before the exact end, end notice at the end, ids keyed by grant so a re-run replaces (N05)', () => {
+describe('free-Pro reminders (local, from the grant timestamps)', () => {
+    test('D16 price notice 3 days before, N01 recap 24 h before the exact end, end notice at the end, ids keyed by grant so a re-run replaces (N05)', () => {
         expect(planAccessReminders(grant, START)).toEqual([
+            { kind: 'ending', identifier: 'access_period:g-1:ending', fireAt: grant.endsAt - 72 * H },
             { kind: 'recap', identifier: 'access_period:g-1:recap', fireAt: grant.endsAt - 24 * H },
             { kind: 'ended', identifier: 'access_period:g-1:ended', fireAt: grant.endsAt },
         ]);
@@ -42,7 +43,7 @@ describe('access recap says only what was recorded (N03, U12)', () => {
     const none = { manualExpenses: 0, scannedExpenses: 0, statementRows: 0, billsSetUp: 0, goalsCreated: 0, planSaved: false };
 
     test('nothing recorded: one calm line, no trend, no saving', () => {
-        expect(buildAccessRecap(none)).toEqual({ coverage: 'none', lines: [{ key: 'nothing', template: "You haven't logged anything yet this week.", vars: {} }] });
+        expect(buildAccessRecap(none)).toEqual({ coverage: 'none', lines: [{ key: 'nothing', template: "You haven't logged anything yet.", vars: {} }] });
     });
 
     test('a plan only is setup, not activity', () => {
