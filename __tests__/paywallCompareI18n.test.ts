@@ -18,7 +18,7 @@ import {
 const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter((c) => c !== 'en');
 const PLACEHOLDER = /\{[a-zA-Z_]+\}/g;
 // Reused generic sources: the switch relies on them being translated already.
-const REUSED = ['Free', 'Pro', 'Unlimited', 'Solon calls', 'Rent', 'Eating out', 'Subscriptions', 'Good'];
+const REUSED = ['Free', 'Pro', 'Unlimited', 'Solon calls', 'Rent', 'Subscriptions', 'Good'];
 
 describe.each(NON_ENGLISH)('paywall Free / Pro copy is translated in %s', (lang) => {
     const dict = PAYWALL_COMPARE_TRANSLATIONS[lang] ?? {};

@@ -6,8 +6,9 @@
 //
 // English-source-keyed like every other module here (see autoStrings.ts for the
 // merge order). Feature modules only ADD sources: 'Free', 'Pro', 'Unlimited',
-// 'Solon calls', 'Rent', 'Eating out', 'Subscriptions' and 'Good' already have
-// translations and are not repeated. {count} is filled AFTER translation
+// 'Solon calls', 'Rent', 'Subscriptions' and 'Good' already have translations
+// and are not repeated. Android 2.3.1 has no Stash Pet module, so 'Eating out'
+// is translated here, in the same words iOS shows. {count} is filled AFTER translation
 // (fillTokens), so it must survive verbatim. Pinned by
 // __tests__/paywallCompareI18n.test.ts.
 
@@ -31,6 +32,7 @@ export const PAYWALL_COMPARE_UI_STRINGS = [
     'Bank screenshot scans',
     '{count} free scans',
     'Statement score',
+    'Eating out',
     'Fix this',
     'Pro shows you why',
     'Locked on Free',
@@ -54,6 +56,7 @@ export const PAYWALL_COMPARE_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Bank screenshot scans': 'مسح لقطات شاشة البنك',
         '{count} free scans': '{count} عمليات مسح مجانية',
         'Statement score': 'تقييم الكشف',
+        'Eating out': 'الأكل خارج البيت',
         'Fix this': 'أصلح هذا',
         'Pro shows you why': 'Pro يوضح لك السبب',
         'Locked on Free': 'مقفل في الخطة المجانية',
@@ -75,6 +78,7 @@ export const PAYWALL_COMPARE_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Bank screenshot scans': 'Scans von Bank-Screenshots',
         '{count} free scans': '{count} kostenlose Scans',
         'Statement score': 'Kontoauszug-Score',
+        'Eating out': 'Auswärts essen',
         'Fix this': 'Hier ansetzen',
         'Pro shows you why': 'Pro zeigt dir, warum',
         'Locked on Free': 'In Kostenlos gesperrt',
@@ -96,6 +100,7 @@ export const PAYWALL_COMPARE_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Bank screenshot scans': 'Scans de captures bancaires',
         '{count} free scans': '{count} scans gratuits',
         'Statement score': 'Score du relevé',
+        'Eating out': 'Repas dehors',
         'Fix this': 'À corriger',
         'Pro shows you why': 'Pro te montre pourquoi',
         'Locked on Free': 'Verrouillé en Gratuit',
@@ -117,6 +122,7 @@ export const PAYWALL_COMPARE_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Bank screenshot scans': 'Escaneos de capturas del banco',
         '{count} free scans': '{count} escaneos gratis',
         'Statement score': 'Puntuación del extracto',
+        'Eating out': 'Comer fuera',
         'Fix this': 'Mejora esto',
         'Pro shows you why': 'Pro te muestra por qué',
         'Locked on Free': 'Bloqueado en Gratis',
@@ -138,6 +144,7 @@ export const PAYWALL_COMPARE_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Bank screenshot scans': 'Scansioni di screenshot bancari',
         '{count} free scans': '{count} scansioni gratis',
         'Statement score': 'Punteggio dell’estratto conto',
+        'Eating out': 'Mangiare fuori',
         'Fix this': 'Da sistemare',
         'Pro shows you why': 'Pro ti mostra perché',
         'Locked on Free': 'Bloccato in Gratis',
@@ -159,6 +166,7 @@ export const PAYWALL_COMPARE_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Bank screenshot scans': 'Scans van bankscreenshots',
         '{count} free scans': '{count} gratis scans',
         'Statement score': 'Afschriftscore',
+        'Eating out': 'Buiten de deur eten',
         'Fix this': 'Werk hieraan',
         'Pro shows you why': 'Pro laat je zien waarom',
         'Locked on Free': 'Vergrendeld bij Gratis',
@@ -180,6 +188,7 @@ export const PAYWALL_COMPARE_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
         'Bank screenshot scans': 'Banka ekran görüntüsü taramaları',
         '{count} free scans': '{count} ücretsiz tarama',
         'Statement score': 'Hesap özeti puanı',
+        'Eating out': 'Dışarıda yemek',
         'Fix this': 'Bunu düzelt',
         'Pro shows you why': 'Pro nedenini gösterir',
         'Locked on Free': 'Ücretsiz planda kilitli',

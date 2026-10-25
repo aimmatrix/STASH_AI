@@ -17,7 +17,7 @@ import Svg, { Circle } from 'react-native-svg';
 
 import { accent, border, radius, surface, text } from '../../constants/designTokens';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
-import type { SolonCharacter } from '../../lib/solonCharacter';
+import type { AvatarCharacter as SolonCharacter } from '../../lib/solonAvatarPose';
 import { Pressable } from '../Pressable';
 import { SolonCharacterAvatar } from '../SolonCharacterAvatar';
 import { Text } from '../Text';
