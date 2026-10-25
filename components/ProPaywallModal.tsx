@@ -22,6 +22,12 @@ import { emitProWelcome } from '../lib/proWelcome';
 import { eligibleTrialProducts, freeTrialDays } from '../lib/trialEligibility';
 import { isAnnualPeriod, isStudentPackage, pickDefaultPackage } from '../lib/proOffer';
 import { getPaywallReason, type PaywallReasonContext } from '../lib/paywallReasons';
+import { FreeVsProCompare } from './pro/FreeVsProCompare';
+
+/** Free scans a new account gets (public.free_scan_cap()), shown until the account's own cap is cached. */
+const DEFAULT_FREE_SCANS = 3;
+/** FREE_LIMITS.atlasMessages, for a caller (or test) whose subscription module carries no limits. */
+const DEFAULT_FREE_ATLAS = 5;
 
 /** Which plan the paywall preselected — analytics only. */
 type DefaultPackageKind = 'student' | 'annual' | 'monthly' | 'lifetime' | 'other';
@@ -660,27 +666,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                         showsVerticalScrollIndicator={false}
                         bounces={false}
                     >
-                        {/* ── One idea, one picture of it ─────────────────── */}
+                        {/* ── A feature's reason, or the Free / Pro switch ── */}
                         {reasonHeadline ? (
                             <Text style={styles.heading} accessibilityRole="header">{reasonHeadline}</Text>
                         ) : (
-                            <Text style={styles.heading}>{translateUiString('Know how many days your money lasts.')}</Text>
-                        )}
-
-                        {!reasonHeadline && (
-                        <View style={styles.hero}>
-                            <View style={styles.heroHeader}>
-                                <Text style={styles.heroLabel}>{translateUiString('Days of money left')}</Text>
-                                <Text style={styles.heroCaption}>{translateUiString('Example')}</Text>
-                            </View>
-                            <View style={styles.heroNumberRow}>
-                                <Text style={styles.heroNumber}>23</Text>
-                                <Text style={styles.heroNumberUnit}>{translateUiString('of {total} days').replace('{total}', '30')}</Text>
-                            </View>
-                            <View style={styles.heroTrack}>
-                                <View style={styles.heroFill} />
-                            </View>
-                        </View>
+                            <FreeVsProCompare atlasLimit={FREE_LIMITS?.atlasMessages ?? DEFAULT_FREE_ATLAS} scanCap={scanCtx?.cap ?? DEFAULT_FREE_SCANS} />
                         )}
 
                         {/* ── Promo-end offer (only for accounts that had free Pro).
@@ -693,7 +683,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                             onShown={() => setPromoShown(true)}
                             style={styles.promoRow}
                         />
-                        {!promoShown && (
+                        {/* The switch already shows what Pro adds; a reason keeps its own lines. */}
+                        {!promoShown && reasonHeadline && (
                             <View style={styles.benefits}>
                                 {reasonBenefits.map((line) => (
                                     <View key={line} style={styles.benefitRow}>
@@ -969,67 +960,6 @@ const styles = StyleSheet.create({
         color: text.primary,
         fontFamily: 'Inter_700Bold',
         letterSpacing: -0.4,
-    },
-
-    // Hero: the runway card Pro puts on the home screen
-    hero: {
-        marginTop: 18,
-        paddingTop: 16,
-        paddingBottom: 18,
-        paddingHorizontal: 18,
-        backgroundColor: surface.card,
-        borderRadius: radius.panel,
-        borderWidth: 1,
-        borderColor: border.hairline,
-        gap: 8,
-    },
-    heroHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-    },
-    heroLabel: {
-        fontSize: 13,
-        fontWeight: '600',
-        color: text.secondary,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    heroCaption: {
-        fontSize: 11,
-        fontWeight: '600',
-        color: text.muted,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    heroNumberRow: {
-        flexDirection: 'row',
-        alignItems: 'baseline',
-        gap: 8,
-    },
-    heroNumber: {
-        fontSize: 44,
-        lineHeight: 50,
-        fontWeight: '700',
-        color: text.primary,
-        fontFamily: 'Inter_700Bold',
-        letterSpacing: -1,
-    },
-    heroNumberUnit: {
-        fontSize: 17,
-        fontWeight: '600',
-        color: text.secondary,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    heroTrack: {
-        height: 6,
-        borderRadius: 3,
-        backgroundColor: surface.track,
-        overflow: 'hidden',
-    },
-    heroFill: {
-        width: '77%',
-        height: 6,
-        borderRadius: 3,
-        backgroundColor: accent.base,
     },
 
     promoRow: {

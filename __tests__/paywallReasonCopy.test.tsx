@@ -68,12 +68,12 @@ describe('ProPaywallModal reasons', () => {
         expect(ui.queryByText('Atlas, your AI money coach, with no daily chat limit')).toBeNull();
     });
 
-    it('a generic trigger keeps the example and shows the generic lines', async () => {
+    it('a generic trigger shows the Free / Pro switch instead of a list of lines', async () => {
         const ui = await open('upgrade');
-        expect(ui.getByText('Know how many days your money lasts.')).toBeTruthy();
-        expect(ui.getByText('Days of money left')).toBeTruthy();
-        expect(ui.getByText('Atlas, your AI money coach, with no daily chat limit')).toBeTruthy();
-        expect(ui.getByText('The full breakdown of your statement score, with a fix for each issue')).toBeTruthy();
+        expect(ui.getByTestId('paywall-free-vs-pro')).toBeTruthy();
+        expect(ui.getByText('No caps. Just Stash.')).toBeTruthy();
+        expect(ui.queryByText('Know how many days your money lasts.')).toBeNull();
+        expect(ui.queryByText('Atlas, your AI money coach, with no daily chat limit')).toBeNull();
         expect(ui.queryByText('Ask Atlas anything, as often as you like')).toBeNull();
     });
 
