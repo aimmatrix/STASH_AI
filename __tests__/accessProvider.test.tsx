@@ -10,6 +10,10 @@
  * is told through startPending / autoStartArmed / startFailed.
  * P7 — reminders are scheduled again when notification permission changes.
  * P10 — the widget freezes only while the server really enforces.
+ * F5  — a read never overwrites a newer write (prepareOffer / start), and a purchase that lands
+ *       while a read is in flight chains one more read after it.
+ * F11 — the end of a non-store Pro window (proUntil).
+ * F15 — a Pro door waits (at most 4 s) for a pending answer through the gate registry.
  */
 import React from 'react';
 import { act, renderHook } from '@testing-library/react-native';
@@ -31,7 +35,12 @@ jest.mock('../lib/subscription', () => ({
     getSubscriptionStatus: (...a: unknown[]) => mockSubStatus(...a),
     syncServerEntitlementNow: async () => true,
 }));
-jest.mock('../lib/subscriptionEvents', () => ({ notifySubscriptionsChanged: jest.fn(), subscribeToSubscriptionChanges: () => () => {} }));
+// The listeners the provider registered, so a test can play a purchase or a redemption landing.
+const mockSubListeners = new Set<() => void>();
+jest.mock('../lib/subscriptionEvents', () => ({
+    notifySubscriptionsChanged: jest.fn(),
+    subscribeToSubscriptionChanges: (cb: () => void) => { mockSubListeners.add(cb); return () => { mockSubListeners.delete(cb); }; },
+}));
 
 const mockFetch = jest.fn();
 const mockPrepare = jest.fn();
@@ -58,8 +67,17 @@ jest.mock('../lib/access/accessNotifications', () => ({
 let mockPermission = 'none';
 jest.mock('../lib/notificationPermission', () => ({ getNotificationPermissionState: async () => mockPermission }));
 
+import { router } from 'expo-router';
 import { AccessProvider } from '../context/AccessContext';
 import { useAccess } from '../context/accessValue';
+import {
+    PAYWALL_COMMIT_GRACE_MS,
+    PAYWALL_PENDING_WAIT_MS,
+    openAccessFor,
+    paywallAnswerPending,
+    paywallRedirectsToAccess,
+    settlePaywallRedirect,
+} from '../lib/access/accessGateRegistry';
 
 const NOW = Date.parse('2026-10-24T09:00:00Z');
 const state = (over: Partial<AccessServerState> = {}): AccessServerState => ({
@@ -88,6 +106,8 @@ const tick = async (ms: number) => { await act(async () => { jest.advanceTimersB
 
 beforeEach(() => {
     jest.useFakeTimers();
+    mockSubListeners.clear();
+    (router.push as jest.Mock).mockClear();
     mockOnline = true;
     mockPermission = 'none';
     mockFetch.mockReset();
@@ -248,5 +268,299 @@ describe('P10 the widget freezes only while the server enforces', () => {
         mockFetch.mockResolvedValue(ok({ ...expired, enforcementEnabled: false }));
         await mount();
         expect(mockWidget).toHaveBeenLastCalledWith(null);
+    });
+});
+
+
+const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(r => { resolve = r; });
+    return { promise, resolve };
+};
+const notStarted = state({ member: true, eligibility: 'member' });
+const startedOk = (st: AccessServerState) => ({ ok: true as const, status: 'started' as const, state: st, fetchedAtMono: 0 });
+
+describe('F5 a read never overwrites a newer write', () => {
+    test('a read in flight when start() applies its grant is dropped, so the grant is not replaced by "eligible"', async () => {
+        mockFetch.mockResolvedValueOnce(ok(eligible));
+        const { result } = await mount();
+        expect(result.current.phase).toBe('eligible');
+
+        // A read begins (a foreground, a retry...) and its RPC is slow...
+        const slow = deferred<ReturnType<typeof ok>>();
+        mockFetch.mockReturnValueOnce(slow.promise);
+        let refreshing!: Promise<void>;
+        act(() => { refreshing = result.current.refresh(); });
+        // ...the start lands first...
+        mockStartPeriod.mockResolvedValue(startedOk(active));
+        await act(async () => { await result.current.start(); });
+        expect(result.current.phase).toBe('active');
+        expect(result.current.grant?.id).toBe('g1');
+        // ...and then the old answer (no grant yet) arrives. It must not win.
+        await act(async () => { slow.resolve(ok(eligible)); await refreshing; });
+        expect(result.current.phase).toBe('active');
+        expect(result.current.grant?.id).toBe('g1');
+        expect(result.current.autoStartArmed).toBe(false);
+    });
+
+    test('the same for prepareOffer(): a member who has not started is not turned back into "eligible"', async () => {
+        mockFetch.mockResolvedValueOnce(ok(eligible));
+        const { result } = await mount();
+        const slow = deferred<ReturnType<typeof ok>>();
+        mockFetch.mockReturnValueOnce(slow.promise);
+        let refreshing!: Promise<void>;
+        act(() => { refreshing = result.current.refresh(); });
+        mockPrepare.mockResolvedValue(ok(notStarted));
+        await act(async () => { await result.current.prepareOffer(); });
+        expect(result.current.phase).toBe('not_started');
+        await act(async () => { slow.resolve(ok(eligible)); await refreshing; });
+        expect(result.current.phase).toBe('not_started');
+    });
+
+    test('a failed start that still answered with a state is a write too', async () => {
+        mockFetch.mockResolvedValueOnce(ok(eligible));
+        const { result } = await mount();
+        const slow = deferred<ReturnType<typeof ok>>();
+        mockFetch.mockReturnValueOnce(slow.promise);
+        let refreshing!: Promise<void>;
+        act(() => { refreshing = result.current.refresh(); });
+        mockStartPeriod.mockResolvedValue({ ok: false, status: 'starts_paused', state: notStarted });
+        await act(async () => { await result.current.start(); });
+        await act(async () => { slow.resolve(ok(eligible)); await refreshing; });
+        expect(result.current.phase).toBe('not_started');
+    });
+
+    test('a read that begins AFTER the write is not dropped: it is the newer answer', async () => {
+        mockFetch.mockResolvedValueOnce(ok(eligible));
+        const { result } = await mount();
+        mockStartPeriod.mockResolvedValue(startedOk(active));
+        await act(async () => { await result.current.start(); });
+        // Later the server says the grant ended (its clock moved): a fresh read, so it applies.
+        mockFetch.mockResolvedValueOnce(ok(expired));
+        await act(async () => { await result.current.refresh(); });
+        expect(result.current.phase).toBe('expired');
+    });
+
+    test('refresh() after a write starts a new read instead of joining the stale one still in flight', async () => {
+        mockFetch.mockResolvedValueOnce(ok(eligible));
+        const { result } = await mount();
+        const slow = deferred<ReturnType<typeof ok>>();
+        mockFetch.mockReturnValueOnce(slow.promise);
+        let first!: Promise<void>;
+        act(() => { first = result.current.refresh(); });
+        mockStartPeriod.mockResolvedValue(startedOk(active));
+        await act(async () => { await result.current.start(); });
+        const callsBefore = mockFetch.mock.calls.length;
+        mockFetch.mockResolvedValueOnce(ok(active));
+        await act(async () => { await result.current.refresh(); });
+        // A second request went out (it did not just wait for the stale one), and the answer is the fresh one.
+        expect(mockFetch.mock.calls.length).toBe(callsBefore + 1);
+        expect(result.current.phase).toBe('active');
+        await act(async () => { slow.resolve(ok(eligible)); await first; });
+        expect(result.current.phase).toBe('active');
+    });
+
+    test('a stale read does not schedule pending retries on top of the newer answer', async () => {
+        mockFetch.mockResolvedValueOnce(ok(eligible));
+        const { result } = await mount();
+        const slow = deferred<ReturnType<typeof ok>>();
+        mockFetch.mockReturnValueOnce(slow.promise);
+        let refreshing!: Promise<void>;
+        act(() => { refreshing = result.current.refresh(); });
+        mockStartPeriod.mockResolvedValue(startedOk(active));
+        await act(async () => { await result.current.start(); });
+        const calls = mockFetch.mock.calls.length;
+        // The stale answer is a "not decided yet" one: it must not start the 3 s / 10 s / 30 s retries.
+        await act(async () => { slow.resolve(ok(pending)); await refreshing; });
+        expect(result.current.startPending).toBe(false);
+        await tick(60_000);
+        expect(mockFetch.mock.calls.length).toBe(calls);
+        expect(result.current.phase).toBe('active');
+    });
+});
+
+describe('F5 a superseded read never leaves the retry state stuck', () => {
+    test('a retry-triggered read that a start supersedes still clears "pending", so Home is not held forever', async () => {
+        mockFetch.mockResolvedValueOnce(ok(pending));
+        const { result } = await mount();
+        expect(result.current.startPending).toBe(true);
+        // The 3 s retry fires; its RPC is slow...
+        const slow = deferred<ReturnType<typeof ok>>();
+        mockFetch.mockReturnValueOnce(slow.promise);
+        await tick(3_100);
+        expect(result.current.startPending).toBe(true);
+        // ...the start lands first (this account turned out to be a member)...
+        mockStartPeriod.mockResolvedValue(startedOk(active));
+        await act(async () => { await result.current.start(); });
+        // ...and the superseded read finishes without applying anything.
+        await act(async () => { slow.resolve(ok(pending)); });
+        expect(result.current.phase).toBe('active');
+        expect(result.current.startPending).toBe(false);
+        const calls = mockFetch.mock.calls.length;
+        await tick(60_000);
+        expect(mockFetch.mock.calls.length).toBe(calls);
+    });
+});
+
+describe('F5 a purchase that lands while a read is in flight chains one more read', () => {
+    const purchase = async () => { await act(async () => { Array.from(mockSubListeners).forEach(cb => cb()); }); };
+
+    test('the read under way may predate the purchase, so one more is made after it', async () => {
+        mockFetch.mockResolvedValueOnce(ok(eligible));
+        mockSubStatus.mockResolvedValue({ isPro: false, source: 'revenuecat' });
+        const { result } = await mount();
+        expect(result.current.storeSubscribed).toBe(false);
+
+        // A read starts; its store lookup says "not Pro" (it was sent before the purchase finished)...
+        const slow = deferred<ReturnType<typeof ok>>();
+        mockFetch.mockReturnValueOnce(slow.promise);
+        let refreshing!: Promise<void>;
+        act(() => { refreshing = result.current.refresh(); });
+        await act(async () => {}); // the read reaches its RPC and waits there
+        const callsMid = mockFetch.mock.calls.length;
+        // ...the purchase lands. Nothing new may go out until the read in flight is done...
+        mockSubStatus.mockResolvedValue({ isPro: true, source: 'revenuecat' });
+        mockFetch.mockResolvedValue(ok(active));
+        await purchase();
+        expect(mockFetch.mock.calls.length).toBe(callsMid);
+        // ...and then exactly one more read follows it.
+        await act(async () => { slow.resolve(ok(eligible)); await refreshing; });
+        await act(async () => {});
+        expect(mockFetch.mock.calls.length).toBe(callsMid + 1);
+        expect(result.current.storeSubscribed).toBe(true);
+        expect(result.current.phase).toBe('subscribed');
+    });
+
+    test('with no read in flight a purchase makes exactly one read', async () => {
+        mockFetch.mockResolvedValue(ok(active));
+        await mount();
+        const before = mockFetch.mock.calls.length;
+        await purchase();
+        expect(mockFetch.mock.calls.length).toBe(before + 1);
+    });
+
+    test('two purchases during one read still make only one more read', async () => {
+        mockFetch.mockResolvedValueOnce(ok(eligible));
+        const { result } = await mount();
+        const slow = deferred<ReturnType<typeof ok>>();
+        mockFetch.mockReturnValueOnce(slow.promise);
+        let refreshing!: Promise<void>;
+        act(() => { refreshing = result.current.refresh(); });
+        await act(async () => {});
+        const callsMid = mockFetch.mock.calls.length;
+        mockFetch.mockResolvedValue(ok(active));
+        await purchase();
+        await purchase();
+        await act(async () => { slow.resolve(ok(eligible)); await refreshing; });
+        await act(async () => {});
+        expect(mockFetch.mock.calls.length).toBe(callsMid + 1);
+    });
+});
+
+describe('F11 the end of a Pro window that is not a store subscription', () => {
+    test('a gift or creator window (profile source) is named by its end; it is not a store subscription', async () => {
+        const ends = Date.parse('2026-12-01T00:00:00Z');
+        mockFetch.mockResolvedValue(ok(state({ member: true, eligibility: 'member', independentEntitlement: true, entitled: true })));
+        mockSubStatus.mockResolvedValue({ isPro: true, source: 'profile', expiresAt: new Date(ends) });
+        const { result } = await mount();
+        expect(result.current.phase).toBe('subscribed');
+        expect(result.current.storeSubscribed).toBe(false);
+        expect(result.current.proUntil).toBe(ends);
+    });
+
+    test('a store subscription, a window with no end, or no Pro at all has none', async () => {
+        mockFetch.mockResolvedValue(ok(active));
+        mockSubStatus.mockResolvedValue({ isPro: true, source: 'revenuecat', expiresAt: new Date('2027-01-01T00:00:00Z') });
+        const store = await mount();
+        expect(store.result.current.storeSubscribed).toBe(true);
+        expect(store.result.current.proUntil).toBeNull();
+        store.unmount();
+        mockSubStatus.mockResolvedValue({ isPro: true, source: 'cache', expiresAt: null });
+        const open = await mount();
+        expect(open.result.current.proUntil).toBeNull();
+        open.unmount();
+        mockSubStatus.mockResolvedValue({ isPro: false, source: 'profile', expiresAt: new Date('2027-01-01T00:00:00Z') });
+        const none = await mount();
+        expect(none.result.current.proUntil).toBeNull();
+    });
+});
+
+describe('F15 a Pro door waits for a pending free-Pro answer (gate registry)', () => {
+    /** Run the wait and play the clock; resolves with the answer. */
+    const settle = async (ms: number) => {
+        let out: boolean | undefined;
+        const p = settlePaywallRedirect().then(v => { out = v; });
+        await act(async () => {}); // the re-read resolves
+        await act(async () => { jest.advanceTimersByTime(ms); }); // the provider's state commits
+        await act(async () => { await p; });
+        return out;
+    };
+
+    test('the registry says "pending" while the first answer is a not-decided one, and "final" afterwards', async () => {
+        mockFetch.mockResolvedValue(ok(pending));
+        const { result } = await mount();
+        expect(result.current.startPending).toBe(true);
+        expect(paywallAnswerPending()).toBe(true);
+        // Legacy rules while it waits: the registry does not redirect by itself.
+        expect(paywallRedirectsToAccess()).toBe(false);
+        await tick(3_100);
+        await tick(10_100);
+        await tick(30_100);
+        expect(result.current.startPending).toBe(false);
+        expect(paywallAnswerPending()).toBe(false);
+    });
+
+    test('it re-reads, and an account that turns out eligible goes to the START screen, not the priced paywall', async () => {
+        mockFetch.mockResolvedValueOnce(ok(pending)).mockResolvedValue(ok(eligible));
+        const { result } = await mount();
+        expect(paywallAnswerPending()).toBe(true);
+        const callsBefore = mockFetch.mock.calls.length;
+        expect(await settle(PAYWALL_COMMIT_GRACE_MS + 20)).toBe(true);
+        expect(mockFetch.mock.calls.length).toBe(callsBefore + 1);
+        expect(result.current.phase).toBe('eligible');
+        openAccessFor('atlas');
+        expect(router.push).toHaveBeenCalledWith('/access/start?source=atlas');
+    });
+
+    test('a member who has not started goes to the start screen too', async () => {
+        mockFetch.mockResolvedValueOnce(ok(pending)).mockResolvedValue(ok(notStarted));
+        await mount();
+        expect(await settle(PAYWALL_COMMIT_GRACE_MS + 20)).toBe(true);
+        openAccessFor('scan');
+        expect(router.push).toHaveBeenCalledWith('/access/start?source=scan');
+    });
+
+    test('an active or expired member goes to the membership screen', async () => {
+        mockFetch.mockResolvedValueOnce(ok(pending)).mockResolvedValue(ok(expired));
+        await mount();
+        expect(await settle(PAYWALL_COMMIT_GRACE_MS + 20)).toBe(true);
+        openAccessFor('atlas');
+        expect(router.push).toHaveBeenCalledWith('/access?source=atlas');
+    });
+
+    test('an account outside the pilot gets the legacy paywall (false)', async () => {
+        mockFetch.mockResolvedValueOnce(ok(pending)).mockResolvedValue(ok(state({ eligibility: 'not_new' })));
+        const { result } = await mount();
+        expect(await settle(PAYWALL_COMMIT_GRACE_MS + 20)).toBe(false);
+        expect(result.current.phase).toBe('not_in_pilot');
+        expect(router.push).not.toHaveBeenCalled();
+    });
+
+    test('it waits at most four seconds when the re-read never comes back, then uses what is known', async () => {
+        mockFetch.mockResolvedValueOnce(ok(pending)).mockReturnValue(new Promise(() => {}));
+        await mount();
+        let out: boolean | undefined;
+        void settlePaywallRedirect().then(v => { out = v; });
+        await act(async () => { jest.advanceTimersByTime(PAYWALL_PENDING_WAIT_MS - 100); });
+        expect(out).toBeUndefined();
+        await act(async () => { jest.advanceTimersByTime(200); });
+        expect(out).toBe(false); // still legacy rules: nothing better is known
+    });
+
+    test('with nothing pending the door is never held', async () => {
+        mockFetch.mockResolvedValue(ok(active));
+        await mount();
+        expect(paywallAnswerPending()).toBe(false);
+        expect(paywallRedirectsToAccess()).toBe(true);
     });
 });

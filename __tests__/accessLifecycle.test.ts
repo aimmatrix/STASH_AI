@@ -59,14 +59,14 @@ describe('free-Pro reminders (local, from the grant timestamps)', () => {
         expect(planAccessReminders(grant, grant.endsAt - 30_000)).toEqual([]);
     });
 
-    test('P7 the copy names the weekday, never a price, and says the records stay', () => {
+    test('P7 the copy names the weekday (and the time on the last day), never a price or a relative word, and says the records stay', () => {
         expect(accessReminderCopy('ending', grant)).toEqual({
             title: expect.stringMatching(/^Your free Stash Pro ends [A-Z][a-z]+day$/),
             body: 'Your records stay either way. See what it costs.',
         });
         expect(accessReminderCopy('lastday', grant)).toEqual({
-            title: 'Last day of free Stash Pro',
-            body: 'Ends tomorrow. Your records stay free to view and export.',
+            title: expect.stringMatching(/^Free Stash Pro ends [A-Z][a-z]+day at \d{2}:\d{2}$/),
+            body: 'Your records stay free to view and export.',
         });
         expect(accessReminderCopy('ended', grant)).toEqual({
             title: 'Your free Stash Pro has ended',
@@ -105,8 +105,19 @@ describe('access recap says only what was recorded (N03, U12)', () => {
         expect(accessPersonalLine({ ...none, manualExpenses: 1, billsSetUp: 1 })).toBe("You've logged 1 expense and set up 1 bill.");
         expect(accessPersonalLine({ ...none, scannedExpenses: 5 })).toBe("You've logged 5 expenses.");
         expect(accessPersonalLine({ ...none, billsSetUp: 2 })).toBe("You've set up 2 bills.");
-        expect(accessPersonalLine(none)).toBe('Your plan and bills are set up.');
-        expect(accessPersonalLine(null)).toBe('Your plan and bills are set up.');
+    });
+
+    // F9: the fallback used to claim bills that might not exist, and said something before the facts were read.
+    test('F9 with no bills (or nothing countable) the line is about the plan only; unread facts give no line at all', () => {
+        expect(accessPersonalLine(none)).toBe('Your plan is set up.');
+        expect(accessPersonalLine({ ...none, planSaved: true })).toBe('Your plan is set up.');
+        // Goals and imported rows are not "bills or expenses logged": the honest fallback again.
+        expect(accessPersonalLine({ ...none, goalsCreated: 2 })).toBe('Your plan is set up.');
+        expect(accessPersonalLine(null)).toBeNull();
+        // Whatever it says, it never names a bill that was not set up.
+        for (const facts of [none, { ...none, scannedExpenses: 3 }, { ...none, manualExpenses: 1 }]) {
+            expect(accessPersonalLine(facts)).not.toMatch(/\bbills?\b/i);
+        }
     });
 
     test('a plan only is setup, not activity', () => {

@@ -5,13 +5,22 @@
  * P10, design benchmark 25 Oct 2026):
  *   - the green "Start my free Pro" card shows ONLY if the automatic start failed
  *     (or never opened within 15 s), so Home never carries two filled green buttons;
- *   - the active state is one quiet line, "Free Pro until Fri 6 Nov · 13 days left"
- *     ("Last day" on the last), a ring and a chevron, no price, no "Details" word;
- *   - the ending-soon banner leads with the end and one personal line, shows the
- *     real price with both prices at equal weight (never blank), and escalates its
- *     button from outlined to filled in the last 24 hours;
+ *   - the active state is one quiet line, "Free Pro until Fri 6 Nov · 13 days left",
+ *     a ring and a chevron, no price, no "Details" word. (The active phase ends 72 h
+ *     before the grant does, so a "Last day" / "1 day left" line could never show: F14);
+ *   - the fallback start card OFFERS the days ("Start 14 days of every Pro feature...")
+ *     instead of claiming them (F2);
+ *   - the ending-soon banner leads with the end ("ends today at 12:00" / "ends tomorrow
+ *     at 12:00" in the last 24 h) and one personal line that is left out until the
+ *     recap facts are read (F9, F13), shows the real price with both prices at equal
+ *     weight (never blank), and escalates its button from outlined to filled in the last
+ *     24 hours;
+ *   - the rows mirror in right-to-left languages (F18);
  *   - the expired banner says what to do without overstating what is lost.
  */
+// Europe/London: the ends below are on 6 Nov (GMT), and "today" / "tomorrow" are the viewer's local days.
+process.env.TZ = 'Europe/London';
+
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
@@ -40,10 +49,14 @@ jest.mock('../context/accessValue', () => ({
 
 let mockOffer: { status: string; terms?: unknown } = { status: 'unavailable' };
 jest.mock('../hooks/useAccessOffer', () => ({ useAccessOffer: () => mockOffer }));
+const mockLoadFacts = jest.fn();
 jest.mock('../lib/access/accessRecap', () => ({
     ...jest.requireActual('../lib/access/accessRecap'),
-    loadAccessRecapFacts: async () => ({ manualExpenses: 20, scannedExpenses: 3, statementRows: 0, billsSetUp: 4, goalsCreated: 0, planSaved: true }),
+    loadAccessRecapFacts: (...a: unknown[]) => mockLoadFacts(...a),
 }));
+const FACTS = { manualExpenses: 20, scannedExpenses: 3, statementRows: 0, billsSetUp: 4, goalsCreated: 0, planSaved: true };
+let mockRtl = false;
+jest.mock('../components/onboarding/plan/ui/useIsRtl', () => ({ useIsRtl: () => mockRtl }));
 jest.mock('../lib/supabase', () => ({ supabase: {} }));
 
 import { AccessStatusBanner, START_CARD_GRACE_MS, activeLineParts, splitAtToken } from '../components/access/AccessStatusBanner';
@@ -56,6 +69,9 @@ beforeEach(() => {
     jest.useFakeTimers();
     mockA = { phase: 'active', startFailed: false, enforcementEnabled: true, endsAt: END, now: mockNow };
     mockOffer = { status: 'unavailable' };
+    mockRtl = false;
+    mockLoadFacts.mockReset();
+    mockLoadFacts.mockResolvedValue(FACTS);
 });
 afterEach(() => jest.useRealTimers());
 
@@ -74,6 +90,9 @@ describe('P4 the green start card is a fallback, not a second primary', () => {
         render(<AccessStatusBanner />);
         await settle();
         expect(screen.getByText('14 days of Stash Pro, free')).toBeTruthy();
+        // F2: an offer, not possession - the grant does not exist yet, so the body must not say "is yours".
+        expect(screen.getByText('Start 14 days of every Pro feature. No card, nothing to pay.')).toBeTruthy();
+        expect(screen.queryByText(/is yours/)).toBeNull();
         const cta = screen.getByTestId('access-banner-start-cta');
         const style = flat(cta);
         expect(style.minHeight).toBe(48);
@@ -107,12 +126,39 @@ describe('P4 the active line', () => {
         expect(mockPush).toHaveBeenCalledWith('/access?source=home_banner');
     });
 
-    it('says "Last day" on the last calendar day and "1 day left" the day before', () => {
-        expect(activeLineParts(0, 'Fri 6 Nov').spoken).toBe('Free Pro until Fri 6 Nov · Last day');
-        expect(activeLineParts(1, 'Fri 6 Nov').spoken).toBe('Free Pro until Fri 6 Nov · 1 day left');
+    it('is always "n days left": the active phase ends 72 h out, so "Last day" and "1 day left" were dead branches (F14)', () => {
         expect(activeLineParts(12, 'Fri 6 Nov').spoken).toBe('Free Pro until Fri 6 Nov · 12 days left');
-        expect(splitAtToken('Free Pro until {date} · Last day', '{date}')).toEqual(['Free Pro until ', ' · Last day']);
+        expect(activeLineParts(3, 'Fri 6 Nov').spoken).toBe('Free Pro until Fri 6 Nov · 3 days left');
+        expect(activeLineParts(2, 'Fri 6 Nov').template).toBe('Free Pro until {date} · 2 days left');
+        expect(splitAtToken('Free Pro until {date} · 12 days left', '{date}')).toEqual(['Free Pro until ', ' · 12 days left']);
         expect(splitAtToken('no token here', '{date}')).toEqual(['no token here', '']);
+    });
+
+    it('no source for the dead lines is left to translate', () => {
+        const { ACCESS_PILOT_UI_STRINGS } = jest.requireActual('../constants/i18n/accessPilotStrings') as typeof import('../constants/i18n/accessPilotStrings');
+        const sources: readonly string[] = ACCESS_PILOT_UI_STRINGS;
+        expect(sources).not.toContain('Free Pro until {date} · Last day');
+        expect(sources).not.toContain('Free Pro until {date} · 1 day left');
+        expect(sources).toContain('Free Pro until {date} · {count} days left');
+    });
+
+    // F18: the row mirrors like AccessTimeline does.
+    it('left-to-right: a plain row ending in a right chevron', async () => {
+        render(<AccessStatusBanner />);
+        await settle();
+        expect(flat(screen.getByTestId('access-banner-active')).flexDirection).toBe('row');
+        expect(screen.getByTestId('access-banner-chevron-right')).toBeTruthy();
+        expect(screen.queryByTestId('access-banner-chevron-left')).toBeNull();
+    });
+
+    it('in Arabic the active row is reversed and ends in a left chevron', async () => {
+        mockRtl = true;
+        render(<AccessStatusBanner />);
+        await settle();
+        expect(flat(screen.getByTestId('access-banner-active')).flexDirection).toBe('row-reverse');
+        expect(screen.getByTestId('access-banner-chevron-left')).toBeTruthy();
+        expect(screen.queryByTestId('access-banner-chevron-right')).toBeNull();
+        expect(flat(screen.getByText(/Free Pro until/)).textAlign).toBe('right');
     });
 
     it('the date is the heavier part of the line', async () => {
@@ -171,6 +217,91 @@ describe('P5 the ending-soon banner', () => {
         const cta = flat(screen.getByTestId('access-banner-keep'));
         expect(cta.backgroundColor).toBe('#f59e0b');
         expect(screen.queryByTestId('access-banner-time')).toBeNull();
+    });
+
+    // F13: the final day names the time it ends, on the viewer's local calendar days.
+    describe('the final 24 hours name the end time (F13)', () => {
+        it('the end is later today: "ends today at 12:00"', async () => {
+            ending(5); // 07:00 on 6 Nov, end 12:00 the same day
+            render(<AccessStatusBanner />);
+            await settle();
+            expect(screen.getByText('Your free Pro ends today at 12:00')).toBeTruthy();
+            expect(screen.queryByText(/ends Fri 6 Nov/)).toBeNull();
+            expect(screen.queryByTestId('access-banner-time')).toBeNull();
+        });
+
+        it('the end is on the next calendar day: "ends tomorrow at 12:00"', async () => {
+            ending(20); // 16:00 on 5 Nov, end 12:00 on 6 Nov
+            render(<AccessStatusBanner />);
+            await settle();
+            expect(screen.getByText('Your free Pro ends tomorrow at 12:00')).toBeTruthy();
+        });
+
+        it('judges "today" by local calendar days, not by hours: 23h left at 13:00 is tomorrow', async () => {
+            mockA = { ...mockA, phase: 'ending_soon', now: Date.parse('2026-11-05T13:00:00Z') };
+            render(<AccessStatusBanner />);
+            await settle();
+            expect(screen.getByText('Your free Pro ends tomorrow at 12:00')).toBeTruthy();
+        });
+
+        it('an end just after midnight: 23:50 the night before is still "tomorrow", at 00:45', async () => {
+            const endsAt = Date.parse('2026-11-06T00:45:00Z');
+            mockA = { ...mockA, phase: 'ending_soon', endsAt, now: Date.parse('2026-11-05T23:50:00Z') };
+            render(<AccessStatusBanner />);
+            await settle();
+            expect(screen.getByText('Your free Pro ends tomorrow at 00:45')).toBeTruthy();
+        });
+
+        it('across the 25 Oct clock change the time is the clock\'s: 00:30 UTC is 01:30 BST, 01:30 UTC is 01:30 GMT', async () => {
+            // The first 01:30 (BST) on the 25th, seen from 01:10 BST the same day.
+            const first = Date.parse('2026-10-25T00:30:00Z');
+            mockA = { ...mockA, phase: 'ending_soon', endsAt: first, now: first - 20 * 60_000 };
+            const one = render(<AccessStatusBanner />);
+            await settle();
+            expect(screen.getByText('Your free Pro ends today at 01:30')).toBeTruthy();
+            one.unmount();
+            // The second 01:30 (GMT), seen from 23:30 BST on the 24th: tomorrow, and still "01:30", not 02:30.
+            const second = Date.parse('2026-10-25T01:30:00Z');
+            mockA = { ...mockA, phase: 'ending_soon', endsAt: second, now: Date.parse('2026-10-24T22:30:00Z') };
+            render(<AccessStatusBanner />);
+            await settle();
+            expect(screen.getByText('Your free Pro ends tomorrow at 01:30')).toBeTruthy();
+        });
+
+        it('with more than 24 hours left it is still the date, with the time on its own line', async () => {
+            ending(30);
+            render(<AccessStatusBanner />);
+            await settle();
+            expect(screen.getByText('Your free Pro ends Fri 6 Nov')).toBeTruthy();
+            expect(screen.getByText('at 12:00')).toBeTruthy();
+        });
+    });
+
+    // F9: no guess before the numbers are read.
+    describe('the personal line (F9)', () => {
+        it('is left out until the recap facts have been read, then says what was recorded', async () => {
+            let release: (v: typeof FACTS) => void = () => {};
+            mockLoadFacts.mockReturnValue(new Promise(resolve => { release = resolve; }));
+            ending(60);
+            render(<AccessStatusBanner />);
+            await settle();
+            expect(screen.getByTestId('access-banner-ending')).toBeTruthy();
+            expect(screen.queryByTestId('access-banner-personal')).toBeNull();
+            expect(screen.queryByText(/set up/)).toBeNull();
+            await act(async () => { release(FACTS); });
+            expect(screen.getByTestId('access-banner-personal').props.children).toBe("You've logged 23 expenses and set up 4 bills.");
+        });
+
+        it('with no bills and nothing logged it says only that the plan is set up, never that bills are', async () => {
+            mockLoadFacts.mockResolvedValue({ ...FACTS, manualExpenses: 0, scannedExpenses: 0, billsSetUp: 0 });
+            ending(60);
+            render(<AccessStatusBanner />);
+            await settle();
+            expect(screen.getByTestId('access-banner-personal').props.children).toBe('Your plan is set up.');
+            expect(screen.queryByText(/bill/)).toBeNull();
+        });
+
+
     });
 
     it('Keep Pro opens the membership screen; See my recap is a text link to the recap', async () => {

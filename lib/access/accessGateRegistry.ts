@@ -19,7 +19,19 @@ interface Registry {
     openFor: (trigger: string) => void;
     /** The phase and grant start, for plain modules that note milestones (lib/access/accessMilestones). */
     status?: () => { phase: string; grantStartedAt: number | null };
+    /** The answer that decides which Pro door applies is not final yet (the first read, or a "not decided" answer being asked again). */
+    pending?: () => boolean;
+    /**
+     * Re-read the answer, waiting at most PAYWALL_PENDING_WAIT_MS, and say whether the pilot's own
+     * screens now answer the Pro door (openAccessFor) or the legacy paywall does (false).
+     */
+    settle?: () => Promise<boolean>;
 }
+
+/** How long a Pro door waits for a pending free-Pro answer before it uses what is known. */
+export const PAYWALL_PENDING_WAIT_MS = 4000;
+/** After the re-read resolves, a beat for the provider's state to commit before the phase is read. */
+export const PAYWALL_COMMIT_GRACE_MS = 50;
 
 let registry: Registry | null = null;
 
@@ -47,6 +59,32 @@ export function accessBlocks(kind: AccessWork): boolean {
 export function paywallRedirectsToAccess(): boolean {
     try {
         return registry ? registry.redirectsPaywall() : false;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * True while the free-Pro answer that decides the Pro door is not final. A caller that would open the
+ * legacy priced paywall waits (settlePaywallRedirect) so it never shows a price to someone who is about
+ * to be offered free Pro. Always false with nothing registered (pilot off, tests, before mount).
+ */
+export function paywallAnswerPending(): boolean {
+    try {
+        return registry?.pending ? registry.pending() : false;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Wait (at most PAYWALL_PENDING_WAIT_MS) for the pending answer, then: true = open the pilot's screens
+ * (openAccessFor), false = the legacy paywall is right. Never throws and never hangs.
+ */
+export async function settlePaywallRedirect(): Promise<boolean> {
+    try {
+        if (!registry?.settle) return paywallRedirectsToAccess();
+        return await registry.settle();
     } catch {
         return false;
     }

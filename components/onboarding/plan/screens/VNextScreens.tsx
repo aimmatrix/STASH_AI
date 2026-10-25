@@ -138,7 +138,11 @@ export function VNextWelcome({
     currencySymbol?: string;
     currencyCode?: string;
     language?: string;
-    /** Days of Pro a new account gets, when the server says the offer is open here (null = say nothing). */
+    /**
+     * Days of Pro a NEW account gets, when the server says the offer is open for this device's
+     * region (null = say nothing). The region decides whether the line shows; the grant itself is
+     * decided later, per account, so the line says "new accounts", never "you".
+     */
     signupAccessDays?: number | null;
 }) {
     const example = welcomeExample(currencyCode);
@@ -167,7 +171,7 @@ export function VNextWelcome({
                                 <View style={s.reassureRow} testID="vnext-welcome-offer">
                                     <Check size={16} color={accent.light} strokeWidth={2.6} />
                                     <Text style={s.reassure} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>
-                                        {tf('No card. {days} days of Pro free.', { '{days}': String(signupAccessDays) })}
+                                        {tf('New accounts: {days} days of Pro free, no card.', { '{days}': String(signupAccessDays) })}
                                     </Text>
                                 </View>
                             ) : null}
@@ -180,23 +184,26 @@ export function VNextWelcome({
                 </>
             )}
         >
-            {/* A labelled example, not a picture of nothing: the promise is a number. */}
+            {/* A labelled example, not a picture of nothing: the promise is a number. It sits in a card,
+                centred in the room above the heading, so the screen reads as a preview of the product. */}
             <Settle style={s.welcomeArt}>
-                <Text style={s.exampleCaption} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>An example</Text>
-                <PlanAmount
-                    amount={example.amount}
-                    symbol={currencySymbol}
-                    language={language}
-                    zeroDecimal={example.zeroDecimal}
-                    unit="a day"
-                    style={s.centered}
-                    testID="vnext-welcome-example"
-                />
-                <Text style={s.exampleUntil} maxFontSizeMultiplier={LEAD_MAX_FONT_MULTIPLIER}>until your next payday</Text>
+                <View style={[p.flowCard, s.exampleCard]} testID="vnext-welcome-card">
+                    <Text style={s.exampleCaption} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>An example</Text>
+                    <PlanAmount
+                        amount={example.amount}
+                        symbol={currencySymbol}
+                        language={language}
+                        zeroDecimal={example.zeroDecimal}
+                        unit="a day"
+                        style={s.centered}
+                        testID="vnext-welcome-example"
+                    />
+                    <Text style={s.exampleUntil} maxFontSizeMultiplier={LEAD_MAX_FONT_MULTIPLIER}>until your next payday</Text>
+                </View>
             </Settle>
             <View style={p.stack12}>
                 <Rise delay={riseDelay(1)}><Heading>Know what you can spend.</Heading></Rise>
-                <Rise delay={riseDelay(2)}><Lead>A simple plan until your next payday, loan or allowance.</Lead></Rise>
+                <Rise delay={riseDelay(2)}><Lead>A simple plan for your pay, loan or allowance.</Lead></Rise>
             </View>
         </VFrame>
     );
@@ -224,6 +231,9 @@ export function VNextMoney({
 }: VNextMoneyProps) {
     const [attempted, setAttempted] = React.useState(false);
     const [focused, setFocused] = React.useState(false);
+    // The keyboard is up on arrival when there is nothing to show yet; coming back to a number leaves it be.
+    const [autoFocusAmount] = React.useState(() => balanceText.trim() === '');
+    const amountRef = React.useRef<TextInput>(null);
     // One warning tick per visit, however many times the refused button is tapped.
     const warned = React.useRef(false);
     const [overdrawn, setOverdrawn] = React.useState(() => balanceText.trim().startsWith('-'));
@@ -285,12 +295,22 @@ export function VNextMoney({
             <View style={[p.stack10, s.moneyBlock]}>
                 {/* The heading already says "available now"; only the overdrawn case needs a label. */}
                 {overdrawn ? <Text style={p.label}>Overdrawn by</Text> : null}
-                {/* The 2px underline is the field: grey at rest, green while typing, red when it needs fixing. */}
-                <View style={[s.moneyField, focused && s.moneyFieldFocus, showBalanceError && s.moneyFieldError]} testID="vnext-balance-field">
+                {/* The 2px underline is the field: grey at rest, green while typing, red when it needs fixing.
+                    The whole row is the target (symbol, empty space, underline), not just the digits. It is not a
+                    separate screen-reader stop (the input inside is), and a function style keeps the app Pressable
+                    from dimming a view that holds a TextInput. */}
+                <Pressable
+                    onPress={() => amountRef.current?.focus()}
+                    accessible={false}
+                    style={() => [s.moneyField, focused && s.moneyFieldFocus, showBalanceError && s.moneyFieldError]}
+                    testID="vnext-balance-field"
+                >
                     {overdrawn ? <Text style={s.minus} translate={false}>−</Text> : null}
                     <Text style={s.symbol} translate={false} maxFontSizeMultiplier={1.6}>{currencySymbol}</Text>
                     <TextInput
+                        ref={amountRef}
                         style={s.input}
+                        autoFocus={autoFocusAmount}
                         // Digits with separators ("1,200") while resting, plain ("1200") while typing.
                         value={focused ? digits : groupMoneyInput(digits)}
                         onChangeText={(raw: string) => setBalance(raw)}
@@ -314,7 +334,7 @@ export function VNextMoney({
                         <Text style={p.labelPrimary} translate={false}>{currencyCode}</Text>
                         <ChevronDown size={14} color={textToken.primary} />
                     </Pressable>
-                </View>
+                </Pressable>
                 {showBalanceError ? <Text style={s.error} accessibilityLiveRegion="polite">{balanceError}</Text> : null}
             </View>
 
@@ -492,22 +512,6 @@ export function revealHeading(outcome: PlanOutcome, money: (n: number) => string
     }
 }
 
-/**
- * The one sentence under the number, in the person's terms: "About £33 a day for
- * 12 days, with £734 set aside for bills." The daily figure is rounded DOWN to
- * whole units from £10, so it never promises more than the hero shows.
- */
-export function revealSupportLine(outcome: PlanOutcome, money: (n: number) => string): string | null {
-    if (outcome.kind !== 'positive' || outcome.daily === null) return null;
-    const daily = money(outcome.daily >= 10 ? Math.floor(outcome.daily) : outcome.daily);
-    const vars: Record<string, string> = { '{amount}': daily, '{days}': String(outcome.days), '{bills}': money(outcome.billsCounted) };
-    const withBills = outcome.billsCounted > 0;
-    if (outcome.days === 1) {
-        return tf(withBills ? 'About {amount} a day for 1 day, with {bills} set aside for bills.' : 'About {amount} a day for 1 day.', vars);
-    }
-    return tf(withBills ? 'About {amount} a day for {days} days, with {bills} set aside for bills.' : 'About {amount} a day for {days} days.', vars);
-}
-
 export function VNextReveal({
     outcome, today, endDate, language, currencySymbol, play,
     onSave, onEditMoney, onEditDate, onEditBills, onHow, onBack,
@@ -526,7 +530,6 @@ export function VNextReveal({
     const estimatedNames = typicalEstimateLines(outcome.lines).map(nameOf);
     const undated = undatedLines(outcome.lines);
     const unknownNames = outcome.lines.filter((line) => line.total === null).map(nameOf);
-    const support = revealSupportLine(outcome, money);
     // A number worth a buzz is a plain positive plan: not an estimate, not before the bills, not thin.
     const celebrate = outcome.kind === 'positive' && !uncertain && estimatedNames.length === 0;
     // The final value is announced once, never each frame.
@@ -604,7 +607,6 @@ export function VNextReveal({
                             {untilDate}
                             <Text style={s.untilDays} translate={false}>{` · ${untilDays}`}</Text>
                         </Text>
-                        {support ? <Text style={[s.support, p.center]} translate={false} maxFontSizeMultiplier={LEAD_MAX_FONT_MULTIPLIER} testID="vnext-support-line">{support}</Text> : null}
                         {outcome.billsState === 'none_due' ? <Text style={[p.label, p.center]}>You said nothing is due</Text> : null}
                         {estimatedNames.length > 0 ? (
                             <View style={s.noteRow}>
@@ -732,8 +734,9 @@ const s = StyleSheet.create({
     },
     loginRow: { minHeight: 44, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
     footerStack: { gap: 6 },
-    // The example number, centred in the room above the heading.
-    welcomeArt: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 16, minHeight: 200 },
+    // The example card, centred vertically in the room above the heading.
+    welcomeArt: { flexGrow: 1, justifyContent: 'center', paddingVertical: 16, minHeight: 200 },
+    exampleCard: { padding: 20, alignItems: 'center', gap: 6 },
     exampleCaption: { fontSize: 13, lineHeight: 18, fontWeight: '500', color: textToken.muted, textAlign: 'center' },
     exampleUntil: { fontSize: 15, lineHeight: 22, color: textToken.secondary, textAlign: 'center' },
     title: vnextStyles.title,
@@ -775,7 +778,6 @@ const s = StyleSheet.create({
     eyebrow: { fontSize: 15, lineHeight: 22, fontWeight: '500', color: textToken.secondary, textAlign: 'center' },
     untilLine: { fontSize: 17, lineHeight: 24, fontWeight: '600', color: textToken.primary },
     untilDays: { fontSize: 17, lineHeight: 24, fontWeight: '400', color: textToken.secondary },
-    support: { fontSize: 15, lineHeight: 22, color: textToken.secondary },
     revealBar: { marginTop: 4 },
     noteRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center', gap: 8 },
     amberLine: { fontSize: 14, lineHeight: 20, color: AMBER_TEXT },

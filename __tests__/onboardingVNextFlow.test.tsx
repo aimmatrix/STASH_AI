@@ -140,11 +140,12 @@ describe('(a) selection', () => {
         await AsyncStorage.setItem(DEV_FLOW_OVERRIDE_KEY, 'vnext');
         const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
         await waitFor(() => expect(ui.getByText('Know what you can spend.')).toBeTruthy());
-        expect(ui.getByText('A simple plan until your next payday, loan or allowance.')).toBeTruthy();
+        expect(ui.getByText('A simple plan for your pay, loan or allowance.')).toBeTruthy();
         expect(ui.getByText('No bank connection needed.')).toBeTruthy();
         // The Welcome shows a labelled example number, not an unlabelled bar.
         expect(ui.getByText('An example')).toBeTruthy();
-        expect(ui.getByText('until your next payday')).toBeTruthy();
+        // "until your next payday" is said once, under the example number; the lead does not repeat it.
+        expect(ui.getAllByText(/until your next payday/)).toHaveLength(1);
         expect(ui.getByTestId('vnext-welcome-example').props.accessibilityLabel).toBe(`${money(33.28)} a day`);
         // The 14-day tick only shows when the server says the offer is open here.
         expect(ui.queryByTestId('vnext-welcome-offer')).toBeNull();
@@ -208,7 +209,8 @@ describe('(b) the journey', () => {
 
         await waitFor(() => expect(ui.getByText('Your daily spending plan')).toBeTruthy());
         expect(ui.getByTestId('vnext-hero-amount').props.accessibilityLabel).toBe(`${money(17.85)} a day`);
-        expect(ui.getByTestId('vnext-support-line').props.children).toBe(`About ${money(17)} a day for 28 days.`);
+        // "Nothing is due": no bills are set aside, so the bar has no Bills legend (the number and until-line say it all).
+        expect(ui.queryByText(/set aside for bills/i)).toBeNull();
         expect(ui.getByText('You said nothing is due')).toBeTruthy();
         expect(ui.getByText('Save my plan')).toBeTruthy();
         const draft = await stored();

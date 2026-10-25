@@ -296,12 +296,15 @@ export function AuthSocialButtons({
     onGoogle,
     disabled = false,
     tall = false,
+    googleStyle,
 }: {
     onApple: () => void;
     onGoogle: () => void;
     disabled?: boolean;
     /** Full control height with button-size labels, to sit in a stack of 52px fields and buttons. */
     tall?: boolean;
+    /** Surface override for the Google button only (the onboarding flow's raised card colour). Apple keeps its platform style. */
+    googleStyle?: StyleProp<ViewStyle>;
 }) {
     return (
         <View style={styles.social}>
@@ -315,7 +318,7 @@ export function AuthSocialButtons({
                 />
             ) : null}
             <Pressable
-                style={[styles.googleButton, tall && styles.socialTall]}
+                style={[styles.googleButton, tall && styles.socialTall, googleStyle]}
                 onPress={onGoogle}
                 disabled={disabled}
                 accessibilityRole="button"

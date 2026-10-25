@@ -9,7 +9,9 @@
 //   account's access can never unlock another on the same device (A16);
 // - an answer older than ACCESS_CACHE_MAX_AGE_MS is not used at all;
 // - the cached server clock is advanced with a monotonic clock, never the
-//   device wall clock (accessPolicy.estimateServerNow).
+//   device wall clock (accessPolicy.estimateServerNow);
+// - an older answer never replaces a newer one in the cache (F5): a read that
+//   began before a prepare / start was cached does not write its result.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
@@ -62,6 +64,13 @@ interface CachedState {
     /** Device wall clock at fetch, only to age the cache out. */
     savedAt: number;
 }
+
+/**
+ * Bumped each time a prepare / start answer is cached. A plain read remembers the value when it began and
+ * does not cache its result if a newer answer was cached meanwhile (context/AccessContext drops the same
+ * stale result from memory).
+ */
+let cacheEpoch = 0;
 
 async function writeCache(userId: string, raw: unknown): Promise<void> {
     try {
@@ -118,6 +127,7 @@ function appVersion(): string | null {
 }
 
 async function fetchVia(userId: string, fn: 'access_state' | 'prepare_access_offer', hint: StorefrontHint): Promise<AccessFetchResult> {
+    const epochAtStart = cacheEpoch;
     try {
         const { data, error } = await callState(fn, hint);
         if (error) {
@@ -130,7 +140,10 @@ async function fetchVia(userId: string, fn: 'access_state' | 'prepare_access_off
         if (!state) return { ok: false, reason: 'error' };
         // Never cache "storefront_unknown" and its kin (P2): the next read, a few
         // seconds on, has the store country and may well say "eligible".
-        if (!isPendingAccessState(state)) await writeCache(userId, data);
+        if (!isPendingAccessState(state) && cacheEpoch === epochAtStart) {
+            await writeCache(userId, data);
+            if (fn === 'prepare_access_offer') cacheEpoch += 1;
+        }
         return { ok: true, state, fetchedAtMono: monoNow(), fromCache: false };
     } catch (e) {
         const cached = await readCachedAccess(userId);
@@ -204,6 +217,7 @@ export async function startAccessPeriod(userId: string): Promise<StartResult> {
         const state = parseAccessState(body.state);
         if ((body.status === 'started' || body.status === 'existing') && state?.grant) {
             await writeCache(userId, body.state);
+            cacheEpoch += 1;
             return { ok: true, status: body.status, state, fetchedAtMono: monoNow() };
         }
         return { ok: false, status: (body.status as StartStatus) ?? 'error', state };

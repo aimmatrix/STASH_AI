@@ -45,6 +45,12 @@ export interface AccessValue {
     noteStartFailed: () => void;
     /** RevenueCat says a store subscription is active on this device (Manage billing only makes sense then). */
     storeSubscribed: boolean;
+    /**
+     * When a Pro window that is NOT a store subscription ends (a gift, a creator code), in ms; null when
+     * there is none, it has no end, or it is not known. The membership screen says "You have Stash Pro
+     * until {date}." from it instead of claiming the store bills it.
+     */
+    proUntil: number | null;
     /** Re-read notification permission and (re)schedule the free-Pro reminders now, e.g. after the OS prompt. */
     syncReminders: () => Promise<void>;
     /** The offer is on screen: join the cohort if eligible (assignment point). */
@@ -76,6 +82,7 @@ export const AccessContext = createContext<AccessValue>({
     startFailed: false,
     noteStartFailed: () => {},
     storeSubscribed: false,
+    proUntil: null,
     syncReminders: async () => {},
     prepareOffer: async () => null,
     start: async () => ({ ok: false, status: 'error', state: null }),

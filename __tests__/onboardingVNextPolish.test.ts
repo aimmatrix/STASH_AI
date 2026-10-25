@@ -4,13 +4,13 @@
  *  · welcomeExample: the labelled sample number on Welcome;
  *  · vnextBackScreen: the one Back map the header and Android share;
  *  · typicalEstimateLines / undatedLines: "estimate" means a typical amount only;
- *  · revealHeading / revealSupportLine: the plan's words;
+ *  · revealHeading: the plan's words (the sentence under the number is gone: the bar's legend carries the bills figure);
  *  · existingAccountNotice: the one-shot marker Home reads.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { groupMoneyInput } from '../components/onboarding/plan/ui/format';
-import { revealHeading, revealSupportLine } from '../components/onboarding/plan/screens/VNextScreens';
+import { revealHeading } from '../components/onboarding/plan/screens/VNextScreens';
 import {
     VNEXT_SCREENS,
     billLines,
@@ -130,7 +130,7 @@ describe('what counts as an estimate', () => {
     });
 });
 
-describe('the plan heading and support line', () => {
+describe('the plan heading', () => {
     const outcomeOf = (bills: PlanBill[], over = {}) => vnextOutcome(draft(bills, over), TODAY);
 
     it('says "Estimated" only for a typical amount; an undated typed bill keeps the plain heading', () => {
@@ -138,27 +138,6 @@ describe('the plan heading and support line', () => {
         expect(revealHeading(outcomeOf([bill({ due: null })]), money)).toBe('Your daily spending plan');
         expect(revealHeading(outcomeOf([bill({ due: dated })]), money)).toBe('Your daily spending plan');
         expect(revealHeading(outcomeOf([bill({ due: dated, amountBasis: 'estimate' })]), money)).toBe('Estimated daily spending');
-    });
-
-    it('the support line is one sentence in the person’s terms, rounding the daily figure down from 10', () => {
-        // 500 − 200 over 10 days = 30 a day, 200 set aside.
-        const outcome = outcomeOf([bill({ due: addDaysIso(TODAY, 3) })]);
-        expect(revealSupportLine(outcome, money)).toBe('About £30 a day for 10 days, with £200 set aside for bills.');
-        // 17.85 a day over 28 days, nothing set aside → rounds down to £17.
-        const noBills = vnextOutcome(draft([], { billsAnswer: 'none', endDate: addDaysIso(TODAY, 28) }), TODAY);
-        expect(revealSupportLine(noBills, money)).toBe('About £17 a day for 28 days.');
-    });
-
-    it('keeps the pence under £10 a day and says "1 day" for a single day', () => {
-        const small = vnextOutcome(draft([], { billsAnswer: 'none', balanceText: '47.5', endDate: addDaysIso(TODAY, 5) }), TODAY);
-        expect(revealSupportLine(small, money)).toBe('About £9.5 a day for 5 days.');
-        const one = vnextOutcome(draft([], { billsAnswer: 'none', balanceText: '20', endDate: addDaysIso(TODAY, 1) }), TODAY);
-        expect(revealSupportLine(one, money)).toBe('About £20 a day for 1 day.');
-    });
-
-    it('has no sentence when there is no daily number to explain', () => {
-        expect(revealSupportLine(outcomeOf([bill({ amount: 900, due: addDaysIso(TODAY, 3) })]), money)).toBeNull();
-        expect(revealSupportLine(outcomeOf([], { billsAnswer: null }), money)).toBeNull();
     });
 });
 

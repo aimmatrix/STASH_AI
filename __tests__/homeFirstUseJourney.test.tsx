@@ -17,9 +17,16 @@ import { StyleSheet } from 'react-native';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+// A focus GAIN is a call of every registered callback (the real hook runs the effect when Home is focused,
+// not when it re-renders), so a test can focus Home again with focusAgain().
+const mockFocusFns = new Set<() => void | (() => void)>();
 jest.mock('@react-navigation/native', () => ({
-    useFocusEffect: (fn: () => void) => { const R = jest.requireActual('react'); R.useEffect(fn, [fn]); },
+    useFocusEffect: (fn: () => void | (() => void)) => {
+        const R = jest.requireActual('react');
+        R.useEffect(() => { mockFocusFns.add(fn); const cleanup = fn(); return () => { mockFocusFns.delete(fn); if (typeof cleanup === 'function') cleanup(); }; }, [fn]);
+    },
 }));
+const focusAgain = async () => { await act(async () => { Array.from(mockFocusFns).forEach((fn) => fn()); await Promise.resolve(); }); };
 let mockAsk: 'ask' | 'settings' | 'on' = 'ask';
 jest.mock('../components/dashboard/RemindersOffBanner', () => ({ readNotificationAsk: async () => mockAsk }));
 let mockStoredReminder: unknown = null;
@@ -106,9 +113,10 @@ describe('H3 the first-use card', () => {
         expect(mockHaptic.impactAsync).not.toHaveBeenCalled();
     });
 
-    it('Home shows a free-scan count only when the pilot neither has the account nor is about to start', () => {
+    it('Home shows a free-scan count only when the pilot neither has the account nor is about to start, whatever the start\'s outcome', () => {
         const home = readFileSync(join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
-        expect(home).toMatch(/freeScansLabel=\{!scanAccess\.isPro && !scanAccess\.pilotMember && !holdUpsells && \(scanAccess\.freeLeft \?\? 0\) > 0/);
+        // holdUpsells covers armed / pending; firstUsePilotHold covers eligible / not started even after a failed start (F2).
+        expect(home).toMatch(/freeScansLabel=\{!scanAccess\.isPro && !scanAccess\.pilotMember && !holdUpsells && !firstUsePilotHold && \(scanAccess\.freeLeft \?\? 0\) > 0/);
     });
 });
 
@@ -146,13 +154,14 @@ describe('H4 the day-1 aha', () => {
     describe('ahaNumbers', () => {
         const NOW = Date.parse('2026-10-23T12:00:00Z');
         const recent = (over: Record<string, unknown> = {}) => ({ count: 3, alreadyCounted: 0, at: '2026-10-23T11:30:00.000Z', ...over });
-        const input = (over: Record<string, unknown> = {}) => ({ dailyBefore: 33.28, dailyAfter: 30.1, kind: 'estimate', action: recent(), now: NOW, ...over }) as Parameters<typeof ahaNumbers>[0];
+        const input = (over: Record<string, unknown> = {}) => ({ dailyBefore: 33.28, dailyBeforeAt: '2026-10-23T09:00:00.000Z', dailyAfter: 30.1, kind: 'estimate', action: recent(), now: NOW, ...over }) as Parameters<typeof ahaNumbers>[0];
 
         it('returns both numbers when spending moved the figure down', () => {
             expect(ahaNumbers(input())).toEqual({ before: 33.28, after: 30.1 });
         });
         it.each([
             ['no recorded before', { dailyBefore: undefined }],
+            ['a before with no recorded time (it cannot be checked against the action)', { dailyBeforeAt: undefined }],
             ['no number now (shortfall plan)', { dailyAfter: null, kind: 'shortfall' }],
             ['a plan with no daily figure', { kind: 'missing' }],
             ['history only (nothing new counted)', { action: recent({ count: 2, alreadyCounted: 2 }) }],
@@ -219,14 +228,69 @@ const seed = () => markPlanHome({ userId: 'u1', endDate: '2026-11-02', dateMode:
 const HOUR = 3_600_000;
 
 describe('useFirstUse: the before number and "just completed"', () => {
-    it('records the daily number Home first showed, once, with the first visit', async () => {
+    it('records the daily number Home first showed, with the time it was taken, on the first visit', async () => {
         await seed();
         const { rerender } = renderHook((p: UseFirstUseInput) => useFirstUse(p), { initialProps: base(SAVED + HOUR) });
         await waitFor(async () => expect((await readFirstUse('u1')).dailyBefore).toBe(33.28));
-        // A later, lower figure never replaces it.
+        expect((await readFirstUse('u1')).dailyBeforeAt).toBe(new Date(SAVED + HOUR).toISOString());
+        // A figure that moves while Home stays focused (the expense saved, the plan recomputed) is not a new "before".
         rerender(base(SAVED + 2 * HOUR, { plan: { ...READY, daily: 25 } }));
         await act(async () => { await Promise.resolve(); });
         expect((await readFirstUse('u1')).dailyBefore).toBe(33.28);
+    });
+
+    // F6: the number Home showed just before the first action, not the one from the day the plan was saved.
+    describe('the "before" is re-taken on every Home focus until a first action exists (F6)', () => {
+        it('overwrites the earlier snapshot with what Home shows now', async () => {
+            await seed();
+            const hook = renderHook((p: UseFirstUseInput) => useFirstUse(p), { initialProps: base(SAVED + HOUR) });
+            await waitFor(async () => expect((await readFirstUse('u1')).dailyBefore).toBe(33.28));
+            // Later the same day the plan's figure is 35.00 and the person comes back to Home.
+            hook.rerender(base(SAVED + 5 * HOUR, { plan: { ...READY, daily: 35 } }));
+            await focusAgain();
+            await waitFor(async () => expect((await readFirstUse('u1')).dailyBefore).toBe(35));
+            expect((await readFirstUse('u1')).dailyBeforeAt).toBe(new Date(SAVED + 5 * HOUR).toISOString());
+        });
+
+        it('so the aha compares with the figure just before the action, and the pulse still works for the first scan', async () => {
+            await seed();
+            const hook = renderHook((p: UseFirstUseInput) => useFirstUse(p), { initialProps: base(SAVED + HOUR) });
+            await waitFor(async () => expect((await readFirstUse('u1')).dailyBefore).toBe(33.28));
+            hook.rerender(base(SAVED + 5 * HOUR, { plan: { ...READY, daily: 35 } }));
+            await focusAgain();
+            await waitFor(async () => expect((await readFirstUse('u1')).dailyBefore).toBe(35));
+            // The scanner saves three rows and Home refocuses with the lower figure: 35.00, not 33.28, is the "before".
+            await updateFirstUse('u1', { firstAction: { kind: 'scan', count: 3, alreadyCounted: 0, balanceAfter: 400, at: new Date(SAVED + 6 * HOUR).toISOString() } });
+            hook.rerender(base(SAVED + 6 * HOUR + 60_000, { plan: { ...READY, daily: 31.5 } }));
+            await focusAgain();
+            await waitFor(() => expect(hook.result.current.mode).toBe('done'));
+            expect(hook.result.current.aha).toEqual({ before: 35, after: 31.5 });
+            // The refocus after the action did not turn the "after" into the "before".
+            expect((await readFirstUse('u1')).dailyBefore).toBe(35);
+        });
+
+        it('never overwrites once a first action exists, even when the focus beats the store reload (the disk wins the race)', async () => {
+            await seed();
+            const hook = renderHook((p: UseFirstUseInput) => useFirstUse(p), { initialProps: base(SAVED + HOUR) });
+            await waitFor(async () => expect((await readFirstUse('u1')).dailyBefore).toBe(33.28));
+            // The scanner wrote its action to disk, but this hook has not read it yet: its in-memory view still says "no action".
+            await updateFirstUse('u1', { firstAction: { kind: 'scan', count: 2, alreadyCounted: 0, balanceAfter: 400, at: new Date(SAVED + 2 * HOUR).toISOString() } });
+            hook.rerender(base(SAVED + 2 * HOUR + 60_000, { plan: { ...READY, daily: 30 } }));
+            await focusAgain();
+            await act(async () => { await Promise.resolve(); });
+            expect((await readFirstUse('u1')).dailyBefore).toBe(33.28);
+        });
+
+        it('takes nothing for a plan with no daily figure, or one that is not ready', async () => {
+            await seed();
+            const hook = renderHook((p: UseFirstUseInput) => useFirstUse(p), { initialProps: base(SAVED + HOUR, { plan: { ...READY, kind: 'shortfall', daily: null } }) });
+            await waitFor(async () => expect((await readFirstUse('u1')).homeSeenAt).toBeDefined());
+            hook.rerender(base(SAVED + 2 * HOUR, { plan: { ...READY, status: 'loading', daily: 20 } }));
+            await focusAgain();
+            hook.rerender(base(SAVED + 3 * HOUR, { plan: { ...READY, kind: 'shortfall', daily: null } }));
+            await focusAgain();
+            expect((await readFirstUse('u1')).dailyBefore).toBeUndefined();
+        });
     });
 
     it('records nothing for a plan with no daily figure', async () => {
@@ -238,7 +302,7 @@ describe('useFirstUse: the before number and "just completed"', () => {
 
     it('exposes the aha once the first action moved the number, and "just completed" only for an action that arrives during the mount', async () => {
         await seed();
-        await updateFirstUse('u1', { homeSeenAt: new Date(SAVED).toISOString(), dailyBefore: 33.28 });
+        await updateFirstUse('u1', { homeSeenAt: new Date(SAVED).toISOString(), dailyBefore: 33.28, dailyBeforeAt: new Date(SAVED).toISOString() });
         const hook = renderHook((p: UseFirstUseInput) => useFirstUse(p), { initialProps: base(SAVED + HOUR) });
         await waitFor(() => expect(hook.result.current.eligible).toBe(true));
         expect(hook.result.current.mode).toBe('scan');
@@ -257,7 +321,7 @@ describe('useFirstUse: the before number and "just completed"', () => {
     it('an action that was already there when Home arrived is not news (no pulse), though the line still shows', async () => {
         await seed();
         await updateFirstUse('u1', {
-            homeSeenAt: new Date(SAVED).toISOString(), dailyBefore: 33.28,
+            homeSeenAt: new Date(SAVED).toISOString(), dailyBefore: 33.28, dailyBeforeAt: new Date(SAVED).toISOString(),
             firstAction: { kind: 'scan', count: 3, alreadyCounted: 0, balanceAfter: 400, at: new Date(SAVED + HOUR).toISOString() },
         });
         const hook = renderHook(() => useFirstUse(base(SAVED + 2 * HOUR, { plan: { ...READY, daily: 30.1 } })));
@@ -324,12 +388,49 @@ describe('H5 the morning reminder is the one next card', () => {
         await waitFor(() => expect(again.result.current.eligible).toBe(false));
     });
 
-    it('an existing reminder (even the sign-up default) means there is nothing to ask', async () => {
+    // F7: an account that already has a logging reminder has no morning ask to be given. It used to be sent to
+    // the morning mode anyway, which then hid the card, leaving it with nothing at all though it never did the task.
+    it('an existing reminder (even the sign-up default) means no morning ask: the task card stays (F7)', async () => {
         mockStoredReminder = { enabled: true, hour: 20, minute: 30 };
         await seed();
         const { result } = renderHook(() => useFirstUse(base(SAVED + FIRST_USE_MORNING_AFTER_MS + HOUR)));
         await waitFor(() => expect(result.current.reminderAsk).toBe('none'));
+        expect(result.current.mode).toBe('scan');
+        expect(result.current.eligible).toBe(true);
+    });
+
+    it('F7: the same account falls through to the OTHER task-card modes too (offline, no scans)', async () => {
+        mockStoredReminder = { enabled: true, hour: 20, minute: 30 };
+        await seed();
+        const late = SAVED + FIRST_USE_MORNING_AFTER_MS + HOUR;
+        const offline = renderHook(() => useFirstUse(base(late, { isOnline: false })));
+        await waitFor(() => expect(offline.result.current.reminderAsk).toBe('none'));
+        expect(offline.result.current.mode).toBe('manual_offline');
+        expect(offline.result.current.eligible).toBe(true);
+        const none = renderHook(() => useFirstUse(base(late, { scan: { loading: false, canScan: false } })));
+        await waitFor(() => expect(none.result.current.reminderAsk).toBe('none'));
+        expect(none.result.current.mode).toBe('manual_no_scans');
+        expect(none.result.current.eligible).toBe(true);
+    });
+
+    it('F7: but a task card the person hid stays hidden when no morning ask can follow it', async () => {
+        mockStoredReminder = { enabled: true, hour: 20, minute: 30 };
+        await seed();
+        await updateFirstUse('u1', { dismissedAt: new Date(SAVED + HOUR).toISOString() });
+        const { result } = renderHook(() => useFirstUse(base(SAVED + 3 * HOUR)));
+        await waitFor(() => expect(result.current.reminderAsk).toBe('none'));
+        expect(result.current.mode).not.toBe('morning');
         expect(result.current.eligible).toBe(false);
+    });
+
+    it('F7: a stored reminder answer (set, or not now) is not asked again either', async () => {
+        await seed();
+        await updateFirstUse('u1', { reminder: 'not_now' });
+        const late = SAVED + FIRST_USE_MORNING_AFTER_MS + HOUR;
+        const { result } = renderHook(() => useFirstUse(base(late)));
+        await waitFor(() => expect(result.current.reminderAsk).toBe('ask'));
+        expect(result.current.mode).toBe('scan');
+        expect(result.current.mode).not.toBe('morning');
     });
 
     it('never follows a done task (that card asks about reminders itself), and ends with the week', async () => {
@@ -356,8 +457,10 @@ describe('H5 the morning reminder is the one next card', () => {
             const onSetReminder = jest.fn();
             const onReminderNotNow = jest.fn();
             const ui = card({ mode: 'morning', morningTimeLabel: '8:00 am', onSetReminder, onReminderNotNow });
-            expect(ui.getByText('Check your number each morning')).toBeTruthy();
-            expect(ui.getByText('We\'ll remind you at 8:00 am to update your balance, so your number stays true.')).toBeTruthy();
+            expect(ui.getByText('Tell me my number each morning')).toBeTruthy();
+            // An OFFER until the reminder exists, never a promise (F3).
+            expect(ui.getByText('Get a reminder at 8:00 am to update your balance, so your number stays true.')).toBeTruthy();
+            expect(ui.queryByText(/We'll remind you/)).toBeNull();
             const set = ui.getByTestId('first-use-reminder');
             expect(style(set).backgroundColor).toBeUndefined();
             expect(style(set).borderColor).toBe(QUIET.accent);
@@ -385,6 +488,27 @@ describe('H5 the morning reminder is the one next card', () => {
             const off = card({ mode: 'morning', morningTimeLabel: '8:00 am', reminderAsk: 'settings' });
             expect(off.getByText('Open Settings')).toBeTruthy();
             expect(off.queryByText('Set reminder')).toBeNull();
+        });
+
+        // F3: the one detail line says the true thing for the state; the offer never survives a state where no reminder can exist.
+        it('never promises a reminder before it is set, nor when notifications are off', () => {
+            const offer = 'Get a reminder at 8:00 am to update your balance, so your number stays true.';
+            const asking = card({ mode: 'morning', morningTimeLabel: '8:00 am' });
+            expect(asking.getByTestId('first-use-morning-detail').props.children).toBe(offer);
+            expect(asking.queryByText('Reminder set for 8:00 am.')).toBeNull();
+
+            const off = card({ mode: 'morning', morningTimeLabel: '8:00 am', reminderAsk: 'settings' });
+            expect(off.queryByText(offer)).toBeNull();
+            expect(off.getByText('Want a reminder? Notifications are off for Stash. Turn them on in Settings first.')).toBeTruthy();
+
+            const denied = card({ mode: 'morning', morningTimeLabel: '8:00 am', reminderAnswered: 'denied' });
+            expect(denied.queryByText(offer)).toBeNull();
+            expect(denied.getByText('Notifications are off for Stash, so no reminder was set.')).toBeTruthy();
+
+            const set = card({ mode: 'morning', morningTimeLabel: '8:00 am', reminderAnswered: 'set' });
+            expect(set.queryByText(offer)).toBeNull();
+            expect(set.queryByTestId('first-use-morning-detail')).toBeNull();
+            expect(set.getByText('Reminder set for 8:00 am.')).toBeTruthy();
         });
     });
 

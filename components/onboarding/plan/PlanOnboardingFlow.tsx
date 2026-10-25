@@ -341,9 +341,11 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const swipeV3 = !!draft && isHabitDraft(draft);
     const vnext = !!draft && isVNextDraft(draft);
     const hasDraft = draft !== null;
-    // Free-access pilot: days of Pro a new account gets, when the server says the offer is
-    // open here (vNext only). Asked once from the first screen, so Welcome's second tick and
-    // the Save screen's perk read the same answer without a second request.
+    // Free-access pilot: days of Pro a NEW account gets, when the server says the offer is
+    // open for this device's region (vNext only; D21). The region only decides whether the line
+    // shows, so both lines say "New accounts…": the grant itself is decided per account at Home.
+    // Asked once from the first screen, so Welcome's second tick and the Save screen's perk
+    // read the same answer without a second request.
     const signupAccessDays = useSignupAccessDays(vnext);
     useEffect(() => {
         if (!hasDraft) return;

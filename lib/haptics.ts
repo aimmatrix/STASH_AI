@@ -13,6 +13,11 @@
 // Nothing for buttons, links, disclosures, banners or reminders. Reduce Motion
 // does not switch haptics off (it is about movement, not touch).
 //
+// One success per moment: the plan saving and the free Pro starting are two
+// outcomes a couple of seconds apart in the same flow, and two buzzes there read
+// as a glitch, not a celebration. A success within SUCCESS_QUIET_MS of the
+// previous one is dropped (module-level, so it holds across screens).
+//
 // Every call is fire-and-forget and can never throw: haptics are optional, the
 // engine can be missing (simulator, Android without a vibrator, a test that
 // mocks expo-haptics with only some members), and a failed tick must never
@@ -29,8 +34,21 @@ function fire(run: () => Promise<void> | void): void {
     }
 }
 
+/** A success haptic inside this window of the previous one is ignored. */
+export const SUCCESS_QUIET_MS = 5000;
+
+let lastSuccessAt: number | null = null;
+
+/** Tests only: forget the last success, so the next one fires. */
+export function resetHapticSuccessGate(): void {
+    lastSuccessAt = null;
+}
+
 /** Notification "success": something the person set out to do is done. */
 export function hapticSuccess(): void {
+    const now = Date.now();
+    if (lastSuccessAt !== null && now >= lastSuccessAt && now - lastSuccessAt < SUCCESS_QUIET_MS) return;
+    lastSuccessAt = now;
     fire(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
 }
 

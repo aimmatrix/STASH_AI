@@ -24,7 +24,7 @@ Motion budget: press feedback is the shared `Pressable`; screen content uses `Ri
 
 | Screen | State | Heading / key copy | Primary | Secondary |
 |---|---|---|---|---|
-| S0 Welcome | new draft | "Know what you can spend." / "A simple plan until your next payday, loan or allowance." / "No bank connection needed." | Build my plan | Log in; language & currency chip |
+| S0 Welcome | new draft | "Know what you can spend." / "A simple plan for your pay, loan or allowance." / "No bank connection needed." (25 Oct: labelled example number "£33.28 a day, until your next payday" above the heading; second tick "New accounts: {days} days of Pro free, no card." only when the offer is open) | Build my plan | Log in; language & currency chip |
 | S1 Money | empty | "How much do you have available now?" / "The money this plan covers. Leave out unused overdraft or credit." | Choose my date (off until valid; tap explains) | Add up my accounts; Keep money outside this plan (disclosure); My account is overdrawn (switch) |
 |  | invalid after attempt | "Enter how much you have. 0 is fine." / "Enter the amount as a number, like 250.50" / "Enter an amount up to 10,000,000." | — | — |
 |  | reserve set | collapsed summary "{reserve} kept outside · {planned} in your plan"; "This changes your plan; it doesn't move money." | — | — |

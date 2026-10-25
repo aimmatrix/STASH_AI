@@ -22,10 +22,12 @@ jest.mock('../lib/haptics', () => ({ hapticSuccess: () => mockHaptic() }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'user-1' } }) }));
 
 let mockPermission = 'none';
+// When set, the permission read waits for it (a read that has not come back yet).
+let mockPermissionGate: Promise<void> | null = null;
 const mockRequest = jest.fn();
 const mockSyncProfile = jest.fn();
 jest.mock('../lib/notificationPermission', () => ({
-    getNotificationPermissionState: async () => mockPermission,
+    getNotificationPermissionState: async () => { if (mockPermissionGate) await mockPermissionGate; return mockPermission; },
     requestFullPermission: (...a: unknown[]) => mockRequest(...a),
     syncNotificationStateToProfile: (...a: unknown[]) => mockSyncProfile(...a),
     canDeliver: (s: string) => s === 'full' || s === 'quiet',
@@ -66,6 +68,7 @@ beforeEach(() => {
     mockEvents.length = 0;
     mockGrant = null;
     mockPermission = 'none';
+    mockPermissionGate = null;
 });
 
 /** The confirmation is up and the permission read behind it has landed. */
@@ -91,9 +94,11 @@ test('starts free Pro on arrival: no tap, no "Not now", the days, the date card 
     // Three dated rows: today, the day the price shows, the end.
     expect(screen.getByTestId('access-timeline-today')).toBeTruthy();
     expect(screen.getByText('Tue 3 Nov')).toBeTruthy();
-    expect(screen.getByText('We remind you and show the price')).toBeTruthy();
+    // Notifications have not been asked about yet: nothing promises a reminder (F4).
+    expect(screen.getByText('We show the price on Home')).toBeTruthy();
+    expect(screen.queryByText('We remind you and show the price')).toBeNull();
     expect(screen.getByText('Pro ends. Nothing is charged. Your records stay.')).toBeTruthy();
-    expect(screen.getByTestId('access-start-reminder').props.children).toBe("We'll remind you on Tue 3 Nov");
+    expect(screen.getByTestId('access-start-reminder').props.children).toBe("Tap Let's go to get a reminder on Tue 3 Nov.");
     expect(screen.queryByText('Not now')).toBeNull();
     expect(screen.queryByText(/£/)).toBeNull();
     // The fair-use line and the boxed "When it ends" panel moved off this screen.
@@ -143,6 +148,108 @@ test('permission already granted: no second prompt, the reminders are still sche
     expect(mockSync).toHaveBeenCalledTimes(1);
 });
 
+// F4: the reminder line says only what the permission, as read, supports.
+describe('the reminder line follows the notification permission', () => {
+    test('not asked yet: it offers one, and promises nothing', async () => {
+        startOk();
+        mockPermission = 'none';
+        render(<StartAccessScreen />);
+        await started();
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe("Tap Let's go to get a reminder on Tue 3 Nov.");
+        expect(screen.queryByText(/We'll remind you/)).toBeNull();
+    });
+
+    test.each(['full', 'quiet'])('notifications on (%s): "We\'ll remind you on <date>." and the timeline says so', async permission => {
+        startOk();
+        mockPermission = permission;
+        render(<StartAccessScreen />);
+        await started();
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe("We'll remind you on Tue 3 Nov.");
+        expect(screen.getByText('We remind you and show the price')).toBeTruthy();
+    });
+
+    test('refused: the banner on Home is the fallback and the line says so', async () => {
+        startOk();
+        mockPermission = 'denied';
+        render(<StartAccessScreen />);
+        await started();
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe("We'll show a reminder on Home on Tue 3 Nov.");
+        expect(screen.getByText('We show the price on Home')).toBeTruthy();
+    });
+
+    test('before the permission has been read there is no reminder line at all (and no promise in the timeline)', async () => {
+        startOk();
+        let release: () => void = () => {};
+        mockPermissionGate = new Promise<void>(resolve => { release = resolve; });
+        mockPermission = 'full';
+        render(<StartAccessScreen />);
+        await screen.findByTestId('access-start-started');
+        await act(async () => {});
+        expect(screen.queryByTestId('access-start-reminder')).toBeNull();
+        expect(screen.queryByText('We remind you and show the price')).toBeNull();
+        await act(async () => { release(); });
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe("We'll remind you on Tue 3 Nov.");
+    });
+});
+
+// F4: swiping the notice down is not "Let's go", but a permission that is already granted still gets its reminders.
+describe('leaving the confirmation without "Let\'s go"', () => {
+    test('re-syncs the reminders on the way out (no OS prompt)', async () => {
+        startOk();
+        mockPermission = 'full';
+        const view = render(<StartAccessScreen />);
+        await started();
+        expect(mockSync).not.toHaveBeenCalled();
+        view.unmount(); // the swipe-down
+        expect(mockSync).toHaveBeenCalledTimes(1);
+        expect(mockRequest).not.toHaveBeenCalled();
+    });
+
+    test('also when the permission has not been asked: syncing never raises the OS dialog', async () => {
+        startOk();
+        mockPermission = 'none';
+        const view = render(<StartAccessScreen />);
+        await started();
+        view.unmount();
+        expect(mockSync).toHaveBeenCalledTimes(1);
+        expect(mockRequest).not.toHaveBeenCalled();
+    });
+
+    test('"Let\'s go" schedules once; the screen closing afterwards does not schedule a second time', async () => {
+        startOk();
+        mockPermission = 'full';
+        const view = render(<StartAccessScreen />);
+        await started();
+        fireEvent.press(screen.getByText("Let's go"));
+        await waitFor(() => expect(mockDismiss).toHaveBeenCalled());
+        expect(mockSync).toHaveBeenCalledTimes(1);
+        view.unmount();
+        expect(mockSync).toHaveBeenCalledTimes(1);
+    });
+
+    test('leaving before there is a confirmation (starting, failed) schedules nothing', async () => {
+        jest.useFakeTimers(); // the 8 s start deadline must not outlive the test
+        try {
+            mockPrepare.mockReturnValue(new Promise(() => {}));
+            const view = render(<StartAccessScreen />);
+            view.unmount();
+            expect(mockSync).not.toHaveBeenCalled();
+        } finally {
+            jest.clearAllTimers();
+            jest.useRealTimers();
+        }
+    });
+
+    test('a failing re-sync never breaks the close', async () => {
+        startOk();
+        mockPermission = 'full';
+        mockSync.mockRejectedValue(new Error('no notification module'));
+        const view = render(<StartAccessScreen />);
+        await started();
+        expect(() => view.unmount()).not.toThrow();
+    });
+});
+
 test('permission refused: the notice never promises a reminder and says where the price will show', async () => {
     startOk();
     mockPermission = 'denied';
@@ -150,7 +257,7 @@ test('permission refused: the notice never promises a reminder and says where th
     await started();
     await waitFor(() => expect(screen.queryByText('We show the price on Home')).toBeTruthy());
     expect(screen.queryByText('We remind you and show the price')).toBeNull();
-    expect(screen.getByTestId('access-start-reminder').props.children).toBe("We'll show a banner on Home on Tue 3 Nov");
+    expect(screen.getByTestId('access-start-reminder').props.children).toBe("We'll show a reminder on Home on Tue 3 Nov.");
     fireEvent.press(screen.getByText("Let's go"));
     await waitFor(() => expect(mockDismiss).toHaveBeenCalled());
     expect(mockRequest).not.toHaveBeenCalled();

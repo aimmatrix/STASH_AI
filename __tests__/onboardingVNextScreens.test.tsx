@@ -5,14 +5,19 @@
  */
 
 import React from 'react';
-import { KeyboardAvoidingView, StyleSheet } from 'react-native';
-import { fireEvent, render } from '@testing-library/react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, TextInput as RNTextInput, View } from 'react-native';
+import { Check, Sparkles } from 'lucide-react-native';
+import { fireEvent, render, within } from '@testing-library/react-native';
 
-import { accent, surface, text as textToken } from '../constants/designTokens';
+import { accent, border, radius, surface, text as textToken } from '../constants/designTokens';
 import { SavePlanScreen, type SavePlanScreenProps } from '../components/onboarding/plan/screens/SavePlanScreen';
+import { VNextBillsScreen } from '../components/onboarding/plan/screens/VNextBillsScreen';
 import { VNextDate, VNextMoney, VNextReveal, VNextSaveSummary, VNextWelcome } from '../components/onboarding/plan/screens/VNextScreens';
+import { DANGER_TEXT } from '../components/onboarding/plan/ui/Alert';
+import { MonthGrid } from '../components/onboarding/plan/ui/MonthGrid';
+import { PlanCalendar } from '../components/onboarding/plan/ui/PlanCalendar';
 import { formatMoney } from '../components/onboarding/plan/ui/format';
-import { PlanButton } from '../components/onboarding/plan/ui/PlanFooter';
+import { FOOTER_BOTTOM, PlanButton } from '../components/onboarding/plan/ui/PlanFooter';
 import { emptyBill, vnextOutcome, type PlanBill } from '../lib/plan/planBills';
 import { emptyDraft } from '../lib/plan/planDraft';
 import { addDaysIso, todayIso } from '../lib/plan/planMath';
@@ -54,6 +59,13 @@ describe('Welcome', () => {
         expect(ui.queryByTestId('vnext-welcome-shape')).toBeNull();
     });
 
+    it('says "until your next payday" once, under the example number; the lead does not repeat it', () => {
+        const ui = welcome();
+        expect(ui.getAllByText(/payday/)).toHaveLength(1);
+        expect(ui.getByText('A simple plan for your pay, loan or allowance.')).toBeTruthy();
+        expect(ui.queryByText(/A simple plan until/)).toBeNull();
+    });
+
     it('draws a whole-unit example, with no pence, for a currency that has none', () => {
         const ui = welcome({ currencyCode: 'JPY', currencySymbol: '¥' });
         expect(ui.getByTestId('vnext-welcome-example').props.accessibilityLabel).toBe(`${formatMoney(3300, '¥', 'en')} a day`);
@@ -66,9 +78,35 @@ describe('Welcome', () => {
         closed.unmount();
         const open = welcome({ signupAccessDays: 14 });
         expect(open.getByText('No bank connection needed.')).toBeTruthy();
-        expect(open.getByText('No card. 14 days of Pro free.')).toBeTruthy();
+        expect(open.getByText('New accounts: 14 days of Pro free, no card.')).toBeTruthy();
         // No price anywhere on Welcome.
         expect(open.queryByText(/£3\.99|£6\.99|a month/)).toBeNull();
+    });
+
+    it('hedges the promise: it comes from the device region, the grant is decided later per account, so it says "new accounts", never "you"', () => {
+        const ui = welcome({ signupAccessDays: 14 });
+        const line = ui.getByTestId('vnext-welcome-offer');
+        expect(within(line).getByText('New accounts: 14 days of Pro free, no card.')).toBeTruthy();
+        expect(within(line).queryByText(/\byou/i)).toBeNull();
+        expect(ui.queryByText(/^No card\./)).toBeNull();
+    });
+
+    it('puts the example in a raised card centred in the room above the heading, so the screen reads as a product preview', () => {
+        const ui = welcome();
+        const card = ui.getByTestId('vnext-welcome-card');
+        expect(flat(card.props.style)).toMatchObject({
+            backgroundColor: surface.flowCard, borderWidth: 1, borderColor: border.hairline, borderRadius: radius.panel,
+            padding: 20, alignItems: 'center',
+        });
+        expect(radius.panel).toBe(20);
+        // The caption, the number and the "until" line are all inside the one card.
+        expect(within(card).getByText('An example')).toBeTruthy();
+        expect(within(card).getByTestId('vnext-welcome-example')).toBeTruthy();
+        expect(within(card).getByText('until your next payday')).toBeTruthy();
+        // The card's parent is the art area, which centres it vertically (not a bare number floating at the top).
+        expect(flat(card.parent!.parent!.props.style)).toMatchObject({ flexGrow: 1, justifyContent: 'center' });
+        // The heading and lead stay outside the card.
+        expect(within(card).queryByText('Know what you can spend.')).toBeNull();
     });
 
     it('sits on the flow navy (surface.flow), the same canvas as every other screen of the journey', () => {
@@ -145,6 +183,57 @@ describe('Money', () => {
         fireEvent(ui.getByTestId('vnext-balance'), 'blur');
         fireEvent.press(ui.getByText('Choose my date'));
         expect(flat(ui.getByTestId('vnext-balance-field').props.style).borderBottomColor).toBe('#f87171');
+    });
+
+    it('puts the keyboard up on arrival when there is no amount yet, and leaves it down when coming back to one', () => {
+        expect(money_({ balanceText: '' }).getByTestId('vnext-balance').props.autoFocus).toBe(true);
+        expect(money_({ balanceText: '250' }).getByTestId('vnext-balance').props.autoFocus).toBe(false);
+    });
+
+    it('does not re-open the keyboard when the amount is cleared later (autofocus is a property of arriving)', () => {
+        const ui = money_({ balanceText: '250' });
+        ui.rerender(
+            <VNextMoney currencySymbol="£" currencyCode="GBP" language="en" balanceText="" reserveText="" onChangeBalance={jest.fn()} onChangeReserve={jest.fn()}
+                onOpenLocale={jest.fn()} onOpenAddUp={jest.fn()} onBack={jest.fn()} onNext={jest.fn()} />,
+        );
+        expect(ui.getByTestId('vnext-balance').props.autoFocus).toBe(false);
+    });
+
+    it('focuses the amount when any part of the row is tapped (symbol, empty space, underline), not just the digits', () => {
+        const focus = (RNTextInput as unknown as { prototype: { focus: jest.Mock } }).prototype.focus;
+        const ui = money_({ balanceText: '' });
+        focus.mockClear();
+        const row = ui.getByTestId('vnext-balance-field');
+        fireEvent.press(row);
+        expect(focus).toHaveBeenCalledTimes(1);
+        fireEvent.press(ui.getByText('£'));
+        expect(focus).toHaveBeenCalledTimes(2);
+        // The row is one target for a finger, not a second screen-reader stop: the input inside is the stop.
+        expect(row.props.accessible).toBe(false);
+        expect(ui.getByTestId('vnext-balance').props.accessibilityLabel).toBe('Money available now');
+    });
+
+    it('keeps the currency chip its own button: tapping it opens the currency sheet and does not focus the amount', () => {
+        const focus = (RNTextInput as unknown as { prototype: { focus: jest.Mock } }).prototype.focus;
+        const onOpenLocale = jest.fn();
+        const ui = money_({ onOpenLocale });
+        focus.mockClear();
+        fireEvent.press(ui.getByLabelText('Change currency: GBP'));
+        expect(onOpenLocale).toHaveBeenCalledTimes(1);
+        expect(focus).not.toHaveBeenCalled();
+    });
+
+    it('never puts a shadow, a scale or a dim on the row that holds the input (the iOS keyboard-drop class)', () => {
+        const ui = money_({ balanceText: '' });
+        const row = ui.getByTestId('vnext-balance-field');
+        fireEvent(row, 'pressIn');
+        for (const state of ['rest', 'pressed', 'focused']) {
+            if (state === 'focused') fireEvent(ui.getByTestId('vnext-balance'), 'focus');
+            const style = flat(ui.getByTestId('vnext-balance-field').props.style);
+            expect(style.opacity).toBeUndefined();
+            expect(style.transform).toBeUndefined();
+            expect(Object.keys(style).filter((key) => /^shadow|^elevation/.test(key))).toEqual([]);
+        }
     });
 
     it('uses a readable placeholder and a green caret', () => {
@@ -229,13 +318,39 @@ describe('Your plan', () => {
             play={play} onSave={jest.fn()} onEditMoney={jest.fn()} onEditDate={jest.fn()} onEditBills={jest.fn()} onHow={jest.fn()} onBack={jest.fn()} />,
     );
 
-    it('centres one hero: a neutral eyebrow, the split number, the two-tone until-line and one sentence', () => {
+    it('centres one hero: a neutral eyebrow, the split number, the two-tone until-line and the bar', () => {
         const ui = reveal([rent()]);
         const eyebrow = ui.getByText('Your daily spending plan');
         expect(flat(eyebrow.props.style)).toMatchObject({ fontSize: 15, fontWeight: '500', color: textToken.secondary });
         expect(ui.getByTestId('vnext-hero-amount').props.accessibilityLabel).toBe(`${money(30)} a day`);
-        expect(ui.getByTestId('vnext-support-line').props.children).toBe(`About ${money(30)} a day for 10 days, with ${money(200)} set aside for bills.`);
         expect(ui.getByTestId('vnext-reveal-shape')).toBeTruthy();
+    });
+
+    it('says the bills figure once: in the bar legend, with no sentence above it repeating it', () => {
+        const ui = reveal([rent()]);
+        // The legend carries the figure ...
+        // (The legend is hidden from screen readers on purpose: the bar reads it as one image.)
+        expect(within(ui.getByTestId('vnext-reveal-shape')).getByText(`Bills ${money(200)}`, { includeHiddenElements: true })).toBeTruthy();
+        // ... and nothing else on the screen says "set aside for bills" or repeats the figure.
+        expect(ui.queryByText(/set aside for bills/i)).toBeNull();
+        expect(ui.queryByTestId('vnext-support-line')).toBeNull();
+        // (The money string carries bidi marks between the symbol and the digits, so match the digits.)
+        expect(ui.queryAllByText(/200/, { includeHiddenElements: true })).toHaveLength(1);
+    });
+
+    it('draws no bills sentence for a rounded or a zero-bills plan either', () => {
+        expect(reveal([rent({ amount: 199.6 })]).queryByText(/set aside for bills/i)).toBeNull();
+        expect(reveal([], { billsAnswer: 'none' }).queryByText(/set aside for bills/i)).toBeNull();
+        expect(reveal([], { billsAnswer: 'later' }).queryByText(/set aside for bills/i)).toBeNull();
+    });
+
+    it('never says the daily amount or the day count twice: one hero amount, one days figure', () => {
+        const ui = reveal([rent()]);
+        const json = JSON.stringify(ui.toJSON());
+        // "10 days" appears once (the until-line), "About" never.
+        expect(json.match(/10 days/g)).toHaveLength(1);
+        expect(json).not.toContain('About');
+        expect(json).not.toMatch(/a day for/);
     });
 
     it('buzzes success once for a plain positive plan', () => {
@@ -265,11 +380,11 @@ describe('Your plan', () => {
         expect(flat(how.props.style).minHeight).toBeGreaterThanOrEqual(44);
     });
 
-    it('lets text grow, but not without limit, on the lead and the sentence under the number', () => {
+    it('lets text grow, but not without limit, on the lead and the until-line under the number', () => {
         const missing = reveal([], { billsAnswer: null });
         expect(missing.getByText('We only show a number once it can be worked out from what you entered.').props.maxFontSizeMultiplier).toBe(1.5);
         const plan = reveal([rent()]);
-        expect(plan.getByTestId('vnext-support-line').props.maxFontSizeMultiplier).toBe(1.5);
+        expect(plan.getByText(/^until /).props.maxFontSizeMultiplier).toBe(1.6);
     });
 });
 
@@ -315,12 +430,21 @@ describe('Save (vNext layout)', () => {
 
     it('shows the perk as one panel above the sign-in choices, with one quiet line under it', () => {
         const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14 })} />);
-        expect(ui.getByText('14 days of Stash Pro, free. No card needed.')).toBeTruthy();
+        expect(ui.getByText('New accounts get 14 days of Stash Pro, free. No card needed.')).toBeTruthy();
         expect(ui.getByText('After that, everything you added stays yours to see and export.')).toBeTruthy();
         const json = texts(ui);
-        expect(json.indexOf('14 days of Stash Pro, free.')).toBeLessThan(json.indexOf('Continue with Google'));
-        // The old wording and the old gift glyph are gone.
-        expect(ui.queryByText(/New accounts get/)).toBeNull();
+        expect(json.indexOf('New accounts get 14 days of Stash Pro, free.')).toBeLessThan(json.indexOf('Continue with Google'));
+    });
+
+    it('hedges the promise with "new accounts": the grant is decided per account later, so it is never worded as a certainty about "you"', () => {
+        const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14 })} />);
+        // The unhedged wording is gone.
+        expect(ui.queryByText('14 days of Stash Pro, free. No card needed.')).toBeNull();
+        expect(ui.queryByText(/^\d+ days of Stash Pro/)).toBeNull();
+        const panel = ui.getByTestId('save-signup-access');
+        // The promise line itself (not the quiet line under it) never says "you".
+        const promise = within(panel).getByText(/^New accounts get 14 days/);
+        expect(String(promise.props.children)).not.toMatch(/\byou\b/i);
     });
 
     it('says nothing about the offer when the server has not said it is open', () => {
@@ -332,6 +456,138 @@ describe('Save (vNext layout)', () => {
         const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14, code: 'FRIEND' })} />);
         expect(ui.queryByTestId('save-signup-access')).toBeNull();
         expect(ui.queryByText(/days of Stash Pro, free/)).toBeNull();
+    });
+
+    it('provider mode: the perk sits 16pt under the title and the free space falls below it, above the pinned providers', () => {
+        const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14 })} />);
+        const content = flat(ui.UNSAFE_getByType(ScrollView).props.contentContainerStyle);
+        const perk = flat(ui.getByTestId('save-signup-access').props.style);
+        // The perk is never what takes the free space (no marginTop: 'auto'); it sits content gap 12 + 4 under the title.
+        expect(perk.marginTop).toBe(4);
+        expect((content.gap as number) + (perk.marginTop as number)).toBe(16);
+        // The one thing pinned low is the provider group: it holds Apple/Google/email and not the perk.
+        const pinned = ui.UNSAFE_getAllByType(View).filter((node) => (flat(node.props.style) ?? {}).marginTop === 'auto');
+        expect(pinned).toHaveLength(1);
+        expect(within(pinned[0]).getByLabelText('Continue with Google')).toBeTruthy();
+        expect(within(pinned[0]).queryByTestId('save-signup-access')).toBeNull();
+        // Order down the page: title, perk, providers.
+        const json = texts(ui);
+        expect(json.indexOf('Keep your plan.')).toBeLessThan(json.indexOf('New accounts get 14 days'));
+        expect(json.indexOf('New accounts get 14 days')).toBeLessThan(json.indexOf('Continue with Google'));
+    });
+
+    it('provider mode without the offer: the providers are still the pinned group', () => {
+        const ui = render(<SavePlanScreen {...props({ signupAccessDays: null })} />);
+        const pinned = ui.UNSAFE_getAllByType(View).filter((node) => (flat(node.props.style) ?? {}).marginTop === 'auto');
+        expect(pinned).toHaveLength(1);
+        expect(within(pinned[0]).getByLabelText('Continue with Google')).toBeTruthy();
+    });
+
+    describe('email mode', () => {
+        const emailMode = (over: Partial<SavePlanScreenProps> = {}) => {
+            const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14, ...over })} />);
+            fireEvent.press(ui.getByRole('button', { name: 'Continue with email' }));
+            return ui;
+        };
+
+        it('keeps the 14-day perk as one compact line directly under the title, with no panel', () => {
+            const ui = emailMode();
+            expect(ui.queryByTestId('save-signup-access')).toBeNull();
+            const line = ui.getByTestId('save-signup-access-line');
+            const sentence = within(line).getByText('New accounts get 14 days of Stash Pro, free. No card needed.');
+            expect(flat(sentence.props.style)).toMatchObject({ fontSize: 14, lineHeight: 20, color: textToken.secondary });
+            const icon = within(line).UNSAFE_getByType(Sparkles);
+            expect(icon.props.size).toBe(14);
+            expect(icon.props.color).toBe(accent.base);
+            // The second, quiet line belongs to the panel; the compact line is just the promise.
+            expect(ui.queryByText('After that, everything you added stays yours to see and export.')).toBeNull();
+            // It is the title's neighbour, above the fields: title, perk, then the email field.
+            const json = texts(ui);
+            expect(json.indexOf('Keep your plan.')).toBeLessThan(json.indexOf('New accounts get 14 days'));
+            expect(json.indexOf('New accounts get 14 days')).toBeLessThan(json.indexOf('"placeholder":"Email"'));
+            expect(ui.getByPlaceholderText('Email')).toBeTruthy();
+        });
+
+        it('says nothing about the offer when it is not open, or once a code is typed', () => {
+            expect(emailMode({ signupAccessDays: null }).queryByTestId('save-signup-access-line')).toBeNull();
+            expect(emailMode({ code: 'FRIEND' }).queryByTestId('save-signup-access-line')).toBeNull();
+        });
+
+        it('shows the compact line only in email mode (provider mode has the panel)', () => {
+            const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14 })} />);
+            expect(ui.getByTestId('save-signup-access')).toBeTruthy();
+            expect(ui.queryByTestId('save-signup-access-line')).toBeNull();
+            fireEvent.press(ui.getByRole('button', { name: 'Continue with email' }));
+            expect(ui.queryByTestId('save-signup-access')).toBeNull();
+            expect(ui.getByTestId('save-signup-access-line')).toBeTruthy();
+            fireEvent.press(ui.getByTestId('save-use-social'));
+            expect(ui.getByTestId('save-signup-access')).toBeTruthy();
+            expect(ui.queryByTestId('save-signup-access-line')).toBeNull();
+        });
+
+        it('draws "Use Apple or Google instead" as a quiet link: green, 15/22 semibold, a 44pt button target', () => {
+            const ui = emailMode();
+            const link = ui.getByTestId('save-use-social');
+            expect(link.props.accessibilityRole).toBe('button');
+            expect(link.props.accessibilityLabel).toBe('Use Apple or Google instead');
+            expect(flat(link.props.style).minHeight).toBeGreaterThanOrEqual(44);
+            const label = flat(within(link).getByText('Use Apple or Google instead').props.style);
+            expect(label).toMatchObject({ color: accent.light, fontSize: 15, lineHeight: 22, fontWeight: '600' });
+            // Grey body text does not look tappable.
+            expect(label.color).not.toBe(textToken.secondary);
+            fireEvent.press(link);
+            expect(ui.getByLabelText('Continue with Google')).toBeTruthy();
+            expect(ui.queryByPlaceholderText('Email')).toBeNull();
+        });
+
+        it('other flows keep their approved grey "Use Apple or Google instead" button', () => {
+            const ui = render(<SavePlanScreen {...props({ vnext: false, title: undefined, summary: undefined })} />);
+            fireEvent.press(ui.getByRole('button', { name: 'Continue with email' }));
+            expect(ui.queryByTestId('save-use-social')).toBeNull();
+            expect(flat(within(ui.getByRole('button', { name: 'Use Apple or Google instead' })).getByText('Use Apple or Google instead').props.style).color).toBe(textToken.secondary);
+        });
+    });
+
+    it('puts Google and email on the flow card colour with a hairline border; the other flows keep the translucent grey', () => {
+        const ui = render(<SavePlanScreen {...props()} />);
+        const google = flat(ui.getByLabelText('Continue with Google').props.style);
+        const email = flat(ui.getByRole('button', { name: 'Continue with email' }).props.style);
+        for (const style of [google, email]) {
+            expect(style).toMatchObject({ backgroundColor: surface.flowCard, borderColor: border.hairline, borderWidth: 1 });
+        }
+        ui.unmount();
+        const other = render(<SavePlanScreen {...props({ vnext: false, title: undefined, summary: undefined })} />);
+        expect(flat(other.getByLabelText('Continue with Google').props.style).backgroundColor).toBe(surface.subtle);
+        expect(flat(other.getByRole('button', { name: 'Continue with email' }).props.style).backgroundColor).toBe(surface.subtle);
+    });
+
+    it('keeps Apple, Google and email above the fold on an iPhone SE (375 x 667, default text size)', () => {
+        // Real styles, assumed text: the title is one line, the perk promise and its quiet line are two lines
+        // each, and the summary's unit has dropped under a long figure (the tallest it gets in English).
+        // Apple's 52pt is added by hand: the native button is mocked out here.
+        const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14 })} />);
+        const content = flat(ui.UNSAFE_getByType(ScrollView).props.contentContainerStyle);
+        const card = flat(ui.getByTestId('save-summary-card').props.style);
+        const perk = flat(ui.getByTestId('save-signup-access').props.style);
+        const google = flat(ui.getByLabelText('Continue with Google').props.style);
+        const email = flat(ui.getByRole('button', { name: 'Continue with email' }).props.style);
+        const gap = content.gap as number;
+        // The perk sits 16pt under the title: the content gap plus its own 4pt top margin.
+        const perkGap = gap + (perk.marginTop as number);
+        expect(perkGap).toBe(16);
+        const summary = 2 * (card.borderWidth as number) + 2 * (card.paddingVertical as number) + 18 + (card.gap as number) + 70;
+        const perkBox = 2 * (perk.borderWidth as number) + 2 * (perk.paddingVertical as number) + 2 * 22 + 4 + 2 * 20;
+        const providers = 52 + 12 + (google.height as number) + 12 + (email.minHeight as number);
+        const emailBottom = (content.paddingTop as number) + summary + gap + 36 + perkGap + perkBox + gap + providers;
+        // 667 - 20 (status bar) - 44 (header) - footer (12 top + 44 "Log in" + 34 bottom, no home indicator on an SE).
+        const viewport = 667 - 20 - 44 - (12 + 44 + FOOTER_BOTTOM);
+        expect(viewport).toBe(513);
+        expect(google.height).toBe(52);
+        expect(email.minHeight).toBe(52);
+        // Worst case, English: the email button ends at 490pt of the 513pt viewport (470pt when the unit stays beside the figure).
+        expect(emailBottom).toBe(490);
+        // 16pt of slack for rounding in text measurement: a loosened gap or padding must fail here.
+        expect(emailBottom + 16).toBeLessThanOrEqual(viewport);
     });
 
     it('lists Apple/Google, then email, then a quiet code link, then the legal line', () => {
@@ -384,5 +640,191 @@ describe('Save (vNext layout)', () => {
         const json = texts(ui);
         expect(json.indexOf('Have a code?')).toBeLessThan(json.indexOf('Continue with Google'));
         expect(flat(ui.getByTestId('save-screen').props.style).backgroundColor).toBe(surface.screen);
+    });
+});
+
+/* ---------------------------------------------------------------------- Bills */
+
+describe('Bills editor', () => {
+    const DUE = addDaysIso(TODAY, 3);
+    const bills = (over: Partial<PlanBill> = {}) => [rent({ due: DUE, ...over })];
+    const screen = (list: PlanBill[], over: Partial<React.ComponentProps<typeof VNextBillsScreen>> = {}) => render(
+        <VNextBillsScreen
+            today={TODAY} endDate={END} language="en" currencySymbol="£" currencyCode="GBP"
+            bills={list} billsAnswer="listed" outcome={vnextOutcome(draftOf(list), TODAY)}
+            onChange={jest.fn()} onNothingDue={jest.fn()} onLater={jest.fn()} onPickDue={jest.fn()}
+            onBack={jest.fn()} onNext={jest.fn()} {...over}
+        />,
+    );
+    /** The Rent row, tapped open. */
+    const opened = (list: PlanBill[], over: Partial<React.ComponentProps<typeof VNextBillsScreen>> = {}) => {
+        const ui = screen(list, over);
+        fireEvent.press(ui.getByLabelText(/^Rent,/));
+        return ui;
+    };
+
+    it('draws "I\'m not sure of the date" as a quiet link: a labelled button, green, a 44pt target', () => {
+        const onChange = jest.fn();
+        const ui = opened(bills(), { onChange });
+        const link = ui.getByTestId('vnext-clear-due');
+        expect(link.props.accessibilityRole).toBe('button');
+        expect(link.props.accessibilityLabel).toBe("I'm not sure of the date");
+        expect(flat(link.props.style).minHeight).toBeGreaterThanOrEqual(44);
+        const label = flat(ui.getByText("I'm not sure of the date").props.style);
+        // Green means "you can tap this" in this flow; grey caption text does not look tappable.
+        expect(label.color).toBe(accent.light);
+        expect(label.color).not.toBe(textToken.secondary);
+        fireEvent.press(link);
+        expect(onChange).toHaveBeenCalledWith([expect.objectContaining({ id: 'bill-rent', due: null, dueBasis: null })], 'listed');
+    });
+
+    it('draws "Remove this bill" as a labelled button in the danger colour, a 44pt target', () => {
+        const onChange = jest.fn();
+        const ui = opened(bills(), { onChange });
+        const remove = ui.getByTestId('vnext-remove-bill');
+        expect(remove.props.accessibilityRole).toBe('button');
+        expect(remove.props.accessibilityLabel).toBe('Remove Rent');
+        expect(flat(remove.props.style).minHeight).toBeGreaterThanOrEqual(44);
+        const label = flat(ui.getByText('Remove this bill').props.style);
+        expect(label.color).toBe(DANGER_TEXT);
+        expect(label.color).not.toBe(textToken.secondary);
+        fireEvent.press(remove);
+        expect(onChange).toHaveBeenCalledWith([], null);
+    });
+
+    it('only offers "I\'m not sure of the date" when a date is set', () => {
+        const ui = opened(bills({ due: null }));
+        expect(ui.queryByTestId('vnext-clear-due')).toBeNull();
+        expect(ui.getByTestId('vnext-remove-bill')).toBeTruthy();
+    });
+
+    it('draws "Nothing due" as a checkbox: an empty ring until chosen, then a filled green circle with a dark check', () => {
+        const onNothingDue = jest.fn();
+        const off = screen([], { billsAnswer: null, outcome: vnextOutcome(draftOf([], { billsAnswer: null }), TODAY), onNothingDue });
+        const row = off.getByTestId('vnext-nothing-due');
+        expect(row.props.accessibilityRole).toBe('checkbox');
+        expect(row.props.accessibilityState).toMatchObject({ checked: false });
+        const ring = flat(off.getByTestId('vnext-nothing-due-check').props.style);
+        expect(ring).toMatchObject({ width: 22, height: 22, borderRadius: 11, borderColor: border.hairline });
+        expect(ring.backgroundColor).toBeUndefined();
+        expect(within(off.getByTestId('vnext-nothing-due-check')).UNSAFE_queryAllByType(Check)).toHaveLength(0);
+        fireEvent.press(row);
+        expect(onNothingDue).toHaveBeenCalledTimes(1);
+
+        const on = screen([], { billsAnswer: 'none', outcome: vnextOutcome(draftOf([], { billsAnswer: 'none' }), TODAY) });
+        expect(on.getByTestId('vnext-nothing-due').props.accessibilityState).toMatchObject({ checked: true });
+        const filled = flat(on.getByTestId('vnext-nothing-due-check').props.style);
+        expect(filled).toMatchObject({ width: 22, height: 22, borderRadius: 11, backgroundColor: accent.base });
+        const [mark] = within(on.getByTestId('vnext-nothing-due-check')).UNSAFE_getAllByType(Check);
+        expect(mark.props.color).toBe(accent.onAccent);
+    });
+
+    it('offers a typical amount only while the amount field is empty', () => {
+        const offered = (ui: ReturnType<typeof render>) => ui.queryByLabelText(/^Not sure\? Use a typical/) !== null;
+        const empty = opened(bills({ amount: null, amountBasis: null }));
+        expect(offered(empty)).toBe(true);
+        // The person types their own number: the offer goes (it would only be noise next to a real amount).
+        fireEvent.changeText(empty.getByTestId('vnext-bill-amount-bill-rent'), '120');
+        expect(offered(empty)).toBe(false);
+        // Clearing the field brings it back.
+        fireEvent.changeText(empty.getByTestId('vnext-bill-amount-bill-rent'), '');
+        expect(offered(empty)).toBe(true);
+        // A bill that already has an amount never shows it.
+        expect(offered(opened(bills()))).toBe(false);
+    });
+
+    it('keeps the fifth row "Find bills from a statement" (the picker takes CSV and PDF, not screenshots)', () => {
+        const onFind = jest.fn();
+        const ui = screen([], { billsAnswer: null, outcome: vnextOutcome(draftOf([], { billsAnswer: null }), TODAY), onFindFromStatement: onFind });
+        const row = ui.getByLabelText('Find bills from a statement');
+        expect(row.props.accessibilityRole).toBe('button');
+        fireEvent.press(row);
+        expect(onFind).toHaveBeenCalledTimes(1);
+        expect(ui.queryByText(/screenshot/i)).toBeNull();
+    });
+
+    it('calls a typical amount "a typical UK cost" and never mentions students (the vNext draft records no student status)', () => {
+        const ui = opened(bills({ amountBasis: 'estimate' }));
+        expect(ui.getByText('Estimate: a typical UK cost. Type the real amount if you know it.')).toBeTruthy();
+        expect(JSON.stringify(ui.toJSON())).not.toMatch(/student/i);
+        // Nor does the offer to use a typical amount, before one is chosen.
+        const offer = opened(bills({ amount: null, amountBasis: null }));
+        expect(JSON.stringify(offer.toJSON())).not.toMatch(/student/i);
+    });
+});
+
+/* ------------------------------------------------------------------ Calendars */
+
+describe('Calendars match: the due-date sheet and the payday calendar draw days the same way', () => {
+    const TODAY_ISO = '2026-10-15';
+    const PICKED = '2026-10-20';
+    const grid = (over: Partial<React.ComponentProps<typeof MonthGrid>> = {}) => render(
+        <MonthGrid year={2026} month={10} onPrevMonth={jest.fn()} onNextMonth={jest.fn()} selected={PICKED} today={TODAY_ISO} onPick={jest.fn()} {...over} />,
+    );
+
+    it('due-date sheet: the chosen day is a green circle with a dark number, not a rounded square', () => {
+        const disc = flat(grid().getByTestId(`plan-day-disc-${PICKED}`).props.style);
+        expect(disc).toMatchObject({ width: 40, height: 40, borderRadius: 20, backgroundColor: accent.base });
+        const label = flat(within(grid().getByTestId(`plan-day-${PICKED}`)).getByText('20').props.style);
+        expect(label).toMatchObject({ color: accent.onAccent, fontWeight: '700' });
+        // A circle: radius is exactly half the side.
+        expect(disc.borderRadius).toBe((disc.width as number) / 2);
+    });
+
+    it('due-date sheet: today is a faint ring when it is not the chosen day, and nothing else is ringed', () => {
+        const ui = grid();
+        const today = flat(ui.getByTestId(`plan-day-disc-${TODAY_ISO}`).props.style);
+        expect(today).toMatchObject({ borderWidth: 1.5, borderColor: border.accent, borderRadius: 20 });
+        expect(today.backgroundColor).toBeUndefined();
+        for (const iso of ['2026-10-16', PICKED, '2026-10-14']) {
+            expect(flat(ui.getByTestId(`plan-day-disc-${iso}`).props.style).borderColor).not.toBe(border.accent);
+        }
+        // Every disc reserves the same ring width, so the ring never nudges a number off-centre.
+        expect(flat(ui.getByTestId('plan-day-disc-2026-10-16').props.style).borderWidth).toBe(1.5);
+        // When today IS the chosen day it is the green circle, with no ring on top.
+        const chosenToday = flat(grid({ selected: TODAY_ISO }).getByTestId(`plan-day-disc-${TODAY_ISO}`).props.style);
+        expect(chosenToday).toMatchObject({ backgroundColor: accent.base });
+        expect(chosenToday.borderColor).not.toBe(border.accent);
+    });
+
+    it('due-date sheet: the compact grid (the payment sheet) draws the same circle, a little smaller', () => {
+        const disc = flat(grid({ compact: true }).getByTestId(`plan-day-disc-${PICKED}`).props.style);
+        expect(disc).toMatchObject({ width: 34, height: 34, borderRadius: 17, backgroundColor: accent.base });
+    });
+
+    it('due-date sheet: the cell keeps its testID, spoken date and selected state, and days before today stay inert', () => {
+        const onPick = jest.fn();
+        const ui = grid({ onPick });
+        const cell = ui.getByTestId(`plan-day-${PICKED}`);
+        expect(cell.props.accessibilityLabel).toBe('Tuesday 20 October');
+        expect(cell.props.accessibilityState).toMatchObject({ selected: true, disabled: false });
+        fireEvent.press(cell);
+        expect(onPick).toHaveBeenCalledWith(PICKED);
+        onPick.mockClear();
+        const past = ui.getByTestId('plan-day-2026-10-14');
+        expect(past.props.accessibilityState).toMatchObject({ disabled: true });
+        fireEvent.press(past);
+        expect(onPick).not.toHaveBeenCalled();
+    });
+
+    it('payday calendar: today has a 1.5pt ring (border.accent) when it is not the chosen day, and stays disabled', () => {
+        const onPick = jest.fn();
+        const ui = render(<PlanCalendar today={TODAY} selected={END} maxDays={60} language="en" onPick={onPick} />);
+        const ring = ui.getByTestId('plan-today-ring');
+        expect(flat(ring.props.style)).toMatchObject({ borderWidth: 1.5, borderColor: border.accent, borderRadius: 22 });
+        expect(within(ui.getByTestId(`plan-day-${TODAY}`)).getByTestId('plan-today-ring')).toBeTruthy();
+        // Only today is ringed; the chosen day is the green circle.
+        expect(ui.getAllByTestId('plan-today-ring')).toHaveLength(1);
+        expect(ui.getByTestId(`plan-day-${TODAY}`).props.accessibilityState).toMatchObject({ disabled: true });
+        fireEvent.press(ui.getByTestId(`plan-day-${TODAY}`));
+        expect(onPick).not.toHaveBeenCalled();
+    });
+
+    it('payday calendar: the ring never moves a number (every disc reserves the same ring width) and goes when today is the chosen day', () => {
+        const ui = render(<PlanCalendar today={TODAY} selected={END} maxDays={60} language="en" onPick={jest.fn()} />);
+        const tomorrow = within(ui.getByTestId(`plan-day-${addDaysIso(TODAY, 1)}`)).UNSAFE_getAllByType(View)[0];
+        expect(flat(tomorrow.props.style)).toMatchObject({ borderWidth: 1.5, borderColor: 'transparent' });
+        const chosenToday = render(<PlanCalendar today={TODAY} selected={TODAY} maxDays={60} language="en" onPick={jest.fn()} />);
+        expect(chosenToday.queryByTestId('plan-today-ring')).toBeNull();
     });
 });

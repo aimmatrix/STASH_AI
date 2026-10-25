@@ -11,19 +11,30 @@
 //                   it, or spending was logged since the plan was saved);
 //   morning         no action yet, and the person hid the task card on an
 //                   earlier visit or a day has passed (H5): the ONE next card is
-//                   the morning reminder. Never at the same time as the task;
+//                   the morning reminder. Never at the same time as the task, and
+//                   only while that ask is still possible (no reminder exists, no
+//                   opt-out): an account that already has one keeps the task card;
 //   manual_offline  no connection: Enter an expense leads, scanning explains;
 //   checking        scan access is still being read: no free-scan promise yet;
 //   scan            online with scans available: Scan bank screenshot leads;
 //   manual_no_scans no scans left: manual entry, and a way to see scan access.
+//
+// The free-Pro start comes first (F1): while the pilot has the account at
+// 'eligible' or 'not_started' (the start is armed, pending or failed) the card is
+// HELD, never shown: it would say "You've used your free scans" to someone whose
+// scans are about to be included, and a second filled button would compete with
+// the start. It appears once the phase is active, or for an account outside the
+// pilot. A pilot member who cannot scan is not "out of free scans" either, so
+// manual_no_scans is never shown to one.
 
 import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readNotificationAsk } from '../components/dashboard/RemindersOffBanner';
+import { firstUseHeldForPilot } from '../lib/access/homePromptHolds';
 import { Analytics } from '../lib/analytics';
 import { countBand } from '../lib/analyticsPolicy';
 import { loadLoggingReminder } from '../lib/loggingReminder';
-import { readFirstUse, updateFirstUse, type FirstAction, type FirstUseState, type ReminderAnswer } from '../lib/plan/firstUse';
+import { readFirstUseSettled, snapshotDailyBefore, updateFirstUse, type FirstAction, type FirstUseState, type ReminderAnswer } from '../lib/plan/firstUse';
 import { ahaNumbers, type AhaNumbers } from '../lib/plan/firstUseAha';
 import { readPlanHome, type PlanHomeMarker } from '../lib/plan/planHome';
 import type { UsePlanWeek } from './usePlanWeek';
@@ -62,11 +73,16 @@ export interface FirstUseView {
     reload: () => void;
 }
 
+export { firstUseHeldForPilot };
+
 export interface UseFirstUseInput {
     userId: string | null | undefined;
     plan: Pick<UsePlanWeek, 'status' | 'flow' | 'kind' | 'daily' | 'billsUnknown' | 'estimatedBills'>;
     isOnline: boolean;
-    scan: { loading: boolean; canScan: boolean };
+    /** `pilotMember`: the free-Pro pilot has this account, so its scan allowance is not the free-scan story. */
+    scan: { loading: boolean; canScan: boolean; pilotMember?: boolean };
+    /** firstUseHeldForPilot(access): hold the card (eligible reads 'unknown', never 'true') until the start is done. */
+    pilotHold?: boolean;
     /** Expenses logged since the plan was saved (Starting Balance excluded). */
     loggedSince: number;
     now?: () => number;
@@ -79,7 +95,7 @@ function planResult(plan: UseFirstUseInput['plan']): string {
     return (plan.daily ?? 0) > 0 ? 'positive' : 'zero';
 }
 
-export function useFirstUse({ userId, plan, isOnline, scan, loggedSince, now = Date.now }: UseFirstUseInput): FirstUseView {
+export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, loggedSince, now = Date.now }: UseFirstUseInput): FirstUseView {
     const [loaded, setLoaded] = useState<{ userId: string; marker: PlanHomeMarker | null; store: FirstUseState } | null>(null);
     const [reminderAsk, setReminderAsk] = useState<FirstUseReminderAsk | null>(null);
     const [answered, setAnswered] = useState<ReminderAnswer | null>(null);
@@ -92,7 +108,7 @@ export function useFirstUse({ userId, plan, isOnline, scan, loggedSince, now = D
         if (!userId) { setLoaded(null); return; }
         const gen = ++genRef.current;
         void (async () => {
-            const [marker, store] = await Promise.all([readPlanHome().catch(() => null), readFirstUse(userId)]);
+            const [marker, store] = await Promise.all([readPlanHome().catch(() => null), readFirstUseSettled(userId)]);
             if (gen !== genRef.current) return;
             const own = marker && marker.userId === userId ? marker : null;
             setLoaded({ userId, marker: own, store });
@@ -142,13 +158,12 @@ export function useFirstUse({ userId, plan, isOnline, scan, loggedSince, now = D
     }, [userId, vnext, store.firstAction, loggedSince, now]);
 
     // "First Home ready": the saved plan is visible, not just the route requested.
+    // (The daily number it shows is the "before" of the first action; takeBefore below owns that.)
     const homeTracked = useRef<string | null>(null);
     useEffect(() => {
         if (!userId || !vnext || plan.status !== 'ready' || store.homeSeenAt || homeTracked.current === userId) return;
         homeTracked.current = userId;
-        // The number Home shows now is the "before" of the first action (H4).
-        const dailyBefore = plan.kind === 'estimate' && typeof plan.daily === 'number' && Number.isFinite(plan.daily) ? plan.daily : null;
-        void updateFirstUse(userId, { homeSeenAt: new Date(now()).toISOString(), ...(dailyBefore !== null ? { dailyBefore } : {}) });
+        void updateFirstUse(userId, { homeSeenAt: new Date(now()).toISOString() });
         try {
             Analytics.setOnboardingFlowVariant('vnext');
             Analytics.onboardingStepViewed({
@@ -164,6 +179,41 @@ export function useFirstUse({ userId, plan, isOnline, scan, loggedSince, now = D
     [storedAction, loggedSince]);
     const hasAction = action !== null;
 
+    // The "before" of the day-1 aha is what Home showed just before the first action
+    // (F6): taken ONCE PER VISIT, on the first plan figure Home has after it gains
+    // focus, and again on every later focus, until a first action exists. It is not
+    // written once on the day the plan was saved, and it is not taken at the moment of
+    // focus only: Home gains focus while the plan is still loading (usePlanWeek starts
+    // there on every launch), so the figure arrives later, and a snapshot tried only
+    // at focus was skipped and left yesterday's number to be compared with today's.
+    // A figure that moves BECAUSE of the action (it saved while Home stayed mounted:
+    // Quick Expense is an overlay, so there is no new focus) can never become the
+    // "before": the pending flag is cleared by the visit's first snapshot, and nothing
+    // is taken once the action (or the spending it recorded) is known. A first action
+    // already on disk wins the race (snapshotDailyBefore checks).
+    const planRef = useRef(plan);
+    planRef.current = plan;
+    const hasActionRef = useRef(hasAction);
+    hasActionRef.current = hasAction;
+    const nowRef = useRef(now);
+    nowRef.current = now;
+    const beforePendingRef = useRef(true);
+    const takeBefore = useCallback(() => {
+        if (!beforePendingRef.current || !userId || !vnext || hasActionRef.current) return;
+        const p = planRef.current;
+        if (p.status !== 'ready' || p.kind !== 'estimate' || typeof p.daily !== 'number' || !Number.isFinite(p.daily)) return;
+        beforePendingRef.current = false;
+        void snapshotDailyBefore(userId, p.daily, new Date(nowRef.current()).toISOString()).then((next) => {
+            if (typeof next.dailyBefore !== 'number') return;
+            setLoaded((prev) => (prev && prev.userId === userId && (prev.store.dailyBefore !== next.dailyBefore || prev.store.dailyBeforeAt !== next.dailyBeforeAt)
+                ? { ...prev, store: { ...prev.store, dailyBefore: next.dailyBefore, dailyBeforeAt: next.dailyBeforeAt } }
+                : prev));
+        }).catch(() => { /* best-effort */ });
+    }, [userId, vnext]);
+    // A focus GAIN starts a visit: the next plan figure is its "before" (now, or when the plan finishes loading).
+    useFocusEffect(useCallback(() => { beforePendingRef.current = true; takeBefore(); }, [takeBefore]));
+    useEffect(() => { takeBefore(); }, [takeBefore, plan.status, plan.kind, plan.daily, hasAction]);
+
     // "Just completed": the card had no action to show, and now it does (the
     // scanner or the log sheet wrote one while Home stayed mounted behind it).
     // An action already on disk when the records are first read is not news.
@@ -178,20 +228,31 @@ export function useFirstUse({ userId, plan, isOnline, scan, loggedSince, now = D
 
     const aha = useMemo(() => ahaNumbers({
         dailyBefore: store.dailyBefore,
+        dailyBeforeAt: store.dailyBeforeAt,
         dailyAfter: plan.daily,
         kind: plan.kind,
         action,
         now: now(),
-    }), [store.dailyBefore, plan.daily, plan.kind, action, now]);
+    }), [store.dailyBefore, store.dailyBeforeAt, plan.daily, plan.kind, action, now]);
 
     // The morning reminder (H5) is the one card that can follow a task nobody did:
     // hidden on an earlier visit, or a day gone by. An action ends it (the done card
     // asks about reminders itself), and so does any answer to the reminder question.
+    // It is computed only while that ask is still possible (F7): an account that
+    // already has a logging reminder (or opted out) has nothing to be asked, so it
+    // keeps the normal task card instead of being left with no card at all.
     const savedAtMs = current?.marker ? Date.parse(current.marker.savedAt) : NaN;
-    const morning = !hasAction && !!current && vnext
+    const morningAskPossible = !store.reminder && reminderAsk !== 'none';
+    const morning = !hasAction && !!current && vnext && morningAskPossible
         && ((!!store.dismissedAt && !dismissed) || (Number.isFinite(savedAtMs) && now() - savedAtMs >= FIRST_USE_MORNING_AFTER_MS));
 
-    const eligible = useMemo((): boolean | 'unknown' => {
+    const mode: FirstUseMode = action ? 'done'
+        : morning ? 'morning'
+            : !isOnline ? 'manual_offline'
+                : scan.loading ? 'checking'
+                    : scan.canScan ? 'scan' : 'manual_no_scans';
+
+    const baseEligible = useMemo((): boolean | 'unknown' => {
         if (!userId) return false;
         if (!current) return 'unknown';
         if (!vnext || !current.marker) return false;
@@ -210,19 +271,26 @@ export function useFirstUse({ userId, plan, isOnline, scan, loggedSince, now = D
             return reminderAsk === null ? 'unknown' : true;
         }
         if (morning) {
-            // One ask, once: an answer, or a reminder that already exists, ends it.
-            if (store.reminder) return false;
-            if (reminderAsk === null) return 'unknown';
-            return reminderAsk !== 'none';
+            // One ask, once. `morning` only exists while the ask is still possible (no stored answer or
+            // reminder, no opt-out), so what is left to wait for is the reminder question being read.
+            return reminderAsk === null ? 'unknown' : true;
         }
+        // The task card hidden on an earlier visit stays hidden when no morning ask can follow it.
+        if (store.dismissedAt) return false;
         return true;
     }, [userId, current, vnext, plan.status, isOnline, answered, dismissed, store.dismissedAt, store.reminder, hasAction, morning, reminderAsk, now]);
 
-    const mode: FirstUseMode = action ? 'done'
-        : morning ? 'morning'
-            : !isOnline ? 'manual_offline'
-                : scan.loading ? 'checking'
-                    : scan.canScan ? 'scan' : 'manual_no_scans';
+    // Held, not gone (F1): while the free-Pro start owns Home the card reads 'unknown'
+    // (not rendered, and Home's other prompts keep waiting behind it) and appears once
+    // the phase is active. An account that would not get the card anyway stays false.
+    //
+    // And a pilot member who cannot scan is not "out of free scans": the access banner
+    // owns that conversation, so the out-of-scans card is never shown to one even
+    // when the hold is off (the free days ended, or starts are paused).
+    const outOfScansButPilot = mode === 'manual_no_scans' && scan.pilotMember === true;
+    const eligible: boolean | 'unknown' = pilotHold && baseEligible !== false
+        ? 'unknown'
+        : outOfScansButPilot && baseEligible === true ? false : baseEligible;
 
     const dismiss = useCallback(() => {
         setDismissed(true);

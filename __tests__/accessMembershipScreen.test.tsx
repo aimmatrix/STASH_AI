@@ -8,9 +8,15 @@
  *   - compliance on the purchase path: the terms sentence (both prices, renewal,
  *     how to cancel) directly above a neutral button, working Terms of Use and
  *     Privacy Policy links under it;
- *   - "Manage billing" only when a store subscription exists;
+ *   - "Manage billing" only when a store subscription exists, and then as the one quiet
+ *     row (no filled button: F10); a gift or creator window says "You have Stash Pro
+ *     until <date>." and never claims a store bills it (F11);
  *   - fair use sits under Details; the price waits for the last 3 days unless the
- *     person asks for it.
+ *     person asks for it;
+ *   - in the last 3 days "Keep Pro" is the screen's one primary (green) button (F16);
+ *   - in the pending window (the free-Pro answer is not final) the screen waits for it
+ *     (at most 4 s) before it hands a Pro door to the priced paywall (F15);
+ *   - the rows mirror in right-to-left languages (F18).
  */
 import React from 'react';
 import { Linking, useWindowDimensions } from 'react-native';
@@ -34,9 +40,14 @@ jest.mock('../context/ProStatusContext', () => ({ useProStatus: () => ({ refresh
 const H = 3_600_000;
 const mockNow = Date.parse('2026-11-06T13:00:00Z');
 const END = Date.parse('2026-11-06T12:00:00Z');
-let mockA: { phase: string; endsAt: number | null; now: number; enforcementEnabled: boolean; storeSubscribed: boolean } = {
+let mockA: {
+    phase: string; endsAt: number | null; now: number; enforcementEnabled: boolean; storeSubscribed: boolean;
+    startPending?: boolean; proUntil?: number | null;
+} = {
     phase: 'expired', endsAt: END, now: mockNow, enforcementEnabled: true, storeSubscribed: false,
 };
+let mockRtl = false;
+jest.mock('../components/onboarding/plan/ui/useIsRtl', () => ({ useIsRtl: () => mockRtl }));
 const mockAccessRefresh = jest.fn();
 // Stable between renders for the same scenario, like the real context (a new grant object or
 // clock function each render would re-run the recap effect forever).
@@ -52,6 +63,7 @@ jest.mock('../context/accessValue', () => ({
                 source: a,
                 value: {
                     phase: a.phase, grant, state, storeSubscribed: a.storeSubscribed, serverNow,
+                    startPending: a.startPending ?? false, proUntil: a.proUntil ?? null,
                     refresh: (...args: unknown[]) => mockAccessRefresh(...args),
                 },
             };
@@ -83,6 +95,9 @@ jest.mock('../lib/subscription', () => ({
 jest.mock('../lib/subscriptionEvents', () => ({ notifySubscriptionsChanged: jest.fn() }));
 
 import AccessScreen from '../app/access/index';
+import { accent } from '../constants/designTokens';
+import { PAYWALL_PENDING_WAIT_MS } from '../lib/access/accessGateRegistry';
+import { dismissModal } from '../lib/navigation';
 
 const flat = (el: { props: { style?: unknown } }) => Object.assign({}, ...[el.props.style].flat(Infinity).filter(Boolean));
 const ready = async () => { await act(async () => {}); await act(async () => {}); };
@@ -90,6 +105,7 @@ const ready = async () => { await act(async () => {}); await act(async () => {})
 let openUrl: jest.SpyInstance;
 beforeEach(() => {
     jest.clearAllMocks();
+    mockRtl = false;
     mockA = { phase: 'expired', endsAt: END, now: mockNow, enforcementEnabled: true, storeSubscribed: false };
     mockOffer = { status: 'ready', terms: intro, reload: jest.fn() };
     mockFacts = { manualExpenses: 20, scannedExpenses: 3, statementRows: 0, billsSetUp: 4, goalsCreated: 2, planSaved: true };
@@ -253,14 +269,21 @@ describe('the free days', () => {
 });
 
 describe('P-G10 billing only when there is something to manage', () => {
-    it('a store subscriber: "Manage billing" is the button and a row', async () => {
+    it('a store subscriber: "Manage billing" is ONE quiet row, with no filled button on the screen (F10)', async () => {
         mockA = { phase: 'subscribed', endsAt: END, now: mockNow, enforcementEnabled: true, storeSubscribed: true };
         render(<AccessScreen />);
         await ready();
         expect(screen.getByText('You have Stash Pro')).toBeTruthy();
-        expect(screen.getAllByText('Manage billing').length).toBeGreaterThanOrEqual(1);
-        fireEvent.press(screen.getAllByText('Manage billing')[0]);
+        // It used to be both a green button and a row: two ways to do one thing.
+        expect(screen.getAllByText('Manage billing')).toHaveLength(1);
+        const row = screen.getByTestId('access-link-billing');
+        expect(flat(row).minHeight).toBe(48);
+        expect(screen.queryAllByRole('button').filter(b => flat(b).backgroundColor === accent.base)).toHaveLength(0);
+        fireEvent.press(row);
         expect(mockPush).toHaveBeenCalledWith('/customer-center');
+        // A store subscription is billed by the store, and the screen says so.
+        expect(screen.getByText('Your membership is billed and managed by your store. Everything you set up carries on.')).toBeTruthy();
+        expect(screen.queryByTestId('access-pro-until')).toBeNull();
     });
 
     it('covered by something else (a gift, a creator offer): there is no store subscription, so no billing to manage', async () => {
@@ -270,5 +293,179 @@ describe('P-G10 billing only when there is something to manage', () => {
         expect(screen.getByText('You have Stash Pro')).toBeTruthy();
         expect(screen.queryByText('Manage billing')).toBeNull();
         expect(screen.queryByText('Subscribe')).toBeNull();
+    });
+});
+
+describe('F11 the subscribed copy only claims what is true', () => {
+    it('a gift or creator window names when it ends and never says a store bills it', async () => {
+        mockA = { phase: 'subscribed', endsAt: END, now: mockNow, enforcementEnabled: true, storeSubscribed: false, proUntil: Date.parse('2026-12-01T12:00:00Z') };
+        render(<AccessScreen />);
+        await ready();
+        expect(screen.getByText('You have Stash Pro')).toBeTruthy();
+        expect(screen.getByTestId('access-pro-until').props.children).toBe('You have Stash Pro until Tue 1 Dec.');
+        expect(screen.queryByText(/billed and managed by your store/)).toBeNull();
+        expect(screen.queryByText('Manage billing')).toBeNull();
+    });
+
+    it('a window with no known end says nothing about billing or a date', async () => {
+        mockA = { phase: 'subscribed', endsAt: END, now: mockNow, enforcementEnabled: true, storeSubscribed: false, proUntil: null };
+        render(<AccessScreen />);
+        await ready();
+        expect(screen.getByText('You have Stash Pro')).toBeTruthy();
+        expect(screen.queryByText(/billed and managed by your store/)).toBeNull();
+        expect(screen.queryByTestId('access-pro-until')).toBeNull();
+    });
+
+    it('a store subscription ignores any other window: the store copy stands', async () => {
+        mockA = { phase: 'subscribed', endsAt: END, now: mockNow, enforcementEnabled: true, storeSubscribed: true, proUntil: Date.parse('2026-12-01T12:00:00Z') };
+        render(<AccessScreen />);
+        await ready();
+        expect(screen.getByText(/billed and managed by your store/)).toBeTruthy();
+        expect(screen.queryByTestId('access-pro-until')).toBeNull();
+    });
+
+    it('a purchase just made here is a store purchase even before the subscription is re-read', async () => {
+        mockPurchase.mockResolvedValue({ success: true, isPro: true });
+        mockA = { ...mockA, phase: 'expired', storeSubscribed: false, proUntil: null };
+        render(<AccessScreen />);
+        await ready();
+        await act(async () => { fireEvent.press(screen.getByText('Subscribe')); });
+        expect(await screen.findByText('You have Stash Pro')).toBeTruthy();
+        expect(screen.getByText(/billed and managed by your store/)).toBeTruthy();
+    });
+});
+
+describe('F16 the one primary action', () => {
+    const buttonFill = (name: string) => flat(screen.getByRole('button', { name })).backgroundColor;
+
+    it('ending soon: "Keep Pro" is the full green button', async () => {
+        mockA = { phase: 'ending_soon', endsAt: Date.parse('2026-11-20T12:00:00Z'), now: Date.parse('2026-11-18T09:00:00Z'), enforcementEnabled: true, storeSubscribed: false };
+        render(<AccessScreen />);
+        await ready();
+        expect(buttonFill('Keep Pro')).toBe(accent.base);
+    });
+
+    it('expired: "Subscribe" is the same green button', async () => {
+        render(<AccessScreen />);
+        await ready();
+        expect(buttonFill('Subscribe')).toBe(accent.base);
+    });
+
+    it('an early buyer (the price asked for during the free days) keeps the quieter outlined button: nothing is ending yet', async () => {
+        mockA = { phase: 'active', endsAt: Date.parse('2026-11-20T12:00:00Z'), now: Date.parse('2026-11-08T09:00:00Z'), enforcementEnabled: true, storeSubscribed: false };
+        render(<AccessScreen />);
+        await ready();
+        fireEvent.press(screen.getByTestId('access-price-now'));
+        expect(buttonFill('Keep Pro')).toBe(accent.wash);
+    });
+
+    it('there is never more than one green button on the screen', async () => {
+        mockA = { phase: 'ending_soon', endsAt: Date.parse('2026-11-20T12:00:00Z'), now: Date.parse('2026-11-18T09:00:00Z'), enforcementEnabled: true, storeSubscribed: false };
+        render(<AccessScreen />);
+        await ready();
+        expect(screen.getAllByRole('button').filter(b => flat(b).backgroundColor === accent.base)).toHaveLength(1);
+    });
+});
+
+describe('F15 a Pro door waits for a pending free-Pro answer before it opens the priced paywall', () => {
+    const asPending = { phase: 'not_in_pilot', endsAt: null, now: mockNow, enforcementEnabled: true, storeSubscribed: false, startPending: true };
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('shows the spinner, asks once, and does NOT open the paywall while the answer is pending', async () => {
+        mockA = asPending;
+        render(<AccessScreen />);
+        await ready();
+        expect(screen.getByTestId('access-loading')).toBeTruthy();
+        expect(mockAccessRefresh).toHaveBeenCalledTimes(1);
+        await act(async () => { jest.advanceTimersByTime(PAYWALL_PENDING_WAIT_MS - 200); });
+        expect(mockOpenPaywall).not.toHaveBeenCalled();
+        expect(dismissModal).not.toHaveBeenCalled();
+    });
+
+    it('an account that turns out eligible goes to the start screen, never the paywall', async () => {
+        mockA = asPending;
+        const view = render(<AccessScreen />);
+        await ready();
+        mockA = { ...asPending, phase: 'eligible', startPending: false };
+        view.rerender(<AccessScreen />);
+        await ready();
+        expect(mockReplace).toHaveBeenCalledWith('/access/start?source=home_banner');
+        await act(async () => { jest.advanceTimersByTime(PAYWALL_PENDING_WAIT_MS * 2); });
+        expect(mockOpenPaywall).not.toHaveBeenCalled();
+    });
+
+    it('an account that turns out to be outside the pilot gets the paywall as soon as the answer is final', async () => {
+        mockA = asPending;
+        const view = render(<AccessScreen />);
+        await ready();
+        mockA = { ...asPending, startPending: false };
+        view.rerender(<AccessScreen />);
+        await ready();
+        expect(mockOpenPaywall).toHaveBeenCalledWith('home_banner');
+        expect(dismissModal).toHaveBeenCalledTimes(1);
+    });
+
+    it('if the answer never comes the screen gives up after four seconds and uses what is known', async () => {
+        mockA = asPending;
+        render(<AccessScreen />);
+        await ready();
+        await act(async () => { jest.advanceTimersByTime(PAYWALL_PENDING_WAIT_MS + 100); });
+        expect(mockOpenPaywall).toHaveBeenCalledTimes(1);
+        expect(dismissModal).toHaveBeenCalledTimes(1);
+    });
+
+    it('with nothing pending it hands off at once, as before', async () => {
+        mockA = { ...asPending, startPending: false };
+        render(<AccessScreen />);
+        await ready();
+        expect(mockOpenPaywall).toHaveBeenCalledWith('home_banner');
+        expect(mockAccessRefresh).not.toHaveBeenCalled();
+    });
+
+    it('hands off once, never in a loop', async () => {
+        mockA = asPending;
+        const view = render(<AccessScreen />);
+        await ready();
+        await act(async () => { jest.advanceTimersByTime(PAYWALL_PENDING_WAIT_MS + 100); });
+        view.rerender(<AccessScreen />);
+        await act(async () => { jest.advanceTimersByTime(PAYWALL_PENDING_WAIT_MS * 3); });
+        expect(mockOpenPaywall).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('F18 the rows mirror in right-to-left languages', () => {
+    /** The flexDirection of the nearest ancestor that sets one. */
+    const direction = (el: { parent: unknown } | null): string | undefined => {
+        let node = el as { props?: { style?: unknown }; parent: unknown } | null;
+        for (let i = 0; node && i < 6; i += 1, node = node.parent as typeof node) {
+            const d = node.props ? (flat({ props: node.props }) as { flexDirection?: string }).flexDirection : undefined;
+            if (d) return d;
+        }
+        return undefined;
+    };
+
+    it('left-to-right: plain rows and right chevrons', async () => {
+        render(<AccessScreen />);
+        await ready();
+        expect(direction(screen.getByText('See your records'))).toBe('row');
+        expect(direction(screen.getByText('Add expenses and scans'))).toBe('row');
+        expect(flat(screen.getByTestId('access-link-records')).flexDirection).toBe('row');
+        expect(screen.getByTestId('access-link-records-chevron-right')).toBeTruthy();
+        expect(screen.queryByTestId('access-link-records-chevron-left')).toBeNull();
+    });
+
+    it('Arabic: the lists and the link rows are reversed, the text is right-aligned and the chevrons point left', async () => {
+        mockRtl = true;
+        render(<AccessScreen />);
+        await ready();
+        expect(direction(screen.getByText('See your records'))).toBe('row-reverse');
+        expect(direction(screen.getByText('Add expenses and scans'))).toBe('row-reverse');
+        expect(flat(screen.getByText('See your records')).textAlign).toBe('right');
+        for (const id of ['access-link-records', 'access-link-export', 'access-link-account', 'access-link-restore']) {
+            expect(flat(screen.getByTestId(id)).flexDirection).toBe('row-reverse');
+            expect(screen.getByTestId(`${id}-chevron-left`)).toBeTruthy();
+            expect(screen.queryByTestId(`${id}-chevron-right`)).toBeNull();
+        }
     });
 });

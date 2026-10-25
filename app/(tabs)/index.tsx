@@ -139,13 +139,16 @@ import { getSoftUpdatePrompt, markSoftUpdatePrompted, type SoftUpdatePrompt as S
 import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
 import { PlanHomeRow, PlanHomeDateSheet } from '../../components/plan/PlanHomeRow';
 import { usePlanWeek } from '../../hooks/usePlanWeek';
-import { useFirstUse } from '../../hooks/useFirstUse';
+import { firstUseHeldForPilot, useFirstUse } from '../../hooks/useFirstUse';
 import { ARRIVAL_DELAY_MS, SAVED_NOTICE_ARRIVAL_DELAY_MS, useHomeAccessArrival } from '../../hooks/useHomeAccessArrival';
+import { notifPrePromptMayQueue, notifPrePromptMayShow, scanGiftMayEvaluate } from '../../lib/access/homePromptHolds';
 import { FirstMoneyActionCard } from '../../components/plan/FirstMoneyActionCard';
+import { HomeAddExpenseFab } from '../../components/plan/HomeAddExpenseFab';
 import { ExistingAccountLine } from '../../components/plan/ExistingAccountLine';
 import { HeroPulse } from '../../components/plan/HeroPulse';
 import { ReminderChoiceSheet } from '../../components/plan/ReminderChoiceSheet';
 import { countLoggedSince, MORNING_REMINDER } from '../../lib/plan/firstUse';
+import { firstUseCardRenders } from '../../lib/plan/firstUseCard';
 import { declineFirstUseReminder, setFirstUseReminder } from '../../lib/plan/firstUseReminder';
 import { readPlanHome } from '../../lib/plan/planHome';
 import { coachStylePromptSeenKey, type CoachIntensityChoice } from '../../lib/coachIntensity';
@@ -579,18 +582,24 @@ export default function DashboardScreen() {
     () => (planSavedAt ? countLoggedSince(data?.recentTransactions ?? [], planSavedAt) : 0),
     [data?.recentTransactions, planSavedAt],
   );
+  // Seven-day access pilot (context/AccessContext.tsx). Read through a ref in
+  // the prompt effects below so they do not re-run on every clock tick.
+  const access = useAccess();
+  // The free-Pro start comes first: while the account is eligible or has not started
+  // (armed, pending or failed) the first-use card is held, so the start banner is the
+  // one primary action and the card never tells a pilot member they are out of scans.
+  const firstUsePilotHold = firstUseHeldForPilot(access);
   const firstUse = useFirstUse({
     userId: user?.id,
     plan,
     isOnline,
-    scan: { loading: scanAccess.loading, canScan: scanAccess.canScan },
+    scan: { loading: scanAccess.loading, canScan: scanAccess.canScan, pilotMember: scanAccess.pilotMember },
+    pilotHold: firstUsePilotHold,
     loggedSince: loggedSincePlan,
   });
   const firstUseActive = firstUse.eligible === true;
   /** Auto-presented asks also wait while it is still 'unknown' (the plan loading): they must not slip in first. */
   const firstUseMayShow = firstUse.eligible !== false;
-  /** The first-use card holds Home's one filled button (Scan bank screenshot): Add expense steps back. */
-  const firstUseHoldsScan = firstUseActive && (firstUse.mode === 'scan' || firstUse.mode === 'checking');
   const [firstUseReminderOpen, setFirstUseReminderOpen] = useState(false);
   const [firstUseReminderBusy, setFirstUseReminderBusy] = useState(false);
   const [firstUseReminderTime, setFirstUseReminderTime] = useState<string | null>(null);
@@ -619,9 +628,6 @@ export default function DashboardScreen() {
   // lock badge (→ paywall) instead of a "+" add badge for free users, mirroring
   // DashboardCustomizeModal's gating.
   const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
-  // Seven-day access pilot (context/AccessContext.tsx). Read through a ref in
-  // the prompt effects below so they do not re-run on every clock tick.
-  const access = useAccess();
   const accessRef = useRef(access);
   accessRef.current = access;
   const firstRunHeroBlocking = !user?.id || firstRunReadyUserId !== user.id;
@@ -1451,19 +1457,22 @@ export default function DashboardScreen() {
   // it asks while the OS can still show its dialog (readNotificationAsk: 'ask').
   useEffect(() => {
     if (!user?.id) { setNotifPromptPending(false); return; }
-    // One evaluation per account per mount: the ask is only recorded when it
-    // is answered, so re-running while it is on screen would queue it twice.
-    if (notifAskQueuedForRef.current === user.id) return;
-    // Quiet first days: a new account is asked for one thing, today's
-    // spending. The dashboard's notification ask waits until they have logged
-    // some (sign-up's reminder step, right after the spend step, asks the rest).
-    if (notifAskWaitsForFirstLog) return;
-    // The vNext first-use card asks about a reminder itself, after the first
-    // money action and inline; never a second, modal ask over it.
-    if (firstUseMayShow) return;
-    // Nor while the free-Pro start is on its way: the start notice asks for
-    // notifications itself, once, and a second ask would land on top of it.
-    if (holdUpsells) return;
+    // The rules live in lib/access/homePromptHolds.ts (pure, unit-tested):
+    //  · one evaluation per account per mount: the ask is only recorded when it
+    //    is answered, so re-running while it is on screen would queue it twice;
+    //  · quiet first days: a new account is asked for one thing, today's
+    //    spending. The dashboard's notification ask waits until they have logged
+    //    some (sign-up's reminder step, right after the spend step, asks the rest);
+    //  · the vNext first-use card asks about a reminder itself, after the first
+    //    money action and inline; never a second, modal ask over it;
+    //  · nor while the free-Pro start is on its way: the start notice asks for
+    //    notifications itself, once, and a second ask would land on top of it.
+    if (!notifPrePromptMayQueue({
+      alreadyQueued: notifAskQueuedForRef.current === user.id,
+      waitsForFirstLog: notifAskWaitsForFirstLog,
+      firstUseMayShow,
+      holdUpsells,
+    })) return;
     const userId = user.id;
     let cancelled = false;
     (async () => {
@@ -1490,9 +1499,8 @@ export default function DashboardScreen() {
   }, [user?.id, notifAskWaitsForFirstLog, firstUseMayShow, holdUpsells]);
 
   useEffect(() => {
-    if (!notifPromptPending) return;
-    if (firstUseMayShow) return; // queued before the card was known: it stays queued, never over the card
-    if (holdUpsells) return; // queued before the start question settled: it stays queued, never over the start
+    // Queued before the card was known or the start question settled: it stays queued, never over either.
+    if (!notifPrePromptMayShow({ pending: notifPromptPending, firstUseMayShow, holdUpsells })) return;
     if (deferNotifPrePrompt()) return; // re-runs when any overlay opens/closes
     // Short breath after the previous overlay closes so it never slams in.
     const timer = setTimeout(() => {
@@ -1713,12 +1721,18 @@ export default function DashboardScreen() {
 
   useEffect(() => {
     const userId = user?.id;
-    if (!userId || !data || !isFocused || !scanGiftVariant) return;
-    // The vNext first-use card already leads with the scan and states the allowance.
-    if (firstUseMayShow) return;
-    // And never on top of the free-Pro start: "3 free scans" right after "Every Pro feature is yours" contradicts it.
-    if (holdUpsells) return;
-    if (scanGiftAttemptedUserRef.current === userId) return;
+    // The vNext first-use card already leads with the scan and states the allowance, and the
+    // popup never lands on top of the free-Pro start ("3 free scans" right after "Every Pro
+    // feature is yours" contradicts it): lib/access/homePromptHolds.ts decides.
+    if (!userId || !scanGiftMayEvaluate({
+      hasUser: true,
+      dataLoaded: !!data,
+      focused: isFocused,
+      hasVariant: !!scanGiftVariant,
+      alreadyAttempted: scanGiftAttemptedUserRef.current === userId,
+      firstUseMayShow,
+      holdUpsells,
+    })) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     (async () => {
@@ -2796,6 +2810,11 @@ export default function DashboardScreen() {
         { quietDays: inQuietDays },
       ))
     : null;
+  // The first-use card is drawn here (and only here); while it is, the floating Add expense button is not.
+  // The card offers both ways to add spending itself, and the button sat on top of its filled button and its links.
+  const firstUseCardShown = firstUseCardRenders({
+    editMode, unavailableOnly, firstUseEligible: firstUse.eligible, focusedHome, slotWinner,
+  });
   useEffect(() => {
     if (!slotEnabled) return;
     if (slotLostShown && !slotLatched) {
@@ -2922,20 +2941,7 @@ export default function DashboardScreen() {
             </View>
             )}
           </ScrollView>
-          <Pressable
-            ph-label="home.add-expense-offline"
-            style={styles.fab}
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              openLogSheet('offline');
-            }}
-            accessible
-            accessibilityRole="button"
-            accessibilityLabel="Add expense"
-          >
-            <Plus color="#000000" size={22} strokeWidth={2.5} />
-            <Text style={styles.fabLabel}>Add expense</Text>
-          </Pressable>
+          <HomeAddExpenseFab phLabel="home.add-expense-offline" onPress={() => openLogSheet('offline')} />
           <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
           <SolonImpulseModal
             visible={solonImpulseVisible}
@@ -3603,14 +3609,15 @@ export default function DashboardScreen() {
             {!editMode && !unavailableOnly && user?.id ? <ExistingAccountLine key={user.id} userId={user.id} focused={isFocused} /> : null}
             {/* vNext first-use task: it wins the next-step slot (so nothing else competes)
                 but sits right under the number, where a small screen still shows it. */}
-            {!editMode && !unavailableOnly && firstUseActive && (!focusedHome || slotWinner === 'first_money_action') ? (
+            {firstUseCardShown ? (
               <FirstMoneyActionCard
                 mode={firstUse.mode}
                 savedNotice={firstUse.savedNotice}
                 action={firstUse.action}
                 // Free Pro includes scanning: no allowance is counted while the pilot has this account, or is about to
-                // (armed / still being read) - the label would contradict "Every Pro feature is yours" a moment later.
-                freeScansLabel={!scanAccess.isPro && !scanAccess.pilotMember && !holdUpsells && (scanAccess.freeLeft ?? 0) > 0
+                // (armed / still being read / eligible or not started whatever the start's outcome) - the label would
+                // contradict "Every Pro feature is yours" a moment later.
+                freeScansLabel={!scanAccess.isPro && !scanAccess.pilotMember && !holdUpsells && !firstUsePilotHold && (scanAccess.freeLeft ?? 0) > 0
                   ? (scanAccess.freeLeft === 1 ? translateUiString('1 free scan left')
                     : fillTokens(translateUiString('{count} free scans left'), { '{count}': String(scanAccess.freeLeft) }))
                   : null}
@@ -4218,25 +4225,9 @@ export default function DashboardScreen() {
             onSet={commitFirstUseReminder}
           />
 
-          {/* One persistent, labelled action for daily logging. */}
-          {!editMode && (
-            <Pressable
-              ph-label="home.add-expense"
-              // While the first-use card leads with the scan, this stays available
-              // but steps back: one filled button on Home at a time.
-              style={[styles.fab, firstUseHoldsScan && styles.fabQuiet]}
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                handleOpenBottomSheet();
-              }}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel="Add expense"
-            >
-              <Plus color={firstUseHoldsScan ? '#34D399' : '#000000'} size={22} strokeWidth={2.5} />
-              <Text style={[styles.fabLabel, firstUseHoldsScan && styles.fabLabelQuiet]}>Add expense</Text>
-            </Pressable>
-          )}
+          {/* One persistent, labelled action for daily logging. Not while the first-use card is on screen: the card
+              offers both ways to add spending, and this button sat on top of its filled button and its links. */}
+          <HomeAddExpenseFab editMode={editMode} firstUseCardShown={firstUseCardShown} onPress={handleOpenBottomSheet} />
 
           {/* Edit-mode floating chrome — replaces the FABs above while editing.
               "Add widgets" reopens the existing DashboardCustomizeModal (the
@@ -4881,11 +4872,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // Bottom room (worked out from the button and dock styles, E1 25 Oct): the floating Add expense button (components/plan/HomeAddExpenseFab.tsx)
+  // is 56pt tall at bottom: 30, so the last card must clear 86pt; the tab bar is a sibling BELOW the scene, and
+  // only the Stash Bot's head overhangs it (18pt). 100pt clears both with room to spare (the first-use card hides
+  // the button anyway); __tests__/homeFirstUseFab.test.tsx pins the numbers.
   content: {
     padding: 20,
-    paddingBottom: 100, // Extra padding for FAB
+    paddingBottom: 100,
   },
-  // Focused Home: the FAB is 56pt tall at bottom: 30, so the last row must clear 86pt.
+  // Focused Home: the same 86pt, with a full row of air under the last card.
   contentFocused: {
     paddingBottom: 124,
   },
@@ -5190,30 +5185,6 @@ const styles = StyleSheet.create({
   transactionNegative: {
     color: '#EF4444',
   },
-  fab: {
-    position: 'absolute',
-    bottom: 30,
-    right: 20,
-    minHeight: 56,
-    maxWidth: '90%',
-    paddingHorizontal: 22,
-    paddingVertical: 14,
-    flexDirection: 'row',
-    gap: 8,
-    borderRadius: 28,
-    backgroundColor: '#10B981',
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 8,
-    shadowColor: '#10B981',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-  },
-  fabLabel: { color: '#04140E', fontSize: 16, fontWeight: '700', flexShrink: 1 },
-  // The vNext first-use scan holds the filled button: Add expense outlined, still one tap away.
-  fabQuiet: { backgroundColor: '#0b1220', borderWidth: 1.5, borderColor: '#10B981', shadowOpacity: 0, elevation: 0 },
-  fabLabelQuiet: { color: '#34D399' },
   // Edit-mode floating chrome — replaces the FAB tray while editing (U2).
   editModeChrome: {
     position: 'absolute',

@@ -5,12 +5,19 @@
  * One screen, three states of the same task:
  *   active                status and the end date; no price until the last 3
  *                         days (D16) unless the person asks for it
- *   ending soon           status + the real terms if you want to keep Pro
+ *   ending soon           status + the real terms if you want to keep Pro; the
+ *                         footer "Keep Pro" is the full green PlanButton, this
+ *                         screen's one primary action (Home's banner keeps its
+ *                         amber outline: there the person's money task leads)
  *   expired               state first ("Your free Pro has ended", "No payment was
  *                         taken. Your records are still here."), what the person
  *                         built, what stays free and what needs Pro, then one
  *                         green button
- *   subscribed            you're covered; manage billing in your store
+ *   subscribed            you're covered. A store subscription says so and offers
+ *                         the quiet "Manage billing" row (no filled button, no
+ *                         second "Manage billing"); a gift or creator window says
+ *                         "You have Stash Pro until {date}." and never claims that
+ *                         a store bills it
  * Restore, billing, records, CSV export and account settings are always here
  * and never ask for payment.
  *
@@ -22,7 +29,7 @@
  * bought until the person taps again.
  */
 import { router, useLocalSearchParams, type Href } from 'expo-router';
-import { ChevronRight, Check, Download, Eye, Lock, Plus, Settings, Sparkles, Target } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, Check, Download, Eye, Lock, Plus, Settings, Sparkles, Target } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -35,6 +42,7 @@ import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { AMBER_TEXT } from '../../components/onboarding/plan/ui/Alert';
 import { PlanButton } from '../../components/onboarding/plan/ui/PlanFooter';
+import { useIsRtl } from '../../components/onboarding/plan/ui/useIsRtl';
 import { Disclosure } from '../../components/ui/Disclosure';
 import { accent, border, moneyFont, text as ink } from '../../constants/designTokens';
 import { useAccess } from '../../context/accessValue';
@@ -43,7 +51,8 @@ import { useProStatus } from '../../context/ProStatusContext';
 import { loadAccessOffer, useAccessOffer } from '../../hooks/useAccessOffer';
 import { accessTermsCopy, termsChanged, type AccessOfferTerms } from '../../lib/access/accessOffer';
 import { emitAccessEvent } from '../../lib/access/accessEvents';
-import { formatAccessEnd, isAccessRecapOpen, isFirstWeekRecapOpen } from '../../lib/access/accessPolicy';
+import { PAYWALL_PENDING_WAIT_MS } from '../../lib/access/accessGateRegistry';
+import { formatAccessDay, formatAccessEnd, isAccessRecapOpen, isFirstWeekRecapOpen } from '../../lib/access/accessPolicy';
 import { buildAccessRecap, loadAccessRecapFacts, type AccessRecap } from '../../lib/access/accessRecap';
 import { exportTransactionsCsv } from '../../lib/access/exportRecords';
 import { devFixturePhase } from '../../lib/access/devFixture';
@@ -93,18 +102,31 @@ export default function AccessScreen() {
         if (offer.status === 'ready') setShownTerms(offer.terms);
     }, [offer]);
 
+    // While the free-Pro answer is still pending the phase reads 'not_in_pilot' (legacy rules), but the
+    // account may be about to turn out eligible: wait for it (the spinner below), asking once, for at
+    // most PAYWALL_PENDING_WAIT_MS, before this screen hands a Pro door to the priced paywall (F15).
+    const legacyPending = access.phase === 'not_in_pilot' && access.startPending;
+    const [pendingWaitOver, setPendingWaitOver] = useState(false);
+    useEffect(() => {
+        if (!legacyPending) return;
+        void access.refresh();
+        const timer = setTimeout(() => setPendingWaitOver(true), PAYWALL_PENDING_WAIT_MS);
+        return () => clearTimeout(timer);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [legacyPending]);
+
     // Wrong screen for this state: hand off once, never loop.
     useEffect(() => {
         if (handedOff.current) return;
         if (access.phase === 'not_started' || access.phase === 'eligible') {
             handedOff.current = true;
             router.replace(`/access/start?source=${encodeURIComponent(source)}` as Href);
-        } else if (access.phase === 'not_in_pilot') {
+        } else if (access.phase === 'not_in_pilot' && (!legacyPending || pendingWaitOver)) {
             handedOff.current = true;
             dismissModal();
             openPaywall(source as never);
         }
-    }, [access.phase, source, openPaywall]);
+    }, [access.phase, legacyPending, pendingWaitOver, source, openPaywall]);
 
     const { grant: accessGrant, phase: accessPhase, serverNow } = access;
     useEffect(() => {
@@ -247,6 +269,9 @@ export default function AccessScreen() {
     const busy = buy.kind === 'checking' || buy.kind === 'buying';
     const purchasing = !subscribed && buy.kind !== 'done';
     const storeSubscribed = access.storeSubscribed;
+    // A purchase made here is a store purchase even before the provider has re-read the subscription.
+    const storeBilled = storeSubscribed || buy.kind === 'done';
+    const proUntilLabel = !storeBilled && typeof access.proUntil === 'number' ? formatAccessDay(access.proUntil, locale()) : null;
     const recapOpen = !!grant && (isAccessRecapOpen(grant, access.serverNow()) || isFirstWeekRecapOpen(grant, access.serverNow())) && !expired;
     // The lists only while the server really requires a membership (not in a soft pilot or a pause).
     const showLists = expired && buy.kind !== 'done' && !!access.state?.enforcementEnabled;
@@ -261,23 +286,26 @@ export default function AccessScreen() {
     ) : null;
 
     // Nothing to press (the free days before the price, or covered by something else): no empty footer strip.
-    const hasActions = purchasing ? showPrice : storeSubscribed;
+    // A subscriber has no filled button at all: "Manage billing" is the quiet row below (F10).
+    const hasActions = purchasing && showPrice;
+    // This screen's one primary action is the green PlanButton whenever the person is being asked to pay: expired,
+    // and in the last 3 days (F16). Only an early buyer (the price asked for during the free days) keeps the
+    // quieter outlined one: nothing is ending yet. Home's banner button is amber and outlined on purpose (see there).
+    const keepIsPrimary = expired || access.phase === 'ending_soon';
     const actions = (
         <>
-            {purchasing ? (showPrice ? (
+            {purchasing && showPrice ? (
                 <>
                     {termsLine}
                     <PlanButton
                         title={expired ? 'Subscribe' : 'Keep Pro'}
                         onPress={() => void handleSubscribe()}
-                        variant={expired ? 'primary' : 'secondary'}
+                        variant={keepIsPrimary ? 'primary' : 'secondary'}
                         disabled={busy || !shownTerms}
-                        icon={busy ? <ActivityIndicator color={expired ? ink.bright : accent.light} accessibilityLabel={t('Opening your store')} /> : undefined}
+                        icon={busy ? <ActivityIndicator color={keepIsPrimary ? ink.bright : accent.light} accessibilityLabel={t('Opening your store')} /> : undefined}
                     />
                     <AccessLegalLinks />
                 </>
-            ) : null) : storeSubscribed ? (
-                <PlanButton title="Manage billing" onPress={() => router.push('/customer-center' as Href)} />
             ) : null}
         </>
     );
@@ -291,7 +319,14 @@ export default function AccessScreen() {
                 {subscribed || buy.kind === 'done' ? (
                     <>
                         <Text style={base.heading} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{t('You have Stash Pro')}</Text>
-                        <Text style={base.subtitle}>{t('Your membership is billed and managed by your store. Everything you set up carries on.')}</Text>
+                        {storeBilled ? (
+                            <Text style={base.subtitle}>{t('Your membership is billed and managed by your store. Everything you set up carries on.')}</Text>
+                        ) : proUntilLabel ? (
+                            // A gift or a creator window: no store bills it, so the screen must not say one does.
+                            <Text style={base.subtitle} translate={false} testID="access-pro-until">
+                                {fillTokens(t('You have Stash Pro until {date}.'), { '{date}': proUntilLabel })}
+                            </Text>
+                        ) : null}
                     </>
                 ) : expired ? (
                     <>
@@ -429,32 +464,39 @@ export default function AccessScreen() {
     );
 }
 
+// The rows mirror in right-to-left languages the way AccessTimeline does (F18): the icon leads on the
+// right, the mark or chevron ends on the left, and a chevron points the way a row opens.
 function FreeRow({ icon: Icon, label }: { icon: React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>; label: string }) {
+    const isRtl = useIsRtl();
     return (
-        <View style={local.listRow}>
+        <View style={[local.listRow, isRtl && local.rowRtl]}>
             <Icon size={16} color={ink.secondary} strokeWidth={2.2} />
-            <Text style={local.listText} translate={false}>{label}</Text>
+            <Text style={[local.listText, isRtl && local.textRtl]} translate={false}>{label}</Text>
             <Check size={16} color={accent.light} strokeWidth={2.6} />
         </View>
     );
 }
 
 function ProRow({ icon: Icon, label }: { icon: React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>; label: string }) {
+    const isRtl = useIsRtl();
     return (
-        <View style={local.listRow}>
+        <View style={[local.listRow, isRtl && local.rowRtl]}>
             <Icon size={16} color={ink.secondary} strokeWidth={2.2} />
-            <Text style={local.listText} translate={false}>{label}</Text>
+            <Text style={[local.listText, isRtl && local.textRtl]} translate={false}>{label}</Text>
             <Lock size={16} color={AMBER_TEXT} strokeWidth={2.4} />
         </View>
     );
 }
 
 function LinkRow({ label, onPress, disabled, testID }: { label: string; onPress: () => void; disabled?: boolean; testID: string }) {
+    const isRtl = useIsRtl();
     return (
         <Pressable ph-label={`access.${testID}`} onPress={onPress} disabled={disabled} accessibilityRole="button"
-            accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} style={local.linkRow} testID={testID}>
-            <Text style={local.linkText} translate={false}>{label}</Text>
-            <ChevronRight size={16} color={ink.muted} strokeWidth={2.4} />
+            accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} style={[local.linkRow, isRtl && local.rowRtl]} testID={testID}>
+            <Text style={[local.linkText, isRtl && local.textRtl]} translate={false}>{label}</Text>
+            {isRtl
+                ? <ChevronLeft size={16} color={ink.muted} strokeWidth={2.4} testID={`${testID}-chevron-left`} />
+                : <ChevronRight size={16} color={ink.muted} strokeWidth={2.4} testID={`${testID}-chevron-right`} />}
         </Pressable>
     );
 }
@@ -470,6 +512,8 @@ const local = StyleSheet.create({
     tileNumber: { fontFamily: moneyFont, fontSize: 28, lineHeight: 34, color: ink.bright },
     tileLabel: { marginTop: 2, fontSize: 13, lineHeight: 18, fontWeight: '400', color: ink.secondary },
     cardLine: { fontSize: 15, lineHeight: 22, fontWeight: '400', color: ink.primary },
+    rowRtl: { flexDirection: 'row-reverse' },
+    textRtl: { textAlign: 'right' },
     lists: { gap: 4 },
     listGap: { marginTop: 14 },
     listRow: { minHeight: 36, flexDirection: 'row', alignItems: 'center', columnGap: 12 },

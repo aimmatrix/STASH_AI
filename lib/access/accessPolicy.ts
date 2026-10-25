@@ -27,7 +27,7 @@ export const ACCESS_ENDING_SOON_MS = 72 * 3_600_000;
  * moment the price appears (ACCESS_ENDING_SOON_MS).
  */
 export const ACCESS_RECAP_LEAD_MS = 72 * 3_600_000;
-/** The last day: the reminder "Last day of free Stash Pro" and the filled Keep Pro button. */
+/** The last day: the reminder "Free Stash Pro ends Friday at 12:00", the end time in the banner's title and the filled Keep Pro button. */
 export const ACCESS_LAST_DAY_MS = 24 * 3_600_000;
 /** The "first week" recap opens this long after the free access started (reminders, P7). */
 export const ACCESS_FIRST_WEEK_MS = 7 * 86_400_000;

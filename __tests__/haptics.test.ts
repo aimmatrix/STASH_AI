@@ -5,7 +5,7 @@
  * of it) does.
  */
 
-import { hapticSelection, hapticSuccess, hapticWarning } from '../lib/haptics';
+import { hapticSelection, hapticSuccess, hapticWarning, resetHapticSuccessGate, SUCCESS_QUIET_MS } from '../lib/haptics';
 
 // The factory only touches these inside the mocked functions, so the (hoisted)
 // mock can be built before the consts below exist.
@@ -20,6 +20,7 @@ jest.mock('expo-haptics', () => ({
 beforeEach(() => {
     mockNotification.mockReset().mockResolvedValue(undefined);
     mockSelection.mockReset().mockResolvedValue(undefined);
+    resetHapticSuccessGate();
 });
 
 describe('lib/haptics', () => {
@@ -40,6 +41,60 @@ describe('lib/haptics', () => {
         hapticSelection();
         expect(mockSelection).toHaveBeenCalledTimes(1);
         expect(mockNotification).not.toHaveBeenCalled();
+    });
+
+    // F17: the plan saving and the free Pro starting are two successes ~2 s apart in one flow.
+    describe('one success per moment', () => {
+        afterEach(() => { jest.restoreAllMocks(); });
+
+        it('ignores a second success within five seconds of the first', () => {
+            const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+            hapticSuccess();
+            now.mockReturnValue(1_000_000 + 2000); // the Save screen, then the start notice
+            hapticSuccess();
+            expect(mockNotification).toHaveBeenCalledTimes(1);
+            now.mockReturnValue(1_000_000 + SUCCESS_QUIET_MS - 1);
+            hapticSuccess();
+            expect(mockNotification).toHaveBeenCalledTimes(1);
+        });
+
+        it('fires again once the quiet window has passed, and the window restarts from that one', () => {
+            const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+            hapticSuccess();
+            now.mockReturnValue(1_000_000 + SUCCESS_QUIET_MS);
+            hapticSuccess();
+            expect(mockNotification).toHaveBeenCalledTimes(2);
+            now.mockReturnValue(1_000_000 + SUCCESS_QUIET_MS + 1000);
+            hapticSuccess();
+            expect(mockNotification).toHaveBeenCalledTimes(2);
+        });
+
+        it('only successes are gated: a warning or a selection right after one still fires', () => {
+            const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+            hapticSuccess();
+            now.mockReturnValue(1_000_100);
+            hapticWarning();
+            hapticSelection();
+            expect(mockNotification).toHaveBeenCalledTimes(2);
+            expect(mockNotification).toHaveBeenLastCalledWith('warning');
+            expect(mockSelection).toHaveBeenCalledTimes(1);
+        });
+
+        it('a device clock moved back never silences a success', () => {
+            const now = jest.spyOn(Date, 'now').mockReturnValue(5_000_000);
+            hapticSuccess();
+            now.mockReturnValue(1_000_000);
+            hapticSuccess();
+            expect(mockNotification).toHaveBeenCalledTimes(2);
+        });
+
+        it('the reset lets the next success through at once', () => {
+            jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+            hapticSuccess();
+            resetHapticSuccessGate();
+            hapticSuccess();
+            expect(mockNotification).toHaveBeenCalledTimes(2);
+        });
     });
 
     it('returns nothing: callers cannot await or chain on it', () => {

@@ -7,9 +7,13 @@
  * arrival hook (hooks/useHomeAccessArrival.ts), the real status banner, the real
  * first-use hook and card, and the real plan Pro section. Only the access
  * provider's facts (phase, armed, pending, failed) and the screen's focus are
- * driven by the test. A source-level check pins that Home wires the hook's hold
- * into the three prompts that must wait (plan Pro card, scan-gift popup,
- * notification pre-prompt) and that nothing else in Home opens the notice.
+ * driven by the test. The first-use card is HELD while the account is eligible or
+ * has not started (F1), so while the start is armed, pending or failed the start
+ * banner is the one primary action. A source-level check pins that Home hands the
+ * two holds to the shared predicates of the three prompts that must wait (plan Pro
+ * card, scan-gift popup, notification pre-prompt; lib/access/homePromptHolds.ts,
+ * truth-tabled in homePromptHolds.test.ts) and that nothing else in Home opens
+ * the notice.
  */
 
 import React from 'react';
@@ -67,7 +71,7 @@ import {
     SAVED_NOTICE_ARRIVAL_DELAY_MS,
     useHomeAccessArrival,
 } from '../hooks/useHomeAccessArrival';
-import { useFirstUse } from '../hooks/useFirstUse';
+import { firstUseHeldForPilot, useFirstUse } from '../hooks/useFirstUse';
 import { markPlanHome } from '../lib/plan/planHome';
 
 const NOW = Date.parse('2026-10-23T12:00:00Z');
@@ -81,7 +85,10 @@ let probe: { holdUpsells: boolean; firstUseMayShow: boolean } = { holdUpsells: f
 /** What Home renders at the top, in Home's order: banner, plan Pro section, the first-use card. */
 function HomeTop({ blocking }: { blocking: () => boolean }) {
     const access = useAccess();
-    const firstUse = useFirstUse({ userId: 'u1', plan: READY, isOnline: true, scan: { loading: false, canScan: true }, loggedSince: 0, now: () => NOW });
+    const firstUse = useFirstUse({
+        userId: 'u1', plan: READY, isOnline: true, scan: { loading: false, canScan: true },
+        pilotHold: firstUseHeldForPilot(access), loggedSince: 0, now: () => NOW,
+    });
     const { holdUpsells } = useHomeAccessArrival({
         userId: 'u1', access, isFocused: mockFocused, hasBlockingModal: blocking,
         delayMs: firstUse.savedNotice ? SAVED_NOTICE_ARRIVAL_DELAY_MS : ARRIVAL_DELAY_MS,
@@ -128,19 +135,23 @@ afterEach(() => {
 });
 
 describe('H1 arrival: first-use eligible and the free-Pro start armed', () => {
-    it('shows exactly one filled button, opens the notice once, and holds the gift popup, pre-prompt and plan Pro ask', async () => {
+    it('holds the first-use card (no filled button competes), opens the notice once, and holds the gift popup, pre-prompt and plan Pro ask', async () => {
         arrive();
         await settle();
         await act(async () => { jest.advanceTimersByTime(50); });
         await settle();
 
-        // One primary: the first-use scan. No green "Start my free Pro" card, no plan Pro ask.
-        expect(screen.getByTestId('first-use-scan')).toBeTruthy();
+        // F1: the card is held while the start is armed, so it cannot tell the person anything about scans,
+        // and no filled button competes with the notice that is about to open. No green "Start my free Pro"
+        // card either (the automatic start is on its way), and no plan Pro ask.
+        expect(screen.queryByTestId('first-use-scan')).toBeNull();
+        expect(screen.queryByTestId('first-money-action-card')).toBeNull();
         expect(screen.queryByTestId('access-banner-start')).toBeNull();
         expect(screen.queryByText('Keep your plan current with Pro')).toBeNull();
-        expect(filledGreenButtons()).toHaveLength(1);
+        expect(filledGreenButtons()).toHaveLength(0);
 
-        // The two prompts that wait read exactly these: the card may show AND the start is armed.
+        // The two prompts that wait read exactly these: the card may still show (it is held, not gone) AND
+        // the start is armed.
         expect(probe).toEqual({ holdUpsells: true, firstUseMayShow: true });
 
         // The notice opens once, after the beat Home gives its number.
@@ -152,7 +163,19 @@ describe('H1 arrival: first-use eligible and the free-Pro start armed', () => {
         // Coming back to Home (still armed, e.g. the notice was swiped away) does not reopen it this session.
         await advance(ARRIVAL_DELAY_MS * 5);
         expect(mockOpenStart).toHaveBeenCalledTimes(1);
+        expect(filledGreenButtons()).toHaveLength(0);
+    });
+
+    it('once the free Pro is active the first-use card appears, with its scan as the one filled button', async () => {
+        const ui = arrive();
+        await advance(ARRIVAL_DELAY_MS);
+        expect(screen.queryByTestId('first-use-scan')).toBeNull();
+        mockFacts = { ...mockFacts, phase: 'active', autoStartArmed: false };
+        ui.rerender(<HomeTop blocking={() => mockBlocking} />);
+        await settle();
+        expect(await screen.findByTestId('first-use-scan')).toBeTruthy();
         expect(filledGreenButtons()).toHaveLength(1);
+        expect(probe).toEqual({ holdUpsells: false, firstUseMayShow: true });
     });
 
     it('waits an extra beat on the visit that says "Plan saved." so the drawn check finishes first', async () => {
@@ -233,9 +256,15 @@ describe('H1 arrival: first-use eligible and the free-Pro start armed', () => {
         ui.rerender(<HomeTop blocking={() => mockBlocking} />);
         await settle();
         expect(await AsyncStorage.getItem(arrivalStampKey('u1'))).not.toBeNull();
-        // The fallback card is the way in now, and the upsells are no longer held back.
+        // The fallback card is the way in now, and the upsells are no longer held back. The first-use card stays held
+        // (F1): the start card is the ONE filled button, and nothing tells a not-started member their scans ran out.
         expect(screen.getByTestId('access-banner-start')).toBeTruthy();
         expect(probe.holdUpsells).toBe(false);
+        expect(probe.firstUseMayShow).toBe(true);
+        expect(screen.queryByTestId('first-money-action-card')).toBeNull();
+        expect(screen.queryByText("You've used your free scans. Typing an expense is free and works offline.")).toBeNull();
+        expect(filledGreenButtons()).toHaveLength(1);
+        expect(filledGreenButtons()[0].props.testID).toBe('access-banner-start-cta');
         ui.unmount();
 
         // A new app session: eligible again (the failure flag is per session), stamp present.
@@ -332,13 +361,26 @@ describe('Home wiring (source level; the dashboard is too big to mount)', () => 
     });
 
     it.each([
-        ['the notification pre-prompt queue', 'One evaluation per account per mount'],
-        ['the notification pre-prompt show', 'if (!notifPromptPending) return;'],
-        ['the scan-gift popup', 'The vNext first-use card already leads with the scan'],
-    ])('%s waits while the start is held', (_name, marker) => {
+        ['the notification pre-prompt queue', 'notifPrePromptMayQueue({'],
+        ['the notification pre-prompt show', 'notifPrePromptMayShow({'],
+        ['the scan-gift popup', 'scanGiftMayEvaluate({'],
+    ])('%s asks the shared predicate with both holds and re-runs when either changes', (_name, marker) => {
         const effect = effectContaining(marker);
-        expect(effect).toContain('if (holdUpsells) return');
+        const call = effect.slice(effect.indexOf(marker), effect.indexOf('})', effect.indexOf(marker)));
+        // The decision is lib/access/homePromptHolds.ts (truth-tabled in homePromptHolds.test.ts): Home must hand it both facts.
+        expect(call).toContain('firstUseMayShow');
+        expect(call).toContain('holdUpsells');
         expect(effect).toMatch(/\[[^\]]*holdUpsells[^\]]*\]\);$/);
+        expect(effect).toMatch(/\[[^\]]*firstUseMayShow[^\]]*\]\);$/);
+    });
+
+    it('holds the first-use card while the free-Pro start owns Home (F1) and feeds the hook the pilot facts', () => {
+        expect(home).toContain('const firstUsePilotHold = firstUseHeldForPilot(access);');
+        const call = home.slice(home.indexOf('const firstUse = useFirstUse({'), home.indexOf('const firstUseActive'));
+        expect(call).toContain('pilotHold: firstUsePilotHold');
+        expect(call).toContain('pilotMember: scanAccess.pilotMember');
+        // useAccess() is read before the hook that needs it.
+        expect(home.indexOf('const access = useAccess();')).toBeLessThan(home.indexOf('const firstUse = useFirstUse({'));
     });
 
     it('holds the plan Pro section (PlanHomeSection) on the same flag', () => {

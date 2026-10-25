@@ -14,6 +14,7 @@ import React, { useMemo, useSyncExternalStore } from 'react';
 import { StyleSheet, View } from 'react-native';
 import {
     accent,
+    border,
     surface,
     text as textToken,
     type as typeToken,
@@ -107,12 +108,7 @@ export function MonthGrid({
                     return (
                         <Pressable
                             key={cell.iso}
-                            style={[
-                                cellBox(compact),
-                                styles.day,
-                                isToday && !isSelected && styles.dayToday,
-                                isSelected && styles.daySelected,
-                            ]}
+                            style={cellBox(compact)}
                             onPress={() => { if (!past) onPick(cell.iso); }}
                             disabled={past}
                             accessibilityRole="button"
@@ -121,17 +117,28 @@ export function MonthGrid({
                             accessibilityLabel={formatPlanDate(cell.iso, language, today)}
                             testID={`plan-day-${cell.iso}`}
                         >
-                            <Text
+                            {/* The same marks as the payday calendar (PlanCalendar): the chosen day is a green
+                                circle with a dark number, today a faint ring. The cell stays the tap target. */}
+                            <View
                                 style={[
-                                    styles.dayText,
-                                    past && styles.dayTextPast,
-                                    isToday && !isSelected && styles.dayTextToday,
-                                    isSelected && styles.dayTextSelected,
+                                    compact ? styles.discCompact : styles.disc,
+                                    isToday && !isSelected && styles.discToday,
+                                    isSelected && styles.discSelected,
                                 ]}
-                                translate={false}
+                                testID={`plan-day-disc-${cell.iso}`}
                             >
-                                {String(cell.day)}
-                            </Text>
+                                <Text
+                                    style={[
+                                        styles.dayText,
+                                        past && styles.dayTextPast,
+                                        isToday && !isSelected && styles.dayTextToday,
+                                        isSelected && styles.dayTextSelected,
+                                    ]}
+                                    translate={false}
+                                >
+                                    {String(cell.day)}
+                                </Text>
+                            </View>
                         </Pressable>
                     );
                 })}
@@ -186,9 +193,12 @@ const styles = StyleSheet.create({
     weekdayText: { fontSize: 11, lineHeight: 14, fontWeight: '600', color: textToken.weekday },
     cell: { width: '14.2857%', height: 40, alignItems: 'center', justifyContent: 'center' },
     cellCompact: { width: '14.2857%', height: 34, alignItems: 'center', justifyContent: 'center' },
-    day: { borderRadius: 12 },
-    dayToday: { backgroundColor: accent.todayFill },
-    daySelected: { backgroundColor: accent.base },
+    // A circle as tall as its cell. Every disc carries the same transparent ring width, so today's ring
+    // can never nudge a number off-centre.
+    disc: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+    discCompact: { width: 34, height: 34, borderRadius: 17, borderWidth: 1.5, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+    discToday: { borderColor: border.accent },
+    discSelected: { backgroundColor: accent.base },
     dayText: { fontSize: 14, lineHeight: 18, fontWeight: '500', color: textToken.day },
     dayTextPast: { color: textToken.dayMuted },
     dayTextToday: { color: textToken.today },

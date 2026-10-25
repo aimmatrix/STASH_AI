@@ -43,11 +43,16 @@ export interface FirstUseState {
     /** Home reported the saved plan visible (analytics), once. */
     homeSeenAt?: string;
     /**
-     * The daily number Home first showed for the saved plan (its currency unit),
-     * kept so the first action can say "£33.28 → £30.10 a day". Written once,
-     * with homeSeenAt, and only for a plan that has a daily figure.
+     * The daily number Home last showed before the first action (its currency
+     * unit), kept so that action can say "£33.28 → £30.10 a day". Taken by
+     * snapshotDailyBefore on the first plan figure of every Home visit until a
+     * first action exists, so "before" is what the person saw just before they
+     * acted and not a figure from the day the plan was saved. Only for a plan
+     * that has a daily figure.
      */
     dailyBefore?: number;
+    /** When dailyBefore was taken (ISO). The aha only compares it with an action on the same local day. */
+    dailyBeforeAt?: string;
     firstAction?: FirstAction;
     reminder?: ReminderAnswer;
     dismissedAt?: string;
@@ -65,6 +70,7 @@ export async function readFirstUse(userId: string): Promise<FirstUseState> {
         if (typeof parsed.homeSeenAt === 'string') state.homeSeenAt = parsed.homeSeenAt;
         if (typeof parsed.dismissedAt === 'string') state.dismissedAt = parsed.dismissedAt;
         if (typeof parsed.dailyBefore === 'number' && Number.isFinite(parsed.dailyBefore) && parsed.dailyBefore >= 0) state.dailyBefore = parsed.dailyBefore;
+        if (typeof parsed.dailyBeforeAt === 'string' && Number.isFinite(Date.parse(parsed.dailyBeforeAt))) state.dailyBeforeAt = parsed.dailyBeforeAt;
         if (parsed.reminder === 'set' || parsed.reminder === 'not_now' || parsed.reminder === 'denied') state.reminder = parsed.reminder;
         const action = parsed.firstAction as Partial<FirstAction> | undefined;
         if (action && (action.kind === 'scan' || action.kind === 'manual') && typeof action.count === 'number' && action.count > 0) {
@@ -85,12 +91,46 @@ export async function readFirstUse(userId: string): Promise<FirstUseState> {
 /** Every read-modify-write runs after the one before it: two updates in the same tick cannot drop each other's field. */
 let queue: Promise<unknown> = Promise.resolve();
 
+/**
+ * The stored state once every write already queued has landed. A reload that read
+ * the disk while a snapshot or the first action was still being written would hand
+ * Home an older picture than the one it had just merged in (and the day-1 aha needs
+ * the "before" and the action together), so Home's reload reads through the queue.
+ */
+export function readFirstUseSettled(userId: string): Promise<FirstUseState> {
+    return queue.then(() => readFirstUse(userId));
+}
+
 /** Merge a change in. The first money action is never overwritten by a later one. */
 export async function updateFirstUse(userId: string, change: FirstUseState): Promise<FirstUseState> {
     if (!userId) return {};
     const run = queue.then(async () => {
         const current = await readFirstUse(userId);
         const next: FirstUseState = { ...current, ...change, ...(current.firstAction ? { firstAction: current.firstAction } : {}) };
+        try {
+            await AsyncStorage.setItem(key(userId), JSON.stringify(next));
+        } catch { /* best-effort */ }
+        return next;
+    });
+    queue = run.catch(() => undefined);
+    return run;
+}
+
+/**
+ * Re-take the "before" number: what Home shows right now, while no first money
+ * action exists. Overwrites the earlier snapshot (the plan moves a little every
+ * day, and the aha must compare against the figure the person saw just before
+ * acting), and does nothing once a first action is on disk: it runs inside the
+ * same queue as every other update, so a snapshot that lost the race against the
+ * scanner's write is dropped instead of replacing the "before" with an "after".
+ * Resolves with the stored state.
+ */
+export async function snapshotDailyBefore(userId: string, daily: number, atIso: string): Promise<FirstUseState> {
+    if (!userId || !Number.isFinite(daily) || daily < 0 || !Number.isFinite(Date.parse(atIso))) return {};
+    const run = queue.then(async () => {
+        const current = await readFirstUse(userId);
+        if (current.firstAction) return current;
+        const next: FirstUseState = { ...current, dailyBefore: daily, dailyBeforeAt: atIso };
         try {
             await AsyncStorage.setItem(key(userId), JSON.stringify(next));
         } catch { /* best-effort */ }

@@ -16,7 +16,7 @@ import { watchOfferCodeRedemption } from '../../lib/referralOfferRedeem';
 import { useAccess } from '../../context/accessValue';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
-import { isPilotPhase } from '../../lib/access/accessPolicy';
+import { referralHeldForPilot } from '../../lib/access/homePromptHolds';
 
 function failureMessage(reason: ReferralFailureReason): string {
     switch (reason) {
@@ -38,8 +38,11 @@ export function ReferralGrantedHost() {
     // The free-Pro pilot gives 14 days with no card; this host's invitation is a 7-day,
     // card-backed trial. While the pilot is in play (or its phase is still being read) the
     // second offer would contradict the first, so it is not shown and not consumed (O-G08).
+    // "In play" means the free Pro is coming or running: the first read, a start that is
+    // pending or armed, an eligible or not-started member, active or ending soon. Once the
+    // free Pro has EXPIRED (nothing left to contradict) the invitation is released.
     const access = useAccess();
-    const pilotInPlay = access.enabled && (access.phase === 'loading' || isPilotPhase(access.phase));
+    const pilotInPlay = referralHeldForPilot(access);
     const [grantPayload, setGrantPayload] = useState<ReferralGrantedPayload | null>(null);
     const [grantVisible, setGrantVisible] = useState(false);
     const [redemptionEnded, setRedemptionEnded] = useState(false);

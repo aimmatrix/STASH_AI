@@ -78,6 +78,7 @@ export function PlanCalendar({ today, selected, maxDays, language, onPick }: {
                         const disabled = iso <= today || iso > lastDay;
                         const date = new Date(`${iso}T12:00:00`);
                         const chosen = iso === selected;
+                        const isToday = iso === today && !chosen;
                         const month = date.getDate() === 1 || index === 0
                             ? new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : language, { month: 'short' }).format(date) : '';
                         const face = (
@@ -106,7 +107,7 @@ export function PlanCalendar({ today, selected, maxDays, language, onPick }: {
                                 accessibilityState={{ selected: chosen, disabled }}
                                 testID={`plan-day-${iso}`}
                             >
-                                {chosen ? <ChosenDisc pop={picked}>{face}</ChosenDisc> : <View style={styles.disc}>{face}</View>}
+                                {chosen ? <ChosenDisc pop={picked}>{face}</ChosenDisc> : <View style={[styles.disc, isToday && styles.discToday]} testID={isToday ? 'plan-today-ring' : undefined}>{face}</View>}
                             </Pressable>
                         );
                     })}
@@ -130,7 +131,10 @@ const styles = StyleSheet.create({
     grid: { flexDirection: 'row', flexWrap: 'wrap' },
     cell: { width: '14.285714%', minHeight: 44, alignItems: 'center', justifyContent: 'center' },
     weekday: { fontSize: 13, color: textToken.secondary },
-    disc: { minWidth: 44, minHeight: 44, borderRadius: 22, padding: 2, alignItems: 'center', justifyContent: 'center' },
+    // Every disc carries the same transparent ring width, so today's ring never shifts a number.
+    disc: { minWidth: 44, minHeight: 44, borderRadius: 22, padding: 2, borderWidth: 1.5, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+    // Today, when it is not the chosen day: a faint ring (the cell itself stays disabled).
+    discToday: { borderColor: border.accent },
     discChosen: { backgroundColor: accent.base },
     onChosen: { color: accent.onAccent, fontWeight: '700' },
     // Still clearly "not available", but readable (2.9:1 on the card, up from 1.9:1).

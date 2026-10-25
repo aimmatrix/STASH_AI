@@ -39,7 +39,7 @@ import { Check, ChevronDown, ChevronUp, Gift, Lock, Mail, Sparkles, User } from 
 import React, { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { accent, surface, text as textToken, type as typeToken } from '../../../../constants/designTokens';
+import { accent, border, surface, text as textToken, type as typeToken } from '../../../../constants/designTokens';
 import { LEGAL_URLS } from '../../../../constants/Legal';
 import { useAuth } from '../../../../context/AuthContext';
 import { Analytics, markSignUpOnce } from '../../../../lib/analytics';
@@ -490,6 +490,9 @@ export function SavePlanScreen({
             <AuthSocialButtons
                 ph-label="onboarding.save-social-auth"
                 tall
+                // vNext: Google and email sit on the flow's raised card colour with a hairline
+                // (Apple keeps its white platform button).
+                googleStyle={vnext ? styles.flowButton : undefined}
                 onApple={() => void handleSocial('apple')}
                 onGoogle={() => void handleSocial('google')}
                 disabled={busyOrSaving}
@@ -500,6 +503,7 @@ export function SavePlanScreen({
                 icon={<Mail size={18} color={textToken.primary} />}
                 onPress={() => { setShowEmailForm(true); setAuthFailed(false); setError(null); }}
                 variant="grey"
+                style={vnext ? styles.flowButton : undefined}
                 disabled={busyOrSaving}
             />
         </>
@@ -522,7 +526,7 @@ export function SavePlanScreen({
                     showsVerticalScrollIndicator={false}
                 >
                     {/* Summary — stays "not saved yet" until the server confirms. */}
-                    <View style={[vnext ? p.flowCard : p.panel, styles.summary]}>
+                    <View style={[vnext ? p.flowCard : p.panel, styles.summary, vnext && styles.summaryVNext]} testID="save-summary-card">
                         <Text style={p.label}>Not saved yet</Text>
                         {summary ?? (
                             <>
@@ -550,6 +554,18 @@ export function SavePlanScreen({
                             // vNext says it once, in the title; the sub-line only repeated it.
                             <Text style={p.body16}>Create an account to keep your plan.</Text>
                         )}
+                        {/* vNext, email form open: the panel is gone (it would push the fields down exactly when
+                            the person decides), so the same promise stays as one quiet line under the title. */}
+                        {emailForm && showPerk ? (
+                            <View style={[styles.perkLine, isRtl && styles.perkRtl]} testID="save-signup-access-line">
+                                <View style={styles.perkLineIcon}>
+                                    <Sparkles size={14} color={accent.base} strokeWidth={2.4} />
+                                </View>
+                                <Text style={styles.perkLineText} translate={false} maxFontSizeMultiplier={1.5}>
+                                    {tf('New accounts get {days} days of Stash Pro, free. No card needed.', { '{days}': String(signupAccessDays) })}
+                                </Text>
+                            </View>
+                        ) : null}
                     </View>
 
                     {choosing && askName ? (
@@ -727,24 +743,25 @@ export function SavePlanScreen({
                         </View>
                     ) : null}
 
-                    {/* vNext: perk, then the three ways in, then the quiet code link, then the legal line.
+                    {/* vNext: perk right under the title, then (pinned low, with the free space above them) the
+                        three ways in, then the quiet code link, then the legal line.
                         Every other flow keeps its approved order (code field above the buttons). */}
                     {vnext && choosing && !emailForm ? (
                         <>
                             {showPerk ? (
-                                <View style={[p.flowPanel, styles.perk, isRtl && styles.perkRtl, styles.pushDown]} testID="save-signup-access">
+                                <View style={[p.flowPanel, styles.perk, isRtl && styles.perkRtl, styles.perkUnderTitle]} testID="save-signup-access">
                                     <View style={styles.perkIcon}>
                                         <Sparkles size={16} color={accent.base} strokeWidth={2.4} />
                                     </View>
                                     <View style={p.rowFill}>
                                         <Text style={styles.perkTitle} translate={false} maxFontSizeMultiplier={1.6}>
-                                            {tf('{days} days of Stash Pro, free. No card needed.', { '{days}': String(signupAccessDays) })}
+                                            {tf('New accounts get {days} days of Stash Pro, free. No card needed.', { '{days}': String(signupAccessDays) })}
                                         </Text>
                                         <Text style={styles.perkQuiet} maxFontSizeMultiplier={1.5}>After that, everything you added stays yours to see and export.</Text>
                                     </View>
                                 </View>
                             ) : null}
-                            <View style={[p.stack12, !showPerk && styles.pushDown]}>
+                            <View style={[p.stack12, styles.pushDown]}>
                                 {signInChoices}
                                 {errorNode}
                             </View>
@@ -766,13 +783,29 @@ export function SavePlanScreen({
 
                     {emailForm ? (
                         <View style={[p.stack8, styles.pushDown]}>
-                            <PlanButton
-                                ph-label="onboarding.save-social"
-                                title="Use Apple or Google instead"
-                                onPress={() => { setShowEmailForm(false); setError(null); }}
-                                variant="quiet"
-                                disabled={busyOrSaving}
-                            />
+                            {vnext ? (
+                                // Tappable, so it looks tappable: the flow's quiet link (green, 44pt), not grey body text.
+                                <Pressable
+                                    ph-label="onboarding.save-social"
+                                    style={[styles.switchLink, busyOrSaving && styles.switchLinkOff]}
+                                    onPress={() => { setShowEmailForm(false); setError(null); }}
+                                    disabled={busyOrSaving}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ disabled: busyOrSaving }}
+                                    accessibilityLabel="Use Apple or Google instead"
+                                    testID="save-use-social"
+                                >
+                                    <Text style={styles.switchLinkText} maxFontSizeMultiplier={1.5}>Use Apple or Google instead</Text>
+                                </Pressable>
+                            ) : (
+                                <PlanButton
+                                    ph-label="onboarding.save-social"
+                                    title="Use Apple or Google instead"
+                                    onPress={() => { setShowEmailForm(false); setError(null); }}
+                                    variant="quiet"
+                                    disabled={busyOrSaving}
+                                />
+                            )}
                             {consentLine}
                         </View>
                     ) : null}
@@ -845,17 +878,37 @@ export function SavePlanScreen({
 const styles = StyleSheet.create({
     // flexGrow, never flex: 1 — flex on a ScrollView's content container stops it scrolling.
     content: { flexGrow: 1, paddingTop: 12 },
-    // vNext packs the page a little tighter so Apple, Google and email all sit above the fold on an iPhone SE.
-    contentVNext: { gap: 16, paddingTop: 8 },
+    // vNext packs the page so Apple, Google and email all sit above the fold on an iPhone SE
+    // (375 × 667, default text size). The scroll viewport there is 667 − 20 status − 44 header − 90 footer
+    // = 513pt. Stack, English: 4 top + summary 96 (116 when the unit drops under a long figure) + 12 +
+    // title 36 + 16 (the perk sits 16 under the title) + perk 114 + 12 + Apple/Google/email 180 → email
+    // ends at 470 (490 worst case), 23pt to spare. On a taller phone the free space falls between the perk
+    // and the providers (they are pinned low), never between the title and the perk.
+    // Pinned by the "iPhone SE" test; do not loosen these without re-running it.
+    contentVNext: { gap: 12, paddingTop: 4 },
     flowScreen: { backgroundColor: surface.flow },
     summary: { gap: 2, paddingVertical: 14, paddingHorizontal: 16 },
-    // The Free-Pro perk: one contained object, not a line of green text.
-    perk: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 14, paddingHorizontal: 16 },
+    summaryVNext: { paddingVertical: 12 },
+    // The Free-Pro perk: one contained object, not a line of green text. The icon and padding are
+    // as small as still reads as a badge, so the promise fits two lines in most languages on a 375pt screen.
+    perk: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 12, paddingHorizontal: 14 },
     perkRtl: { flexDirection: 'row-reverse' },
-    perkIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: accent.washStrong },
+    // Content gap 12 + 4 = 16 under the title.
+    perkUnderTitle: { marginTop: 4 },
+    // Email form open: the perk as one quiet line (icon 14, text 14/20 secondary) under the title.
+    perkLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    perkLineIcon: { height: 20, justifyContent: 'center' },
+    perkLineText: { flex: 1, minWidth: 0, fontSize: 14, lineHeight: 20, color: textToken.secondary },
+    // "Use Apple or Google instead": the quiet link every tappable text in the flow shares (green, 600, 44pt).
+    switchLink: { minHeight: 44, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+    switchLinkOff: { opacity: 0.45 },
+    switchLinkText: { fontSize: 15, lineHeight: 22, fontWeight: '600', color: accent.light, textAlign: 'center' },
+    perkIcon: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: accent.washStrong },
     perkTitle: { fontSize: 15, lineHeight: 22, fontWeight: '600', color: textToken.primary },
     perkQuiet: { marginTop: 4, fontSize: 14, lineHeight: 20, color: textToken.secondary },
     summaryUnit: { marginLeft: 6 },
+    // The vNext Google and email buttons: the raised card colour (not the translucent grey) and a hairline.
+    flowButton: { backgroundColor: surface.flowCard, borderColor: border.hairline },
     codeLink: { minHeight: 44, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
     loginRow: { minHeight: 44, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
     // The first of the bottom-anchored group: takes the free space above it,

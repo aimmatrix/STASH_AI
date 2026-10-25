@@ -151,20 +151,25 @@ describe('first visit: no welcome hero, no walkthrough', () => {
 });
 
 describe('notification pre-prompt eligibility', () => {
+    // The rules themselves (once per account per mount, first-log wait, first-use card, free-Pro start) are
+    // lib/access/homePromptHolds.ts notifPrePromptMayQueue, unit-tested in homePromptHolds.test.ts; Home must
+    // hand it the right facts, before it reads anything.
     it('waits for the first logged spend in the first days', () => {
         expect(HOME).toContain('const notifAskWaitsForFirstLog = inFirstDays && !hasLoggedSpending;');
         const e = effectFrom("if (!user?.id) { setNotifPromptPending(false); return; }");
-        const wait = e.body.indexOf('if (notifAskWaitsForFirstLog) return;');
-        expect(wait).toBeGreaterThan(-1);
-        expect(wait).toBeLessThan(e.body.indexOf('getPrepromptState()'));
+        const gate = e.body.indexOf('notifPrePromptMayQueue({');
+        expect(gate).toBeGreaterThan(-1);
+        expect(e.body.slice(gate, e.body.indexOf('})) return;', gate))).toContain('waitsForFirstLog: notifAskWaitsForFirstLog');
+        expect(gate).toBeLessThan(e.body.indexOf('getPrepromptState()'));
         expect(e.deps).toContain('notifAskWaitsForFirstLog');
     });
 
     it('queues the ask at most once per account per mount', () => {
         const e = effectFrom("if (!user?.id) { setNotifPromptPending(false); return; }");
-        const once = e.body.indexOf('if (notifAskQueuedForRef.current === user.id) return;');
-        expect(once).toBeGreaterThan(-1);
-        expect(once).toBeLessThan(e.body.indexOf('getPrepromptState()'));
+        const gate = e.body.indexOf('notifPrePromptMayQueue({');
+        expect(gate).toBeGreaterThan(-1);
+        expect(e.body.slice(gate, e.body.indexOf('})) return;', gate))).toContain('alreadyQueued: notifAskQueuedForRef.current === user.id');
+        expect(gate).toBeLessThan(e.body.indexOf('getPrepromptState()'));
         expect(e.body).toMatch(/notifAskQueuedForRef\.current = userId;\s*setNotifPromptPending\(true\);/);
     });
 

@@ -39,7 +39,7 @@ import { parseMoneyInput } from '../../../../lib/parseMoneyInput';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
 import { TextInput } from '../../../TextInput';
-import { AMBER_LINE, AMBER_TEXT } from '../ui/Alert';
+import { AMBER_LINE, AMBER_TEXT, DANGER_TEXT } from '../ui/Alert';
 import { formatPlanDateShort } from '../ui/planDate';
 import { PlanButton } from '../ui/PlanFooter';
 import { StageHeader, useFocusOnMount } from '../ui/StageHeader';
@@ -225,7 +225,10 @@ export function VNextBillsScreen({
                                     <CalendarCheck size={18} color={nothingDue ? accent.light : textToken.secondary} />
                                 </View>
                                 <Text style={[s.name, p.rowFill]} translate={false} maxFontSizeMultiplier={2}>{nothingLabel}</Text>
-                                {nothingDue ? <Check size={18} color={accent.light} strokeWidth={2.6} /> : null}
+                                {/* A checkbox that looks like one: an empty ring until chosen, then filled with a check. */}
+                                <View style={[s.check, nothingDue && s.checkOn]} testID="vnext-nothing-due-check">
+                                    {nothingDue ? <Check size={14} color={accent.onAccent} strokeWidth={3} /> : null}
+                                </View>
                             </Pressable>
                         ) : null}
 
@@ -408,7 +411,8 @@ function BillEditor({
                         {bill.amountBasis === 'statement' ? <Text style={p.label}>From your statement</Text> : null}
                         {bill.amountBasis === 'estimate' ? (
                             <Text style={s.amber}>Estimate: a typical UK cost. Type the real amount if you know it.</Text>
-                        ) : typical !== null ? (
+                        ) : typical !== null && text.trim() === '' ? (
+                            // Only while the field is empty: once a number is typed, "use a typical" is just noise.
                             <Pressable onPress={() => onUseTypical(typical)} style={s.inlineLink} accessibilityRole="button"
                                 accessibilityLabel={tf('Not sure? Use a typical {amount} (estimate)', { '{amount}': money(typical) })}>
                                 <Text style={p.quietLink} translate={false}>{tf('Not sure? Use a typical {amount} (estimate)', { '{amount}': money(typical) })}</Text>
@@ -434,8 +438,9 @@ function BillEditor({
                         <Text style={s.amber} translate={false}>{tf('Due after {date}, so it isn’t counted in this plan.', { '{date}': endShort })}</Text>
                     ) : null}
                     {bill.due ? (
-                        <Pressable onPress={onClearDue} style={s.inlineLink} accessibilityRole="button" accessibilityLabel="I'm not sure of the date">
-                            <Text style={p.label}>I&apos;m not sure of the date</Text>
+                        // Tappable, so it looks tappable: the flow's quiet link (green), not grey caption text.
+                        <Pressable onPress={onClearDue} style={s.inlineLink} accessibilityRole="button" accessibilityLabel="I'm not sure of the date" testID="vnext-clear-due">
+                            <Text style={p.quietLink}>I&apos;m not sure of the date</Text>
                         </Pressable>
                     ) : null}
 
@@ -454,8 +459,9 @@ function BillEditor({
                         </View>
                     ) : null}
 
-                    <Pressable onPress={onRemove} style={s.inlineLink} accessibilityRole="button" accessibilityLabel={tf('Remove {name}', { '{name}': name })}>
-                        <Text style={p.label}>Remove this bill</Text>
+                    {/* Destructive, so the danger colour; same size and weight as the other quiet links. */}
+                    <Pressable onPress={onRemove} style={s.inlineLink} accessibilityRole="button" accessibilityLabel={tf('Remove {name}', { '{name}': name })} testID="vnext-remove-bill">
+                        <Text style={s.removeLink}>Remove this bill</Text>
                     </Pressable>
                 </View>
             ) : null}
@@ -485,6 +491,9 @@ const s = StyleSheet.create({
     subtitleStrong: { fontSize: 13, lineHeight: 18, color: textToken.primary },
     add: { fontSize: 15, lineHeight: 22, fontWeight: '600', color: accent.light },
     right: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    // The "nothing due" checkbox: 22pt, an empty hairline ring off, filled green with a dark check on.
+    check: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: border.hairline, alignItems: 'center', justifyContent: 'center' },
+    checkOn: { backgroundColor: accent.base, borderColor: accent.base },
     rightStacked: { marginLeft: 48 },
     rightStackedRtl: { marginRight: 48 },
     amount: { fontFamily: moneyFont, fontSize: 17, lineHeight: 22, color: textToken.bright },
@@ -498,6 +507,7 @@ const s = StyleSheet.create({
     dueRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: surface.subtle },
     switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48 },
     inlineLink: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
+    removeLink: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: DANGER_TEXT },
     amber: { fontSize: 14, lineHeight: 20, color: AMBER_TEXT },
 });
 

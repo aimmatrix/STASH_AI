@@ -21,7 +21,15 @@
 // is asked again after 3 s, 10 s and 30 s, and on reconnect; the last good
 // hint is reused and such an answer is never cached. While that runs,
 // startPending is true so Home holds every upsell, and the phase stays on
-// legacy rules (nothing is blocked while we wait).
+// legacy rules (nothing is blocked while we wait). A Pro door opened in that
+// window waits (at most 4 s) for the answer instead of showing the priced
+// paywall to someone who is about to be offered free Pro (F15).
+//
+// A read never overwrites a newer write (F5): prepareOffer and start bump a
+// write sequence when they apply their answer, and a read that began before the
+// latest write drops its result. A purchase or redemption that lands while a read
+// is already under way chains one more read after it, since that read may
+// predate the change.
 
 import { router, type Href } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -62,7 +70,7 @@ import { getNotificationPermissionState, type NotificationPermissionState } from
 import { cancelAccessReminders, scheduleAccessReminders } from '../lib/access/accessNotifications';
 import { emitAccessEvent } from '../lib/access/accessEvents';
 import { clearAccessMilestones } from '../lib/access/accessMilestones';
-import { setAccessGateRegistry } from '../lib/access/accessGateRegistry';
+import { PAYWALL_COMMIT_GRACE_MS, PAYWALL_PENDING_WAIT_MS, setAccessGateRegistry } from '../lib/access/accessGateRegistry';
 import { devFixturePhase, fixtureState, setDevFixture, subscribeDevFixture, type FixturePhase } from '../lib/access/devFixture';
 import { countAccessBlocked, flushQueueSafe } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
@@ -89,6 +97,8 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     const [fromCache, setFromCache] = useState(false);
     const [loading, setLoading] = useState(true);
     const [storePro, setStorePro] = useState(false);
+    // The end of a Pro window that is NOT a store subscription (a gift, a creator code): the membership screen names it.
+    const [proUntil, setProUntil] = useState<number | null>(null);
     const [storefront, setStorefront] = useState<StorefrontHint>({ storefront: null, currency: null });
     const [tick, setTick] = useState(0);
     const lastUserRef = useRef<string | null>(null);
@@ -107,7 +117,11 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     useEffect(() => subscribeDevFixture(() => setFixture(devFixturePhase())), []);
     const isFixture = enabled && fixture !== null;
     // One read at a time PER ACCOUNT: a switch never inherits the previous account's read.
-    const inflight = useRef<{ userId: string; task: Promise<void> } | null>(null);
+    const inflight = useRef<{ userId: string; task: Promise<void>; seq: number } | null>(null);
+    // Bumped each time prepareOffer / start applies its answer. A read that began before the latest bump is stale.
+    const writeSeqRef = useRef(0);
+    const lastWriteStateRef = useRef<AccessServerState | null>(null);
+    const startPendingRef = useRef(false);
     const storefrontRef = useRef(storefront);
     storefrontRef.current = storefront;
 
@@ -134,7 +148,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         }
     }, []);
 
-    const runRefreshRef = useRef<(resetRetries: boolean) => Promise<void>>(async () => {});
+    const runRefreshRef = useRef<(resetRetries: boolean, afterChange?: boolean) => Promise<void>>(async () => {});
 
     /** After a read: ask again (bounded) while the answer is "not decided yet", else settle. */
     const scheduleRetry = useCallback((pendingAnswer: boolean) => {
@@ -158,10 +172,24 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         }, delay);
     }, [clearRetryTimer]);
 
-    const runRefresh = useCallback(async (resetRetries: boolean) => {
+    /**
+     * Read the server. `afterChange`: something that this read could not have seen (a purchase,
+     * a redemption) just happened, so a read already under way is not enough: wait for it, then read once more.
+     */
+    const runRefresh = useCallback(async (resetRetries: boolean, afterChange = false) => {
         if (!enabled || !userId || isFixture) return;
         if (resetRetries) retryAttemptRef.current = 0;
-        if (inflight.current?.userId === userId) return inflight.current.task;
+        const running = inflight.current;
+        // A read that began before the latest write is stale: joining it would hand the caller an old answer.
+        if (running?.userId === userId && running.seq === writeSeqRef.current) {
+            if (!afterChange) return running.task;
+            await running.task.catch(() => {});
+            if (userIdRef.current !== userId) return;
+            // Someone may have started a read meanwhile; it began after the change, so it will do.
+            const next = inflight.current;
+            if (next?.userId === userId) return next.task;
+        }
+        const seqAtStart = writeSeqRef.current;
         const task = (async () => {
             let pendingAnswer = false;
             try {
@@ -177,7 +205,13 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
                 if (userIdRef.current !== userId) return;
                 setStorefront(hint);
                 setStorePro(!!sub?.isPro && sub.source === 'revenuecat');
-                if (res.ok) {
+                setProUntil(sub?.isPro && sub.source !== 'revenuecat' && sub.expiresAt ? sub.expiresAt.getTime() : null);
+                if (writeSeqRef.current !== seqAtStart) {
+                    // prepareOffer / start applied a newer answer while this read was in flight: this one
+                    // predates it and would put the old state (no grant) back over the new one. The retry
+                    // schedule follows the newer answer, and must still be settled below (never left "pending").
+                    pendingAnswer = isPendingAccessState(lastWriteStateRef.current);
+                } else if (res.ok) {
                     apply(res.state, res.fetchedAtMono, res.fromCache);
                     pendingAnswer = !res.fromCache && isPendingAccessState(res.state);
                     if (!res.fromCache && res.state.member && res.state.entitled && res.state.grant) {
@@ -197,7 +231,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
                 }
             }
         })();
-        const mine = { userId, task };
+        const mine = { userId, task, seq: seqAtStart };
         inflight.current = mine;
         try { await task; } finally { if (inflight.current === mine) inflight.current = null; }
     }, [enabled, userId, apply, isFixture, scheduleRetry]);
@@ -222,6 +256,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         setState(null);
         setFromCache(false);
         setStorePro(false);
+        setProUntil(null);
         setLoading(true);
         if (!userId) {
             setLoading(false);
@@ -250,7 +285,8 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
             void runRefreshRef.current(true);
             void readPermissionRef.current();
         });
-        const unsub = subscribeToSubscriptionChanges(() => { void runRefreshRef.current(false); });
+        // A purchase or redemption can land while a read is already in flight; that read may predate it.
+        const unsub = subscribeToSubscriptionChanges(() => { void runRefreshRef.current(false, true); });
         return () => { sub.remove(); unsub(); };
     }, [enabled]);
 
@@ -348,6 +384,8 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         setStorefront(hint);
         const res = await prepareAccessOffer(userId, hint);
         if (res.ok) {
+            writeSeqRef.current += 1;
+            lastWriteStateRef.current = res.state;
             apply(res.state, res.fetchedAtMono, res.fromCache);
             return res.state;
         }
@@ -367,13 +405,19 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         }
         const res = await startAccessPeriod(userId);
         if (res.ok) {
+            writeSeqRef.current += 1;
+            lastWriteStateRef.current = res.state;
             apply(res.state, res.fetchedAtMono, false);
             void refreshOfflineLease(userId);
             // Pro status (useSubscription / ProStatusContext) re-reads the
             // profile now, so Pro doors open at once instead of on next foreground.
             notifySubscriptionsChanged();
         } else {
-            if (res.state) apply(res.state, monoNow(), false);
+            if (res.state) {
+                writeSeqRef.current += 1;
+                lastWriteStateRef.current = res.state;
+                apply(res.state, monoNow(), false);
+            }
             setStartFailed(true);
         }
         return res;
@@ -447,16 +491,43 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     // leads to the one monthly membership with the cohort's terms (E04). Plain
     // modules (lib/subscription helpers, ProPaywallModal) read the same
     // decisions through lib/access/accessGateRegistry.
+    //
+    // While the answer that decides this is not final (startPending: the first read
+    // is running, or a "not decided yet" answer is being asked again) a Pro door
+    // waits instead of guessing (F15): `pending` says so and `settle` re-reads for at
+    // most PAYWALL_PENDING_WAIT_MS, then says whether the pilot's screens now answer
+    // the door. An eligible account or one that has not started is sent to the
+    // start screen; any other pilot phase to the membership screen; the rest keep
+    // the legacy paywall.
+    const refreshRef = useRef(refresh);
+    refreshRef.current = refresh;
     useEffect(() => {
         if (!enabled) return;
         setAccessGateRegistry({
             door: kind => capabilities[kind],
             redirectsPaywall: () => isPilotPhase(phase) && phase !== 'eligible',
             openFor: trigger => {
-                if (phase === 'not_started') openStart(trigger);
+                if (phase === 'not_started' || phase === 'eligible') openStart(trigger);
                 else openSubscribe(trigger);
             },
             status: () => ({ phase, grantStartedAt: grantStartedAt }),
+            pending: () => startPendingRef.current,
+            settle: () => new Promise<boolean>(resolve => {
+                let done = false;
+                let deadline: ReturnType<typeof setTimeout> | undefined;
+                let grace: ReturnType<typeof setTimeout> | undefined;
+                const finish = () => {
+                    if (done) return;
+                    done = true;
+                    clearTimeout(deadline);
+                    clearTimeout(grace);
+                    resolve(isPilotPhase(phaseRef.current));
+                };
+                deadline = setTimeout(finish, PAYWALL_PENDING_WAIT_MS);
+                // The read resolves a beat before React commits what it found; phaseRef follows the commit.
+                const afterRead = () => { grace = setTimeout(finish, PAYWALL_COMMIT_GRACE_MS); };
+                Promise.resolve(refreshRef.current()).then(afterRead, afterRead);
+            }),
         });
         return () => setAccessGateRegistry(null);
     }, [enabled, phase, capabilities, openStart, openSubscribe, grantStartedAt]);
@@ -465,6 +536,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     const armedPhase = phase === 'eligible' || phase === 'not_started';
     const autoStartArmed = enabled && !!userId && armedPhase && !startFailed;
     const startPending = enabled && !!userId && !isFixture && ((loading && !state) || retryPending);
+    startPendingRef.current = startPending;
 
     const value = useMemo<AccessValue>(() => ({
         enabled,
@@ -481,6 +553,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         startFailed,
         noteStartFailed,
         storeSubscribed: storePro,
+        proUntil,
         syncReminders,
         prepareOffer,
         start,
@@ -489,7 +562,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         openSubscribe,
         handleServerRefusal,
         requestScanAdmission: scanAdmission,
-    }), [enabled, phase, state, capabilities, fromCache, serverNow, storefront, refresh, autoStartArmed, startPending, startFailed, noteStartFailed, storePro, syncReminders, prepareOffer, start, requireAccess, openStart, openSubscribe, handleServerRefusal, scanAdmission]);
+    }), [enabled, phase, state, capabilities, fromCache, serverNow, storefront, refresh, autoStartArmed, startPending, startFailed, noteStartFailed, storePro, proUntil, syncReminders, prepareOffer, start, requireAccess, openStart, openSubscribe, handleServerRefusal, scanAdmission]);
 
     return <AccessContext.Provider value={value}>{children}</AccessContext.Provider>;
 }

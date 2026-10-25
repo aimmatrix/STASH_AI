@@ -223,3 +223,62 @@ Format: question → evidence → chosen behaviour → rejected alternative → 
 - Scanner options `alreadyCountedIds` (vNext history rows) and `accessAdmissionId` (pilot) compose: both apply.
 - Strings: "Back to my plan" is owned by onboarding vNext's module; the pilot reuses it.
 
+
+## D18 — vNext is the default onboarding on this branch (25 Oct 2026)
+
+- **Chosen.** `featureFlags.onboardingVNext` defaults to true and is read from `STASH_ONBOARDING_VNEXT` in
+  `app.config.js` (`!== '0'`), so `STASH_ONBOARDING_VNEXT=0` restores swipe for fresh starts at build time. Swipe and
+  Questions stay in the code for one release; resumed drafts keep their recorded flow; the `__DEV__` Dev-flow picker
+  stays. A test pins the default.
+- **Why.** The owner asked for the new onboarding to be the working journey end to end. A first launch always runs the
+  binary's own bundle (`fallbackToCacheTimeout` 0), so vNext reaches true fresh installs through the 2.3.5 binary.
+- **Android.** `PlanOnboardingFlow` handles the hardware Back with the same step-back as the header.
+
+## D19 — Welcome shows a labelled example number (25 Oct 2026)
+
+- **Chosen.** A small "An example" card with `£33.28 a day, until your next payday` replaces the unlabelled forming
+  bar from the approved canvas. Under the button: "No bank connection needed." and, only when the server says the
+  pilot is open, "New accounts: {days} days of Pro free, no card."
+- **Why.** On device the bar read as a loading indicator and the promise "Know what you can spend" was never shown as
+  a number; every competitor's first frame shows an outcome (UK onboarding teardown, 25 Oct). This deviates from the
+  approved canvas: owner to confirm.
+
+## D20 — The start notice asks for notification permission (25 Oct 2026)
+
+- **Chosen.** The notice shows a dated three-step timeline (today / end − 3 days: reminder and price / end: Pro ends,
+  nothing charged, records stay). "Let's go" asks the OS for notification permission when it is undetermined, then
+  schedules the reminders. The reminder line reads the permission first: granted "We'll remind you on {date}.",
+  undetermined "Tap Let's go to get a reminder on {date}.", denied "We'll show a reminder on Home on {date}.".
+  Swipe-down runs the same scheduling without a prompt.
+- **Reminders.** end − 3 d "Your free Stash Pro ends {weekday}", end − 24 h "Free Stash Pro ends {weekday} at
+  {time}", end "Your free Stash Pro has ended" — no amounts on the lock screen; quiet hours 21:00–09:00 local move the
+  first two to 19:00 the evening before and the last to 09:00.
+- **Why.** Without permission the pilot's only reminder was the Home banner; vNext had removed the sign-up reminder
+  step (gap audit O-G03). Competitors promise the reminder at the start (trial mechanics research).
+
+## D21 — The pre-sign-up promise uses the device region (25 Oct 2026)
+
+- **Chosen.** Before sign-up RevenueCat is not configured, so the Save and Welcome promise lines ask
+  `access_offer_open` with a region hint from `expo-localization` (GB → GBR/GBP). The copy says "New accounts…",
+  never "you". The grant itself is still decided per account at Home from the store currency and the server rules.
+- **Why.** The store-currency hint could never resolve before sign-up, so the promise line never showed on a real
+  fresh install (gap audit O-G02 / P-G03).
+
+## D22 — The recap opens with the price, 72 h before the end (25 Oct 2026)
+
+- `ACCESS_RECAP_LEAD_MS` 24 h → 72 h, so the person's own results sit next to the first price they see. The banner
+  adds one personal line from the recap facts ("You've logged 23 expenses and set up 4 bills.", "Your plan is set
+  up." when nothing is countable, nothing until the facts load). Both prices at equal weight wherever a price shows.
+
+## D23 — Codes take precedence on the Save screen (25 Oct 2026)
+
+- Typing a code hides the 14-day line (a creator or referral Pro window already excludes the account from the pilot
+  server-side). The referral trial modal is held while a pilot phase is pending, active or ending soon, and released
+  once the free Pro has expired.
+
+## D24 — Home during the first days (25 Oct 2026)
+
+- The first-use card is held while the automatic start is armed, pending or failed (the start card is then the one
+  primary action) and appears once the grant is active or for accounts outside the pilot. The floating "Add expense"
+  hides while the first-use card is shown (the card offers both ways to add spending). After the first scan or
+  expense the card shows the daily number before and after.

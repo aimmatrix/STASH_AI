@@ -3,8 +3,10 @@
 // Home's vNext first-use task (hooks/useFirstUse.ts; brief S6–S8). One card,
 // one job at a time:
 //   scan            "Scan bank screenshot" is the one filled button on Home
-//                   while it shows (Home quiets its Add expense button then);
-//                   entering an expense by hand is a quiet link.
+//                   while it shows (Home does not draw its floating Add expense
+//                   button while this card is on screen, in any mode: the card
+//                   offers both ways to add spending); entering an expense by
+//                   hand is a quiet link.
 //   checking        scan access is still being read: say so, promise nothing.
 //   manual_offline  scanning needs internet; Add expense (filled, below) leads.
 //   manual_no_scans no scans left: Enter an expense, and a quiet way to see
@@ -13,7 +15,10 @@
 //                   ("£33.28 → £30.10 a day" when the number moved), then ONE
 //                   quiet question: a daily reminder, or not now.
 //   morning         the one card that follows a task nobody did (hidden, or a
-//                   day gone by): a morning reminder at a time you can see.
+//                   day gone by): a morning reminder at a time you can see. It
+//                   OFFERS ("Get a reminder at 8:00 am...") and only says the
+//                   reminder exists once it does; with notifications off it
+//                   explains Settings instead of promising anything.
 // "Plan saved." heads the card once, on the first visit after onboarding, with
 // the journey's drawn check. No haptic here: the Save screen, the scanner and
 // the log sheet already buzz at the moment of the outcome, and a second buzz on
@@ -97,7 +102,7 @@ export function FirstMoneyActionCard({
         : mode === 'scan' || mode === 'checking'
             ? translateUiString('Keep your number true')
             : mode === 'morning'
-                ? translateUiString('Check your number each morning')
+                ? translateUiString('Tell me my number each morning')
                 : translateUiString('Enter an expense');
 
     return (
@@ -170,39 +175,45 @@ export function FirstMoneyActionCard({
 
             {mode === 'morning' ? (
                 <>
-                    <Text style={styles.detail} translate={false} testID="first-use-morning-detail">
-                        {fillTokens(translateUiString("We'll remind you at {time} to update your balance, so your number stays true."), { '{time}': morningTimeLabel })}
-                    </Text>
+                    {/* One line that says the true thing for the state: an offer until the reminder exists. */}
                     {reminderAnswered === 'set' ? (
                         <Text style={styles.confirm} translate={false} testID="first-use-reminder-set">
                             {fillTokens(translateUiString('Reminder set for {time}.'), { '{time}': morningTimeLabel })}
                         </Text>
                     ) : reminderAnswered === 'denied' ? (
                         <>
-                            <Text style={styles.detail}>Notifications are off for Stash, so no reminder was set.</Text>
+                            <Text style={styles.detail} testID="first-use-morning-detail">Notifications are off for Stash, so no reminder was set.</Text>
                             <Pressable ph-label="first-use.reminder-settings" onPress={onOpenSettings} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Open Settings">
                                 <Text style={styles.quietText}>Open Settings</Text>
                             </Pressable>
                         </>
                     ) : reminderAsk === 'settings' ? (
-                        <View style={styles.row}>
-                            <Pressable ph-label="first-use.reminder-settings" onPress={onOpenSettings} style={styles.outlined} accessibilityRole="button" accessibilityLabel="Open Settings">
-                                <Text style={styles.outlinedText}>Open Settings</Text>
-                            </Pressable>
-                            <Pressable ph-label="first-use.reminder-not-now" onPress={onReminderNotNow} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Not now" testID="first-use-reminder-not-now">
-                                <Text style={styles.quietText}>Not now</Text>
-                            </Pressable>
-                        </View>
+                        <>
+                            <Text style={styles.detail} testID="first-use-morning-detail">Want a reminder? Notifications are off for Stash. Turn them on in Settings first.</Text>
+                            <View style={styles.row}>
+                                <Pressable ph-label="first-use.reminder-settings" onPress={onOpenSettings} style={styles.outlined} accessibilityRole="button" accessibilityLabel="Open Settings">
+                                    <Text style={styles.outlinedText}>Open Settings</Text>
+                                </Pressable>
+                                <Pressable ph-label="first-use.reminder-not-now" onPress={onReminderNotNow} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Not now" testID="first-use-reminder-not-now">
+                                    <Text style={styles.quietText}>Not now</Text>
+                                </Pressable>
+                            </View>
+                        </>
                     ) : (
-                        <View style={styles.row}>
-                            {/* Outlined, not filled: Add expense stays Home's one filled button. */}
-                            <Pressable ph-label="first-use.reminder" onPress={onSetReminder} disabled={reminderBusy} style={[styles.outlined, reminderBusy && styles.busy]} accessibilityRole="button" accessibilityLabel={reminderBusy ? 'Setting your reminder…' : 'Set reminder'} accessibilityState={{ busy: reminderBusy }} testID="first-use-reminder">
-                                <Text style={styles.outlinedText}>{reminderBusy ? 'Setting your reminder…' : 'Set reminder'}</Text>
-                            </Pressable>
-                            <Pressable ph-label="first-use.reminder-not-now" onPress={onReminderNotNow} disabled={reminderBusy} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Not now" testID="first-use-reminder-not-now">
-                                <Text style={styles.quietText}>Not now</Text>
-                            </Pressable>
-                        </View>
+                        <>
+                            <Text style={styles.detail} translate={false} testID="first-use-morning-detail">
+                                {fillTokens(translateUiString('Get a reminder at {time} to update your balance, so your number stays true.'), { '{time}': morningTimeLabel })}
+                            </Text>
+                            <View style={styles.row}>
+                                {/* Outlined, not filled: the reminder is an offer, not the task. */}
+                                <Pressable ph-label="first-use.reminder" onPress={onSetReminder} disabled={reminderBusy} style={[styles.outlined, reminderBusy && styles.busy]} accessibilityRole="button" accessibilityLabel={reminderBusy ? 'Setting your reminder…' : 'Set reminder'} accessibilityState={{ busy: reminderBusy }} testID="first-use-reminder">
+                                    <Text style={styles.outlinedText}>{reminderBusy ? 'Setting your reminder…' : 'Set reminder'}</Text>
+                                </Pressable>
+                                <Pressable ph-label="first-use.reminder-not-now" onPress={onReminderNotNow} disabled={reminderBusy} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Not now" testID="first-use-reminder-not-now">
+                                    <Text style={styles.quietText}>Not now</Text>
+                                </Pressable>
+                            </View>
+                        </>
                     )}
                 </>
             ) : null}

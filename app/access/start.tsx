@@ -11,11 +11,18 @@
  * What it shows, in order: the drawn check (one success haptic), "14 days of
  * Stash Pro, free", one date card with the three dated steps (today, the day
  * the price shows, the end), what is included, one quiet line about what stays
- * free, and the reminder promise. One button, "Let's go", which asks the OS for
+ * free, and the reminder line. One button, "Let's go", which asks the OS for
  * notification permission when it is still undecided and then schedules the
  * reminders (D20). No close X on the confirmation (swiping down still
  * dismisses), no fair-use fine print (it lives under Details on the membership
  * screen), no price.
+ *
+ * The reminder line says only what is true of the permission AS READ (F4): it is
+ * left out until the permission has been read; "We'll remind you on {date}."
+ * only when notifications are on; "Tap Let's go to get a reminder on {date}."
+ * while the OS has not been asked yet; "We'll show a reminder on Home on {date}."
+ * after a refusal. Swiping the notice away never asks the OS, but it still
+ * re-syncs the reminders, so a permission that was already granted schedules.
  *
  * Starting has a deadline (8 s): past it the failed view says so and offers one
  * retry, never a spinner without an end. A refused or failed start keeps
@@ -93,6 +100,12 @@ export default function StartAccessScreen() {
     // True when THIS opening started the grant (so the success haptic is earned, not replayed).
     const startedHereRef = useRef(false);
     const runIdRef = useRef(0);
+    // Swipe-down dismissal (no "Let's go"): re-sync the reminders on the way out, without asking the OS.
+    const viewKindRef = useRef<View_['kind']>('starting');
+    viewKindRef.current = view.kind;
+    const reminderSyncedRef = useRef(false);
+    const accessRef = useRef(access);
+    accessRef.current = access;
     // The effects and timers below read the latest values without re-running the start.
     const reduceMotionRef = useRef(reduceMotion);
     reduceMotionRef.current = reduceMotion;
@@ -216,12 +229,26 @@ export default function StartAccessScreen() {
         return () => { alive = false; };
     }, [view.kind]);
 
+    // Leaving the confirmation any way but "Let's go" (the swipe-down): a permission that is
+    // already granted still gets its reminders scheduled. syncReminders only READS the
+    // permission and schedules, so nothing here can raise an OS prompt.
+    useEffect(() => () => {
+        if (viewKindRef.current !== 'started' || reminderSyncedRef.current) return;
+        reminderSyncedRef.current = true;
+        try {
+            void Promise.resolve(accessRef.current.syncReminders()).catch(() => { /* the provider re-runs it on the next read */ });
+        } catch {
+            // Same: a failed re-sync never matters to a screen that is already gone.
+        }
+    }, []);
+
     const close = useCallback(() => dismissModal(), []);
 
     /** "Let's go": ask for notification permission if undecided, schedule the reminders, leave. */
     const go = useCallback(async () => {
         if (going) return;
         setGoing(true);
+        reminderSyncedRef.current = true; // this path schedules them itself
         try {
             let state = await getNotificationPermissionState();
             if (state === 'none') state = await requestFullPermission();
@@ -255,14 +282,19 @@ export default function StartAccessScreen() {
         const priceAt = grant.endsAt - ACCESS_ENDING_SOON_MS;
         // The price shows in the last three days; a grant that short has no separate step for it.
         const showPriceStep = days > 3;
-        const reminderOk = permission === null || permission === 'none' || canDeliver(permission);
+        // Only what the permission, as READ, supports: nothing is promised before it has been read.
+        const remindable = permission !== null && canDeliver(permission);
+        const reminderLine = permission === null || !showPriceStep ? null
+            : canDeliver(permission) ? "We'll remind you on {date}."
+                : permission === 'denied' ? "We'll show a reminder on Home on {date}."
+                    : "Tap Let's go to get a reminder on {date}.";
         const rows: AccessTimelineRow[] = [
             { key: 'today', date: t('Today'), text: t('Every Pro feature is on'), tone: 'today' },
             ...(showPriceStep
                 ? [{
                     key: 'price',
                     date: formatAccessDay(priceAt, lang),
-                    text: reminderOk ? t('We remind you and show the price') : t('We show the price on Home'),
+                    text: remindable ? t('We remind you and show the price') : t('We show the price on Home'),
                     tone: 'price' as const,
                 }]
                 : []),
@@ -314,13 +346,10 @@ export default function StartAccessScreen() {
                     </View>
 
                     <View style={local.quiet} testID="access-start-after">
-                        <Text style={[local.quietText, rtlText]}>{t('After that you can still see and export everything. Adding new things needs Stash Pro.')}</Text>
-                        {showPriceStep ? (
+                        <Text style={[local.quietText, rtlText]}>{t('After that, you can still see and export everything. Adding new things needs Stash Pro.')}</Text>
+                        {reminderLine ? (
                             <Text style={[local.quietText, rtlText]} translate={false} testID="access-start-reminder">
-                                {fillTokens(
-                                    reminderOk ? t("We'll remind you on {date}") : t("We'll show a banner on Home on {date}"),
-                                    { '{date}': formatAccessDay(priceAt, lang) },
-                                )}
+                                {fillTokens(t(reminderLine), { '{date}': formatAccessDay(priceAt, lang) })}
                             </Text>
                         ) : null}
                     </View>

@@ -12,7 +12,7 @@ import { getCurrentOffering, isExpoGo, isLifetimePackage, FREE_LIMITS, playStude
 import { Analytics, type ClientPurchaseContext, type ProPlan } from '../lib/analytics';
 import { normalizeScreenPath } from '../lib/screenTimer';
 import { paywallTriggerOrUnspecified, type PaywallTrigger } from '../lib/paywallTrigger';
-import { openAccessFor, paywallRedirectsToAccess } from '../lib/access/accessGateRegistry';
+import { openAccessFor, paywallAnswerPending, paywallRedirectsToAccess, settlePaywallRedirect } from '../lib/access/accessGateRegistry';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
@@ -634,7 +634,28 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         onClose();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [redirectToAccess]);
-    if (redirectToAccess) return null;
+
+    // While the free-Pro answer is still pending (the first read is running, or a "not decided yet"
+    // answer is being asked again) this paywall waits, at most four seconds, rather than showing a
+    // price to someone who is about to be offered 14 days free: it then opens the start / membership
+    // screen if the account is in the pilot, and this paywall if it is not (F15).
+    const [accessHold, setAccessHold] = useState<'idle' | 'waiting' | 'released'>('idle');
+    const settlingRef = useRef(false);
+    useEffect(() => {
+        if (!visible) { settlingRef.current = false; setAccessHold('idle'); return; }
+        if (settlingRef.current || accessHold === 'released') return;
+        if (!paywallAnswerPending()) { setAccessHold('released'); return; }
+        settlingRef.current = true;
+        setAccessHold('waiting');
+        void settlePaywallRedirect().then(redirect => {
+            if (!settlingRef.current) return; // closed while waiting
+            settlingRef.current = false;
+            if (redirect) { openAccessFor(eventTrigger); onClose(); } else setAccessHold('released');
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [visible, accessHold]);
+    const holdForAccess = visible && !redirectToAccess && (accessHold === 'waiting' || (accessHold === 'idle' && paywallAnswerPending()));
+    if (redirectToAccess || holdForAccess) return null;
 
     return (
         <Modal

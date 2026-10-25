@@ -115,13 +115,19 @@ export function buildAccessRecap(f: AccessRecapFacts): AccessRecap {
 
 /**
  * The one personal line on the ending-soon banner, from what was recorded:
- * "You've logged 23 expenses and set up 4 bills." With nothing countable (or the
- * facts not read yet) it says the one thing that is always true of a pilot
- * member, so the banner never shows a blank or a zero.
+ * "You've logged 23 expenses and set up 4 bills."
+ *
+ *  · facts not read yet           null: no line at all. A guess ("your bills are
+ *                                 set up") before the numbers arrive could be false;
+ *  · nothing countable (no bills, no expenses)
+ *                                 "Your plan is set up.": the one thing true of a
+ *                                 pilot member that never names a bill that does
+ *                                 not exist.
  */
-export function accessPersonalLine(f: AccessRecapFacts | null): string {
-    const expenses = f ? f.manualExpenses + f.scannedExpenses + f.statementRows : 0;
-    const bills = f ? f.billsSetUp : 0;
+export function accessPersonalLine(f: AccessRecapFacts | null): string | null {
+    if (!f) return null;
+    const expenses = f.manualExpenses + f.scannedExpenses + f.statementRows;
+    const bills = f.billsSetUp;
     const phrase = (n: number, one: string, many: string) =>
         (n === 1 ? translateUiString(one) : fillTokens(translateUiString(many), { '{count}': String(n) }));
     const expensePhrase = expenses > 0 ? phrase(expenses, '1 expense', '{count} expenses') : '';
@@ -131,7 +137,7 @@ export function accessPersonalLine(f: AccessRecapFacts | null): string {
     }
     if (expensePhrase) return fillTokens(translateUiString("You've logged {expenses}."), { '{expenses}': expensePhrase });
     if (billPhrase) return fillTokens(translateUiString("You've set up {bills}."), { '{bills}': billPhrase });
-    return translateUiString('Your plan and bills are set up.');
+    return translateUiString('Your plan is set up.');
 }
 
 /** Count the person's own records inside the grant window. Missing tables/columns count as 0. */

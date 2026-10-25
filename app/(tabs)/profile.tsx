@@ -870,7 +870,9 @@ export default function Profile() {
                             onPress={() => router.push('/region-tax')}
                         />
                     ) : null}
-                    <Row ph-label="profile.export" label="Export transactions" onPress={handleExport} accessibilityLabel="Export transactions as PDF" last />
+                    {/* A pilot member has two export rows with opposite gates: the free CSV of their records (Stash Pro card
+                        above) and this Pro PDF report. Naming the Pro one says which is which (F12). */}
+                    <Row ph-label="profile.export" label={pilotMember ? 'PDF report (Pro)' : 'Export transactions'} onPress={handleExport} accessibilityLabel="Export transactions as PDF" last />
                 </Card>
 
                 {/* Friends */}

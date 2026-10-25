@@ -154,3 +154,39 @@ describe('outside the pilot nothing changes', () => {
         expect(view.queryByTestId('profile-row-export-records')).toBeNull();
     });
 });
+
+
+// F12: a pilot member has two export rows with opposite gates. The free CSV of their records is "Export my
+// records" (Stash Pro card); the other one is the Pro PDF report, so it says so instead of reading as a
+// second, mysteriously locked way to do the same thing.
+describe('F12 the two export rows say which is which', () => {
+    it.each(['active', 'ending_soon', 'expired', 'not_started'])('%s: the free CSV row and a Pro-labelled PDF row', phase => {
+        mockPro = { viewerIsPro: phase === 'active' || phase === 'ending_soon', proStatusLoading: false };
+        mockAccess = { enabled: true, phase, endsAt: Date.parse('2026-11-06T12:00:00Z') };
+        const view = render(<Profile />);
+        expect(view.getByText('Export my records')).toBeTruthy();
+        expect(view.getByText('PDF report (Pro)')).toBeTruthy();
+        expect(view.queryByText('Export transactions')).toBeNull();
+    });
+
+    it('they are two different rows: the free CSV one is the testID\'d row, the Pro PDF one is not', () => {
+        mockPro = { viewerIsPro: false, proStatusLoading: false };
+        mockAccess = { enabled: true, phase: 'expired', endsAt: Date.parse('2026-10-20T12:00:00Z') };
+        const view = render(<Profile />);
+        expect(view.getByTestId('profile-row-export-records')).toBeTruthy();
+        expect(view.getAllByText(/export|PDF report/i).length).toBeGreaterThanOrEqual(2);
+    });
+
+    it.each([
+        ['a subscriber', { enabled: true, phase: 'subscribed', endsAt: null }],
+        ['an account outside the pilot', { enabled: true, phase: 'not_in_pilot', endsAt: null }],
+        ['the pilot off', { enabled: false, phase: 'not_in_pilot', endsAt: null }],
+    ])('%s keeps the single "Export transactions" row, with no free-export row to tell apart from', (_name, access) => {
+        mockPro = { viewerIsPro: access.phase === 'subscribed', proStatusLoading: false };
+        mockAccess = access;
+        const view = render(<Profile />);
+        expect(view.getByText('Export transactions')).toBeTruthy();
+        expect(view.queryByText('PDF report (Pro)')).toBeNull();
+        expect(view.queryByTestId('profile-row-export-records')).toBeNull();
+    });
+});

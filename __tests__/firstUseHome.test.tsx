@@ -159,6 +159,53 @@ describe('useFirstUse', () => {
         await waitFor(() => expect(checking.result.current.mode).toBe('checking'));
     });
 
+    // F1: after prepare succeeds but start fails (phase not_started, enforcement on) scan access reads "cannot scan", and
+    // the card used to fall into manual_no_scans - "You've used your free scans" - to someone whose scans were about
+    // to be included, next to a start banner that says the opposite.
+    describe('the free-Pro start comes first (F1)', () => {
+        it('holds the card (unknown, never true) while the pilot has the account eligible or not started', async () => {
+            await seedMarker();
+            const { result, rerender } = renderHook((p: UseFirstUseInput) => useFirstUse(p), {
+                initialProps: base({ scan: { loading: false, canScan: false, pilotMember: true }, pilotHold: true }),
+            });
+            await waitFor(() => expect(result.current.reminderAsk).toBe('ask'));
+            expect(result.current.eligible).toBe('unknown');
+            // The start worked: the member can scan, the phase is active, the hold is off.
+            rerender(base({ scan: { loading: false, canScan: true, pilotMember: true }, pilotHold: false }));
+            await waitFor(() => expect(result.current.eligible).toBe(true));
+            expect(result.current.mode).toBe('scan');
+        });
+
+        it('a pilot member who cannot scan is never shown the out-of-free-scans card, held or not', async () => {
+            await seedMarker();
+            const { result } = renderHook(() => useFirstUse(base({ scan: { loading: false, canScan: false, pilotMember: true }, pilotHold: false })));
+            await waitFor(() => expect(result.current.reminderAsk).toBe('ask'));
+            expect(result.current.mode).toBe('manual_no_scans');
+            expect(result.current.eligible).toBe(false);
+            // The same scan state for an account the pilot does not have is the ordinary card.
+            const legacy = renderHook(() => useFirstUse(base({ scan: { loading: false, canScan: false } })));
+            await waitFor(() => expect(legacy.result.current.eligible).toBe(true));
+            expect(legacy.result.current.mode).toBe('manual_no_scans');
+        });
+
+        it('the hold never turns an account that would not get the card anyway into a pending one', async () => {
+            await seedMarker({ flow: undefined });
+            const other = renderHook(() => useFirstUse(base({ plan: { ...READY, flow: null }, pilotHold: true })));
+            await waitFor(() => expect(other.result.current.eligible).toBe(false));
+            await AsyncStorage.clear();
+            await seedMarker();
+            const expired = renderHook(() => useFirstUse(base({ plan: { ...READY, status: 'expired' }, pilotHold: true })));
+            await waitFor(() => expect(expired.result.current.eligible).toBe(false));
+        });
+
+        it('a held card still counts spending logged meanwhile, so nothing is asked twice', async () => {
+            await seedMarker();
+            const { result } = renderHook(() => useFirstUse(base({ pilotHold: true, loggedSince: 1 })));
+            await waitFor(async () => expect((await readFirstUse('u1')).firstAction).toMatchObject({ kind: 'manual', count: 1 }));
+            expect(result.current.eligible).toBe('unknown');
+        });
+    });
+
     it('spending logged by hand counts as the first action once, and is never asked for again', async () => {
         await seedMarker();
         const { result } = renderHook(() => useFirstUse(base({ loggedSince: 2 })));
