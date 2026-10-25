@@ -26,6 +26,7 @@ import {
     AccessibilityInfo,
     Keyboard,
     KeyboardAvoidingView,
+    type LayoutChangeEvent,
     Platform,
     ScrollView,
     StyleSheet,
@@ -52,6 +53,7 @@ import { Text } from '../../../Text';
 import { TextInput } from '../../../TextInput';
 import { Disclosure } from '../../../ui/Disclosure';
 import { AMBER_TEXT, DANGER_TEXT } from '../ui/Alert';
+import { amountBoxHeight, amountFontSize, MONEY_MAX_FONT_MULTIPLIER, symbolFontSize } from '../ui/amountFit';
 import { PlanAmount } from '../ui/PlanAmount';
 import { formatPlanDate, formatPlanDateShort } from '../ui/planDate';
 import { PlanCalendar } from '../ui/PlanCalendar';
@@ -69,6 +71,13 @@ import { useIsRtl } from '../ui/useIsRtl';
 export const LEAD_MAX_FONT_MULTIPLIER = 1.5;
 /** Small supporting lines (captions, ticks) grow a little less than body copy. */
 const CAPTION_MAX_FONT_MULTIPLIER = 1.4;
+/** The Money screen's frame: VFrame's maxWidth, and the body's side padding (both in `s` below). */
+const FRAME_MAX_WIDTH = 520;
+const BODY_SIDE_PADDING = 24;
+/** The gap between the parts of the amount row (minus, symbol, amount, currency chip). */
+const MONEY_FIELD_GAP = 10;
+/** The currency chip before it is measured (about 70pt: a three-letter code, a chevron, 12pt of padding each side). */
+const CURRENCY_CHIP_ESTIMATE = 74;
 
 /* ---------------------------------------------------------------- frame */
 
@@ -245,6 +254,23 @@ export function VNextMoney({
     const reserve = parseReserve(reserveText, balance, currencyCode);
     const money = (n: number) => formatMoney(n, currencySymbol, language);
 
+    // The amount is sized from the room its row has, so the whole number (grouping and pence) shows
+    // on one line instead of scrolling its first digit out of sight (see ui/amountFit). Font size is
+    // the only thing that changes: the row and the input are never scaled or shadowed. The row and
+    // the chip are measured; until then the window stands in, so a resumed number is sized right
+    // on the first frame. Sized from the grouped text, which is the longest form the field takes
+    // (resting "1,340.50" vs typing "1340.50"), so the size never jumps when the field loses focus.
+    const { width: windowWidth, fontScale } = useWindowDimensions();
+    const [rowWidth, setRowWidth] = React.useState<number | null>(null);
+    const [chipWidth, setChipWidth] = React.useState<number | null>(null);
+    const textScale = Math.min(fontScale, MONEY_MAX_FONT_MULTIPLIER);
+    const amountRoom = (rowWidth ?? Math.min(windowWidth, FRAME_MAX_WIDTH) - 2 * BODY_SIDE_PADDING)
+        - (chipWidth ?? CURRENCY_CHIP_ESTIMATE)
+        - (overdrawn ? 3 : 2) * MONEY_FIELD_GAP;
+    const amountSize = amountFontSize(amountRoom, groupMoneyInput(digits), `${overdrawn ? '−' : ''}${currencySymbol}`, textScale);
+    const symbolSize = symbolFontSize(amountSize);
+    const measure = (set: (width: number) => void) => (event: LayoutChangeEvent) => set(Math.floor(event.nativeEvent.layout.width));
+
     // An untouched empty field is not a mistake; unreadable text says so at once.
     const showBalanceError = problem !== null && (attempted || (problem !== 'blank' && digits !== ''));
     const balanceError = problem === 'blank' ? 'Enter how much you have. 0 is fine.'
@@ -303,13 +329,14 @@ export function VNextMoney({
                     onPress={() => amountRef.current?.focus()}
                     accessible={false}
                     style={() => [s.moneyField, focused && s.moneyFieldFocus, showBalanceError && s.moneyFieldError]}
+                    onLayout={measure(setRowWidth)}
                     testID="vnext-balance-field"
                 >
-                    {overdrawn ? <Text style={s.minus} translate={false}>−</Text> : null}
-                    <Text style={s.symbol} translate={false} maxFontSizeMultiplier={1.6}>{currencySymbol}</Text>
+                    {overdrawn ? <Text style={[s.minus, { fontSize: symbolSize }]} translate={false} maxFontSizeMultiplier={MONEY_MAX_FONT_MULTIPLIER}>−</Text> : null}
+                    <Text style={[s.symbol, { fontSize: symbolSize }]} translate={false} maxFontSizeMultiplier={MONEY_MAX_FONT_MULTIPLIER}>{currencySymbol}</Text>
                     <TextInput
                         ref={amountRef}
-                        style={s.input}
+                        style={[s.input, { fontSize: amountSize, minHeight: amountBoxHeight(textScale) }]}
                         autoFocus={autoFocusAmount}
                         // Digits with separators ("1,200") while resting, plain ("1200") while typing.
                         value={focused ? digits : groupMoneyInput(digits)}
@@ -325,12 +352,12 @@ export function VNextMoney({
                         selectionColor={accent.base}
                         cursorColor={accent.base}
                         accessibilityLabel={overdrawn ? 'Overdrawn by' : 'Money available now'}
-                        maxFontSizeMultiplier={1.6}
+                        maxFontSizeMultiplier={MONEY_MAX_FONT_MULTIPLIER}
                         maxLength={16}
                         doneAccessory={false}
                         testID="vnext-balance"
                     />
-                    <Pressable onPress={onOpenLocale} hitSlop={10} style={s.currencyChip} accessibilityRole="button" accessibilityLabel={tf('Change currency: {currency}', { '{currency}': currencyCode })}>
+                    <Pressable onPress={onOpenLocale} onLayout={measure(setChipWidth)} hitSlop={10} style={s.currencyChip} accessibilityRole="button" accessibilityLabel={tf('Change currency: {currency}', { '{currency}': currencyCode })}>
                         <Text style={p.labelPrimary} translate={false}>{currencyCode}</Text>
                         <ChevronDown size={14} color={textToken.primary} />
                     </Pressable>
@@ -670,7 +697,9 @@ export function VNextReveal({
 export function VNextSaveSummary({ outcome, endDate, today, language, currencySymbol }: {
     outcome: PlanOutcome; endDate: string; today: string; language: string; currencySymbol: string;
 }) {
-    const end = formatDayMonth(endDate, language);
+    // "6 Nov", as on the Date and Bills screens: the long month ("6 November") wrapped the unit
+    // under the figure on a small screen, and a three-digit daily wrapped it further.
+    const end = formatPlanDateShort(endDate, language, false);
     void today;
     const uncertain = outcome.billsState === 'partial' || outcome.billsState === 'unknown';
     let amount: number | null = null;
@@ -749,7 +778,7 @@ const s = StyleSheet.create({
     // One underlined amount, no box: colour changes only (never a shadow) so the input keeps focus.
     // Idle grey (3.8:1), green while typing, red when it needs fixing.
     moneyField: {
-        flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 80, paddingBottom: 6,
+        flexDirection: 'row', alignItems: 'center', gap: MONEY_FIELD_GAP, minHeight: 80, paddingBottom: 6,
         borderBottomWidth: 2, borderBottomColor: textToken.weekday,
     },
     moneyFieldFocus: { borderBottomColor: accent.base },
@@ -757,7 +786,9 @@ const s = StyleSheet.create({
     minus: { fontFamily: moneyFont, fontSize: 40, color: AMBER_TEXT },
     symbol: { fontFamily: moneyFont, fontSize: 40, color: textToken.secondary },
     // Fills the field's height so a tap anywhere on it focuses the input. No lineHeight:
-    // it shifts iOS input text (planStyles.fieldText).
+    // it shifts iOS input text (planStyles.fieldText). The font size (56 down to 28, from
+    // ui/amountFit) and the minimum height (the 56pt line) are set where it is drawn, so the row
+    // keeps one height whichever size the number needs.
     input: { flex: 1, minWidth: 0, alignSelf: 'stretch', fontFamily: moneyFont, fontSize: 56, color: textToken.bright },
     currencyChip: {
         flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36, paddingHorizontal: 12,

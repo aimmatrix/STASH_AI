@@ -37,7 +37,7 @@
 
 import { Check, ChevronDown, ChevronUp, Gift, Lock, Mail, Sparkles, User } from 'lucide-react-native';
 import React, { useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accent, border, surface, text as textToken, type as typeToken } from '../../../../constants/designTokens';
 import { LEGAL_URLS } from '../../../../constants/Legal';
@@ -69,6 +69,15 @@ import { isWebAuditCode, setPendingWebAuditCode } from '../../../../lib/webAudit
 
 /** Long enough for the keyboard's frame change to resize the body first. */
 const KEYBOARD_SETTLE_MS = Platform.OS === 'ios' ? 280 : 120;
+
+/**
+ * Window heights under this are compact: the iPhone SE and 8 (667pt) and any
+ * Android phone that short. Taller phones (iPhone 12 mini's 812 upward) keep the
+ * roomy layout. See `contentVNextCompact` for what compact trades away and why.
+ */
+export const SAVE_COMPACT_HEIGHT = 700;
+/** The compact "Have a code?" link is 32pt tall; this slop restores its 44pt touch target. */
+export const SAVE_CODE_LINK_SLOP = { top: 6, bottom: 6 } as const;
 
 export interface SavePlanScreenProps {
     /** "£12.50" a day, or the shortfall — already formatted and bidi-isolated. */
@@ -182,6 +191,9 @@ export function SavePlanScreen({
     const insets = useSafeAreaInsets();
     const isRtl = useIsRtl();
     const { signUp, signInWithApple, signInWithGoogle } = useAuth();
+    // vNext on a short screen: the legal line must be on screen with the sign-in choices (see styles).
+    const windowHeight = useWindowDimensions().height;
+    const compact = vnext && windowHeight < SAVE_COMPACT_HEIGHT;
 
     const [showCode, setShowCode] = useState(false);
     const [codeError, setCodeError] = useState<string | null>(null);
@@ -424,7 +436,8 @@ export function SavePlanScreen({
                 />
             ) : vnext ? (
                 <Pressable
-                    style={styles.codeLink}
+                    style={[styles.codeLink, compact && styles.codeLinkCompact]}
+                    hitSlop={compact ? SAVE_CODE_LINK_SLOP : undefined}
                     onPress={() => setShowCode(true)}
                     accessibilityRole="button"
                     accessibilityState={{ expanded: false }}
@@ -521,12 +534,12 @@ export function SavePlanScreen({
                 <ScrollView
                     ref={scrollRef}
                     style={p.scroll}
-                    contentContainerStyle={[p.scrollContent, styles.content, vnext && styles.contentVNext]}
+                    contentContainerStyle={[p.scrollContent, styles.content, vnext && styles.contentVNext, compact && styles.contentVNextCompact]}
                     keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={false}
                 >
                     {/* Summary — stays "not saved yet" until the server confirms. */}
-                    <View style={[vnext ? p.flowCard : p.panel, styles.summary, vnext && styles.summaryVNext]} testID="save-summary-card">
+                    <View style={[vnext ? p.flowCard : p.panel, styles.summary, vnext && styles.summaryVNext, compact && styles.summaryVNextCompact]} testID="save-summary-card">
                         <Text style={p.label}>Not saved yet</Text>
                         {summary ?? (
                             <>
@@ -749,7 +762,7 @@ export function SavePlanScreen({
                     {vnext && choosing && !emailForm ? (
                         <>
                             {showPerk ? (
-                                <View style={[p.flowPanel, styles.perk, isRtl && styles.perkRtl, styles.perkUnderTitle]} testID="save-signup-access">
+                                <View style={[p.flowPanel, styles.perk, isRtl && styles.perkRtl, styles.perkUnderTitle, compact && styles.perkCompact]} testID="save-signup-access">
                                     <View style={styles.perkIcon}>
                                         <Sparkles size={16} color={accent.base} strokeWidth={2.4} />
                                     </View>
@@ -757,7 +770,10 @@ export function SavePlanScreen({
                                         <Text style={styles.perkTitle} translate={false} maxFontSizeMultiplier={1.6}>
                                             {tf('New accounts get {days} days of Stash Pro, free. No card needed.', { '{days}': String(signupAccessDays) })}
                                         </Text>
-                                        <Text style={styles.perkQuiet} maxFontSizeMultiplier={1.5}>After that, everything you added stays yours to see and export.</Text>
+                                        {/* Taller screens keep the quiet second line; a short one drops it so the legal line fits above the fold. */}
+                                        {compact ? null : (
+                                            <Text style={styles.perkQuiet} maxFontSizeMultiplier={1.5}>After that, everything you added stays yours to see and export.</Text>
+                                        )}
                                     </View>
                                 </View>
                             ) : null}
@@ -878,23 +894,39 @@ export function SavePlanScreen({
 const styles = StyleSheet.create({
     // flexGrow, never flex: 1 — flex on a ScrollView's content container stops it scrolling.
     content: { flexGrow: 1, paddingTop: 12 },
-    // vNext packs the page so Apple, Google and email all sit above the fold on an iPhone SE
+    // vNext packs the page so the sign-in choices AND the legal line sit above the fold on an iPhone SE
     // (375 × 667, default text size). The scroll viewport there is 667 − 20 status − 44 header − 90 footer
-    // = 513pt. Stack, English: 4 top + summary 96 (116 when the unit drops under a long figure) + 12 +
-    // title 36 + 16 (the perk sits 16 under the title) + perk 114 + 12 + Apple/Google/email 180 → email
-    // ends at 470 (490 worst case), 23pt to spare. On a taller phone the free space falls between the perk
-    // and the providers (they are pinned low), never between the title and the perk.
-    // Pinned by the "iPhone SE" test; do not loosen these without re-running it.
+    // = 513pt. Taller phones (iPhone 17, 402 × 874: 678pt) have room to spare; the free space falls between
+    // the perk and the providers (they are pinned low), never between the title and the perk.
+    //
+    // Roomy stack, English: 4 top + summary 96 (116 when the unit drops under a long figure) + 12 + title 36
+    // + 16 (the perk sits 16 under the title) + perk 114 + 12 + Apple/Google/email 180 + 12 + "Have a code?" 44
+    // + 12 + legal line 48 (12/16, three lines at 375pt) = 586. On an SE that is 73pt below the fold, so a
+    // person could tap Continue with Apple without ever seeing "you're 13 or over and agree to the Terms".
+    //
+    // Compact (window height under SAVE_COMPACT_HEIGHT) takes it back, none of it touching a required line
+    // or a tap target: the perk's quiet second line goes (−44), the content gap 12 → 8 (the perk then sits 12
+    // under the title), the summary and perk padding 12 → 10, "Have a code?" 44 → 32 with 6pt of hit slop each
+    // side so its touch target stays 44, and the scroll content's bottom padding 16 → 8.
+    // Compact stack: 4 + 92 + 8 + 36 + 12 + 66 + 8 + 180 + 8 + 32 + 8 + 48 = 502, so the legal line ends at 502
+    // of 513 (11pt to spare), 510 with the bottom padding: the page fits without scrolling. (When the summary's
+    // unit drops under a long figure that is +20: the legal line then ends 9pt below the fold, its short last
+    // line part cut, and the page scrolls by that much.)
+    // Pinned by the "iPhone SE" and "iPhone 17" tests; do not loosen these without re-running them.
     contentVNext: { gap: 12, paddingTop: 4 },
+    contentVNextCompact: { gap: 8, paddingBottom: 8 },
     flowScreen: { backgroundColor: surface.flow },
     summary: { gap: 2, paddingVertical: 14, paddingHorizontal: 16 },
     summaryVNext: { paddingVertical: 12 },
+    summaryVNextCompact: { paddingVertical: 10 },
     // The Free-Pro perk: one contained object, not a line of green text. The icon and padding are
     // as small as still reads as a badge, so the promise fits two lines in most languages on a 375pt screen.
     perk: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 12, paddingHorizontal: 14 },
     perkRtl: { flexDirection: 'row-reverse' },
     // Content gap 12 + 4 = 16 under the title.
     perkUnderTitle: { marginTop: 4 },
+    // Compact: no quiet second line, so the panel is the promise alone with 10pt above and below it.
+    perkCompact: { paddingVertical: 10 },
     // Email form open: the perk as one quiet line (icon 14, text 14/20 secondary) under the title.
     perkLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
     perkLineIcon: { height: 20, justifyContent: 'center' },
@@ -910,6 +942,8 @@ const styles = StyleSheet.create({
     // The vNext Google and email buttons: the raised card colour (not the translucent grey) and a hairline.
     flowButton: { backgroundColor: surface.flowCard, borderColor: border.hairline },
     codeLink: { minHeight: 44, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+    // Compact: 32pt of layout, 44pt of touch target (SAVE_CODE_LINK_SLOP on the Pressable).
+    codeLinkCompact: { minHeight: 32 },
     loginRow: { minHeight: 44, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
     // The first of the bottom-anchored group: takes the free space above it,
     // none once the keyboard has taken the room.

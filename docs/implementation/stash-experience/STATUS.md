@@ -1,5 +1,22 @@
 # Stash experience — STATUS (authoritative checkpoint)
 
+## Build + end-to-end update — 25 Oct 2026 (read this first)
+
+- Same worktree and branch. On top of the 23 Oct integration (2a4595f1): research, gap audit and build spec
+  (511fa599), the wave-1 build (e5ecc9c8), review and simulator fixes (54d5767b), and a final polish commit.
+  Decisions D18–D24 in DECISIONS.md: vNext is the default onboarding (env `STASH_ONBOARDING_VNEXT=0` rolls back),
+  labelled Welcome example, permission asked at the start notice, region-based pre-sign-up promise, recap with the
+  price 72 h out, codes win on Save, Home holds during the start.
+- **Verified end to end on iOS simulators against a local Supabase stack** (prod schema dump + branch migrations):
+  fresh install → vNext → email sign-up → automatic 14-day grant → notice + permission → active Home → first expense
+  with the before/after number → ending soon → recap → membership → expired lock. Evidence:
+  `docs/verification/stash-journey-2026-10-25/E2E.md` (+ 27 screenshots).
+- Checks: tsc clean; access/onboarding/plan/home/first-use suites green; full jest only `storeBilledI18n`
+  (pre-existing). No dependency changes.
+- Still local only: not pushed, nothing deployed, no production migration, nobody enrolled. `accessPilot` still needs
+  `STASH_ACCESS_PILOT=1` at build time and the server switches; onboarding vNext is now ON by default in this branch.
+- The worktree `.env` points at the LOCAL stack (127.0.0.1): delete it before any OTA or build.
+
 ## Integration update — 23 Oct 2026 (read this first)
 
 - Worktree `/Users/ammad/Downloads/Projects/stash-wt-integration`, branch `feat/stash-experience-onboarding`

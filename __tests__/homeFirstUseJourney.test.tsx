@@ -113,6 +113,33 @@ describe('H3 the first-use card', () => {
         expect(mockHaptic.impactAsync).not.toHaveBeenCalled();
     });
 
+    it('"Plan saved." shows only before a first action: once "1 expense saved." exists it is the one success row', () => {
+        const action = { kind: 'manual' as const, count: 1, alreadyCounted: 0, balanceAfter: null, at: '' };
+        // Before any action (every task mode) the one-shot notice heads the card.
+        for (const mode of ['scan', 'checking', 'manual_offline', 'manual_no_scans'] as const) {
+            const before = card({ mode, savedNotice: true });
+            expect(before.getByText('Plan saved.')).toBeTruthy();
+            expect(before.getByTestId('first-use-plan-saved')).toBeTruthy();
+            expect(before.queryByTestId('first-use-done-check')).toBeNull();
+        }
+        // The visit that logged the first expense still carries the notice (savedNotice stays true for the visit):
+        // the card draws only the action row, with its check and the before/after line.
+        const after = card({ mode: 'done', savedNotice: true, action, aha: { from: '£33.28', to: '£30.10' }, celebrate: true });
+        expect(after.queryByText('Plan saved.')).toBeNull();
+        expect(after.queryByTestId('first-use-plan-saved')).toBeNull();
+        expect(after.queryByTestId('first-use-saved-check')).toBeNull();
+        expect(after.getByText('1 expense saved.')).toBeTruthy();
+        expect(after.getByTestId('first-use-done-check')).toBeTruthy();
+        expect(after.getByTestId('first-use-aha').props.accessibilityLabel).toBe('£33.28 → £30.10 a day');
+        // One success row: the action's. The saved-notice row's wrapper is gone, not just hidden.
+        expect(JSON.stringify(after.toJSON())).not.toContain('Plan saved');
+        // The notice adds nothing once an action exists: the same words with and without it.
+        const words = (ui: ReturnType<typeof card>) => ui.queryAllByText(/./).map((node) => node.props.children?.toString());
+        const plain = card({ mode: 'done', savedNotice: false, action, aha: { from: '£33.28', to: '£30.10' }, celebrate: true });
+        expect(words(after)).toContain('1 expense saved.');
+        expect(words(after)).toEqual(words(plain));
+    });
+
     it('Home shows a free-scan count only when the pilot neither has the account nor is about to start, whatever the start\'s outcome', () => {
         const home = readFileSync(join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
         // holdUpsells covers armed / pending; firstUsePilotHold covers eligible / not started even after a failed start (F2).

@@ -9,13 +9,14 @@ import { KeyboardAvoidingView, ScrollView, StyleSheet, TextInput as RNTextInput,
 import { Check, Sparkles } from 'lucide-react-native';
 import { fireEvent, render, within } from '@testing-library/react-native';
 
-import { accent, border, radius, surface, text as textToken } from '../constants/designTokens';
-import { SavePlanScreen, type SavePlanScreenProps } from '../components/onboarding/plan/screens/SavePlanScreen';
+import { accent, border, radius, spacing, surface, text as textToken } from '../constants/designTokens';
+import { SAVE_CODE_LINK_SLOP, SAVE_COMPACT_HEIGHT, SavePlanScreen, type SavePlanScreenProps } from '../components/onboarding/plan/screens/SavePlanScreen';
 import { VNextBillsScreen } from '../components/onboarding/plan/screens/VNextBillsScreen';
 import { VNextDate, VNextMoney, VNextReveal, VNextSaveSummary, VNextWelcome } from '../components/onboarding/plan/screens/VNextScreens';
 import { DANGER_TEXT } from '../components/onboarding/plan/ui/Alert';
 import { MonthGrid } from '../components/onboarding/plan/ui/MonthGrid';
 import { PlanCalendar } from '../components/onboarding/plan/ui/PlanCalendar';
+import { amountBoxHeight, amountFontSize, symbolFontSize } from '../components/onboarding/plan/ui/amountFit';
 import { formatMoney } from '../components/onboarding/plan/ui/format';
 import { FOOTER_BOTTOM, PlanButton } from '../components/onboarding/plan/ui/PlanFooter';
 import { emptyBill, vnextOutcome, type PlanBill } from '../lib/plan/planBills';
@@ -41,6 +42,16 @@ const TODAY = todayIso();
 const END = addDaysIso(TODAY, 10);
 const money = (n: number) => formatMoney(n, '£', 'en');
 const flat = (style: unknown) => StyleSheet.flatten(style as never) as Record<string, unknown>;
+/** WCAG contrast ratio of two #rrggbb colours. */
+const contrast = (a: string, b: string): number => {
+    const lum = (hex: string) => {
+        const [r, g, bl] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+            .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+    };
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+};
 
 beforeEach(() => { jest.clearAllMocks(); });
 
@@ -243,6 +254,143 @@ describe('Money', () => {
         expect(flat(input.props.style).fontSize).toBe(56);
     });
 
+    /** Run `body` with the window at `width` and the system text size at `fontScale`, then put the window back. */
+    const onPhone = (width: number, fontScale: number, body: () => void) => {
+        const window = jest.spyOn(jest.requireActual('react-native'), 'useWindowDimensions').mockReturnValue({ width, height: 800, scale: 2, fontScale });
+        try { body(); } finally { window.mockRestore(); }
+    };
+    const layout = (width: number) => ({ nativeEvent: { layout: { x: 0, y: 0, width, height: 82 } } });
+    const sizeOf = (ui: ReturnType<typeof money_>) => flat(ui.getByTestId('vnext-balance').props.style).fontSize as number;
+    /** What the device reports once laid out: the row is the window less the body's 24pt sides; the chip is about 72pt. */
+    const measured = (ui: ReturnType<typeof money_>, windowWidth: number) => {
+        fireEvent(ui.getByTestId('vnext-balance-field'), 'layout', layout(windowWidth - 48));
+        fireEvent(ui.getByLabelText('Change currency: GBP'), 'layout', layout(72));
+    };
+
+    it('keeps the whole of "1,340.50" on one line at 375pt: the amount steps down from 56 to 40 instead of scrolling its first digit away', () => {
+        onPhone(375, 1, () => {
+            const ui = money_({ balanceText: '1340.50' });
+            measured(ui, 375);
+            expect(ui.getByTestId('vnext-balance').props.value).toBe('1,340.50');
+            expect(sizeOf(ui)).toBe(40);
+            expect(sizeOf(ui)).toBeLessThan(56);
+            // The symbol follows (it is never bigger than the digits beside it past 40pt).
+            expect(flat(within(ui.getByTestId('vnext-balance-field')).getByText('£').props.style).fontSize).toBe(40);
+        });
+    });
+
+    it('sizes the first frame from the window, before the row and the chip have been measured', () => {
+        onPhone(375, 1, () => {
+            expect(sizeOf(money_({ balanceText: '1340.50' }))).toBe(40);
+            expect(sizeOf(money_({ balanceText: '250' }))).toBe(56);
+            expect(sizeOf(money_({ balanceText: '' }))).toBe(56);
+        });
+    });
+
+    it('steps down as digits are added and back up as they are removed, at 375pt', () => {
+        onPhone(375, 1, () => {
+            const ui = money_({ balanceText: '' });
+            measured(ui, 375);
+            const sizes: number[] = [];
+            for (const typed of ['1', '12', '123', '1234', '12345', '123456', '1234567', '12345678', '123456789', '1234567890']) {
+                ui.rerender(
+                    <VNextMoney currencySymbol="£" currencyCode="GBP" language="en" balanceText={typed} reserveText="" onChangeBalance={jest.fn()} onChangeReserve={jest.fn()}
+                        onOpenLocale={jest.fn()} onOpenAddUp={jest.fn()} onBack={jest.fn()} onNext={jest.fn()} />,
+                );
+                sizes.push(sizeOf(ui));
+            }
+            // 1, 2, 3, "1,234", "12,345", "123,456", "1,234,567" ...: the grouping counts, so it is sized for what it will read.
+            expect(sizes).toEqual([56, 56, 56, 56, 56, 48, 34, 34, 28, 27]);
+            for (let i = 1; i < sizes.length; i += 1) expect(sizes[i]).toBeLessThanOrEqual(sizes[i - 1]);
+        });
+    });
+
+    it('does not change size when the field takes or loses focus (sized from the grouped text, the longer form)', () => {
+        onPhone(375, 1, () => {
+            const ui = money_({ balanceText: '1340.50' });
+            measured(ui, 375);
+            const resting = sizeOf(ui);
+            fireEvent(ui.getByTestId('vnext-balance'), 'focus');
+            expect(ui.getByTestId('vnext-balance').props.value).toBe('1340.50');
+            expect(sizeOf(ui)).toBe(resting);
+            fireEvent(ui.getByTestId('vnext-balance'), 'blur');
+            expect(sizeOf(ui)).toBe(resting);
+        });
+    });
+
+    it('keeps one row height whichever size the number needs: the input never gets shorter than the 56pt line, and has no lineHeight', () => {
+        onPhone(375, 1, () => {
+            const small = money_({ balanceText: '1234567890' });
+            const big = money_({ balanceText: '5' });
+            for (const ui of [small, big]) measured(ui, 375);
+            expect(sizeOf(small)).toBeLessThan(sizeOf(big));
+            for (const ui of [small, big]) {
+                const style = flat(ui.getByTestId('vnext-balance').props.style);
+                expect(style.minHeight).toBe(amountBoxHeight(1));
+                expect(style.lineHeight).toBeUndefined();
+                expect(style.alignSelf).toBe('stretch');
+                // The row holds the 2px underline and a 6pt gap under that line, whatever the size.
+                expect(flat(ui.getByTestId('vnext-balance-field').props.style)).toMatchObject({ minHeight: 80, paddingBottom: 6, borderBottomWidth: 2 });
+            }
+        });
+    });
+
+    it('changes only the font size: no scale, shadow or dim on the row or the input at any step (the iOS keyboard-drop class)', () => {
+        onPhone(375, 1, () => {
+            const ui = money_({ balanceText: '1234567890' });
+            measured(ui, 375);
+            fireEvent(ui.getByTestId('vnext-balance'), 'focus');
+            for (const testID of ['vnext-balance-field', 'vnext-balance']) {
+                const style = flat(ui.getByTestId(testID).props.style);
+                expect(style.transform).toBeUndefined();
+                expect(style.opacity).toBeUndefined();
+                expect(Object.keys(style).filter((key) => /^shadow|^elevation/.test(key))).toEqual([]);
+            }
+        });
+    });
+
+    it('counts the minus when overdrawn, and sizes it and the symbol together', () => {
+        onPhone(375, 1, () => {
+            const ui = money_({ balanceText: '-1234567' });
+            measured(ui, 375);
+            // Overdrawn has one more gap and one more glyph in the row than the same digits do not.
+            expect(sizeOf(ui)).toBe(amountFontSize(375 - 48 - 72 - 30, '1,234,567', '−£'));
+            expect(sizeOf(ui)).toBeLessThan(amountFontSize(375 - 48 - 72 - 20, '1,234,567', '£'));
+            const row = within(ui.getByTestId('vnext-balance-field'));
+            expect(flat(row.getByText('−').props.style).fontSize).toBe(symbolFontSize(sizeOf(ui)));
+            expect(flat(row.getByText('£').props.style).fontSize).toBe(symbolFontSize(sizeOf(ui)));
+        });
+    });
+
+    it('is roomier on a wider phone and capped at the frame on a tablet', () => {
+        const at = (width: number) => {
+            let size = 0;
+            onPhone(width, 1, () => { const ui = money_({ balanceText: '12345.67' }); measured(ui, Math.min(width, 520)); size = sizeOf(ui); });
+            return size;
+        };
+        expect(at(375)).toBeLessThan(at(430));
+        expect(at(820)).toBe(at(520));
+    });
+
+    it('leaves a small-text phone at 56 for a short number, and shrinks for a big text size', () => {
+        onPhone(375, 1, () => { const ui = money_({ balanceText: '1340.50' }); measured(ui, 375); expect(sizeOf(ui)).toBe(40); });
+        onPhone(375, 1.6, () => {
+            const ui = money_({ balanceText: '1340.50' });
+            measured(ui, 375);
+            // The symbol and the digits both grow with the text size (up to 1.6), so the same number needs a smaller step.
+            expect(sizeOf(ui)).toBeLessThan(28);
+            expect(ui.getByTestId('vnext-balance').props.maxFontSizeMultiplier).toBe(1.6);
+            expect(flat(ui.getByTestId('vnext-balance').props.style).minHeight).toBe(amountBoxHeight(1.6));
+        });
+    });
+
+    it('leaves the reserve field alone: its own 18pt style, never sized from the balance', () => {
+        onPhone(375, 1, () => {
+            const ui = money_({ balanceText: '1234567890', reserveText: '250' });
+            expect(flat(ui.getByTestId('vnext-reserve').props.style).fontSize).toBe(18);
+        });
+    });
+
     it('buzzes a warning once per visit when the refused button is tapped, and explains', () => {
         const onNext = jest.fn();
         const ui = money_({ onNext });
@@ -344,6 +492,48 @@ describe('Your plan', () => {
         expect(reveal([], { billsAnswer: 'later' }).queryByText(/set aside for bills/i)).toBeNull();
     });
 
+    describe('the bar legend', () => {
+        const legendOf = (ui: ReturnType<typeof render>) => within(ui.getByTestId('vnext-reveal-shape'));
+        // The legend is hidden from screen readers on purpose (the bar reads it as one image), so look past that.
+        const hidden = { includeHiddenElements: true } as const;
+
+        it('"Nothing due": no "Bills £0" legend row and no zero-width Bills segment; the note says it instead', () => {
+            const ui = reveal([], { billsAnswer: 'none' });
+            expect(ui.getByText('You said nothing is due')).toBeTruthy();
+            expect(legendOf(ui).queryByText(/^Bills /, hidden)).toBeNull();
+            expect(ui.queryByText(/^Bills /, hidden)).toBeNull();
+            expect(ui.queryByTestId('plan-shape-bills')).toBeNull();
+            // The rest of the bar is intact: what is left to spend is still the green segment and its row.
+            expect(ui.getByTestId('plan-shape-left')).toBeTruthy();
+            expect(legendOf(ui).getByText(`Left to spend ${money(500)}`, hidden)).toBeTruthy();
+            // The bar is one image whose spoken label reads the legend: no "Bills" in it either.
+            expect(ui.getByTestId('vnext-reveal-shape').props.accessibilityLabel).toBe(`Left to spend ${money(500)}`);
+        });
+
+        it('"Nothing due" with money kept outside the plan: Kept and Left to spend, still no Bills', () => {
+            const ui = reveal([], { billsAnswer: 'none', reserveText: '100' });
+            expect(legendOf(ui).getByText(`Kept outside ${money(100)}`, hidden)).toBeTruthy();
+            expect(legendOf(ui).getByText(`Left to spend ${money(400)}`, hidden)).toBeTruthy();
+            expect(legendOf(ui).queryByText(/^Bills /, hidden)).toBeNull();
+            expect(ui.queryByTestId('plan-shape-bills')).toBeNull();
+            expect(ui.getByTestId('plan-shape-kept')).toBeTruthy();
+        });
+
+        it('a plan with bills still draws the amber segment and the "Bills" row', () => {
+            const ui = reveal([rent()]);
+            expect(ui.getByTestId('plan-shape-bills')).toBeTruthy();
+            expect(legendOf(ui).getByText(`Bills ${money(200)}`, hidden)).toBeTruthy();
+            expect(ui.getByTestId('vnext-reveal-shape').props.accessibilityLabel).toBe(`Bills ${money(200)}. Left to spend ${money(300)}`);
+        });
+
+        it('bills not asked yet ("later"): no Bills row either, and it never says "Left to spend"', () => {
+            const ui = reveal([], { billsAnswer: 'later', reserveText: '100' });
+            expect(legendOf(ui).queryByText(/^Bills /, hidden)).toBeNull();
+            expect(ui.queryByTestId('plan-shape-bills')).toBeNull();
+            expect(legendOf(ui).queryByText(/^Left to spend/, hidden)).toBeNull();
+        });
+    });
+
     it('never says the daily amount or the day count twice: one hero amount, one days figure', () => {
         const ui = reveal([rent()]);
         const json = JSON.stringify(ui.toJSON());
@@ -395,6 +585,32 @@ describe('Save summary', () => {
         const label = ui.getByTestId('vnext-save-summary').findByProps({ accessible: true }).props.accessibilityLabel as string;
         expect(label).toContain(money(17.85));
         expect(label).toMatch(/a day until/);
+    });
+
+    it('writes the date short, "6 Nov", as the Date and Bills screens do, so the unit stays beside the figure', () => {
+        const outcome = vnextOutcome(draftOf([], { billsAnswer: 'none', endDate: addDaysIso(TODAY, 28) }), TODAY);
+        const ui = render(<VNextSaveSummary outcome={outcome} endDate="2026-11-06" today={TODAY} language="en" currencySymbol="£" />);
+        expect(ui.getByText('a day until 6 Nov')).toBeTruthy();
+        expect(ui.queryByText(/November/)).toBeNull();
+        expect(ui.getByTestId('vnext-save-summary').findByProps({ accessible: true }).props.accessibilityLabel).toMatch(/a day until 6 Nov$/);
+    });
+
+    it('uses the same short date in every state that names one (short by, left until, nothing left)', () => {
+        const units = (bills: PlanBill[], over: Partial<ReturnType<typeof emptyDraft>> = {}) => {
+            const outcome = vnextOutcome(draftOf(bills, over), TODAY);
+            const ui = render(<VNextSaveSummary outcome={outcome} endDate="2026-12-04" today={TODAY} language="en" currencySymbol="£" />);
+            return { kind: outcome.kind, text: JSON.stringify(ui.toJSON()) };
+        };
+        const short = units([rent({ amount: 5000 })]);
+        expect(short.kind).toBe('shortfall');
+        expect(short.text).toContain('short by 4 Dec');
+        const thin = units([rent({ amount: 499.9 })], { balanceText: '500', endDate: addDaysIso(TODAY, 28) });
+        expect(thin.kind).toBe('thin');
+        expect(thin.text).toContain('left until 4 Dec');
+        const none = units([rent({ amount: 500 })], { balanceText: '500', endDate: addDaysIso(TODAY, 28) });
+        expect(none.kind).toBe('zero');
+        expect(none.text).toContain('Nothing left after the bills included · until 4 Dec');
+        for (const { text } of [short, thin, none]) expect(text).not.toMatch(/December|Dec\./);
     });
 
     it('only calls a typical amount an estimate', () => {
@@ -561,33 +777,140 @@ describe('Save (vNext layout)', () => {
         expect(flat(other.getByRole('button', { name: 'Continue with email' }).props.style).backgroundColor).toBe(surface.subtle);
     });
 
-    it('keeps Apple, Google and email above the fold on an iPhone SE (375 x 667, default text size)', () => {
-        // Real styles, assumed text: the title is one line, the perk promise and its quiet line are two lines
-        // each, and the summary's unit has dropped under a long figure (the tallest it gets in English).
-        // Apple's 52pt is added by hand: the native button is mocked out here.
-        const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14 })} />);
+    /**
+     * The vNext Save stack from the REAL rendered styles, top of the scroll content to the bottom of the legal line.
+     * Text is assumed (the native text engine is not here): the title is one line, the perk promise is two lines, and
+     * the legal line (12/16) is `legalLines` lines. `summaryText` is the amount block: 50 when the unit stays beside
+     * the figure, 70 when it drops under it (the tallest it gets in English). Apple's 52pt is added by hand: the
+     * native button is mocked out here.
+     */
+    const saveStack = (ui: ReturnType<typeof render>, { summaryText = 50, legalLines }: { summaryText?: number; legalLines: number }) => {
         const content = flat(ui.UNSAFE_getByType(ScrollView).props.contentContainerStyle);
         const card = flat(ui.getByTestId('save-summary-card').props.style);
         const perk = flat(ui.getByTestId('save-signup-access').props.style);
         const google = flat(ui.getByLabelText('Continue with Google').props.style);
         const email = flat(ui.getByRole('button', { name: 'Continue with email' }).props.style);
+        const link = flat(ui.getByLabelText('Have a code?').props.style);
+        const legal = flat(ui.getByText(/By continuing you confirm/).props.style);
+        const quiet = ui.queryByText('After that, everything you added stays yours to see and export.') !== null;
         const gap = content.gap as number;
-        // The perk sits 16pt under the title: the content gap plus its own 4pt top margin.
+        const summary = 2 * (card.borderWidth as number) + 2 * (card.paddingVertical as number) + 18 + (card.gap as number) + summaryText;
+        const perkBox = 2 * (perk.borderWidth as number) + 2 * (perk.paddingVertical as number) + 2 * 22 + (quiet ? 4 + 2 * 20 : 0);
+        const providers = 52 + spacing.social + (google.height as number) + 12 + (email.minHeight as number);
         const perkGap = gap + (perk.marginTop as number);
-        expect(perkGap).toBe(16);
-        const summary = 2 * (card.borderWidth as number) + 2 * (card.paddingVertical as number) + 18 + (card.gap as number) + 70;
-        const perkBox = 2 * (perk.borderWidth as number) + 2 * (perk.paddingVertical as number) + 2 * 22 + 4 + 2 * 20;
-        const providers = 52 + 12 + (google.height as number) + 12 + (email.minHeight as number);
         const emailBottom = (content.paddingTop as number) + summary + gap + 36 + perkGap + perkBox + gap + providers;
-        // 667 - 20 (status bar) - 44 (header) - footer (12 top + 44 "Log in" + 34 bottom, no home indicator on an SE).
-        const viewport = 667 - 20 - 44 - (12 + 44 + FOOTER_BOTTOM);
-        expect(viewport).toBe(513);
-        expect(google.height).toBe(52);
-        expect(email.minHeight).toBe(52);
-        // Worst case, English: the email button ends at 490pt of the 513pt viewport (470pt when the unit stays beside the figure).
-        expect(emailBottom).toBe(490);
-        // 16pt of slack for rounding in text measurement: a loosened gap or padding must fail here.
-        expect(emailBottom + 16).toBeLessThanOrEqual(viewport);
+        const legalBottom = emailBottom + gap + (link.minHeight as number) + gap + legalLines * (legal.lineHeight as number);
+        return { content, gap, perkGap, summary, perkBox, providers, emailBottom, legalBottom, pageBottom: legalBottom + (content.paddingBottom as number), quiet, link, legal };
+    };
+    /** Scroll viewport = window − status inset − 44 header − footer (12 top + 44 "Log in" + max(bottom inset, 34)). */
+    const viewportOf = (height: number, top: number, bottom: number) => height - Math.max(top, 20) - 44 - (12 + 44 + Math.max(bottom, FOOTER_BOTTOM));
+    const onWindow = (width: number, height: number) => jest.spyOn(jest.requireActual('react-native'), 'useWindowDimensions').mockReturnValue({ width, height, scale: 2, fontScale: 1 });
+    const QUIET_PERK = 'After that, everything you added stays yours to see and export.';
+
+    it('iPhone SE (375 x 667, default text size): the sign-in choices AND the legal line are above the fold with the perk showing', () => {
+        const window = onWindow(375, 667);
+        try {
+            const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14 })} />);
+            // The legal line is three lines at 375pt (about 107 characters at 12pt in a 311pt column).
+            const stack = saveStack(ui, { legalLines: 3 });
+            const viewport = viewportOf(667, 20, 0);
+            expect(viewport).toBe(513);
+            // Compact: the perk keeps its promise and drops the quiet second line.
+            expect(ui.getByText('New accounts get 14 days of Stash Pro, free. No card needed.')).toBeTruthy();
+            expect(ui.queryByText(QUIET_PERK)).toBeNull();
+            expect(stack.quiet).toBe(false);
+            // Tighter gaps: 8 between blocks, the perk 12 under the title, 66pt of panel, 92pt of summary.
+            expect(stack.gap).toBe(8);
+            expect(stack.perkGap).toBe(12);
+            expect(stack.perkBox).toBe(66);
+            expect(stack.summary).toBe(92);
+            expect(stack.providers).toBe(180);
+            expect(stack.emailBottom).toBe(4 + 92 + 8 + 36 + 12 + 66 + 8 + 180);
+            // Apple, Google and email end at 406; the legal line ends at 502 of 513.
+            expect(stack.emailBottom).toBe(406);
+            expect(stack.legalBottom).toBe(502);
+            // 8pt of slack for rounding in text measurement: a loosened gap or padding must fail here.
+            expect(stack.legalBottom + 8).toBeLessThanOrEqual(viewport);
+            // ... and the whole page, bottom padding included, fits: nothing to scroll to.
+            expect(stack.content.paddingBottom).toBe(8);
+            expect(stack.pageBottom).toBe(510);
+            expect(stack.pageBottom).toBeLessThanOrEqual(viewport);
+        } finally { window.mockRestore(); }
+    });
+
+    it('iPhone SE, worst case (the summary unit drops under a long figure): everything but the legal line\'s last line is still above the fold', () => {
+        const window = onWindow(375, 667);
+        try {
+            const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14 })} />);
+            const stack = saveStack(ui, { summaryText: 70, legalLines: 3 });
+            const viewport = viewportOf(667, 20, 0);
+            expect(stack.emailBottom).toBe(426);
+            expect(stack.legalBottom).toBe(522);
+            // Honest limit: 9pt of the legal line's last line is below the fold, so the page scrolls by that much.
+            expect(stack.legalBottom - viewport).toBe(9);
+            expect(stack.legalBottom - (stack.legal.lineHeight as number)).toBeLessThanOrEqual(viewport);
+        } finally { window.mockRestore(); }
+    });
+
+    it('iPhone SE: "Have a code?" is 32pt of layout but still a 44pt touch target', () => {
+        const window = onWindow(375, 667);
+        try {
+            const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14 })} />);
+            const link = ui.getByLabelText('Have a code?');
+            const slop = link.props.hitSlop as { top: number; bottom: number };
+            expect(flat(link.props.style).minHeight).toBe(32);
+            expect(slop).toEqual(SAVE_CODE_LINK_SLOP);
+            expect((flat(link.props.style).minHeight as number) + slop.top + slop.bottom).toBeGreaterThanOrEqual(44);
+            // The slop stays inside the 8pt gaps either side, so it never overlaps the email button or the legal line.
+            expect(slop.top).toBeLessThan(8);
+            expect(slop.bottom).toBeLessThan(8);
+            fireEvent.press(link);
+            expect(ui.getByPlaceholderText('Friend or creator code')).toBeTruthy();
+        } finally { window.mockRestore(); }
+    });
+
+    it('iPhone 17 (402 x 874): the roomy layout stays, with the perk\'s quiet second line, and the legal line is well above the fold', () => {
+        const window = onWindow(402, 874);
+        try {
+            const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14 })} />);
+            // Three lines is the conservative assumption; at 402pt it is probably two.
+            const stack = saveStack(ui, { legalLines: 3 });
+            const viewport = viewportOf(874, 62, 34);
+            expect(viewport).toBe(678);
+            expect(ui.getByText(QUIET_PERK)).toBeTruthy();
+            expect(stack.quiet).toBe(true);
+            expect(stack.gap).toBe(12);
+            expect(stack.perkGap).toBe(16);
+            expect(stack.perkBox).toBe(114);
+            expect(stack.summary).toBe(96);
+            expect(stack.emailBottom).toBe(470);
+            expect(stack.legalBottom).toBe(586);
+            expect(stack.content.paddingBottom).toBe(16);
+            expect(flat(ui.getByLabelText('Have a code?').props.style).minHeight).toBe(44);
+            expect(ui.getByLabelText('Have a code?').props.hitSlop).toBeUndefined();
+            // 92pt of free space even with the bottom padding; the worst-case summary (+20) still fits.
+            expect(stack.pageBottom).toBe(602);
+            expect(stack.pageBottom + 20).toBeLessThanOrEqual(viewport);
+        } finally { window.mockRestore(); }
+    });
+
+    it('goes compact under SAVE_COMPACT_HEIGHT (700) and not at it, and only for the vNext layout', () => {
+        expect(SAVE_COMPACT_HEIGHT).toBe(700);
+        const quietShown = (height: number, over: Partial<SavePlanScreenProps> = {}) => {
+            const window = onWindow(390, height);
+            try { return render(<SavePlanScreen {...props({ signupAccessDays: 14, ...over })} />).queryByText(QUIET_PERK) !== null; }
+            finally { window.mockRestore(); }
+        };
+        expect(quietShown(SAVE_COMPACT_HEIGHT - 1)).toBe(false);
+        expect(quietShown(SAVE_COMPACT_HEIGHT)).toBe(true);
+        expect(quietShown(844)).toBe(true);
+        // The other flows keep the layout they were approved with, whatever the screen.
+        const window = onWindow(375, 667);
+        try {
+            const ui = render(<SavePlanScreen {...props({ vnext: false, title: undefined, summary: undefined })} />);
+            expect(flat(ui.UNSAFE_getByType(ScrollView).props.contentContainerStyle).paddingBottom).toBe(16);
+            expect(flat(ui.getByTestId('save-summary-card').props.style).paddingVertical).toBe(14);
+        } finally { window.mockRestore(); }
     });
 
     it('lists Apple/Google, then email, then a quiet code link, then the legal line', () => {
@@ -705,7 +1028,12 @@ describe('Bills editor', () => {
         expect(row.props.accessibilityRole).toBe('checkbox');
         expect(row.props.accessibilityState).toMatchObject({ checked: false });
         const ring = flat(off.getByTestId('vnext-nothing-due-check').props.style);
-        expect(ring).toMatchObject({ width: 22, height: 22, borderRadius: 11, borderColor: border.hairline });
+        // text.weekday, not the hairline: the empty ring has to be seen on the card (3:1 is the floor for a control's edge).
+        expect(ring).toMatchObject({ width: 22, height: 22, borderRadius: 11, borderColor: textToken.weekday });
+        expect(ring.borderColor).not.toBe(border.hairline);
+        expect(textToken.weekday).toBe('#66748c');
+        expect(contrast(textToken.weekday, surface.flowCard)).toBeGreaterThanOrEqual(3);
+        expect(contrast(textToken.weekday, surface.flowCard)).toBeCloseTo(3.42, 1);
         expect(ring.backgroundColor).toBeUndefined();
         expect(within(off.getByTestId('vnext-nothing-due-check')).UNSAFE_queryAllByType(Check)).toHaveLength(0);
         fireEvent.press(row);
@@ -714,7 +1042,8 @@ describe('Bills editor', () => {
         const on = screen([], { billsAnswer: 'none', outcome: vnextOutcome(draftOf([], { billsAnswer: 'none' }), TODAY) });
         expect(on.getByTestId('vnext-nothing-due').props.accessibilityState).toMatchObject({ checked: true });
         const filled = flat(on.getByTestId('vnext-nothing-due-check').props.style);
-        expect(filled).toMatchObject({ width: 22, height: 22, borderRadius: 11, backgroundColor: accent.base });
+        // The filled state is unchanged: green ring and fill.
+        expect(filled).toMatchObject({ width: 22, height: 22, borderRadius: 11, backgroundColor: accent.base, borderColor: accent.base });
         const [mark] = within(on.getByTestId('vnext-nothing-due-check')).UNSAFE_getAllByType(Check);
         expect(mark.props.color).toBe(accent.onAccent);
     });

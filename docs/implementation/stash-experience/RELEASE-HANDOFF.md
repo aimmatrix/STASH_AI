@@ -43,7 +43,7 @@ Re-check every row immediately before acting; these are dated observations.
 | R7 | Wire the four remaining `meaningful_return` actions (`scan_saved`, `bill_reviewed`, `plan_updated`, `action_approved`) before enrollment so the frozen definition has its full input (EXPERIMENT §6) | Engineering | metric validity |
 | R8 | Mark staff, review and demo accounts `profiles.is_internal = true` | Operator | enrollment (keeps them out) |
 | R9 | Decide `eligible_after` (the policy start instant) and an initial `max_members` cap | Owner | enrollment |
-| R10 | Integrate with the onboarding work (`feat/onboarding-vnext`): route to `/access/start` after the plan is saved; reuse its S02–S04 screens (§9) | Engineering | full journey |
+| R10 | Done 25 Oct: integrated with onboarding vNext; the start is automatic on the first Home visit (D15) and the journey was run end to end on a local stack (`docs/verification/stash-journey-2026-10-25/E2E.md`) | — | — |
 | R11 | Release-device test of the candidate binary/OTA (ota-safety.md) | Owner + tester | any client release |
 | R12 | Schedule `prune_access_pilot_evidence()` (daily is plenty) with the project's existing cron mechanism, so the 400-day email-hash retention stated in the privacy draft is actually met | Operator | enrollment |
 | R13 | Resolved by D15: there is no "Not now"; the start is automatic, and a failed start is retried | — | — |
@@ -166,6 +166,13 @@ Enforcement is server-side and applies only to members; legacy accounts can neve
 - The terms and privacy drafts are not on the pages (`LEGAL-DRAFTS.md`); merging this branch changes neither page.
 
 ## 9. Running the candidate locally
+
+- **Full journey against a local backend (25 Oct):** `~/.stash-qa/sbl-1025/up.sh` starts colima + a local Supabase
+  with the production schema dump and every branch migration (pilot config already open in the LOCAL DB). The
+  worktree `.env` holds the local URL/anon key, `STASH_ACCESS_PILOT=1` and `EXPO_PUBLIC_ACCESS_PILOT_DEV_STOREFRONT=GBR:GBP`
+  (a simulator has no store currency). Start the "Integration Metro (stash-wt-integration)" launch entry (port 8114)
+  and use the isolated `STASH-vnext` simulators. Move a grant in time with `admin_adjust_access_grant` on the local
+  DB. Delete `.env` before any OTA or build.
 
 - Worktree: `/Users/ammad/Downloads/Projects/stash-wt-experience`. `npm ci` (lockfile unchanged from base).
 - Synthetic states without a server: in `.env` set `STASH_ACCESS_PILOT=1`,

@@ -211,6 +211,9 @@ describe('(b) the journey', () => {
         expect(ui.getByTestId('vnext-hero-amount').props.accessibilityLabel).toBe(`${money(17.85)} a day`);
         // "Nothing is due": no bills are set aside, so the bar has no Bills legend (the number and until-line say it all).
         expect(ui.queryByText(/set aside for bills/i)).toBeNull();
+        // ... and no "Bills £0" row (an amber dot and a zero are noise): the note carries it.
+        expect(ui.queryByText(/^Bills /, { includeHiddenElements: true })).toBeNull();
+        expect(ui.queryByTestId('plan-shape-bills')).toBeNull();
         expect(ui.getByText('You said nothing is due')).toBeTruthy();
         expect(ui.getByText('Save my plan')).toBeTruthy();
         const draft = await stored();

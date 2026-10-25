@@ -491,8 +491,9 @@ const s = StyleSheet.create({
     subtitleStrong: { fontSize: 13, lineHeight: 18, color: textToken.primary },
     add: { fontSize: 15, lineHeight: 22, fontWeight: '600', color: accent.light },
     right: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    // The "nothing due" checkbox: 22pt, an empty hairline ring off, filled green with a dark check on.
-    check: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: border.hairline, alignItems: 'center', justifyContent: 'center' },
+    // The "nothing due" checkbox: 22pt, an empty ring off, filled green with a dark check on. The empty ring is
+    // text.weekday (3.4:1 on the card), not the hairline (about 1.2:1): an unticked box has to be seen to be ticked.
+    check: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: textToken.weekday, alignItems: 'center', justifyContent: 'center' },
     checkOn: { backgroundColor: accent.base, borderColor: accent.base },
     rightStacked: { marginLeft: 48 },
     rightStackedRtl: { marginRight: 48 },

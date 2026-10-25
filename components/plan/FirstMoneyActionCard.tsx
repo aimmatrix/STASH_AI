@@ -20,9 +20,11 @@
 //                   reminder exists once it does; with notifications off it
 //                   explains Settings instead of promising anything.
 // "Plan saved." heads the card once, on the first visit after onboarding, with
-// the journey's drawn check. No haptic here: the Save screen, the scanner and
-// the log sheet already buzz at the moment of the outcome, and a second buzz on
-// Home would double it.
+// the journey's drawn check, and only until there is a first action: from then
+// on the card's one success row is the action ("1 expense saved." with its own
+// check), never two success rows stacked. No haptic here: the Save screen, the
+// scanner and the log sheet already buzz at the moment of the outcome, and a
+// second buzz on Home would double it.
 
 import { X } from 'lucide-react-native';
 import React from 'react';
@@ -96,6 +98,8 @@ export function FirstMoneyActionCard({
     onScan, onManual, onSeeScanAccess, onSetReminder, onReminderNotNow, onOpenSettings, onDismiss,
 }: FirstMoneyActionCardProps) {
     const done = mode === 'done' && action !== null;
+    // Once a first action exists its row is the success; "Plan saved." only shows before any action.
+    const showSaved = savedNotice && action === null;
     const title = done
         ? fillTokens(translateUiString(action.count === 1 ? '{count} expense saved.' : '{count} expenses saved.'), { '{count}': String(action.count) })
         // The outcome, not the button's words again: the button below already says "Scan bank screenshot".
@@ -109,7 +113,7 @@ export function FirstMoneyActionCard({
         <View style={styles.card} testID="first-money-action-card" accessibilityLiveRegion="polite">
             <View style={styles.headerRow}>
                 <View style={styles.titleCol}>
-                    {savedNotice ? (
+                    {showSaved ? (
                         <View style={styles.savedRow} testID="first-use-plan-saved">
                             <DrawnCheck size={20} testID="first-use-saved-check" />
                             <Text style={styles.saved}>Plan saved.</Text>

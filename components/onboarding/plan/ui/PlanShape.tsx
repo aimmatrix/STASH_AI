@@ -12,6 +12,11 @@
 //    shortfall draws no negative bar; it says "Short by" in words.
 //  · The ledger: green fills only the segment that is free to spend, amber is
 //    bills, slate is money kept outside the plan.
+//  · Nothing is drawn for nothing: a bills total of 0 (the person said nothing
+//    is due) has no amber segment and no "Bills £0" legend row. The screen's own
+//    note ("You said nothing is due") says it; an amber dot and a zero would only
+//    be noise. The bar is still "known" with 0 bills, so what remains still reads
+//    "Left to spend", not "Before bills".
 //  · Motion is a settle, not a show: each segment grows over BAR_MS, staggered,
 //    so the whole bar is done well inside the reveal's 420 ms budget. Reduce
 //    Motion draws the final state. Size only; nothing here wraps a TextInput.
@@ -81,13 +86,15 @@ export function PlanShape({
     const money = (n: number) => formatMoney(n, currencySymbol, language);
     const known = balance !== null && Number.isFinite(balance);
     const billsKnown = bills !== null && bills !== undefined;
+    // A segment and a legend row exist only for money that is actually set aside for bills.
+    const showBills = billsKnown && bills > 0;
     const shares = known ? sharesOf(balance, reserve, billsKnown ? bills : 0) : { kept: 0, bills: 0, left: 0 };
     const short = known ? Math.max(0, reserve + (billsKnown ? bills : 0) - balance) : 0;
     const leftAmount = known ? Math.max(0, balance - reserve - (billsKnown ? bills : 0)) : 0;
 
     const rows: { key: string; color: string; label: string; outline?: boolean }[] = [];
     if (known && reserve > 0) rows.push({ key: 'kept', color: KEPT_COLOR, label: tf('Kept outside {amount}', { '{amount}': money(reserve) }) });
-    if (known && billsKnown) rows.push({ key: 'bills', color: AMBER_LINE, label: tf('Bills {amount}', { '{amount}': money(bills) }) });
+    if (known && showBills) rows.push({ key: 'bills', color: AMBER_LINE, label: tf('Bills {amount}', { '{amount}': money(bills) }) });
     if (known && short > 0) {
         rows.push({ key: 'short', color: AMBER_TEXT, outline: true, label: tf('Short by {amount}', { '{amount}': money(short) }) });
     } else if (known && billsKnown) {
@@ -106,8 +113,8 @@ export function PlanShape({
                 {known && balance > 0 ? (
                     <>
                         <Segment share={shares.kept} color={KEPT_COLOR} animate={animate} order={0} testID="plan-shape-kept" />
-                        <Segment share={shares.bills} color={AMBER_LINE} animate={animate} order={1} testID="plan-shape-bills" />
-                        <Segment share={shares.left} color={accent.base} animate={animate} order={2} testID="plan-shape-left" />
+                        {showBills ? <Segment share={shares.bills} color={AMBER_LINE} animate={animate} order={1} testID="plan-shape-bills" /> : null}
+                        <Segment share={shares.left} color={accent.base} animate={animate} order={showBills ? 2 : 1} testID="plan-shape-left" />
                     </>
                 ) : null}
             </View>
