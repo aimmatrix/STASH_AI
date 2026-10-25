@@ -47,6 +47,8 @@ export const FIRST_USE_MORNING_AFTER_MS = 24 * 60 * 60 * 1000;
 export type FirstUseMode = 'done' | 'morning' | 'manual_offline' | 'checking' | 'scan' | 'manual_no_scans';
 /** What can be asked about a reminder: the OS dialog can show, only Settings can help, or nothing to ask. */
 export type FirstUseReminderAsk = 'ask' | 'settings' | 'none';
+/** The daily logging reminder the person already has (set on the start notice, in Profile or here), in local time. */
+export interface ExistingReminder { hour: number; minute: number }
 
 export interface FirstUseView {
     /** true/false once known; 'unknown' while this device's records are read. */
@@ -65,6 +67,13 @@ export interface FirstUseView {
      */
     justCompleted: boolean;
     reminderAsk: FirstUseReminderAsk | null;
+    /**
+     * The person's enabled daily reminder, when they already have one (the start notice sets the 20:30
+     * check-in): the done card then shows it as one quiet line with a Change link instead of asking.
+     * null when none exists or it was turned off; read again on every focus, so a reminder the notice
+     * has just set shows on the way back to Home.
+     */
+    existingReminder: ExistingReminder | null;
     /** Answered on this visit: the card confirms it until the next visit. */
     reminderAnswered: ReminderAnswer | null;
     dismiss: () => void;
@@ -98,6 +107,7 @@ function planResult(plan: UseFirstUseInput['plan']): string {
 export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, loggedSince, now = Date.now }: UseFirstUseInput): FirstUseView {
     const [loaded, setLoaded] = useState<{ userId: string; marker: PlanHomeMarker | null; store: FirstUseState } | null>(null);
     const [reminderAsk, setReminderAsk] = useState<FirstUseReminderAsk | null>(null);
+    const [existingReminder, setExistingReminder] = useState<ExistingReminder | null>(null);
     const [answered, setAnswered] = useState<ReminderAnswer | null>(null);
     const [dismissed, setDismissed] = useState(false);
     // Read once per visit: the notice shows on this visit even after it is cleared on disk.
@@ -126,22 +136,34 @@ export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, l
     const vnext = current?.marker?.flow === 'vnext';
     const store = current?.store ?? {};
 
-    // The reminder question: an existing reminder or an explicit opt-out wins.
-    useEffect(() => {
-        if (!userId || !vnext) { setReminderAsk(null); return; }
-        let alive = true;
+    // The reminder question: an existing reminder or an explicit opt-out wins. Read again on every focus:
+    // the start notice (a modal over Home) can set the daily check-in while this hook stays mounted.
+    const reminderGenRef = useRef(0);
+    const readReminder = useCallback(() => {
+        const gen = ++reminderGenRef.current;
+        if (!userId || !vnext) { setReminderAsk(null); setExistingReminder(null); return; }
         void (async () => {
             let ask: FirstUseReminderAsk = 'ask';
+            let existing: ExistingReminder | null = null;
             try {
-                if (await loadLoggingReminder(userId)) ask = 'none';
-                else ask = (await readNotificationAsk()) === 'settings' ? 'settings' : 'ask';
+                const stored = await loadLoggingReminder(userId);
+                if (stored) {
+                    ask = 'none';
+                    if (stored.enabled === true && Number.isInteger(stored.hour) && Number.isInteger(stored.minute)) existing = { hour: stored.hour, minute: stored.minute };
+                } else {
+                    ask = (await readNotificationAsk()) === 'settings' ? 'settings' : 'ask';
+                }
             } catch {
                 ask = 'ask';
+                existing = null;
             }
-            if (alive) setReminderAsk(ask);
+            if (gen !== reminderGenRef.current) return;
+            setReminderAsk(ask);
+            setExistingReminder((prev) => (prev?.hour === existing?.hour && prev?.minute === existing?.minute ? prev : existing));
         })();
-        return () => { alive = false; };
     }, [userId, vnext]);
+    useEffect(() => { readReminder(); return () => { reminderGenRef.current += 1; }; }, [readReminder]);
+    useFocusEffect(useCallback(() => { readReminder(); }, [readReminder]));
 
     // Spending logged by hand (or anywhere) since the plan was saved is a real
     // first action too: record it once, never ask them to repeat it.
@@ -312,6 +334,7 @@ export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, l
         aha,
         justCompleted,
         reminderAsk,
+        existingReminder,
         reminderAnswered: answered,
         dismiss,
         answerReminder,

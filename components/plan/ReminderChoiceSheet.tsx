@@ -23,15 +23,24 @@ import { Text } from '../Text';
 
 const INLINE_PICKER = Platform.OS === 'ios';
 
-export function ReminderChoiceSheet({ visible, busy, onClose, onSet }: {
+export function ReminderChoiceSheet({ visible, busy, onClose, onSet, initialTime }: {
     visible: boolean;
     busy: boolean;
     onClose: () => void;
     onSet: (time: { hour: number; minute: number }) => void;
+    /** The time the sheet opens at: the person's existing daily check-in when they tap Change. Omitted: 20:30. */
+    initialTime?: { hour: number; minute: number } | null;
 }) {
-    const [time, setTime] = useState(() => new Date(2000, 0, 1, DEFAULT_REMINDER.hour, DEFAULT_REMINDER.minute));
+    const startHour = initialTime?.hour ?? DEFAULT_REMINDER.hour;
+    const startMinute = initialTime?.minute ?? DEFAULT_REMINDER.minute;
+    const [time, setTime] = useState(() => new Date(2000, 0, 1, startHour, startMinute));
     const [picking, setPicking] = useState(false);
-    useEffect(() => { if (visible) setPicking(false); }, [visible]);
+    // Each opening starts from the time on offer (a time picked and cancelled earlier is not kept).
+    useEffect(() => {
+        if (!visible) return;
+        setPicking(false);
+        setTime(new Date(2000, 0, 1, startHour, startMinute));
+    }, [visible, startHour, startMinute]);
     const label = formatReminderTime(time.getHours(), time.getMinutes());
     return (
         <PlanSheet visible={visible} onClose={() => { if (!busy) onClose(); }} title="Daily reminder">

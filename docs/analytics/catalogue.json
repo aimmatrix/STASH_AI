@@ -436,6 +436,30 @@
       "since": 2,
       "status": "canonical"
     },
+    "acquisition_source_answered": {
+      "decision": "Which channels new installs say they came from (TikTok, Instagram, a friend, search, an AI assistant); where to spend creator and content effort",
+      "evidence": "self_reported",
+      "fires_on": "A chip of the first-use card's \"How did you hear about Stash?\" row was tapped (once per account; Skip sends nothing).",
+      "props": {
+        "source": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "tiktok",
+            "instagram",
+            "friend",
+            "app_store",
+            "ai_assistant",
+            "other"
+          ]
+        }
+      },
+      "questions": [
+        "Q1"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "analytics_delivery_issue": {
       "decision": "Tune SDK config / investigate ingestion",
       "evidence": "system",
@@ -3267,6 +3291,16 @@
     },
     {
       "added_props": [
+        "source"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "acquisition_source_answered",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
         "stage",
         "battery",
         "points",
@@ -4443,7 +4477,7 @@
       "type": "int"
     },
     {
-      "meaning": "Per event: subscription_* / free_trial_started / trial_* = the emitting system (client, revenuecat_webhook, atlas_checkin); balance_checkin_* = CheckInSource (plan_card, reminder, link, home_balance, accounts, scan); other legacy events unchanged.",
+      "meaning": "Per event: subscription_* / free_trial_started / trial_* = the emitting system (client, revenuecat_webhook, atlas_checkin); balance_checkin_* = CheckInSource (plan_card, reminder, link, home_balance, accounts, scan); acquisition_source_answered = AcquisitionSource (tiktok, instagram, friend, app_store, ai_assistant, other); other legacy events unchanged.",
       "name": "source",
       "type": "per_event"
     }

@@ -367,6 +367,33 @@ describe('F16 the one primary action', () => {
     });
 });
 
+describe('G-h the early-buy line says when the paid month starts, and does not read as a penalty', () => {
+    const EARLY = 'If you subscribe now, your paid month starts today.';
+    const penalty = /remaining free days|added on|aren't added/i;
+
+    it('an early buyer (the price asked for during the free days) reads one plain sentence', async () => {
+        mockA = { phase: 'active', endsAt: Date.parse('2026-11-20T12:00:00Z'), now: Date.parse('2026-11-08T09:00:00Z'), enforcementEnabled: true, storeSubscribed: false };
+        render(<AccessScreen />);
+        await ready();
+        fireEvent.press(screen.getByTestId('access-price-now'));
+        expect(screen.getByText(EARLY)).toBeTruthy();
+        expect(screen.queryByText(penalty)).toBeNull();
+    });
+
+    it('the last 3 days carry it too, and an expired screen (nothing free left) does not', async () => {
+        mockA = { phase: 'ending_soon', endsAt: Date.parse('2026-11-20T12:00:00Z'), now: Date.parse('2026-11-18T09:00:00Z'), enforcementEnabled: true, storeSubscribed: false };
+        const soon = render(<AccessScreen />);
+        await ready();
+        expect(screen.getByText(EARLY)).toBeTruthy();
+        expect(screen.queryByText(penalty)).toBeNull();
+        soon.unmount();
+        mockA = { phase: 'expired', endsAt: END, now: mockNow, enforcementEnabled: true, storeSubscribed: false };
+        render(<AccessScreen />);
+        await ready();
+        expect(screen.queryByText(EARLY)).toBeNull();
+    });
+});
+
 describe('F15 a Pro door waits for a pending free-Pro answer before it opens the priced paywall', () => {
     const asPending = { phase: 'not_in_pilot', endsAt: null, now: mockNow, enforcementEnabled: true, storeSubscribed: false, startPending: true };
     beforeEach(() => jest.useFakeTimers());

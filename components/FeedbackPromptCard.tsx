@@ -16,6 +16,8 @@
 //    whatever the user does next.
 //  - The decision is lib/feedbackPrompt.decideFeedbackPrompt (pure); this file only
 //    gathers its inputs and renders on `show: true`.
+//    The discovery question counts as already asked when the first-use card's
+//    "How did you hear about Stash?" row was answered or skipped (discoveryAlreadyAsked).
 //  - Where: the toast's top slot, under the status bar, in a `box-none` container.
 //    Never a Modal or ScreenOverlay, so it can never hold taps it does not draw
 //    (the transparent-modal freeze class). `ph-no-capture`: the explicit events
@@ -65,6 +67,7 @@ import {
     hasSeenNudge,
     markNudgeSeen,
 } from '../lib/featureNudges';
+import { readAcquisitionAsked } from '../lib/plan/firstUseSource';
 import {
     FEEDBACK_AUTO_HIDE_MS,
     FEEDBACK_CHECK_BUDGET_MS,
@@ -180,6 +183,18 @@ async function readA11yFlag(read: () => Promise<boolean>): Promise<boolean> {
     } catch {
         return false;
     }
+}
+
+/**
+ * The once-per-account discovery question ("How did you first hear about Stash?") is already done when its own nudge
+ * row exists, OR when the first-use card's near-identical row ("How did you hear about Stash?", lib/plan/firstUseSource.ts)
+ * was answered or skipped for this account on this device: nobody is asked the same thing twice. The local record is
+ * read first, so an account that answered there costs no network read. The nudge read keeps its own failure rule
+ * (hasSeenNudge fails closed: an error counts as done); an unreadable local record reads as "not asked" there.
+ */
+async function discoveryAlreadyAsked(userId: string): Promise<boolean> {
+    if ((await readAcquisitionAsked(userId)) !== null) return true;
+    return hasSeenNudge(userId, FEEDBACK_DISCOVERY_DONE_KEY);
 }
 
 function announce(message: string): void {
@@ -365,7 +380,7 @@ function createController(deps: {
                 signedIn ? readFeedbackState(t.userId) : Promise.resolve(null),
                 signedIn ? hasSeenNudge(t.userId, FEEDBACK_PROMPT_STOP_KEY) : Promise.resolve(true),
                 signedIn && config.questions['account.discovery']
-                    ? hasSeenNudge(t.userId, FEEDBACK_DISCOVERY_DONE_KEY)
+                    ? discoveryAlreadyAsked(t.userId)
                     : Promise.resolve(true),
                 signedIn && config.audience === 'internal' ? isInternalUser(t.userId) : Promise.resolve(false),
                 readA11yFlag(() => AccessibilityInfo.isScreenReaderEnabled()),

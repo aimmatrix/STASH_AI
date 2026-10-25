@@ -7,6 +7,10 @@
  * on "Let's go" and schedules the reminders, and never shows a price. Starting
  * has an 8 s deadline. An ineligible account is told why and nothing starts; a
  * transient refusal and a failed start keep a retry.
+ *
+ * G-a: the reminder line also promises the evening check-in (the daily logging reminder at 20:30) BEFORE the tap,
+ * and "Let's go" keeps the promise once notifications can be delivered; a reminder the person already has is never
+ * overwritten, and a refusal sets nothing.
  */
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
@@ -20,6 +24,16 @@ jest.mock('../lib/access/accessEvents', () => ({ emitAccessEvent: (e: string, p:
 const mockHaptic = jest.fn();
 jest.mock('../lib/haptics', () => ({ hapticSuccess: () => mockHaptic() }));
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'user-1' } }) }));
+// The person's own logging reminder (lib/loggingReminder) and the call that sets the evening check-in.
+let mockStoredReminder: unknown = null;
+let mockLoadThrows = false;
+const mockEnable = jest.fn();
+jest.mock('../lib/loggingReminder', () => ({
+    DEFAULT_REMINDER: { hour: 20, minute: 30 },
+    loadLoggingReminder: async () => { if (mockLoadThrows) throw new Error('storage unreadable'); return mockStoredReminder; },
+    enableReminderFromPrompt: (...a: unknown[]) => mockEnable(...a),
+    reminderWords: () => ({ title: '', body: '' }),
+}));
 
 let mockPermission = 'none';
 // When set, the permission read waits for it (a read that has not come back yet).
@@ -54,7 +68,15 @@ jest.mock('../context/accessValue', () => ({
     }),
 }));
 
-import StartAccessScreen from '../app/access/start';
+import StartAccessScreen, { CHECK_IN_DEADLINE_MS } from '../app/access/start';
+import { formatReminderTime } from '../components/NotificationPrePrompt';
+
+/** "8:30 pm" as the first-use card words it (the phone's own clock format). */
+const CHECK_IN = formatReminderTime(20, 30);
+const WITH_CHECK_IN = {
+    undecided: `Tap Let's go to get a reminder on Tue 3 Nov and a daily check-in at ${CHECK_IN}.`,
+    granted: `We'll remind you on Tue 3 Nov, and check in each evening at ${CHECK_IN}.`,
+};
 
 beforeEach(() => {
     mockDismiss.mockReset();
@@ -69,6 +91,10 @@ beforeEach(() => {
     mockGrant = null;
     mockPermission = 'none';
     mockPermissionGate = null;
+    mockStoredReminder = null;
+    mockLoadThrows = false;
+    mockEnable.mockReset();
+    mockEnable.mockResolvedValue(true);
 });
 
 /** The confirmation is up and the permission read behind it has landed. */
@@ -98,7 +124,11 @@ test('starts free Pro on arrival: no tap, no "Not now", the days, the date card 
     expect(screen.getByText('We show the price on Home')).toBeTruthy();
     expect(screen.queryByText('We remind you and show the price')).toBeNull();
     expect(screen.getByText('Pro ends. Nothing is charged. Your records stay.')).toBeTruthy();
-    expect(screen.getByTestId('access-start-reminder').props.children).toBe("Tap Let's go to get a reminder on Tue 3 Nov.");
+    // G-a: the evening check-in is on the line BEFORE the tap, with its time.
+    expect(screen.getByTestId('access-start-reminder').props.children).toBe(WITH_CHECK_IN.undecided);
+    // G-d: the included rows use words a new user knows (no Atlas or Solon).
+    expect(screen.getByText('Ask Stash AI about your money, by chat or call, and get a weekly recap')).toBeTruthy();
+    expect(screen.queryByText(/Atlas|Solon/)).toBeNull();
     expect(screen.queryByText('Not now')).toBeNull();
     expect(screen.queryByText(/£/)).toBeNull();
     // The fair-use line and the boxed "When it ends" panel moved off this screen.
@@ -155,16 +185,16 @@ describe('the reminder line follows the notification permission', () => {
         mockPermission = 'none';
         render(<StartAccessScreen />);
         await started();
-        expect(screen.getByTestId('access-start-reminder').props.children).toBe("Tap Let's go to get a reminder on Tue 3 Nov.");
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe(WITH_CHECK_IN.undecided);
         expect(screen.queryByText(/We'll remind you/)).toBeNull();
     });
 
-    test.each(['full', 'quiet'])('notifications on (%s): "We\'ll remind you on <date>." and the timeline says so', async permission => {
+    test.each(['full', 'quiet'])('notifications on (%s): "We\'ll remind you on <date>, and check in each evening at <time>." and the timeline says so', async permission => {
         startOk();
         mockPermission = permission;
         render(<StartAccessScreen />);
         await started();
-        expect(screen.getByTestId('access-start-reminder').props.children).toBe("We'll remind you on Tue 3 Nov.");
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe(WITH_CHECK_IN.granted);
         expect(screen.getByText('We remind you and show the price')).toBeTruthy();
     });
 
@@ -188,7 +218,7 @@ describe('the reminder line follows the notification permission', () => {
         expect(screen.queryByTestId('access-start-reminder')).toBeNull();
         expect(screen.queryByText('We remind you and show the price')).toBeNull();
         await act(async () => { release(); });
-        expect(screen.getByTestId('access-start-reminder').props.children).toBe("We'll remind you on Tue 3 Nov.");
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe(WITH_CHECK_IN.granted);
     });
 });
 
@@ -350,5 +380,179 @@ describe('the 8 s deadline', () => {
         view.rerender(<StartAccessScreen />);
         await act(async () => {});
         expect(screen.getByTestId('access-start-started')).toBeTruthy();
+    });
+});
+
+// G-a: between day 1 and day 11 a person who logged nothing has no reason to reopen the app, so "Let's go" also sets
+// the daily logging reminder at 20:30. The line above the button promises it first; nothing is set that was not promised.
+describe('G-a the evening check-in', () => {
+    const NO_CHECK_IN = { undecided: "Tap Let's go to get a reminder on Tue 3 Nov.", granted: "We'll remind you on Tue 3 Nov." };
+
+    test('undecided: the line promises it, "Let\'s go" asks the OS, then sets the daily reminder at 20:30 and schedules the rest', async () => {
+        startOk();
+        mockRequest.mockResolvedValue('full');
+        render(<StartAccessScreen />);
+        await started();
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe(WITH_CHECK_IN.undecided);
+        fireEvent.press(screen.getByText("Let's go"));
+        await waitFor(() => expect(mockDismiss).toHaveBeenCalled());
+        expect(mockEnable).toHaveBeenCalledTimes(1);
+        expect(mockEnable).toHaveBeenCalledWith('user-1', { hour: 20, minute: 30 }, { source: 'access_notice_default' });
+        // The OS question comes first, the check-in after it, the dated reminders last.
+        expect(mockRequest.mock.invocationCallOrder[0]).toBeLessThan(mockEnable.mock.invocationCallOrder[0]);
+        expect(mockEnable.mock.invocationCallOrder[0]).toBeLessThan(mockSync.mock.invocationCallOrder[0]);
+    });
+
+    test.each(['full', 'quiet'])('already granted (%s): no second prompt, the check-in is set', async permission => {
+        startOk();
+        mockPermission = permission;
+        render(<StartAccessScreen />);
+        await started();
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe(WITH_CHECK_IN.granted);
+        fireEvent.press(screen.getByText("Let's go"));
+        await waitFor(() => expect(mockDismiss).toHaveBeenCalled());
+        expect(mockRequest).not.toHaveBeenCalled();
+        expect(mockEnable).toHaveBeenCalledTimes(1);
+        expect(mockEnable).toHaveBeenCalledWith('user-1', { hour: 20, minute: 30 }, { source: 'access_notice_default' });
+    });
+
+    test('the OS answer is no: nothing is set, the person still leaves, the Home fallback line is the one that was shown', async () => {
+        startOk();
+        mockRequest.mockResolvedValue('denied');
+        render(<StartAccessScreen />);
+        await started();
+        fireEvent.press(screen.getByText("Let's go"));
+        await waitFor(() => expect(mockDismiss).toHaveBeenCalled());
+        expect(mockEnable).not.toHaveBeenCalled();
+        expect(mockSync).toHaveBeenCalledTimes(1);
+    });
+
+    test('permission already refused: the copy is the old one, and nothing is set', async () => {
+        startOk();
+        mockPermission = 'denied';
+        render(<StartAccessScreen />);
+        await started();
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe("We'll show a reminder on Home on Tue 3 Nov.");
+        fireEvent.press(screen.getByText("Let's go"));
+        await waitFor(() => expect(mockDismiss).toHaveBeenCalled());
+        expect(mockEnable).not.toHaveBeenCalled();
+    });
+
+    test.each([
+        ['on', { enabled: true, hour: 7, minute: 15 }],
+        ['turned off on purpose', { enabled: false, hour: 20, minute: 30 }],
+    ])('a reminder the person already has (%s) is never overwritten, and the line makes no check-in promise', async (_name, stored) => {
+        mockStoredReminder = stored;
+        startOk();
+        mockPermission = 'none';
+        mockRequest.mockResolvedValue('full');
+        render(<StartAccessScreen />);
+        await started();
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe(NO_CHECK_IN.undecided);
+        fireEvent.press(screen.getByText("Let's go"));
+        await waitFor(() => expect(mockDismiss).toHaveBeenCalled());
+        expect(mockRequest).toHaveBeenCalledTimes(1);
+        expect(mockEnable).not.toHaveBeenCalled();
+        expect(mockSync).toHaveBeenCalledTimes(1);
+    });
+
+    test('with notifications already on and a reminder of their own, the line is the old one and leaving by swipe-down sets nothing', async () => {
+        mockStoredReminder = { enabled: true, hour: 7, minute: 15 };
+        startOk();
+        mockPermission = 'full';
+        const view = render(<StartAccessScreen />);
+        await started();
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe(NO_CHECK_IN.granted);
+        view.unmount();
+        expect(mockEnable).not.toHaveBeenCalled();
+    });
+
+    test('an unreadable reminder record counts as "has one": no check-in is promised or set, and the person still leaves', async () => {
+        mockLoadThrows = true;
+        startOk();
+        mockPermission = 'none';
+        mockRequest.mockResolvedValue('full');
+        render(<StartAccessScreen />);
+        await started();
+        expect(screen.getByTestId('access-start-reminder').props.children).toBe(NO_CHECK_IN.undecided);
+        fireEvent.press(screen.getByText("Let's go"));
+        await waitFor(() => expect(mockDismiss).toHaveBeenCalled());
+        expect(mockEnable).not.toHaveBeenCalled();
+    });
+
+    test('leaving by swipe-down with permission already granted still sets the promised check-in (once, without asking the OS)', async () => {
+        startOk();
+        mockPermission = 'full';
+        const view = render(<StartAccessScreen />);
+        await started();
+        view.unmount();
+        await waitFor(() => expect(mockEnable).toHaveBeenCalledTimes(1));
+        expect(mockEnable).toHaveBeenCalledWith('user-1', { hour: 20, minute: 30 }, { source: 'access_notice_default' });
+        expect(mockRequest).not.toHaveBeenCalled();
+    });
+
+    test('leaving by swipe-down while the permission is undecided sets nothing (leaving never asks)', async () => {
+        startOk();
+        mockPermission = 'none';
+        const view = render(<StartAccessScreen />);
+        await started();
+        view.unmount();
+        expect(mockEnable).not.toHaveBeenCalled();
+        expect(mockRequest).not.toHaveBeenCalled();
+    });
+
+    test('"Let\'s go" sets it once; the screen closing afterwards does not set it a second time', async () => {
+        startOk();
+        mockPermission = 'full';
+        const view = render(<StartAccessScreen />);
+        await started();
+        fireEvent.press(screen.getByText("Let's go"));
+        await waitFor(() => expect(mockDismiss).toHaveBeenCalled());
+        view.unmount();
+        expect(mockEnable).toHaveBeenCalledTimes(1);
+    });
+
+    test('a grant too short for a dated price step has no reminder line, so no check-in is promised or set', async () => {
+        mockPrepare.mockResolvedValue(member);
+        mockStart.mockResolvedValue({ ok: true, status: 'started', state: { ...member, grant: { id: 'g3', startedAt: START, endsAt: START + 72 * 3_600_000 } } });
+        mockPermission = 'full';
+        render(<StartAccessScreen />);
+        await started();
+        expect(screen.queryByTestId('access-start-reminder')).toBeNull();
+        fireEvent.press(screen.getByText("Let's go"));
+        await waitFor(() => expect(mockDismiss).toHaveBeenCalled());
+        expect(mockEnable).not.toHaveBeenCalled();
+    });
+
+    test('a check-in that cannot be scheduled never traps the person: they leave, and the Pro reminders still sync', async () => {
+        startOk();
+        mockPermission = 'full';
+        mockEnable.mockRejectedValue(new Error('no notification module'));
+        render(<StartAccessScreen />);
+        await started();
+        fireEvent.press(screen.getByText("Let's go"));
+        await waitFor(() => expect(mockDismiss).toHaveBeenCalled());
+        expect(mockSync).toHaveBeenCalledTimes(1);
+    });
+
+    test(`a check-in that never answers is waited for ${CHECK_IN_DEADLINE_MS} ms, then "Let's go" leaves anyway`, async () => {
+        startOk();
+        mockPermission = 'full';
+        mockEnable.mockReturnValue(new Promise(() => {}));
+        render(<StartAccessScreen />);
+        await started();
+        jest.useFakeTimers();
+        try {
+            fireEvent.press(screen.getByText("Let's go"));
+            await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+            expect(mockDismiss).not.toHaveBeenCalled();
+            await act(async () => { jest.advanceTimersByTime(CHECK_IN_DEADLINE_MS + 50); await Promise.resolve(); await Promise.resolve(); });
+            await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+            expect(mockDismiss).toHaveBeenCalled();
+            expect(mockSync).toHaveBeenCalledTimes(1);
+        } finally {
+            jest.clearAllTimers();
+            jest.useRealTimers();
+        }
     });
 });

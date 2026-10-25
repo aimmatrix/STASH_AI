@@ -140,10 +140,20 @@ export function accessPersonalLine(f: AccessRecapFacts | null): string | null {
     return translateUiString('Your plan is set up.');
 }
 
+/**
+ * The span every access recap counts over: the grant's start to now, or to its end once it is over. The expiry
+ * screen, the membership screen in the last 3 days, the recap screen and the Home banner's personal line all read
+ * it from here, so the same records give the same numbers on each (G-i).
+ */
+export function accessRecapWindow(grant: AccessGrant, now: number): { from: number; to: number } {
+    return { from: grant.startedAt, to: Math.min(now, grant.endsAt) };
+}
+
 /** Count the person's own records inside the grant window. Missing tables/columns count as 0. */
 export async function loadAccessRecapFacts(userId: string, grant: AccessGrant, now: number): Promise<AccessRecapFacts> {
-    const from = new Date(grant.startedAt).toISOString();
-    const to = new Date(Math.min(now, grant.endsAt)).toISOString();
+    const span = accessRecapWindow(grant, now);
+    const from = new Date(span.from).toISOString();
+    const to = new Date(span.to).toISOString();
     const count = async (table: string, filter?: (q: any) => any): Promise<number> => {
         try {
             let q: any = supabase.from(table).select('*', { count: 'exact', head: true }).eq('user_id', userId)

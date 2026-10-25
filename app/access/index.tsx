@@ -407,7 +407,7 @@ export default function AccessScreen() {
                             </>
                         )}
                         {!expired ? (
-                            <Text style={base.afterNote}>{t("Subscribing now starts your paid month today. Your remaining free days aren't added on.")}</Text>
+                            <Text style={base.afterNote}>{t("If you subscribe now, your paid month starts today.")}</Text>
                         ) : null}
                     </View>
                 ) : null}

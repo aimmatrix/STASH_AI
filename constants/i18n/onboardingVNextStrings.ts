@@ -12,7 +12,8 @@
 // Free-Pro perk, the under-13 note), PlanOnboardingFlow.tsx (vNext statement
 // lines), lib/plan/planBills.ts, lib/plan/existingAccountNotice.ts (the line
 // Home shows once to an existing account), components/plan/FirstMoneyActionCard.tsx,
-// components/plan/ReminderChoiceSheet.tsx, components/plan/PlanHomeRow.tsx and
+// components/plan/ReminderChoiceSheet.tsx, components/plan/PlanHomeRow.tsx,
+// lib/plan/firstUseSource.ts (the "How did you hear about Stash?" chips) and
 // app/scan-expenses.tsx.
 //
 // English-source-keyed like every other module (see autoStrings.ts for the
@@ -207,6 +208,15 @@ export const ONBOARDING_VNEXT_UI_STRINGS = [
     "After that, everything you added stays yours to see and export.",
     "You can't create an account yet. Your plan stays on this phone.",
     "You already have a Stash account, so we kept your existing plan.",
+    // Home's first-use card: the existing daily check-in line and the one-time "How did you hear about Stash?" row.
+    // "A friend", "Other", "Skip" and "Change" are generic and not repeated here.
+    "Daily check-in at {time}",
+    "Change daily check-in time",
+    "How did you hear about Stash?",
+    "App Store search",
+    "AI assistant",
+    "TikTok",
+    "Instagram",
 ] as const;
 
 export const ONBOARDING_VNEXT_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
@@ -393,6 +403,13 @@ export const ONBOARDING_VNEXT_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "After that, everything you added stays yours to see and export.": "بعد ذلك، يبقى كل ما أضفته متاحًا لك لتراه وتصدّره.",
         "You can't create an account yet. Your plan stays on this phone.": "لا يمكنك إنشاء حساب بعد. تبقى خطتك على هذا الهاتف.",
         "You already have a Stash account, so we kept your existing plan.": "لديك حساب Stash بالفعل، لذا أبقينا على خطتك الحالية.",
+        "Daily check-in at {time}": "المتابعة اليومية في {time}",
+        "Change daily check-in time": "تغيير وقت المتابعة اليومية",
+        "How did you hear about Stash?": "كيف سمعت عن Stash؟",
+        "App Store search": "البحث في App Store",
+        "AI assistant": "مساعد ذكاء اصطناعي",
+        "TikTok": "TikTok",
+        "Instagram": "Instagram",
     },
     de: {
         "Know what you can spend.": "Wisse, was du ausgeben kannst.",
@@ -577,6 +594,13 @@ export const ONBOARDING_VNEXT_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "After that, everything you added stays yours to see and export.": "Danach bleibt alles, was du hinzugefügt hast, weiter für dich sichtbar und exportierbar.",
         "You can't create an account yet. Your plan stays on this phone.": "Du kannst noch kein Konto erstellen. Dein Plan bleibt auf diesem Handy.",
         "You already have a Stash account, so we kept your existing plan.": "Du hast bereits ein Stash-Konto, deshalb haben wir deinen bestehenden Plan behalten.",
+        "Daily check-in at {time}": "Täglicher Check-in um {time}",
+        "Change daily check-in time": "Zeit des täglichen Check-ins ändern",
+        "How did you hear about Stash?": "Wie hast du von Stash erfahren?",
+        "App Store search": "Suche im App Store",
+        "AI assistant": "KI-Assistent",
+        "TikTok": "TikTok",
+        "Instagram": "Instagram",
     },
     fr: {
         "Know what you can spend.": "Sache ce que tu peux dépenser.",
@@ -761,6 +785,13 @@ export const ONBOARDING_VNEXT_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "After that, everything you added stays yours to see and export.": "Ensuite, tout ce que tu as ajouté reste à toi : tu peux le voir et l’exporter.",
         "You can't create an account yet. Your plan stays on this phone.": "Tu ne peux pas encore créer de compte. Ton plan reste sur ce téléphone.",
         "You already have a Stash account, so we kept your existing plan.": "Tu as déjà un compte Stash, donc on a gardé ton plan existant.",
+        "Daily check-in at {time}": "Point quotidien à {time}",
+        "Change daily check-in time": "Modifier l'heure du point quotidien",
+        "How did you hear about Stash?": "Comment as-tu entendu parler de Stash ?",
+        "App Store search": "Recherche dans l'App Store",
+        "AI assistant": "Assistant IA",
+        "TikTok": "TikTok",
+        "Instagram": "Instagram",
     },
     es: {
         "Know what you can spend.": "Sabe cuánto puedes gastar.",
@@ -945,6 +976,13 @@ export const ONBOARDING_VNEXT_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "After that, everything you added stays yours to see and export.": "Después, todo lo que añadiste sigue siendo tuyo para ver y exportar.",
         "You can't create an account yet. Your plan stays on this phone.": "Todavía no puedes crear una cuenta. Tu plan se queda en este teléfono.",
         "You already have a Stash account, so we kept your existing plan.": "Ya tienes una cuenta de Stash, así que mantuvimos tu plan actual.",
+        "Daily check-in at {time}": "Registro diario a las {time}",
+        "Change daily check-in time": "Cambiar la hora del registro diario",
+        "How did you hear about Stash?": "¿Cómo conociste Stash?",
+        "App Store search": "Búsqueda en el App Store",
+        "AI assistant": "Asistente de IA",
+        "TikTok": "TikTok",
+        "Instagram": "Instagram",
     },
     it: {
         "Know what you can spend.": "Sappi quanto puoi spendere.",
@@ -1129,6 +1167,13 @@ export const ONBOARDING_VNEXT_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "After that, everything you added stays yours to see and export.": "Dopo, tutto ciò che hai aggiunto resta tuo da vedere ed esportare.",
         "You can't create an account yet. Your plan stays on this phone.": "Per ora non puoi creare un account. Il tuo piano resta su questo telefono.",
         "You already have a Stash account, so we kept your existing plan.": "Hai già un account Stash, quindi abbiamo mantenuto il tuo piano attuale.",
+        "Daily check-in at {time}": "Check-in quotidiano alle {time}",
+        "Change daily check-in time": "Cambia l'orario del check-in quotidiano",
+        "How did you hear about Stash?": "Come hai conosciuto Stash?",
+        "App Store search": "Ricerca nell'App Store",
+        "AI assistant": "Assistente IA",
+        "TikTok": "TikTok",
+        "Instagram": "Instagram",
     },
     nl: {
         "Know what you can spend.": "Weet wat je kunt uitgeven.",
@@ -1313,6 +1358,13 @@ export const ONBOARDING_VNEXT_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "After that, everything you added stays yours to see and export.": "Daarna blijft alles wat je hebt toegevoegd van jou, om te bekijken en te exporteren.",
         "You can't create an account yet. Your plan stays on this phone.": "Je kunt nog geen account maken. Je plan blijft op deze telefoon.",
         "You already have a Stash account, so we kept your existing plan.": "Je hebt al een Stash-account, dus we hebben je bestaande plan bewaard.",
+        "Daily check-in at {time}": "Dagelijkse check-in om {time}",
+        "Change daily check-in time": "Tijd van de dagelijkse check-in wijzigen",
+        "How did you hear about Stash?": "Hoe heb je van Stash gehoord?",
+        "App Store search": "Zoeken in de App Store",
+        "AI assistant": "AI-assistent",
+        "TikTok": "TikTok",
+        "Instagram": "Instagram",
     },
     tr: {
         "Know what you can spend.": "Ne kadar harcayabileceğini bil.",
@@ -1497,5 +1549,12 @@ export const ONBOARDING_VNEXT_TRANSLATIONS: Partial<Record<LanguageCode, Record<
         "After that, everything you added stays yours to see and export.": "Sonrasında eklediğin her şey senin kalır; görebilir ve dışa aktarabilirsin.",
         "You can't create an account yet. Your plan stays on this phone.": "Henüz hesap oluşturamazsın. Planın bu telefonda kalır.",
         "You already have a Stash account, so we kept your existing plan.": "Zaten bir Stash hesabın var, bu yüzden mevcut planını koruduk.",
+        "Daily check-in at {time}": "Günlük kontrol, saat {time}",
+        "Change daily check-in time": "Günlük kontrol saatini değiştir",
+        "How did you hear about Stash?": "Stash’i nereden duydun?",
+        "App Store search": "App Store’da arama",
+        "AI assistant": "Yapay zeka asistanı",
+        "TikTok": "TikTok",
+        "Instagram": "Instagram",
     },
 };

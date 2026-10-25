@@ -2,10 +2,10 @@
 //
 // Home's one persistent, labelled action for daily logging: the floating "Add expense"
 // button at the bottom right. It is not drawn in dashboard edit mode (Home draws its own
-// edit chrome there) and not while the vNext first-use card is on screen: that card offers
-// both ways to add spending itself (Scan bank screenshot, "Enter an expense instead"), and
-// the button used to sit on top of its filled button and its links
-// (lib/plan/firstUseCard.ts holds the rule).
+// edit chrome there) and not while the vNext first-use card is on screen, in any mode: the
+// button used to sit on top of the card's buttons, links and source chips, so every mode of
+// the card has its own expense entry (a button, or the quiet "Add an expense" link in the
+// morning and done modes). lib/plan/firstUseCard.ts holds the rule.
 //
 // Position: bottom 30, 56pt tall, so it occupies 30-86pt above the tab bar. Home's scroll
 // content keeps 100pt (124pt on focused Home) of bottom padding, which clears it.
@@ -14,6 +14,7 @@ import * as Haptics from 'expo-haptics';
 import { Plus } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet } from 'react-native';
+import type { FirstUseMode } from '../../hooks/useFirstUse';
 import { floatingAddExpenseRenders } from '../../lib/plan/firstUseCard';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
@@ -21,15 +22,15 @@ import { Text } from '../Text';
 export interface HomeAddExpenseFabProps {
     /** Dashboard edit mode. Omitted: not editing. */
     editMode?: boolean;
-    /** The first-use card is on screen (lib/plan/firstUseCard.ts firstUseCardRenders). Omitted: it is not. */
-    firstUseCardShown?: boolean;
+    /** The first-use card's mode while the card is on screen (lib/plan/firstUseCard.ts firstUseCardRenders). Omitted or null: it is not, and the button is drawn. */
+    firstUseCardMode?: FirstUseMode | null;
     onPress: () => void;
     /** PostHog autocapture label; the offline fallback screen uses its own. */
     phLabel?: string;
 }
 
-export function HomeAddExpenseFab({ editMode = false, firstUseCardShown = false, onPress, phLabel = 'home.add-expense' }: HomeAddExpenseFabProps) {
-    if (!floatingAddExpenseRenders({ editMode, firstUseCardShown })) return null;
+export function HomeAddExpenseFab({ editMode = false, firstUseCardMode = null, onPress, phLabel = 'home.add-expense' }: HomeAddExpenseFabProps) {
+    if (!floatingAddExpenseRenders({ editMode, firstUseCardMode })) return null;
     return (
         <Pressable
             ph-label={phLabel}

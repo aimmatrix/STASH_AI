@@ -26,10 +26,12 @@
 // paywall to someone who is about to be offered free Pro (F15).
 //
 // A read never overwrites a newer write (F5): prepareOffer and start bump a
-// write sequence when they apply their answer, and a read that began before the
-// latest write drops its result. A purchase or redemption that lands while a read
-// is already under way chains one more read after it, since that read may
-// predate the change.
+// write sequence when they apply the server's answer (not one read back from the
+// cache when the call failed), and a read that began before the latest write drops
+// its result. A purchase or redemption that lands while a read is already under
+// way chains one more read after it, since that read may predate the change.
+// prepareOffer and start also check, after each await, that the signed-in account
+// is still the one they began for; if not, the answer is dropped (R8).
 
 import { router, type Href } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -379,13 +381,20 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         // A new attempt: the fallback card waits for its outcome.
         setStartFailed(false);
         const fresh = await loadStorefrontHint().catch((): StorefrontHint => storefrontRef.current);
+        // The account changed while the store was asked: nothing below is for this one (R8).
+        if (userIdRef.current !== userId) return null;
         const hint = reuseLastGoodHint(fresh, lastGoodHintRef.current);
         if (hint.currency) lastGoodHintRef.current = hint;
         setStorefront(hint);
         const res = await prepareAccessOffer(userId, hint);
+        if (userIdRef.current !== userId) return null;
         if (res.ok) {
-            writeSeqRef.current += 1;
-            lastWriteStateRef.current = res.state;
+            // Only the server's own answer is a write. One read from this device's cache (the call failed
+            // and the last good answer stood in) must not make a read that is still in flight look stale (R7).
+            if (!res.fromCache) {
+                writeSeqRef.current += 1;
+                lastWriteStateRef.current = res.state;
+            }
             apply(res.state, res.fetchedAtMono, res.fromCache);
             return res.state;
         }
@@ -404,6 +413,9 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
             return { ok: true, status: 'started', state: st, fetchedAtMono: mono };
         }
         const res = await startAccessPeriod(userId);
+        // The account changed while the start was in flight: its answer is not for this one (R8). The
+        // result handed back is the neutral failure, never a "started" for someone who did not start.
+        if (userIdRef.current !== userId) return { ok: false, status: 'error', state: null };
         if (res.ok) {
             writeSeqRef.current += 1;
             lastWriteStateRef.current = res.state;
@@ -505,7 +517,9 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         if (!enabled) return;
         setAccessGateRegistry({
             door: kind => capabilities[kind],
-            redirectsPaywall: () => isPilotPhase(phase) && phase !== 'eligible',
+            // One predicate for both ways a Pro door reaches the pilot (this, and settle below): openFor already
+            // sends an eligible account to the start screen, so it is a pilot phase for the door too (R6).
+            redirectsPaywall: () => isPilotPhase(phase),
             openFor: trigger => {
                 if (phase === 'not_started' || phase === 'eligible') openStart(trigger);
                 else openSubscribe(trigger);

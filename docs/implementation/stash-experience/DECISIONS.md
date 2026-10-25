@@ -251,8 +251,12 @@ Format: question → evidence → chosen behaviour → rejected alternative → 
   undetermined "Tap Let's go to get a reminder on {date}.", denied "We'll show a reminder on Home on {date}.".
   Swipe-down runs the same scheduling without a prompt.
 - **Reminders.** end − 3 d "Your free Stash Pro ends {weekday}", end − 24 h "Free Stash Pro ends {weekday} at
-  {time}", end "Your free Stash Pro has ended" — no amounts on the lock screen; quiet hours 21:00–09:00 local move the
-  first two to 19:00 the evening before and the last to 09:00.
+  {time}", end "Your free Stash Pro has ended" — no amounts on the lock screen; quiet hours 21:00–09:00 local move
+  the end − 3 d note LATER to the next 09:00 (earlier would open /access before the price shows at end − 72 h), the
+  end − 24 h note EARLIER to 19:00 the evening before, and the end note LATER to 09:00. A moved-earlier note whose new
+  time has passed while its own time is still ahead falls forward to a minute from now (or the next 09:00) instead of
+  being dropped. The day-7 "first week" note stays generic: a daily number is money (nothing names money on the lock
+  screen), is not known where reminders are scheduled, and would be a week old when read.
 - **Why.** Without permission the pilot's only reminder was the Home banner; vNext had removed the sign-up reminder
   step (gap audit O-G03). Competitors promise the reminder at the start (trial mechanics research).
 
@@ -279,6 +283,25 @@ Format: question → evidence → chosen behaviour → rejected alternative → 
 ## D24 — Home during the first days (25 Oct 2026)
 
 - The first-use card is held while the automatic start is armed, pending or failed (the start card is then the one
-  primary action) and appears once the grant is active or for accounts outside the pilot. The floating "Add expense"
-  hides while the first-use card is shown (the card offers both ways to add spending). After the first scan or
-  expense the card shows the daily number before and after.
+  primary action) and appears once the grant is active or for accounts outside the pilot. It sits directly under the
+  daily number so its action is visible on an iPhone SE. When the first expense moves the number only the ring
+  pulses (`numberPulseStyle` on the hero); the card is not inside the pulsing view.
+- Every card mode has its own way to add spending (scan / "Enter an expense instead" / "Add an expense"), and the
+  floating "Add expense" hides whenever the card shows, so Home always has exactly one way in and nothing overlaps.
+- After the first scan or expense the card shows the daily number before and after ("£170.00 → £165.00 a day"),
+  taken from the figure Home showed that day.
+
+## D25 — A default evening check-in and one source question (25 Oct 2026)
+
+- **Check-in.** When notification permission is granted from the start notice, Stash also sets the daily logging
+  reminder at 20:30 (unless one exists). The notice says so before the tap ("…and a daily check-in at 8:30 pm"); the
+  first-use card then shows "Daily check-in at 8:30 pm · Change" instead of asking. Analytics records it as a
+  default, not a user choice: `logging_reminder_set` carries `source: 'access_notice_default'` (not `settings`), and
+  the reminder is stored with that source until the person changes the time. **Why:** without a bank feed, non-loggers had no reason to reopen the app between day 1
+  and the day-11 price (final review: return triggers 4.5/10).
+- **Source.** After the first saved expense the done card asks once "How did you hear about Stash?" (chips + Skip),
+  recorded as `acquisition_source_answered` and per account on the device; the older dark-launched feedback prompt
+  (`account.discovery`) treats its discovery question as already asked when this one was answered or skipped. **Why:** 0 of 441 events carried a source (10 Oct audit).
+- **Not built (owner options):** a thin free lane or a one-time extension after expiry, yearly at the price moment,
+  service emails for the end reminders, a money-outcome line at the price moment, an in-context lock sheet
+  (`docs/verification/stash-journey-2026-10-25/FINAL-REVIEW.md`).

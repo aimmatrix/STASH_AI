@@ -5,13 +5,53 @@
  * "Add expense" button. Pure, so the one rule is written (and tested) once and Home
  * reads the same answer for both places.
  *
- * The card offers both ways to add spending itself (Scan bank screenshot, and
- * "Enter an expense instead"), in every mode: the task, the offline and no-scans
- * variants, the done state with its reminder question, and the morning reminder.
- * The floating button sits at the bottom right of the screen, exactly where the
- * card's buttons and links land on a new account's Home, so while the card is on
- * screen the button is not drawn at all (it came back as soon as the card is gone).
+ * The card sits directly under the daily number (Home passes it to PlanHomeRow, which
+ * draws it between the number's qualifier and "Improve your plan"), so on a small phone
+ * its title and button are on screen on arrival.
+ *
+ * The floating button and the card share the bottom right of the screen, and the button
+ * used to sit on top of the card's own buttons and links (and, in the done state, on the
+ * "How did you hear about Stash?" chips; on an iPhone SE, on the morning card's buttons).
+ * So the card carries its own way to add spending in EVERY mode, and the button is not
+ * drawn while the card is:
+ *   scan, checking      "Scan bank screenshot" (filled) and the quiet "Enter an expense instead";
+ *   manual_offline,
+ *   manual_no_scans     the outlined "Enter an expense";
+ *   morning, done       the quiet last-row link "Add an expense".
+ * All of them open the same expense form (Home's `onManual`). The map below is the
+ * single list of modes, typed over FirstUseMode so a new mode cannot be added without
+ * deciding this; __tests__/homeFirstUseFab.test.tsx renders the card in each mode and
+ * fails if a mode in the map has no button or link, or if the button and the card can
+ * be on screen together. Once the card is gone (answered, hidden, or past day 7) the
+ * button is back. Home's scroll padding (86pt button + air) stays for that case.
  */
+
+import type { FirstUseMode } from '../../hooks/useFirstUse';
+
+/**
+ * Every mode the card can draw, and whether the card in that mode has its own button or link for adding an expense.
+ * Typed as a Record over FirstUseMode: adding a mode is a compile error until it is listed here, and the drift test
+ * (__tests__/homeFirstUseFab.test.tsx) checks each `true` against what FirstMoneyActionCard really draws.
+ */
+const CARD_EXPENSE_ENTRY: Readonly<Record<FirstUseMode, boolean>> = {
+    scan: true,
+    checking: true,
+    manual_offline: true,
+    manual_no_scans: true,
+    morning: true,
+    done: true,
+};
+
+/** Every mode the first-use card can render. */
+export const FIRST_USE_CARD_MODES: readonly FirstUseMode[] = Object.keys(CARD_EXPENSE_ENTRY) as FirstUseMode[];
+
+/** Card modes that carry their own way to add an expense (Home hides the floating button there): all of them. */
+export const FIRST_USE_MODES_WITH_EXPENSE_ENTRY: readonly FirstUseMode[] = FIRST_USE_CARD_MODES.filter((mode) => CARD_EXPENSE_ENTRY[mode]);
+
+/** The card in `mode` has its own button or link for adding an expense. */
+export function firstUseCardOffersExpenseEntry(mode: FirstUseMode): boolean {
+    return CARD_EXPENSE_ENTRY[mode] === true;
+}
 
 export interface FirstUseCardInput {
     /** Dashboard edit mode: no automatic cards are drawn. */
@@ -31,7 +71,12 @@ export function firstUseCardRenders({ editMode, unavailableOnly, firstUseEligibl
     return !editMode && !unavailableOnly && firstUseEligible === true && (!focusedHome || slotWinner === 'first_money_action');
 }
 
-/** The floating Add expense button: never in edit mode (Home draws its own edit chrome), never over the first-use card. */
-export function floatingAddExpenseRenders({ editMode, firstUseCardShown }: { editMode: boolean; firstUseCardShown: boolean }): boolean {
-    return !editMode && !firstUseCardShown;
+/**
+ * The floating Add expense button: never in edit mode (Home draws its own edit chrome), and not while the first-use
+ * card is on screen (every mode of the card has its own expense entry). `firstUseCardMode` is the card's mode while
+ * the card is on screen, null when it is not (Home passes `firstUseCardShown ? firstUse.mode : null`). A mode that
+ * (in future) declared no entry would keep the button, so a person is never left without a way to add spending.
+ */
+export function floatingAddExpenseRenders({ editMode, firstUseCardMode }: { editMode: boolean; firstUseCardMode: FirstUseMode | null }): boolean {
+    return !editMode && !(firstUseCardMode !== null && firstUseCardOffersExpenseEntry(firstUseCardMode));
 }

@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Linking, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { PromoOfferRow } from './PromoOfferRow';
+import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
 import { PACKAGE_TYPE, PurchasesPackage, type SubscriptionOption } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -114,6 +115,26 @@ function purchaseContext(result: { isTrial?: boolean; periodType?: string; store
  * incoming presentation on iOS.
  */
 const PAYWALL_DISMISS_MS = 420;
+
+/**
+ * What the paywall shows while the free-Pro answer is still pending (F15): a small centred sheet with a
+ * spinner, never a price. In-tree (ScreenOverlay), not a transparent Modal: it opens by itself from anywhere,
+ * including over the launch screen, which is what orphans a native window (see components/ScreenOverlay.tsx).
+ * Android Back (or the screen reader's escape) cancels the wait and closes the paywall.
+ */
+function AccessHoldSheet({ onCancel }: { onCancel: () => void }) {
+    const label = translateUiString('Checking your free Pro…');
+    return (
+        <ScreenOverlay visible animationType="fade" onRequestClose={onCancel} style={holdStyles.scrim} testID="paywall-access-hold">
+            <View style={holdStyles.center}>
+                <View style={holdStyles.card} accessible accessibilityLiveRegion="polite" accessibilityLabel={label}>
+                    <ActivityIndicator color={accent.light} />
+                    <Text style={holdStyles.label} maxFontSizeMultiplier={1.6}>{label}</Text>
+                </View>
+            </View>
+        </ScreenOverlay>
+    );
+}
 
 interface ProPaywallModalProps {
     visible: boolean;
@@ -228,6 +249,52 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     // shows up as 'unspecified' in PostHog instead of a silent null.
     const eventTrigger = paywallTriggerOrUnspecified(trigger);
 
+    // ── The pilot's door ─────────────────────────────────────────────────────
+    // A pilot member is shown the cohort's own start / subscribe screen (one monthly membership, E04), never
+    // this multi-plan paywall, including where a screen mounts its own copy of it.
+    const redirectToAccess = visible && paywallRedirectsToAccess();
+    useEffect(() => {
+        if (!redirectToAccess) return;
+        openAccessFor(eventTrigger);
+        onClose();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [redirectToAccess]);
+
+    // While the free-Pro answer is still pending (the first read is running, or a "not decided yet"
+    // answer is being asked again) this paywall waits, at most four seconds, rather than showing a
+    // price to someone who is about to be offered 14 days free: it then opens the start / membership
+    // screen if the account is in the pilot, and this paywall if it is not (F15). While it waits it shows
+    // a small "Checking your free Pro…" sheet, not a blank.
+    const [accessHold, setAccessHold] = useState<'idle' | 'waiting' | 'released'>('idle');
+    const settlingRef = useRef(false);
+    // Which wait may still act. Closing, a new opening, cancelling and unmounting each bump it, so a late answer
+    // from an earlier wait never pushes the start screen over whatever the person is looking at now (R3).
+    const settleGenRef = useRef(0);
+    useEffect(() => {
+        if (!visible) { settleGenRef.current += 1; settlingRef.current = false; setAccessHold('idle'); return; }
+        if (settlingRef.current || accessHold === 'released') return;
+        if (!paywallAnswerPending()) { setAccessHold('released'); return; }
+        settlingRef.current = true;
+        setAccessHold('waiting');
+        const gen = ++settleGenRef.current;
+        void settlePaywallRedirect().then(redirect => {
+            if (gen !== settleGenRef.current) return; // closed, cancelled, reopened or unmounted while waiting
+            settlingRef.current = false;
+            if (redirect) { openAccessFor(eventTrigger); onClose(); } else setAccessHold('released');
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [visible, accessHold]);
+    useEffect(() => () => { settleGenRef.current += 1; }, []);
+    const cancelHold = () => {
+        settleGenRef.current += 1;
+        settlingRef.current = false;
+        onClose();
+    };
+    const holdForAccess = visible && !redirectToAccess && (accessHold === 'waiting' || (accessHold === 'idle' && paywallAnswerPending()));
+    // Only a paywall that is really on screen loads prices, counts as viewed and fades in (R5): not one that is
+    // waiting on the free-Pro answer, and not one that hands the person to the pilot's own screens.
+    const presenting = visible && !redirectToAccess && !holdForAccess;
+
     const fireViewedOnce = (
         arm: string | null,
         hasStudentPackage = false,
@@ -307,7 +374,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     };
 
     useEffect(() => {
-        if (visible) {
+        if (presenting) {
             viewedRef.current = false;
             setPromoShown(false);
             setOpenCount(c => c + 1);
@@ -331,14 +398,14 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         }
         return () => { offeringLoadRef.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [visible]);
+    }, [presenting]);
 
     // Animations
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(40)).current;
 
     useEffect(() => {
-        if (visible) {
+        if (presenting) {
             fadeAnim.setValue(0);
             slideAnim.setValue(40);
 
@@ -353,7 +420,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             slideAnim.stopAnimation();
         };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [visible]);
+    }, [presenting]);
 
     // The Family plan was removed 2026-09-28 (owner decision: the lineup is
     // monthly, yearly and the student plans), so every package is individual.
@@ -624,38 +691,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         setTimeout(() => router.push('/student-verification'), PAYWALL_DISMISS_MS);
     };
 
-    // Seven-day access pilot: a member is shown the cohort's own start /
-    // subscribe screen (one monthly membership, E04), never this multi-plan
-    // paywall — including where a screen mounts its own copy of it.
-    const redirectToAccess = visible && paywallRedirectsToAccess();
-    useEffect(() => {
-        if (!redirectToAccess) return;
-        openAccessFor(eventTrigger);
-        onClose();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [redirectToAccess]);
-
-    // While the free-Pro answer is still pending (the first read is running, or a "not decided yet"
-    // answer is being asked again) this paywall waits, at most four seconds, rather than showing a
-    // price to someone who is about to be offered 14 days free: it then opens the start / membership
-    // screen if the account is in the pilot, and this paywall if it is not (F15).
-    const [accessHold, setAccessHold] = useState<'idle' | 'waiting' | 'released'>('idle');
-    const settlingRef = useRef(false);
-    useEffect(() => {
-        if (!visible) { settlingRef.current = false; setAccessHold('idle'); return; }
-        if (settlingRef.current || accessHold === 'released') return;
-        if (!paywallAnswerPending()) { setAccessHold('released'); return; }
-        settlingRef.current = true;
-        setAccessHold('waiting');
-        void settlePaywallRedirect().then(redirect => {
-            if (!settlingRef.current) return; // closed while waiting
-            settlingRef.current = false;
-            if (redirect) { openAccessFor(eventTrigger); onClose(); } else setAccessHold('released');
-        });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [visible, accessHold]);
-    const holdForAccess = visible && !redirectToAccess && (accessHold === 'waiting' || (accessHold === 'idle' && paywallAnswerPending()));
-    if (redirectToAccess || holdForAccess) return null;
+    if (redirectToAccess) return null;
+    if (holdForAccess) return <AccessHoldSheet onCancel={cancelHold} />;
 
     return (
         <Modal
@@ -1330,5 +1367,30 @@ const styles = StyleSheet.create({
     legalDot: {
         fontSize: 12,
         color: text.weekday,
+    },
+});
+
+/** The "Checking your free Pro…" sheet shown while the paywall waits on the pilot answer. */
+const holdStyles = StyleSheet.create({
+    scrim: { backgroundColor: 'rgba(3,7,14,0.6)' },
+    center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 },
+    card: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingVertical: 16,
+        paddingHorizontal: 20,
+        backgroundColor: surface.card,
+        borderRadius: radius.panel,
+        borderWidth: 1,
+        borderColor: border.hairline,
+    },
+    label: {
+        flexShrink: 1,
+        fontSize: 15,
+        lineHeight: 21,
+        fontWeight: '600',
+        color: text.primary,
+        fontFamily: 'Inter_600SemiBold',
     },
 });

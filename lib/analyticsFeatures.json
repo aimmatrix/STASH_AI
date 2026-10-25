@@ -335,6 +335,7 @@
     "feedback_prompt_shown": "surveys",
     "feedback_prompt_answered": "surveys",
     "feedback_prompt_dismissed": "surveys",
+    "acquisition_source_answered": "surveys",
     "uk_tax_card_hidden": "tax",
     "checkin_advised": "checkins",
     "checkin_answered": "checkins",

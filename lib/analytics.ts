@@ -9,6 +9,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CATEGORY_NAMES } from '../constants/Categories';
 import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import type { NotificationPermissionState } from './notificationPermission';
+import type { LoggingReminderSource } from './loggingReminder';
 import type { CheckInSource } from './balanceCheckIn';
 import type { MERCHANT_NUDGE_INTENT_ID } from './insightActions';
 import { noteAnalyticsEvent } from './analyticsBus';
@@ -1241,8 +1242,10 @@ export const Analytics = {
     track('lifecycle_push_tapped', props),
 
   // Reminders and notification permission (UK activation, 2026-09-23).
-  // `state` is the NotificationPermissionState after the change.
-  loggingReminderSet: (props: { enabled: boolean; source: 'default' | 'settings'; state: NotificationPermissionState }) =>
+  // `state` is the NotificationPermissionState after the change. `source`: 'default' is the sign-up default,
+  // 'settings' a choice the person made, 'access_notice_default' the daily check-in the start notice sets on
+  // "Let's go" (added 2026-10-25; keep it out of any count of reminder choices).
+  loggingReminderSet: (props: { enabled: boolean; source: LoggingReminderSource; state: NotificationPermissionState }) =>
     track('logging_reminder_set', props),
   // Balance check-in (2026-09-27): the daily habit is typing the balance the
   // bank app shows. `direction` is how it moved against what we tracked.

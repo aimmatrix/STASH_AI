@@ -38,6 +38,19 @@ simulators. **Delete the worktree's `.env` before any `ota:prepare`, `ota:publis
 | Recap | Opens 72 h before the end, lists what the person did | i17-14 |
 | Expired (real data, enforcement on) | Banner "Your free Pro has ended. No payment was taken. Your records are still here."; expiry screen with Always free / Needs Stash Pro lists and one Subscribe button | i17-16, i17-17 |
 
+## Final pass after the last review (iPhone SE, third local account)
+
+| Check | Result | Evidence |
+|---|---|---|
+| Save screen on SE | Summary on one line ("£111.70 a day until 6 Nov"), perk, Apple / Google / email and the full consent line above the fold | se-12 |
+| Money field on SE | £1,340.50 shows in full (the size steps down to fit) | (fixer checked on SE; tests) |
+| Notice copy | "Ask Stash AI about your money, by chat or call, and get a weekly recap"; "Tap Let's go to get a reminder on Thu 5 Nov and a daily check-in at 20:30." | se-13 |
+| Day-1 Home on SE | The first-use card sits directly under the number, its button visible on arrival; no floating button over it | se-14 |
+| First expense | "1 expense saved." (one success row), "£111.70 → £110.67 a day" (correct), the one-tap source question, "Daily check-in at 20:30 · Change", "Add an expense" | se-15 |
+| Source answer | Tapping "A friend" records it once and the row disappears | se-16 |
+
+Full jest after the last commit: 1,091 suites pass; only `storeBilledI18n` fails (it also fails on untouched main). tsc clean.
+
 ## Found on the device and fixed in this branch
 
 1. The floating Add expense covered the first-use card's buttons (fixed: hidden while the card shows).

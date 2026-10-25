@@ -133,8 +133,9 @@ const styles = StyleSheet.create({
     weekday: { fontSize: 13, color: textToken.secondary },
     // Every disc carries the same transparent ring width, so today's ring never shifts a number.
     disc: { minWidth: 44, minHeight: 44, borderRadius: 22, padding: 2, borderWidth: 1.5, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
-    // Today, when it is not the chosen day: a faint ring (the cell itself stays disabled).
-    discToday: { borderColor: border.accent },
+    // Today, when it is not the chosen day: a 1.5pt accent.deep ring, 5:1 on the card (the old border.accent was a 16% wash,
+    // about 1.3:1, so today was effectively unmarked). The cell itself stays disabled.
+    discToday: { borderColor: accent.deep },
     discChosen: { backgroundColor: accent.base },
     onChosen: { color: accent.onAccent, fontWeight: '700' },
     // Still clearly "not available", but readable (2.9:1 on the card, up from 1.9:1).

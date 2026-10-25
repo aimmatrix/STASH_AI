@@ -53,6 +53,15 @@ const contrast = (a: string, b: string): number => {
     return (hi + 0.05) / (lo + 0.05);
 };
 
+/** A #rrggbb or rgba(r,g,b,a) colour as the #rrggbb it shows once painted over an opaque #rrggbb background. */
+const paintedOver = (color: string, background: string): string => {
+    const m = /^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/.exec(color);
+    if (!m) return color;
+    const alpha = Number(m[4]);
+    const mixed = [1, 3, 5].map((i, k) => Math.round(Number(m[k + 1]) * alpha + parseInt(background.slice(i, i + 2), 16) * (1 - alpha)));
+    return `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+};
+
 beforeEach(() => { jest.clearAllMocks(); });
 
 /* -------------------------------------------------------------------- Welcome */
@@ -1100,20 +1109,33 @@ describe('Calendars match: the due-date sheet and the payday calendar draw days 
         expect(disc.borderRadius).toBe((disc.width as number) / 2);
     });
 
-    it('due-date sheet: today is a faint ring when it is not the chosen day, and nothing else is ringed', () => {
+    it('due-date sheet: today is a 1.5pt green ring when it is not the chosen day, and nothing else is ringed', () => {
         const ui = grid();
         const today = flat(ui.getByTestId(`plan-day-disc-${TODAY_ISO}`).props.style);
-        expect(today).toMatchObject({ borderWidth: 1.5, borderColor: border.accent, borderRadius: 20 });
+        expect(today).toMatchObject({ borderWidth: 1.5, borderColor: accent.deep, borderRadius: 20 });
         expect(today.backgroundColor).toBeUndefined();
         for (const iso of ['2026-10-16', PICKED, '2026-10-14']) {
-            expect(flat(ui.getByTestId(`plan-day-disc-${iso}`).props.style).borderColor).not.toBe(border.accent);
+            expect(flat(ui.getByTestId(`plan-day-disc-${iso}`).props.style).borderColor).not.toBe(accent.deep);
         }
         // Every disc reserves the same ring width, so the ring never nudges a number off-centre.
         expect(flat(ui.getByTestId('plan-day-disc-2026-10-16').props.style).borderWidth).toBe(1.5);
         // When today IS the chosen day it is the green circle, with no ring on top.
         const chosenToday = flat(grid({ selected: TODAY_ISO }).getByTestId(`plan-day-disc-${TODAY_ISO}`).props.style);
         expect(chosenToday).toMatchObject({ backgroundColor: accent.base });
-        expect(chosenToday.borderColor).not.toBe(border.accent);
+        expect(chosenToday.borderColor).not.toBe(accent.deep);
+    });
+
+    // R9: the ring was border.accent (a 16% green wash, about 1.3:1), so on screen today was effectively unmarked.
+    it('today\'s ring is seen: at least 3:1 against the date sheet and against the payday calendar\'s card, on both calendars', () => {
+        const dueDateRing = flat(grid().getByTestId(`plan-day-disc-${TODAY_ISO}`).props.style).borderColor as string;
+        const paydayRing = flat(render(<PlanCalendar today={TODAY} selected={END} maxDays={60} language="en" onPick={jest.fn()} />).getByTestId('plan-today-ring').props.style).borderColor as string;
+        for (const [ring, canvas] of [[dueDateRing, surface.panel], [paydayRing, surface.flowCard]] as const) {
+            expect(contrast(paintedOver(ring, canvas), canvas)).toBeGreaterThanOrEqual(3);
+        }
+        // The two calendars draw the same ring, and it is no longer the near-invisible wash.
+        expect(dueDateRing).toBe(paydayRing);
+        expect(contrast(paintedOver(border.accent, surface.flowCard), surface.flowCard)).toBeLessThan(2);
+        expect(contrast(accent.deep, surface.flowCard)).toBeGreaterThan(4.5);
     });
 
     it('due-date sheet: the compact grid (the payment sheet) draws the same circle, a little smaller', () => {
@@ -1136,11 +1158,11 @@ describe('Calendars match: the due-date sheet and the payday calendar draw days 
         expect(onPick).not.toHaveBeenCalled();
     });
 
-    it('payday calendar: today has a 1.5pt ring (border.accent) when it is not the chosen day, and stays disabled', () => {
+    it('payday calendar: today has a 1.5pt ring (accent.deep) when it is not the chosen day, and stays disabled', () => {
         const onPick = jest.fn();
         const ui = render(<PlanCalendar today={TODAY} selected={END} maxDays={60} language="en" onPick={onPick} />);
         const ring = ui.getByTestId('plan-today-ring');
-        expect(flat(ring.props.style)).toMatchObject({ borderWidth: 1.5, borderColor: border.accent, borderRadius: 22 });
+        expect(flat(ring.props.style)).toMatchObject({ borderWidth: 1.5, borderColor: accent.deep, borderRadius: 22 });
         expect(within(ui.getByTestId(`plan-day-${TODAY}`)).getByTestId('plan-today-ring')).toBeTruthy();
         // Only today is ringed; the chosen day is the green circle.
         expect(ui.getAllByTestId('plan-today-ring')).toHaveLength(1);

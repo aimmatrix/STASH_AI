@@ -520,7 +520,12 @@ export interface FeedbackDecisionInput {
     isInternal: boolean;
     /** `feedback_prompt_stop_v1` nudge row exists (or the read failed). */
     stopped: boolean;
-    /** `feedback_discovery_done_v1` nudge row exists (or the read failed). */
+    /**
+     * The discovery question is done: the `feedback_discovery_done_v1` nudge row exists (or the read failed), or the
+     * first-use card's "How did you hear about Stash?" row was answered or skipped for this account
+     * (acquisition_source_v1:<userId>, lib/plan/firstUseSource.ts). The host combines the two
+     * (components/FeedbackPromptCard.tsx), so nobody is asked almost the same question twice.
+     */
     discoveryDone: boolean;
     /** null = unreadable (fails closed). */
     state: FeedbackPromptState | null;

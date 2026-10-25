@@ -50,7 +50,7 @@ jest.mock('../components/onboarding/plan/ui/useReducedMotion', () => ({
 
 import { ExistingAccountLine } from '../components/plan/ExistingAccountLine';
 import { FirstMoneyActionCard, type FirstMoneyActionCardProps } from '../components/plan/FirstMoneyActionCard';
-import { HERO_PULSE_DOWN_MS, HERO_PULSE_SCALE, HERO_PULSE_UP_MS, HeroPulse } from '../components/plan/HeroPulse';
+import { HERO_PULSE_DOWN_MS, HERO_PULSE_SCALE, HERO_PULSE_UP_MS, HeroPulseView, useHeroPulse } from '../components/plan/HeroPulse';
 import { QUIET } from '../components/dashboard/QuietCard';
 import { FIRST_USE_MORNING_AFTER_MS, useFirstUse, type UseFirstUseInput } from '../hooks/useFirstUse';
 import { clearExistingAccountNotice, EXISTING_ACCOUNT_NOTICE, hasExistingAccountNotice, markExistingAccountNotice } from '../lib/plan/existingAccountNotice';
@@ -203,7 +203,9 @@ describe('H4 the day-1 aha', () => {
         });
     });
 
-    describe('the hero pulse', () => {
+    describe('the number pulse', () => {
+        // Home owns useHeroPulse and BalanceHeader draws HeroPulseView around the ring; this is the pair on its own.
+        const Probe = ({ pulse }: { pulse: boolean }) => <HeroPulseView style={useHeroPulse(pulse)}><></></HeroPulseView>;
         type Live = { value?: { transform?: { scale: number }[] } };
         const scaleOf = (id = 'home-hero-pulse') => ((screen.getByTestId(id).props.jestAnimatedStyle as Live).value?.transform ?? [{ scale: 1 }])[0].scale;
 
@@ -211,17 +213,17 @@ describe('H4 the day-1 aha', () => {
 
         it('pulses once when it turns on, then settles back to 1', () => {
             jest.useFakeTimers();
-            const ui = render(<HeroPulse pulse={false}><></></HeroPulse>);
+            const ui = render(<Probe pulse={false} />);
             expect(scaleOf()).toBe(1);
-            ui.rerender(<HeroPulse pulse><></></HeroPulse>);
+            ui.rerender(<Probe pulse />);
             act(() => { jest.advanceTimersByTime(HERO_PULSE_UP_MS); });
             expect(scaleOf()).toBeGreaterThan(1.01);
             expect(scaleOf()).toBeLessThanOrEqual(HERO_PULSE_SCALE + 0.001);
             act(() => { jest.advanceTimersByTime(HERO_PULSE_DOWN_MS + 50); });
             expect(scaleOf()).toBeCloseTo(1, 2);
             // Turning it off and on again in the same mount does not replay it.
-            ui.rerender(<HeroPulse pulse={false}><></></HeroPulse>);
-            ui.rerender(<HeroPulse pulse><></></HeroPulse>);
+            ui.rerender(<Probe pulse={false} />);
+            ui.rerender(<Probe pulse />);
             act(() => { jest.advanceTimersByTime(HERO_PULSE_UP_MS); });
             expect(scaleOf()).toBeCloseTo(1, 2);
         });
@@ -229,17 +231,20 @@ describe('H4 the day-1 aha', () => {
         it('does not move at all under Reduce Motion', () => {
             jest.useFakeTimers();
             mockReduceMotion = true;
-            const ui = render(<HeroPulse pulse={false}><></></HeroPulse>);
-            ui.rerender(<HeroPulse pulse><></></HeroPulse>);
+            const ui = render(<Probe pulse={false} />);
+            ui.rerender(<Probe pulse />);
             act(() => { jest.advanceTimersByTime(HERO_PULSE_UP_MS + 20); });
             expect(scaleOf()).toBe(1);
         });
     });
 
-    it('Home wraps the hero in the pulse only after the number moved', () => {
+    it('Home pulses the number only after it moved, and wraps nothing else in the pulse', () => {
         const home = readFileSync(join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
-        expect(home).toContain('<HeroPulse pulse={firstUse.justCompleted && !!firstUse.aha}>');
-        expect(home).toContain('</HeroPulse>');
+        expect(home).toContain('const heroPulseStyle = useHeroPulse(firstUse.justCompleted && !!firstUse.aha);');
+        expect(home).toContain('numberPulseStyle={heroPulseStyle}');
+        // The old wrapper around the whole hero (which scaled the first-use card with it) is gone, and so is its view.
+        expect(home).not.toMatch(/<\/?HeroPulse[\s>]/);
+        expect(home).not.toContain('HeroPulseView');
     });
 });
 
@@ -480,7 +485,7 @@ describe('H5 the morning reminder is the one next card', () => {
     });
 
     describe('the card', () => {
-        it('shows the time up front, honest words, and an outlined button so Add expense stays the one filled button', () => {
+        it('shows the time up front, honest words, and an outlined reminder button (the card has no filled button here), then the quiet Add an expense link', () => {
             const onSetReminder = jest.fn();
             const onReminderNotNow = jest.fn();
             const ui = card({ mode: 'morning', morningTimeLabel: '8:00 am', onSetReminder, onReminderNotNow });
@@ -591,11 +596,22 @@ describe('H6 the existing-account line', () => {
         await clearExistingAccountNotice('u1');
     });
 
-    it('Home renders it under the number, above the first-use card', () => {
+    it('Home renders it under the number, above the first-use card: both are PlanHomeRow\'s beforeRow, the line first', () => {
         const home = readFileSync(join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
         const line = home.indexOf('<ExistingAccountLine');
         expect(line).toBeGreaterThan(-1);
-        expect(line).toBeGreaterThan(home.indexOf('</HeroPulse>'));
-        expect(line).toBeLessThan(home.indexOf('<FirstMoneyActionCard'));
+        expect(home.match(/<ExistingAccountLine/g)).toHaveLength(1);
+        // Inside the hero (R1b put the card there, directly under the number): drawn from the one slot, the line before the card.
+        const slot = home.indexOf('const heroBeforeRow');
+        expect(slot).toBeGreaterThan(-1);
+        expect(line).toBeGreaterThan(slot);
+        expect(home.indexOf('{firstUseCardElement}', line)).toBeGreaterThan(line);
+        expect(home).toContain('beforeRow={heroBeforeRow}');
+        // Both are props of the one hero (BalanceHeader): the card through belowRing, the pulse through numberPulseStyle.
+        const header = home.indexOf('<BalanceHeader');
+        expect(header).toBeGreaterThan(-1);
+        expect(home.indexOf('beforeRow={heroBeforeRow}')).toBeGreaterThan(header);
+        expect(home.indexOf('beforeRow={heroBeforeRow}') - header).toBeLessThan(1500);
+        expect(home.indexOf('numberPulseStyle={heroPulseStyle}') - header).toBeLessThan(1500);
     });
 });

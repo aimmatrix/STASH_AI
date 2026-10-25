@@ -331,6 +331,13 @@ export const DISCOVERY_ANSWERS = [
   'other',
 ] as const;
 export type DiscoveryAnswer = (typeof DISCOVERY_ANSWERS)[number];
+/**
+ * `acquisition_source_answered.source` v1: the chips of the first-use card's "How did you hear about
+ * Stash?" row (components/plan/FirstMoneyActionCard.tsx, lib/plan/firstUseSource.ts). A self-reported
+ * answer, closed words only. Separate from DISCOVERY_ANSWERS (the post-expense feedback card, shipped dark).
+ */
+export const ACQUISITION_SOURCES = ['tiktok', 'instagram', 'friend', 'app_store', 'ai_assistant', 'other'] as const;
+export type AcquisitionSource = (typeof ACQUISITION_SOURCES)[number];
 /** The union of both questions' codes (validated per question by the prompt itself). */
 export const FEEDBACK_ANSWERS = [
   'just_bought',
@@ -713,6 +720,17 @@ export const CANONICAL_EVENTS = {
       placement: { t: 'enum', values: ['post_expense_save'], req: true },
       prompt_id: { t: 'local_id', req: true },
       how: { t: 'enum', values: DISMISS_HOW, req: true },
+    },
+  },
+  acquisition_source_answered: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'self_reported',
+    questions: ['Q1'],
+    decision: 'Which channels new installs say they came from (TikTok, Instagram, a friend, search, an AI assistant); where to spend creator and content effort',
+    fires_on: 'A chip of the first-use card\'s "How did you hear about Stash?" row was tapped (once per account; Skip sends nothing).',
+    props: {
+      source: { t: 'enum', values: ACQUISITION_SOURCES, req: true },
     },
   },
   // ── Stash, the money pet (app/stash.tsx; points live in stash_pet_ledger) ──
@@ -2016,6 +2034,8 @@ export const PROPERTY_DICTIONARY: readonly PropertyDefinition[] = [
       'Per event: subscription_* / free_trial_started / trial_* = the emitting system (client, revenuecat_webhook, ' +
       'atlas_checkin); balance_checkin_* = CheckInSource (' +
       CHECK_IN_SOURCES.join(', ') +
+      '); acquisition_source_answered = AcquisitionSource (' +
+      ACQUISITION_SOURCES.join(', ') +
       '); other legacy events unchanged.',
   },
 ];

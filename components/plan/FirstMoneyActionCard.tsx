@@ -4,21 +4,32 @@
 // one job at a time:
 //   scan            "Scan bank screenshot" is the one filled button on Home
 //                   while it shows (Home does not draw its floating Add expense
-//                   button while this card is on screen, in any mode: the card
-//                   offers both ways to add spending); entering an expense by
-//                   hand is a quiet link.
+//                   button while ANY mode shows: every mode carries its own way to
+//                   add spending); entering an expense by hand is a quiet link.
 //   checking        scan access is still being read: say so, promise nothing.
 //   manual_offline  scanning needs internet; Add expense (filled, below) leads.
 //   manual_no_scans no scans left: Enter an expense, and a quiet way to see
 //                   scan access before choosing any screenshots.
 //   done            "{count} expenses saved." and what that did to the plan
-//                   ("£33.28 → £30.10 a day" when the number moved), then ONE
-//                   quiet question: a daily reminder, or not now.
+//                   ("£33.28 → £30.10 a day" when the number moved), then, once,
+//                   one skippable row ("How did you hear about Stash?", chips
+//                   outlined, a quiet Skip), then the reminder: ONE quiet question
+//                   (a daily reminder, or not now), or, when the person already has
+//                   a daily check-in (the start notice sets one at 20:30), one quiet
+//                   line, "Daily check-in at {time} · Change". The last row is the
+//                   quiet link "Add an expense".
 //   morning         the one card that follows a task nobody did (hidden, or a
 //                   day gone by): a morning reminder at a time you can see. It
 //                   OFFERS ("Get a reminder at 8:00 am...") and only says the
 //                   reminder exists once it does; with notifications off it
-//                   explains Settings instead of promising anything.
+//                   explains Settings instead of promising anything. The last row
+//                   is the quiet link "Add an expense".
+// Home draws the card directly under the daily number (PlanHomeRow's beforeRow slot), above
+// "Improve your plan" and the Wallet row, so on a small phone its title and button are on
+// screen on arrival. While it shows, in any mode, Home does not draw its floating Add expense
+// button: the button used to sit on the done state's source chips and, on a small phone, on the
+// morning card's buttons, so every mode has its own expense entry (a button or the quiet
+// "Add an expense" link, all calling onManual) and lib/plan/firstUseCard.ts keeps the list.
 // "Plan saved." heads the card once, on the first visit after onboarding, with
 // the journey's drawn check, and only until there is a first action: from then
 // on the card's one success row is the action ("1 expense saved." with its own
@@ -32,6 +43,7 @@ import { StyleSheet, View } from 'react-native';
 import { moneyFont } from '../../constants/designTokens';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import type { FirstAction, ReminderAnswer } from '../../lib/plan/firstUse';
+import { ACQUISITION_OPTIONS, type AcquisitionSource } from '../../lib/plan/firstUseSource';
 import type { FirstUseMode, FirstUseReminderAsk } from '../../hooks/useFirstUse';
 import { QUIET } from '../dashboard/QuietCard';
 import { Pressable } from '../Pressable';
@@ -56,6 +68,17 @@ export interface FirstMoneyActionCardProps {
     morningTimeLabel?: string;
     /** A reminder is being scheduled: the button says so and waits. */
     reminderBusy?: boolean;
+    /**
+     * "8:30 pm": the time of the person's existing daily check-in. With reminderAsk 'none' the done state
+     * shows it as one quiet line with a Change link instead of asking about a reminder.
+     */
+    checkInTimeLabel?: string | null;
+    /** Change opens the reminder sheet at that time. */
+    onChangeCheckIn?: () => void;
+    /** "How did you hear about Stash?": draw the one-time row (done state only). */
+    sourceAsk?: boolean;
+    onSource?: (source: AcquisitionSource) => void;
+    onSourceSkip?: () => void;
     onScan: () => void;
     onManual: () => void;
     onSeeScanAccess: () => void;
@@ -95,6 +118,7 @@ function AhaLine({ from, to }: { from: string; to: string }) {
 export function FirstMoneyActionCard({
     mode, savedNotice, action, freeScansLabel, reminderAsk, reminderAnswered, reminderTimeLabel,
     aha = null, celebrate = false, morningTimeLabel = '', reminderBusy = false,
+    checkInTimeLabel = null, onChangeCheckIn, sourceAsk = false, onSource, onSourceSkip,
     onScan, onManual, onSeeScanAccess, onSetReminder, onReminderNotNow, onOpenSettings, onDismiss,
 }: FirstMoneyActionCardProps) {
     const done = mode === 'done' && action !== null;
@@ -227,6 +251,32 @@ export function FirstMoneyActionCard({
                     {aha ? <AhaLine from={aha.from} to={aha.to} /> : null}
                     {/* The number line says what changed; the sentence stays for history that did not move it. */}
                     {!aha || action.alreadyCounted > 0 ? <Text style={styles.detail} translate={false}>{actionLine(action)}</Text> : null}
+                    {/* One skippable question, once (lib/plan/firstUseSource.ts). The chips are outlined: the card has no filled button here. */}
+                    {sourceAsk && onSource ? (
+                        <View style={styles.ask} testID="first-use-source">
+                            <Text style={styles.askText}>How did you hear about Stash?</Text>
+                            <View style={styles.chips} testID="first-use-source-chips">
+                                {ACQUISITION_OPTIONS.map(({ source, label }) => (
+                                    <Pressable
+                                        key={source}
+                                        ph-label={`first-use.source-${source}`}
+                                        onPress={() => onSource(source)}
+                                        style={styles.chip}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString(label)}
+                                        testID={`first-use-source-${source}`}
+                                    >
+                                        <Text style={styles.chipText} translate={false}>{translateUiString(label)}</Text>
+                                    </Pressable>
+                                ))}
+                                {onSourceSkip ? (
+                                    <Pressable ph-label="first-use.source-skip" onPress={onSourceSkip} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Skip" testID="first-use-source-skip">
+                                        <Text style={styles.quietText}>Skip</Text>
+                                    </Pressable>
+                                ) : null}
+                            </View>
+                        </View>
+                    ) : null}
                     {reminderAnswered === 'set' ? (
                         <Text style={styles.confirm} translate={false} testID="first-use-reminder-set">
                             {reminderTimeLabel
@@ -264,15 +314,36 @@ export function FirstMoneyActionCard({
                                 </Pressable>
                             </View>
                         </View>
+                    ) : reminderAsk === 'none' && checkInTimeLabel && onChangeCheckIn ? (
+                        // A daily check-in already exists (the start notice sets one at 20:30): nothing to ask, one quiet line.
+                        <View style={styles.checkIn} testID="first-use-check-in">
+                            <Text style={styles.checkInText} translate={false}>
+                                {fillTokens(translateUiString('Daily check-in at {time}'), { '{time}': checkInTimeLabel })}
+                            </Text>
+                            <Text style={styles.checkInText} translate={false} importantForAccessibility="no" accessibilityElementsHidden>·</Text>
+                            <Pressable ph-label="first-use.check-in-change" onPress={onChangeCheckIn} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Change daily check-in time" testID="first-use-check-in-change">
+                                <Text style={styles.quietText}>Change</Text>
+                            </Pressable>
+                        </View>
                     ) : null}
                 </>
+            ) : null}
+
+            {/* The morning and done states are not tasks, so they carry no expense button of their own: this quiet
+                last row is their way to add spending (Home's floating button is not drawn over any mode). Same form
+                as "Enter an expense instead", same 44pt target. */}
+            {mode === 'morning' || mode === 'done' ? (
+                <Pressable ph-label="first-use.manual" onPress={onManual} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Add an expense" testID="first-use-manual">
+                    <Text style={styles.quietText}>Add an expense</Text>
+                </Pressable>
             ) : null}
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    card: { marginBottom: 20, padding: 20, borderRadius: 20, backgroundColor: QUIET.surface, gap: 8 },
+    // Directly under the number (between its qualifier and "Improve your plan"): a little air above, a little less below.
+    card: { marginTop: 10, marginBottom: 12, padding: 20, borderRadius: 20, backgroundColor: QUIET.surface, gap: 8 },
     footRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
     scansLeft: { color: QUIET.muted, fontSize: 13, lineHeight: 18, fontFamily: 'Inter_500Medium' },
     headerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
@@ -306,6 +377,15 @@ const styles = StyleSheet.create({
     ask: { marginTop: 6, gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(148,163,184,0.2)', paddingTop: 10 },
     askText: { color: QUIET.text, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_500Medium' },
     row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+    // An outlined chip, never filled: the card keeps one filled button rule. 44pt tall, a real button.
+    chip: {
+        minHeight: 44, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: QUIET.accent,
+        alignItems: 'center', justifyContent: 'center',
+    },
+    chipText: { color: QUIET.accentText, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_600SemiBold' },
+    checkIn: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8 },
+    checkInText: { color: QUIET.muted, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_500Medium' },
 });
 
 export default FirstMoneyActionCard;

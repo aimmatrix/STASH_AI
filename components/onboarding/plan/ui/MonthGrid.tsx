@@ -14,7 +14,6 @@ import React, { useMemo, useSyncExternalStore } from 'react';
 import { StyleSheet, View } from 'react-native';
 import {
     accent,
-    border,
     surface,
     text as textToken,
     type as typeToken,
@@ -118,7 +117,7 @@ export function MonthGrid({
                             testID={`plan-day-${cell.iso}`}
                         >
                             {/* The same marks as the payday calendar (PlanCalendar): the chosen day is a green
-                                circle with a dark number, today a faint ring. The cell stays the tap target. */}
+                                circle with a dark number, today a green ring. The cell stays the tap target. */}
                             <View
                                 style={[
                                     compact ? styles.discCompact : styles.disc,
@@ -197,7 +196,9 @@ const styles = StyleSheet.create({
     // can never nudge a number off-centre.
     disc: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
     discCompact: { width: 34, height: 34, borderRadius: 17, borderWidth: 1.5, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
-    discToday: { borderColor: border.accent },
+    // Today's 1.5pt ring is accent.deep, 5:1 on the sheet (the old border.accent was a 16% wash, about 1.3:1: today was
+    // effectively unmarked). __tests__/onboardingVNextScreens.test.tsx pins >= 3:1.
+    discToday: { borderColor: accent.deep },
     discSelected: { backgroundColor: accent.base },
     dayText: { fontSize: 14, lineHeight: 18, fontWeight: '500', color: textToken.day },
     dayTextPast: { color: textToken.dayMuted },

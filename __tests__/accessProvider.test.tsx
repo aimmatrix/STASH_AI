@@ -14,6 +14,9 @@
  *       while a read is in flight chains one more read after it.
  * F11 — the end of a non-store Pro window (proUntil).
  * F15 — a Pro door waits (at most 4 s) for a pending answer through the gate registry.
+ * R6  — one predicate sends a Pro door to the pilot, so an eligible account reaches the same screen on both paths.
+ * R7  — a prepareOffer answer read back from the cache is not a write.
+ * R8  — prepareOffer and start drop an answer that comes back for an account that is no longer signed in.
  */
 import React from 'react';
 import { act, renderHook } from '@testing-library/react-native';
@@ -21,7 +24,8 @@ import type { AccessServerState } from '../lib/access/accessPolicy';
 
 let mockOnline = true;
 jest.mock('../lib/featureFlags', () => ({ isAccessPilotEnabled: () => true }));
-jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'user-1', is_anonymous: false } }) }));
+let mockUserId = 'user-1';
+jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: mockUserId, is_anonymous: false } }) }));
 jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: mockOnline }) }));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('../lib/supabase', () => ({ supabase: {} }));
@@ -106,6 +110,7 @@ const tick = async (ms: number) => { await act(async () => { jest.advanceTimersB
 
 beforeEach(() => {
     jest.useFakeTimers();
+    mockUserId = 'user-1';
     mockSubListeners.clear();
     (router.push as jest.Mock).mockClear();
     mockOnline = true;
@@ -562,5 +567,188 @@ describe('F15 a Pro door waits for a pending free-Pro answer (gate registry)', (
         await mount();
         expect(paywallAnswerPending()).toBe(false);
         expect(paywallRedirectsToAccess()).toBe(true);
+    });
+});
+
+
+describe('R6 one predicate sends a Pro door to the pilot, on both paths', () => {
+    test('an eligible account reaches the START screen by the plain redirect and by the pending settle alike', async () => {
+        // Path 1: the answer is final (eligible), the door redirects at once.
+        mockFetch.mockResolvedValue(ok(eligible));
+        const first = await mount();
+        expect(first.result.current.phase).toBe('eligible');
+        expect(paywallAnswerPending()).toBe(false);
+        expect(paywallRedirectsToAccess()).toBe(true);
+        openAccessFor('atlas');
+        const direct = (router.push as jest.Mock).mock.calls.map(c => c[0]);
+        first.unmount();
+        (router.push as jest.Mock).mockClear();
+
+        // Path 2: the answer is pending, the door waits and settles on the same account turning out eligible.
+        mockFetch.mockReset();
+        mockFetch.mockResolvedValueOnce(ok(pending)).mockResolvedValue(ok(eligible));
+        await mount();
+        expect(paywallAnswerPending()).toBe(true);
+        let settled: boolean | undefined;
+        const p = settlePaywallRedirect().then(v => { settled = v; });
+        await act(async () => {});
+        await act(async () => { jest.advanceTimersByTime(PAYWALL_COMMIT_GRACE_MS + 20); });
+        await act(async () => { await p; });
+        expect(settled).toBe(true);
+        openAccessFor('atlas');
+        const viaSettle = (router.push as jest.Mock).mock.calls.map(c => c[0]);
+
+        expect(direct).toEqual(['/access/start?source=atlas']);
+        expect(viaSettle).toEqual(direct);
+    });
+
+    test.each([
+        ['eligible', eligible, true],
+        ['not_started', notStarted, true],
+        ['active', active, true],
+        ['expired', expired, true],
+        ['not_in_pilot', state({ eligibility: 'not_new' }), false],
+    ])('%s: the plain redirect and the settle give the same answer', async (_name, st, expected) => {
+        mockFetch.mockResolvedValueOnce(ok(pending)).mockResolvedValue(ok(st));
+        await mount();
+        let settled: boolean | undefined;
+        const p = settlePaywallRedirect().then(v => { settled = v; });
+        await act(async () => {});
+        await act(async () => { jest.advanceTimersByTime(PAYWALL_COMMIT_GRACE_MS + 20); });
+        await act(async () => { await p; });
+        expect(settled).toBe(expected);
+        expect(paywallRedirectsToAccess()).toBe(expected);
+    });
+});
+
+describe('R7 an answer read back from the cache is not a write', () => {
+    test('prepareOffer served from the cache does not make a read that is already in flight look stale', async () => {
+        mockFetch.mockResolvedValueOnce(ok(eligible));
+        const { result } = await mount();
+        // A read begins and is slow (it will bring the server's own, newer answer: started elsewhere)...
+        const slow = deferred<ReturnType<typeof ok>>();
+        mockFetch.mockReturnValueOnce(slow.promise);
+        let refreshing!: Promise<void>;
+        act(() => { refreshing = result.current.refresh(); });
+        // ...prepareOffer's call fails, and the last good answer from this device's cache stands in.
+        mockPrepare.mockResolvedValue({ ok: true, state: notStarted, fetchedAtMono: 0, fromCache: true, cachedAt: 0 });
+        await act(async () => { await result.current.prepareOffer(); });
+        expect(result.current.fromCache).toBe(true);
+        // The server's answer arrives and wins: the cache was never a newer write.
+        await act(async () => { slow.resolve(ok(active)); await refreshing; });
+        expect(result.current.phase).toBe('active');
+        expect(result.current.grant?.id).toBe('g1');
+        expect(result.current.fromCache).toBe(false);
+    });
+
+    test('...while a prepareOffer answered by the server still beats a read in flight (F5 is unchanged)', async () => {
+        mockFetch.mockResolvedValueOnce(ok(eligible));
+        const { result } = await mount();
+        const slow = deferred<ReturnType<typeof ok>>();
+        mockFetch.mockReturnValueOnce(slow.promise);
+        let refreshing!: Promise<void>;
+        act(() => { refreshing = result.current.refresh(); });
+        mockPrepare.mockResolvedValue(ok(notStarted));
+        await act(async () => { await result.current.prepareOffer(); });
+        await act(async () => { slow.resolve(ok(eligible)); await refreshing; });
+        expect(result.current.phase).toBe('not_started');
+    });
+});
+
+describe('R8 an answer for an account that is no longer signed in is dropped', () => {
+    const switchTo = async (hook: ReturnType<typeof renderHook>, id: string) => {
+        mockUserId = id;
+        hook.rerender({});
+        await act(async () => {});
+    };
+
+    test('prepareOffer: the first account\'s membership never lands on the account that signed in meanwhile', async () => {
+        mockFetch.mockResolvedValue(ok(eligible));
+        const hook = await mount();
+        const slow = deferred<ReturnType<typeof ok>>();
+        mockPrepare.mockReturnValue(slow.promise);
+        let preparing!: Promise<AccessServerState | null>;
+        act(() => { preparing = hook.result.current.prepareOffer(); });
+        await act(async () => {}); // the store lookup is done, the RPC is out
+        await switchTo(hook, 'user-2');
+        expect(hook.result.current.phase).toBe('eligible');
+        let out: AccessServerState | null | undefined;
+        await act(async () => { slow.resolve(ok(notStarted)); out = await preparing; });
+        // Nothing applied to the second account: still "eligible", not user-1's "not_started".
+        expect(out).toBeNull();
+        expect(hook.result.current.phase).toBe('eligible');
+        expect(hook.result.current.startFailed).toBe(false);
+        // And no write was recorded, so the second account's own reads are not discarded as stale.
+        mockFetch.mockResolvedValueOnce(ok(active));
+        await act(async () => { await hook.result.current.refresh(); });
+        expect(hook.result.current.phase).toBe('active');
+    });
+
+    test('prepareOffer: a failed answer for the first account does not mark the second account\'s start as failed', async () => {
+        mockFetch.mockResolvedValue(ok(eligible));
+        const hook = await mount();
+        const slow = deferred<{ ok: false; reason: 'offline' }>();
+        mockPrepare.mockReturnValue(slow.promise);
+        act(() => { void hook.result.current.prepareOffer(); });
+        await act(async () => {});
+        await switchTo(hook, 'user-2');
+        await act(async () => { slow.resolve({ ok: false, reason: 'offline' }); });
+        expect(hook.result.current.startFailed).toBe(false);
+        expect(hook.result.current.autoStartArmed).toBe(true);
+    });
+
+    test('prepareOffer: the account changing while the store country is read drops the answer too', async () => {
+        mockFetch.mockResolvedValue(ok(eligible));
+        const hook = await mount();
+        const hint = deferred<{ storefront: string; currency: string }>();
+        mockHint.mockReturnValue(hint.promise);
+        let preparing!: Promise<AccessServerState | null>;
+        act(() => { preparing = hook.result.current.prepareOffer(); });
+        await switchTo(hook, 'user-2');
+        mockPrepare.mockClear();
+        let out: AccessServerState | null | undefined;
+        await act(async () => { hint.resolve({ storefront: 'GBR', currency: 'GBP' }); out = await preparing; });
+        expect(out).toBeNull();
+        expect(mockPrepare).not.toHaveBeenCalled();
+    });
+
+    test('start: the first account\'s grant never lands on the account that signed in meanwhile', async () => {
+        mockFetch.mockResolvedValue(ok(eligible));
+        const hook = await mount();
+        const slow = deferred<ReturnType<typeof startedOk>>();
+        mockStartPeriod.mockReturnValue(slow.promise);
+        let starting!: Promise<{ ok: boolean; status: string }>;
+        act(() => { starting = hook.result.current.start(); });
+        await switchTo(hook, 'user-2');
+        let res: { ok: boolean; status: string } | undefined;
+        await act(async () => { slow.resolve(startedOk(active)); res = await starting; });
+        // The caller is not told this account started; nothing was applied, no refresh was triggered.
+        expect(res).toEqual({ ok: false, status: 'error', state: null });
+        expect(hook.result.current.phase).toBe('eligible');
+        expect(hook.result.current.grant).toBeNull();
+        expect(hook.result.current.startFailed).toBe(false);
+    });
+
+    test('start: a refused start for the first account does not mark the second account failed or apply its state', async () => {
+        mockFetch.mockResolvedValue(ok(eligible));
+        const hook = await mount();
+        const slow = deferred<{ ok: false; status: 'starts_paused'; state: AccessServerState }>();
+        mockStartPeriod.mockReturnValue(slow.promise);
+        act(() => { void hook.result.current.start(); });
+        await switchTo(hook, 'user-2');
+        await act(async () => { slow.resolve({ ok: false, status: 'starts_paused', state: notStarted }); });
+        expect(hook.result.current.phase).toBe('eligible');
+        expect(hook.result.current.startFailed).toBe(false);
+    });
+
+    test('the same account is unaffected: a normal prepareOffer and start still apply', async () => {
+        mockFetch.mockResolvedValue(ok(eligible));
+        const { result } = await mount();
+        mockPrepare.mockResolvedValue(ok(notStarted));
+        await act(async () => { await result.current.prepareOffer(); });
+        expect(result.current.phase).toBe('not_started');
+        mockStartPeriod.mockResolvedValue(startedOk(active));
+        await act(async () => { await result.current.start(); });
+        expect(result.current.phase).toBe('active');
     });
 });

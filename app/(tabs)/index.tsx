@@ -139,13 +139,14 @@ import { getSoftUpdatePrompt, markSoftUpdatePrompted, type SoftUpdatePrompt as S
 import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
 import { PlanHomeRow, PlanHomeDateSheet } from '../../components/plan/PlanHomeRow';
 import { usePlanWeek } from '../../hooks/usePlanWeek';
+import { useAcquisitionSource } from '../../hooks/useAcquisitionSource';
 import { firstUseHeldForPilot, useFirstUse } from '../../hooks/useFirstUse';
 import { ARRIVAL_DELAY_MS, SAVED_NOTICE_ARRIVAL_DELAY_MS, useHomeAccessArrival } from '../../hooks/useHomeAccessArrival';
 import { notifPrePromptMayQueue, notifPrePromptMayShow, scanGiftMayEvaluate } from '../../lib/access/homePromptHolds';
 import { FirstMoneyActionCard } from '../../components/plan/FirstMoneyActionCard';
 import { HomeAddExpenseFab } from '../../components/plan/HomeAddExpenseFab';
 import { ExistingAccountLine } from '../../components/plan/ExistingAccountLine';
-import { HeroPulse } from '../../components/plan/HeroPulse';
+import { useHeroPulse } from '../../components/plan/HeroPulse';
 import { ReminderChoiceSheet } from '../../components/plan/ReminderChoiceSheet';
 import { countLoggedSince, MORNING_REMINDER } from '../../lib/plan/firstUse';
 import { firstUseCardRenders } from '../../lib/plan/firstUseCard';
@@ -2810,11 +2811,19 @@ export default function DashboardScreen() {
         { quietDays: inQuietDays },
       ))
     : null;
-  // The first-use card is drawn here (and only here); while it is, the floating Add expense button is not.
-  // The card offers both ways to add spending itself, and the button sat on top of its filled button and its links.
+  // The first-use card is drawn inside the hero (firstUseCardElement below); while it shows, in any mode, the floating Add
+  // expense button is not. The button sat on top of the card's buttons, links and source chips, so every mode carries its
+  // own way to add spending (a button, or the quiet "Add an expense" link in the morning and done modes).
   const firstUseCardShown = firstUseCardRenders({
     editMode, unavailableOnly, firstUseEligible: firstUse.eligible, focusedHome, slotWinner,
   });
+  /** The card's mode while it is on screen, else null: the floating button hides while the card shows (lib/plan/firstUseCard.ts). */
+  const firstUseCardMode = firstUseCardShown ? firstUse.mode : null;
+  // "How did you hear about Stash?": one skippable row on the done card, once per account (lib/plan/firstUseSource.ts).
+  const acquisition = useAcquisitionSource(user?.id, firstUseCardMode === 'done');
+  // The first saved expense moved the number: the NUMBER (the ring) pulses once. The card is in the same hero but outside the
+  // pulsing view, so it, its buttons and the rows below stay still (components/plan/HeroPulse.tsx, BalanceHeader's numberPulseStyle).
+  const heroPulseStyle = useHeroPulse(firstUse.justCompleted && !!firstUse.aha);
   useEffect(() => {
     if (!slotEnabled) return;
     if (slotLostShown && !slotLatched) {
@@ -3409,6 +3418,56 @@ export default function DashboardScreen() {
     }
   }
 
+  // vNext first-use task. It wins the next-step slot (so nothing else competes) and is drawn inside the hero, directly
+  // under the number (PlanHomeRow's beforeRow slot), above "Improve your plan" and the Wallet row, so a small screen
+  // shows its title and button on arrival. Nothing else draws it.
+  const firstUseCardElement = firstUseCardShown ? (
+    <FirstMoneyActionCard
+      mode={firstUse.mode}
+      savedNotice={firstUse.savedNotice}
+      action={firstUse.action}
+      // Free Pro includes scanning: no allowance is counted while the pilot has this account, or is about to
+      // (armed / still being read / eligible or not started whatever the start's outcome) - the label would
+      // contradict "Every Pro feature is yours" a moment later.
+      freeScansLabel={!scanAccess.isPro && !scanAccess.pilotMember && !holdUpsells && !firstUsePilotHold && (scanAccess.freeLeft ?? 0) > 0
+        ? (scanAccess.freeLeft === 1 ? translateUiString('1 free scan left')
+          : fillTokens(translateUiString('{count} free scans left'), { '{count}': String(scanAccess.freeLeft) }))
+        : null}
+      aha={firstUse.aha ? { from: formatMoney(firstUse.aha.before, currencyCode), to: formatMoney(firstUse.aha.after, currencyCode) } : null}
+      celebrate={firstUse.justCompleted}
+      morningTimeLabel={formatReminderTime(MORNING_REMINDER.hour, MORNING_REMINDER.minute)}
+      reminderBusy={firstUseReminderBusy}
+      reminderAsk={firstUse.reminderAsk}
+      reminderAnswered={firstUse.reminderAnswered}
+      reminderTimeLabel={firstUseReminderTime}
+      checkInTimeLabel={firstUse.existingReminder ? formatReminderTime(firstUse.existingReminder.hour, firstUse.existingReminder.minute) : null}
+      onChangeCheckIn={() => setFirstUseReminderOpen(true)}
+      sourceAsk={acquisition.ask}
+      onSource={acquisition.answer}
+      onSourceSkip={acquisition.skip}
+      onScan={handleFirstUseScan}
+      onManual={() => openLogSheet('first_use', 'first_use')}
+      onSeeScanAccess={() => openPaywall('scanReceipts')}
+      // The morning card sets its visible time in one tap; the done card lets the person pick one first.
+      onSetReminder={() => { if (firstUse.mode === 'morning') commitFirstUseReminder(MORNING_REMINDER); else setFirstUseReminderOpen(true); }}
+      onReminderNotNow={() => { void declineFirstUseReminder(); firstUse.answerReminder('not_now'); dismissSlot('first_money_action'); }}
+      onOpenSettings={() => { void Linking.openSettings().catch(() => {}); }}
+      // Hiding the morning card is an answer (it is the ask), so it is not shown again; hiding the task card is not.
+      onDismiss={() => {
+        if (firstUse.mode === 'morning') { void declineFirstUseReminder(); firstUse.answerReminder('not_now'); } else firstUse.dismiss();
+        dismissSlot('first_money_action');
+      }}
+    />
+  ) : null;
+  // Under the number, in this order: the existing-account line (one line, once, for an account that signed in on the Save
+  // screen: it says why its own plan was kept), then the first-use card. Both are PlanHomeRow's beforeRow.
+  const heroBeforeRow = (!editMode && !unavailableOnly && user?.id) || firstUseCardElement ? (
+    <>
+      {!editMode && !unavailableOnly && user?.id ? <ExistingAccountLine key={user.id} userId={user.id} focused={isFocused} /> : null}
+      {firstUseCardElement}
+    </>
+  ) : null;
+
   const dashboardTree = (
     <BottomSheetModalProvider>
       <View style={styles.container}>
@@ -3491,15 +3550,16 @@ export default function DashboardScreen() {
               <ProTileRefreshBanner onRetry={retryCardAlerts} />
             ) : null}
 
-            {/* Hero Section — Wallet Balance + Safe-to-Spend. It pulses once when the first saved
-                expense or scan has just moved the number ("£33.28 → £30.10 a day" on the card below). */}
-            <HeroPulse pulse={firstUse.justCompleted && !!firstUse.aha}>
+            {/* Hero Section — Wallet Balance + Safe-to-Spend. The ring pulses once when the first saved
+                expense or scan has just moved the number ("£33.28 → £30.10 a day" on the card under it);
+                the card is not part of the pulse. */}
             <View style={[styles.hero, (plan.status === 'ready' || plan.status === 'expired') && styles.planHero]}>
               {/* New Balance Header implementation */}
               <BalanceHeader
                 allowanceUnavailable={allowanceUnavailable}
                 /* Edit mode: colour swatches right under the ring they recolour. */
-                belowRing={editMode ? <HeroColorRow /> : <PlanHomeRow key={user?.id} plan={plan} onSetDate={() => { planDateOpenRef.current = true; setPlanDateOpen(true); }} />}
+                belowRing={editMode ? <HeroColorRow /> : <PlanHomeRow key={user?.id} plan={plan} onSetDate={() => { planDateOpenRef.current = true; setPlanDateOpen(true); }} beforeRow={heroBeforeRow} />}
+                numberPulseStyle={heroPulseStyle}
                 safeToSpend={heroSafeToSpend}
                 weekly={heroWeekly}
                 walletBalance={data.walletBalance}
@@ -3593,7 +3653,6 @@ export default function DashboardScreen() {
                 </View>
               )}
             </View>
-            </HeroPulse>
 
             {/* The AI insight is the second thing on the screen: right under what
                 you can spend and what you have (the ring and the accounts above),
@@ -3605,43 +3664,6 @@ export default function DashboardScreen() {
                 has won the next-step slot (then it shows here, with its X). */}
             {/* Placement note: the one instance must stay mounted in a single place (moving it would
                 remount it and refetch), so the setup card shows here, above the tip, not after it. */}
-            {/* An existing account that signed in on the Save screen: one line, once, saying why its own plan was kept. */}
-            {!editMode && !unavailableOnly && user?.id ? <ExistingAccountLine key={user.id} userId={user.id} focused={isFocused} /> : null}
-            {/* vNext first-use task: it wins the next-step slot (so nothing else competes)
-                but sits right under the number, where a small screen still shows it. */}
-            {firstUseCardShown ? (
-              <FirstMoneyActionCard
-                mode={firstUse.mode}
-                savedNotice={firstUse.savedNotice}
-                action={firstUse.action}
-                // Free Pro includes scanning: no allowance is counted while the pilot has this account, or is about to
-                // (armed / still being read / eligible or not started whatever the start's outcome) - the label would
-                // contradict "Every Pro feature is yours" a moment later.
-                freeScansLabel={!scanAccess.isPro && !scanAccess.pilotMember && !holdUpsells && !firstUsePilotHold && (scanAccess.freeLeft ?? 0) > 0
-                  ? (scanAccess.freeLeft === 1 ? translateUiString('1 free scan left')
-                    : fillTokens(translateUiString('{count} free scans left'), { '{count}': String(scanAccess.freeLeft) }))
-                  : null}
-                aha={firstUse.aha ? { from: formatMoney(firstUse.aha.before, currencyCode), to: formatMoney(firstUse.aha.after, currencyCode) } : null}
-                celebrate={firstUse.justCompleted}
-                morningTimeLabel={formatReminderTime(MORNING_REMINDER.hour, MORNING_REMINDER.minute)}
-                reminderBusy={firstUseReminderBusy}
-                reminderAsk={firstUse.reminderAsk}
-                reminderAnswered={firstUse.reminderAnswered}
-                reminderTimeLabel={firstUseReminderTime}
-                onScan={handleFirstUseScan}
-                onManual={() => openLogSheet('first_use', 'first_use')}
-                onSeeScanAccess={() => openPaywall('scanReceipts')}
-                // The morning card sets its visible time in one tap; the done card lets the person pick one first.
-                onSetReminder={() => { if (firstUse.mode === 'morning') commitFirstUseReminder(MORNING_REMINDER); else setFirstUseReminderOpen(true); }}
-                onReminderNotNow={() => { void declineFirstUseReminder(); firstUse.answerReminder('not_now'); dismissSlot('first_money_action'); }}
-                onOpenSettings={() => { void Linking.openSettings().catch(() => {}); }}
-                // Hiding the morning card is an answer (it is the ask), so it is not shown again; hiding the task card is not.
-                onDismiss={() => {
-                  if (firstUse.mode === 'morning') { void declineFirstUseReminder(); firstUse.answerReminder('not_now'); } else firstUse.dismiss();
-                  dismissSlot('first_money_action');
-                }}
-              />
-            ) : null}
             {focusedHome && user ? (
               <View
                 style={activeRunwayState || (runwayReadFailed && !unavailableOnly) || (slotWinner === 'runway_setup' && slotMount.runway_setup) ? undefined : styles.slotCollapsed}
@@ -4223,11 +4245,12 @@ export default function DashboardScreen() {
             busy={firstUseReminderBusy}
             onClose={() => setFirstUseReminderOpen(false)}
             onSet={commitFirstUseReminder}
+            initialTime={firstUse.existingReminder}
           />
 
-          {/* One persistent, labelled action for daily logging. Not while the first-use card is on screen: the card
-              offers both ways to add spending, and this button sat on top of its filled button and its links. */}
-          <HomeAddExpenseFab editMode={editMode} firstUseCardShown={firstUseCardShown} onPress={handleOpenBottomSheet} />
+          {/* One persistent, labelled action for daily logging. Not while the first-use card shows, in any mode: this button
+              sat on top of its buttons, links and source chips, and every mode of the card has its own way to add spending. */}
+          <HomeAddExpenseFab editMode={editMode} firstUseCardMode={firstUseCardMode} onPress={handleOpenBottomSheet} />
 
           {/* Edit-mode floating chrome — replaces the FABs above while editing.
               "Add widgets" reopens the existing DashboardCustomizeModal (the
@@ -4874,8 +4897,9 @@ const styles = StyleSheet.create({
   },
   // Bottom room (worked out from the button and dock styles, E1 25 Oct): the floating Add expense button (components/plan/HomeAddExpenseFab.tsx)
   // is 56pt tall at bottom: 30, so the last card must clear 86pt; the tab bar is a sibling BELOW the scene, and
-  // only the Stash Bot's head overhangs it (18pt). 100pt clears both with room to spare (the first-use card hides
-  // the button anyway); __tests__/homeFirstUseFab.test.tsx pins the numbers.
+  // only the Stash Bot's head overhangs it (18pt). 100pt clears both with room to spare. A first-use card hides the button
+  // in every mode (each has its own expense entry); with the card gone the button is back, and the last widget scrolls
+  // clear of its corner; __tests__/homeFirstUseFab.test.tsx pins the numbers.
   content: {
     padding: 20,
     paddingBottom: 100,

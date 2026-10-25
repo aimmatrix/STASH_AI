@@ -1,5 +1,10 @@
 // One quiet next step below a plan account's circle. An expired plan asks for
 // its next end date; a current plan links to the existing money-plan screen.
+//
+// `beforeRow` is where Home draws the vNext first-use card while it shows: directly under
+// the number (after its qualifier, which belongs to the number) and above "Improve your plan"
+// and the Wallet row, so its title and button are on screen on arrival on a small phone.
+// It draws even when there is no plan row (the offline fallback has none).
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
@@ -12,12 +17,12 @@ import { todayIso, targetEndDate, daysBetweenIso, formatDayMonth } from '../../l
 import type { UsePlanWeek } from '../../hooks/usePlanWeek';
 import { useTranslation } from '../../context/LanguageContext';
 
-export function PlanHomeRow({ plan, onSetDate }: { plan: UsePlanWeek; onSetDate: () => void }) {
+export function PlanHomeRow({ plan, onSetDate, beforeRow = null }: { plan: UsePlanWeek; onSetDate: () => void; beforeRow?: React.ReactNode }) {
     const router = useRouter();
     const { isRtl, language } = useTranslation();
     const RowChevron = isRtl ? ChevronLeft : ChevronRight;
     const expired = plan.status === 'expired';
-    if (!expired && plan.status !== 'ready') return null;
+    if (!expired && plan.status !== 'ready') return beforeRow ? <View style={styles.wrap}>{beforeRow}</View> : null;
     const label = expired
         ? tf('Your plan ended {date} · Set a new date', { '{date}': formatDayMonth(plan.endDate, language) })
         : t('Improve your plan');
@@ -33,6 +38,7 @@ export function PlanHomeRow({ plan, onSetDate }: { plan: UsePlanWeek; onSetDate:
             {qualifier ? (
                 <Text translate={false} style={[styles.qualifier, isRtl && styles.labelRTL]} testID="plan-home-qualifier">{qualifier}</Text>
             ) : null}
+            {beforeRow}
             <Pressable
                 ph-label={expired ? 'plan.set-date' : 'plan.improve'}
                 style={[styles.row, isRtl && styles.rowRTL]}

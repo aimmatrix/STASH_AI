@@ -18,11 +18,19 @@
  * screen), no price.
  *
  * The reminder line says only what is true of the permission AS READ (F4): it is
- * left out until the permission has been read; "We'll remind you on {date}."
- * only when notifications are on; "Tap Let's go to get a reminder on {date}."
- * while the OS has not been asked yet; "We'll show a reminder on Home on {date}."
- * after a refusal. Swiping the notice away never asks the OS, but it still
- * re-syncs the reminders, so a permission that was already granted schedules.
+ * left out until the permission has been read; "We'll remind you on {date}, and check
+ * in each evening at {time}." only when notifications are on;
+ * "Tap Let's go to get a reminder on {date} and a daily check-in at {time}." while the
+ * OS has not been asked yet; "We'll show a reminder on Home on {date}." after a refusal.
+ * The evening check-in is the daily logging reminder at 20:30 (G-a: between day 1 and
+ * day 11 a person who logged nothing has no reason to reopen the app). It is promised
+ * above the button and kept by it (lib/plan/firstUseCheckIn.ts): "Let's go" sets it once
+ * notifications can be delivered, and leaving by swipe-down sets it when permission was
+ * already granted. A person who already has a logging reminder keeps it untouched, and
+ * the line then reads without the check-in clause (the older "We'll remind you on
+ * {date}." / "Tap Let's go to get a reminder on {date}."). Swiping the notice away never
+ * asks the OS, but it still re-syncs the reminders, so a permission that was already
+ * granted schedules.
  *
  * Starting has a deadline (8 s): past it the failed view says so and offers one
  * retry, never a spinner without an end. A refused or failed start keeps
@@ -41,6 +49,7 @@ import { AccessStartingRing, STARTING_COMPLETE_MS } from '../../components/acces
 import { AccessTimeline, type AccessTimelineRow } from '../../components/access/AccessTimeline';
 import { accessScreenStyles as styles, flowCardStyle } from '../../components/access/accessStyles';
 import { DrawnCheck } from '../../components/ui/DrawnCheck';
+import { formatReminderTime } from '../../components/NotificationPrePrompt';
 import { PlanButton } from '../../components/onboarding/plan/ui/PlanFooter';
 import { useIsRtl } from '../../components/onboarding/plan/ui/useIsRtl';
 import { useReducedMotion } from '../../components/onboarding/plan/ui/useReducedMotion';
@@ -64,9 +73,15 @@ import { hapticSuccess } from '../../lib/haptics';
 import { fillTokens, getActiveTranslationLanguage, translateUiString as t } from '../../lib/i18n/translationStore';
 import { dismissModal } from '../../lib/navigation';
 import { canDeliver, getNotificationPermissionState, requestFullPermission, syncNotificationStateToProfile, type NotificationPermissionState } from '../../lib/notificationPermission';
+import { hasLoggingReminder, NOTICE_CHECK_IN, setNoticeCheckIn } from '../../lib/plan/firstUseCheckIn';
 
 /** Preparing and starting together may take this long before the failed view takes over. */
 export const START_DEADLINE_MS = 8000;
+/**
+ * Setting the evening check-in schedules a window of notifications and may read the server; "Let's go" waits this long
+ * for it and then leaves anyway (the preference is stored first, so Home's next focus finishes a slow schedule).
+ */
+export const CHECK_IN_DEADLINE_MS = 4000;
 
 type View_ =
     | { kind: 'starting'; completing: boolean }
@@ -94,6 +109,9 @@ export default function StartAccessScreen() {
     const reduceMotion = useReducedMotion();
     const [view, setView] = useState<View_>({ kind: 'starting', completing: false });
     const [permission, setPermission] = useState<NotificationPermissionState | null>(null);
+    // true: this person has no logging reminder, so "Let's go" can set the evening check-in the line promises.
+    // false: they already have one (never overwritten) or it could not be read. null: not read yet.
+    const [checkInFree, setCheckInFree] = useState<boolean | null>(null);
     const [going, setGoing] = useState(false);
     const viewedRef = useRef(false);
     const celebratedRef = useRef(false);
@@ -106,6 +124,12 @@ export default function StartAccessScreen() {
     const reminderSyncedRef = useRef(false);
     const accessRef = useRef(access);
     accessRef.current = access;
+    // The evening check-in is set only when the line on screen promised it (set during render below).
+    const checkInPromisedRef = useRef(false);
+    const userIdRef = useRef<string | undefined>(undefined);
+    userIdRef.current = user?.id;
+    const permissionRef = useRef<NotificationPermissionState | null>(null);
+    permissionRef.current = permission;
     // The effects and timers below read the latest values without re-running the start.
     const reduceMotionRef = useRef(reduceMotion);
     reduceMotionRef.current = reduceMotion;
@@ -221,17 +245,27 @@ export default function StartAccessScreen() {
         if (startedHereRef.current) hapticSuccess();
     }, [view.kind]);
 
-    // Whether a reminder can be promised: granted or still to be asked, never after a refusal.
+    // Whether a reminder can be promised: granted or still to be asked, never after a refusal. The person's own
+    // logging reminder is read with it, so the line and the check-in it promises are decided together.
     useEffect(() => {
         if (view.kind !== 'started') return;
         let alive = true;
-        void getNotificationPermissionState().then(state => { if (alive) setPermission(state); });
+        const userId = user?.id;
+        void Promise.all([
+            getNotificationPermissionState(),
+            userId ? hasLoggingReminder(userId) : Promise.resolve(true),
+        ]).then(([state, hasReminder]) => {
+            if (!alive) return;
+            setCheckInFree(!hasReminder);
+            setPermission(state);
+        });
         return () => { alive = false; };
-    }, [view.kind]);
+    }, [view.kind, user?.id]);
 
     // Leaving the confirmation any way but "Let's go" (the swipe-down): a permission that is
-    // already granted still gets its reminders scheduled. syncReminders only READS the
-    // permission and schedules, so nothing here can raise an OS prompt.
+    // already granted still gets its reminders scheduled, and the evening check-in the line
+    // promised. syncReminders and setNoticeCheckIn only READ the permission and schedule, so
+    // nothing here can raise an OS prompt (an undecided permission schedules nothing).
     useEffect(() => () => {
         if (viewKindRef.current !== 'started' || reminderSyncedRef.current) return;
         reminderSyncedRef.current = true;
@@ -239,6 +273,10 @@ export default function StartAccessScreen() {
             void Promise.resolve(accessRef.current.syncReminders()).catch(() => { /* the provider re-runs it on the next read */ });
         } catch {
             // Same: a failed re-sync never matters to a screen that is already gone.
+        }
+        // Only a permission that is already granted: leaving never asks, so an undecided one sets nothing.
+        if (checkInPromisedRef.current && userIdRef.current && permissionRef.current !== null && canDeliver(permissionRef.current)) {
+            void setNoticeCheckIn(userIdRef.current);
         }
     }, []);
 
@@ -253,7 +291,20 @@ export default function StartAccessScreen() {
             let state = await getNotificationPermissionState();
             if (state === 'none') state = await requestFullPermission();
             setPermission(state);
-            if (user?.id) void syncNotificationStateToProfile(user.id);
+            if (user?.id) {
+                void syncNotificationStateToProfile(user.id);
+                // The line above the button promised a daily check-in: keep it now that notifications can be
+                // delivered (an existing reminder is left alone; a refusal sets nothing).
+                if (checkInPromisedRef.current && canDeliver(state)) {
+                    let timer: ReturnType<typeof setTimeout> | undefined;
+                    const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, CHECK_IN_DEADLINE_MS); });
+                    try {
+                        await Promise.race([setNoticeCheckIn(user.id), deadline]);
+                    } finally {
+                        if (timer) clearTimeout(timer);
+                    }
+                }
+            }
             await access.syncReminders();
         } catch {
             // The reminder is a bonus: a failed prompt never traps the person on this screen.
@@ -284,10 +335,16 @@ export default function StartAccessScreen() {
         const showPriceStep = days > 3;
         // Only what the permission, as READ, supports: nothing is promised before it has been read.
         const remindable = permission !== null && canDeliver(permission);
+        // The evening check-in is promised, and then set, only where this line shows (it needs the dated price step
+        // to sit beside) and the person has no logging reminder of their own.
+        const checkInPromised = showPriceStep && permission !== null && permission !== 'denied' && checkInFree === true;
+        checkInPromisedRef.current = checkInPromised;
+        const checkInTime = formatReminderTime(NOTICE_CHECK_IN.hour, NOTICE_CHECK_IN.minute);
         const reminderLine = permission === null || !showPriceStep ? null
-            : canDeliver(permission) ? "We'll remind you on {date}."
+            : canDeliver(permission) ? (checkInPromised ? "We'll remind you on {date}, and check in each evening at {time}." : "We'll remind you on {date}.")
                 : permission === 'denied' ? "We'll show a reminder on Home on {date}."
-                    : "Tap Let's go to get a reminder on {date}.";
+                    : checkInPromised ? "Tap Let's go to get a reminder on {date} and a daily check-in at {time}."
+                        : "Tap Let's go to get a reminder on {date}.";
         const rows: AccessTimelineRow[] = [
             { key: 'today', date: t('Today'), text: t('Every Pro feature is on'), tone: 'today' },
             ...(showPriceStep
@@ -302,7 +359,7 @@ export default function StartAccessScreen() {
         ];
         const included = [
             { icon: Camera, text: t('Screenshot your bank app to log spending') },
-            { icon: Sparkles, text: t('Atlas, Solon calls and your weekly recap') },
+            { icon: Sparkles, text: t('Ask Stash AI about your money, by chat or call, and get a weekly recap') },
             { icon: Download, text: t('Plans, bills and goals, and your records to export any time') },
         ];
         const rtlText = isRtl ? local.rtlText : null;
@@ -349,7 +406,7 @@ export default function StartAccessScreen() {
                         <Text style={[local.quietText, rtlText]}>{t('After that, you can still see and export everything. Adding new things needs Stash Pro.')}</Text>
                         {reminderLine ? (
                             <Text style={[local.quietText, rtlText]} translate={false} testID="access-start-reminder">
-                                {fillTokens(t(reminderLine), { '{date}': formatAccessDay(priceAt, lang) })}
+                                {fillTokens(t(reminderLine), { '{date}': formatAccessDay(priceAt, lang), '{time}': checkInTime })}
                             </Text>
                         ) : null}
                     </View>
