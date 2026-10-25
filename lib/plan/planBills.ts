@@ -29,7 +29,7 @@
  *    end date. Recurrence is only ever the person's explicit choice.
  */
 
-import type { PaymentKind, PaymentsMode, PlanDraft, PlanPayment } from '../../components/onboarding/plan/types';
+import type { PaymentKind, PaymentsMode, PlanDraft, PlanPayment, PlanScreen } from '../../components/onboarding/plan/types';
 import { currencyMinorUnitFactor } from '../../constants/Currencies';
 import { translateUiString } from '../i18n/translationStore';
 import { parseMoneyInput } from '../parseMoneyInput';
@@ -220,6 +220,24 @@ export function billLines(bills: readonly PlanBill[], today: string, endDate: st
             estimated: billHasAmount(bill) && (bill.amountBasis === 'estimate' || assumedDate),
         };
     });
+}
+
+/**
+ * Counted bills whose AMOUNT is a typical-amount estimate (the person tapped
+ * "use a typical…"). These are the only bills the plan may call "estimated":
+ * the amount is ours, not theirs.
+ */
+export function typicalEstimateLines(lines: readonly BillLine[]): BillLine[] {
+    return lines.filter((line) => line.count > 0 && line.bill.amountBasis === 'estimate');
+}
+
+/**
+ * Counted bills the person gave an amount for but no date. Their amount is not
+ * an estimate; it is reserved conservatively (once, or per month) before the end
+ * date, and the plan says exactly that instead of calling their own number a guess.
+ */
+export function undatedLines(lines: readonly BillLine[]): BillLine[] {
+    return lines.filter((line) => line.count > 0 && line.assumedDate && line.bill.amountBasis !== 'estimate');
 }
 
 /**
@@ -496,6 +514,22 @@ export function isBillsAnswer(value: unknown): value is BillsAnswer {
 
 /** The screens a vNext draft can be on. */
 export const VNEXT_SCREENS = ['welcome', 'money', 'date', 'payments', 'reveal', 'save'] as const;
+
+/**
+ * Where Back goes from each vNext screen. The header's Back and Android's
+ * hardware Back both use this, so they can never disagree. Welcome has nowhere
+ * to go (null): Back there leaves onboarding the way the system would.
+ */
+export function vnextBackScreen(screen: PlanScreen): PlanScreen | null {
+    switch (screen) {
+        case 'money': return 'welcome';
+        case 'date': return 'money';
+        case 'payments': return 'date';
+        case 'reveal': return 'payments';
+        case 'save': return 'reveal';
+        default: return null;
+    }
+}
 
 export const isVNextDraft = (draft: Pick<PlanDraft, 'variant'>) => draft.variant === 'vnext';
 

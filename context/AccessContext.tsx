@@ -15,19 +15,29 @@
 // Also owns the per-account housekeeping: cache + lease + reminders are
 // cleared when the signed-in account changes (A16, N10), the offline lease is
 // refreshed while entitled, and reminders follow the grant (N05, N07).
+//
+// "Not decided yet" is not "no" (P2, GAP P-G04 / O-G06): an empty store hint,
+// storefront_unknown, profile_pending, verification_required or a failed read
+// is asked again after 3 s, 10 s and 30 s, and on reconnect; the last good
+// hint is reused and such an answer is never cached. While that runs,
+// startPending is true so Home holds every upsell, and the phase stays on
+// legacy rules (nothing is blocked while we wait).
 
 import { router, type Href } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessContext, type AccessValue, type AccessWorkKind } from './accessValue';
 import { AppState } from 'react-native';
 import { useAuth } from './AuthContext';
+import { useNetwork } from './NetworkContext';
 import { isAccessPilotEnabled } from '../lib/featureFlags';
 import { getSubscriptionStatus, syncServerEntitlementNow } from '../lib/subscription';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
 import {
     ACCESS_GRANT_MS,
+    ACCESS_RETRY_DELAYS_MS,
     capabilitiesFor,
     estimateServerNow,
+    isPendingAccessState,
     isPilotPhase,
     refusalAction,
     resolveAccessPhase,
@@ -47,6 +57,8 @@ import {
     type StorefrontHint,
 } from '../lib/access/accessClient';
 import { loadStorefrontHint } from '../lib/access/storefront';
+import { reuseLastGoodHint } from '../lib/access/storefrontHint';
+import { getNotificationPermissionState, type NotificationPermissionState } from '../lib/notificationPermission';
 import { cancelAccessReminders, scheduleAccessReminders } from '../lib/access/accessNotifications';
 import { emitAccessEvent } from '../lib/access/accessEvents';
 import { clearAccessMilestones } from '../lib/access/accessMilestones';
@@ -80,11 +92,22 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     const [storefront, setStorefront] = useState<StorefrontHint>({ storefront: null, currency: null });
     const [tick, setTick] = useState(0);
     const lastUserRef = useRef<string | null>(null);
+    const userIdRef = useRef<string | null>(userId);
+    userIdRef.current = userId;
+    // Pending-answer retries (P2) and the start attempt of this session.
+    const [retryPending, setRetryPending] = useState(false);
+    const retryAttemptRef = useRef(0);
+    const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastGoodHintRef = useRef<StorefrontHint | null>(null);
+    const [startFailed, setStartFailed] = useState(false);
+    const [permission, setPermission] = useState<NotificationPermissionState | null>(null);
+    const { isOnline } = useNetwork();
     // __DEV__-only synthetic states for visual review (lib/access/devFixture).
     const [fixture, setFixture] = useState<FixturePhase | null>(devFixturePhase());
     useEffect(() => subscribeDevFixture(() => setFixture(devFixturePhase())), []);
     const isFixture = enabled && fixture !== null;
-    const inflight = useRef<Promise<void> | null>(null);
+    // One read at a time PER ACCOUNT: a switch never inherits the previous account's read.
+    const inflight = useRef<{ userId: string; task: Promise<void> } | null>(null);
     const storefrontRef = useRef(storefront);
     storefrontRef.current = storefront;
 
@@ -94,34 +117,93 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         setFromCache(cached);
     }, []);
 
-    const refresh = useCallback(async () => {
+    // Notification permission, read without prompting. A change (the OS prompt,
+    // Settings) re-runs the reminder scheduling below (P7).
+    const readPermission = useCallback(async (): Promise<NotificationPermissionState> => {
+        const next = await getNotificationPermissionState();
+        setPermission(prev => (prev === next ? prev : next));
+        return next;
+    }, []);
+    const readPermissionRef = useRef(readPermission);
+    readPermissionRef.current = readPermission;
+
+    const clearRetryTimer = useCallback(() => {
+        if (retryTimerRef.current) {
+            clearTimeout(retryTimerRef.current);
+            retryTimerRef.current = null;
+        }
+    }, []);
+
+    const runRefreshRef = useRef<(resetRetries: boolean) => Promise<void>>(async () => {});
+
+    /** After a read: ask again (bounded) while the answer is "not decided yet", else settle. */
+    const scheduleRetry = useCallback((pendingAnswer: boolean) => {
+        clearRetryTimer();
+        if (!pendingAnswer) {
+            retryAttemptRef.current = 0;
+            setRetryPending(false);
+            return;
+        }
+        const delay = ACCESS_RETRY_DELAYS_MS[retryAttemptRef.current];
+        if (delay === undefined) {
+            // Out of retries: settle on whatever is known; foreground and reconnect start a fresh set.
+            setRetryPending(false);
+            return;
+        }
+        retryAttemptRef.current += 1;
+        setRetryPending(true);
+        retryTimerRef.current = setTimeout(() => {
+            retryTimerRef.current = null;
+            void runRefreshRef.current(false);
+        }, delay);
+    }, [clearRetryTimer]);
+
+    const runRefresh = useCallback(async (resetRetries: boolean) => {
         if (!enabled || !userId || isFixture) return;
-        if (inflight.current) return inflight.current;
+        if (resetRetries) retryAttemptRef.current = 0;
+        if (inflight.current?.userId === userId) return inflight.current.task;
         const task = (async () => {
+            let pendingAnswer = false;
             try {
-                const [hint, sub] = await Promise.all([
-                    loadStorefrontHint().catch(() => storefrontRef.current),
+                const [fresh, sub] = await Promise.all([
+                    loadStorefrontHint().catch((): StorefrontHint => ({ storefront: null, currency: null })),
                     getSubscriptionStatus().catch(() => null),
                 ]);
+                // A slow or failed store lookup reuses the last good hint instead of asking with nothing.
+                const hint = reuseLastGoodHint(fresh, lastGoodHintRef.current);
+                if (hint.currency) lastGoodHintRef.current = hint;
+                const res = await fetchAccessState(userId, hint);
+                // The account changed while this was in flight: its answer is not for this one.
+                if (userIdRef.current !== userId) return;
                 setStorefront(hint);
                 setStorePro(!!sub?.isPro && sub.source === 'revenuecat');
-                const res = await fetchAccessState(userId, hint);
                 if (res.ok) {
                     apply(res.state, res.fetchedAtMono, res.fromCache);
+                    pendingAnswer = !res.fromCache && isPendingAccessState(res.state);
                     if (!res.fromCache && res.state.member && res.state.entitled && res.state.grant) {
                         void refreshOfflineLease(userId);
                     }
                 } else if (res.reason === 'not_deployed') {
                     // Backend not migrated here: legacy rules, no pilot surfaces.
                     setState(null);
+                } else {
+                    // Offline or an error with nothing cached: not "no", ask again.
+                    pendingAnswer = true;
                 }
             } finally {
-                setLoading(false);
+                if (userIdRef.current === userId) {
+                    setLoading(false);
+                    scheduleRetry(pendingAnswer);
+                }
             }
         })();
-        inflight.current = task;
-        try { await task; } finally { inflight.current = null; }
-    }, [enabled, userId, apply, isFixture]);
+        const mine = { userId, task };
+        inflight.current = mine;
+        try { await task; } finally { if (inflight.current === mine) inflight.current = null; }
+    }, [enabled, userId, apply, isFixture, scheduleRetry]);
+    runRefreshRef.current = runRefresh;
+
+    const refresh = useCallback(() => runRefresh(false), [runRefresh]);
 
     // Account changes: forget the previous account's access entirely.
     useEffect(() => {
@@ -133,6 +215,10 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
             void cancelAccessReminders();
         }
         lastUserRef.current = userId;
+        clearRetryTimer();
+        retryAttemptRef.current = 0;
+        setRetryPending(false);
+        setStartFailed(false);
         setState(null);
         setFromCache(false);
         setStorePro(false);
@@ -151,16 +237,32 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
             if (!cancelled && cached) apply(cached.state, monoNow(), true);
         });
         void refresh();
-        return () => { cancelled = true; };
-    }, [enabled, userId, refresh, apply, isFixture, fixture]);
+        return () => { cancelled = true; clearRetryTimer(); };
+    }, [enabled, userId, refresh, apply, isFixture, fixture, clearRetryTimer]);
 
-    // Foreground, purchases and redemptions re-read the server.
+    // Foreground, purchases and redemptions re-read the server. Coming back to
+    // the app starts a fresh bounded set of retries; a purchase or redemption
+    // does not (it either settles the answer or leaves it as it was).
     useEffect(() => {
         if (!enabled) return;
-        const sub = AppState.addEventListener('change', s => { if (s === 'active') void refresh(); });
-        const unsub = subscribeToSubscriptionChanges(() => { void refresh(); });
+        const sub = AppState.addEventListener('change', s => {
+            if (s !== 'active') return;
+            void runRefreshRef.current(true);
+            void readPermissionRef.current();
+        });
+        const unsub = subscribeToSubscriptionChanges(() => { void runRefreshRef.current(false); });
         return () => { sub.remove(); unsub(); };
-    }, [enabled, refresh]);
+    }, [enabled]);
+
+    // Back online while an answer is still pending: ask now, not at the next timer.
+    const wasOnlineRef = useRef(isOnline);
+    useEffect(() => {
+        const was = wasOnlineRef.current;
+        wasOnlineRef.current = isOnline;
+        if (!enabled || !userId || isFixture || !isOnline || was) return;
+        // An answer read from this device's cache while offline is stale by definition: ask for the real one.
+        if (retryPending || fromCache || !state || isPendingAccessState(state)) void runRefreshRef.current(true);
+    }, [isOnline, enabled, userId, isFixture, retryPending, fromCache, state]);
 
     // Phase boundaries (ending soon, expired) are crossed while the app is open.
     useEffect(() => {
@@ -192,7 +294,15 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         if (phase === 'expired' && (was === 'active' || was === 'ending_soon')) notifySubscriptionsChanged();
     }, [phase]);
 
+    // The current notification permission is part of "can a reminder be sent".
+    useEffect(() => {
+        if (!enabled || !userId || isFixture) return;
+        void readPermission();
+    }, [enabled, userId, isFixture, phase, readPermission]);
+
     // Reminders follow the grant; a purchase or any other access cancels them.
+    // They also re-run when notification permission changes (the OS prompt on the
+    // start notice, Settings), not only on the next server read (P7).
     useEffect(() => {
         if (!enabled || !state || fromCache || isFixture) return;
         if ((phase === 'active' || phase === 'ending_soon') && state.grant) {
@@ -201,7 +311,25 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         } else if (phase === 'subscribed' || phase === 'not_in_pilot') {
             void cancelAccessReminders();
         }
-    }, [enabled, state, fromCache, phase, serverNow, isFixture]);
+        // `permission` only re-triggers the schedule; scheduleAccessReminders reads it itself.
+    }, [enabled, state, fromCache, phase, serverNow, isFixture, permission]);
+
+    // Right after the OS prompt: read permission and schedule now, rather than
+    // waiting for the effect above to notice.
+    const stateRef = useRef(state);
+    stateRef.current = state;
+    const phaseRef = useRef(phase);
+    phaseRef.current = phase;
+    const serverNowRef = useRef(serverNow);
+    serverNowRef.current = serverNow;
+    const syncReminders = useCallback(async () => {
+        await readPermission();
+        const st = stateRef.current;
+        const ph = phaseRef.current;
+        if (!enabled || isFixture || !st?.grant || (ph !== 'active' && ph !== 'ending_soon')) return;
+        const outcome = await scheduleAccessReminders(st.grant, serverNowRef.current());
+        emitAccessEvent('access_reminder_schedule', { outcome, phase: ph });
+    }, [enabled, isFixture, readPermission]);
 
     const prepareOffer = useCallback(async () => {
         if (!enabled || !userId) return null;
@@ -212,13 +340,18 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
             apply(st, monoNow(), false);
             return st;
         }
-        const hint = await loadStorefrontHint().catch(() => storefrontRef.current);
+        // A new attempt: the fallback card waits for its outcome.
+        setStartFailed(false);
+        const fresh = await loadStorefrontHint().catch((): StorefrontHint => storefrontRef.current);
+        const hint = reuseLastGoodHint(fresh, lastGoodHintRef.current);
+        if (hint.currency) lastGoodHintRef.current = hint;
         setStorefront(hint);
         const res = await prepareAccessOffer(userId, hint);
         if (res.ok) {
             apply(res.state, res.fetchedAtMono, res.fromCache);
             return res.state;
         }
+        setStartFailed(true);
         return null;
     }, [enabled, userId, apply, isFixture, fixture]);
 
@@ -239,11 +372,14 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
             // Pro status (useSubscription / ProStatusContext) re-reads the
             // profile now, so Pro doors open at once instead of on next foreground.
             notifySubscriptionsChanged();
-        } else if (res.state) {
-            apply(res.state, monoNow(), false);
+        } else {
+            if (res.state) apply(res.state, monoNow(), false);
+            setStartFailed(true);
         }
         return res;
     }, [enabled, userId, apply, isFixture]);
+
+    const noteStartFailed = useCallback(() => setStartFailed(true), []);
 
     const openStart = useCallback((source: string) => {
         navigate(`/access/start?source=${encodeURIComponent(source)}`);
@@ -289,9 +425,12 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     // The home-screen widget must not keep showing a figure that can no longer
     // be kept current (expired / not started): it shows "Open Stash" instead.
     useEffect(() => {
-        const frozen = enabled && !isFixture && !!userId && (phase === 'expired' || phase === 'not_started');
+        // Only while the server really refuses new work: with enforcement off (a
+        // soft pilot, the operator's pause) nothing else is restricted either, so
+        // the figure keeps being kept current (D12, P-G11).
+        const frozen = enabled && !isFixture && !!userId && (phase === 'expired' || phase === 'not_started') && serverEnforces;
         setWidgetAccessUnavailable(frozen ? userId : null);
-    }, [enabled, isFixture, userId, phase]);
+    }, [enabled, isFixture, userId, phase, serverEnforces]);
 
     // Rows kept on the phone while access was missing go up once it is back.
     const entitledPhase = phase === 'active' || phase === 'ending_soon' || phase === 'subscribed';
@@ -301,6 +440,8 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
             if (n > 0) void flushQueueSafe(supabase, undefined, { retryAccessBlocked: true, ignoreBackoff: true, trigger: 'unknown' });
         });
     }, [enabled, userId, entitledPhase, fromCache, isFixture]);
+
+    const grantStartedAt = state?.grant?.startedAt ?? null;
 
     // Pilot members never see the legacy multi-plan paywall: every Pro door
     // leads to the one monthly membership with the cohort's terms (E04). Plain
@@ -315,9 +456,15 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
                 if (phase === 'not_started') openStart(trigger);
                 else openSubscribe(trigger);
             },
+            status: () => ({ phase, grantStartedAt: grantStartedAt }),
         });
         return () => setAccessGateRegistry(null);
-    }, [enabled, phase, capabilities, openStart, openSubscribe]);
+    }, [enabled, phase, capabilities, openStart, openSubscribe, grantStartedAt]);
+
+    // Home's arrival signals (hooks/useFirstUse is Home's; these are the access half).
+    const armedPhase = phase === 'eligible' || phase === 'not_started';
+    const autoStartArmed = enabled && !!userId && armedPhase && !startFailed;
+    const startPending = enabled && !!userId && !isFixture && ((loading && !state) || retryPending);
 
     const value = useMemo<AccessValue>(() => ({
         enabled,
@@ -329,6 +476,12 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         serverNow,
         storefront,
         refresh,
+        autoStartArmed,
+        startPending,
+        startFailed,
+        noteStartFailed,
+        storeSubscribed: storePro,
+        syncReminders,
         prepareOffer,
         start,
         requireAccess,
@@ -336,7 +489,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         openSubscribe,
         handleServerRefusal,
         requestScanAdmission: scanAdmission,
-    }), [enabled, phase, state, capabilities, fromCache, serverNow, storefront, refresh, prepareOffer, start, requireAccess, openStart, openSubscribe, handleServerRefusal, scanAdmission]);
+    }), [enabled, phase, state, capabilities, fromCache, serverNow, storefront, refresh, autoStartArmed, startPending, startFailed, noteStartFailed, storePro, syncReminders, prepareOffer, start, requireAccess, openStart, openSubscribe, handleServerRefusal, scanAdmission]);
 
     return <AccessContext.Provider value={value}>{children}</AccessContext.Provider>;
 }

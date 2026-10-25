@@ -53,6 +53,22 @@ export function formatNegativeMoney(amount: number, symbol: string): string {
 }
 
 /**
+ * Thousands separators for typed money, DISPLAY ONLY: "1200" → "1,200",
+ * "1200.5" → "1,200.5", and "1200,5" (a comma-decimal keyboard) → "1.200,5".
+ * The draft keeps what was typed, so nothing that parses it ever sees a group
+ * mark. Anything it cannot read as one number comes back unchanged.
+ */
+export function groupMoneyInput(raw: string): string {
+    const match = /^(\d+)(?:([.,])(\d*))?$/.exec(raw.trim());
+    if (!match) return raw;
+    const [, whole, mark, fraction] = match;
+    if (whole.length <= 3) return raw;
+    const group = mark === ',' ? '.' : ',';
+    const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, group);
+    return mark === undefined ? grouped : `${grouped}${mark}${fraction ?? ''}`;
+}
+
+/**
  * Translate a fixed English string for a slot that renders with
  * `translate={false}` (timeline labels, interpolated rows).
  */

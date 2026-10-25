@@ -14,6 +14,9 @@
 import Purchases from 'react-native-purchases';
 import { getCurrentOffering, withTimeout } from '../subscription';
 import { normaliseStorefront, type StorefrontHint } from './accessClient';
+import { deviceRegionHint } from './storefrontHint';
+
+export { deviceRegionHint, reuseLastGoodHint } from './storefrontHint';
 
 const LOOKUP_TIMEOUT_MS = 4000;
 
@@ -22,6 +25,17 @@ export function devStorefrontOverride(raw: string | undefined = process.env.EXPO
     const [storefront, currency] = raw.split(':');
     const cur = currency?.trim().toUpperCase();
     return { storefront: normaliseStorefront(storefront), currency: cur && /^[A-Z]{3}$/.test(cur) ? cur : null };
+}
+
+/**
+ * The hint for the sign-up promise line (hooks/useSignupAccessDays, Welcome):
+ * the store's own answer when there is one (a returning device where RevenueCat
+ * is configured), else the device region.
+ */
+export async function loadSignupStorefrontHint(): Promise<StorefrontHint> {
+    const store = await loadStorefrontHint();
+    if (store.currency) return store;
+    return deviceRegionHint() ?? store;
 }
 
 export async function loadStorefrontHint(): Promise<StorefrontHint> {

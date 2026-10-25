@@ -30,7 +30,10 @@ import { isFeatureAvailable, isFeatureInNav } from '../../lib/featureGates';
 import { ACCOUNT_DELETE_REASONS } from '../../lib/exitSurveyReasons';
 import { recordExitSurvey } from '../../lib/exitSurvey';
 import { useAuth } from '../../context/AuthContext';
+import { useAccess } from '../../context/accessValue';
 import { useProStatus } from '../../context/ProStatusContext';
+import { emitAccessEvent } from '../../lib/access/accessEvents';
+import { formatAccessDay } from '../../lib/access/accessPolicy';
 import { canUseStashBot } from '../../lib/stashBot/access';
 import { STASH_PET_DEMO } from '../../lib/stashPet/demoServer';
 import { useCurrency } from '../../context/CurrencyContext';
@@ -51,7 +54,7 @@ import { parseStoredDate } from '../../utils/payCycle';
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
 import { getNotificationStatus, registerPushToken } from '../../lib/notificationService';
 import { isHourlyPayType } from '../../lib/hourlyPay';
-import { translateUiString } from '../../lib/i18n/translationStore';
+import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../../lib/i18n/translationStore';
 import { profileHeaderName } from '../../lib/preferredName';
 import { fetchMemorySettings, subscribeMemoriesChanged } from '../../lib/atlasMemory';
 import { Analytics } from '../../lib/analytics';
@@ -166,6 +169,11 @@ export default function Profile() {
     const memoLanguage = useUiLanguage();
     const { user, username, nickname, avatarUrl, isVerified, signOut } = useAuth();
     const { viewerIsPro, proStatusLoading } = useProStatus();
+    // Free Pro (the 14-day pilot): a member sees "Free Pro until <date>" here instead of a
+    // plan they never bought, and a free way to take their records with them (P9).
+    const access = useAccess();
+    const freeProGrant = access.enabled && (access.phase === 'active' || access.phase === 'ending_soon') ? access.grant : null;
+    const pilotMember = access.enabled && (access.phase === 'active' || access.phase === 'ending_soon' || access.phase === 'expired' || access.phase === 'not_started');
     const { setCurrency: setCurrencyContext } = useCurrency();
     const { isUk, regionResolved } = useUserRegion();
     const { language, setLanguage, t } = useLanguage();
@@ -397,6 +405,18 @@ export default function Profile() {
         if (!ok) return;
         setStylePickerVisible(false);
         AccessibilityInfo.announceForAccessibility(translateUiString(COACH_INTENSITY_LABEL[level]));
+    };
+
+    // Free in every access state, including after the free days (P04, A20, B14).
+    const handleExportRecords = async () => {
+        if (!user?.id) return;
+        // Loaded when asked for: the file and sharing modules are only needed here, not on every Profile open.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { exportTransactionsCsv } = require('../../lib/access/exportRecords') as typeof import('../../lib/access/exportRecords');
+        const outcome = await exportTransactionsCsv(user.id);
+        emitAccessEvent('access_export_result', { outcome, phase: access.phase });
+        if (outcome === 'empty') Alert.alert(translateUiString('There are no transactions to export yet.'));
+        else if (outcome === 'error' || outcome === 'unavailable') Alert.alert(translateUiString("The export couldn't be created. Please try again."));
     };
 
     const handleExport = async () => {
@@ -739,6 +759,17 @@ export default function Profile() {
                 <Card>
                     {proStatusLoading ? (
                         <Row label="Plan" right={<ActivityIndicator color={C.label} />} last />
+                    ) : freeProGrant ? (
+                        <Row
+                            ph-label="profile.free-pro"
+                            label="Plan"
+                            value={fillTokens(translateUiString('Free Pro until {date}'), {
+                                '{date}': formatAccessDay(freeProGrant.endsAt, getActiveTranslationLanguage() === 'en' ? 'en-GB' : getActiveTranslationLanguage()),
+                            })}
+                            onPress={() => router.push('/access?source=profile' as any)}
+                            accessibilityLabel="Free Pro details"
+                            testID="profile-row-free-pro"
+                        />
                     ) : viewerIsPro ? (
                         <>
                             <Row label="Plan" value={translateUiString('Stash Pro')} />
@@ -757,9 +788,18 @@ export default function Profile() {
                             value={translateUiString('Free')}
                             onPress={() => { setProPaywallTrigger('profile_plan'); setProPaywallVisible(true); }}
                             accessibilityLabel="Subscribe to Stash Pro"
-                            last
+                            last={!pilotMember}
                         />
                     )}
+                    {pilotMember && !proStatusLoading ? (
+                        <Row
+                            ph-label="profile.export-records"
+                            label="Export my records"
+                            onPress={() => void handleExportRecords()}
+                            testID="profile-row-export-records"
+                            last
+                        />
+                    ) : null}
                 </Card>
 
                 {/* Preferences */}

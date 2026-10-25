@@ -76,7 +76,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAccess } from '../context/accessValue';
 import { isAccessRequiredError } from '../lib/access/admissionWrites';
 import { currentOfflineLeaseId } from '../lib/access/accessClient';
-import { noteMeaningfulAction } from '../lib/access/accessMilestones';
+import { noteFirstValue, noteMeaningfulAction } from '../lib/access/accessMilestones';
 import { refusalAction } from '../lib/access/accessPolicy';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useCurrency } from '../context/CurrencyContext';
@@ -1041,7 +1041,13 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 id: inserted.id, userId: user.id, amount: amountValue, currencySymbol, entry: expenseSnapshot.entry,
                 ...(journeyId ? { journeyId } : {}),
             });
-            void noteMeaningfulAction(user.id, { action: 'expense_saved', phase: access.phase, grantStartedAt: access.grant?.startedAt ?? null });
+            // The first saved expense is first value (EXPERIMENT.md); only then, from the next
+            // local day, does a saved expense count as a meaningful return.
+            void (async () => {
+                const milestone = { phase: access.phase, grantStartedAt: access.grant?.startedAt ?? null };
+                await noteFirstValue(user.id, { path: 'manual', ...milestone });
+                await noteMeaningfulAction(user.id, { action: 'expense_saved', ...milestone });
+            })();
             openSplit();
 
             safeEmit(() => Analytics.transactionLogged({

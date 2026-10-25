@@ -13,8 +13,10 @@ import { translateUiString } from '../../lib/i18n/translationStore';
 import { ReferralGrantedModal } from './ReferralGrantedModal';
 import { clearPendingRedemption, savePendingRedemption } from '../../lib/pendingReferralRedemption';
 import { watchOfferCodeRedemption } from '../../lib/referralOfferRedeem';
+import { useAccess } from '../../context/accessValue';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
+import { isPilotPhase } from '../../lib/access/accessPolicy';
 
 function failureMessage(reason: ReferralFailureReason): string {
     switch (reason) {
@@ -33,6 +35,11 @@ function failureMessage(reason: ReferralFailureReason): string {
  */
 export function ReferralGrantedHost() {
     const { user, isLoading } = useAuth();
+    // The free-Pro pilot gives 14 days with no card; this host's invitation is a 7-day,
+    // card-backed trial. While the pilot is in play (or its phase is still being read) the
+    // second offer would contradict the first, so it is not shown and not consumed (O-G08).
+    const access = useAccess();
+    const pilotInPlay = access.enabled && (access.phase === 'loading' || isPilotPhase(access.phase));
     const [grantPayload, setGrantPayload] = useState<ReferralGrantedPayload | null>(null);
     const [grantVisible, setGrantVisible] = useState(false);
     const [redemptionEnded, setRedemptionEnded] = useState(false);
@@ -44,12 +51,12 @@ export function ReferralGrantedHost() {
     const [failureBanner, setFailureBanner] = useState<string | null>(null);
 
     const showGrant = useCallback((payload: ReferralGrantedPayload) => {
-        if (isLoading || !user?.id || payload.userId !== user.id) return false;
+        if (isLoading || !user?.id || payload.userId !== user.id || pilotInPlay) return false;
         setRedemptionEnded(false);
         setGrantPayload(payload);
         setGrantVisible(true);
         return true;
-    }, [user?.id, isLoading]);
+    }, [user?.id, isLoading, pilotInPlay]);
 
     const dismissGrant = useCallback(() => {
         setGrantVisible(false);
@@ -125,7 +132,7 @@ export function ReferralGrantedHost() {
     }, [dismissGrant, user?.id]);
 
     useEffect(() => {
-        if (isLoading || !user?.id) return;
+        if (isLoading || !user?.id || pilotInPlay) return;
         let alive = true;
 
         const replay = () => {
@@ -156,7 +163,7 @@ export function ReferralGrantedHost() {
             unsubGranted();
             unsubFailed();
         };
-    }, [showGrant, isLoading, user?.id]);
+    }, [showGrant, isLoading, user?.id, pilotInPlay]);
 
     useEffect(() => {
         if (!failureBanner) return;

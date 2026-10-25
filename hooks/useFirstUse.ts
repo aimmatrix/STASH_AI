@@ -9,6 +9,9 @@
 // Modes, in the order they apply:
 //   done            a genuine money action happened (a first-use scan recorded
 //                   it, or spending was logged since the plan was saved);
+//   morning         no action yet, and the person hid the task card on an
+//                   earlier visit or a day has passed (H5): the ONE next card is
+//                   the morning reminder. Never at the same time as the task;
 //   manual_offline  no connection: Enter an expense leads, scanning explains;
 //   checking        scan access is still being read: no free-scan promise yet;
 //   scan            online with scans available: Scan bank screenshot leads;
@@ -21,13 +24,16 @@ import { Analytics } from '../lib/analytics';
 import { countBand } from '../lib/analyticsPolicy';
 import { loadLoggingReminder } from '../lib/loggingReminder';
 import { readFirstUse, updateFirstUse, type FirstAction, type FirstUseState, type ReminderAnswer } from '../lib/plan/firstUse';
+import { ahaNumbers, type AhaNumbers } from '../lib/plan/firstUseAha';
 import { readPlanHome, type PlanHomeMarker } from '../lib/plan/planHome';
 import type { UsePlanWeek } from './usePlanWeek';
 
 /** The task is offered for a week after the plan was saved; a done card stays until it is answered. */
 export const FIRST_USE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** A day after the plan was saved with nothing done, the morning reminder replaces the task (H5). */
+export const FIRST_USE_MORNING_AFTER_MS = 24 * 60 * 60 * 1000;
 
-export type FirstUseMode = 'done' | 'manual_offline' | 'checking' | 'scan' | 'manual_no_scans';
+export type FirstUseMode = 'done' | 'morning' | 'manual_offline' | 'checking' | 'scan' | 'manual_no_scans';
 /** What can be asked about a reminder: the OS dialog can show, only Settings can help, or nothing to ask. */
 export type FirstUseReminderAsk = 'ask' | 'settings' | 'none';
 
@@ -39,6 +45,14 @@ export interface FirstUseView {
     savedNotice: boolean;
     /** The recorded first action, or the spending logged since the plan was saved. */
     action: FirstAction | null;
+    /** The daily number before and after the first action, when the action moved it (H4); else null. */
+    aha: AhaNumbers | null;
+    /**
+     * The first action was recorded during THIS mount, after Home had already seen
+     * the card without one: the person has just come back from the scanner or the
+     * log sheet. Never true for an action that was already there on arrival.
+     */
+    justCompleted: boolean;
     reminderAsk: FirstUseReminderAsk | null;
     /** Answered on this visit: the card confirms it until the next visit. */
     reminderAnswered: ReminderAnswer | null;
@@ -132,7 +146,9 @@ export function useFirstUse({ userId, plan, isOnline, scan, loggedSince, now = D
     useEffect(() => {
         if (!userId || !vnext || plan.status !== 'ready' || store.homeSeenAt || homeTracked.current === userId) return;
         homeTracked.current = userId;
-        void updateFirstUse(userId, { homeSeenAt: new Date(now()).toISOString() });
+        // The number Home shows now is the "before" of the first action (H4).
+        const dailyBefore = plan.kind === 'estimate' && typeof plan.daily === 'number' && Number.isFinite(plan.daily) ? plan.daily : null;
+        void updateFirstUse(userId, { homeSeenAt: new Date(now()).toISOString(), ...(dailyBefore !== null ? { dailyBefore } : {}) });
         try {
             Analytics.setOnboardingFlowVariant('vnext');
             Analytics.onboardingStepViewed({
@@ -142,9 +158,38 @@ export function useFirstUse({ userId, plan, isOnline, scan, loggedSince, now = D
         } catch { /* best-effort */ }
     }, [userId, vnext, plan, store.homeSeenAt, now]);
 
-    const action: FirstAction | null = store.firstAction
-        ?? (loggedSince > 0 ? { kind: 'manual', count: loggedSince, alreadyCounted: 0, balanceAfter: null, at: '' } : null);
+    const storedAction = store.firstAction;
+    const action = useMemo((): FirstAction | null => storedAction
+        ?? (loggedSince > 0 ? { kind: 'manual', count: loggedSince, alreadyCounted: 0, balanceAfter: null, at: '' } : null),
+    [storedAction, loggedSince]);
     const hasAction = action !== null;
+
+    // "Just completed": the card had no action to show, and now it does (the
+    // scanner or the log sheet wrote one while Home stayed mounted behind it).
+    // An action already on disk when the records are first read is not news.
+    const sawNoActionRef = useRef(false);
+    const [justCompleted, setJustCompleted] = useState(false);
+    useEffect(() => { sawNoActionRef.current = false; setJustCompleted(false); }, [userId]);
+    useEffect(() => {
+        if (!current) return;
+        if (!hasAction) { sawNoActionRef.current = true; return; }
+        if (sawNoActionRef.current) { sawNoActionRef.current = false; setJustCompleted(true); }
+    }, [current, hasAction]);
+
+    const aha = useMemo(() => ahaNumbers({
+        dailyBefore: store.dailyBefore,
+        dailyAfter: plan.daily,
+        kind: plan.kind,
+        action,
+        now: now(),
+    }), [store.dailyBefore, plan.daily, plan.kind, action, now]);
+
+    // The morning reminder (H5) is the one card that can follow a task nobody did:
+    // hidden on an earlier visit, or a day gone by. An action ends it (the done card
+    // asks about reminders itself), and so does any answer to the reminder question.
+    const savedAtMs = current?.marker ? Date.parse(current.marker.savedAt) : NaN;
+    const morning = !hasAction && !!current && vnext
+        && ((!!store.dismissedAt && !dismissed) || (Number.isFinite(savedAtMs) && now() - savedAtMs >= FIRST_USE_MORNING_AFTER_MS));
 
     const eligible = useMemo((): boolean | 'unknown' => {
         if (!userId) return false;
@@ -156,21 +201,28 @@ export function useFirstUse({ userId, plan, isOnline, scan, loggedSince, now = D
         const offlineFallback = plan.status === 'error' && !isOnline;
         if (plan.status !== 'ready' && !offlineFallback) return false;
         if (answered) return true; // confirm the answer until the next visit
-        if (dismissed || store.dismissedAt) return false;
+        if (dismissed) return false;
         const savedAt = Date.parse(current.marker.savedAt);
         const inWindow = Number.isFinite(savedAt) && now() - savedAt < FIRST_USE_WINDOW_MS;
         if (!inWindow) return false;
         if (hasAction) {
-            if (store.reminder) return false;
+            if (store.dismissedAt || store.reminder) return false;
             return reminderAsk === null ? 'unknown' : true;
         }
+        if (morning) {
+            // One ask, once: an answer, or a reminder that already exists, ends it.
+            if (store.reminder) return false;
+            if (reminderAsk === null) return 'unknown';
+            return reminderAsk !== 'none';
+        }
         return true;
-    }, [userId, current, vnext, plan.status, isOnline, answered, dismissed, store.dismissedAt, store.reminder, hasAction, reminderAsk, now]);
+    }, [userId, current, vnext, plan.status, isOnline, answered, dismissed, store.dismissedAt, store.reminder, hasAction, morning, reminderAsk, now]);
 
     const mode: FirstUseMode = action ? 'done'
-        : !isOnline ? 'manual_offline'
-            : scan.loading ? 'checking'
-                : scan.canScan ? 'scan' : 'manual_no_scans';
+        : morning ? 'morning'
+            : !isOnline ? 'manual_offline'
+                : scan.loading ? 'checking'
+                    : scan.canScan ? 'scan' : 'manual_no_scans';
 
     const dismiss = useCallback(() => {
         setDismissed(true);
@@ -189,6 +241,8 @@ export function useFirstUse({ userId, plan, isOnline, scan, loggedSince, now = D
         mode,
         savedNotice: noticeThisVisit,
         action,
+        aha,
+        justCompleted,
         reminderAsk,
         reminderAnswered: answered,
         dismiss,

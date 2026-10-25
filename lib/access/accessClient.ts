@@ -15,7 +15,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '../supabase';
-import { ACCESS_CACHE_MAX_AGE_MS, parseAccessState, validGrantHours, type AccessServerState } from './accessPolicy';
+import { ACCESS_CACHE_MAX_AGE_MS, isPendingAccessState, parseAccessState, validGrantHours, type AccessServerState } from './accessPolicy';
 
 const STATE_KEY = (userId: string) => `access:state:v1:${userId}`;
 const LEASE_KEY = (userId: string) => `access:lease:v1:${userId}`;
@@ -85,7 +85,9 @@ export async function readCachedAccess(userId: string, now = Date.now()): Promis
         const age = now - cached.savedAt;
         if (!Number.isFinite(age) || age < 0 || age > ACCESS_CACHE_MAX_AGE_MS) return null;
         const state = parseAccessState(cached.raw);
-        if (!state) return null;
+        // A "not decided yet" answer (store country unknown, profile not written)
+        // is never a stand-in for the network, whichever build wrote it.
+        if (!state || isPendingAccessState(state)) return null;
         return { state: { ...state, serverNow: state.serverNow + age }, cachedAt: cached.savedAt };
     } catch {
         return null;
@@ -126,7 +128,9 @@ async function fetchVia(userId: string, fn: 'access_state' | 'prepare_access_off
         }
         const state = parseAccessState(data);
         if (!state) return { ok: false, reason: 'error' };
-        await writeCache(userId, data);
+        // Never cache "storefront_unknown" and its kin (P2): the next read, a few
+        // seconds on, has the store country and may well say "eligible".
+        if (!isPendingAccessState(state)) await writeCache(userId, data);
         return { ok: true, state, fetchedAtMono: monoNow(), fromCache: false };
     } catch (e) {
         const cached = await readCachedAccess(userId);

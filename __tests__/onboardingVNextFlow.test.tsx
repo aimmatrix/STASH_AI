@@ -4,16 +4,19 @@
  * the draft store, planBills, computePlan — except the server save, auth and
  * the native modules this harness cannot load.
  *
- *  (a) selection: only an explicit choice starts vNext; a resumed draft keeps
- *      its own flow; the production default is untouched.
+ *  (a) selection: vNext is the default (flag on); the rollback flag, an explicit
+ *      choice and a resumed draft each keep their own flow.
  *  (b) the journey: Welcome → Money → Date → Bills → Your plan, with errors that
  *      wait for an attempt and a number that is the shared calculation's.
  *  (c) every plan state leads with its own words and its own primary action.
  *  (d) save: a new account goes straight to Home ('home'), a returning account
- *      is never seeded, and a failure keeps the draft and says so truthfully.
+ *      is never seeded (and is told once, on Home, that its plan was kept), and a
+ *      failure keeps the draft and says so truthfully.
+ *  (e) Android's hardware Back steps back exactly like the header's Back.
  */
 
 import React from 'react';
+import { BackHandler } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -119,10 +122,18 @@ beforeEach(async () => {
 /* ---------------------------------------------------------------------- (a) */
 
 describe('(a) selection', () => {
-    it('a fresh draft stays on the swipe default with no choice made', async () => {
+    it('with the rollback flag off (STASH_ONBOARDING_VNEXT=0), a fresh draft is the swipe flow', async () => {
         const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
         await waitFor(() => expect(ui.getByText('Let’s learn how you spend.')).toBeTruthy());
         expect(ui.queryByText('Know what you can spend.')).toBeNull();
+    });
+
+    it('with the production default (flag on), a fresh draft starts the vNext Welcome', async () => {
+        mockVNextFlag = true;
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Know what you can spend.')).toBeTruthy());
+        await flush();
+        expect(await stored()).toMatchObject({ variant: 'vnext', vnextVersion: 1, screen: 'welcome' });
     });
 
     it('the development flow picker starts a fresh vNext draft, recorded once', async () => {
@@ -131,6 +142,12 @@ describe('(a) selection', () => {
         await waitFor(() => expect(ui.getByText('Know what you can spend.')).toBeTruthy());
         expect(ui.getByText('A simple plan until your next payday, loan or allowance.')).toBeTruthy();
         expect(ui.getByText('No bank connection needed.')).toBeTruthy();
+        // The Welcome shows a labelled example number, not an unlabelled bar.
+        expect(ui.getByText('An example')).toBeTruthy();
+        expect(ui.getByText('until your next payday')).toBeTruthy();
+        expect(ui.getByTestId('vnext-welcome-example').props.accessibilityLabel).toBe(`${money(33.28)} a day`);
+        // The 14-day tick only shows when the server says the offer is open here.
+        expect(ui.queryByTestId('vnext-welcome-offer')).toBeNull();
         await flush();
         expect(await stored()).toMatchObject({ variant: 'vnext', vnextVersion: 1, dateAnswered: false, billsAnswer: null, bills: [] });
         expect(mockAnalytics.setOnboardingFlowVariant).toHaveBeenCalledWith('vnext');
@@ -182,17 +199,16 @@ describe('(b) the journey', () => {
         expect(ui.queryByText(/Before bills: about/)).toBeNull();
         fireEvent.press(ui.getByText('Add upcoming bills'));
 
-        // Bills: zero rows is unanswered until "Nothing due" is chosen.
+        // Bills: "Nothing due" is a choice in the list, and "See my plan" is always live.
         const end = formatDayMonth(addDaysIso(TODAY, 28), 'en');
         await waitFor(() => expect(ui.getByText(`What needs paying before ${end}?`)).toBeTruthy());
-        fireEvent.press(ui.getByText('See my plan'));
-        expect(ui.getByText(`Add a bill, or choose Nothing due before ${end}.`)).toBeTruthy();
         fireEvent.press(ui.getByTestId('vnext-nothing-due'));
         await flush();
         fireEvent.press(ui.getByText('See my plan'));
 
         await waitFor(() => expect(ui.getByText('Your daily spending plan')).toBeTruthy());
-        expect(ui.getByTestId('vnext-hero-amount').props.children).toBe(money(17.85));
+        expect(ui.getByTestId('vnext-hero-amount').props.accessibilityLabel).toBe(`${money(17.85)} a day`);
+        expect(ui.getByTestId('vnext-support-line').props.children).toBe(`About ${money(17)} a day for 28 days.`);
         expect(ui.getByText('You said nothing is due')).toBeTruthy();
         expect(ui.getByText('Save my plan')).toBeTruthy();
         const draft = await stored();
@@ -200,7 +216,20 @@ describe('(b) the journey', () => {
         expect(mockAnalytics.onboardingRevealViewed).toHaveBeenCalledWith(expect.objectContaining({ result: 'positive', bills_state: 'none_due', has_reserve: false }));
     });
 
-    it('a bill with an amount gets one factual line; without a date it is an estimate', async () => {
+    it('"See my plan" is always live: with nothing entered it shows the plan before bills', async () => {
+        await seedVNext('payments', { bills: [], billsAnswer: null });
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('See my plan')).toBeTruthy());
+        // One list: four kinds and the other honest answer; no separate "later" link.
+        expect(ui.getByTestId('vnext-kind-rent')).toBeTruthy();
+        expect(ui.getByTestId('vnext-nothing-due')).toBeTruthy();
+        expect(ui.queryByText("I'll add bills later")).toBeNull();
+        fireEvent.press(ui.getByText('See my plan'));
+        await waitFor(() => expect(ui.getByText('Before remaining bills')).toBeTruthy());
+        expect(await stored()).toMatchObject({ billsAnswer: 'later', screen: 'reveal' });
+    });
+
+    it('a bill the person typed without a date is counted conservatively, never called an estimate', async () => {
         await seedVNext('payments', { bills: [], billsAnswer: null });
         const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
         await waitFor(() => expect(ui.getByTestId('vnext-kind-rent')).toBeTruthy());
@@ -210,12 +239,37 @@ describe('(b) the journey', () => {
         expect(bill).toMatchObject({ kind: 'rent', amount: null });
         fireEvent.changeText(ui.getByTestId(`vnext-bill-amount-${bill!.id}`), '200');
         await flush();
-        expect(ui.getByTestId('vnext-bills-set-aside').props.children).toBe(`${money(200)} set aside for bills`);
+        // The total row names itself; the amount sits on the right.
+        expect(ui.getByText('Set aside for bills')).toBeTruthy();
+        expect(ui.getByTestId('vnext-bills-set-aside').props.children).toBe(money(200));
         fireEvent.press(ui.getByText('See my plan'));
-        await waitFor(() => expect(ui.getByText('Estimated daily spending')).toBeTruthy());
+        await waitFor(() => expect(ui.getByText('Your daily spending plan')).toBeTruthy());
         // 500 − 200 over 10 days.
-        expect(ui.getByTestId('vnext-hero-amount').props.children).toBe(money(30));
-        expect(ui.getByText('Includes estimated bills: Rent')).toBeTruthy();
+        expect(ui.getByTestId('vnext-hero-amount').props.accessibilityLabel).toBe(`${money(30)} a day`);
+        expect(ui.getByText(`Counts Rent once, before ${formatDayMonth(END, 'en')} (no date set)`)).toBeTruthy();
+        expect(ui.queryByText(/estimated/i)).toBeNull();
+    });
+
+    it('only a typical amount is called an estimate', async () => {
+        await seedVNext('reveal', { bills: [rent({ amountBasis: 'estimate' })] });
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Estimated daily spending')).toBeTruthy());
+        expect(ui.getByText('Includes estimated amounts: Rent')).toBeTruthy();
+        expect(ui.queryByTestId('vnext-undated-note')).toBeNull();
+    });
+
+    it('a bad bill amount is the one thing that holds "See my plan" back, and it says what to fix', async () => {
+        await seedVNext('payments', { bills: [], billsAnswer: null });
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByTestId('vnext-kind-rent')).toBeTruthy());
+        fireEvent.press(ui.getByTestId('vnext-kind-rent'));
+        await flush();
+        const bill = (await stored()).bills?.[0];
+        fireEvent.changeText(ui.getByTestId(`vnext-bill-amount-${bill!.id}`), 'abc');
+        await flush();
+        fireEvent.press(ui.getByText('See my plan'));
+        expect(ui.getByText('Check the amounts you entered.')).toBeTruthy();
+        expect((await stored()).screen).toBe('payments');
     });
 
     it('Back from the plan keeps every answer', async () => {
@@ -297,6 +351,19 @@ describe('(d) save', () => {
         await waitFor(() => expect(onComplete).toHaveBeenCalledWith(false, 'home'));
         expect(mockAnalytics.onboardingCompleted).toHaveBeenCalledWith({ outcome: 'already_onboarded' });
         expect(await AsyncStorage.getItem('first_use_v1:u1')).toBeNull();
+        // Nothing was written, so the answers were not used: Home says so once.
+        expect(JSON.parse((await AsyncStorage.getItem('existing_account_notice_v1:u1')) ?? '{}')).toMatchObject({ pending: true });
+    });
+
+    it('a new account is not told "you already have an account"', async () => {
+        mockSession = user;
+        await seedVNext('save');
+        const onComplete = jest.fn();
+        const ui = render(<PlanOnboardingFlow onComplete={onComplete} />);
+        await waitFor(() => expect(ui.getByText('Save my plan')).toBeTruthy());
+        fireEvent.press(ui.getByText('Save my plan'));
+        await waitFor(() => expect(onComplete).toHaveBeenCalledWith(true, 'home'));
+        expect(await AsyncStorage.getItem('existing_account_notice_v1:u1')).toBeNull();
     });
 
     it('a failed Apple sign-in keeps every answer and shows one translated line, not the system error', async () => {
@@ -326,6 +393,93 @@ describe('(d) save', () => {
         fireEvent.press(ui.getByText('Save my plan'));
         await waitFor(() => expect(onComplete).toHaveBeenCalledWith(true, 'home'));
         expect(mockSavePlan).toHaveBeenCalledTimes(2);
+    });
+});
+
+/* ---------------------------------------------------------------------- (e) */
+
+describe('(e) Android hardware Back', () => {
+    let spy: jest.SpyInstance;
+    let press: () => boolean | null | undefined;
+    beforeEach(() => {
+        press = () => false;
+        spy = jest.spyOn(BackHandler, 'addEventListener').mockImplementation(((_type: string, listener: () => boolean) => {
+            press = listener;
+            return { remove: jest.fn() };
+        }) as never);
+    });
+    afterEach(() => spy.mockRestore());
+
+    it('steps back one screen at a time, exactly where the header Back goes, and leaves Welcome to the system', async () => {
+        await seedVNext('reveal');
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Your daily spending plan')).toBeTruthy());
+        for (const expected of ['payments', 'date', 'money', 'welcome'] as const) {
+            let handled: boolean | null | undefined;
+            await act(async () => { handled = press(); await new Promise((r) => setTimeout(r, 30)); });
+            expect(handled).toBe(true);
+            expect((await stored()).screen).toBe(expected);
+        }
+        expect(ui.getByText('Know what you can spend.')).toBeTruthy();
+        // Welcome has nowhere to go: Back is not swallowed, so the app closes as it normally would.
+        expect(press()).toBe(false);
+    });
+
+    it('is the same step as the header Back', async () => {
+        await seedVNext('date');
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('When do you next get money?')).toBeTruthy());
+        fireEvent.press(ui.getByTestId('vnext-back'));
+        await flush();
+        const viaHeader = (await stored()).screen;
+        await seedVNext('date');
+        ui.unmount();
+        const again = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(again.getByText('When do you next get money?')).toBeTruthy());
+        await act(async () => { press(); await new Promise((r) => setTimeout(r, 30)); });
+        expect((await stored()).screen).toBe(viaHeader);
+    });
+
+    it('does not swallow Back for the swipe flow, which keeps its own behaviour', async () => {
+        await writePlanDraft({
+            ...emptyDraft({ currencyCode: 'GBP', currencySymbol: '£', languageCode: 'en', today: TODAY }),
+            variant: 'swipe', swipeVersion: 3, screen: 'welcome',
+        });
+        render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await flush();
+        expect(press()).toBe(false);
+    });
+});
+
+describe('time to plan', () => {
+    it('is reported once, on the plan-viewed event, when the person started at Welcome', async () => {
+        await AsyncStorage.setItem(DEV_FLOW_OVERRIDE_KEY, 'vnext');
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Build my plan')).toBeTruthy());
+        fireEvent.press(ui.getByText('Build my plan'));
+        await waitFor(() => expect(ui.getByTestId('vnext-balance')).toBeTruthy());
+        fireEvent.changeText(ui.getByTestId('vnext-balance'), '500');
+        await flush();
+        fireEvent.press(ui.getByText('Choose my date'));
+        await waitFor(() => expect(ui.getByTestId('vnext-date-unknown')).toBeTruthy());
+        fireEvent.press(ui.getByTestId('vnext-date-unknown'));
+        await flush();
+        fireEvent.press(ui.getByText('Add upcoming bills'));
+        await waitFor(() => expect(ui.getByTestId('vnext-nothing-due')).toBeTruthy());
+        fireEvent.press(ui.getByTestId('vnext-nothing-due'));
+        await flush();
+        fireEvent.press(ui.getByText('See my plan'));
+        await waitFor(() => expect(mockAnalytics.onboardingRevealViewed).toHaveBeenCalledTimes(1));
+        const props = mockAnalytics.onboardingRevealViewed.mock.calls[0][0] as Record<string, unknown>;
+        expect(typeof props.time_to_plan_seconds).toBe('number');
+        expect(props.time_to_plan_seconds as number).toBeGreaterThanOrEqual(0);
+    });
+
+    it('is left out for a draft resumed past Welcome rather than made up', async () => {
+        await seedVNext('reveal');
+        render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(mockAnalytics.onboardingRevealViewed).toHaveBeenCalledTimes(1));
+        expect(mockAnalytics.onboardingRevealViewed.mock.calls[0][0]).not.toHaveProperty('time_to_plan_seconds');
     });
 });
 

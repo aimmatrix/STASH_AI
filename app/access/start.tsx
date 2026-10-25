@@ -1,72 +1,117 @@
 /**
- * S01 — Your free Stash Pro has started (DECISIONS D15/D16).
+ * S01 — Your free Stash Pro has started (DECISIONS D15/D16/D20; design
+ * benchmark 25 Oct 2026, "14-day start notice").
  *
- * One job: tell a new member that every Pro feature is theirs for the
- * policy's days (14), with no card and nothing to pay, and when it ends.
- * Opening this screen joins the cohort (prepare_access_offer, the declared
- * experiment assignment point) and starts the grant straight away — there is
- * no "Not now": free access is not a choice anyone should have to make.
+ * One job: tell a new member that every Pro feature is theirs for the policy's
+ * days (14), with no card and nothing to pay, and when it ends. Opening this
+ * screen joins the cohort (prepare_access_offer, the declared experiment
+ * assignment point) and starts the grant straight away — there is no "Not now":
+ * free access is not a choice anyone should have to make.
  *
- * No price here. The price first appears in the last 3 days (ending_soon),
- * once Stash has had the chance to be useful. A refused or failed start keeps
- * everything the person already set up and offers one retry; Back returns to
- * a stable Home and never replays a start.
+ * What it shows, in order: the drawn check (one success haptic), "14 days of
+ * Stash Pro, free", one date card with the three dated steps (today, the day
+ * the price shows, the end), what is included, one quiet line about what stays
+ * free, and the reminder promise. One button, "Let's go", which asks the OS for
+ * notification permission when it is still undecided and then schedules the
+ * reminders (D20). No close X on the confirmation (swiping down still
+ * dismisses), no fair-use fine print (it lives under Details on the membership
+ * screen), no price.
+ *
+ * Starting has a deadline (8 s): past it the failed view says so and offers one
+ * retry, never a spinner without an end. A refused or failed start keeps
+ * everything the person already set up; Back returns to a stable Home and never
+ * replays a start.
  */
-import { Camera, Check, Download, Sparkles } from 'lucide-react-native';
+import { Camera, Download, Sparkles } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Platform, ScrollView, View } from 'react-native';
+import { AccessibilityInfo, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { AccessActions } from '../../components/access/AccessActions';
 import { AccessCloseButton } from '../../components/access/AccessCloseButton';
-import { accessScreenStyles as styles } from '../../components/access/accessStyles';
-import { accent, text as ink } from '../../constants/designTokens';
+import { AccessStartingRing, STARTING_COMPLETE_MS } from '../../components/access/AccessRing';
+import { AccessTimeline, type AccessTimelineRow } from '../../components/access/AccessTimeline';
+import { accessScreenStyles as styles, flowCardStyle } from '../../components/access/accessStyles';
+import { DrawnCheck } from '../../components/ui/DrawnCheck';
+import { PlanButton } from '../../components/onboarding/plan/ui/PlanFooter';
+import { useIsRtl } from '../../components/onboarding/plan/ui/useIsRtl';
+import { useReducedMotion } from '../../components/onboarding/plan/ui/useReducedMotion';
+import { accent, border, text as ink } from '../../constants/designTokens';
 import { useAccess } from '../../context/accessValue';
+import { useAuth } from '../../context/AuthContext';
 import { emitAccessEvent } from '../../lib/access/accessEvents';
-import { eligibilityMessage, formatAccessEnd, grantDays, type AccessGrant } from '../../lib/access/accessPolicy';
+import {
+    ACCESS_ENDING_SOON_MS,
+    eligibilityMessage,
+    formatAccessDateLong,
+    formatAccessDay,
+    formatAccessEnd,
+    formatAccessTime,
+    grantDays,
+    type AccessEligibility,
+    type AccessGrant,
+    type AccessServerState,
+} from '../../lib/access/accessPolicy';
+import { hapticSuccess } from '../../lib/haptics';
 import { fillTokens, getActiveTranslationLanguage, translateUiString as t } from '../../lib/i18n/translationStore';
 import { dismissModal } from '../../lib/navigation';
+import { canDeliver, getNotificationPermissionState, requestFullPermission, syncNotificationStateToProfile, type NotificationPermissionState } from '../../lib/notificationPermission';
+
+/** Preparing and starting together may take this long before the failed view takes over. */
+export const START_DEADLINE_MS = 8000;
 
 type View_ =
-    | { kind: 'starting' }
-    | { kind: 'ineligible'; message: string }
+    | { kind: 'starting'; completing: boolean }
+    | { kind: 'ineligible'; message: string; retryable: boolean }
     | { kind: 'started'; grant: AccessGrant }
     | { kind: 'failed'; message: string };
+
+/** Answers that are not a verdict on the account: asking again later can change them. */
+const RETRYABLE: readonly AccessEligibility[] = ['storefront_unknown', 'enrollment_closed', 'full', 'verification_required', 'profile_pending'];
 
 const locale = () => {
     const lang = getActiveTranslationLanguage();
     return lang === 'en' ? 'en-GB' : lang;
 };
 
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
 export default function StartAccessScreen() {
     const insets = useSafeAreaInsets();
     const params = useLocalSearchParams<{ source?: string }>();
     const source = typeof params.source === 'string' ? params.source : 'unknown';
     const access = useAccess();
-    const [view, setView] = useState<View_>({ kind: 'starting' });
+    const { user } = useAuth();
+    const isRtl = useIsRtl();
+    const reduceMotion = useReducedMotion();
+    const [view, setView] = useState<View_>({ kind: 'starting', completing: false });
+    const [permission, setPermission] = useState<NotificationPermissionState | null>(null);
+    const [going, setGoing] = useState(false);
     const viewedRef = useRef(false);
+    const celebratedRef = useRef(false);
+    // True when THIS opening started the grant (so the success haptic is earned, not replayed).
+    const startedHereRef = useRef(false);
+    const runIdRef = useRef(0);
+    // The effects and timers below read the latest values without re-running the start.
+    const reduceMotionRef = useRef(reduceMotion);
+    reduceMotionRef.current = reduceMotion;
 
-    const run = useCallback(async () => {
-        setView({ kind: 'starting' });
-        if (access.grant) {
-            setView({ kind: 'started', grant: access.grant });
-            return;
-        }
+    /** The whole start: prepare (join the cohort), eligibility, start. Resolves to the view to show. */
+    const attempt = useCallback(async (): Promise<View_> => {
+        if (access.grant) return { kind: 'started', grant: access.grant };
         // Join (assignment point) and eligibility first; nothing starts for an ineligible account.
-        const prepared = await access.prepareOffer();
+        const prepared: AccessServerState | null = await access.prepareOffer();
         if (!prepared) {
-            setView({ kind: 'failed', message: t("We couldn't reach Stash. Check your connection and try again. Nothing has changed on your account.") });
-            return;
+            return { kind: 'failed', message: t("We couldn't reach Stash. Check your connection and try again. Nothing has changed on your account.") };
         }
-        if (prepared.grant) {
-            setView({ kind: 'started', grant: prepared.grant });
-            return;
-        }
+        if (prepared.grant) return { kind: 'started', grant: prepared.grant };
         if (!prepared.member) {
-            setView({ kind: 'ineligible', message: t(eligibilityMessage(prepared.eligibility) ?? 'Free Pro is not available for this account.') });
-            return;
+            return {
+                kind: 'ineligible',
+                message: t(eligibilityMessage(prepared.eligibility) ?? 'Free Pro is not available for this account.'),
+                retryable: RETRYABLE.includes(prepared.eligibility),
+            };
         }
         const res = await access.start();
         emitAccessEvent('access_start_result', {
@@ -75,11 +120,8 @@ export default function StartAccessScreen() {
             arm: res.state?.experiment?.arm ?? prepared.experiment?.arm ?? 'none',
         });
         if (res.ok && res.state.grant) {
-            setView({ kind: 'started', grant: res.state.grant });
-            AccessibilityInfo.announceForAccessibility(fillTokens(t('Your free Pro has started. Pro until {date}.'), {
-                '{date}': formatAccessEnd(res.state.grant.endsAt, locale()),
-            }));
-            return;
+            startedHereRef.current = true;
+            return { kind: 'started', grant: res.state.grant };
         }
         const message = res.status === 'offline'
             ? t("You're offline, so your free Pro hasn't started. Nothing has changed — try again when you're connected.")
@@ -88,14 +130,63 @@ export default function StartAccessScreen() {
                 : res.state && eligibilityMessage(res.status as never)
                     ? t(eligibilityMessage(res.status as never) as string)
                     : t("Your free Pro didn't start. Nothing has changed — please try again.");
-        setView({ kind: 'failed', message });
-    }, [access, source]);
+        return { kind: 'failed', message };
+    }, [access]);
+
+    const run = useCallback(async () => {
+        const runId = ++runIdRef.current;
+        setView({ kind: 'starting', completing: false });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<'deadline'>(resolve => { timer = setTimeout(() => resolve('deadline'), START_DEADLINE_MS); });
+        let outcome: View_ | 'deadline';
+        try {
+            outcome = await Promise.race([attempt(), deadline]);
+        } catch {
+            // Never a spinner without an end: an unexpected throw is a failed start like any other.
+            outcome = { kind: 'failed', message: t("Your free Pro didn't start. Nothing has changed — please try again.") };
+            access.noteStartFailed();
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+        if (runId !== runIdRef.current) return;
+        if (outcome === 'deadline') {
+            // Still waiting on the network: stop showing a spinner. If the start lands later the grant
+            // arrives through the context and the effect below swaps in the confirmation.
+            access.noteStartFailed();
+            setView({
+                kind: 'failed',
+                message: t("We couldn't reach Stash. Check your connection and try again. Nothing has changed on your account."),
+            });
+            return;
+        }
+        if (outcome.kind === 'started') {
+            if (startedHereRef.current && !reduceMotionRef.current) {
+                // The turning arc closes into a ring, then the check draws inside it.
+                setView({ kind: 'starting', completing: true });
+                await wait(STARTING_COMPLETE_MS);
+                if (runId !== runIdRef.current) return;
+            }
+            setView(outcome);
+            if (startedHereRef.current) {
+                AccessibilityInfo.announceForAccessibility(fillTokens(t('Your free Pro has started. Pro until {date}.'), {
+                    '{date}': formatAccessEnd(outcome.grant.endsAt, locale()),
+                }));
+            }
+            return;
+        }
+        setView(outcome);
+    }, [attempt, access]);
 
     useEffect(() => {
         void run();
         // Once per opening; Try again re-runs it explicitly.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    // A start that landed after the deadline: the grant is here, show it.
+    useEffect(() => {
+        if (access.grant && view.kind === 'failed') setView({ kind: 'started', grant: access.grant });
+    }, [access.grant, view.kind]);
 
     useEffect(() => {
         if (view.kind === 'starting' || viewedRef.current) return;
@@ -110,57 +201,128 @@ export default function StartAccessScreen() {
         });
     }, [view.kind, source, access.state?.experiment?.arm]);
 
+    // One success haptic when the confirmation first appears after a start made here.
+    useEffect(() => {
+        if (view.kind !== 'started' || celebratedRef.current) return;
+        celebratedRef.current = true;
+        if (startedHereRef.current) hapticSuccess();
+    }, [view.kind]);
+
+    // Whether a reminder can be promised: granted or still to be asked, never after a refusal.
+    useEffect(() => {
+        if (view.kind !== 'started') return;
+        let alive = true;
+        void getNotificationPermissionState().then(state => { if (alive) setPermission(state); });
+        return () => { alive = false; };
+    }, [view.kind]);
+
     const close = useCallback(() => dismissModal(), []);
+
+    /** "Let's go": ask for notification permission if undecided, schedule the reminders, leave. */
+    const go = useCallback(async () => {
+        if (going) return;
+        setGoing(true);
+        try {
+            let state = await getNotificationPermissionState();
+            if (state === 'none') state = await requestFullPermission();
+            setPermission(state);
+            if (user?.id) void syncNotificationStateToProfile(user.id);
+            await access.syncReminders();
+        } catch {
+            // The reminder is a bonus: a failed prompt never traps the person on this screen.
+        } finally {
+            setGoing(false);
+            dismissModal();
+        }
+    }, [going, user?.id, access]);
+
+    const top = Platform.OS === 'ios' ? 16 : insets.top + 12;
 
     if (view.kind === 'starting') {
         return (
-            <View style={[styles.root, styles.center]} testID="access-start-preparing">
-                <ActivityIndicator color={ink.secondary} accessibilityLabel={t('Starting your free Pro')} />
+            <View style={[styles.root, styles.center]} testID="access-start-preparing" accessibilityLiveRegion="polite">
+                <AccessStartingRing complete={view.completing} />
+                <Text style={local.startingText}>{t('Starting your free Pro')}</Text>
             </View>
         );
     }
 
     if (view.kind === 'started') {
-        const days = grantDays(view.grant);
-        const endLabel = formatAccessEnd(view.grant.endsAt, locale());
+        const grant = view.grant;
+        const days = grantDays(grant);
+        const lang = locale();
+        const endLabel = formatAccessEnd(grant.endsAt, lang);
+        const priceAt = grant.endsAt - ACCESS_ENDING_SOON_MS;
+        // The price shows in the last three days; a grant that short has no separate step for it.
+        const showPriceStep = days > 3;
+        const reminderOk = permission === null || permission === 'none' || canDeliver(permission);
+        const rows: AccessTimelineRow[] = [
+            { key: 'today', date: t('Today'), text: t('Every Pro feature is on'), tone: 'today' },
+            ...(showPriceStep
+                ? [{
+                    key: 'price',
+                    date: formatAccessDay(priceAt, lang),
+                    text: reminderOk ? t('We remind you and show the price') : t('We show the price on Home'),
+                    tone: 'price' as const,
+                }]
+                : []),
+            { key: 'end', date: formatAccessDay(grant.endsAt, lang), text: t('Pro ends. Nothing is charged. Your records stay.'), tone: 'end' },
+        ];
         const included = [
             { icon: Camera, text: t('Screenshot your bank app to log spending') },
             { icon: Sparkles, text: t('Atlas, Solon calls and your weekly recap') },
             { icon: Download, text: t('Plans, bills and goals, and your records to export any time') },
         ];
+        const rtlText = isRtl ? local.rtlText : null;
         const startedActions = (
-            <Pressable ph-label="access-start.go" onPress={close} accessibilityRole="button"
-                accessibilityLabel={t("Let's go")} style={styles.cta} testID="access-start-go">
-                <Text style={styles.ctaText}>{t("Let's go")}</Text>
-            </Pressable>
+            <PlanButton title="Let's go" onPress={() => void go()} disabled={going} off={going} />
         );
         return (
             <View style={styles.root} testID="access-start-started">
-                <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: Platform.OS === 'ios' ? 16 : insets.top + 12, paddingBottom: 24 }]}
-                    showsVerticalScrollIndicator={false}>
-                    <AccessCloseButton onPress={close} />
-                    <View style={styles.iconBadge}><Check size={22} color={accent.base} strokeWidth={3} /></View>
-                    <Text style={styles.heading} accessibilityRole="header" maxFontSizeMultiplier={1.6}>
+                <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: top + 8, paddingBottom: 24 }]} showsVerticalScrollIndicator={false}>
+                    <View style={[local.checkRow, isRtl && local.checkRowRtl]}>
+                        <DrawnCheck size={72} animate={startedHereRef.current} />
+                    </View>
+                    <Text style={[styles.heading, local.heading, rtlText]} accessibilityRole="header" maxFontSizeMultiplier={1.6} translate={false}>
                         {fillTokens(t('{days} days of Stash Pro, free'), { '{days}': String(days) })}
                     </Text>
-                    <Text style={styles.subtitle}>{t('Every Pro feature is yours. No card, nothing to pay.')}</Text>
-                    <View style={styles.timeline} accessible accessibilityLabel={fillTokens(t('Stash Pro until {date}'), { '{date}': endLabel })}>
-                        <Text style={styles.timelineLabel}>{t('Stash Pro until')}</Text>
-                        <Text style={styles.timelineValue}>{endLabel}</Text>
-                        <Text style={styles.timelineNote}>{t('Nothing renews and nothing is charged when it ends.')}</Text>
+                    <Text style={[styles.subtitle, rtlText]} maxFontSizeMultiplier={1.6}>{t('Every Pro feature is yours. No card, nothing to pay.')}</Text>
+
+                    <View style={[flowCardStyle, local.dateCard]} testID="access-start-date-card">
+                        <View
+                            accessible
+                            accessibilityLabel={fillTokens(t('Stash Pro until {date}'), { '{date}': endLabel })}
+                        >
+                            <Text style={[local.dateLabel, rtlText]}>{t('Stash Pro until')}</Text>
+                            <Text style={[local.dateValue, rtlText]} translate={false} maxFontSizeMultiplier={1.4}>
+                                {formatAccessDateLong(grant.endsAt, lang)}
+                            </Text>
+                            <Text style={[local.dateTime, rtlText]} translate={false}>
+                                {fillTokens(t('at {time}'), { '{time}': formatAccessTime(grant.endsAt, lang) })}
+                            </Text>
+                        </View>
+                        <AccessTimeline rows={rows} testID="access-start-timeline" />
                     </View>
-                    <View style={styles.list}>
+
+                    <View style={local.list}>
                         {included.map(({ icon: Icon, text }) => (
-                            <View key={text} style={styles.row}>
-                                <View style={styles.rowIcon}><Icon size={15} color={accent.base} strokeWidth={2.4} /></View>
-                                <Text style={styles.rowText}>{text}</Text>
+                            <View key={text} style={[local.row, isRtl && local.rowRtl]}>
+                                <View style={local.rowIcon}><Icon size={15} color={accent.base} strokeWidth={2.4} /></View>
+                                <Text style={[local.rowText, rtlText]} translate={false}>{text}</Text>
                             </View>
                         ))}
                     </View>
-                    <Text style={styles.fine}>{t('Fair use applies: up to 2,500 AI requests and 100 statement scans a month.')}</Text>
-                    <View style={styles.after} testID="access-start-after">
-                        <Text style={styles.afterLabel}>{t('When it ends')}</Text>
-                        <Text style={styles.afterText}>{t('You can still see and export everything. Adding new things needs Stash Pro, and we will show you the price a few days before.')}</Text>
+
+                    <View style={local.quiet} testID="access-start-after">
+                        <Text style={[local.quietText, rtlText]}>{t('After that you can still see and export everything. Adding new things needs Stash Pro.')}</Text>
+                        {showPriceStep ? (
+                            <Text style={[local.quietText, rtlText]} translate={false} testID="access-start-reminder">
+                                {fillTokens(
+                                    reminderOk ? t("We'll remind you on {date}") : t("We'll show a banner on Home on {date}"),
+                                    { '{date}': formatAccessDay(priceAt, lang) },
+                                )}
+                            </Text>
+                        ) : null}
                     </View>
                     <AccessActions placement="inline">{startedActions}</AccessActions>
                 </ScrollView>
@@ -170,23 +332,16 @@ export default function StartAccessScreen() {
     }
 
     const failed = view.kind === 'failed';
+    const canRetry = failed || view.retryable;
     const actions = (
         <>
-            {failed ? (
-                <Pressable ph-label="access-start.retry" onPress={() => void run()} accessibilityRole="button"
-                    accessibilityLabel={t('Try again')} style={styles.cta} testID="access-start-retry">
-                    <Text style={styles.ctaText}>{t('Try again')}</Text>
-                </Pressable>
-            ) : null}
-            <Pressable ph-label="access-start.close" onPress={close} accessibilityRole="button"
-                accessibilityLabel={t('Back to my plan')} style={failed ? styles.quiet : styles.cta} testID="access-start-back">
-                <Text style={failed ? styles.quietText : styles.ctaText}>{t('Back to my plan')}</Text>
-            </Pressable>
+            {canRetry ? <PlanButton title="Try again" onPress={() => void run()} /> : null}
+            <PlanButton title="Back to my plan" onPress={close} variant={canRetry ? 'quiet' : 'primary'} />
         </>
     );
     return (
         <View style={styles.root} testID={failed ? 'access-start-failed' : 'access-start-ineligible'}>
-            <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: Platform.OS === 'ios' ? 16 : insets.top + 12, paddingBottom: 24 }]}>
+            <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: top, paddingBottom: 24 }]}>
                 <AccessCloseButton onPress={close} />
                 <Text style={styles.eyebrow}>{t('Stash Pro')}</Text>
                 <Text style={styles.heading} accessibilityRole="header" maxFontSizeMultiplier={1.6}>
@@ -201,3 +356,22 @@ export default function StartAccessScreen() {
         </View>
     );
 }
+
+const local = StyleSheet.create({
+    startingText: { marginTop: 20, fontSize: 15, lineHeight: 22, fontWeight: '400', color: ink.secondary },
+    checkRow: { alignItems: 'flex-start' },
+    checkRowRtl: { alignItems: 'flex-end' },
+    rtlText: { textAlign: 'right' },
+    heading: { marginTop: 20 },
+    dateCard: { marginTop: 24, borderColor: border.accent, borderTopColor: border.accent },
+    dateLabel: { fontSize: 13, lineHeight: 18, fontWeight: '500', color: ink.secondary },
+    dateValue: { marginTop: 2, fontSize: 28, lineHeight: 34, fontWeight: '700', color: ink.bright },
+    dateTime: { fontSize: 15, lineHeight: 22, fontWeight: '400', color: ink.secondary },
+    list: { marginTop: 24, gap: 14 },
+    row: { flexDirection: 'row', alignItems: 'center', columnGap: 14 },
+    rowRtl: { flexDirection: 'row-reverse' },
+    rowIcon: { width: 28, height: 28, borderRadius: 14, backgroundColor: accent.washStrong, alignItems: 'center', justifyContent: 'center' },
+    rowText: { flex: 1, fontSize: 15, lineHeight: 22, fontWeight: '400', color: ink.primary },
+    quiet: { marginTop: 20, gap: 6 },
+    quietText: { fontSize: 14, lineHeight: 20, fontWeight: '400', color: ink.muted },
+});

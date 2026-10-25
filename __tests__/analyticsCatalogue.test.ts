@@ -657,6 +657,12 @@ describe('(a) catalogue integrity', () => {
             'voice_expense_logged',
             'statement_backfill_accepted',
             'balance_checkin_saved',
+            // vNext onboarding (25 Oct 2026): closed-enum properties on the funnel events.
+            'onboarding_started',
+            'onboarding_step_viewed',
+            'onboarding_step_completed',
+            'onboarding_completed',
+            'onboarding_reveal_viewed',
         ]);
         const added = CHANGELOG.filter((r) => r.kind === 'added').map((r) => r.event);
         expect(added).toEqual(NAMES);
@@ -667,6 +673,10 @@ describe('(a) catalogue integrity', () => {
         const dictNames = PROPERTY_DICTIONARY.map((d) => d.name);
         expect(new Set(dictNames).size).toBe(dictNames.length);
         for (const required of ['journey_id', 'entry_point', 'error_code', 'currency_iso', 'log_delay', 'net', 'source']) {
+            expect(dictNames).toContain(required);
+        }
+        // The vNext onboarding's closed-enum properties are catalogued (never an amount).
+        for (const required of ['flow_variant', 'flow_version', 'result', 'bills_state', 'has_reserve', 'time_to_plan_seconds']) {
             expect(dictNames).toContain(required);
         }
     });

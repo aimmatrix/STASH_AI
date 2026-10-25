@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
+import { noteReturnAction } from '../lib/access/accessNotes';
 import { supabase } from '../lib/supabase';
 import { withDeadline } from '../lib/withDeadline';
 import { fetchPlannedCashflows } from '../lib/plannedCashflowStore';
@@ -340,6 +341,8 @@ export function usePlanWeek(
         }).eq('id', userId);
         if (error) throw error;
         await savePlanHomeToServer({ ...marker, endDate: date, dateMode: 'target', savedAt: new Date().toISOString() });
+        // A saved plan update is a completed money action (meaningful return, EXPERIMENT.md).
+        noteReturnAction(userId, 'plan_updated');
         await load();
     }, [userId, load]);
 

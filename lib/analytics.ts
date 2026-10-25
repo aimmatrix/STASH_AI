@@ -472,8 +472,10 @@ export const Analytics = {
   // The payoff screen: their number, computed on-device before any account.
   // `has_spends` = the spend step recorded at least one expense.
   // vNext adds `result` (missing/positive/thin/zero/shortfall), `bills_state`
-  // (none_due/confirmed/estimated/partial/unknown) and `has_reserve`.
-  onboardingRevealViewed: (props: { framing: string; has_rent: boolean; has_overdraft: boolean; has_spends?: boolean; result?: string; bills_state?: string; has_reserve?: boolean }) =>
+  // (none_due/confirmed/estimated/partial/unknown) and `has_reserve`, and
+  // `time_to_plan_seconds` (Welcome first shown → this screen first shown, whole
+  // seconds, once; absent for a draft resumed past Welcome).
+  onboardingRevealViewed: (props: { framing: string; has_rent: boolean; has_overdraft: boolean; has_spends?: boolean; result?: string; bills_state?: string; has_reserve?: boolean; time_to_plan_seconds?: number }) =>
     track('onboarding_reveal_viewed', { ...props, flow_variant: flowVariant(), flow_version: flowVersion() }),
   // The wall itself.
   signupPromptViewed: () => track('signup_prompt_viewed', { flow_variant: flowVariant(), flow_version: flowVersion() }),

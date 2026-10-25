@@ -8,30 +8,39 @@
 
 import React from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { accent, text as textToken, border, surface } from '../../../../constants/designTokens';
+import { hapticSelection } from '../../../../lib/haptics';
 import { translateUiString } from '../../../../lib/i18n/translationStore';
 import { habitCalendar } from '../../../../lib/plan/swipeV3';
 import { addDaysIso } from '../../../../lib/plan/planMath';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
+import { POP } from './motion';
+import { formatPlanDate } from './planDate';
 import { planStyles as p } from './planStyles';
+import { useReducedMotion } from './useReducedMotion';
 
 /** Seven columns on a 375pt phone: past ~1.3x a two-digit date wraps. */
 const CALENDAR_FONT_CAP = 1.3;
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+/** The chosen day's circle starts a little small and springs to full size. */
+const POP_FROM = 0.86;
 
-/** "Friday 30 October", or "Friday 1 January 2027" when the year is not today's. */
-export function formatPlanDate(iso: string, language: string, today: string): string {
-    const date = new Date(`${iso}T12:00:00`);
-    if (Number.isNaN(date.getTime())) return iso;
-    const withYear = iso.slice(0, 4) !== today.slice(0, 4);
-    try {
-        return new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : language, {
-            weekday: 'long', day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' } : {}),
-        }).format(date);
-    } catch {
-        return iso;
-    }
+/**
+ * The chosen day's circle. When it appears because the person just picked it,
+ * it springs from slightly small to full size (POP); under Reduce Motion, or
+ * when it is simply drawn because the date was already chosen, it is just there.
+ */
+function ChosenDisc({ pop, children }: { pop: boolean; children: React.ReactNode }) {
+    const reduceMotion = useReducedMotion();
+    const springs = pop && !reduceMotion;
+    const scale = useSharedValue(springs ? POP_FROM : 1);
+    React.useEffect(() => {
+        scale.value = springs ? withSpring(1, POP) : 1;
+    }, [springs, scale]);
+    const animatedStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+    return <Animated.View style={[styles.disc, styles.discChosen, animatedStyle]}>{children}</Animated.View>;
 }
 
 export function PlanCalendar({ today, selected, maxDays, language, onPick }: {
@@ -42,6 +51,8 @@ export function PlanCalendar({ today, selected, maxDays, language, onPick }: {
     onPick: (iso: string) => void;
 }) {
     const { fontScale = 1 } = useWindowDimensions();
+    // Only a day picked on THIS screen visit pops; coming back to a chosen date does not.
+    const [picked, setPicked] = React.useState(false);
     const lastDay = addDaysIso(today, maxDays);
     const [weeks, setWeeks] = React.useState(() => {
         if (!selected) return 6;
@@ -69,25 +80,33 @@ export function PlanCalendar({ today, selected, maxDays, language, onPick }: {
                         const chosen = iso === selected;
                         const month = date.getDate() === 1 || index === 0
                             ? new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : language, { month: 'short' }).format(date) : '';
+                        const face = (
+                            <>
+                                {month !== '' ? (
+                                    <Text translate={false} numberOfLines={1} maxFontSizeMultiplier={CALENDAR_FONT_CAP} style={[styles.month, chosen && styles.onChosen]}>{month}</Text>
+                                ) : null}
+                                <Text translate={false} numberOfLines={1} maxFontSizeMultiplier={CALENDAR_FONT_CAP} style={[p.labelPrimary, disabled && styles.past, chosen && styles.onChosen]}>
+                                    {date.getDate()}
+                                </Text>
+                            </>
+                        );
                         return (
                             <Pressable
                                 key={iso}
                                 style={[styles.cell, { minHeight: cellHeight }]}
                                 disabled={disabled}
-                                onPress={() => onPick(iso)}
+                                onPress={() => {
+                                    // One selection tick for choosing a value; the pop is skipped under Reduce Motion, the tick is not.
+                                    hapticSelection();
+                                    setPicked(true);
+                                    onPick(iso);
+                                }}
                                 accessibilityRole="button"
                                 accessibilityLabel={formatPlanDate(iso, language, today)}
                                 accessibilityState={{ selected: chosen, disabled }}
                                 testID={`plan-day-${iso}`}
                             >
-                                <View style={[styles.disc, chosen && styles.discChosen]}>
-                                    {month !== '' ? (
-                                        <Text translate={false} numberOfLines={1} maxFontSizeMultiplier={CALENDAR_FONT_CAP} style={[styles.month, chosen && styles.onChosen]}>{month}</Text>
-                                    ) : null}
-                                    <Text translate={false} numberOfLines={1} maxFontSizeMultiplier={CALENDAR_FONT_CAP} style={[p.labelPrimary, disabled && styles.past, chosen && styles.onChosen]}>
-                                        {date.getDate()}
-                                    </Text>
-                                </View>
+                                {chosen ? <ChosenDisc pop={picked}>{face}</ChosenDisc> : <View style={styles.disc}>{face}</View>}
                             </Pressable>
                         );
                     })}
@@ -95,7 +114,7 @@ export function PlanCalendar({ today, selected, maxDays, language, onPick }: {
             </View>
             {weeks < 26 ? (
                 <Pressable onPress={() => setWeeks((n) => Math.min(26, n + 6))} style={styles.more} accessibilityRole="button" accessibilityLabel="Show later dates">
-                    <Text style={p.labelAccent}>Show later dates</Text>
+                    <Text style={p.quietLink}>Show later dates</Text>
                 </Pressable>
             ) : null}
         </View>
@@ -104,15 +123,19 @@ export function PlanCalendar({ today, selected, maxDays, language, onPick }: {
 
 const styles = StyleSheet.create({
     wrap: { gap: 4 },
-    card: { padding: 8, borderRadius: 20, borderWidth: 1, borderColor: border.hairline, backgroundColor: surface.card },
+    card: {
+        padding: 8, borderRadius: 20, borderWidth: 1, borderColor: border.hairline,
+        borderTopColor: 'rgba(255,255,255,0.07)', backgroundColor: surface.flowCard,
+    },
     grid: { flexDirection: 'row', flexWrap: 'wrap' },
     cell: { width: '14.285714%', minHeight: 44, alignItems: 'center', justifyContent: 'center' },
     weekday: { fontSize: 13, color: textToken.secondary },
-    disc: { minWidth: 38, minHeight: 40, borderRadius: 22, padding: 4, alignItems: 'center', justifyContent: 'center' },
+    disc: { minWidth: 44, minHeight: 44, borderRadius: 22, padding: 2, alignItems: 'center', justifyContent: 'center' },
     discChosen: { backgroundColor: accent.base },
     onChosen: { color: accent.onAccent, fontWeight: '700' },
-    past: { color: '#4b5768' },
-    month: { fontSize: 9, color: accent.light },
+    // Still clearly "not available", but readable (2.9:1 on the card, up from 1.9:1).
+    past: { color: '#55627a' },
+    month: { fontSize: 12, lineHeight: 16, color: accent.light },
     more: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
 });
 

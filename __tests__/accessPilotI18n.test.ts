@@ -28,13 +28,19 @@ const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter(c => c !== 'en');
 const PLACEHOLDER = /\{[a-zA-Z_]+\}/g;
 const BRANDS = ['Stash', 'Atlas', 'Solon', 'App Store', 'Play Store', 'CSV', 'Pro'];
 /** Generic sources the access screens render, owned by other modules. */
-const REUSED = ['Try again', 'Close', 'Stash Pro', 'Keep Pro', 'Restore purchases', 'Restoring…', 'Screenshot your bank app to log spending', "Let's go", 'Back to my plan', 'Your free Pro has ended'];
+const REUSED = [
+    'Try again', 'Close', 'Stash Pro', 'Keep Pro', 'Restore purchases', 'Restoring…', 'Screenshot your bank app to log spending',
+    "Let's go", 'Back to my plan', 'Your free Pro has ended',
+    // Generic sources the 25 Oct screens render (translated once, app-wide).
+    'Today', 'Privacy Policy', 'first month', 'a month', '1 bill',
+];
 const UI_FILES = [
-    'app/access/start.tsx', 'app/access/index.tsx', 'app/access/recap.tsx',
+    'app/access/start.tsx', 'app/access/index.tsx', 'app/access/recap.tsx', 'app/(tabs)/profile.tsx',
     'components/access/AccessStatusBanner.tsx', 'components/access/AccessFindingCard.tsx', 'components/access/AccessCloseButton.tsx',
+    'components/access/AccessPriceBlock.tsx', 'components/access/AccessLegalLinks.tsx',
     'lib/access/accessPolicy.ts', 'lib/access/accessOffer.ts', 'lib/access/accessRecap.ts', 'lib/access/firstFinding.ts',
     'lib/access/accessNotifications.ts', 'constants/faqContent.ts', 'components/QuickExpenseModal.tsx', 'lib/access/accessGateRegistry.ts',
-    'components/onboarding/plan/screens/SavePlanScreen.tsx',
+    'lib/userFacingError.ts',
 ];
 const rendered = UI_FILES.map(f => readFileSync(join(__dirname, '..', f), 'utf8')).join('\n');
 const literal = (s: string) => rendered.includes(`'${s}'`) || rendered.includes(`"${s}"`);

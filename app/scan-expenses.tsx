@@ -44,6 +44,8 @@ import {
     CAPTURED_TOO_LARGE_MSG, CAPTURED_UNREADABLE_MSG, SCREENSHOT_TOO_LARGE_MSG, SCREENSHOT_UNREADABLE_MSG,
 } from '../lib/scanTransactions';
 import { useAccess } from '../context/accessValue';
+import { isLastDay } from '../lib/access/accessPolicy';
+import { noteSavedWork } from '../lib/access/accessNotes';
 import { SCAN_EXPIRED_ERROR, classifyScanGateError, mintScanRequestId } from '../lib/scanRequest';
 import { decideBalanceMatch, reviewDayLabel, shortDayLabel } from '../lib/scanBalanceMatch';
 import { PendingSpendsError, saveBalanceCheckIn } from '../lib/balanceCheckInSave';
@@ -515,6 +517,13 @@ export default function ScanExpensesScreen() {
         retry?: { images: PickedScreenshot[]; requestId: string },
     ) => {
         if (!user) return;
+        // Free Pro (the 14-day pilot): once it has ended, or before it has started,
+        // a scan needs Stash Pro. The one right screen opens BEFORE the picker, so
+        // nobody picks screenshots for a scan the server would refuse. Only the
+        // start / subscribe doors block; "still reading access" lets legacy
+        // accounts through (the server stays the authority).
+        const premiumDoor = pilot.capabilities.premium;
+        if ((premiumDoor === 'start' || premiumDoor === 'subscribe') && !pilot.requireAccess('premium', 'scan_screen')) return;
         // A second tap while a scan (or the picker) is already running is ignored.
         if (scanBusyRef.current) return;
         scanBusyRef.current = true;
@@ -592,7 +601,11 @@ export default function ScanExpensesScreen() {
             journey.stage('extracting');
             extractStarted = Date.now();
             imageCount = picked.length;
-            scanAdmissionRef.current = pilot.phase === 'ending_soon' ? await pilot.requestScanAdmission() : null;
+            // An admission only in the last 24 h (DECISIONS D4): the server caps three per rolling
+            // day, and a scan started earlier in the 3 ending days needs none.
+            scanAdmissionRef.current = pilot.phase === 'ending_soon' && isLastDay(pilot.grant, pilot.serverNow())
+                ? await pilot.requestScanAdmission()
+                : null;
             const { rows: scanned, balance, freeScan, responseShape, droppedInvalid } = await scanTransactionScreenshotsWithBalance(
                 user.id,
                 picked,
@@ -830,6 +843,8 @@ export default function ScanExpensesScreen() {
                 },
             );
             setResult(applied);
+            // First value and a meaningful return for the free-Pro pilot (EXPERIMENT.md): rows really saved.
+            if (applied.inserted + applied.queued > 0) noteSavedWork(user.id, { path: 'scan', action: 'scan_saved' });
             if (firstUse && applied.inserted + applied.queued > 0) {
                 // The first genuine money action of a vNext plan: Home turns its
                 // card into "{count} expenses saved." and offers a reminder.

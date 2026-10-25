@@ -90,6 +90,6 @@ export function fixtureState(p: FixturePhase, now: number): AccessServerState {
 export function fixtureTermsValue(t: FixtureTerms): AccessOfferTerms | null {
     if (t === 'unavailable') return null;
     return t === 'intro'
-        ? { kind: 'intro', productId: 'fixture_monthly', firstPriceString: '£3.99', renewalPriceString: '£6.99', currencyCode: 'GBP', arm: 'A', armMismatch: false }
-        : { kind: 'regular', productId: 'fixture_monthly', firstPriceString: '£6.99', renewalPriceString: '£6.99', currencyCode: 'GBP', arm: 'B', armMismatch: false };
+        ? { kind: 'intro', productId: 'fixture_monthly', firstPriceString: '£3.99', renewalPriceString: '£6.99', firstAmount: 3.99, renewalAmount: 6.99, currencyCode: 'GBP', arm: 'A', armMismatch: false }
+        : { kind: 'regular', productId: 'fixture_monthly', firstPriceString: '£6.99', renewalPriceString: '£6.99', firstAmount: 6.99, renewalAmount: 6.99, currencyCode: 'GBP', arm: 'B', armMismatch: false };
 }

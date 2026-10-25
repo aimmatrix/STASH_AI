@@ -32,6 +32,9 @@ export interface AccessOfferTerms {
     firstPriceString: string;
     /** What every later month costs ("£6.99"). */
     renewalPriceString: string;
+    /** The same two prices as numbers (store product), for the hero amount (PlanAmount). Null when the store gave none. */
+    firstAmount?: number | null;
+    renewalAmount?: number | null;
     currencyCode: string | null;
     arm: AccessArm | null;
     /** The store would apply an intro the arm does not plan for (reported, never hidden). */
@@ -47,6 +50,19 @@ type PackageLike = IntroPackageLike & {
     packageType?: string;
     product: IntroPackageLike['product'] & { currencyCode?: string; subscriptionPeriod?: string | null };
 };
+
+const finitePositive = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+
+/** The intro price as a number: iOS introPrice.price, Android's first pricing phase. */
+function introAmount(pkg: PackageLike): number | null {
+    const product = pkg.product as PackageLike['product'] & {
+        defaultOption?: { pricingPhases?: { price?: { amountMicros?: number } }[] } | null;
+    };
+    const ios = finitePositive(product.introPrice?.price);
+    if (ios !== null) return ios;
+    const micros = finitePositive(product.defaultOption?.pricingPhases?.[0]?.price?.amountMicros);
+    return micros === null ? null : micros / 1_000_000;
+}
 
 function isMonthly(pkg: PackageLike): boolean {
     if (pkg.packageType === 'MONTHLY') return true;
@@ -98,12 +114,14 @@ export function resolveAccessOffer(args: {
         ? {
             kind: 'intro', productId: pkg.product.identifier,
             firstPriceString: intro.introPriceString, renewalPriceString: intro.regularPriceString,
+            firstAmount: introAmount(pkg), renewalAmount: finitePositive(pkg.product.price),
             currencyCode: pkg.product.currencyCode ?? null, arm: experiment?.arm ?? null,
             armMismatch: armUnavailable || experiment?.arm === 'B',
         }
         : {
             kind: 'regular', productId: pkg.product.identifier,
             firstPriceString: regular, renewalPriceString: regular,
+            firstAmount: finitePositive(pkg.product.price), renewalAmount: finitePositive(pkg.product.price),
             currencyCode: pkg.product.currencyCode ?? null, arm: experiment?.arm ?? null,
             armMismatch: armUnavailable,
         };

@@ -7,6 +7,7 @@ import { OfferStep, type OfferResult } from '../../components/onboarding/OfferSt
 import { ReminderStep } from '../../components/onboarding/ReminderStep';
 import { UsernameStep } from '../../components/onboarding/UsernameStep';
 import { PlanOnboardingFlow } from '../../components/onboarding/plan/PlanOnboardingFlow';
+import { surface } from '../../constants/designTokens';
 import { useAuth } from '../../context/AuthContext';
 import { redeemPendingReferral } from '../../lib/referral';
 import { markWhatsNewSeen } from '../../lib/whatsNew';
@@ -84,6 +85,6 @@ export default OnboardingScreen;
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#0b1220',
+        backgroundColor: surface.flow,
     },
 });

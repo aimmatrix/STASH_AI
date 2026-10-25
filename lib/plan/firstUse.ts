@@ -14,6 +14,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const key = (userId: string) => `first_use_v1:${userId}`;
 
+/**
+ * The morning card's time (BUILD-SPEC H5): visible on the card, set by one tap.
+ * It is the same daily balance reminder as every other (lib/loggingReminder), so
+ * the notification asks for the balance and the tap opens the check-in; the card's
+ * words promise exactly that and no more. (Here, not in firstUseReminder.ts, so a
+ * test can read it without loading the notification modules.)
+ */
+export const MORNING_REMINDER = { hour: 8, minute: 0 } as const;
+
 export type FirstActionKind = 'scan' | 'manual';
 export type ReminderAnswer = 'set' | 'not_now' | 'denied';
 
@@ -33,6 +42,12 @@ export interface FirstUseState {
     savedNoticePending?: boolean;
     /** Home reported the saved plan visible (analytics), once. */
     homeSeenAt?: string;
+    /**
+     * The daily number Home first showed for the saved plan (its currency unit),
+     * kept so the first action can say "£33.28 → £30.10 a day". Written once,
+     * with homeSeenAt, and only for a plan that has a daily figure.
+     */
+    dailyBefore?: number;
     firstAction?: FirstAction;
     reminder?: ReminderAnswer;
     dismissedAt?: string;
@@ -49,6 +64,7 @@ export async function readFirstUse(userId: string): Promise<FirstUseState> {
         if (parsed.savedNoticePending === true) state.savedNoticePending = true;
         if (typeof parsed.homeSeenAt === 'string') state.homeSeenAt = parsed.homeSeenAt;
         if (typeof parsed.dismissedAt === 'string') state.dismissedAt = parsed.dismissedAt;
+        if (typeof parsed.dailyBefore === 'number' && Number.isFinite(parsed.dailyBefore) && parsed.dailyBefore >= 0) state.dailyBefore = parsed.dailyBefore;
         if (parsed.reminder === 'set' || parsed.reminder === 'not_now' || parsed.reminder === 'denied') state.reminder = parsed.reminder;
         const action = parsed.firstAction as Partial<FirstAction> | undefined;
         if (action && (action.kind === 'scan' || action.kind === 'manual') && typeof action.count === 'number' && action.count > 0) {

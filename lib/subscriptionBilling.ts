@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { accessBlocks } from './access/accessGateRegistry';
+import { noteReturnAction } from './access/accessNotes';
 import { hydrateSubscriptionSource, SUBSCRIPTION_WITH_SOURCE_SELECT, Subscription } from './subscriptionDetector';
 import { scheduleSubscriptionReminder } from './subscriptionNotifications';
 import { applyBnplPayment, catchUpBnpl, type BnplAdvance } from './bnpl';
@@ -301,6 +302,8 @@ export async function markBnplInstallmentPaid(sub: Subscription): Promise<BnplAd
         if (error) return null;
 
         if (adv.isComplete) await cleanupBnplRecurringRow(user.id, sub.merchant);
+        // A bill marked paid is a completed money action (meaningful return, EXPERIMENT.md).
+        noteReturnAction(user.id, 'bill_reviewed');
         return adv;
     } catch (err) {
         if (__DEV__) console.warn('[SubBilling] markBnplInstallmentPaid error:', err);

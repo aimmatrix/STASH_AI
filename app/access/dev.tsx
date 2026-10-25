@@ -65,7 +65,12 @@ export default function AccessDevScreen() {
                 const now = Date.now();
                 const st = fixtureState(p, now);
                 const phaseFor = resolveAccessPhase({ state: st, now, storePro: false, loading: false });
-                const value: AccessValue = { ...access, phase: phaseFor, state: st, grant: st.grant, capabilities: capabilitiesFor(phaseFor, st.enforcementEnabled), serverNow: () => now };
+                // The green start card is the fallback for a failed automatic start: show it in the gallery as that.
+                const startable = phaseFor === 'eligible' || phaseFor === 'not_started';
+                const value: AccessValue = {
+                    ...access, phase: phaseFor, state: st, grant: st.grant, capabilities: capabilitiesFor(phaseFor, st.enforcementEnabled),
+                    serverNow: () => now, startFailed: startable, autoStartArmed: false,
+                };
                 return (
                     <View key={p} style={styles.gallery} testID={`access-dev-banner-${p}`}>
                         <Text style={styles.galleryLabel}>{p}</Text>

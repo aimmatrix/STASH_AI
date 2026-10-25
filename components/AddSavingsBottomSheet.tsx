@@ -8,6 +8,7 @@ import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { GoalReachedCelebration } from './animations/GoalReachedCelebration';
 import { Goal } from '../hooks/useGoals';
+import { accessBlocks, openAccessFor } from '../lib/access/accessGateRegistry';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 
@@ -36,6 +37,13 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
 
         useImperativeHandle(ref, () => ({
             open: (goal: Goal) => {
+                // Free Pro (the 14-day pilot): adding to a goal is new work. Once the free days
+                // are over (or before they start) the one right screen opens instead of a sheet
+                // whose save would be refused.
+                if (accessBlocks('coreWrite')) {
+                    openAccessFor('goal_contribution');
+                    return;
+                }
                 setCurrentGoal(goal);
                 setAmount('');
                 setShowCelebration(false);

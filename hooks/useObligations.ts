@@ -10,6 +10,7 @@
 //     billing frequency + due date.
 
 import { accessBlocks, openAccessFor } from '../lib/access/accessGateRegistry';
+import { noteReturnAction } from '../lib/access/accessNotes';
 import { useCallback, useEffect, useState } from 'react';
 import {
     cancelObligationReminders,
@@ -276,6 +277,9 @@ export function useObligations(): UseObligationsResult {
                 if (__DEV__) console.log('[useObligations] schedule reminders skipped:', err);
             });
 
+            // A bill confirmed is a completed money action (meaningful return, EXPERIMENT.md).
+            noteReturnAction(user.id, 'bill_reviewed');
+
             // The AFTER-INSERT trigger may have populated associated_pot_id;
             // we re-fetch to pick up the linked pot + the refreshed summary.
             await fetchData(true);
@@ -326,6 +330,9 @@ export function useObligations(): UseObligationsResult {
                     if (__DEV__) console.log('[useObligations] reschedule reminders skipped:', err);
                 });
             }
+
+            // A bill reviewed and saved is a completed money action (meaningful return, EXPERIMENT.md).
+            noteReturnAction(user.id, 'bill_reviewed');
 
             await fetchData(true);
             return true;

@@ -9,8 +9,8 @@
  *  1. Development builds only: an explicit override chosen from the dev flow
  *     picker (ui/DevFlowPicker). Stored in AsyncStorage so a simulator run can
  *     be repeated across launches. Outside __DEV__ it is never read.
- *  2. featureFlags.onboardingVNext (default false; deliberately not wired to an
- *     environment variable, so no build can turn the candidate on by accident).
+ *  2. featureFlags.onboardingVNext (default true since D18; STASH_ONBOARDING_VNEXT=0
+ *     at build time turns it off, app.config.js).
  *  3. featureFlags.swipeOnboarding: swipe v3, else the Questions flow.
  */
 

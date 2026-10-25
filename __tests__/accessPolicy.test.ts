@@ -4,12 +4,22 @@
  */
 import {
     ACCESS_GRANT_MS,
+    ACCESS_RETRY_DELAYS_MS,
+    accessDaysLeft,
+    accessRemainingShare,
     capabilitiesFor,
     eligibilityMessage,
     estimateServerNow,
+    formatAccessDateLong,
+    formatAccessDay,
     formatAccessEnd,
+    formatAccessTime,
+    formatAccessWeekday,
     hoursLeft,
     isAccessRecapOpen,
+    isFirstWeekRecapOpen,
+    isLastDay,
+    isPendingAccessState,
     parseAccessState,
     previewEnd,
     grantDays,
@@ -128,9 +138,10 @@ describe('time', () => {
         expect(previewEnd(START, 168)).toBe(START + 168 * 3_600_000);
     });
 
-    test('N01 recap opens 24 h before the end regardless of weekday and closes a week after', () => {
+    test('N01/D22 recap opens 72 h before the end (with the price) regardless of weekday and closes a week after', () => {
         const g = { id: 'g', startedAt: START, endsAt: END };
-        expect(isAccessRecapOpen(g, END - 24 * 3_600_000 - 1)).toBe(false);
+        expect(isAccessRecapOpen(g, END - 72 * 3_600_000 - 1)).toBe(false);
+        expect(isAccessRecapOpen(g, END - 72 * 3_600_000)).toBe(true);
         expect(isAccessRecapOpen(g, END - 24 * 3_600_000)).toBe(true);
         expect(isAccessRecapOpen(g, END + 6 * 86_400_000)).toBe(true);
         expect(isAccessRecapOpen(g, END + 7 * 86_400_000)).toBe(false);
@@ -188,3 +199,78 @@ describe('A23/E12 the app follows the server switches (pause and rollback need n
     });
 });
 
+
+
+describe('P2 an answer that is not decided yet is pending, not "no"', () => {
+    test('storefront_unknown, profile_pending and verification_required are pending; verdicts are not', () => {
+        for (const e of ['storefront_unknown', 'profile_pending', 'verification_required']) {
+            expect(isPendingAccessState(state({ member: false, eligibility: e, grant: null }))).toBe(true);
+        }
+        for (const e of ['not_new', 'has_access', 'internal', 'enrollment_closed', 'already_used', 'unsupported_storefront', 'eligible']) {
+            expect(isPendingAccessState(state({ member: false, eligibility: e, grant: null }))).toBe(false);
+        }
+        // A member is never pending, whatever the eligibility word says.
+        expect(isPendingAccessState(state())).toBe(false);
+        expect(isPendingAccessState(null)).toBe(false);
+    });
+
+    test('the retries are 3 s, 10 s, 30 s and then stop', () => {
+        expect(ACCESS_RETRY_DELAYS_MS).toEqual([3000, 10000, 30000]);
+    });
+});
+
+describe('P-G15 starts paused releases an eligible account too', () => {
+    test('eligible with starts on is offered; with starts paused it is legacy (nothing to open)', () => {
+        const eligible = (starts: boolean) => resolveAccessPhase({
+            state: state({ member: false, eligibility: 'eligible', grant: null, starts_enabled: starts }), now: START, storePro: false, loading: false,
+        });
+        expect(eligible(true)).toBe('eligible');
+        expect(eligible(false)).toBe('not_in_pilot');
+    });
+});
+
+describe('P4/P5/P7 the free days as the screens say them', () => {
+    const g = { id: 'g', startedAt: START, endsAt: END };
+
+    test('days left are calendar days; the last day is 0', () => {
+        expect(accessDaysLeft(g, Date.parse('2026-10-24T09:00:00Z'))).toBe(13);
+        expect(accessDaysLeft(g, Date.parse('2026-11-06T01:00:00Z'))).toBe(0);
+        expect(accessDaysLeft(g, END + 1)).toBe(0);
+        expect(accessDaysLeft(null, START)).toBe(0);
+    });
+
+    test('the last day is the final 24 hours and not after the end', () => {
+        expect(isLastDay(g, END - 24 * 3_600_000 - 1)).toBe(false);
+        expect(isLastDay(g, END - 24 * 3_600_000)).toBe(true);
+        expect(isLastDay(g, END - 1)).toBe(true);
+        expect(isLastDay(g, END)).toBe(false);
+        expect(isLastDay(null, END)).toBe(false);
+    });
+
+    test('the ring shows the share of the days still ahead, clamped', () => {
+        expect(accessRemainingShare(g, START)).toBe(1);
+        expect(accessRemainingShare(g, START + ACCESS_GRANT_MS / 2)).toBeCloseTo(0.5);
+        expect(accessRemainingShare(g, END + 1)).toBe(0);
+        expect(accessRemainingShare(g, START - 5)).toBe(1);
+        expect(accessRemainingShare(null, START)).toBe(0);
+    });
+
+    test('the first-week recap is day 7 until the final recap takes over, and a short grant has none', () => {
+        expect(isFirstWeekRecapOpen(g, START + 7 * 86_400_000 - 1)).toBe(false);
+        expect(isFirstWeekRecapOpen(g, START + 7 * 86_400_000)).toBe(true);
+        expect(isFirstWeekRecapOpen(g, END - 72 * 3_600_000 - 1)).toBe(true);
+        expect(isFirstWeekRecapOpen(g, END - 72 * 3_600_000)).toBe(false);
+        const week = { id: 'w', startedAt: START, endsAt: START + 7 * 86_400_000 };
+        expect(isFirstWeekRecapOpen(week, START + 6 * 86_400_000)).toBe(false);
+        expect(isFirstWeekRecapOpen(null, START)).toBe(false);
+    });
+
+    test('dates and times render in the viewer\'s zone: Friday 6 November, "Fri 6 Nov", 12:00, the weekday alone', () => {
+        expect(formatAccessDateLong(END, 'en-GB', 'Europe/London')).toBe('Friday 6 November');
+        expect(formatAccessDay(END, 'en-GB', 'Europe/London')).toBe('Fri 6 Nov');
+        expect(formatAccessTime(END, 'en-GB', 'Europe/London')).toBe('12:00');
+        expect(formatAccessTime(END, 'en-GB', 'America/New_York')).toBe('07:00');
+        expect(formatAccessWeekday(END, 'en-GB', 'Europe/London')).toBe('Friday');
+        expect(formatAccessWeekday(END, 'de', 'Europe/London')).toBe('Freitag');
+    });
+});

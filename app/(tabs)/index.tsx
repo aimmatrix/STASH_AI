@@ -140,9 +140,12 @@ import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
 import { PlanHomeRow, PlanHomeDateSheet } from '../../components/plan/PlanHomeRow';
 import { usePlanWeek } from '../../hooks/usePlanWeek';
 import { useFirstUse } from '../../hooks/useFirstUse';
+import { ARRIVAL_DELAY_MS, SAVED_NOTICE_ARRIVAL_DELAY_MS, useHomeAccessArrival } from '../../hooks/useHomeAccessArrival';
 import { FirstMoneyActionCard } from '../../components/plan/FirstMoneyActionCard';
+import { ExistingAccountLine } from '../../components/plan/ExistingAccountLine';
+import { HeroPulse } from '../../components/plan/HeroPulse';
 import { ReminderChoiceSheet } from '../../components/plan/ReminderChoiceSheet';
-import { countLoggedSince } from '../../lib/plan/firstUse';
+import { countLoggedSince, MORNING_REMINDER } from '../../lib/plan/firstUse';
 import { declineFirstUseReminder, setFirstUseReminder } from '../../lib/plan/firstUseReminder';
 import { readPlanHome } from '../../lib/plan/planHome';
 import { coachStylePromptSeenKey, type CoachIntensityChoice } from '../../lib/coachIntensity';
@@ -397,8 +400,6 @@ const asyncTileSkeletonStyles = StyleSheet.create({
 /** Automatic cards that Focused Home draws through the next-step slot instead. */
 const FOCUSED_SLOT_WIDGET_IDS: DashboardWidgetId[] = ['incomeModeCatchUp', 'recalibrate', 'habitChange'];
 
-// Accounts whose failed free-Pro start was already retried in this app session.
-const accessStartRetriedThisSession = new Set<string>();
 /** Focused Home next-step slot: where the runway setup card's "No thanks" is remembered. */
 const RUNWAY_SETUP_DISMISSED_PREFIX = '@stashai:home_runway_setup_dismissed:v1:';
 
@@ -593,6 +594,20 @@ export default function DashboardScreen() {
   const [firstUseReminderOpen, setFirstUseReminderOpen] = useState(false);
   const [firstUseReminderBusy, setFirstUseReminderBusy] = useState(false);
   const [firstUseReminderTime, setFirstUseReminderTime] = useState<string | null>(null);
+  /** Schedule the daily reminder at `time` (the sheet's pick, or the morning card's visible time). Permission is asked only now, after the tap. */
+  const commitFirstUseReminder = useCallback((time: { hour: number; minute: number }) => {
+    if (!user?.id || firstUseReminderBusy) return;
+    const userId = user.id;
+    setFirstUseReminderBusy(true);
+    void setFirstUseReminder(userId, time)
+      .then(({ outcome }) => {
+        if (outcome === 'set') setFirstUseReminderTime(formatReminderTime(time.hour, time.minute));
+        // A scheduling failure with permission granted keeps the question open.
+        if (outcome !== 'failed') firstUse.answerReminder(outcome === 'set' ? 'set' : 'denied');
+      })
+      .catch(() => { /* the question stays open */ })
+      .finally(() => { setFirstUseReminderBusy(false); setFirstUseReminderOpen(false); });
+  }, [user?.id, firstUseReminderBusy, firstUse]);
   // incomeMode only changes the DEFAULT layout — non-salary users lead with the
   // runway + top-goal widgets, and mode `none` also hides income-centric ones.
   // A customised layout is untouched; it gets the one-time offer below instead.
@@ -1043,6 +1058,18 @@ export default function DashboardScreen() {
   const isFocusedRef = useRef(isFocused);
   isFocusedRef.current = isFocused;
 
+  // Free Pro starts on the first Home visit (hooks/useHomeAccessArrival.ts): the
+  // start notice opens once per session, only while Home is focused and the app is
+  // active, and `holdUpsells` keeps every other Pro message away until the start
+  // question is settled (plan Pro card, scan-gift popup, notification pre-prompt).
+  const { holdUpsells } = useHomeAccessArrival({
+    userId: user?.id,
+    access,
+    isFocused,
+    hasBlockingModal: hasBlockingDashboardModal,
+    delayMs: firstUse.savedNotice ? SAVED_NOTICE_ARRIVAL_DELAY_MS : ARRIVAL_DELAY_MS,
+  });
+
   const openWeeklyRecap = useCallback(() => {
     // Ungated (growth plan #4): the weekly "money check-in" is the Day-7 habit
     // hook for the 95% on free — they get the notification AND the report, not a
@@ -1434,6 +1461,9 @@ export default function DashboardScreen() {
     // The vNext first-use card asks about a reminder itself, after the first
     // money action and inline; never a second, modal ask over it.
     if (firstUseMayShow) return;
+    // Nor while the free-Pro start is on its way: the start notice asks for
+    // notifications itself, once, and a second ask would land on top of it.
+    if (holdUpsells) return;
     const userId = user.id;
     let cancelled = false;
     (async () => {
@@ -1457,11 +1487,12 @@ export default function DashboardScreen() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, notifAskWaitsForFirstLog, firstUseMayShow]);
+  }, [user?.id, notifAskWaitsForFirstLog, firstUseMayShow, holdUpsells]);
 
   useEffect(() => {
     if (!notifPromptPending) return;
     if (firstUseMayShow) return; // queued before the card was known: it stays queued, never over the card
+    if (holdUpsells) return; // queued before the start question settled: it stays queued, never over the start
     if (deferNotifPrePrompt()) return; // re-runs when any overlay opens/closes
     // Short breath after the previous overlay closes so it never slams in.
     const timer = setTimeout(() => {
@@ -1471,7 +1502,7 @@ export default function DashboardScreen() {
       try { track('notif_preprompt_shown'); } catch { /* best-effort */ }
     }, 800);
     return () => clearTimeout(timer);
-  }, [notifPromptPending, deferNotifPrePrompt, firstUseMayShow]);
+  }, [notifPromptPending, deferNotifPrePrompt, firstUseMayShow, holdUpsells]);
 
   // Remove the seeded first-run SAMPLE subscriptions once the user has real
   // activity (a real subscription or a logged expense). Best-effort; the util
@@ -1552,29 +1583,10 @@ export default function DashboardScreen() {
 
   // ── Free Pro starts on the first Home visit (S01, D15) ─────────────────────
   // An eligible account arriving Home has its free Pro started and is told so,
-  // once per account. A member whose start failed (offline, server down) is
-  // retried once per app session, so nobody is left unstarted and locked. Waits
-  // for any other dashboard modal and is not stamped if it could not show.
-  const accessPhase = access.phase;
-  useEffect(() => {
-    if (!user?.id || (accessPhase !== 'eligible' && accessPhase !== 'not_started')) return;
-    const userId = user.id;
-    let cancelled = false;
-    const key = `access:offer-autoshown:v1:${userId}`;
-    void AsyncStorage.getItem(key).catch(() => null).then(seen => {
-      if (cancelled) return;
-      const retry = accessPhase === 'not_started' && !accessStartRetriedThisSession.has(userId);
-      if (seen && !retry) return;
-      setTimeout(() => {
-        const phaseNow = accessRef.current.phase;
-        if (cancelled || hasBlockingDashboardModal() || (phaseNow !== 'eligible' && phaseNow !== 'not_started')) return;
-        accessStartRetriedThisSession.add(userId);
-        void AsyncStorage.setItem(key, String(Date.now())).catch(() => {});
-        accessRef.current.openStart(seen ? 'home_retry' : 'home_first_visit');
-      }, 900);
-    });
-    return () => { cancelled = true; };
-  }, [user?.id, accessPhase, hasBlockingDashboardModal]);
+  // once per account. The whole sequence (focus and app-active gating, the
+  // terminal-state stamp, the once-per-session retry for eligible AND
+  // not-started accounts, the arrival re-read) lives in useHomeAccessArrival,
+  // called above next to the focus ref; nothing else here opens the notice.
 
   // ── "Roast Me" one-time invite ─────────────────────────────────────────────
   //
@@ -1704,6 +1716,8 @@ export default function DashboardScreen() {
     if (!userId || !data || !isFocused || !scanGiftVariant) return;
     // The vNext first-use card already leads with the scan and states the allowance.
     if (firstUseMayShow) return;
+    // And never on top of the free-Pro start: "3 free scans" right after "Every Pro feature is yours" contradicts it.
+    if (holdUpsells) return;
     if (scanGiftAttemptedUserRef.current === userId) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -1743,7 +1757,7 @@ export default function DashboardScreen() {
     };
     // deferSecondaryPrompts is re-created whenever any blocking surface changes,
     // which is exactly when this should re-evaluate.
-  }, [user?.id, data, isFocused, scanGiftVariant, scanGiftRemaining, scanGiftCap, deferSecondaryPrompts, firstUseMayShow]);
+  }, [user?.id, data, isFocused, scanGiftVariant, scanGiftRemaining, scanGiftCap, deferSecondaryPrompts, firstUseMayShow, holdUpsells]);
 
   const closeScanGift = useCallback(() => {
     scanGiftVisibleRef.current = false;
@@ -3453,7 +3467,8 @@ export default function DashboardScreen() {
                 {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
               </>
             )}
-            {user && (!focusedHome || (proBannerMeasured && !proBannerShown)) ? <PlanHomeSection key={user.id} planStatus={plan.status} /> : null}
+            {/* No plan Pro ask while the free-Pro answer is loading, being asked again, or about to open: a card that appears then vanishes is a second Pro message (P-G14). */}
+            {user && !holdUpsells && (!focusedHome || (proBannerMeasured && !proBannerShown)) ? <PlanHomeSection key={user.id} planStatus={plan.status} /> : null}
               </>
             )}
             {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
@@ -3470,7 +3485,9 @@ export default function DashboardScreen() {
               <ProTileRefreshBanner onRetry={retryCardAlerts} />
             ) : null}
 
-            {/* Hero Section — Wallet Balance + Safe-to-Spend */}
+            {/* Hero Section — Wallet Balance + Safe-to-Spend. It pulses once when the first saved
+                expense or scan has just moved the number ("£33.28 → £30.10 a day" on the card below). */}
+            <HeroPulse pulse={firstUse.justCompleted && !!firstUse.aha}>
             <View style={[styles.hero, (plan.status === 'ready' || plan.status === 'expired') && styles.planHero]}>
               {/* New Balance Header implementation */}
               <BalanceHeader
@@ -3570,6 +3587,7 @@ export default function DashboardScreen() {
                 </View>
               )}
             </View>
+            </HeroPulse>
 
             {/* The AI insight is the second thing on the screen: right under what
                 you can spend and what you have (the ring and the accounts above),
@@ -3581,6 +3599,8 @@ export default function DashboardScreen() {
                 has won the next-step slot (then it shows here, with its X). */}
             {/* Placement note: the one instance must stay mounted in a single place (moving it would
                 remount it and refetch), so the setup card shows here, above the tip, not after it. */}
+            {/* An existing account that signed in on the Save screen: one line, once, saying why its own plan was kept. */}
+            {!editMode && !unavailableOnly && user?.id ? <ExistingAccountLine key={user.id} userId={user.id} focused={isFocused} /> : null}
             {/* vNext first-use task: it wins the next-step slot (so nothing else competes)
                 but sits right under the number, where a small screen still shows it. */}
             {!editMode && !unavailableOnly && firstUseActive && (!focusedHome || slotWinner === 'first_money_action') ? (
@@ -3588,20 +3608,31 @@ export default function DashboardScreen() {
                 mode={firstUse.mode}
                 savedNotice={firstUse.savedNotice}
                 action={firstUse.action}
-                freeScansLabel={!scanAccess.isPro && (scanAccess.freeLeft ?? 0) > 0
+                // Free Pro includes scanning: no allowance is counted while the pilot has this account, or is about to
+                // (armed / still being read) - the label would contradict "Every Pro feature is yours" a moment later.
+                freeScansLabel={!scanAccess.isPro && !scanAccess.pilotMember && !holdUpsells && (scanAccess.freeLeft ?? 0) > 0
                   ? (scanAccess.freeLeft === 1 ? translateUiString('1 free scan left')
                     : fillTokens(translateUiString('{count} free scans left'), { '{count}': String(scanAccess.freeLeft) }))
                   : null}
+                aha={firstUse.aha ? { from: formatMoney(firstUse.aha.before, currencyCode), to: formatMoney(firstUse.aha.after, currencyCode) } : null}
+                celebrate={firstUse.justCompleted}
+                morningTimeLabel={formatReminderTime(MORNING_REMINDER.hour, MORNING_REMINDER.minute)}
+                reminderBusy={firstUseReminderBusy}
                 reminderAsk={firstUse.reminderAsk}
                 reminderAnswered={firstUse.reminderAnswered}
                 reminderTimeLabel={firstUseReminderTime}
                 onScan={handleFirstUseScan}
                 onManual={() => openLogSheet('first_use', 'first_use')}
                 onSeeScanAccess={() => openPaywall('scanReceipts')}
-                onSetReminder={() => setFirstUseReminderOpen(true)}
+                // The morning card sets its visible time in one tap; the done card lets the person pick one first.
+                onSetReminder={() => { if (firstUse.mode === 'morning') commitFirstUseReminder(MORNING_REMINDER); else setFirstUseReminderOpen(true); }}
                 onReminderNotNow={() => { void declineFirstUseReminder(); firstUse.answerReminder('not_now'); dismissSlot('first_money_action'); }}
                 onOpenSettings={() => { void Linking.openSettings().catch(() => {}); }}
-                onDismiss={() => { firstUse.dismiss(); dismissSlot('first_money_action'); }}
+                // Hiding the morning card is an answer (it is the ask), so it is not shown again; hiding the task card is not.
+                onDismiss={() => {
+                  if (firstUse.mode === 'morning') { void declineFirstUseReminder(); firstUse.answerReminder('not_now'); } else firstUse.dismiss();
+                  dismissSlot('first_money_action');
+                }}
               />
             ) : null}
             {focusedHome && user ? (
@@ -4184,19 +4215,7 @@ export default function DashboardScreen() {
             visible={firstUseReminderOpen}
             busy={firstUseReminderBusy}
             onClose={() => setFirstUseReminderOpen(false)}
-            onSet={(time) => {
-              if (!user?.id || firstUseReminderBusy) return;
-              const userId = user.id;
-              setFirstUseReminderBusy(true);
-              void setFirstUseReminder(userId, time)
-                .then(({ outcome }) => {
-                  if (outcome === 'set') setFirstUseReminderTime(formatReminderTime(time.hour, time.minute));
-                  // A scheduling failure with permission granted keeps the question open.
-                  if (outcome !== 'failed') firstUse.answerReminder(outcome === 'set' ? 'set' : 'denied');
-                })
-                .catch(() => { /* the question stays open */ })
-                .finally(() => { setFirstUseReminderBusy(false); setFirstUseReminderOpen(false); });
-            }}
+            onSet={commitFirstUseReminder}
           />
 
           {/* One persistent, labelled action for daily logging. */}

@@ -10,6 +10,8 @@
 // never grant anything the server would refuse. Loading and unknown are
 // separate from expired: a slow network must not flash a paywall at a payer.
 
+import { calendarDaysBetween } from '../../utils/calendarDays';
+
 /** The policy's length when the server has not said (access_state.grant_hours wins). */
 export const ACCESS_GRANT_HOURS = 336;
 export const ACCESS_GRANT_MS = ACCESS_GRANT_HOURS * 3_600_000;
@@ -19,8 +21,22 @@ export const ACCESS_GRANT_MS = ACCESS_GRANT_HOURS * 3_600_000;
  * price before Stash has been useful to them.
  */
 export const ACCESS_ENDING_SOON_MS = 72 * 3_600_000;
-/** The access-period recap opens this long before the end (N01). */
-export const ACCESS_RECAP_LEAD_MS = 24 * 3_600_000;
+/**
+ * The access-period recap opens this long before the end (N01), so the person's
+ * own results sit next to the first price they see (DECISIONS D22): the same
+ * moment the price appears (ACCESS_ENDING_SOON_MS).
+ */
+export const ACCESS_RECAP_LEAD_MS = 72 * 3_600_000;
+/** The last day: the reminder "Last day of free Stash Pro" and the filled Keep Pro button. */
+export const ACCESS_LAST_DAY_MS = 24 * 3_600_000;
+/** The "first week" recap opens this long after the free access started (reminders, P7). */
+export const ACCESS_FIRST_WEEK_MS = 7 * 86_400_000;
+/**
+ * When an access answer that may still turn into "eligible" (the store country
+ * not read yet, the profile row not written yet, the email not confirmed yet)
+ * is asked again: 3 s, 10 s, 30 s, then it settles. Also on reconnect.
+ */
+export const ACCESS_RETRY_DELAYS_MS: readonly number[] = [3_000, 10_000, 30_000];
 /** A cached server answer may stand in for the network for this long. */
 export const ACCESS_CACHE_MAX_AGE_MS = 72 * 3_600_000;
 
@@ -159,9 +175,23 @@ export interface AccessPhaseInput {
     loading: boolean;
 }
 
+/**
+ * Answers that mean "not decided yet", not "no": the store country could not be
+ * read, the profile row is not written yet, the email is not confirmed yet. The
+ * app asks again (ACCESS_RETRY_DELAYS_MS) and never caches one as the answer,
+ * so a slow first connection cannot leave a new person without their free Pro.
+ */
+const PENDING_ELIGIBILITY: readonly AccessEligibility[] = ['storefront_unknown', 'profile_pending', 'verification_required'];
+
+export function isPendingAccessState(state: AccessServerState | null): boolean {
+    return !!state && !state.member && PENDING_ELIGIBILITY.includes(state.eligibility);
+}
+
 export function resolveAccessPhase({ state, now, storePro, loading }: AccessPhaseInput): AccessPhase {
     if (!state) return loading ? 'loading' : 'unknown';
-    if (!state.member) return state.eligibility === 'eligible' ? 'eligible' : 'not_in_pilot';
+    // Starts paused (an operator switch): an eligible account is released to
+    // legacy rules too, so nothing is offered that could not be started (A23).
+    if (!state.member) return state.eligibility === 'eligible' && state.startsEnabled ? 'eligible' : 'not_in_pilot';
     if (storePro || state.independentEntitlement) return 'subscribed';
     // Starts paused: the server releases members who have not started (they
     // cannot start, so nothing may be asked of them) — legacy rules (A23).
@@ -231,10 +261,42 @@ export function isPilotPhase(phase: AccessPhase): boolean {
     return phase === 'eligible' || phase === 'not_started' || phase === 'active' || phase === 'ending_soon' || phase === 'expired';
 }
 
-/** The access-period recap is open from 24 h before the end until 7 days after it (N01). */
+/** The access-period recap is open from 72 h before the end until 7 days after it (N01, D22). */
 export function isAccessRecapOpen(grant: AccessGrant | null, now: number): boolean {
     if (!grant) return false;
     return now >= grant.endsAt - ACCESS_RECAP_LEAD_MS && now < grant.endsAt + 7 * 86_400_000;
+}
+
+/**
+ * The "first week" recap: open from day 7 until the final recap takes over
+ * (ACCESS_RECAP_LEAD_MS before the end). It shows what the person has set up so
+ * far and never a price (the price first appears in the last 3 days, D16). A
+ * grant too short to hold both has no first-week recap.
+ */
+export function isFirstWeekRecapOpen(grant: AccessGrant | null, now: number): boolean {
+    if (!grant) return false;
+    const opens = grant.startedAt + ACCESS_FIRST_WEEK_MS;
+    const closes = grant.endsAt - ACCESS_RECAP_LEAD_MS;
+    return opens < closes && now >= opens && now < closes;
+}
+
+/** Whole calendar days from now to the end date (local days, DST-safe); 0 on the last day, never negative. */
+export function accessDaysLeft(grant: AccessGrant | null, now: number): number {
+    if (!grant) return 0;
+    return Math.max(0, calendarDaysBetween(new Date(now), new Date(grant.endsAt)));
+}
+
+/** True when 24 h or less remain (and the end has not passed). */
+export function isLastDay(grant: AccessGrant | null, now: number): boolean {
+    return !!grant && now < grant.endsAt && grant.endsAt - now <= ACCESS_LAST_DAY_MS;
+}
+
+/** The share of the grant still ahead, 0 to 1 (the Home ring). */
+export function accessRemainingShare(grant: AccessGrant | null, now: number): number {
+    if (!grant) return 0;
+    const total = grant.endsAt - grant.startedAt;
+    if (!(total > 0)) return 0;
+    return Math.min(1, Math.max(0, (grant.endsAt - now) / total));
 }
 
 /** Whole hours left, floored, for screen-reader text; never negative. */
@@ -271,6 +333,35 @@ export function formatAccessEndShort(endsAt: number, locale: string, timeZone?: 
     } catch {
         return new Date(endsAt).toISOString().slice(0, 10);
     }
+}
+
+function fmt(endsAt: number, locale: string, options: Intl.DateTimeFormatOptions, timeZone: string | undefined, fallback: (d: Date) => string): string {
+    const d = new Date(endsAt);
+    try {
+        return new Intl.DateTimeFormat(locale, { ...options, ...(timeZone ? { timeZone } : {}) }).format(d);
+    } catch {
+        return fallback(d);
+    }
+}
+
+/** "Fri 6 Nov" — a date with no time (the Home line, the banner title, the timeline rows). */
+export function formatAccessDay(ms: number, locale: string, timeZone?: string): string {
+    return fmt(ms, locale, { weekday: 'short', day: 'numeric', month: 'short' }, timeZone, d => d.toISOString().slice(0, 10));
+}
+
+/** "Friday 6 November" — the notice's date card. */
+export function formatAccessDateLong(ms: number, locale: string, timeZone?: string): string {
+    return fmt(ms, locale, { weekday: 'long', day: 'numeric', month: 'long' }, timeZone, d => d.toISOString().slice(0, 10));
+}
+
+/** "Friday" — the reminder title ("Your free Stash Pro ends Friday"). */
+export function formatAccessWeekday(ms: number, locale: string, timeZone?: string): string {
+    return fmt(ms, locale, { weekday: 'long' }, timeZone, d => d.toISOString().slice(0, 10));
+}
+
+/** "12:00" — the local clock time of the end (24-hour, like formatAccessEnd). */
+export function formatAccessTime(ms: number, locale: string, timeZone?: string): string {
+    return fmt(ms, locale, { hour: '2-digit', minute: '2-digit', hour12: false }, timeZone, d => d.toISOString().slice(11, 16));
 }
 
 /** Where a start would land: now (server time) + the policy's hours. The server's answer replaces it. */

@@ -18,12 +18,14 @@ import Animated, {
     withDelay,
     withTiming,
 } from 'react-native-reanimated';
+import { RISE_MS, STAGGER_MS } from './motion';
 import { useReducedMotion } from './useReducedMotion';
 
-/** Duration of a single rise. */
-export const RISE_MS = 240;
+// The numbers live in ./motion with the rest of the journey's timing. Re-exported
+// under the names callers already import; the values are unchanged.
+export { RISE_MS };
 /** Gap between one block and the next, down the screen. */
-export const RISE_STEP_MS = 60;
+export const RISE_STEP_MS = STAGGER_MS;
 
 /** `delay` for the nth block on a screen, counting from 0. */
 export function riseDelay(index: number): number {

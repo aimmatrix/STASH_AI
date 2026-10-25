@@ -19,6 +19,7 @@
 
 import React from 'react';
 
+import { useAccess } from '../../context/accessValue';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import { useInFirstDays } from '../../hooks/useInFirstDays';
@@ -53,6 +54,11 @@ export function chooseProWelcomeName(p: {
 export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
     const { user, avatarUrl, nickname, hasCompletedOnboarding } = useAuth();
     const { viewerIsPro } = useProStatus();
+    // Free Pro (the 14-day pilot) is Pro without a purchase: "Welcome to Pro" must not
+    // celebrate it (P-G16). The phase is also unknown for a moment after launch, and the
+    // grant already mirrors into the profile by then, so that moment waits too.
+    const access = useAccess();
+    const onFreePro = access.enabled && (access.phase === 'loading' || access.phase === 'active' || access.phase === 'ending_soon');
     const inFirstDays = useInFirstDays();
     const inQuietDays = useInQuietDays();
 
@@ -92,6 +98,8 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
     React.useEffect(() => {
         if (!enabled || !userId || !viewerIsPro) return;
         if (backfillCheckedForRef.current === userId) return;
+        // Not checked, not retired: it can still run once the free days are behind them.
+        if (onFreePro) return;
         // Quiet first days (D5): an account under 72h is Pro through a promo or
         // gift, not a purchase, so "Welcome to Pro" would land as a surprise on
         // day 3. Retire the backfill for good; a real purchase still celebrates
@@ -121,7 +129,7 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
             if (alive && due) setPending((prev) => prev ?? { trigger: 'backfill' });
         });
         return () => { alive = false; };
-    }, [enabled, userId, viewerIsPro, inFirstDays, inQuietDays]);
+    }, [enabled, userId, viewerIsPro, inFirstDays, inQuietDays, onFreePro]);
 
     /* --- promote a pending celebration to visible ----------------------- */
 

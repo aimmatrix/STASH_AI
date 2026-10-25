@@ -1,35 +1,49 @@
 /**
- * S08 — Your free Pro and your membership (BUILD-BRIEF §8, ACCEPTANCE B01–B14, A20).
+ * S08 — Your free Pro and your membership (BUILD-BRIEF §8, ACCEPTANCE B01–B14,
+ * A20; design benchmark 25 Oct 2026, "Expiry screen").
  *
  * One screen, three states of the same task:
  *   active                status and the end date; no price until the last 3
  *                         days (D16) unless the person asks for it
  *   ending soon           status + the real terms if you want to keep Pro
- *   expired               "No payment was taken. Your records are still here."
- *                         and subscribing is the one dominant action
+ *   expired               state first ("Your free Pro has ended", "No payment was
+ *                         taken. Your records are still here."), what the person
+ *                         built, what stays free and what needs Pro, then one
+ *                         green button
  *   subscribed            you're covered; manage billing in your store
  * Restore, billing, records, CSV export and account settings are always here
- * and never ask for payment. Terms come from the store and are re-read right
- * before checkout; if they changed, the new terms are shown and nothing is
+ * and never ask for payment.
+ *
+ * Compliance comes first on the purchase path: the terms sentence (both prices at
+ * equal weight, renewal, how to cancel) sits directly above the button, the
+ * button is neutral ("Keep Pro" / "Subscribe"), and working Terms of Use and
+ * Privacy Policy links sit under it. Terms come from the store and are re-read
+ * right before checkout; if they changed, the new terms are shown and nothing is
  * bought until the person taps again.
  */
 import { router, useLocalSearchParams, type Href } from 'expo-router';
+import { ChevronRight, Check, Download, Eye, Lock, Plus, Settings, Sparkles, Target } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AccessActions } from '../../components/access/AccessActions';
 import { AccessCloseButton } from '../../components/access/AccessCloseButton';
-import { accessScreenStyles as base } from '../../components/access/accessStyles';
+import { AccessLegalLinks } from '../../components/access/AccessLegalLinks';
+import { AccessPriceBlock } from '../../components/access/AccessPriceBlock';
+import { accessScreenStyles as base, flowCardStyle } from '../../components/access/accessStyles';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
-import { accent, surface, text as ink } from '../../constants/designTokens';
+import { AMBER_TEXT } from '../../components/onboarding/plan/ui/Alert';
+import { PlanButton } from '../../components/onboarding/plan/ui/PlanFooter';
+import { Disclosure } from '../../components/ui/Disclosure';
+import { accent, border, moneyFont, text as ink } from '../../constants/designTokens';
 import { useAccess } from '../../context/accessValue';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import { loadAccessOffer, useAccessOffer } from '../../hooks/useAccessOffer';
 import { accessTermsCopy, termsChanged, type AccessOfferTerms } from '../../lib/access/accessOffer';
 import { emitAccessEvent } from '../../lib/access/accessEvents';
-import { formatAccessEnd, isAccessRecapOpen } from '../../lib/access/accessPolicy';
+import { formatAccessEnd, isAccessRecapOpen, isFirstWeekRecapOpen } from '../../lib/access/accessPolicy';
 import { buildAccessRecap, loadAccessRecapFacts, type AccessRecap } from '../../lib/access/accessRecap';
 import { exportTransactionsCsv } from '../../lib/access/exportRecords';
 import { devFixturePhase } from '../../lib/access/devFixture';
@@ -53,8 +67,12 @@ const locale = () => {
     return lang === 'en' ? 'en-GB' : lang;
 };
 
+/** Stat tiles stack in a column once the system text size passes this. */
+const STACK_FONT_SCALE = 1.3;
+
 export default function AccessScreen() {
     const insets = useSafeAreaInsets();
+    const { fontScale } = useWindowDimensions();
     const params = useLocalSearchParams<{ source?: string }>();
     const source = typeof params.source === 'string' ? params.source : 'unknown';
     const access = useAccess();
@@ -215,41 +233,52 @@ export default function AccessScreen() {
             <View style={[base.root, base.center]} testID="access-loading">
                 <ActivityIndicator color={ink.secondary} accessibilityLabel={t('Checking your access')} />
                 {access.phase === 'unknown' ? (
-                    <Pressable ph-label="access.retry" onPress={() => void access.refresh()} accessibilityRole="button"
-                        accessibilityLabel={t('Try again')} style={base.quiet}>
-                        <Text style={base.quietText}>{t("Couldn't check your access. Try again")}</Text>
-                    </Pressable>
+                    <View style={local.retry}>
+                        <PlanButton title="Couldn't check your access. Try again" onPress={() => void access.refresh()} variant="quiet"
+                            accessibilityLabel={t('Try again')} />
+                    </View>
                 ) : null}
             </View>
         );
     }
 
     const terms = shownTerms ? accessTermsCopy(shownTerms) : null;
-    const ctaLabel = shownTerms
-        ? shownTerms.kind === 'intro'
-            ? fillTokens(t('Subscribe — {first} for the first month'), { '{first}': shownTerms.firstPriceString })
-            : fillTokens(t('Subscribe for {price}/month'), { '{price}': shownTerms.renewalPriceString })
-        : t('Subscribe');
     const store = Platform.OS === 'android' ? 'Google Play' : 'Apple';
     const busy = buy.kind === 'checking' || buy.kind === 'buying';
+    const purchasing = !subscribed && buy.kind !== 'done';
+    const storeSubscribed = access.storeSubscribed;
+    const recapOpen = !!grant && (isAccessRecapOpen(grant, access.serverNow()) || isFirstWeekRecapOpen(grant, access.serverNow())) && !expired;
+    // The lists only while the server really requires a membership (not in a soft pilot or a pause).
+    const showLists = expired && buy.kind !== 'done' && !!access.state?.enforcementEnabled;
+    const stacked = fontScale > STACK_FONT_SCALE;
 
+    // The terms sentence sits directly above the button: both prices in one run of
+    // text (equal weight), the renewal, and how to cancel.
+    const termsLine = purchasing && showPrice && terms ? (
+        <Text style={local.termsLine} translate={false} testID="access-terms-line">
+            {`${fillTokens(t(terms.template), terms.vars)} ${fillTokens(t('Billed by {store}. Cancel any time in your store settings.'), { '{store}': store })}`}
+        </Text>
+    ) : null;
+
+    // Nothing to press (the free days before the price, or covered by something else): no empty footer strip.
+    const hasActions = purchasing ? showPrice : storeSubscribed;
     const actions = (
         <>
-            {!subscribed && buy.kind !== 'done' && !showPrice ? null : !subscribed && buy.kind !== 'done' ? (
-                <Pressable ph-label="access.subscribe" onPress={handleSubscribe} disabled={busy || !shownTerms}
-                    accessibilityRole="button" accessibilityState={{ busy, disabled: busy || !shownTerms }}
-                    accessibilityLabel={ctaLabel}
-                    style={[expired ? base.cta : styles.ctaSecondary, (busy || !shownTerms) && base.ctaBusy]} testID="access-subscribe">
-                    {busy
-                        ? <ActivityIndicator color={expired ? accent.onAccent : accent.light} accessibilityLabel={t('Opening your store')} />
-                        : <Text style={expired ? base.ctaText : styles.ctaSecondaryText}>{ctaLabel}</Text>}
-                </Pressable>
-            ) : (
-                <Pressable ph-label="access.manage" onPress={() => router.push('/customer-center' as Href)} accessibilityRole="button"
-                    accessibilityLabel={t('Manage billing')} style={base.cta} testID="access-manage-primary">
-                    <Text style={base.ctaText}>{t('Manage billing')}</Text>
-                </Pressable>
-            )}
+            {purchasing ? (showPrice ? (
+                <>
+                    {termsLine}
+                    <PlanButton
+                        title={expired ? 'Subscribe' : 'Keep Pro'}
+                        onPress={() => void handleSubscribe()}
+                        variant={expired ? 'primary' : 'secondary'}
+                        disabled={busy || !shownTerms}
+                        icon={busy ? <ActivityIndicator color={expired ? ink.bright : accent.light} accessibilityLabel={t('Opening your store')} /> : undefined}
+                    />
+                    <AccessLegalLinks />
+                </>
+            ) : null) : storeSubscribed ? (
+                <PlanButton title="Manage billing" onPress={() => router.push('/customer-center' as Href)} />
+            ) : null}
         </>
     );
 
@@ -273,31 +302,49 @@ export default function AccessScreen() {
                     <>
                         <Text style={base.eyebrow}>{t('Your free Pro')}</Text>
                         <Text style={base.heading} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{t('Stash Pro until')}</Text>
-                        <Text style={styles.endValue}>{endLabel}</Text>
+                        <Text style={local.endValue} translate={false}>{endLabel}</Text>
                         <Text style={base.subtitle}>{t('Nothing is charged when it ends. Subscribe only if you want to keep Pro.')}</Text>
                     </>
                 )}
 
                 {recap && (expired || access.phase === 'ending_soon') ? (
-                    <View style={styles.card} testID="access-week-summary">
-                        <Text style={base.afterLabel}>{t('So far')}</Text>
-                        {recap.lines.slice(0, 4).map(line => (
-                            <Text key={line.key} style={styles.cardLine}>{fillTokens(t(line.template), line.vars)}</Text>
-                        ))}
-                    </View>
+                    recap.stats.length > 0 ? (
+                        <View testID="access-week-summary">
+                            <Text style={[base.afterLabel, local.sectionLabel]}>{expired ? t('What you built') : t('So far')}</Text>
+                            <View style={[local.tiles, stacked && local.tilesStacked]}>
+                                {recap.stats.map(stat => (
+                                    <View key={stat.key} style={[local.tile, stacked && local.tileStacked]} testID={`access-stat-${stat.key}`}
+                                        accessible accessibilityLabel={`${stat.count} ${t(stat.label)}`}>
+                                        <Text style={local.tileNumber} translate={false} maxFontSizeMultiplier={1.6}>{String(stat.count)}</Text>
+                                        <Text style={local.tileLabel}>{t(stat.label)}</Text>
+                                    </View>
+                                ))}
+                            </View>
+                        </View>
+                    ) : (
+                        <View style={base.card} testID="access-week-summary">
+                            <Text style={base.afterLabel}>{t('So far')}</Text>
+                            {recap.lines.slice(0, 4).map(line => (
+                                <Text key={line.key} style={local.cardLine}>{fillTokens(t(line.template), line.vars)}</Text>
+                            ))}
+                        </View>
+                    )
                 ) : null}
 
-                {/* Only while the server actually requires a membership (not in a soft pilot or a pause). */}
-                {expired && buy.kind !== 'done' && access.state?.enforcementEnabled ? (
-                    <View style={styles.card}>
-                        <Text style={base.afterLabel}>{t('Needs a membership')}</Text>
-                        <Text style={styles.cardLine}>{t('Logging and scanning new spending, Atlas and Solon, and new plans, bills and goals.')}</Text>
+                {showLists ? (
+                    <View style={[base.card, local.lists]} testID="access-lists">
                         <Text style={base.afterLabel}>{t('Always free')}</Text>
-                        <Text style={styles.cardLine}>{t('Seeing your records, exporting them, and managing or deleting your account.')}</Text>
+                        <FreeRow icon={Eye} label={t('See your records')} />
+                        <FreeRow icon={Download} label={t('Export them')} />
+                        <FreeRow icon={Settings} label={t('Account and billing')} />
+                        <Text style={[base.afterLabel, local.listGap]}>{t('Needs Stash Pro')}</Text>
+                        <ProRow icon={Plus} label={t('Add expenses and scans')} />
+                        <ProRow icon={Sparkles} label={t('Atlas and Solon')} />
+                        <ProRow icon={Target} label={t('New plans, bills and goals')} />
                     </View>
                 ) : null}
 
-                {!subscribed && buy.kind !== 'done' && !showPrice ? (
+                {purchasing && !showPrice ? (
                     <View style={base.after} testID="access-terms-later">
                         <Text style={base.afterLabel}>{t('Keep Pro when it ends')}</Text>
                         <Text style={base.afterText}>{t("You'll see what it costs 3 days before your free Pro ends. Nothing is charged unless you choose.")}</Text>
@@ -308,13 +355,13 @@ export default function AccessScreen() {
                     </View>
                 ) : null}
 
-                {!subscribed && buy.kind !== 'done' && showPrice ? (
+                {purchasing && showPrice ? (
                     <View style={base.after} testID="access-terms">
                         <Text style={base.afterLabel}>{expired ? t('Stash Pro membership') : t('Keep Pro when it ends')}</Text>
-                        {offer.status === 'loading' && !terms ? (
+                        {offer.status === 'loading' && !shownTerms ? (
                             <ActivityIndicator color={ink.secondary} style={base.afterSpinner} accessibilityLabel={t('Loading the price')} />
-                        ) : terms ? (
-                            <Text style={base.afterText}>{fillTokens(t(terms.template), terms.vars)}</Text>
+                        ) : shownTerms ? (
+                            <AccessPriceBlock terms={shownTerms} testID="access-price-block" />
                         ) : (
                             <>
                                 <Text style={base.afterText}>{t("The price couldn't load from your store. Nothing is charged until you see it and choose.")}</Text>
@@ -327,7 +374,6 @@ export default function AccessScreen() {
                         {!expired ? (
                             <Text style={base.afterNote}>{t("Subscribing now starts your paid month today. Your remaining free days aren't added on.")}</Text>
                         ) : null}
-                        <Text style={base.afterNote}>{fillTokens(t('Billed by {store}. Cancel any time in your store settings.'), { '{store}': store })}</Text>
                     </View>
                 ) : null}
 
@@ -336,35 +382,69 @@ export default function AccessScreen() {
                         <Text style={base.noticeText}>{buy.message}</Text>
                     </View>
                 ) : buy.kind === 'confirming' ? (
-                    <View style={styles.pending} accessibilityRole="alert" accessibilityLiveRegion="polite" testID="access-buy-confirming">
+                    <View style={local.pending} accessibilityRole="alert" accessibilityLiveRegion="polite" testID="access-buy-confirming">
                         <Text style={base.noticeText}>{t('Your store accepted the purchase. Stash is confirming your membership; this can take a minute. If it does not appear, tap Restore purchases.')}</Text>
                     </View>
                 ) : buy.kind === 'pending' ? (
-                    <View style={styles.pending} accessibilityRole="alert" accessibilityLiveRegion="polite" testID="access-buy-pending">
+                    <View style={local.pending} accessibilityRole="alert" accessibilityLiveRegion="polite" testID="access-buy-pending">
                         <Text style={base.noticeText}>{t('Your purchase is waiting for approval from your store. Your access stays as it is until the store confirms it.')}</Text>
                     </View>
                 ) : null}
                 {note ? (
-                    <Text style={styles.note} accessibilityLiveRegion="polite">{note}</Text>
+                    <Text style={local.note} accessibilityLiveRegion="polite">{note}</Text>
                 ) : null}
 
-                <View style={styles.links}>
-                    {grant && isAccessRecapOpen(grant, access.serverNow()) && !expired ? (
+                <View style={local.links}>
+                    {recapOpen ? (
                         <LinkRow label={t('See my recap')} onPress={() => router.push('/access/recap' as Href)} testID="access-link-recap" />
+                    ) : null}
+                    {expired && !subscribed ? (
+                        <LinkRow label={busyLink === 'restore' ? t('Restoring…') : t('Restore purchases')}
+                            onPress={handleRestore} disabled={busyLink !== null} testID="access-link-restore" />
+                    ) : null}
+                    {storeSubscribed ? (
+                        <LinkRow label={t('Manage billing')} onPress={() => router.push('/customer-center' as Href)} testID="access-link-billing" />
                     ) : null}
                     <LinkRow label={t('View my records')} onPress={() => router.replace('/(tabs)' as Href)} testID="access-link-records" />
                     <LinkRow label={busyLink === 'export' ? t('Preparing your export…') : t('Export my transactions (CSV)')}
                         onPress={handleExport} disabled={busyLink !== null} testID="access-link-export" />
-                    <LinkRow label={busyLink === 'restore' ? t('Restoring…') : t('Restore purchases')}
-                        onPress={handleRestore} disabled={busyLink !== null} testID="access-link-restore" />
-                    {!subscribed ? (
-                        <LinkRow label={t('Manage billing')} onPress={() => router.push('/customer-center' as Href)} testID="access-link-billing" />
+                    {!expired && !subscribed ? (
+                        <LinkRow label={busyLink === 'restore' ? t('Restoring…') : t('Restore purchases')}
+                            onPress={handleRestore} disabled={busyLink !== null} testID="access-link-restore" />
                     ) : null}
                     <LinkRow label={t('Account settings')} onPress={() => router.push('/(tabs)/profile' as Href)} testID="access-link-account" />
                 </View>
-                <AccessActions placement="inline">{actions}</AccessActions>
+
+                {(access.phase === 'active' || access.phase === 'ending_soon') ? (
+                    <View style={local.details}>
+                        <Disclosure title={t('Details')}>
+                            <Text style={local.detailsText}>{t('Fair use applies: up to 2,500 AI requests and 100 statement scans a month.')}</Text>
+                        </Disclosure>
+                    </View>
+                ) : null}
+                {hasActions ? <AccessActions placement="inline">{actions}</AccessActions> : null}
             </ScrollView>
-            <AccessActions placement="footer">{actions}</AccessActions>
+            {hasActions ? <AccessActions placement="footer">{actions}</AccessActions> : null}
+        </View>
+    );
+}
+
+function FreeRow({ icon: Icon, label }: { icon: React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>; label: string }) {
+    return (
+        <View style={local.listRow}>
+            <Icon size={16} color={ink.secondary} strokeWidth={2.2} />
+            <Text style={local.listText} translate={false}>{label}</Text>
+            <Check size={16} color={accent.light} strokeWidth={2.6} />
+        </View>
+    );
+}
+
+function ProRow({ icon: Icon, label }: { icon: React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>; label: string }) {
+    return (
+        <View style={local.listRow}>
+            <Icon size={16} color={ink.secondary} strokeWidth={2.2} />
+            <Text style={local.listText} translate={false}>{label}</Text>
+            <Lock size={16} color={AMBER_TEXT} strokeWidth={2.4} />
         </View>
     );
 }
@@ -372,23 +452,34 @@ export default function AccessScreen() {
 function LinkRow({ label, onPress, disabled, testID }: { label: string; onPress: () => void; disabled?: boolean; testID: string }) {
     return (
         <Pressable ph-label={`access.${testID}`} onPress={onPress} disabled={disabled} accessibilityRole="button"
-            accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} style={styles.linkRow} testID={testID}>
-            <Text style={styles.linkText}>{label}</Text>
-            <Text style={styles.chevron} importantForAccessibility="no" accessibilityElementsHidden>›</Text>
+            accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} style={local.linkRow} testID={testID}>
+            <Text style={local.linkText} translate={false}>{label}</Text>
+            <ChevronRight size={16} color={ink.muted} strokeWidth={2.4} />
         </Pressable>
     );
 }
 
-const styles = StyleSheet.create({
-    endValue: { marginTop: 6, fontSize: 22, fontFamily: 'Inter_700Bold', color: ink.bright },
-    card: { marginTop: 18, padding: 16, borderRadius: 16, backgroundColor: surface.card, gap: 8 },
-    cardLine: { fontSize: 15, fontFamily: 'Inter_400Regular', color: ink.primary },
+const local = StyleSheet.create({
+    retry: { marginTop: 12, alignSelf: 'stretch', paddingHorizontal: 24 },
+    endValue: { marginTop: 6, fontSize: 22, lineHeight: 28, fontWeight: '700', color: ink.bright },
+    sectionLabel: { marginTop: 24 },
+    tiles: { marginTop: 10, flexDirection: 'row', columnGap: 10 },
+    tilesStacked: { flexDirection: 'column', rowGap: 10 },
+    tile: { ...flowCardStyle, flex: 1, borderRadius: 16, padding: 14, minWidth: 0 },
+    tileStacked: { flex: 0, alignSelf: 'stretch' },
+    tileNumber: { fontFamily: moneyFont, fontSize: 28, lineHeight: 34, color: ink.bright },
+    tileLabel: { marginTop: 2, fontSize: 13, lineHeight: 18, fontWeight: '400', color: ink.secondary },
+    cardLine: { fontSize: 15, lineHeight: 22, fontWeight: '400', color: ink.primary },
+    lists: { gap: 4 },
+    listGap: { marginTop: 14 },
+    listRow: { minHeight: 36, flexDirection: 'row', alignItems: 'center', columnGap: 12 },
+    listText: { flex: 1, fontSize: 15, lineHeight: 22, fontWeight: '400', color: ink.primary },
     pending: { marginTop: 18, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(245,158,11,0.35)', backgroundColor: 'rgba(245,158,11,0.10)' },
-    note: { marginTop: 14, fontSize: 14, fontFamily: 'Inter_500Medium', color: ink.secondary },
-    ctaSecondary: { minHeight: 52, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(16,185,129,0.35)', backgroundColor: accent.wash, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
-    ctaSecondaryText: { fontSize: 16, fontFamily: 'Inter_700Bold', color: accent.light, textAlign: 'center' },
-    links: { marginTop: 18, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(148,163,184,0.18)' },
-    linkRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(148,163,184,0.12)' },
-    linkText: { flex: 1, fontSize: 15, fontFamily: 'Inter_500Medium', color: ink.primary },
-    chevron: { fontSize: 20, color: ink.muted, marginLeft: 8 },
+    note: { marginTop: 14, fontSize: 14, lineHeight: 20, fontWeight: '500', color: ink.secondary },
+    links: { marginTop: 18, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: border.hairline },
+    linkRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', columnGap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: border.divider },
+    linkText: { flex: 1, fontSize: 15, lineHeight: 22, fontWeight: '400', color: ink.secondary },
+    details: { marginTop: 18 },
+    detailsText: { fontSize: 13, lineHeight: 19, fontWeight: '400', color: ink.secondary },
+    termsLine: { fontSize: 13, lineHeight: 18, fontWeight: '400', color: ink.secondary, textAlign: 'center' },
 });

@@ -23,6 +23,7 @@ const OWNERS = [
     'components/onboarding/plan/screens/SavePlanScreen.tsx',
     'components/onboarding/plan/PlanOnboardingFlow.tsx',
     'lib/plan/planBills.ts',
+    'lib/plan/existingAccountNotice.ts',
     'components/plan/FirstMoneyActionCard.tsx',
     'components/plan/ReminderChoiceSheet.tsx',
     'components/plan/PlanHomeRow.tsx',

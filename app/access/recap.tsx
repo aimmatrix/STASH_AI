@@ -1,12 +1,17 @@
 /**
- * S07 — Your free Pro recap (BUILD-BRIEF §8/§11, ACCEPTANCE N01–N03, U12).
+ * S07 — Your free Pro recap (BUILD-BRIEF §8/§11, ACCEPTANCE N01–N03, U12;
+ * DECISIONS D22).
  *
- * The free Pro period's own recap, open from 24 hours before its exact end — on
- * whatever weekday that falls — and for a week after. It says only what the
+ * The free Pro period's own recap, open from 72 hours before its exact end — the
+ * moment the first price appears, so the person's own results sit next to it —
+ * on whatever weekday that falls, and for a week after. It says only what the
  * person actually did in that window; with little data it recaps setup, not
  * a trend. The decision it leads to is the real one: keep Pro on its real
  * terms, or not. Opening it marks the weekly recap for the same days as seen,
  * so the two never compete (N02).
+ *
+ * From day 7 until then it is the "first week" recap: the same facts, no price
+ * and no decision (the price first appears in the last 3 days, D16).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, type Href } from 'expo-router';
@@ -18,14 +23,15 @@ import { AccessCloseButton } from '../../components/access/AccessCloseButton';
 import { accessScreenStyles as base } from '../../components/access/accessStyles';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
-import { surface, text as ink } from '../../constants/designTokens';
+import { PlanButton } from '../../components/onboarding/plan/ui/PlanFooter';
+import { text as ink } from '../../constants/designTokens';
 import { useAccess } from '../../context/accessValue';
 import { useAuth } from '../../context/AuthContext';
 import { useAccessOffer } from '../../hooks/useAccessOffer';
 import { accessTermsCopy } from '../../lib/access/accessOffer';
 import { emitAccessEvent } from '../../lib/access/accessEvents';
 import { noteMeaningfulAction } from '../../lib/access/accessMilestones';
-import { formatAccessEnd, grantDays } from '../../lib/access/accessPolicy';
+import { formatAccessEnd, grantDays, isFirstWeekRecapOpen } from '../../lib/access/accessPolicy';
 import { ACCESS_RECAP_SEEN_KEY, buildAccessRecap, loadAccessRecapFacts, type AccessRecap } from '../../lib/access/accessRecap';
 import { fillTokens, getActiveTranslationLanguage, translateUiString as t } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
@@ -39,9 +45,11 @@ export default function AccessRecapScreen() {
     const insets = useSafeAreaInsets();
     const access = useAccess();
     const { user } = useAuth();
-    const offer = useAccessOffer(access.state?.experiment ?? null, access.phase !== 'subscribed');
-    const [recap, setRecap] = useState<AccessRecap | null>(null);
     const grant = access.grant;
+    // The first-week recap (day 7 until the last 3 days) carries no price (D16).
+    const firstWeek = access.phase === 'active' && isFirstWeekRecapOpen(grant, access.serverNow());
+    const offer = useAccessOffer(access.state?.experiment ?? null, access.phase !== 'subscribed' && !firstWeek);
+    const [recap, setRecap] = useState<AccessRecap | null>(null);
 
     useEffect(() => {
         if (!grant) return;
@@ -79,20 +87,16 @@ export default function AccessRecapScreen() {
     const terms = offer.status === 'ready' ? accessTermsCopy(offer.terms) : null;
     const subscribed = access.phase === 'subscribed';
 
+    const decides = !subscribed && !firstWeek;
     const actions = (
         <>
-            {!subscribed ? (
-                <Pressable ph-label="access-recap.keep" onPress={() => {
+            {decides ? (
+                <PlanButton title="See how to keep Pro" onPress={() => {
                     if (user?.id) void noteMeaningfulAction(user.id, { action: 'recap_decision', phase: access.phase, grantStartedAt: grant.startedAt });
                     router.push('/access?source=recap' as Href);
-                }} accessibilityRole="button"
-                    accessibilityLabel={t('See how to keep Pro')} style={base.cta} testID="access-recap-keep">
-                    <Text style={base.ctaText}>{t('See how to keep Pro')}</Text>
-                </Pressable>
+                }} />
             ) : null}
-            <Pressable ph-label="access-recap.back" onPress={close} accessibilityRole="button" accessibilityLabel={t('Back to my plan')} style={base.quiet}>
-                <Text style={base.quietText}>{t('Back to my plan')}</Text>
-            </Pressable>
+            <PlanButton title="Back to my plan" onPress={close} variant={decides ? 'quiet' : 'primary'} />
         </>
     );
 
@@ -102,7 +106,9 @@ export default function AccessRecapScreen() {
                 <AccessCloseButton onPress={close} />
                 <Text style={base.eyebrow}>{t('Your free Pro')}</Text>
                 <Text style={base.heading} accessibilityRole="header" maxFontSizeMultiplier={1.6}>
-                    {fillTokens(t('Your {days} days with Stash'), { '{days}': String(grantDays(grant)) })}
+                    {firstWeek
+                        ? t('Your first week with Stash')
+                        : fillTokens(t('Your {days} days with Stash'), { '{days}': String(grantDays(grant)) })}
                 </Text>
                 <Text style={base.subtitle}>
                     {ended
@@ -110,7 +116,7 @@ export default function AccessRecapScreen() {
                         : fillTokens(t('Free until {date}. No payment is taken when it ends.'), { '{date}': formatAccessEnd(grant.endsAt, locale()) })}
                 </Text>
 
-                <View style={styles.card}>
+                <View style={[base.card, styles.cardGap]}>
                     {recap ? recap.lines.map(line => (
                         <View key={line.key} style={styles.line}>
                             <View style={styles.dot} />
@@ -122,7 +128,7 @@ export default function AccessRecapScreen() {
                     <Text style={base.fine}>{t("There isn't enough logged yet to show your spending pattern — that's fine.")}</Text>
                 ) : null}
 
-                {!subscribed ? (
+                {decides ? (
                     <View style={base.after}>
                         <Text style={base.afterLabel}>{t('To keep Pro')}</Text>
                         <Text style={base.afterText}>{terms ? fillTokens(t(terms.template), terms.vars) : t('Your price is shown before you choose.')}</Text>
@@ -138,8 +144,8 @@ export default function AccessRecapScreen() {
 }
 
 const styles = StyleSheet.create({
-    card: { marginTop: 20, padding: 18, borderRadius: 18, backgroundColor: surface.card, gap: 12 },
+    cardGap: { gap: 12 },
     line: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-    dot: { width: 8, height: 8, borderRadius: 4, marginTop: 7, backgroundColor: '#10b981' },
-    lineText: { flex: 1, fontSize: 15, fontFamily: 'Inter_400Regular', color: ink.primary },
+    dot: { width: 6, height: 6, borderRadius: 3, marginTop: 8, backgroundColor: ink.muted },
+    lineText: { flex: 1, fontSize: 15, lineHeight: 22, fontWeight: '400', color: ink.primary },
 });

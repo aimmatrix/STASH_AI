@@ -37,7 +37,7 @@ create or replace function public.access_raise_required() returns void
 language plpgsql set search_path = '' as $$
 begin
   raise exception using errcode = 'PT402', message = 'access_required',
-    hint = 'Start your free week or subscribe to Stash Pro to add new records.';
+    hint = 'Subscribe to Stash Pro to add new records.';
 end $$;
 
 -- Caller-scoped: the caller's own direct insert.

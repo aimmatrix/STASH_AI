@@ -3608,6 +3608,62 @@
       "kind": "added_prop",
       "removed_props": [],
       "schema": 2
+    },
+    {
+      "added_props": [
+        "flow_variant",
+        "flow_version"
+      ],
+      "detail": "flow_variant (swipe/vnext/questions) + flow_version (v6_uk_spend/v8_swipe3/v9_vnext) are stamped on EVERY onboarding_* and signup_* event, so cohorts split by flow even when an OTA keeps $app_version.",
+      "event": "onboarding_started",
+      "kind": "added_prop",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "plan_result",
+        "bills_state"
+      ],
+      "detail": "vNext: + plan_result (missing/positive/thin/zero/shortfall) and bills_state on the plan-state step events.",
+      "event": "onboarding_step_viewed",
+      "kind": "added_prop",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "action",
+        "count_band"
+      ],
+      "detail": "vNext 'first_money_action' only (the `extra` argument): action (scan/manual) + count_band; never an amount.",
+      "event": "onboarding_step_completed",
+      "kind": "added_prop",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "outcome"
+      ],
+      "detail": "vNext: + outcome (plan_saved: a new account's plan was written / already_onboarded: an existing account signed in and nothing was written).",
+      "event": "onboarding_completed",
+      "kind": "added_prop",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "result",
+        "bills_state",
+        "has_reserve",
+        "time_to_plan_seconds"
+      ],
+      "detail": "vNext: + result (missing/positive/thin/zero/shortfall), bills_state (none_due/confirmed/estimated/partial/unknown), has_reserve bool, time_to_plan_seconds (whole seconds from Welcome first shown to this screen first shown, once; absent for a draft resumed past Welcome).",
+      "event": "onboarding_reveal_viewed",
+      "kind": "added_prop",
+      "removed_props": [],
+      "schema": 2
     }
   ],
   "legacy_events": [
@@ -4051,7 +4107,7 @@
       ]
     },
     {
-      "meaning": "Result of a step. Journey: saved, partially_saved, duplicates_only, unconfirmed, failed, blocked, abandoned. Save: server_confirmed, local_queued, mixed, partial, duplicates_only, failed, blocked, cancelled, unconfirmed. Capture: rows, empty, unparseable, cancelled, blocked, error.",
+      "meaning": "Result of a step. Journey: saved, partially_saved, duplicates_only, unconfirmed, failed, blocked, abandoned. Save: server_confirmed, local_queued, mixed, partial, duplicates_only, failed, blocked, cancelled, unconfirmed. Capture: rows, empty, unparseable, cancelled, blocked, error. onboarding_completed (vNext): plan_saved, already_onboarded.",
       "name": "outcome",
       "type": "per_event"
     },
@@ -4335,6 +4391,55 @@
     {
       "meaning": "Assisted capture extraction time, integer ms 0-1,800,000.",
       "name": "extract_ms",
+      "type": "int"
+    },
+    {
+      "meaning": "Which onboarding produced an onboarding_* / signup_* event (vNext is the default from 25 Oct 2026).",
+      "name": "flow_variant",
+      "type": "enum",
+      "values": [
+        "swipe",
+        "vnext",
+        "questions"
+      ]
+    },
+    {
+      "meaning": "Onboarding flow version stamped on every onboarding_* / signup_* event: v6_uk_spend (Questions), v8_swipe3 (swipe), v9_vnext. Legacy events only: canonical specs never use it.",
+      "name": "flow_version",
+      "type": "code"
+    },
+    {
+      "meaning": "onboarding_reveal_viewed (vNext): the plan's closed-enum outcome. plan_result on onboarding_step_viewed uses the same domain.",
+      "name": "result",
+      "type": "enum",
+      "values": [
+        "missing",
+        "positive",
+        "thin",
+        "zero",
+        "shortfall"
+      ]
+    },
+    {
+      "meaning": "What the vNext plan knows about bills (lib/plan/planBills.billsState); never an amount.",
+      "name": "bills_state",
+      "type": "enum",
+      "values": [
+        "none_due",
+        "confirmed",
+        "estimated",
+        "partial",
+        "unknown"
+      ]
+    },
+    {
+      "meaning": "The vNext plan keeps money outside it (a reserve above zero).",
+      "name": "has_reserve",
+      "type": "bool"
+    },
+    {
+      "meaning": "onboarding_reveal_viewed (vNext): whole seconds from Welcome first shown to the plan first shown, sent once; absent for a draft resumed past Welcome.",
+      "name": "time_to_plan_seconds",
       "type": "int"
     },
     {

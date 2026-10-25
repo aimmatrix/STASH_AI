@@ -22,7 +22,31 @@ export interface AccessValue {
     /** Estimated server time now (monotonic since the last answer). */
     serverNow: () => number;
     storefront: StorefrontHint;
+    /** Re-read the server now (Home calls it once on the first arrival after onboarding). Retries on its own while the answer is "not decided yet". */
     refresh: () => Promise<void>;
+    /**
+     * The 14-day start is expected on arrival: the account is eligible (or a
+     * member who has not started), starts are on, and no attempt has failed in
+     * this session. A PRE-CONDITION, not a trigger: Home opens /access/start
+     * itself (once per session, only while focused and the app is active) and
+     * keeps the green "Start my free Pro" card away while this is true.
+     */
+    autoStartArmed: boolean;
+    /**
+     * The answer that decides whether a start is offered is not final yet: the
+     * first read is running, or a "store country not read yet / profile not
+     * written yet" answer is being asked again (3 s, 10 s, 30 s, on reconnect).
+     * Home holds every upsell (plan Pro card, start card) while this is true.
+     */
+    startPending: boolean;
+    /** An automatic start attempt failed or timed out in this session: the fallback card may show. */
+    startFailed: boolean;
+    /** The start screen reports its own deadline (8 s) so the fallback card shows. */
+    noteStartFailed: () => void;
+    /** RevenueCat says a store subscription is active on this device (Manage billing only makes sense then). */
+    storeSubscribed: boolean;
+    /** Re-read notification permission and (re)schedule the free-Pro reminders now, e.g. after the OS prompt. */
+    syncReminders: () => Promise<void>;
     /** The offer is on screen: join the cohort if eligible (assignment point). */
     prepareOffer: () => Promise<AccessServerState | null>;
     start: () => Promise<StartResult>;
@@ -47,6 +71,12 @@ export const AccessContext = createContext<AccessValue>({
     serverNow: () => Date.now(),
     storefront: { storefront: null, currency: null },
     refresh: async () => {},
+    autoStartArmed: false,
+    startPending: false,
+    startFailed: false,
+    noteStartFailed: () => {},
+    storeSubscribed: false,
+    syncReminders: async () => {},
     prepareOffer: async () => null,
     start: async () => ({ ok: false, status: 'error', state: null }),
     requireAccess: () => true,

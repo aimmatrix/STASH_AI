@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { accessRefusalSource } from '../lib/access/accessGateRegistry';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { Analytics } from '../lib/analytics';
 import { convertAmount } from '../lib/exchangeRates';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
@@ -295,6 +297,10 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             if (!goalIdArg || !amount || amount <= 0) {
                 return { success: false, error: 'invalid_amount' };
             }
+            // Free Pro (the 14-day pilot): a contribution is new work. Refused before it moves a
+            // balance whose ledger row the server would refuse; the callers show `message`.
+            const refusal = accessRefusalSource('coreWrite');
+            if (refusal) return { success: false, error: 'access_required', message: translateUiString(refusal) };
 
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return { success: false, error: 'not_authenticated' };

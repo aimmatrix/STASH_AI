@@ -16,10 +16,19 @@
  * Effects key on the user id only (never the `user` object, which AuthContext
  * re-issues on token refresh), with an `alive` guard; every state write checks
  * the user id still matches, so account A's count is never shown for account B.
+ *
+ * Free Pro (the 14-day access pilot, P8): a member has no free-scan story at
+ * all. During the free days scanning is simply included (no count, no label,
+ * no "free scans left"); once it has ended — or before it has started — and the
+ * server is enforcing, `canScan` is false with no count, so no screen promises
+ * a scan the server would refuse and the scan-gift popup never fires
+ * (`pilotMember` also tells scanAnnouncementFor to stay silent). With the pilot
+ * off, or the account not in it, nothing here changes.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
+import { useAccess } from '../context/accessValue';
 import { applyServerScanAllowance, readCachedScanAllowance, readLiveScanAllowance } from '../lib/scanAllowance';
 
 /** What a successful live re-read found: the server's own number, nothing cached. */
@@ -37,6 +46,8 @@ export interface ScanAccess {
     /** True only after a live server read (or a server-provided count) for the current user. */
     fromServer: boolean;
     canScan: boolean;
+    /** A member of the free-Pro pilot: there is no free-scan count to show and no gift to announce. */
+    pilotMember: boolean;
     /**
      * Re-read the server. Resolves with the server-confirmed count when this
      * read reached it (so a caller holding a local stand-in, like the 402
@@ -53,6 +64,7 @@ export function useScanAccess(): ScanAccess {
     const { user } = useAuth();
     const userId = user?.id && user.is_anonymous !== true ? user.id : null;
     const { viewerIsPro, proStatusLoading } = useProStatus();
+    const pilot = useAccess();
     const [settled, setSettled] = useState<Settled | null>(null);
     const userIdRef = useRef<string | null>(userId);
     userIdRef.current = userId;
@@ -107,7 +119,28 @@ export function useScanAccess(): ScanAccess {
     }, [userId]);
 
     if (!userId) {
-        return { loading: false, isPro: false, freeLeft: null, cap: null, fromServer: false, canScan: false, refresh, applyServerCount };
+        return { loading: false, isPro: false, freeLeft: null, cap: null, fromServer: false, canScan: false, pilotMember: false, refresh, applyServerCount };
+    }
+
+    // The pilot decides first for a member of it.
+    const pilotMember = pilot.enabled && (pilot.phase === 'active' || pilot.phase === 'ending_soon' || pilot.phase === 'expired' || pilot.phase === 'not_started');
+    if (pilotMember) {
+        const door = pilot.capabilities.premium;
+        const included = pilot.phase === 'active' || pilot.phase === 'ending_soon';
+        if (included || door === 'start' || door === 'subscribe') {
+            return {
+                loading: false,
+                // Included during the free days; the server owns Pro status after.
+                isPro: included || viewerIsPro,
+                freeLeft: null,
+                cap: null,
+                fromServer: false,
+                canScan: included || door === 'allow',
+                pilotMember: true,
+                refresh,
+                applyServerCount,
+            };
+        }
     }
 
     const current = settled && settled.userId === userId ? settled : null;
@@ -120,6 +153,7 @@ export function useScanAccess(): ScanAccess {
         cap: current ? current.cap : null,
         fromServer: current ? current.fromServer : false,
         canScan: isPro || (freeLeft ?? 0) > 0,
+        pilotMember,
         refresh,
         applyServerCount,
     };

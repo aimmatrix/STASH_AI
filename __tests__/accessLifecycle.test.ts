@@ -5,8 +5,8 @@
  *   - the free CSV export cannot carry a spreadsheet formula out of imported text;
  *   - the gate registry falls back to the legacy answer when nothing is registered.
  */
-import { planAccessReminders } from '../lib/access/accessNotifications';
-import { buildAccessRecap } from '../lib/access/accessRecap';
+import { accessReminderCopy, daytimeFireAt, planAccessReminders } from '../lib/access/accessNotifications';
+import { accessPersonalLine, accessRecapStats, buildAccessRecap } from '../lib/access/accessRecap';
 import { csvField, toCsv } from '../lib/access/exportRecords';
 import { accessBlocks, accessDoor, openAccessFor, paywallRedirectsToAccess, setAccessGateRegistry } from '../lib/access/accessGateRegistry';
 
@@ -23,12 +23,33 @@ const START = Date.parse('2026-10-23T12:00:00Z');
 const grant = { id: 'g-1', startedAt: START, endsAt: START + 336 * H };
 
 describe('free-Pro reminders (local, from the grant timestamps)', () => {
-    test('D16 price notice 3 days before, N01 recap 24 h before the exact end, end notice at the end, ids keyed by grant so a re-run replaces (N05)', () => {
-        expect(planAccessReminders(grant, START)).toEqual([
+    test('D16 price notice 3 days before, last day 24 h before, end notice at the end, ids keyed by grant so a re-run replaces (N05)', () => {
+        expect(planAccessReminders(grant, START + 8 * 24 * H)).toEqual([
             { kind: 'ending', identifier: 'access_period:g-1:ending', fireAt: grant.endsAt - 72 * H },
-            { kind: 'recap', identifier: 'access_period:g-1:recap', fireAt: grant.endsAt - 24 * H },
+            { kind: 'lastday', identifier: 'access_period:g-1:lastday', fireAt: grant.endsAt - 24 * H },
             { kind: 'ended', identifier: 'access_period:g-1:ended', fireAt: grant.endsAt },
         ]);
+    });
+
+    test('P7 a first-week note lands on day 7 in waking hours, before the final recap and the price', () => {
+        const plans = planAccessReminders(grant, START);
+        expect(plans.map(p => p.kind)).toEqual(['recap', 'ending', 'lastday', 'ended']);
+        const first = plans[0];
+        expect(first.identifier).toBe('access_period:g-1:recap');
+        expect(first.fireAt).toBeGreaterThanOrEqual(START + 7 * 24 * H);
+        expect(first.fireAt).toBeLessThan(grant.endsAt - 72 * H);
+        // A grant too short to hold it before the price has no first-week note.
+        const week = { id: 'w', startedAt: START, endsAt: START + 168 * H };
+        expect(planAccessReminders(week, START).map(p => p.kind)).toEqual(['ending', 'lastday', 'ended']);
+    });
+
+    test('a night-time clock time moves to the morning, a daytime one stays', () => {
+        const at = (h: number, day = 10) => new Date(2026, 10, day, h, 30).getTime();
+        expect(daytimeFireAt(at(14))).toBe(at(14));
+        expect(new Date(daytimeFireAt(at(3))).getHours()).toBe(10);
+        expect(new Date(daytimeFireAt(at(3))).getDate()).toBe(10);
+        expect(new Date(daytimeFireAt(at(22))).getHours()).toBe(10);
+        expect(new Date(daytimeFireAt(at(22))).getDate()).toBe(11);
     });
 
     test('a time already past is skipped, never sent late in a burst', () => {
@@ -37,13 +58,55 @@ describe('free-Pro reminders (local, from the grant timestamps)', () => {
         // Within a minute of the fire time counts as past too.
         expect(planAccessReminders(grant, grant.endsAt - 30_000)).toEqual([]);
     });
+
+    test('P7 the copy names the weekday, never a price, and says the records stay', () => {
+        expect(accessReminderCopy('ending', grant)).toEqual({
+            title: expect.stringMatching(/^Your free Stash Pro ends [A-Z][a-z]+day$/),
+            body: 'Your records stay either way. See what it costs.',
+        });
+        expect(accessReminderCopy('lastday', grant)).toEqual({
+            title: 'Last day of free Stash Pro',
+            body: 'Ends tomorrow. Your records stay free to view and export.',
+        });
+        expect(accessReminderCopy('ended', grant)).toEqual({
+            title: 'Your free Stash Pro has ended',
+            body: 'Nothing was charged. Your records are still here.',
+        });
+        expect(accessReminderCopy('recap', grant).title).toBe('Your first week with Stash');
+        for (const kind of ['recap', 'ending', 'lastday', 'ended'] as const) {
+            const { title, body } = accessReminderCopy(kind, grant);
+            expect(title.length).toBeLessThanOrEqual(40);
+            expect(`${title} ${body}`).not.toMatch(/[£$€]|\d+\.\d\d/);
+        }
+    });
 });
 
 describe('access recap says only what was recorded (N03, U12)', () => {
     const none = { manualExpenses: 0, scannedExpenses: 0, statementRows: 0, billsSetUp: 0, goalsCreated: 0, planSaved: false };
 
     test('nothing recorded: one calm line, no trend, no saving', () => {
-        expect(buildAccessRecap(none)).toEqual({ coverage: 'none', lines: [{ key: 'nothing', template: "You haven't logged anything yet.", vars: {} }] });
+        expect(buildAccessRecap(none)).toEqual({ coverage: 'none', lines: [{ key: 'nothing', template: "You haven't logged anything yet.", vars: {} }], stats: [] });
+    });
+
+    test('P6 what you built: up to three tiles, only counts above zero, expenses include imported rows', () => {
+        expect(accessRecapStats(none)).toEqual([]);
+        expect(accessRecapStats({ ...none, planSaved: true })).toEqual([]);
+        expect(accessRecapStats({ ...none, manualExpenses: 2, scannedExpenses: 4, statementRows: 10, billsSetUp: 3, goalsCreated: 1 })).toEqual([
+            { key: 'expenses', count: 16, label: 'Expenses saved' },
+            { key: 'bills', count: 3, label: 'Bills set up' },
+            { key: 'goals', count: 1, label: 'Goals started' },
+        ]);
+        expect(accessRecapStats({ ...none, billsSetUp: 1 })).toEqual([{ key: 'bills', count: 1, label: 'Bills set up' }]);
+        expect(buildAccessRecap({ ...none, billsSetUp: 2 }).stats).toHaveLength(1);
+    });
+
+    test('P5 the personal line of the ending-soon banner: counts when there are some, never a zero or a blank', () => {
+        expect(accessPersonalLine({ ...none, manualExpenses: 20, scannedExpenses: 3, billsSetUp: 4 })).toBe("You've logged 23 expenses and set up 4 bills.");
+        expect(accessPersonalLine({ ...none, manualExpenses: 1, billsSetUp: 1 })).toBe("You've logged 1 expense and set up 1 bill.");
+        expect(accessPersonalLine({ ...none, scannedExpenses: 5 })).toBe("You've logged 5 expenses.");
+        expect(accessPersonalLine({ ...none, billsSetUp: 2 })).toBe("You've set up 2 bills.");
+        expect(accessPersonalLine(none)).toBe('Your plan and bills are set up.');
+        expect(accessPersonalLine(null)).toBe('Your plan and bills are set up.');
     });
 
     test('a plan only is setup, not activity', () => {

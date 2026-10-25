@@ -207,7 +207,7 @@ function HabitPlanRow({ row, symbol, currencyCode, language, open, onToggle, onT
     </View>;
 }
 const s = StyleSheet.create({
-    frame: { width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: '#0D1923' },
+    frame: { width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: surface.flow },
     ambient: { position: 'absolute', top: -220, left: -120, width: 600, height: 520, borderRadius: 300, backgroundColor: '#173A32', opacity: 0.35 },
     body: { flexGrow: 1, padding: 24, gap: 18 },
     introHeader: { minHeight: 44, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 24, gap: 10 },

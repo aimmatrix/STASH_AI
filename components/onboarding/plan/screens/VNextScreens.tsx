@@ -15,9 +15,12 @@
 //  · Inputs never sit inside anything that animates or toggles a shadow (the
 //    iOS Fabric keyboard-drop class).
 //  · The heading takes screen-reader focus when a screen appears.
+//  · One surface (surface.flow), one number (PlanAmount: big whole units, small
+//    pence), and the colour ledger: green fills only the primary button, the
+//    chosen day and the free-to-spend segment; green text is for things you can
+//    tap and for success; amber is bills, estimates and anything unsure.
 
-import * as Haptics from 'expo-haptics';
-import { ArrowRight, Check, ChevronDown, Info } from 'lucide-react-native';
+import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Info } from 'lucide-react-native';
 import React from 'react';
 import {
     AccessibilityInfo,
@@ -32,22 +35,40 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accent, border, moneyFont, surface, text as textToken } from '../../../../constants/designTokens';
-import { balanceProblem, parseReserve, PLAN_MAX_DAYS, type PlanOutcome } from '../../../../lib/plan/planBills';
+import { hapticSuccess, hapticWarning } from '../../../../lib/haptics';
+import {
+    balanceProblem,
+    parseReserve,
+    PLAN_MAX_DAYS,
+    typicalEstimateLines,
+    undatedLines,
+    type PlanOutcome,
+} from '../../../../lib/plan/planBills';
 import { daysBetweenIso, formatDayMonth } from '../../../../lib/plan/planMath';
+import { welcomeExample } from '../../../../lib/plan/welcomeExample';
 import { parseMoneyInput } from '../../../../lib/parseMoneyInput';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
 import { TextInput } from '../../../TextInput';
 import { Disclosure } from '../../../ui/Disclosure';
 import { AMBER_TEXT, DANGER_TEXT } from '../ui/Alert';
-import { PlanCalendar, formatPlanDate } from '../ui/PlanCalendar';
+import { PlanAmount } from '../ui/PlanAmount';
+import { formatPlanDate, formatPlanDateShort } from '../ui/planDate';
+import { PlanCalendar } from '../ui/PlanCalendar';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { PlanShape } from '../ui/PlanShape';
-import { Rise } from '../ui/Rise';
+import { Rise, riseDelay } from '../ui/Rise';
+import { Settle } from '../ui/Settle';
 import { StageHeader, useFocusOnMount, type PlanStage } from '../ui/StageHeader';
 import { StashBrand } from '../ui/StashBrand';
-import { formatMoney, t, tf } from '../ui/format';
+import { formatMoney, groupMoneyInput, t, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
+import { useIsRtl } from '../ui/useIsRtl';
+
+/** Lead paragraphs stop growing here, so the heading is never pushed off a screen at the largest text size. */
+export const LEAD_MAX_FONT_MULTIPLIER = 1.5;
+/** Small supporting lines (captions, ticks) grow a little less than body copy. */
+const CAPTION_MAX_FONT_MULTIPLIER = 1.4;
 
 /* ---------------------------------------------------------------- frame */
 
@@ -91,22 +112,36 @@ function Header({ stage, step, onBack }: { stage: PlanStage; step?: 1 | 2 | 3; o
     return <StageHeader stage={stage} step={step} onBack={onBack} />;
 }
 
-function Heading({ children, raw = false, focusKey }: { children: string; raw?: boolean; focusKey?: unknown }) {
+function Heading({ children, raw = false, focusKey, center = false }: { children: string; raw?: boolean; focusKey?: unknown; center?: boolean }) {
     const ref = React.useRef<React.ElementRef<typeof Text>>(null);
     useFocusOnMount(ref, focusKey);
-    return <Text ref={ref} accessibilityRole="header" style={s.title} translate={!raw} maxFontSizeMultiplier={1.8}>{children}</Text>;
+    return <Text ref={ref} accessibilityRole="header" style={[s.title, center && p.center]} translate={!raw} maxFontSizeMultiplier={1.8}>{children}</Text>;
+}
+
+/** The one sentence under a heading. Capped, so it never fills the first screen at the largest text size. */
+export function Lead({ children, raw = false, center = false }: { children: string; raw?: boolean; center?: boolean }) {
+    return <Text style={[s.lead, center && p.center]} translate={!raw} maxFontSizeMultiplier={LEAD_MAX_FONT_MULTIPLIER}>{children}</Text>;
 }
 
 /* -------------------------------------------------------------- welcome */
 
-export function VNextWelcome({ localeLabel, onOpenLocale, onStart, onLogIn, devPicker }: {
+export function VNextWelcome({
+    localeLabel, onOpenLocale, onStart, onLogIn, devPicker, currencySymbol = '£', currencyCode = 'GBP', language = 'en', signupAccessDays = null,
+}: {
     localeLabel: string;
     onOpenLocale: () => void;
     onStart: () => void;
     onLogIn: () => void;
     /** Development builds only (ui/DevFlowPicker); undefined everywhere else. */
     devPicker?: React.ReactNode;
+    /** The example number is drawn in the person's own currency. */
+    currencySymbol?: string;
+    currencyCode?: string;
+    language?: string;
+    /** Days of Pro a new account gets, when the server says the offer is open here (null = say nothing). */
+    signupAccessDays?: number | null;
 }) {
+    const example = welcomeExample(currencyCode);
     return (
         <VFrame
             header={(
@@ -121,27 +156,48 @@ export function VNextWelcome({ localeLabel, onOpenLocale, onStart, onLogIn, devP
             footer={(
                 <>
                     {devPicker}
-                    <PlanButton title="Build my plan" onPress={onStart} trailing={<ArrowRight size={19} color={accent.onAccent} />} />
-                    <View style={s.reassureRow}>
-                        <Check size={16} color={accent.light} strokeWidth={2.6} />
-                        <Text style={s.reassure}>No bank connection needed.</Text>
-                    </View>
-                    <Pressable style={s.loginRow} onPress={onLogIn} accessibilityRole="link" accessibilityLabel="Log in">
-                        <Text style={p.label}>Already have an account?</Text>
-                        <Text style={p.labelAccent}>Log in</Text>
-                    </Pressable>
+                    <Rise delay={riseDelay(3)} style={s.footerStack}>
+                        <PlanButton title="Build my plan" onPress={onStart} trailing={<ArrowRight size={19} color={accent.onAccent} />} />
+                        <View style={s.reassureStack}>
+                            <View style={s.reassureRow}>
+                                <Check size={16} color={accent.light} strokeWidth={2.6} />
+                                <Text style={s.reassure} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>No bank connection needed.</Text>
+                            </View>
+                            {signupAccessDays ? (
+                                <View style={s.reassureRow} testID="vnext-welcome-offer">
+                                    <Check size={16} color={accent.light} strokeWidth={2.6} />
+                                    <Text style={s.reassure} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>
+                                        {tf('No card. {days} days of Pro free.', { '{days}': String(signupAccessDays) })}
+                                    </Text>
+                                </View>
+                            ) : null}
+                        </View>
+                        <Pressable style={s.loginRow} onPress={onLogIn} accessibilityRole="link" accessibilityLabel="Log in">
+                            <Text style={p.label}>Already have an account?</Text>
+                            <Text style={p.quietLink}>Log in</Text>
+                        </Pressable>
+                    </Rise>
                 </>
             )}
         >
-            <View style={s.welcomeArt}>
-                <PlanShape variant="forming" testID="vnext-welcome-shape" />
+            {/* A labelled example, not a picture of nothing: the promise is a number. */}
+            <Settle style={s.welcomeArt}>
+                <Text style={s.exampleCaption} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>An example</Text>
+                <PlanAmount
+                    amount={example.amount}
+                    symbol={currencySymbol}
+                    language={language}
+                    zeroDecimal={example.zeroDecimal}
+                    unit="a day"
+                    style={s.centered}
+                    testID="vnext-welcome-example"
+                />
+                <Text style={s.exampleUntil} maxFontSizeMultiplier={LEAD_MAX_FONT_MULTIPLIER}>until your next payday</Text>
+            </Settle>
+            <View style={p.stack12}>
+                <Rise delay={riseDelay(1)}><Heading>Know what you can spend.</Heading></Rise>
+                <Rise delay={riseDelay(2)}><Lead>A simple plan until your next payday, loan or allowance.</Lead></Rise>
             </View>
-            <Rise>
-                <View style={p.stack12}>
-                    <Heading>Know what you can spend.</Heading>
-                    <Text style={s.lead}>A simple plan until your next payday, loan or allowance.</Text>
-                </View>
-            </Rise>
         </VFrame>
     );
 }
@@ -168,6 +224,8 @@ export function VNextMoney({
 }: VNextMoneyProps) {
     const [attempted, setAttempted] = React.useState(false);
     const [focused, setFocused] = React.useState(false);
+    // One warning tick per visit, however many times the refused button is tapped.
+    const warned = React.useRef(false);
     const [overdrawn, setOverdrawn] = React.useState(() => balanceText.trim().startsWith('-'));
     // The less common cases live behind one row; a resumed draft that uses them opens it.
     const [moreOpen, setMoreOpen] = React.useState(() => balanceText.trim().startsWith('-') || reserveText.trim() !== '');
@@ -209,6 +267,7 @@ export function VNextMoney({
                         if (problem !== null || reserve.problem !== null) {
                             setAttempted(true);
                             if (reserve.problem) setMoreOpen(true);
+                            if (!warned.current) { warned.current = true; hapticWarning(); }
                             AccessibilityInfo.announceForAccessibility(t(problem !== null ? balanceError : reserveError ?? ''));
                             return;
                         }
@@ -220,18 +279,20 @@ export function VNextMoney({
         >
             <View style={p.stack10}>
                 <Heading>How much do you have available now?</Heading>
-                <Text style={s.lead}>The money this plan covers. Leave out unused overdraft or credit.</Text>
+                <Lead>A rough number is fine. Leave out any overdraft.</Lead>
             </View>
 
             <View style={[p.stack10, s.moneyBlock]}>
                 {/* The heading already says "available now"; only the overdrawn case needs a label. */}
                 {overdrawn ? <Text style={p.label}>Overdrawn by</Text> : null}
-                <View style={[s.moneyField, focused && s.moneyFieldFocus, showBalanceError && s.moneyFieldError]}>
+                {/* The 2px underline is the field: grey at rest, green while typing, red when it needs fixing. */}
+                <View style={[s.moneyField, focused && s.moneyFieldFocus, showBalanceError && s.moneyFieldError]} testID="vnext-balance-field">
                     {overdrawn ? <Text style={s.minus} translate={false}>−</Text> : null}
                     <Text style={s.symbol} translate={false} maxFontSizeMultiplier={1.6}>{currencySymbol}</Text>
                     <TextInput
                         style={s.input}
-                        value={digits}
+                        // Digits with separators ("1,200") while resting, plain ("1200") while typing.
+                        value={focused ? digits : groupMoneyInput(digits)}
                         onChangeText={(raw: string) => setBalance(raw)}
                         onFocus={() => setFocused(true)}
                         onBlur={() => setFocused(false)}
@@ -240,7 +301,9 @@ export function VNextMoney({
                         // React Native's own toolbar above a number pad (a second Done).
                         returnKeyType="default"
                         placeholder="0"
-                        placeholderTextColor={textToken.weekday}
+                        placeholderTextColor={textToken.muted}
+                        selectionColor={accent.base}
+                        cursorColor={accent.base}
                         accessibilityLabel={overdrawn ? 'Overdrawn by' : 'Money available now'}
                         maxFontSizeMultiplier={1.6}
                         maxLength={16}
@@ -276,7 +339,7 @@ export function VNextMoney({
                     </View>
                     {overdrawn ? <Text style={p.label}>Your plan will show how far short you are, without guessing.</Text> : null}
                     <Pressable onPress={onOpenAddUp} hitSlop={8} style={s.quietLink} accessibilityRole="button" accessibilityLabel="Add up my accounts">
-                        <Text style={p.labelAccent}>Add up my accounts</Text>
+                        <Text style={p.quietLink}>Add up my accounts</Text>
                     </Pressable>
                     <Text style={p.labelPrimary}>Keep money outside this plan</Text>
                     {/* Above the field: below it, the footer covers it on a small screen. */}
@@ -290,7 +353,9 @@ export function VNextMoney({
                             keyboardType="decimal-pad"
                             returnKeyType="default"
                             placeholder="0"
-                            placeholderTextColor={textToken.weekday}
+                            placeholderTextColor={textToken.muted}
+                            selectionColor={accent.base}
+                            cursorColor={accent.base}
                             accessibilityLabel="Money to keep outside this plan"
                             maxLength={16}
                             doneAccessory={false}
@@ -350,13 +415,17 @@ export function VNextDate({
                                 <Text style={[p.label, p.center]}>A period you chose, not a payday.</Text>
                             </>
                         ) : (
-                            <Text style={[s.dateLine, p.center]} translate={false}>
-                                {tf(days === 1 ? '{date} · in 1 day' : '{date} · in {days} days', { '{date}': dateLabel, '{days}': String(days) })}
+                            // Two tones in one line: the day you picked, then how far away it is.
+                            <Text style={[s.dateLine, p.center]} translate={false} testID="vnext-date-summary">
+                                {formatPlanDateShort(endDate, language)}
+                                <Text style={s.dateDays} translate={false}>
+                                    {` · ${tf(days === 1 ? 'in 1 day' : 'in {days} days', { '{days}': String(days) })}`}
+                                </Text>
                             </Text>
                         )}
                         {!period || !answered ? (
                             <Pressable onPress={onPlanPeriod} style={s.quietButton} accessibilityRole="button" accessibilityLabel="I don't know yet" testID="vnext-date-unknown">
-                                <Text style={p.labelAccent}>I don&apos;t know yet</Text>
+                                <Text style={p.quietLink}>I don&apos;t know yet</Text>
                             </Pressable>
                         ) : null}
                     </View>
@@ -367,7 +436,7 @@ export function VNextDate({
         >
             <View style={p.stack10}>
                 <Heading>When do you next get money?</Heading>
-                <Text style={s.lead}>Your pay, loan or allowance.</Text>
+                <Lead>Your pay, loan or allowance.</Lead>
             </View>
 
             <PlanCalendar today={today} selected={answered && !period ? endDate : null} maxDays={PLAN_MAX_DAYS} language={language} onPick={onPick} />
@@ -415,34 +484,61 @@ export function revealHeading(outcome: PlanOutcome, money: (n: number) => string
         case 'thin':
             return t('Very little left after bills');
         default:
-            return t(outcome.billsState === 'estimated' ? 'Estimated daily spending'
+            // "Estimated" only when a typical amount stands in for a real one. A bill the
+            // person typed but gave no date is counted conservatively, and says so below.
+            return t(outcome.billsState === 'estimated' && typicalEstimateLines(outcome.lines).length > 0 ? 'Estimated daily spending'
                 : outcome.billsState === 'partial' || outcome.billsState === 'unknown' ? 'Before remaining bills'
                     : 'Your daily spending plan');
     }
+}
+
+/**
+ * The one sentence under the number, in the person's terms: "About £33 a day for
+ * 12 days, with £734 set aside for bills." The daily figure is rounded DOWN to
+ * whole units from £10, so it never promises more than the hero shows.
+ */
+export function revealSupportLine(outcome: PlanOutcome, money: (n: number) => string): string | null {
+    if (outcome.kind !== 'positive' || outcome.daily === null) return null;
+    const daily = money(outcome.daily >= 10 ? Math.floor(outcome.daily) : outcome.daily);
+    const vars: Record<string, string> = { '{amount}': daily, '{days}': String(outcome.days), '{bills}': money(outcome.billsCounted) };
+    const withBills = outcome.billsCounted > 0;
+    if (outcome.days === 1) {
+        return tf(withBills ? 'About {amount} a day for 1 day, with {bills} set aside for bills.' : 'About {amount} a day for 1 day.', vars);
+    }
+    return tf(withBills ? 'About {amount} a day for {days} days, with {bills} set aside for bills.' : 'About {amount} a day for {days} days.', vars);
 }
 
 export function VNextReveal({
     outcome, today, endDate, language, currencySymbol, play,
     onSave, onEditMoney, onEditDate, onEditBills, onHow, onBack,
 }: VNextRevealProps) {
+    const isRtl = useIsRtl();
+    const HowChevron = isRtl ? ChevronLeft : ChevronRight;
     const money = (n: number) => formatMoney(n, currencySymbol, language);
     const dateLabel = formatPlanDate(endDate, language, today);
+    const endShort = formatDayMonth(endDate, language);
     const heading = revealHeading(outcome, money);
-    const until = tf(outcome.days === 1 ? 'until {date} · 1 day' : 'until {date} · {days} days', { '{date}': dateLabel, '{days}': String(outcome.days) });
+    const untilDate = tf('until {date}', { '{date}': dateLabel });
+    const untilDays = tf(outcome.days === 1 ? '{count} day' : '{count} days', { '{count}': String(outcome.days) });
     const positive = outcome.kind === 'positive' || outcome.kind === 'thin';
     const uncertain = outcome.billsState === 'partial' || outcome.billsState === 'unknown';
-    const estimatedNames = outcome.lines.filter((line) => line.estimated && line.count > 0).map((line) => line.bill.name.trim() || t(kindLabel(line.bill.kind)));
-    const unknownNames = outcome.lines.filter((line) => line.total === null).map((line) => line.bill.name.trim() || t(kindLabel(line.bill.kind)));
-    // The final value is announced once, never each frame; success haptics only for a positive plan.
+    const nameOf = (line: PlanOutcome['lines'][number]) => line.bill.name.trim() || t(kindLabel(line.bill.kind));
+    const estimatedNames = typicalEstimateLines(outcome.lines).map(nameOf);
+    const undated = undatedLines(outcome.lines);
+    const unknownNames = outcome.lines.filter((line) => line.total === null).map(nameOf);
+    const support = revealSupportLine(outcome, money);
+    // A number worth a buzz is a plain positive plan: not an estimate, not before the bills, not thin.
+    const celebrate = outcome.kind === 'positive' && !uncertain && estimatedNames.length === 0;
+    // The final value is announced once, never each frame.
     const announced = React.useRef(false);
     React.useEffect(() => {
         if (!play || announced.current) return;
         announced.current = true;
         const spoken = outcome.kind === 'positive' && outcome.daily !== null
-            ? `${heading}. ${tf('{amount} a day', { '{amount}': money(outcome.daily) })}, ${until}`
+            ? `${heading}. ${tf('{amount} a day', { '{amount}': money(outcome.daily) })}, ${untilDate} · ${untilDays}`
             : heading;
         AccessibilityInfo.announceForAccessibility(spoken);
-        if (outcome.kind === 'positive') void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { /* optional */ });
+        if (celebrate) hapticSuccess();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [play]);
 
@@ -478,61 +574,86 @@ export function VNextReveal({
             )}
         >
             {outcome.kind === 'missing' ? (
-                <View style={p.stack10}>
+                <View style={[p.stack10, s.grow]}>
                     <Heading raw focusKey={heading}>{heading}</Heading>
-                    <Text style={s.lead}>We only show a number once it can be worked out from what you entered.</Text>
+                    <Lead>We only show a number once it can be worked out from what you entered.</Lead>
                 </View>
             ) : (
-                <Settle play={play} style={p.stack12}>
-                    {positive ? (
-                        <>
-                            <Text style={s.eyebrow} translate={false} accessibilityRole="header">{heading}</Text>
-                            <View style={s.heroRow}>
-                                <Text style={[s.heroAmount, outcome.kind === 'thin' && s.heroThin]} translate={false} maxFontSizeMultiplier={1.6} testID="vnext-hero-amount">
-                                    {money(outcome.kind === 'thin' ? outcome.left ?? 0 : outcome.daily ?? 0)}
-                                </Text>
-                                <Text style={s.heroUnit} maxFontSizeMultiplier={1.8}>{outcome.kind === 'thin' ? 'left in total' : 'a day'}</Text>
-                            </View>
-                        </>
-                    ) : (
-                        <Heading raw focusKey={heading}>{heading}</Heading>
-                    )}
-                    <Text style={p.bodyStrong} translate={false}>{until}</Text>
-                    {outcome.billsState === 'none_due' ? <Text style={p.label}>You said nothing is due</Text> : null}
-                    {outcome.billsState === 'estimated' && estimatedNames.length > 0 ? (
-                        <View style={s.noteRow}>
-                            <Info size={16} color={AMBER_TEXT} />
-                            <Text style={[s.amberLine, p.rowFill]} translate={false}>{tf('Includes estimated bills: {names}', { '{names}': estimatedNames.join(', ') })}</Text>
-                        </View>
-                    ) : null}
-                    {uncertain ? (
-                        <Text style={s.amberLine} translate={false}>
-                            {unknownNames.length > 0 && outcome.billsState === 'partial'
-                                ? tf('Not included yet: {names}. Add the amount when you know it.', { '{names}': unknownNames.join(', ') })
-                                : t('Bills aren’t included yet. Your plan is before them.')}
+                // The hero cluster sits in the middle of the room between header and footer;
+                // "How it's worked out" stays pinned just above the footer.
+                <View style={s.revealBody}>
+                    <Settle play={play} style={s.hero}>
+                        {positive ? (
+                            <>
+                                <Text style={s.eyebrow} translate={false} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{heading}</Text>
+                                <PlanAmount
+                                    amount={outcome.kind === 'thin' ? outcome.left ?? 0 : outcome.daily ?? 0}
+                                    symbol={currencySymbol}
+                                    language={language}
+                                    size={outcome.kind === 'thin' ? 'large' : 'hero'}
+                                    unit={outcome.kind === 'thin' ? 'left in total' : 'a day'}
+                                    style={s.centered}
+                                    testID="vnext-hero-amount"
+                                />
+                            </>
+                        ) : (
+                            <Heading raw focusKey={heading} center>{heading}</Heading>
+                        )}
+                        {/* Two tones in one line: the date (it matters), then how many days (it explains). */}
+                        <Text style={[s.untilLine, p.center]} translate={false} maxFontSizeMultiplier={1.6}>
+                            {untilDate}
+                            <Text style={s.untilDays} translate={false}>{` · ${untilDays}`}</Text>
                         </Text>
-                    ) : null}
-                </Settle>
+                        {support ? <Text style={[s.support, p.center]} translate={false} maxFontSizeMultiplier={LEAD_MAX_FONT_MULTIPLIER} testID="vnext-support-line">{support}</Text> : null}
+                        {outcome.billsState === 'none_due' ? <Text style={[p.label, p.center]}>You said nothing is due</Text> : null}
+                        {estimatedNames.length > 0 ? (
+                            <View style={s.noteRow}>
+                                <Info size={16} color={AMBER_TEXT} />
+                                <Text style={[s.amberLine, p.rowFill]} translate={false} numberOfLines={2}>{tf('Includes estimated amounts: {names}', { '{names}': estimatedNames.join(', ') })}</Text>
+                            </View>
+                        ) : null}
+                        {undated.length > 0 ? (
+                            <View style={s.noteRow} testID="vnext-undated-note">
+                                <Info size={16} color={AMBER_TEXT} />
+                                <Text style={[s.amberLine, p.rowFill]} translate={false} numberOfLines={2}>
+                                    {tf(undated.every((line) => line.count === 1)
+                                        ? 'Counts {names} once, before {date} (no date set)'
+                                        : 'Counts {names} before {date} (no date set)',
+                                    { '{names}': undated.map(nameOf).join(', '), '{date}': endShort })}
+                                </Text>
+                            </View>
+                        ) : null}
+                        {uncertain ? (
+                            <View style={s.noteRow}>
+                                <Info size={16} color={AMBER_TEXT} />
+                                <Text style={[s.amberLine, p.rowFill]} translate={false}>
+                                    {unknownNames.length > 0 && outcome.billsState === 'partial'
+                                        ? tf('Not included yet: {names}. Add the amount when you know it.', { '{names}': unknownNames.join(', ') })
+                                        : t('Bills aren’t included yet. Your plan is before them.')}
+                                </Text>
+                            </View>
+                        ) : null}
+                    </Settle>
+
+                    {/* The full sum, the "not a guarantee" line and the edits live in How it's worked out. */}
+                    <View style={s.revealBar}>
+                        <PlanShape
+                            balance={outcome.balance}
+                            reserve={outcome.reserve}
+                            // Same rule as the Bills screen: no "Bills £0" unless nothing is due.
+                            bills={outcome.billsCounted > 0 || outcome.billsState === 'none_due' ? outcome.billsCounted : null}
+                            currencySymbol={currencySymbol}
+                            language={language}
+                            animate={play}
+                            testID="vnext-reveal-shape"
+                        />
+                    </View>
+                </View>
             )}
 
-            {/* The full sum, the "not a guarantee" line and the edits live in How it's worked out. */}
-            {outcome.kind !== 'missing' ? (
-                <PlanShape
-                    variant="plan"
-                    balance={outcome.balance}
-                    reserve={outcome.reserve}
-                    // Same rule as the Bills screen: no "Bills £0" unless nothing is due.
-                    bills={outcome.billsCounted > 0 || outcome.billsState === 'none_due' ? outcome.billsCounted : null}
-                    currencySymbol={currencySymbol}
-                    language={language}
-                    animate={play}
-                    testID="vnext-reveal-shape"
-                />
-            ) : null}
-
-            <View style={s.grow} />
-            <Pressable onPress={onHow} style={[s.quietLink, s.centerSelf]} accessibilityRole="button" accessibilityLabel="How it's worked out">
-                <Text style={p.labelAccent}>How it&apos;s worked out</Text>
+            <Pressable onPress={onHow} style={[s.howLink, s.centerSelf]} accessibilityRole="button" accessibilityLabel="How it's worked out">
+                <Text style={s.howText}>How it&apos;s worked out</Text>
+                <HowChevron size={16} color={accent.light} />
             </Pressable>
         </VFrame>
     );
@@ -540,27 +661,29 @@ export function VNextReveal({
 
 /* ----------------------------------------------------------------- save */
 
-/** The save screen's summary: the same number/state, unit, date and qualifier as the reveal. */
+/**
+ * The save screen's summary: the same number/state, unit, date and qualifier as
+ * the reveal, with the number drawn the same way (PlanAmount, large).
+ */
 export function VNextSaveSummary({ outcome, endDate, today, language, currencySymbol }: {
     outcome: PlanOutcome; endDate: string; today: string; language: string; currencySymbol: string;
 }) {
-    const money = (n: number) => formatMoney(n, currencySymbol, language);
     const end = formatDayMonth(endDate, language);
     void today;
     const uncertain = outcome.billsState === 'partial' || outcome.billsState === 'unknown';
-    let amount: string | null = null;
+    let amount: number | null = null;
     let unit: string;
     switch (outcome.kind) {
         case 'positive':
-            amount = money(outcome.daily ?? 0);
+            amount = outcome.daily ?? 0;
             unit = tf('a day until {date}', { '{date}': end });
             break;
         case 'thin':
-            amount = money(outcome.left ?? 0);
+            amount = outcome.left ?? 0;
             unit = tf('left until {date}', { '{date}': end });
             break;
         case 'shortfall':
-            amount = money(outcome.shortBy);
+            amount = outcome.shortBy;
             unit = tf('short by {date}', { '{date}': end });
             break;
         case 'zero':
@@ -571,19 +694,15 @@ export function VNextSaveSummary({ outcome, endDate, today, language, currencySy
     }
     return (
         <View style={p.stack8} testID="vnext-save-summary">
-            <View style={[p.rowBaseline, s.wrap]}>
-                {amount ? <Text style={p.moneyMedium} translate={false}>{amount}</Text> : null}
-                <Text style={[p.label, amount ? s.unitGap : null]} translate={false}>{unit}</Text>
-            </View>
-            {outcome.billsState === 'estimated' ? <Text style={p.labelAmber}>Includes estimated bills</Text> : null}
+            {amount !== null ? (
+                <PlanAmount amount={amount} symbol={currencySymbol} language={language} size="large" unit={unit} />
+            ) : (
+                <Text style={p.label} translate={false}>{unit}</Text>
+            )}
+            {typicalEstimateLines(outcome.lines).length > 0 ? <Text style={p.labelAmber}>Includes estimated bills</Text> : null}
             {uncertain ? <Text style={p.labelAmber}>Before remaining bills</Text> : null}
         </View>
     );
-}
-
-/** The reveal's one entrance, only on its first arrival: Back and edits show it settled. */
-function Settle({ play, delay = 0, style, children }: { play: boolean; delay?: number; style?: React.ComponentProps<typeof View>['style']; children: React.ReactNode }) {
-    return play ? <Rise delay={delay} style={style}>{children}</Rise> : <View style={style}>{children}</View>;
 }
 
 function kindLabel(kind: string): string {
@@ -599,32 +718,44 @@ export const vnextStyles = StyleSheet.create({
 });
 
 const s = StyleSheet.create({
-    // Flat navy, no ambient glow: the screens stay quiet so the one number and one button lead.
-    frame: { width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: '#0D1923' },
+    // One flat navy for the whole journey (surface.flow), no ambient glow: the
+    // screens stay quiet so the one number and one button lead.
+    frame: { width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: surface.flow },
     body: { flexGrow: 1, padding: 24, gap: 20 },
     grow: { flexGrow: 1 },
     centerSelf: { alignSelf: 'center' },
+    centered: { justifyContent: 'center' },
     introHeader: { minHeight: 44, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 24, gap: 10 },
-    locale: { flexDirection: 'row', gap: 8, alignItems: 'center', minHeight: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: surface.card },
+    locale: {
+        flexDirection: 'row', gap: 8, alignItems: 'center', minHeight: 44, paddingHorizontal: 12, borderRadius: 12,
+        backgroundColor: surface.flowCard, borderWidth: 1, borderColor: border.hairline,
+    },
     loginRow: { minHeight: 44, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-    welcomeArt: { flexGrow: 1, justifyContent: 'center', paddingVertical: 24, minHeight: 160 },
+    footerStack: { gap: 6 },
+    // The example number, centred in the room above the heading.
+    welcomeArt: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 16, minHeight: 200 },
+    exampleCaption: { fontSize: 13, lineHeight: 18, fontWeight: '500', color: textToken.muted, textAlign: 'center' },
+    exampleUntil: { fontSize: 15, lineHeight: 22, color: textToken.secondary, textAlign: 'center' },
     title: vnextStyles.title,
     lead: vnextStyles.lead,
+    reassureStack: { gap: 6, alignItems: 'center' },
     reassureRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, flexWrap: 'wrap' },
     reassure: { fontSize: 14, lineHeight: 20, color: textToken.secondary },
     error: vnextStyles.error,
     moneyBlock: { marginTop: 20 },
     // One underlined amount, no box: colour changes only (never a shadow) so the input keeps focus.
+    // Idle grey (3.8:1), green while typing, red when it needs fixing.
     moneyField: {
-        flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 72, paddingBottom: 6,
-        borderBottomWidth: 2, borderBottomColor: border.hairline,
+        flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 80, paddingBottom: 6,
+        borderBottomWidth: 2, borderBottomColor: textToken.weekday,
     },
     moneyFieldFocus: { borderBottomColor: accent.base },
     moneyFieldError: { borderBottomColor: DANGER_TEXT },
-    minus: { fontFamily: moneyFont, fontSize: 36, color: AMBER_TEXT },
-    symbol: { fontFamily: moneyFont, fontSize: 36, color: textToken.secondary },
-    // Fills the field's height so a tap anywhere on it focuses the input.
-    input: { flex: 1, minWidth: 0, alignSelf: 'stretch', fontFamily: moneyFont, fontSize: 44, color: textToken.bright },
+    minus: { fontFamily: moneyFont, fontSize: 40, color: AMBER_TEXT },
+    symbol: { fontFamily: moneyFont, fontSize: 40, color: textToken.secondary },
+    // Fills the field's height so a tap anywhere on it focuses the input. No lineHeight:
+    // it shifts iOS input text (planStyles.fieldText).
+    input: { flex: 1, minWidth: 0, alignSelf: 'stretch', fontFamily: moneyFont, fontSize: 56, color: textToken.bright },
     currencyChip: {
         flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36, paddingHorizontal: 12,
         borderRadius: 18, borderWidth: 1, borderColor: border.hairline,
@@ -636,14 +767,18 @@ const s = StyleSheet.create({
     quietButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
     dateSummary: { gap: 4, alignItems: 'center' },
     dateLine: { fontSize: 17, lineHeight: 24, fontWeight: '600', color: textToken.primary },
-    eyebrow: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: accent.light, marginTop: 20 },
-    heroRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 10 },
-    heroAmount: { fontFamily: moneyFont, fontSize: 60, lineHeight: 68, color: textToken.bright, letterSpacing: -2, flexShrink: 1 },
-    heroThin: { fontSize: 44, lineHeight: 52 },
-    heroUnit: { fontSize: 20, lineHeight: 26, color: textToken.secondary },
-    noteRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    dateDays: { fontSize: 17, lineHeight: 24, fontWeight: '400', color: textToken.secondary },
+    // The reveal: a centred cluster, the bar beneath it, the "how" link pinned low.
+    revealBody: { flexGrow: 1, justifyContent: 'center', gap: 24 },
+    hero: { alignItems: 'stretch', gap: 10 },
+    // Neutral, not green: green text on this screen means "you can tap this".
+    eyebrow: { fontSize: 15, lineHeight: 22, fontWeight: '500', color: textToken.secondary, textAlign: 'center' },
+    untilLine: { fontSize: 17, lineHeight: 24, fontWeight: '600', color: textToken.primary },
+    untilDays: { fontSize: 17, lineHeight: 24, fontWeight: '400', color: textToken.secondary },
+    support: { fontSize: 15, lineHeight: 22, color: textToken.secondary },
+    revealBar: { marginTop: 4 },
+    noteRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center', gap: 8 },
     amberLine: { fontSize: 14, lineHeight: 20, color: AMBER_TEXT },
-    wrap: { flexWrap: 'wrap' },
-    unitGap: { marginLeft: 6 },
+    howLink: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4 },
+    howText: { fontSize: 15, lineHeight: 22, fontWeight: '600', color: accent.light },
 });
-

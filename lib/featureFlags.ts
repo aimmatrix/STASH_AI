@@ -89,11 +89,11 @@ interface FeatureFlags {
      * STASH_SWIPE_ONBOARDING=0 for a Questions rollback. Existing drafts
      * always resume their recorded variant. */
     swipeOnboarding: boolean;
-    /** The vNext onboarding candidate (docs/verification/onboarding-vnext) for
-     * fresh drafts. Default false and NOT read from any environment variable:
-     * the candidate is reached through the __DEV__ flow picker until a
-     * deliberate rollout changes this default. Existing drafts always resume
-     * their recorded variant. */
+    /** The vNext onboarding (docs/verification/onboarding-vnext) for fresh
+     * drafts. Default on (decision D18, 25 Oct 2026); bake
+     * STASH_ONBOARDING_VNEXT=0 to fall back to swipe at build time. Swipe and
+     * Questions stay in the code for one release, and existing drafts always
+     * resume their recorded variant. */
     onboardingVNext: boolean;
     /** Seven-day access pilot surfaces (offer, banner, recap, expiry). Default
      *  off; a bundle built with STASH_ACCESS_PILOT=1 shows them to accounts the
@@ -115,7 +115,7 @@ const DEFAULT_FLAGS: FeatureFlags = {
     offThesisFeatures: false,
     unprovenNav: false,
     swipeOnboarding: true,
-    onboardingVNext: false,
+    onboardingVNext: true,
     accessPilot: false,
 };
 
@@ -226,9 +226,10 @@ export function isSwipeOnboardingEnabled(): boolean {
     return FLAGS.swipeOnboarding;
 }
 
-// The vNext candidate. No __DEV__ force-on here: development builds reach it
-// through the explicit flow picker (lib/plan/onboardingFlow.ts), so the
-// simulator's default flow still matches what users get.
+// The vNext onboarding, on by default. No __DEV__ force-on here: development
+// builds can still switch flows through the explicit flow picker
+// (lib/plan/onboardingFlow.ts), so the simulator's default flow matches what
+// users get. STASH_ONBOARDING_VNEXT=0 (app.config.js) restores swipe.
 export function isOnboardingVNextEnabled(): boolean {
     return FLAGS.onboardingVNext;
 }

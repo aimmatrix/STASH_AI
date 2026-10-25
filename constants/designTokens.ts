@@ -21,6 +21,14 @@ export const surface = {
     subtle: 'rgba(148,163,184,0.07)',
     /** Track behind a progress bar. */
     track: 'rgba(148,163,184,0.12)',
+    /**
+     * Canvas of the onboarding and Stash Pro access flows (VFrame, the Save
+     * screen, the 14-day start notice, the membership screen). One value so
+     * the whole journey sits on the same surface; it was hard-coded in VFrame.
+     */
+    flow: '#0D1923',
+    /** Card raised on the flow canvas: summary, date and stat cards. */
+    flowCard: '#13222F',
 } as const;
 
 export const border = {

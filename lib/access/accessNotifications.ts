@@ -1,18 +1,26 @@
 // lib/access/accessNotifications.ts
 //
-// Three local notifications per free-Pro period, scheduled from the grant's
-// exact server timestamps (ACCEPTANCE N01–N10; brief §11; DECISIONS D16):
+// Local notifications per free-Pro period, scheduled from the grant's exact
+// server timestamps (ACCEPTANCE N01–N10; brief §11; DECISIONS D16, D20, D22):
 //
-//   ending  ends_at − 3 days "3 days of free Stash Pro left" (the price is now
-//                            shown in the app; never on the lock screen)
-//   recap   ends_at − 24 h   "Your recap is ready"
-//   ended   ends_at          "Your free Pro has ended. No payment was taken."
+//   recap    day 7, by day      "Your first week with Stash" (only when the grant
+//                               is long enough to hold it before the price shows;
+//                               opens /access/recap in its first-week mode)
+//   ending   ends_at − 3 days   "Your free Stash Pro ends Friday" — the price is
+//                               now in the app; never on the lock screen
+//   lastday  ends_at − 24 h     "Last day of free Stash Pro"
+//   ended    ends_at            "Your free Stash Pro has ended"
+//
+// Every one deep-links to /access (the recap one to /access/recap), see
+// app/_layout.tsx.
 //
 // - Identifiers carry the grant id, so a re-run (foreground, second device
-//   restore, retry) REPLACES rather than duplicates (N05).
+//   restore, retry, a permission change) REPLACES rather than duplicates (N05).
 // - Only with permission the person already gave; never prompts (N06). The
 //   result says whether a schedule was accepted; acceptance is not delivery.
-// - No amounts on the lock screen (privacy) — neither message names money.
+//   The start notice asks for the permission (app/access/start.tsx) and then
+//   re-runs this, so the reminder it promised is really scheduled.
+// - No amounts on the lock screen (privacy) — no message names money.
 // - Cancelled on purchase / other entitlement (N07) and on sign-out or account
 //   switch (N10, see AccessContext). Confirmed-bill reminders are separate
 //   notifications and are untouched here (N08).
@@ -22,33 +30,85 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { canDeliver, getNotificationPermissionState } from '../notificationPermission';
 import { supportsLocalNotifications } from '../notificationService';
-import { translateUiString } from '../i18n/translationStore';
-import { ACCESS_ENDING_SOON_MS, ACCESS_RECAP_LEAD_MS, type AccessGrant } from './accessPolicy';
+import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../i18n/translationStore';
+import {
+    ACCESS_ENDING_SOON_MS,
+    ACCESS_FIRST_WEEK_MS,
+    ACCESS_LAST_DAY_MS,
+    ACCESS_RECAP_LEAD_MS,
+    formatAccessWeekday,
+    type AccessGrant,
+} from './accessPolicy';
 
 export const ACCESS_NOTIFICATION_TYPE = 'access_period';
 const PREFIX = 'access_period:';
-const endingId = (grantId: string) => `${PREFIX}${grantId}:ending`;
-const recapId = (grantId: string) => `${PREFIX}${grantId}:recap`;
-const endedId = (grantId: string) => `${PREFIX}${grantId}:ended`;
+const idFor = (grantId: string, kind: AccessReminderKind) => `${PREFIX}${grantId}:${kind}`;
+
+export type AccessReminderKind = 'recap' | 'ending' | 'lastday' | 'ended';
 
 export interface AccessReminderPlan {
-    kind: 'ending' | 'recap' | 'ended';
+    kind: AccessReminderKind;
     identifier: string;
     fireAt: number;
 }
 
+/** A reminder that is not tied to the clock of the end is sent in waking hours, never at 3 a.m. */
+export function daytimeFireAt(ms: number): number {
+    const d = new Date(ms);
+    const hour = d.getHours();
+    if (hour >= 9 && hour < 20) return ms;
+    const day = new Date(d);
+    if (hour >= 20) day.setDate(day.getDate() + 1);
+    day.setHours(10, 0, 0, 0);
+    return day.getTime();
+}
+
 /** Pure: what should be scheduled for a grant at `now`. */
 export function planAccessReminders(grant: AccessGrant, now: number): AccessReminderPlan[] {
-    const plans: AccessReminderPlan[] = [
-        { kind: 'ending', identifier: endingId(grant.id), fireAt: grant.endsAt - ACCESS_ENDING_SOON_MS },
-        { kind: 'recap', identifier: recapId(grant.id), fireAt: grant.endsAt - ACCESS_RECAP_LEAD_MS },
-        { kind: 'ended', identifier: endedId(grant.id), fireAt: grant.endsAt },
-    ];
+    const plans: AccessReminderPlan[] = [];
+    // The first-week note must land before the final recap and the price (D16): a
+    // grant too short to hold it before then has none.
+    const firstWeekAt = daytimeFireAt(grant.startedAt + ACCESS_FIRST_WEEK_MS);
+    if (firstWeekAt < grant.endsAt - ACCESS_RECAP_LEAD_MS) {
+        plans.push({ kind: 'recap', identifier: idFor(grant.id, 'recap'), fireAt: firstWeekAt });
+    }
+    plans.push(
+        { kind: 'ending', identifier: idFor(grant.id, 'ending'), fireAt: grant.endsAt - ACCESS_ENDING_SOON_MS },
+        { kind: 'lastday', identifier: idFor(grant.id, 'lastday'), fireAt: grant.endsAt - ACCESS_LAST_DAY_MS },
+        { kind: 'ended', identifier: idFor(grant.id, 'ended'), fireAt: grant.endsAt },
+    );
     // A minute of slack so a schedule made right at the boundary is not sent in the past.
     return plans.filter(p => p.fireAt > now + 60_000);
 }
 
 export type ScheduleOutcome = 'scheduled' | 'no_permission' | 'unsupported' | 'nothing_due' | 'error';
+
+/** The title and body of one reminder, translated now (the language may have changed since the last run). */
+export function accessReminderCopy(kind: AccessReminderKind, grant: AccessGrant): { title: string; body: string } {
+    const lang = getActiveTranslationLanguage();
+    switch (kind) {
+        case 'recap':
+            return { title: translateUiString('Your first week with Stash'), body: translateUiString("See what you've set up so far.") };
+        case 'ending':
+            return {
+                title: fillTokens(translateUiString('Your free Stash Pro ends {weekday}'), {
+                    '{weekday}': formatAccessWeekday(grant.endsAt, lang === 'en' ? 'en-GB' : lang),
+                }),
+                body: translateUiString('Your records stay either way. See what it costs.'),
+            };
+        case 'lastday':
+            return {
+                title: translateUiString('Last day of free Stash Pro'),
+                body: translateUiString('Ends tomorrow. Your records stay free to view and export.'),
+            };
+        case 'ended':
+        default:
+            return {
+                title: translateUiString('Your free Stash Pro has ended'),
+                body: translateUiString('Nothing was charged. Your records are still here.'),
+            };
+    }
+}
 
 export async function scheduleAccessReminders(grant: AccessGrant, now: number): Promise<ScheduleOutcome> {
     if (!supportsLocalNotifications()) return 'unsupported';
@@ -58,15 +118,11 @@ export async function scheduleAccessReminders(grant: AccessGrant, now: number): 
         if (plans.length === 0) return 'nothing_due';
         for (const p of plans) {
             await Notifications.cancelScheduledNotificationAsync(p.identifier).catch(() => {});
-            const body = p.kind === 'ending'
-                ? translateUiString('3 days of free Stash Pro left. Open Stash to see what it costs to keep it — nothing is charged unless you choose.')
-                : p.kind === 'recap'
-                    ? translateUiString('Your Stash recap is ready. Your free Pro ends tomorrow — no payment is taken.')
-                    : translateUiString('Your free Pro has ended. No payment was taken, and your records are still here.');
+            const { title, body } = accessReminderCopy(p.kind, grant);
             await Notifications.scheduleNotificationAsync({
                 identifier: p.identifier,
                 content: {
-                    title: 'Stash AI',
+                    title,
                     body,
                     data: { type: ACCESS_NOTIFICATION_TYPE, kind: p.kind, grant_id: grant.id },
                     ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),

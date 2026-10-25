@@ -49,3 +49,56 @@ test('A16 markers are per account and cleared on account change', async () => {
     await clearAccessMilestones('u1');
     expect(await noteFirstValue('u1', { path: 'plan', phase: 'active', now: new Date('2026-10-24T13:00:00') })).toBe(true);
 });
+
+describe('P11 plain modules note milestones through the live access state', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { noteSavedWork, noteReturnAction } = require('../lib/access/accessNotes') as typeof import('../lib/access/accessNotes');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { setAccessGateRegistry } = require('../lib/access/accessGateRegistry') as typeof import('../lib/access/accessGateRegistry');
+    const register = (phase: string, grantStartedAt: number | null = START) => setAccessGateRegistry({
+        door: () => 'allow', redirectsPaywall: () => false, openFor: () => {}, status: () => ({ phase, grantStartedAt }),
+    });
+    afterEach(() => setAccessGateRegistry(null));
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+    test('with nothing registered (pilot off, tests) nothing is recorded', async () => {
+        noteSavedWork('u1', { path: 'scan', action: 'scan_saved' });
+        noteReturnAction('u1', 'plan_updated');
+        await settle();
+        expect(events).toEqual([]);
+    });
+
+    test('the first saved scan is first value (path scan); the same save is not also a return', async () => {
+        register('active');
+        noteSavedWork('u1', { path: 'scan', action: 'scan_saved' });
+        await settle();
+        expect(events.map(e => e.name)).toEqual(['first_value_reached']);
+        expect(events[0].props).toMatchObject({ path: 'scan', phase: 'active' });
+    });
+
+    test('a not-yet-member (eligible) is not measured, and an anonymous caller is ignored', async () => {
+        register('eligible');
+        noteSavedWork('u1', { path: 'manual', action: 'expense_saved' });
+        register('active');
+        noteSavedWork(null, { path: 'manual', action: 'expense_saved' });
+        noteReturnAction(undefined, 'bill_reviewed');
+        await settle();
+        expect(events).toEqual([]);
+    });
+
+    test('a later-day action after first value is a meaningful return of the right kind', async () => {
+        register('ending_soon');
+        await noteFirstValue('u1', { path: 'plan', phase: 'active', now: new Date('2020-01-01T10:00:00') });
+        for (const action of ['plan_updated', 'bill_reviewed', 'action_approved'] as const) {
+            await clearReturnDay('u1');
+            noteReturnAction('u1', action);
+            await settle();
+        }
+        expect(events.filter(e => e.name === 'meaningful_return').map(e => e.props.action)).toEqual(['plan_updated', 'bill_reviewed', 'action_approved']);
+    });
+});
+
+/** Forget only today's return marker so each action can be shown once. */
+async function clearReturnDay(userId: string): Promise<void> {
+    delete store[`access:return-day:v1:${userId}`];
+}

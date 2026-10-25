@@ -9,19 +9,27 @@
 //   manual_offline  scanning needs internet; Add expense (filled, below) leads.
 //   manual_no_scans no scans left: Enter an expense, and a quiet way to see
 //                   scan access before choosing any screenshots.
-//   done            "{count} expenses saved." and what that did to the plan,
-//                   then ONE quiet question: a daily reminder, or not now.
-// "Plan saved." heads the card once, on the first visit after onboarding.
+//   done            "{count} expenses saved." and what that did to the plan
+//                   ("£33.28 → £30.10 a day" when the number moved), then ONE
+//                   quiet question: a daily reminder, or not now.
+//   morning         the one card that follows a task nobody did (hidden, or a
+//                   day gone by): a morning reminder at a time you can see.
+// "Plan saved." heads the card once, on the first visit after onboarding, with
+// the journey's drawn check. No haptic here: the Save screen, the scanner and
+// the log sheet already buzz at the moment of the outcome, and a second buzz on
+// Home would double it.
 
-import { Check, X } from 'lucide-react-native';
+import { X } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
+import { moneyFont } from '../../constants/designTokens';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import type { FirstAction, ReminderAnswer } from '../../lib/plan/firstUse';
 import type { FirstUseMode, FirstUseReminderAsk } from '../../hooks/useFirstUse';
 import { QUIET } from '../dashboard/QuietCard';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
+import { DrawnCheck } from '../ui/DrawnCheck';
 
 export interface FirstMoneyActionCardProps {
     mode: FirstUseMode;
@@ -33,6 +41,14 @@ export interface FirstMoneyActionCardProps {
     reminderAnswered: ReminderAnswer | null;
     /** "8:30 pm", for the confirmation once a reminder is set. */
     reminderTimeLabel: string | null;
+    /** The daily number before and after the first action, already formatted; null when it did not move. */
+    aha?: { from: string; to: string } | null;
+    /** Draw the done state's check now (the action was just saved); later visits show it still. */
+    celebrate?: boolean;
+    /** "8:00 am": the morning card's visible time. */
+    morningTimeLabel?: string;
+    /** A reminder is being scheduled: the button says so and waits. */
+    reminderBusy?: boolean;
     onScan: () => void;
     onManual: () => void;
     onSeeScanAccess: () => void;
@@ -54,16 +70,35 @@ function actionLine(action: FirstAction): string {
     return translateUiString(action.count === 1 ? 'Your plan now includes it.' : 'Your plan now includes them.');
 }
 
+/** "£33.28 → £30.10 a day": the template decides the order (and the arrow's direction in Arabic). */
+function AhaLine({ from, to }: { from: string; to: string }) {
+    const template = translateUiString('{from} → {to} a day');
+    const spoken = fillTokens(template, { '{from}': from, '{to}': to });
+    return (
+        <Text style={styles.aha} translate={false} accessibilityLabel={spoken} testID="first-use-aha">
+            {template.split(/(\{from\}|\{to\})/).map((part, i) => (
+                part === '{from}' ? <Text key={i} style={styles.ahaFrom} translate={false}>{from}</Text>
+                    : part === '{to}' ? <Text key={i} style={styles.ahaTo} translate={false}>{to}</Text>
+                        : part
+            ))}
+        </Text>
+    );
+}
+
 export function FirstMoneyActionCard({
     mode, savedNotice, action, freeScansLabel, reminderAsk, reminderAnswered, reminderTimeLabel,
+    aha = null, celebrate = false, morningTimeLabel = '', reminderBusy = false,
     onScan, onManual, onSeeScanAccess, onSetReminder, onReminderNotNow, onOpenSettings, onDismiss,
 }: FirstMoneyActionCardProps) {
-    const title = mode === 'done' && action
+    const done = mode === 'done' && action !== null;
+    const title = done
         ? fillTokens(translateUiString(action.count === 1 ? '{count} expense saved.' : '{count} expenses saved.'), { '{count}': String(action.count) })
-        // The task, not the button's words again: the button below already says "Scan bank screenshot".
+        // The outcome, not the button's words again: the button below already says "Scan bank screenshot".
         : mode === 'scan' || mode === 'checking'
-            ? translateUiString("Add what you've spent")
-            : translateUiString('Enter an expense');
+            ? translateUiString('Keep your number true')
+            : mode === 'morning'
+                ? translateUiString('Check your number each morning')
+                : translateUiString('Enter an expense');
 
     return (
         <View style={styles.card} testID="first-money-action-card" accessibilityLiveRegion="polite">
@@ -71,11 +106,14 @@ export function FirstMoneyActionCard({
                 <View style={styles.titleCol}>
                     {savedNotice ? (
                         <View style={styles.savedRow} testID="first-use-plan-saved">
-                            <Check size={14} color={QUIET.accentText} strokeWidth={3} />
+                            <DrawnCheck size={20} testID="first-use-saved-check" />
                             <Text style={styles.saved}>Plan saved.</Text>
                         </View>
                     ) : null}
-                    <Text style={styles.title} translate={false} accessibilityRole="header">{title}</Text>
+                    <View style={styles.titleRow}>
+                        {done ? <DrawnCheck size={20} animate={celebrate} testID="first-use-done-check" /> : null}
+                        <Text style={[styles.title, styles.titleText]} translate={false} accessibilityRole="header">{title}</Text>
+                    </View>
                 </View>
                 <Pressable
                     ph-label="first-use.dismiss"
@@ -92,7 +130,7 @@ export function FirstMoneyActionCard({
 
             {mode === 'scan' || mode === 'checking' ? (
                 <>
-                    <Text style={styles.detail}>Choose your bank app&apos;s transaction list. Review it before saving.</Text>
+                    <Text style={styles.detail}>Add today&apos;s spending: screenshot your bank app&apos;s list, or type it in.</Text>
                     {mode === 'checking' ? <Text style={styles.meta}>Checking your scans…</Text> : null}
                     <Pressable ph-label="first-use.scan" onPress={onScan} style={styles.primary} accessibilityRole="button" accessibilityLabel="Scan bank screenshot" testID="first-use-scan">
                         <Text style={styles.primaryText}>Scan bank screenshot</Text>
@@ -130,9 +168,50 @@ export function FirstMoneyActionCard({
                 </>
             ) : null}
 
+            {mode === 'morning' ? (
+                <>
+                    <Text style={styles.detail} translate={false} testID="first-use-morning-detail">
+                        {fillTokens(translateUiString("We'll remind you at {time} to update your balance, so your number stays true."), { '{time}': morningTimeLabel })}
+                    </Text>
+                    {reminderAnswered === 'set' ? (
+                        <Text style={styles.confirm} translate={false} testID="first-use-reminder-set">
+                            {fillTokens(translateUiString('Reminder set for {time}.'), { '{time}': morningTimeLabel })}
+                        </Text>
+                    ) : reminderAnswered === 'denied' ? (
+                        <>
+                            <Text style={styles.detail}>Notifications are off for Stash, so no reminder was set.</Text>
+                            <Pressable ph-label="first-use.reminder-settings" onPress={onOpenSettings} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Open Settings">
+                                <Text style={styles.quietText}>Open Settings</Text>
+                            </Pressable>
+                        </>
+                    ) : reminderAsk === 'settings' ? (
+                        <View style={styles.row}>
+                            <Pressable ph-label="first-use.reminder-settings" onPress={onOpenSettings} style={styles.outlined} accessibilityRole="button" accessibilityLabel="Open Settings">
+                                <Text style={styles.outlinedText}>Open Settings</Text>
+                            </Pressable>
+                            <Pressable ph-label="first-use.reminder-not-now" onPress={onReminderNotNow} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Not now" testID="first-use-reminder-not-now">
+                                <Text style={styles.quietText}>Not now</Text>
+                            </Pressable>
+                        </View>
+                    ) : (
+                        <View style={styles.row}>
+                            {/* Outlined, not filled: Add expense stays Home's one filled button. */}
+                            <Pressable ph-label="first-use.reminder" onPress={onSetReminder} disabled={reminderBusy} style={[styles.outlined, reminderBusy && styles.busy]} accessibilityRole="button" accessibilityLabel={reminderBusy ? 'Setting your reminder…' : 'Set reminder'} accessibilityState={{ busy: reminderBusy }} testID="first-use-reminder">
+                                <Text style={styles.outlinedText}>{reminderBusy ? 'Setting your reminder…' : 'Set reminder'}</Text>
+                            </Pressable>
+                            <Pressable ph-label="first-use.reminder-not-now" onPress={onReminderNotNow} disabled={reminderBusy} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Not now" testID="first-use-reminder-not-now">
+                                <Text style={styles.quietText}>Not now</Text>
+                            </Pressable>
+                        </View>
+                    )}
+                </>
+            ) : null}
+
             {mode === 'done' && action ? (
                 <>
-                    <Text style={styles.detail} translate={false}>{actionLine(action)}</Text>
+                    {aha ? <AhaLine from={aha.from} to={aha.to} /> : null}
+                    {/* The number line says what changed; the sentence stays for history that did not move it. */}
+                    {!aha || action.alreadyCounted > 0 ? <Text style={styles.detail} translate={false}>{actionLine(action)}</Text> : null}
                     {reminderAnswered === 'set' ? (
                         <Text style={styles.confirm} translate={false} testID="first-use-reminder-set">
                             {reminderTimeLabel
@@ -183,11 +262,16 @@ const styles = StyleSheet.create({
     scansLeft: { color: QUIET.muted, fontSize: 13, lineHeight: 18, fontFamily: 'Inter_500Medium' },
     headerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
     titleCol: { flex: 1, gap: 4 },
-    savedRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    savedRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     saved: { color: QUIET.accentText, fontSize: 13, lineHeight: 18, fontFamily: 'Inter_600SemiBold' },
+    titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    titleText: { flexShrink: 1 },
     title: { color: QUIET.text, fontSize: 19, lineHeight: 25, fontFamily: 'Inter_700Bold' },
+    aha: { color: QUIET.muted, fontSize: 15, lineHeight: 22, fontFamily: 'Inter_500Medium' },
+    ahaFrom: { color: QUIET.muted, fontFamily: moneyFont, fontSize: 17, lineHeight: 24 },
+    ahaTo: { color: QUIET.text, fontFamily: moneyFont, fontSize: 17, lineHeight: 24 },
     dismiss: { width: 44, height: 44, marginTop: -12, marginRight: -12, alignItems: 'center', justifyContent: 'center' },
-    detail: { color: QUIET.muted, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_400Regular' },
+    detail: { color: QUIET.muted, fontSize: 15, lineHeight: 22, fontFamily: 'Inter_400Regular' },
     meta: { color: QUIET.accentText, fontSize: 13, lineHeight: 18, fontFamily: 'Inter_500Medium' },
     confirm: { color: QUIET.accentText, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_500Medium' },
     primary: {
@@ -201,7 +285,9 @@ const styles = StyleSheet.create({
     },
     outlinedText: { color: QUIET.accentText, fontSize: 14, fontFamily: 'Inter_600SemiBold' },
     quiet: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 4 },
-    quietText: { color: QUIET.muted, fontSize: 14, fontFamily: 'Inter_500Medium', textDecorationLine: 'underline' },
+    // The flow's quiet link (green, no underline): the same words and weight as the sign-up screens' links.
+    quietText: { color: QUIET.accentText, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_600SemiBold' },
+    busy: { opacity: 0.6 },
     ask: { marginTop: 6, gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(148,163,184,0.2)', paddingTop: 10 },
     askText: { color: QUIET.text, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_500Medium' },
     row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 },

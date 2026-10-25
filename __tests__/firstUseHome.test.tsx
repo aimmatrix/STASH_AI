@@ -40,7 +40,9 @@ describe('FirstMoneyActionCard', () => {
         const onManual = jest.fn();
         const ui = card({ savedNotice: true, freeScansLabel: '3 free scans left', onScan, onManual });
         expect(ui.getByTestId('first-use-plan-saved')).toBeTruthy();
-        expect(ui.getByText('Choose your bank app\'s transaction list. Review it before saving.')).toBeTruthy();
+        // The outcome leads (H3): the number stays true; the detail says what to add and how.
+        expect(ui.getByText('Keep your number true')).toBeTruthy();
+        expect(ui.getByText('Add today\'s spending: screenshot your bank app\'s list, or type it in.')).toBeTruthy();
         expect(ui.getByText('3 free scans left')).toBeTruthy();
         fireEvent.press(ui.getByTestId('first-use-scan'));
         fireEvent.press(ui.getByTestId('first-use-manual'));
@@ -93,8 +95,10 @@ describe('FirstMoneyActionCard', () => {
 /* ------------------------------------------------------------------ hook */
 
 const READY = { status: 'ready' as const, flow: 'vnext' as const, kind: 'estimate' as const, daily: 20, billsUnknown: false, estimatedBills: false };
+// Two hours after the plan was saved (seedMarker): inside the first day, so the task card leads.
+const NOW = Date.parse('2026-10-23T12:00:00Z');
 const base = (over: Partial<UseFirstUseInput> = {}): UseFirstUseInput => ({
-    userId: 'u1', plan: READY, isOnline: true, scan: { loading: false, canScan: true }, loggedSince: 0, now: () => Date.parse('2026-10-24T10:00:00Z'), ...over,
+    userId: 'u1', plan: READY, isOnline: true, scan: { loading: false, canScan: true }, loggedSince: 0, now: () => NOW, ...over,
 });
 
 async function seedMarker(over: Record<string, unknown> = {}) {

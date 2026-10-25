@@ -7,6 +7,7 @@
 // spending (there is no earlier observed week to compare with).
 
 import { supabase } from '../supabase';
+import { fillTokens, translateUiString } from '../i18n/translationStore';
 import type { AccessGrant } from './accessPolicy';
 
 /** Set when the access recap is opened; the dashboard skips its auto weekly recap while it is set (N02). */
@@ -33,14 +34,38 @@ export interface AccessRecapLine {
 
 export type AccessRecapCoverage = 'none' | 'setup_only' | 'some';
 
+/**
+ * One headline number for "What you built" (the expiry screen's stat tiles).
+ * `label` is an English source the screen translates; counts are what the
+ * database recorded in the window, never an estimate.
+ */
+export interface AccessRecapStat {
+    key: 'expenses' | 'bills' | 'goals';
+    count: number;
+    label: 'Expenses saved' | 'Bills set up' | 'Goals started';
+}
+
 export interface AccessRecap {
     coverage: AccessRecapCoverage;
     lines: AccessRecapLine[];
+    /** Up to three tiles, only counts above zero; empty when nothing countable was built (the sentences are the fallback). */
+    stats: AccessRecapStat[];
 }
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
+/** The tiles: expenses (typed, scanned or imported), bills, goals; zero counts are left out. */
+export function accessRecapStats(f: AccessRecapFacts): AccessRecapStat[] {
+    const stats: AccessRecapStat[] = [
+        { key: 'expenses', count: f.manualExpenses + f.scannedExpenses + f.statementRows, label: 'Expenses saved' },
+        { key: 'bills', count: f.billsSetUp, label: 'Bills set up' },
+        { key: 'goals', count: f.goalsCreated, label: 'Goals started' },
+    ];
+    return stats.filter(stat => stat.count > 0);
+}
+
 export function buildAccessRecap(f: AccessRecapFacts): AccessRecap {
+    const stats = accessRecapStats(f);
     const lines: AccessRecapLine[] = [];
     const logged = f.manualExpenses + f.scannedExpenses;
     if (f.planSaved) {
@@ -82,10 +107,31 @@ export function buildAccessRecap(f: AccessRecapFacts): AccessRecap {
     }
     if (lines.length === 0) {
         lines.push({ key: 'nothing', template: "You haven't logged anything yet.", vars: {} });
-        return { coverage: 'none', lines };
+        return { coverage: 'none', lines, stats };
     }
     const activity = logged + f.statementRows + f.billsSetUp + f.goalsCreated;
-    return { coverage: activity === 0 ? 'setup_only' : 'some', lines };
+    return { coverage: activity === 0 ? 'setup_only' : 'some', lines, stats };
+}
+
+/**
+ * The one personal line on the ending-soon banner, from what was recorded:
+ * "You've logged 23 expenses and set up 4 bills." With nothing countable (or the
+ * facts not read yet) it says the one thing that is always true of a pilot
+ * member, so the banner never shows a blank or a zero.
+ */
+export function accessPersonalLine(f: AccessRecapFacts | null): string {
+    const expenses = f ? f.manualExpenses + f.scannedExpenses + f.statementRows : 0;
+    const bills = f ? f.billsSetUp : 0;
+    const phrase = (n: number, one: string, many: string) =>
+        (n === 1 ? translateUiString(one) : fillTokens(translateUiString(many), { '{count}': String(n) }));
+    const expensePhrase = expenses > 0 ? phrase(expenses, '1 expense', '{count} expenses') : '';
+    const billPhrase = bills > 0 ? phrase(bills, '1 bill', '{count} bills') : '';
+    if (expensePhrase && billPhrase) {
+        return fillTokens(translateUiString("You've logged {expenses} and set up {bills}."), { '{expenses}': expensePhrase, '{bills}': billPhrase });
+    }
+    if (expensePhrase) return fillTokens(translateUiString("You've logged {expenses}."), { '{expenses}': expensePhrase });
+    if (billPhrase) return fillTokens(translateUiString("You've set up {bills}."), { '{bills}': billPhrase });
+    return translateUiString('Your plan and bills are set up.');
 }
 
 /** Count the person's own records inside the grant window. Missing tables/columns count as 0. */

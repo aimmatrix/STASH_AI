@@ -20,7 +20,7 @@ import {
 } from '../../../../constants/designTokens';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
-import { formatPlanDate } from './PlanCalendar';
+import { formatPlanDate } from './planDate';
 import { getActiveTranslationLanguage, subscribeActiveLanguage } from '../../../../lib/i18n/translationStore';
 import { isRtlLanguage } from '../../../../constants/i18n/languages';
 

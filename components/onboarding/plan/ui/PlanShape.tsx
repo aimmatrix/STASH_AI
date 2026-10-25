@@ -1,8 +1,8 @@
 // components/onboarding/plan/ui/PlanShape.tsx
 //
-// The vNext onboarding's one recurring picture: "the plan takes shape". A money
-// bar (what you have, split into money kept outside the plan, bills and what is
-// left to spend) above the existing Timeline (today → the day money arrives).
+// The vNext plan's one picture: a money bar (what you have, split into money
+// kept outside the plan, bills and what is left to spend) with a legend that
+// says every segment in words.
 //
 // Rules it exists to hold:
 //  · Colour is never the only signal. Every segment that has an amount gets a
@@ -10,28 +10,31 @@
 //    whose label reads those rows in order.
 //  · Proportions are honest: widths are shares of the money you have now. A
 //    shortfall draws no negative bar; it says "Short by" in words.
-//  · Motion is a settle, not a show: widths ease for 220 ms when a value
-//    settles, and the "forming" welcome version plays once. Reduce Motion draws
-//    the final state. Opacity/size only; nothing here wraps a TextInput.
+//  · The ledger: green fills only the segment that is free to spend, amber is
+//    bills, slate is money kept outside the plan.
+//  · Motion is a settle, not a show: each segment grows over BAR_MS, staggered,
+//    so the whole bar is done well inside the reveal's 420 ms budget. Reduce
+//    Motion draws the final state. Size only; nothing here wraps a TextInput.
 
 import React, { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { accent, surface, text as textToken } from '../../../../constants/designTokens';
 import { Text } from '../../../Text';
 import { AMBER_LINE, AMBER_TEXT } from './Alert';
 import { formatMoney, tf } from './format';
-import { Timeline, type TimelineProps } from './Timeline';
+import { BAR_MS, EASE, STAGGER_MS } from './motion';
 import { useReducedMotion } from './useReducedMotion';
 
-const SETTLE_MS = 220;
-const FORM_MS = 420;
 /** Slate for money kept outside the plan: present, but not for spending. */
 export const KEPT_COLOR = 'rgba(148,163,184,0.45)';
+/**
+ * When the first segment starts growing, so the last one (two staggers later,
+ * BAR_MS long) lands at 80 + 2 × 60 + 220 = 420 ms.
+ */
+export const BAR_START_MS = 80;
 
 export interface PlanShapeProps {
-    /** 'forming' = the amount-free welcome picture; 'plan' = labelled amounts. */
-    variant: 'forming' | 'plan';
     /** Money available now (may be negative); null before it is entered. */
     balance?: number | null;
     reserve?: number;
@@ -39,9 +42,7 @@ export interface PlanShapeProps {
     bills?: number | null;
     currencySymbol?: string;
     language?: string;
-    /** The time line under the bar; omit to draw the bar alone. */
-    timeline?: Pick<TimelineProps, 'startLabel' | 'endLabel' | 'hasEnd' | 'ticks' | 'amber' | 'endLabelMuted'> | null;
-    /** Play the settle when values change (off for static copies further down a screen). */
+    /** Play the grow when values appear or change (off for static copies further down a screen). */
     animate?: boolean;
     testID?: string;
 }
@@ -56,45 +57,27 @@ function sharesOf(balance: number, reserve: number, bills: number): Shares {
     return { kept: kept / balance, bills: billShare / balance, left: left / balance };
 }
 
-/** One bar segment whose width settles on its target share. */
-function Segment({ share, color, animate, delay = 0, testID }: { share: number; color: string; animate: boolean; delay?: number; testID?: string }) {
+/** One bar segment whose width grows to its share; `order` staggers it behind the one before. */
+function Segment({ share, color, animate, order = 0, testID }: { share: number; color: string; animate: boolean; order?: number; testID?: string }) {
     const reduced = useReducedMotion();
     const width = useSharedValue(animate && !reduced ? 0 : share);
     useEffect(() => {
         if (!animate || reduced) { width.value = share; return; }
-        width.value = withDelay(delay, withTiming(share, { duration: delay ? FORM_MS : SETTLE_MS, easing: Easing.out(Easing.cubic) }));
-    }, [share, animate, reduced, delay, width]);
+        width.value = withDelay(BAR_START_MS + order * STAGGER_MS, withTiming(share, { duration: BAR_MS, easing: EASE }));
+    }, [share, animate, reduced, order, width]);
     const style = useAnimatedStyle(() => ({ width: `${Math.max(0, Math.min(1, width.value)) * 100}%` }));
     return <Animated.View testID={testID} style={[styles.segment, { backgroundColor: color }, style]} />;
 }
 
 export function PlanShape({
-    variant,
     balance = null,
     reserve = 0,
     bills = null,
     currencySymbol = '£',
     language,
-    timeline,
     animate = true,
     testID,
 }: PlanShapeProps) {
-    if (variant === 'forming') {
-        // Decorative: the plan forming, with no amounts and nothing to read.
-        return (
-            <View style={styles.root} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" testID={testID}>
-                <View style={styles.bar}>
-                    <Segment share={0.16} color={KEPT_COLOR} animate={animate} delay={60} />
-                    <Segment share={0.3} color={AMBER_LINE} animate={animate} delay={160} />
-                    <Segment share={0.54} color={accent.base} animate={animate} delay={260} />
-                </View>
-                <View style={styles.formingTimeline}>
-                    <Timeline startLabel="" endLabel="" hasEnd animate={animate} ticks={[0.35, 0.7]} />
-                </View>
-            </View>
-        );
-    }
-
     const money = (n: number) => formatMoney(n, currencySymbol, language);
     const known = balance !== null && Number.isFinite(balance);
     const billsKnown = bills !== null && bills !== undefined;
@@ -115,16 +98,16 @@ export function PlanShape({
     } else if (known) {
         rows.push({ key: 'available', color: accent.base, label: tf('Available now {amount}', { '{amount}': money(balance) }) });
     }
-    const a11y = [...rows.map((row) => row.label), timeline?.hasEnd ? timeline.endLabel : null].filter(Boolean).join('. ');
+    const a11y = rows.map((row) => row.label).join('. ');
 
     return (
         <View style={styles.root} accessible accessibilityRole="image" accessibilityLabel={a11y || undefined} testID={testID}>
             <View style={[styles.bar, known && balance <= 0 && styles.barEmpty]}>
                 {known && balance > 0 ? (
                     <>
-                        <Segment share={shares.kept} color={KEPT_COLOR} animate={animate} testID="plan-shape-kept" />
-                        <Segment share={shares.bills} color={AMBER_LINE} animate={animate} testID="plan-shape-bills" />
-                        <Segment share={shares.left} color={accent.base} animate={animate} testID="plan-shape-left" />
+                        <Segment share={shares.kept} color={KEPT_COLOR} animate={animate} order={0} testID="plan-shape-kept" />
+                        <Segment share={shares.bills} color={AMBER_LINE} animate={animate} order={1} testID="plan-shape-bills" />
+                        <Segment share={shares.left} color={accent.base} animate={animate} order={2} testID="plan-shape-left" />
                     </>
                 ) : null}
             </View>
@@ -138,11 +121,6 @@ export function PlanShape({
                     ))}
                 </View>
             ) : null}
-            {timeline ? (
-                <View style={styles.timeline} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-                    <Timeline {...timeline} animate={animate} />
-                </View>
-            ) : null}
         </View>
     );
 }
@@ -151,22 +129,20 @@ const styles = StyleSheet.create({
     root: { gap: 12 },
     bar: {
         flexDirection: 'row',
-        height: 12,
-        borderRadius: 6,
+        height: 14,
+        borderRadius: 7,
         overflow: 'hidden',
         backgroundColor: surface.track,
         gap: 2,
     },
     barEmpty: { borderWidth: 1, borderColor: AMBER_LINE, backgroundColor: 'transparent' },
-    segment: { height: '100%', borderRadius: 2 },
+    segment: { height: '100%', borderRadius: 3 },
     // Side by side under the bar, wrapping only when the text is too big to fit.
     legend: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 18, rowGap: 6 },
     legendRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     swatch: { width: 10, height: 10, borderRadius: 3 },
     legendText: { fontSize: 14, lineHeight: 20, color: textToken.primary, flexShrink: 1 },
     legendShort: { color: AMBER_TEXT, fontWeight: '600' },
-    timeline: { marginTop: 4 },
-    formingTimeline: { marginTop: 10, opacity: 0.8 },
 });
 
 export default PlanShape;

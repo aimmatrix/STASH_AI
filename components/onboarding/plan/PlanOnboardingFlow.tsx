@@ -38,8 +38,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
-import { AppState, View } from 'react-native';
+import { AppState, BackHandler, View } from 'react-native';
 import { Analytics, markActivatedOnce } from '../../../lib/analytics';
+import { surface } from '../../../constants/designTokens';
+import { hapticSelection, hapticSuccess } from '../../../lib/haptics';
 import { bumpLoggingStreak } from '../../../lib/loggingStreak';
 import { chooseFreshFlow, writeDevFlowOverride, type OnboardingFlowChoice } from '../../../lib/plan/onboardingFlow';
 import {
@@ -47,10 +49,12 @@ import {
     isVNextDraft,
     retuneBills,
     syncBillPayments,
+    vnextBackScreen,
     vnextOutcome,
     type BillKind,
     type PlanBill,
 } from '../../../lib/plan/planBills';
+import { markExistingAccountNotice } from '../../../lib/plan/existingAccountNotice';
 import { updateFirstUse } from '../../../lib/plan/firstUse';
 import { SUPPORTED_CURRENCIES } from '../../../constants/Currencies';
 import { HABIT_CARDS, HABIT_SCREEN_ORDER, habitCount, habitRows, isHabitDraft, retuneHabits, syncHabitPayments } from '../../../lib/plan/swipeV3';
@@ -151,7 +155,7 @@ import { VNextDate, VNextMoney, VNextReveal, VNextSaveSummary, VNextWelcome } fr
 import { VNextBillsScreen } from './screens/VNextBillsScreen';
 import { VNextHowSheet } from './sheets/VNextHowSheet';
 import { DevFlowPicker } from './ui/DevFlowPicker';
-import { formatPlanDate } from './ui/PlanCalendar';
+import { formatPlanDate } from './ui/planDate';
 import { AddUpSheet } from './sheets/AddUpSheet';
 import { DateSheet } from './sheets/DateSheet';
 import { HowSheet } from './sheets/HowSheet';
@@ -337,8 +341,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const swipeV3 = !!draft && isHabitDraft(draft);
     const vnext = !!draft && isVNextDraft(draft);
     const hasDraft = draft !== null;
-    // Free-access pilot: the Save screen's "New accounts get N days of Pro" line (vNext only).
-    const signupAccessDays = useSignupAccessDays(vnext && draft?.screen === 'save');
+    // Free-access pilot: days of Pro a new account gets, when the server says the offer is
+    // open here (vNext only). Asked once from the first screen, so Welcome's second tick and
+    // the Save screen's perk read the same answer without a second request.
+    const signupAccessDays = useSignupAccessDays(vnext);
     useEffect(() => {
         if (!hasDraft) return;
         try { Analytics.setOnboardingFlowVariant(swipe ? 'swipe' : vnext ? 'vnext' : null); } catch { /* best-effort */ }
@@ -431,6 +437,14 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     // render below, so the reveal event describes the number actually shown.
     const revealInfo = useRef<{ framing: string; has_rent: boolean; has_overdraft: boolean; has_spends: boolean; result?: string; bills_state?: string; has_reserve?: boolean }>(
         { framing: 'missing', has_rent: false, has_overdraft: false, has_spends: false });
+    // vNext: how long Welcome-to-plan took, once, on the plan-viewed event. Welcome's first
+    // appearance in this process starts the clock; a draft resumed past Welcome has no start,
+    // so it reports no time rather than a made-up one.
+    const welcomeViewedAt = useRef<number | null>(null);
+    const planTimeReported = useRef(false);
+    useEffect(() => {
+        if (vnext && draft?.screen === 'welcome' && welcomeViewedAt.current === null) welcomeViewedAt.current = Date.now();
+    }, [vnext, draft?.screen]);
     useEffect(() => {
         const s = draft?.screen;
         if (!s || lastTrackedScreen === s) return;
@@ -438,7 +452,12 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         try {
             Analytics.onboardingStepViewed({ step: s, index: swipeV3 ? (HABIT_SCREEN_ORDER as readonly string[]).indexOf(s)
                 : vnext ? (VNEXT_SCREENS as readonly string[]).indexOf(s) : PLAN_SCREEN_ORDER.indexOf(s), pre_auth: s !== 'save' });
-            if (s === 'reveal') Analytics.onboardingRevealViewed(revealInfo.current);
+            if (s === 'reveal') {
+                const started = welcomeViewedAt.current;
+                const seconds = vnext && !planTimeReported.current && started !== null ? Math.max(0, Math.round((Date.now() - started) / 1000)) : undefined;
+                if (vnext) planTimeReported.current = true;
+                Analytics.onboardingRevealViewed(seconds === undefined ? revealInfo.current : { ...revealInfo.current, time_to_plan_seconds: seconds });
+            }
             if (s === 'save') Analytics.signupPromptViewed();
         } catch { /* best-effort */ }
     }, [draft?.screen, swipeV3, vnext]);
@@ -604,6 +623,28 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     } else if (draft && draft.screen !== 'reveal' && revealEntry.current.on) {
         revealEntry.current = { on: false, play: false };
     }
+
+    // One step back for the vNext screens: the header's Back button and Android's hardware
+    // Back both run it (planBills.vnextBackScreen is the only map). Welcome has no step back,
+    // so Back there leaves onboarding the way the system would instead of looking like a crash
+    // on every other screen, where the whole flow is one route.
+    const stepBack = useCallback(() => {
+        const current = draftRef.current;
+        const back = current && isVNextDraft(current) ? vnextBackScreen(current.screen) : null;
+        if (back) goTo(back);
+    }, [goTo]);
+    const hardwareBack = useRef<() => boolean>(() => false);
+    hardwareBack.current = () => {
+        const current = draftRef.current;
+        if (!current || !isVNextDraft(current) || !vnextBackScreen(current.screen)) return false;
+        // A save that has started cannot be backed out of; swallow the press rather than leave mid-write.
+        if (!saveInFlight.current) stepBack();
+        return true;
+    };
+    useEffect(() => {
+        const sub = BackHandler.addEventListener('hardwareBackPress', () => hardwareBack.current());
+        return () => sub.remove();
+    }, []);
 
     /** Development only: start a NEW draft on the chosen flow (ui/DevFlowPicker). */
     const restartWithFlow = useCallback(async (choice: OnboardingFlowChoice) => {
@@ -1103,8 +1144,16 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 void bumpLoggingStreak(userId).catch(() => { /* best-effort */ });
             }
             if (isVNextDraft(draft)) {
-                // Home says "Plan saved." once, for the account that was just written.
-                if (saved) await updateFirstUse(userId, { savedNoticePending: true });
+                // Home says "Plan saved." once, for the account that was just written; for an
+                // account that had already finished onboarding (nothing was written), Home says
+                // once that its existing plan was kept (lib/plan/existingAccountNotice).
+                if (saved) {
+                    await updateFirstUse(userId, { savedNoticePending: true });
+                    // The plan is kept: one success tick, only for a plan that was really written.
+                    hapticSuccess();
+                } else {
+                    await markExistingAccountNotice(userId);
+                }
                 try { Analytics.onboardingCompleted({ outcome: saved ? 'plan_saved' : 'already_onboarded' }); } catch { /* best-effort */ }
                 // vNext goes straight to Home: no username, offer, bank or reminder queue.
                 onComplete(saved, 'home');
@@ -1179,7 +1228,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
     /* ------------------------------------------------------------ rendering */
 
-    if (!draft || !result) return <View style={p.screen} />;
+    // The first paint before the draft loads is already the flow's own navy, so the first screen does not change colour under the person.
+    if (!draft || !result) return <View style={[p.screen, { backgroundColor: surface.flow }]} />;
 
     const ticks = result.paymentsInPeriod.map((payment) =>
         result.days > 0 ? Math.max(0, daysBetweenIso(today, payment.due)) / result.days : 0);
@@ -1270,6 +1320,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     onStart={() => patch({ screen: 'money' })}
                     onLogIn={() => void handleLogIn()}
                     devPicker={devPicker}
+                    currencySymbol={draft.currencySymbol}
+                    currencyCode={draft.currencyCode}
+                    language={draft.languageCode}
+                    signupAccessDays={signupAccessDays}
                 />
             ) : null}
             {vnext && vOutcome && draft.screen === 'money' ? (
@@ -1283,7 +1337,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     onChangeReserve={(reserveText) => patch({ reserveText })}
                     onOpenLocale={() => setSheet('locale')}
                     onOpenAddUp={() => setSheet('addup')}
-                    onBack={() => goTo('welcome')}
+                    onBack={stepBack}
                     onNext={() => goTo('date')}
                 />
             ) : null}
@@ -1300,7 +1354,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     reserve={vOutcome.reserve}
                     onPick={(iso) => patch({ endDate: iso, dateMode: 'date', dateAnswered: true })}
                     onPlanPeriod={() => patch({ endDate: targetEndDate(today), dateMode: 'target', dateAnswered: true })}
-                    onBack={() => goTo('money')}
+                    onBack={stepBack}
                     onNext={() => goTo('payments')}
                 />
             ) : null}
@@ -1325,7 +1379,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     statementAddedLine={draft.statement
                         ? tf('{count} regular payments added · {file}', { '{count}': String(draft.statement.addedCount), '{file}': draft.statement.fileName })
                         : null}
-                    onBack={() => goTo('date')}
+                    onBack={stepBack}
                     onNext={() => goTo('reveal')}
                 />
             ) : null}
@@ -1342,7 +1396,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     onEditDate={() => goTo('date')}
                     onEditBills={() => goTo('payments')}
                     onHow={() => setSheet('how')}
-                    onBack={() => goTo('payments')}
+                    onBack={stepBack}
                 />
             ) : null}
 
@@ -1620,6 +1674,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     // live un-onboarded session was bounced straight back here.
                     onLogIn={() => void handleLogIn()}
                     {...(vnext && vOutcome ? {
+                        vnext: true,
                         title: 'Keep your plan.',
                         summary: <VNextSaveSummary outcome={vOutcome} endDate={draft.endDate} today={today} language={draft.languageCode} currencySymbol={draft.currencySymbol} />,
                         draftKept,
@@ -1644,7 +1699,11 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 onClose={() => setSheet(null)}
                 currencyCode={draft.currencyCode}
                 languageCode={draft.languageCode}
-                onPickCurrency={(code, symbol) => patch({ currencyCode: code, currencySymbol: symbol })}
+                onPickCurrency={(code, symbol) => {
+                    // A chosen value earns one selection tick (vNext only: the other flows keep their feel).
+                    if (vnext) hapticSelection();
+                    patch({ currencyCode: code, currencySymbol: symbol });
+                }}
                 onPickLanguage={(code) => {
                     patch({ languageCode: code });
                     if (isSupportedLanguage(code)) void selectLanguage(code);

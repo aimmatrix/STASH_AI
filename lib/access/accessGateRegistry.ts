@@ -17,6 +17,8 @@ interface Registry {
     redirectsPaywall: () => boolean;
     /** Open the pilot screen that answers this paywall trigger. */
     openFor: (trigger: string) => void;
+    /** The phase and grant start, for plain modules that note milestones (lib/access/accessMilestones). */
+    status?: () => { phase: string; grantStartedAt: number | null };
 }
 
 let registry: Registry | null = null;
@@ -55,6 +57,15 @@ export function openAccessFor(trigger: string): void {
         registry?.openFor(trigger);
     } catch {
         // Navigation not ready: the banner offers the same door.
+    }
+}
+
+/** The phase and grant start of the signed-in account now, or null with nothing registered (pilot off, tests). */
+export function accessStatus(): { phase: string; grantStartedAt: number | null } | null {
+    try {
+        return registry?.status ? registry.status() : null;
+    } catch {
+        return null;
     }
 }
 

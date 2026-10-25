@@ -53,6 +53,8 @@ export const planStyles = StyleSheet.create({
     labelPrimary: { ...typeToken.label, color: textToken.primary },
     labelMuted: { ...typeToken.label, color: textToken.muted },
     labelAccent: { ...typeToken.label, color: accent.light, fontWeight: '600' },
+    /** A quiet text link in the vNext flow: tappable, so green; no underline, 14/20. */
+    quietLink: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: accent.light },
     labelAmber: { ...typeToken.label, color: AMBER_TEXT },
     labelDanger: { ...typeToken.label, color: DANGER_TEXT },
     meta: { ...typeToken.meta, color: textToken.muted },
@@ -76,6 +78,26 @@ export const planStyles = StyleSheet.create({
     cardAmber: { borderColor: 'rgba(245,158,11,0.30)' },
     panel: {
         backgroundColor: surface.panel,
+        borderWidth: 1,
+        borderColor: border.accent,
+        borderRadius: radius.panel,
+    },
+    /**
+     * A card raised on the flow canvas (surface.flow): the same hue, a little
+     * lighter, a hairline, and a faint light along the top edge. No shadow, so
+     * it can sit around anything. Used by every vNext card (bills, calendar,
+     * the Save summary).
+     */
+    flowCard: {
+        backgroundColor: surface.flowCard,
+        borderWidth: 1,
+        borderColor: border.hairline,
+        borderTopColor: 'rgba(255,255,255,0.07)',
+        borderRadius: radius.panel,
+    },
+    /** flowCard with the accent border: the one panel that says something good (the Save perk). */
+    flowPanel: {
+        backgroundColor: surface.flowCard,
         borderWidth: 1,
         borderColor: border.accent,
         borderRadius: radius.panel,

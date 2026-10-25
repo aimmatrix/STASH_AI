@@ -89,11 +89,14 @@ export function PlanButton({
 }: PlanButtonProps) {
     return (
         <Pressable
-            style={[
+            // Pressed = a touch dimmer and a hair smaller, so the button feels like a key rather than a
+            // blanket 70% dim. A button that is off or disabled keeps its resting look (it only explains).
+            style={({ pressed }) => [
                 styles.button,
                 variantStyles[variant],
                 spread && styles.buttonSpread,
                 (disabled || off) && styles.buttonOff,
+                pressed && !disabled && !off && styles.buttonPressed,
                 style,
             ]}
             onPress={onPress}
@@ -146,6 +149,8 @@ const styles = StyleSheet.create({
     buttonSpread: { justifyContent: 'space-between', paddingHorizontal: FIELD_INSET - 1 },
     spreadLead: { flexDirection: 'row', alignItems: 'center', gap: FIELD_GAP },
     buttonOff: { opacity: 0.45 },
+    // Never on a wrapper that can contain a TextInput (the iOS Fabric keyboard-drop class); a button cannot.
+    buttonPressed: { opacity: 0.85, transform: [{ scale: 0.985 }] },
     label: { ...typeToken.button, flexShrink: 1, textAlign: 'center' },
 });
 
