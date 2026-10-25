@@ -21,7 +21,7 @@
 // you cancel."), so a screen reader hears the same words a person reads.
 
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, type StyleProp, type TextStyle } from 'react-native';
 import { moneyFont, text as ink } from '../../constants/designTokens';
 import { accessTermsCopy, type AccessOfferTerms } from '../../lib/access/accessOffer';
 import { fillTokens, getActiveTranslationLanguage, translateUiString as t } from '../../lib/i18n/translationStore';
@@ -96,7 +96,28 @@ export function AccessPriceBlock({ terms, testID }: { terms: AccessOfferTerms; t
     );
 }
 
+/**
+ * The same terms in ONE line, for Home's ending-soon strip: "£3.99 first month, then £6.99 a month".
+ * Both prices in the same weight (never ranked), the store's own strings, and the full terms sentence
+ * for a screen reader.
+ */
+export function AccessPriceLine({ terms, style, testID }: { terms: AccessOfferTerms; style?: StyleProp<TextStyle>; testID?: string }) {
+    const copy = accessTermsCopy(terms);
+    const spoken = fillTokens(t(copy.template), copy.vars);
+    const template = t(terms.kind === 'intro' ? '{first} first month, then {renewal} a month' : '{renewal} a month');
+    const prices: Record<string, string> = { '{first}': terms.firstPriceString, '{renewal}': terms.renewalPriceString };
+    return (
+        <Text style={[styles.line, style]} translate={false} accessible accessibilityLabel={spoken} maxFontSizeMultiplier={1.6} testID={testID}>
+            {template.split(/(\{first\}|\{renewal\})/).map((part, i) => (prices[part] !== undefined
+                ? <Text key={i} style={styles.linePrice} translate={false}>{prices[part]}</Text>
+                : part))}
+        </Text>
+    );
+}
+
 const styles = StyleSheet.create({
+    line: { fontSize: 14, lineHeight: 20, fontWeight: '400', color: ink.secondary },
+    linePrice: { fontFamily: moneyFont, fontWeight: '700', color: ink.bright },
     block: { gap: 6 },
     thenRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8 },
     thenRowRtl: { flexDirection: 'row-reverse' },

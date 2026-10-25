@@ -1,7 +1,7 @@
 // components/ExpenseLoggedToast.tsx
 //
-// The confirmation after a Quick Expense save: "£3.20 logged", the plan's new
-// "£X a day until …" when the account has a plan, and one Undo. Launch review
+// The confirmation after a Quick Expense save: "£3.20 logged" and one Undo (a plan that is now
+// short adds "Short by £X until …"; the new number itself is the ring's, by the week). Launch review
 // 2026-09-27 (5.2): the sheet closes on Save, so the reward and the way back
 // have to live somewhere that outlasts it.
 //
@@ -221,18 +221,13 @@ export function ExpenseLoggedToast() {
     if (!logged || !unlocked) return null;
 
     const amountText = formatMoney(logged.amount, logged.currencySymbol);
-    const planLine = plan.status === 'ready'
-        ? plan.kind === 'shortfall'
-            ? tf('Short by {amount} until {date}.', {
-                '{amount}': formatMoney(plan.shortBy, plan.currencySymbol),
-                '{date}': formatDayMonth(plan.endDate),
-            })
-            : plan.daily !== null
-                ? tf('You can spend {amount} a day until {date}.', {
-                    '{amount}': formatMoney(plan.daily, plan.currencySymbol),
-                    '{date}': formatDayMonth(plan.endDate),
-                })
-                : ''
+    // One line (owner, 25 Oct): the ring on Home already shows the new number, by the week. Only a plan that is
+    // now short says so here, because that changes what the person should do.
+    const planLine = plan.status === 'ready' && plan.kind === 'shortfall'
+        ? tf('Short by {amount} until {date}.', {
+            '{amount}': formatMoney(plan.shortBy, plan.currencySymbol),
+            '{date}': formatDayMonth(plan.endDate),
+        })
         : '';
 
     // No Pressable sits inside another: a Pressable inside a Pressable makes the OUTER one race

@@ -123,20 +123,16 @@ describe('H3 the first-use card', () => {
             expect(before.queryByTestId('first-use-done-check')).toBeNull();
         }
         // The visit that logged the first expense still carries the notice (savedNotice stays true for the visit):
-        // the card draws only the action row, with its check and the before/after line.
-        const after = card({ mode: 'done', savedNotice: true, action, aha: { from: '£33.28', to: '£30.10' }, celebrate: true });
+        // the done card drops it and asks its one question; the toast and the ring already said what was saved.
+        const after = card({ mode: 'done', savedNotice: true, action });
         expect(after.queryByText('Plan saved.')).toBeNull();
         expect(after.queryByTestId('first-use-plan-saved')).toBeNull();
         expect(after.queryByTestId('first-use-saved-check')).toBeNull();
-        expect(after.getByText('1 expense saved.')).toBeTruthy();
-        expect(after.getByTestId('first-use-done-check')).toBeTruthy();
-        expect(after.getByTestId('first-use-aha').props.accessibilityLabel).toBe('£33.28 → £30.10 a day');
-        // One success row: the action's. The saved-notice row's wrapper is gone, not just hidden.
+        expect(after.queryByText('1 expense saved.')).toBeNull();
         expect(JSON.stringify(after.toJSON())).not.toContain('Plan saved');
         // The notice adds nothing once an action exists: the same words with and without it.
         const words = (ui: ReturnType<typeof card>) => ui.queryAllByText(/./).map((node) => node.props.children?.toString());
-        const plain = card({ mode: 'done', savedNotice: false, action, aha: { from: '£33.28', to: '£30.10' }, celebrate: true });
-        expect(words(after)).toContain('1 expense saved.');
+        const plain = card({ mode: 'done', savedNotice: false, action });
         expect(words(after)).toEqual(words(plain));
     });
 
@@ -152,28 +148,22 @@ describe('H3 the first-use card', () => {
 describe('H4 the day-1 aha', () => {
     const action = { kind: 'scan' as const, count: 3, alreadyCounted: 0, balanceAfter: 400, at: '' };
 
-    it('the done state shows the number before and after, and the count', () => {
-        const ui = card({ mode: 'done', action, aha: { from: '£33.28', to: '£30.10' } });
-        expect(ui.getByText('3 expenses saved.')).toBeTruthy();
-        const line = ui.getByTestId('first-use-aha');
-        expect(line.props.accessibilityLabel).toBe('£33.28 → £30.10 a day');
-        expect(ui.getByText('£33.28')).toBeTruthy();
-        expect(ui.getByText('£30.10')).toBeTruthy();
-        // The number line says what changed: the plain sentence would repeat it.
+    it('the done card no longer repeats the number: the ring pulses and the toast says what was logged (owner, 25 Oct)', () => {
+        const ui = card({ mode: 'done', action });
+        expect(ui.queryByTestId('first-use-aha')).toBeNull();
+        expect(ui.queryByText('3 expenses saved.')).toBeNull();
         expect(ui.queryByText('Your plan now includes them.')).toBeNull();
-        // The reminder question still follows, once.
+        // The reminder question still follows, once, as the card's title.
         expect(ui.getByText('Want a reminder to check your money?')).toBeTruthy();
-        expect(ui.getByTestId('first-use-done-check')).toBeTruthy();
     });
 
     it('keeps the history sentence when some rows were already in the balance', () => {
-        const ui = card({ mode: 'done', action: { ...action, alreadyCounted: 1 }, aha: { from: '£33.28', to: '£31.00' } });
-        expect(ui.getByTestId('first-use-aha')).toBeTruthy();
+        const ui = card({ mode: 'done', action: { ...action, alreadyCounted: 1 } });
         expect(ui.getByText('1 were already in your balance. The rest now count in your plan.')).toBeTruthy();
     });
 
     it('says nothing about the number when it did not move', () => {
-        const ui = card({ mode: 'done', action: { ...action, alreadyCounted: 3 }, aha: null });
+        const ui = card({ mode: 'done', action: { ...action, alreadyCounted: 3 } });
         expect(ui.queryByTestId('first-use-aha')).toBeNull();
         expect(ui.getByText('They were already in your balance, so your plan is unchanged.')).toBeTruthy();
     });

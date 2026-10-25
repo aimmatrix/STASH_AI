@@ -74,21 +74,23 @@ describe('Welcome', () => {
     it('shows a labelled example number, never an unlabelled picture', () => {
         const ui = welcome();
         expect(ui.getByText('An example')).toBeTruthy();
-        expect(ui.getByTestId('vnext-welcome-example').props.accessibilityLabel).toBe(`${money(33.28)} a day`);
-        expect(ui.getByText('until your next payday')).toBeTruthy();
+        // The app says the week (owner, 25 Oct): the example is a week of the £33.28 day, with the day as the quiet line.
+        expect(ui.getByTestId('vnext-welcome-example').props.accessibilityLabel).toBe(`${money(232.96)} a week`);
+        expect(ui.getByText(`About ${money(33.28)} a day`)).toBeTruthy();
         expect(ui.queryByTestId('vnext-welcome-shape')).toBeNull();
     });
 
-    it('says "until your next payday" once, under the example number; the lead does not repeat it', () => {
+    it('says the daily average once, under the example number; the lead does not repeat it', () => {
         const ui = welcome();
-        expect(ui.getAllByText(/payday/)).toHaveLength(1);
+        expect(ui.getAllByText(/a day/)).toHaveLength(1);
+        expect(ui.queryByText(/payday/)).toBeNull();
         expect(ui.getByText('A simple plan for your pay, loan or allowance.')).toBeTruthy();
         expect(ui.queryByText(/A simple plan until/)).toBeNull();
     });
 
     it('draws a whole-unit example, with no pence, for a currency that has none', () => {
         const ui = welcome({ currencyCode: 'JPY', currencySymbol: '¥' });
-        expect(ui.getByTestId('vnext-welcome-example').props.accessibilityLabel).toBe(`${formatMoney(3300, '¥', 'en')} a day`);
+        expect(ui.getByTestId('vnext-welcome-example').props.accessibilityLabel).toBe(`${formatMoney(23100, '¥', 'en')} a week`);
     });
 
     it('says the bank is optional always, and the 14-day tick only when the offer is open (days from the server)', () => {
@@ -119,10 +121,10 @@ describe('Welcome', () => {
             padding: 20, alignItems: 'center',
         });
         expect(radius.panel).toBe(20);
-        // The caption, the number and the "until" line are all inside the one card.
+        // The caption, the number and the daily line are all inside the one card.
         expect(within(card).getByText('An example')).toBeTruthy();
         expect(within(card).getByTestId('vnext-welcome-example')).toBeTruthy();
-        expect(within(card).getByText('until your next payday')).toBeTruthy();
+        expect(within(card).getByText(/a day$/)).toBeTruthy();
         // The card's parent is the art area, which centres it vertically (not a bare number floating at the top).
         expect(flat(card.parent!.parent!.props.style)).toMatchObject({ flexGrow: 1, justifyContent: 'center' });
         // The heading and lead stay outside the card.
@@ -475,11 +477,13 @@ describe('Your plan', () => {
             play={play} onSave={jest.fn()} onEditMoney={jest.fn()} onEditDate={jest.fn()} onEditBills={jest.fn()} onHow={jest.fn()} onBack={jest.fn()} />,
     );
 
-    it('centres one hero: a neutral eyebrow, the split number, the two-tone until-line and the bar', () => {
+    it('centres one hero: a neutral eyebrow, the week as the split number, the two-tone daily line and the bar', () => {
         const ui = reveal([rent()]);
-        const eyebrow = ui.getByText('Your daily spending plan');
+        const eyebrow = ui.getByText('You can spend');
         expect(flat(eyebrow.props.style)).toMatchObject({ fontSize: 15, fontWeight: '500', color: textToken.secondary });
-        expect(ui.getByTestId('vnext-hero-amount').props.accessibilityLabel).toBe(`${money(30)} a day`);
+        // £300 over 10 days is £30 a day, £210 a week (owner, 25 Oct: the app says the week).
+        expect(ui.getByTestId('vnext-hero-amount').props.accessibilityLabel).toBe(`${money(210)} a week`);
+        expect(JSON.stringify(ui.toJSON())).toContain(JSON.stringify(`About ${money(30)} a day`));
         expect(ui.getByTestId('vnext-reveal-shape')).toBeTruthy();
     });
 
@@ -543,12 +547,11 @@ describe('Your plan', () => {
         });
     });
 
-    it('never says the daily amount or the day count twice: one hero amount, one days figure', () => {
+    it('never says the daily amount twice: one hero amount (the week), the daily average once, no day count', () => {
         const ui = reveal([rent()]);
         const json = JSON.stringify(ui.toJSON());
-        // "10 days" appears once (the until-line), "About" never.
-        expect(json.match(/10 days/g)).toHaveLength(1);
-        expect(json).not.toContain('About');
+        expect(json.match(/About/g)).toHaveLength(1);
+        expect(json).not.toMatch(/10 days/);
         expect(json).not.toMatch(/a day for/);
     });
 
@@ -583,25 +586,26 @@ describe('Your plan', () => {
         const missing = reveal([], { billsAnswer: null });
         expect(missing.getByText('We only show a number once it can be worked out from what you entered.').props.maxFontSizeMultiplier).toBe(1.5);
         const plan = reveal([rent()]);
-        expect(plan.getByText(/^until /).props.maxFontSizeMultiplier).toBe(1.6);
+        expect(plan.getByText(/^About /).props.maxFontSizeMultiplier).toBe(1.6);
     });
 });
 
 describe('Save summary', () => {
-    it('draws the number the same way as the plan (big pounds, small pence) with the date in the unit', () => {
+    it('draws the week the same way as the plan (big pounds, small pence), with the daily average under it', () => {
         const outcome = vnextOutcome(draftOf([], { billsAnswer: 'none', endDate: addDaysIso(TODAY, 28) }), TODAY);
         const ui = render(<VNextSaveSummary outcome={outcome} endDate={addDaysIso(TODAY, 28)} today={TODAY} language="en" currencySymbol="£" />);
         const label = ui.getByTestId('vnext-save-summary').findByProps({ accessible: true }).props.accessibilityLabel as string;
-        expect(label).toContain(money(17.85));
-        expect(label).toMatch(/a day until/);
+        // £500 over 28 days: £125 a week, about £17.85 a day.
+        expect(label).toContain(money(125));
+        expect(label).toMatch(/a week$/);
+        expect(ui.getByTestId('vnext-save-daily').props.children).toMatch(/^About .* a day · until /);
     });
 
     it('writes the date short, "6 Nov", as the Date and Bills screens do, so the unit stays beside the figure', () => {
         const outcome = vnextOutcome(draftOf([], { billsAnswer: 'none', endDate: addDaysIso(TODAY, 28) }), TODAY);
         const ui = render(<VNextSaveSummary outcome={outcome} endDate="2026-11-06" today={TODAY} language="en" currencySymbol="£" />);
-        expect(ui.getByText('a day until 6 Nov')).toBeTruthy();
+        expect(ui.getByTestId('vnext-save-daily').props.children).toMatch(/until 6 Nov$/);
         expect(ui.queryByText(/November/)).toBeNull();
-        expect(ui.getByTestId('vnext-save-summary').findByProps({ accessible: true }).props.accessibilityLabel).toMatch(/a day until 6 Nov$/);
     });
 
     it('uses the same short date in every state that names one (short by, left until, nothing left)', () => {

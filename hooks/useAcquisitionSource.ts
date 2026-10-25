@@ -14,6 +14,8 @@ import { readAcquisitionAsked, recordAcquisitionSource, skipAcquisitionSource, t
 export interface AcquisitionSourceView {
     /** Draw the row. */
     ask: boolean;
+    /** The question is still open for this account: 'unknown' until the device record is read. */
+    pending: boolean | 'unknown';
     answer: (source: AcquisitionSource) => void;
     skip: () => void;
 }
@@ -48,6 +50,7 @@ export function useAcquisitionSource(userId: string | null | undefined, active: 
         void skipAcquisitionSource(userId);
     }, [userId, settle]);
 
-    const ask = active && !!userId && read?.userId === userId && !read.settled;
-    return { ask, answer, skip };
+    const pending: boolean | 'unknown' = !userId ? false : read?.userId === userId ? !read.settled : 'unknown';
+    const ask = active && pending === true;
+    return { ask, pending, answer, skip };
 }

@@ -81,11 +81,12 @@ test.each([
     ['an older server (no allowance in the answer)', { enforcementEnabled: true, expiredAllowance: null }],
     ['enforcement off (nothing is restricted, so nothing is promised)', { enforcementEnabled: false, expiredAllowance: allowance() }],
     ['no state yet', null],
-])('%s: the original sentence, nothing else', async (_name, state) => {
+])('%s: no allowance sentence, and no generic closing sentence either (the timeline says it)', async (_name, state) => {
     mockState = state;
     await shown();
-    expect(screen.getByText(OFF_SENTENCE)).toBeTruthy();
+    expect(screen.queryByText(OFF_SENTENCE)).toBeNull();
     expect(screen.queryByTestId('access-start-allowance')).toBeNull();
+    expect(screen.getByText('Pro ends. Nothing is charged. Your records stay.')).toBeTruthy();
 });
 
 test('the rest of the notice is untouched: the timeline, the reminder line and the one button', async () => {

@@ -71,9 +71,9 @@ describe('FirstMoneyActionCard', () => {
         expect(ui.queryByTestId('first-use-scan')).toBeNull();
     });
 
-    it('done: the count, what it did, then one quiet reminder question', () => {
+    it('done: no count headline (the toast said it); the history sentence when it matters, then the reminder question', () => {
         const ui = card({ mode: 'done', action: { kind: 'scan', count: 3, alreadyCounted: 3, balanceAfter: 500, at: '' } });
-        expect(ui.getByText('3 expenses saved.')).toBeTruthy();
+        expect(ui.queryByText('3 expenses saved.')).toBeNull();
         expect(ui.getByText('They were already in your balance, so your plan is unchanged.')).toBeTruthy();
         expect(ui.getByText('Want a reminder to check your money?')).toBeTruthy();
         expect(ui.getByTestId('first-use-reminder')).toBeTruthy();
@@ -81,7 +81,7 @@ describe('FirstMoneyActionCard', () => {
 
     it('done: an existing reminder or opt-out is never asked about again', () => {
         const ui = card({ mode: 'done', action: { kind: 'manual', count: 1, alreadyCounted: 0, balanceAfter: null, at: '' }, reminderAsk: 'none' });
-        expect(ui.getByText('1 expense saved.')).toBeTruthy();
+        expect(ui.queryByText('1 expense saved.')).toBeNull();
         expect(ui.queryByText('Want a reminder to check your money?')).toBeNull();
     });
 

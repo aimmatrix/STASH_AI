@@ -10,11 +10,10 @@
  *     before the grant does, so a "Last day" / "1 day left" line could never show: F14);
  *   - the fallback start card OFFERS the days ("Start 14 days of every Pro feature...")
  *     instead of claiming them (F2);
- *   - the ending-soon banner leads with the end ("ends today at 12:00" / "ends tomorrow
- *     at 12:00" in the last 24 h) and one personal line that is left out until the
- *     recap facts are read (F9, F13), shows the real price with both prices at equal
- *     weight (never blank), and escalates its button from outlined to filled in the last
- *     24 hours;
+ *   - the ending-soon banner is one strip (owner, 25 Oct): the end and its time on one
+ *     line ("ends today at 12:00" / "ends tomorrow at 12:00" in the last 24 h, F13), the
+ *     real price in one line with both prices at equal weight (never blank), and a small
+ *     Keep Pro that escalates from outlined to filled in the last 24 hours;
  *   - the rows mirror in right-to-left languages (F18);
  *   - the expired banner says what to do without overstating what is lost.
  */
@@ -171,23 +170,28 @@ describe('P4 the active line', () => {
 describe('P5 the ending-soon banner', () => {
     const ending = (hoursLeft: number) => { mockA = { ...mockA, phase: 'ending_soon', now: END - hoursLeft * H }; };
 
-    it('leads with the end and one personal line from what was recorded', async () => {
-        ending(60);
-        render(<AccessStatusBanner />);
-        await settle();
-        expect(screen.getByText('Your free Pro ends Fri 6 Nov')).toBeTruthy();
-        expect(screen.getByText('at 12:00')).toBeTruthy();
-        expect(screen.getByTestId('access-banner-personal').props.children).toBe("You've logged 23 expenses and set up 4 bills.");
-    });
-
-    it('with the real terms: both prices at equal weight and the cancel line, never a blank', async () => {
+    it('is one strip: the end with its time on one line, the price on one line, a small Keep Pro (owner, 25 Oct)', async () => {
         ending(60);
         mockOffer = { status: 'ready', terms: intro };
         render(<AccessStatusBanner />);
         await settle();
-        const block = screen.getByLabelText(/£3\.99 for your first month, then £6\.99 a month/);
-        expect(block).toBeTruthy();
-        expect(screen.getByText('Cancel any time in your store settings.')).toBeTruthy();
+        expect(screen.getByText('Free Pro ends Fri 6 Nov at 12:00')).toBeTruthy();
+        // No personal line, no cancel line and no recap link on Home: they live on the membership screen and the recap.
+        expect(screen.queryByTestId('access-banner-personal')).toBeNull();
+        expect(screen.queryByText('Cancel any time in your store settings.')).toBeNull();
+        expect(screen.queryByTestId('access-banner-recap')).toBeNull();
+        expect(mockLoadFacts).not.toHaveBeenCalled();
+    });
+
+    it('with the real terms: both prices in one line at equal weight, read out as the full terms, never a blank', async () => {
+        ending(60);
+        mockOffer = { status: 'ready', terms: intro };
+        render(<AccessStatusBanner />);
+        await settle();
+        const line = screen.getByLabelText(/£3\.99 for your first month, then £6\.99 a month/);
+        const prices = line.props.children.filter((part: unknown) => typeof part === 'object');
+        expect(prices.map((p: { props: { children: string } }) => p.props.children)).toEqual(['£3.99', '£6.99']);
+        expect(flat(prices[0])).toEqual(flat(prices[1]));
         expect(screen.queryByText('Nothing is charged unless you choose to subscribe.')).toBeNull();
     });
 
@@ -199,24 +203,22 @@ describe('P5 the ending-soon banner', () => {
         expect(screen.getByText('Nothing is charged unless you choose to subscribe.')).toBeTruthy();
     });
 
-    it('more than 24 hours left: Keep Pro is outlined; the exact time shows', async () => {
+    it('more than 24 hours left: Keep Pro is outlined, 44pt tall, beside the text', async () => {
         ending(60);
         render(<AccessStatusBanner />);
         await settle();
         const cta = flat(screen.getByTestId('access-banner-keep'));
         expect(cta.backgroundColor).toBe('transparent');
         expect(cta.borderWidth).toBe(1.5);
-        expect(cta.minHeight).toBe(48);
-        expect(screen.getByTestId('access-banner-time')).toBeTruthy();
+        expect(cta.minHeight).toBe(44);
     });
 
-    it('24 hours or less: Keep Pro is filled amber and the time line is gone', async () => {
+    it('24 hours or less: Keep Pro is filled amber', async () => {
         ending(20);
         render(<AccessStatusBanner />);
         await settle();
         const cta = flat(screen.getByTestId('access-banner-keep'));
         expect(cta.backgroundColor).toBe('#f59e0b');
-        expect(screen.queryByTestId('access-banner-time')).toBeNull();
     });
 
     // F13: the final day names the time it ends, on the viewer's local calendar days.
@@ -268,51 +270,28 @@ describe('P5 the ending-soon banner', () => {
             expect(screen.getByText('Your free Pro ends tomorrow at 01:30')).toBeTruthy();
         });
 
-        it('with more than 24 hours left it is still the date, with the time on its own line', async () => {
+        it('with more than 24 hours left it is the date and the time, on one line', async () => {
             ending(30);
             render(<AccessStatusBanner />);
             await settle();
-            expect(screen.getByText('Your free Pro ends Fri 6 Nov')).toBeTruthy();
-            expect(screen.getByText('at 12:00')).toBeTruthy();
+            expect(screen.getByText('Free Pro ends Fri 6 Nov at 12:00')).toBeTruthy();
         });
     });
 
-    // F9: no guess before the numbers are read.
-    describe('the personal line (F9)', () => {
-        it('is left out until the recap facts have been read, then says what was recorded', async () => {
-            let release: (v: typeof FACTS) => void = () => {};
-            mockLoadFacts.mockReturnValue(new Promise(resolve => { release = resolve; }));
-            ending(60);
-            render(<AccessStatusBanner />);
-            await settle();
-            expect(screen.getByTestId('access-banner-ending')).toBeTruthy();
-            expect(screen.queryByTestId('access-banner-personal')).toBeNull();
-            expect(screen.queryByText(/set up/)).toBeNull();
-            await act(async () => { release(FACTS); });
-            expect(screen.getByTestId('access-banner-personal').props.children).toBe("You've logged 23 expenses and set up 4 bills.");
-        });
-
-        it('with no bills and nothing logged it says only that the plan is set up, never that bills are', async () => {
-            mockLoadFacts.mockResolvedValue({ ...FACTS, manualExpenses: 0, scannedExpenses: 0, billsSetUp: 0 });
-            ending(60);
-            render(<AccessStatusBanner />);
-            await settle();
-            expect(screen.getByTestId('access-banner-personal').props.children).toBe('Your plan is set up.');
-            expect(screen.queryByText(/bill/)).toBeNull();
-        });
-
-
-    });
-
-    it('Keep Pro opens the membership screen; See my recap is a text link to the recap', async () => {
+    it('Keep Pro opens the membership screen (which links the recap)', async () => {
         ending(60);
         render(<AccessStatusBanner />);
         await settle();
         fireEvent.press(screen.getByTestId('access-banner-keep'));
         expect(mockPush).toHaveBeenLastCalledWith('/access?source=home_banner');
-        fireEvent.press(screen.getByTestId('access-banner-recap'));
-        expect(mockPush).toHaveBeenLastCalledWith('/access/recap');
-        expect(flat(screen.getByTestId('access-banner-recap')).minHeight).toBe(44);
+    });
+
+    it('in Arabic the strip is reversed', async () => {
+        ending(60);
+        mockRtl = true;
+        render(<AccessStatusBanner />);
+        await settle();
+        expect(flat(screen.getByTestId('access-banner-ending')).flexDirection).toBe('row-reverse');
     });
 });
 

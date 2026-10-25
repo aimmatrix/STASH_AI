@@ -10,8 +10,9 @@
  *
  * What it shows, in order: the drawn check (one success haptic), "14 days of
  * Stash Pro, free", one date card with the three dated steps (today, the day
- * the price shows, the end), what is included, one quiet line about what stays
- * free, and the reminder line. One button, "Let's go", which asks the OS for
+ * the price shows, the end), the free weekly allowance when it is on, and the
+ * reminder line. What Pro includes lives on the membership screen (owner,
+ * 25 Oct: calm, the timeline is the story). One button, "Let's go", which asks the OS for
  * notification permission when it is still undecided and then schedules the
  * reminders (D20). No close X on the confirmation (swiping down still
  * dismisses), no fair-use fine print (it lives under Details on the membership
@@ -39,7 +40,6 @@
  * everything the person already set up; Back returns to a stable Home and never
  * replays a start.
  */
-import { Camera, Download, Sparkles } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
@@ -55,7 +55,7 @@ import { formatReminderTime } from '../../components/NotificationPrePrompt';
 import { PlanButton } from '../../components/onboarding/plan/ui/PlanFooter';
 import { useIsRtl } from '../../components/onboarding/plan/ui/useIsRtl';
 import { useReducedMotion } from '../../components/onboarding/plan/ui/useReducedMotion';
-import { accent, border, text as ink } from '../../constants/designTokens';
+import { border, text as ink } from '../../constants/designTokens';
 import { useAccess } from '../../context/accessValue';
 import { useAuth } from '../../context/AuthContext';
 import { allowanceAfterLine } from '../../lib/access/accessAllowance';
@@ -363,11 +363,6 @@ export default function StartAccessScreen() {
         ];
         // The free weekly allowance (D26): promised only when the server says its switch is on and it is enforcing.
         const afterPerWeek = allowancePromise(access.state?.expiredAllowance, access.state?.enforcementEnabled);
-        const included = [
-            { icon: Camera, text: t('Screenshot your bank app to log spending') },
-            { icon: Sparkles, text: t('Ask Stash AI about your money, by chat or call, and get a weekly recap') },
-            { icon: Download, text: t('Plans, bills and goals, and your records to export any time') },
-        ];
         const rtlText = isRtl ? local.rtlText : null;
         const startedActions = (
             <PlanButton title="Let's go" onPress={() => void go()} disabled={going} off={going} />
@@ -399,22 +394,13 @@ export default function StartAccessScreen() {
                         <AccessTimeline rows={rows} testID="access-start-timeline" />
                     </View>
 
-                    <View style={local.list}>
-                        {included.map(({ icon: Icon, text }) => (
-                            <View key={text} style={[local.row, isRtl && local.rowRtl]}>
-                                <View style={local.rowIcon}><Icon size={15} color={accent.base} strokeWidth={2.4} /></View>
-                                <Text style={[local.rowText, rtlText]} translate={false}>{text}</Text>
-                            </View>
-                        ))}
-                    </View>
-
+                    {/* Calm by design (owner, 25 Oct): the dated timeline is the whole story. What Pro includes lives on the
+                        membership screen; the timeline's last row already says nothing is charged and the records stay. */}
                     <View style={local.quiet} testID="access-start-after">
                         {/* With the free weekly allowance on (D26) the sentence promises it, with the server's number. */}
                         {afterPerWeek ? (
                             <Text style={[local.quietText, rtlText]} translate={false} testID="access-start-allowance">{allowanceAfterLine(afterPerWeek)}</Text>
-                        ) : (
-                            <Text style={[local.quietText, rtlText]}>{t('After that, you can still see and export everything. Adding new things needs Stash Pro.')}</Text>
-                        )}
+                        ) : null}
                         {reminderLine ? (
                             <Text style={[local.quietText, rtlText]} translate={false} testID="access-start-reminder">
                                 {fillTokens(t(reminderLine), { '{date}': formatAccessDay(priceAt, lang), '{time}': checkInTime })}
@@ -464,11 +450,6 @@ const local = StyleSheet.create({
     dateLabel: { fontSize: 13, lineHeight: 18, fontWeight: '500', color: ink.secondary },
     dateValue: { marginTop: 2, fontSize: 28, lineHeight: 34, fontWeight: '700', color: ink.bright },
     dateTime: { fontSize: 15, lineHeight: 22, fontWeight: '400', color: ink.secondary },
-    list: { marginTop: 24, gap: 14 },
-    row: { flexDirection: 'row', alignItems: 'center', columnGap: 14 },
-    rowRtl: { flexDirection: 'row-reverse' },
-    rowIcon: { width: 28, height: 28, borderRadius: 14, backgroundColor: accent.washStrong, alignItems: 'center', justifyContent: 'center' },
-    rowText: { flex: 1, fontSize: 15, lineHeight: 22, fontWeight: '400', color: ink.primary },
     quiet: { marginTop: 20, gap: 6 },
     quietText: { fontSize: 14, lineHeight: 20, fontWeight: '400', color: ink.muted },
 });

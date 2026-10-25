@@ -39,7 +39,7 @@ import { ahaNumbers, type AhaNumbers } from '../lib/plan/firstUseAha';
 import { readPlanHome, type PlanHomeMarker } from '../lib/plan/planHome';
 import type { UsePlanWeek } from './usePlanWeek';
 
-/** The task is offered for a week after the plan was saved; a done card stays until it is answered. */
+/** The task is offered for a week after the plan was saved; a done card is drawn on one visit only. */
 export const FIRST_USE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** A day after the plan was saved with nothing done, the morning reminder replaces the task (H5). */
 export const FIRST_USE_MORNING_AFTER_MS = 24 * 60 * 60 * 1000;
@@ -78,6 +78,11 @@ export interface FirstUseView {
     reminderAnswered: ReminderAnswer | null;
     dismiss: () => void;
     answerReminder: (answer: ReminderAnswer) => void;
+    /**
+     * The done card has been drawn. It stays for the rest of this visit and is not drawn on a later
+     * one (owner, 25 Oct: once read, it is space wasted), whether or not its question was answered.
+     */
+    markDoneShown: () => void;
     /** Re-read the device records (after the scanner wrote the first action). */
     reload: () => void;
 }
@@ -112,6 +117,9 @@ export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, l
     const [dismissed, setDismissed] = useState(false);
     // Read once per visit: the notice shows on this visit even after it is cleared on disk.
     const [noticeThisVisit, setNoticeThisVisit] = useState(false);
+    // The done card was first drawn on THIS visit: it stays until Home loses focus, then never again.
+    const [doneThisVisit, setDoneThisVisit] = useState(false);
+    useFocusEffect(useCallback(() => () => { setDoneThisVisit(false); }, []));
     const genRef = useRef(0);
 
     const reload = useCallback(() => {
@@ -290,6 +298,8 @@ export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, l
         if (!inWindow) return false;
         if (hasAction) {
             if (store.dismissedAt || store.reminder) return false;
+            // Read once: drawn on an earlier visit, it is not drawn again.
+            if (store.doneShownAt && !doneThisVisit) return false;
             return reminderAsk === null ? 'unknown' : true;
         }
         if (morning) {
@@ -300,7 +310,7 @@ export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, l
         // The task card hidden on an earlier visit stays hidden when no morning ask can follow it.
         if (store.dismissedAt) return false;
         return true;
-    }, [userId, current, vnext, plan.status, isOnline, answered, dismissed, store.dismissedAt, store.reminder, hasAction, morning, reminderAsk, now]);
+    }, [userId, current, vnext, plan.status, isOnline, answered, dismissed, store.dismissedAt, store.reminder, store.doneShownAt, doneThisVisit, hasAction, morning, reminderAsk, now]);
 
     // Held, not gone (F1): while the free-Pro start owns Home the card reads 'unknown'
     // (not rendered, and Home's other prompts keep waiting behind it) and appears once
@@ -320,6 +330,14 @@ export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, l
         if (userId) void updateFirstUse(userId, { dismissedAt: new Date(now()).toISOString() });
     }, [userId, now]);
 
+    const doneShownAt = store.doneShownAt;
+    const markDoneShown = useCallback(() => {
+        if (!userId || doneShownAt) return;
+        setDoneThisVisit(true);
+        void updateFirstUse(userId, { doneShownAt: new Date(now()).toISOString() })
+            .then((next) => setLoaded((prev) => (prev && prev.userId === userId ? { ...prev, store: next } : prev)));
+    }, [userId, doneShownAt, now]);
+
     const answerReminder = useCallback((answer: ReminderAnswer) => {
         setAnswered(answer === 'not_now' ? null : answer);
         if (answer === 'not_now') setDismissed(true);
@@ -338,6 +356,7 @@ export function useFirstUse({ userId, plan, isOnline, scan, pilotHold = false, l
         reminderAnswered: answered,
         dismiss,
         answerReminder,
+        markDoneShown,
         reload,
     };
 }

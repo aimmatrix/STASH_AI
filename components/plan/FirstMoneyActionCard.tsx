@@ -10,14 +10,16 @@
 //   manual_offline  scanning needs internet; Add expense (filled, below) leads.
 //   manual_no_scans no scans left: Enter an expense, and a quiet way to see
 //                   scan access before choosing any screenshots.
-//   done            "{count} expenses saved." and what that did to the plan
-//                   ("£33.28 → £30.10 a day" when the number moved), then, once,
-//                   one skippable row ("How did you hear about Stash?", chips
-//                   outlined, a quiet Skip), then the reminder: ONE quiet question
-//                   (a daily reminder, or not now), or, when the person already has
-//                   a daily check-in (the start notice sets one at 20:30), one quiet
-//                   line, "Daily check-in at {time} · Change". The last row is the
-//                   quiet link "Add an expense".
+//   done            only what is still open, read once (owner, 25 Oct: the
+//                   "1 expense saved" card stayed on Home for days). The "logged"
+//                   toast and the ring already say the expense counted, so the
+//                   title is the one question: "How did you hear about Stash?"
+//                   (chips outlined, a quiet Skip), then, with no reminder yet,
+//                   whether they want one. Its answer's confirmation is the title
+//                   until the next visit. A scan whose rows were already in the
+//                   balance keeps its one sentence. Shown on one visit only
+//                   (hooks/useFirstUse `markDoneShown`). The last row is the quiet
+//                   link "Add an expense".
 //   morning         the one card that follows a task nobody did (hidden, or a
 //                   day gone by): a morning reminder at a time you can see. It
 //                   OFFERS ("Get a reminder at 8:00 am...") and only says the
@@ -31,16 +33,13 @@
 // morning card's buttons, so every mode has its own expense entry (a button or the quiet
 // "Add an expense" link, all calling onManual) and lib/plan/firstUseCard.ts keeps the list.
 // "Plan saved." heads the card once, on the first visit after onboarding, with
-// the journey's drawn check, and only until there is a first action: from then
-// on the card's one success row is the action ("1 expense saved." with its own
-// check), never two success rows stacked. No haptic here: the Save screen, the
+// the journey's drawn check, and only until there is a first action. No haptic here: the Save screen, the
 // scanner and the log sheet already buzz at the moment of the outcome, and a
 // second buzz on Home would double it.
 
 import { X } from 'lucide-react-native';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { moneyFont } from '../../constants/designTokens';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import type { FirstAction, ReminderAnswer } from '../../lib/plan/firstUse';
 import { ACQUISITION_OPTIONS, type AcquisitionSource } from '../../lib/plan/firstUseSource';
@@ -60,25 +59,16 @@ export interface FirstMoneyActionCardProps {
     reminderAnswered: ReminderAnswer | null;
     /** "8:30 pm", for the confirmation once a reminder is set. */
     reminderTimeLabel: string | null;
-    /** The daily number before and after the first action, already formatted; null when it did not move. */
-    aha?: { from: string; to: string } | null;
-    /** Draw the done state's check now (the action was just saved); later visits show it still. */
-    celebrate?: boolean;
     /** "8:00 am": the morning card's visible time. */
     morningTimeLabel?: string;
     /** A reminder is being scheduled: the button says so and waits. */
     reminderBusy?: boolean;
-    /**
-     * "8:30 pm": the time of the person's existing daily check-in. With reminderAsk 'none' the done state
-     * shows it as one quiet line with a Change link instead of asking about a reminder.
-     */
-    checkInTimeLabel?: string | null;
-    /** Change opens the reminder sheet at that time. */
-    onChangeCheckIn?: () => void;
     /** "How did you hear about Stash?": draw the one-time row (done state only). */
     sourceAsk?: boolean;
     onSource?: (source: AcquisitionSource) => void;
     onSourceSkip?: () => void;
+    /** The done card has been drawn: it is read once and gone on the next visit (hooks/useFirstUse). */
+    onDoneShown?: () => void;
     onScan: () => void;
     onManual: () => void;
     onSeeScanAccess: () => void;
@@ -100,32 +90,34 @@ function actionLine(action: FirstAction): string {
     return translateUiString(action.count === 1 ? 'Your plan now includes it.' : 'Your plan now includes them.');
 }
 
-/** "£33.28 → £30.10 a day": the template decides the order (and the arrow's direction in Arabic). */
-function AhaLine({ from, to }: { from: string; to: string }) {
-    const template = translateUiString('{from} → {to} a day');
-    const spoken = fillTokens(template, { '{from}': from, '{to}': to });
-    return (
-        <Text style={styles.aha} translate={false} accessibilityLabel={spoken} testID="first-use-aha">
-            {template.split(/(\{from\}|\{to\})/).map((part, i) => (
-                part === '{from}' ? <Text key={i} style={styles.ahaFrom} translate={false}>{from}</Text>
-                    : part === '{to}' ? <Text key={i} style={styles.ahaTo} translate={false}>{to}</Text>
-                        : part
-            ))}
-        </Text>
-    );
-}
-
 export function FirstMoneyActionCard({
     mode, savedNotice, action, freeScansLabel, reminderAsk, reminderAnswered, reminderTimeLabel,
-    aha = null, celebrate = false, morningTimeLabel = '', reminderBusy = false,
-    checkInTimeLabel = null, onChangeCheckIn, sourceAsk = false, onSource, onSourceSkip,
+    morningTimeLabel = '', reminderBusy = false, sourceAsk = false, onSource, onSourceSkip, onDoneShown,
     onScan, onManual, onSeeScanAccess, onSetReminder, onReminderNotNow, onOpenSettings, onDismiss,
 }: FirstMoneyActionCardProps) {
     const done = mode === 'done' && action !== null;
     // Once a first action exists its row is the success; "Plan saved." only shows before any action.
     const showSaved = savedNotice && action === null;
+    // The done card only asks (owner, 25 Oct: a card that only confirms is space wasted once read). The
+    // toast and the ring already said the expense was saved, so its title is the one open question:
+    // where they heard about Stash, then whether they want a reminder, then the answer's confirmation.
+    const doneAsk = !done ? null
+        : sourceAsk && onSource ? 'source'
+            : reminderAnswered ? null
+                : reminderAsk === 'ask' ? 'reminder'
+                    : reminderAsk === 'settings' ? 'settings' : null;
+    const showDone = done;
+    useEffect(() => {
+        if (showDone) onDoneShown?.();
+    }, [showDone, onDoneShown]);
     const title = done
-        ? fillTokens(translateUiString(action.count === 1 ? '{count} expense saved.' : '{count} expenses saved.'), { '{count}': String(action.count) })
+        ? doneAsk === 'source' ? translateUiString('How did you hear about Stash?')
+            : doneAsk === 'reminder' ? translateUiString('Want a reminder to check your money?')
+                : doneAsk === 'settings' ? translateUiString('Want a reminder? Notifications are off for Stash. Turn them on in Settings first.')
+                    : reminderAnswered === 'set'
+                        ? (reminderTimeLabel ? fillTokens(translateUiString('Reminder set for {time}.'), { '{time}': reminderTimeLabel }) : translateUiString('Reminder set.'))
+                        : reminderAnswered === 'denied' ? translateUiString('Notifications are off for Stash, so no reminder was set.')
+                            : actionLine(action)
         // The outcome, not the button's words again: the button below already says "Scan bank screenshot".
         : mode === 'scan' || mode === 'checking'
             ? translateUiString('Keep your number true')
@@ -144,8 +136,8 @@ export function FirstMoneyActionCard({
                         </View>
                     ) : null}
                     <View style={styles.titleRow}>
-                        {done ? <DrawnCheck size={20} animate={celebrate} testID="first-use-done-check" /> : null}
-                        <Text style={[styles.title, styles.titleText]} translate={false} accessibilityRole="header">{title}</Text>
+                        <Text style={[done ? styles.askTitle : styles.title, styles.titleText]} translate={false} accessibilityRole="header"
+                            testID={!done ? undefined : doneAsk === null && reminderAnswered === 'set' ? 'first-use-reminder-set' : 'first-use-done-title'}>{title}</Text>
                     </View>
                 </View>
                 <Pressable
@@ -248,13 +240,12 @@ export function FirstMoneyActionCard({
 
             {mode === 'done' && action ? (
                 <>
-                    {aha ? <AhaLine from={aha.from} to={aha.to} /> : null}
-                    {/* The number line says what changed; the sentence stays for history that did not move it. */}
-                    {!aha || action.alreadyCounted > 0 ? <Text style={styles.detail} translate={false}>{actionLine(action)}</Text> : null}
+                    {/* History a scan found already in the balance did not move the number: the one case that needs a sentence. */}
+                    {doneAsk !== null && action.kind === 'scan' && action.alreadyCounted > 0
+                        ? <Text style={styles.detail} translate={false}>{actionLine(action)}</Text> : null}
                     {/* One skippable question, once (lib/plan/firstUseSource.ts). The chips are outlined: the card has no filled button here. */}
-                    {sourceAsk && onSource ? (
+                    {doneAsk === 'source' && onSource ? (
                         <View style={styles.ask} testID="first-use-source">
-                            <Text style={styles.askText}>How did you hear about Stash?</Text>
                             <View style={styles.chips} testID="first-use-source-chips">
                                 {ACQUISITION_OPTIONS.map(({ source, label }) => (
                                     <Pressable
@@ -277,22 +268,12 @@ export function FirstMoneyActionCard({
                             </View>
                         </View>
                     ) : null}
-                    {reminderAnswered === 'set' ? (
-                        <Text style={styles.confirm} translate={false} testID="first-use-reminder-set">
-                            {reminderTimeLabel
-                                ? fillTokens(translateUiString('Reminder set for {time}.'), { '{time}': reminderTimeLabel })
-                                : translateUiString('Reminder set.')}
-                        </Text>
-                    ) : reminderAnswered === 'denied' ? (
-                        <>
-                            <Text style={styles.detail}>Notifications are off for Stash, so no reminder was set.</Text>
-                            <Pressable ph-label="first-use.reminder-settings" onPress={onOpenSettings} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Open Settings">
-                                <Text style={styles.quietText}>Open Settings</Text>
-                            </Pressable>
-                        </>
-                    ) : reminderAsk === 'ask' ? (
+                    {doneAsk === null && reminderAnswered === 'denied' ? (
+                        <Pressable ph-label="first-use.reminder-settings" onPress={onOpenSettings} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Open Settings">
+                            <Text style={styles.quietText}>Open Settings</Text>
+                        </Pressable>
+                    ) : doneAsk === 'reminder' ? (
                         <View style={styles.ask}>
-                            <Text style={styles.askText}>Want a reminder to check your money?</Text>
                             <View style={styles.row}>
                                 <Pressable ph-label="first-use.reminder" onPress={onSetReminder} style={styles.outlined} accessibilityRole="button" accessibilityLabel="Set a reminder" testID="first-use-reminder">
                                     <Text style={styles.outlinedText}>Set a reminder</Text>
@@ -302,9 +283,8 @@ export function FirstMoneyActionCard({
                                 </Pressable>
                             </View>
                         </View>
-                    ) : reminderAsk === 'settings' ? (
+                    ) : doneAsk === 'settings' ? (
                         <View style={styles.ask}>
-                            <Text style={styles.askText}>Want a reminder? Notifications are off for Stash. Turn them on in Settings first.</Text>
                             <View style={styles.row}>
                                 <Pressable ph-label="first-use.reminder-settings" onPress={onOpenSettings} style={styles.outlined} accessibilityRole="button" accessibilityLabel="Open Settings">
                                     <Text style={styles.outlinedText}>Open Settings</Text>
@@ -313,17 +293,6 @@ export function FirstMoneyActionCard({
                                     <Text style={styles.quietText}>Not now</Text>
                                 </Pressable>
                             </View>
-                        </View>
-                    ) : reminderAsk === 'none' && checkInTimeLabel && onChangeCheckIn ? (
-                        // A daily check-in already exists (the start notice sets one at 20:30): nothing to ask, one quiet line.
-                        <View style={styles.checkIn} testID="first-use-check-in">
-                            <Text style={styles.checkInText} translate={false}>
-                                {fillTokens(translateUiString('Daily check-in at {time}'), { '{time}': checkInTimeLabel })}
-                            </Text>
-                            <Text style={styles.checkInText} translate={false} importantForAccessibility="no" accessibilityElementsHidden>·</Text>
-                            <Pressable ph-label="first-use.check-in-change" onPress={onChangeCheckIn} style={styles.quiet} accessibilityRole="button" accessibilityLabel="Change daily check-in time" testID="first-use-check-in-change">
-                                <Text style={styles.quietText}>Change</Text>
-                            </Pressable>
                         </View>
                     ) : null}
                 </>
@@ -353,9 +322,8 @@ const styles = StyleSheet.create({
     titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     titleText: { flexShrink: 1 },
     title: { color: QUIET.text, fontSize: 19, lineHeight: 25, fontFamily: 'Inter_700Bold' },
-    aha: { color: QUIET.muted, fontSize: 15, lineHeight: 22, fontFamily: 'Inter_500Medium' },
-    ahaFrom: { color: QUIET.muted, fontFamily: moneyFont, fontSize: 17, lineHeight: 24 },
-    ahaTo: { color: QUIET.text, fontFamily: moneyFont, fontSize: 17, lineHeight: 24 },
+    // The done card's title is its one question, set as a question rather than a headline.
+    askTitle: { color: QUIET.text, fontSize: 16, lineHeight: 22, fontFamily: 'Inter_600SemiBold' },
     dismiss: { width: 44, height: 44, marginTop: -12, marginRight: -12, alignItems: 'center', justifyContent: 'center' },
     detail: { color: QUIET.muted, fontSize: 15, lineHeight: 22, fontFamily: 'Inter_400Regular' },
     meta: { color: QUIET.accentText, fontSize: 13, lineHeight: 18, fontFamily: 'Inter_500Medium' },
@@ -374,8 +342,7 @@ const styles = StyleSheet.create({
     // The flow's quiet link (green, no underline): the same words and weight as the sign-up screens' links.
     quietText: { color: QUIET.accentText, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_600SemiBold' },
     busy: { opacity: 0.6 },
-    ask: { marginTop: 6, gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(148,163,184,0.2)', paddingTop: 10 },
-    askText: { color: QUIET.text, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_500Medium' },
+    ask: { marginTop: 2, gap: 8 },
     row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 },
     chips: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
     // An outlined chip, never filled: the card keeps one filled button rule. 44pt tall, a real button.
@@ -384,8 +351,6 @@ const styles = StyleSheet.create({
         alignItems: 'center', justifyContent: 'center',
     },
     chipText: { color: QUIET.accentText, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_600SemiBold' },
-    checkIn: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8 },
-    checkInText: { color: QUIET.muted, fontSize: 14, lineHeight: 20, fontFamily: 'Inter_500Medium' },
 });
 
 export default FirstMoneyActionCard;

@@ -150,7 +150,7 @@ describe('the rule (lib/plan/firstUseCard.ts)', () => {
             ['done', 'a reminder set', { reminderAnswered: 'set', reminderTimeLabel: '9:00 pm' }],
             ['done', 'notifications refused', { reminderAnswered: 'denied' }],
             ['done', 'notifications off', { reminderAsk: 'settings' }],
-            ['done', 'the daily check-in line', { reminderAsk: 'none', checkInTimeLabel: '8:30 pm', onChangeCheckIn: jest.fn(), sourceAsk: true, onSource: jest.fn(), onSourceSkip: jest.fn() }],
+            ['done', 'a check-in already set, the source still asked', { reminderAsk: 'none', sourceAsk: true, onSource: jest.fn(), onSourceSkip: jest.fn() }],
             ['done', 'nothing left to ask', { reminderAsk: 'none' }],
         ];
         for (const [mode, name, over] of states) {
@@ -177,16 +177,16 @@ describe('the rule (lib/plan/firstUseCard.ts)', () => {
         }
     });
 
-    it('S1: in the done state the link comes after the source chips row and the reminder line', () => {
-        const ui = cardFor('done', { reminderAsk: 'ask', sourceAsk: true, onSource: jest.fn(), onSourceSkip: jest.fn() });
-        const json = JSON.stringify(ui.toJSON());
-        const at = (testID: string) => json.indexOf(`"testID":"${testID}"`);
-        expect(at('first-use-source-chips')).toBeGreaterThan(-1);
-        expect(at('first-use-reminder')).toBeGreaterThan(at('first-use-source-chips'));
-        expect(at('first-use-manual')).toBeGreaterThan(at('first-use-reminder'));
-        const checkIn = cardFor('done', { reminderAsk: 'none', checkInTimeLabel: '8:30 pm', onChangeCheckIn: jest.fn() });
-        const checkInJson = JSON.stringify(checkIn.toJSON());
-        expect(checkInJson.indexOf('"testID":"first-use-manual"')).toBeGreaterThan(checkInJson.indexOf('"testID":"first-use-check-in-change"'));
+    it('S1: in the done state the link comes last, after the one question the card asks', () => {
+        const source = cardFor('done', { reminderAsk: 'ask', sourceAsk: true, onSource: jest.fn(), onSourceSkip: jest.fn() });
+        const sourceJson = JSON.stringify(source.toJSON());
+        const at = (json: string, testID: string) => json.indexOf(`"testID":"${testID}"`);
+        expect(at(sourceJson, 'first-use-source-chips')).toBeGreaterThan(-1);
+        expect(at(sourceJson, 'first-use-manual')).toBeGreaterThan(at(sourceJson, 'first-use-source-chips'));
+        const reminder = cardFor('done', { reminderAsk: 'ask' });
+        const reminderJson = JSON.stringify(reminder.toJSON());
+        expect(at(reminderJson, 'first-use-reminder')).toBeGreaterThan(-1);
+        expect(at(reminderJson, 'first-use-manual')).toBeGreaterThan(at(reminderJson, 'first-use-reminder'));
     });
 
     it('S1: every mode\'s entry opens the same expense form from Home (one handler, no mode-specific copy of it)', () => {
@@ -286,8 +286,8 @@ describe('every mode of the card and the button (decided by the same rule)', () 
 
 describe('Home wires it, and keeps room for the last card', () => {
     it('draws the card and the button from the one rule, and the offline screen\'s button is always there', () => {
-        expect(HOME).toContain("import { firstUseCardRenders } from '../../lib/plan/firstUseCard';");
-        expect(HOME).toMatch(/const firstUseCardShown = firstUseCardRenders\(\{\s*editMode, unavailableOnly, firstUseEligible: firstUse\.eligible, focusedHome, slotWinner,\s*\}\);/);
+        expect(HOME).toContain("import { doneCardEligibility, firstUseCardRenders } from '../../lib/plan/firstUseCard';");
+        expect(HOME).toMatch(/const firstUseCardShown = firstUseCardRenders\(\{\s*editMode, unavailableOnly, firstUseEligible, focusedHome, slotWinner,\s*\}\);/);
         expect(HOME).toContain('const firstUseCardMode = firstUseCardShown ? firstUse.mode : null;');
         expect(HOME).toMatch(/const firstUseCardElement = firstUseCardShown \? \(\s*<FirstMoneyActionCard/);
         expect(HOME).toContain('<HomeAddExpenseFab editMode={editMode} firstUseCardMode={firstUseCardMode} onPress={handleOpenBottomSheet} />');

@@ -33,7 +33,7 @@
  * bought until the person taps again.
  */
 import { router, useLocalSearchParams, type Href } from 'expo-router';
-import { ChevronLeft, ChevronRight, Check, Download, Eye, Lock, Plus, Settings, Sparkles, Target } from 'lucide-react-native';
+import { Camera, ChevronLeft, ChevronRight, Check, Download, Eye, Lock, Plus, Settings, Sparkles, Target } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -137,7 +137,8 @@ export default function AccessScreen() {
 
     const { grant: accessGrant, phase: accessPhase, serverNow } = access;
     useEffect(() => {
-        if (!user?.id || !accessGrant || (accessPhase !== 'expired' && accessPhase !== 'ending_soon')) return;
+        // Only the expired screen shows "What you built"; in the last 3 days the person's numbers are the recap's.
+        if (!user?.id || !accessGrant || accessPhase !== 'expired') return;
         let cancelled = false;
         void loadAccessRecapFacts(user.id, accessGrant, serverNow()).then(f => {
             if (!cancelled) setRecap(buildAccessRecap(f));
@@ -358,10 +359,20 @@ export default function AccessScreen() {
                     </>
                 )}
 
-                {recap && (expired || access.phase === 'ending_soon') ? (
+                {/* What Pro includes, while it is theirs (moved here from the start notice, which stays calm). The
+                    person's own numbers are the recap's; this screen is about the membership. */}
+                {access.phase === 'active' || access.phase === 'ending_soon' ? (
+                    <View style={[base.card, local.lists]} testID="access-included">
+                        <IncludedRow icon={Camera} label={t('Screenshot your bank app to log spending')} />
+                        <IncludedRow icon={Sparkles} label={t('Ask Stash AI about your money, by chat or call, and get a weekly recap')} />
+                        <IncludedRow icon={Target} label={t('Plans, bills and goals, and your records to export any time')} />
+                    </View>
+                ) : null}
+
+                {recap && expired ? (
                     recap.stats.length > 0 ? (
                         <View testID="access-week-summary">
-                            <Text style={[base.afterLabel, local.sectionLabel]}>{expired ? t('What you built') : t('So far')}</Text>
+                            <Text style={[base.afterLabel, local.sectionLabel]}>{t('What you built')}</Text>
                             <View style={[local.tiles, stacked && local.tilesStacked]}>
                                 {recap.stats.map(stat => (
                                     <View key={stat.key} style={[local.tile, stacked && local.tileStacked]} testID={`access-stat-${stat.key}`}
@@ -490,6 +501,17 @@ function FreeRow({ icon: Icon, label, testID }: { icon: React.ComponentType<{ si
             <Icon size={16} color={ink.secondary} strokeWidth={2.2} />
             <Text style={[local.listText, isRtl && local.textRtl]} translate={false}>{label}</Text>
             <Check size={16} color={accent.light} strokeWidth={2.6} />
+        </View>
+    );
+}
+
+/** A thing Pro includes, while the person has it: the icon in green, no mark (nothing is locked or merely free). */
+function IncludedRow({ icon: Icon, label }: { icon: React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>; label: string }) {
+    const isRtl = useIsRtl();
+    return (
+        <View style={[local.listRow, isRtl && local.rowRtl]}>
+            <Icon size={16} color={accent.light} strokeWidth={2.2} />
+            <Text style={[local.listText, isRtl && local.textRtl]} translate={false}>{label}</Text>
         </View>
     );
 }

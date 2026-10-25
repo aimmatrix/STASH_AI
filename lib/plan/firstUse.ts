@@ -56,6 +56,8 @@ export interface FirstUseState {
     firstAction?: FirstAction;
     reminder?: ReminderAnswer;
     dismissedAt?: string;
+    /** When the done card was first drawn (ISO). It is read once: a later visit does not draw it again. */
+    doneShownAt?: string;
 }
 
 export async function readFirstUse(userId: string): Promise<FirstUseState> {
@@ -69,6 +71,7 @@ export async function readFirstUse(userId: string): Promise<FirstUseState> {
         if (parsed.savedNoticePending === true) state.savedNoticePending = true;
         if (typeof parsed.homeSeenAt === 'string') state.homeSeenAt = parsed.homeSeenAt;
         if (typeof parsed.dismissedAt === 'string') state.dismissedAt = parsed.dismissedAt;
+        if (typeof parsed.doneShownAt === 'string') state.doneShownAt = parsed.doneShownAt;
         if (typeof parsed.dailyBefore === 'number' && Number.isFinite(parsed.dailyBefore) && parsed.dailyBefore >= 0) state.dailyBefore = parsed.dailyBefore;
         if (typeof parsed.dailyBeforeAt === 'string' && Number.isFinite(Date.parse(parsed.dailyBeforeAt))) state.dailyBeforeAt = parsed.dailyBeforeAt;
         if (parsed.reminder === 'set' || parsed.reminder === 'not_now' || parsed.reminder === 'denied') state.reminder = parsed.reminder;

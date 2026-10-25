@@ -4,7 +4,9 @@
  * The free-Pro recap (app/access/recap.tsx; P7, D22): from day 7 until the last
  * three days it is the "first week" recap — what the person has set up so far, no
  * price, no decision. From 72 hours before the end it is the final recap, which
- * sits next to the first price and leads to the decision.
+ * sits next to the first price and leads to the decision. Both lead with the
+ * person's own numbers (owner, 25 Oct): how their logged spending compares with
+ * their plan (only when under), then their counts.
  */
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
@@ -46,10 +48,16 @@ const mockOfferActive: boolean[] = [];
 jest.mock('../hooks/useAccessOffer', () => ({
     useAccessOffer: (_exp: unknown, active: boolean) => { mockOfferActive.push(active); return { status: 'ready', terms: mockIntro }; },
 }));
+let mockFacts = { manualExpenses: 5, scannedExpenses: 0, statementRows: 0, billsSetUp: 2, goalsCreated: 0, planSaved: true };
+let mockSpend: unknown = null;
 jest.mock('../lib/access/accessRecap', () => ({
     ...jest.requireActual('../lib/access/accessRecap'),
-    loadAccessRecapFacts: async () => ({ manualExpenses: 5, scannedExpenses: 0, statementRows: 0, billsSetUp: 2, goalsCreated: 0, planSaved: true }),
+    loadAccessRecapFacts: async () => mockFacts,
+    loadPlanSpendSince: async () => mockSpend,
 }));
+// The plan the recap compares spending with: none by default (an account without the onboarding plan).
+let mockPlan: Record<string, unknown> = { status: 'none' };
+jest.mock('../hooks/usePlanWeek', () => ({ usePlanWeek: () => mockPlan }));
 
 import AccessRecapScreen from '../app/access/recap';
 
@@ -59,6 +67,9 @@ beforeEach(() => {
     jest.clearAllMocks();
     mockOfferActive.length = 0;
     mockA = { phase: 'active', now: mockStart + 8 * 86_400_000, hasGrant: true };
+    mockFacts = { manualExpenses: 5, scannedExpenses: 0, statementRows: 0, billsSetUp: 2, goalsCreated: 0, planSaved: true };
+    mockSpend = null;
+    mockPlan = { status: 'none' };
 });
 
 describe('first week (day 7 until the last 3 days)', () => {
@@ -66,8 +77,11 @@ describe('first week (day 7 until the last 3 days)', () => {
         render(<AccessRecapScreen />);
         await ready();
         expect(screen.getByText('Your first week with Stash')).toBeTruthy();
-        expect(screen.getByText('You made your spending plan.')).toBeTruthy();
-        expect(screen.getByText('You logged 5 expenses.')).toBeTruthy();
+        // Their own counts, one per row (owner, 25 Oct: personal numbers), never an estimate.
+        expect(screen.getByTestId('access-recap-stat-expenses').props.accessibilityLabel).toBe('Expenses saved: 5');
+        expect(screen.getByTestId('access-recap-stat-bills').props.accessibilityLabel).toBe('Bills set up: 2');
+        expect(screen.queryByTestId('access-recap-stat-goals')).toBeNull();
+        expect(screen.queryByTestId('access-recap-under')).toBeNull();
         expect(screen.queryByText('To keep Pro')).toBeNull();
         expect(screen.queryByText('See how to keep Pro')).toBeNull();
         expect(screen.queryByText(/£/)).toBeNull();
@@ -95,6 +109,45 @@ describe('the final recap (the last 3 days)', () => {
         render(<AccessRecapScreen />);
         await ready();
         expect(screen.getByText(/Your free Pro ended .*\. No payment was taken\./)).toBeTruthy();
+    });
+});
+
+describe('their own numbers', () => {
+    const NOW = mockStart + 11 * 86_400_000 + 3_600_000;
+    beforeEach(() => {
+        jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'queueMicrotask'] });
+        mockA = { phase: 'ending_soon', now: NOW, hasGrant: true };
+        // Saved 11 days ago: £900 over 18 days (£50 a day); £387.36 left over the 7 days to go.
+        mockPlan = { status: 'ready', left: 387.36, days: 7, savedAt: new Date(mockStart).toISOString(), currencySymbol: '£' };
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('says how much less than the plan they spent, going by what they logged, and the days they logged', async () => {
+        mockSpend = { before: 512.64, today: 0, count: 9, days: 8 };
+        mockFacts = { ...mockFacts, manualExpenses: 9, billsSetUp: 0 };
+        render(<AccessRecapScreen />);
+        await ready();
+        const under = screen.getByTestId('access-recap-under');
+        expect(under.props.accessibilityLabel).toMatch(/^You've spent .*37\.36.* less than your plan allowed\. Going by the spending you logged\.$/);
+        expect(screen.getByTestId('access-recap-stat-expenses').props.accessibilityLabel).toBe('Expenses saved: 9');
+        expect(screen.getByTestId('access-recap-stat-days').props.accessibilityLabel).toBe('Days you logged spending: 8 of 12');
+    });
+
+    it('says nothing about the plan when they spent more than it allowed', async () => {
+        mockSpend = { before: 700, today: 0, count: 9, days: 8 };
+        render(<AccessRecapScreen />);
+        await ready();
+        expect(screen.queryByTestId('access-recap-under')).toBeNull();
+        expect(screen.getByTestId('access-recap-stat-expenses')).toBeTruthy();
+    });
+
+    it('with nothing countable it falls back to what was set up, and says so plainly', async () => {
+        mockFacts = { manualExpenses: 0, scannedExpenses: 0, statementRows: 0, billsSetUp: 0, goalsCreated: 0, planSaved: true };
+        mockSpend = { before: 0, today: 0, count: 0, days: 0 };
+        render(<AccessRecapScreen />);
+        await ready();
+        expect(screen.queryByTestId('access-recap-stats')).toBeNull();
+        expect(screen.getByText('You made your spending plan.')).toBeTruthy();
     });
 });
 

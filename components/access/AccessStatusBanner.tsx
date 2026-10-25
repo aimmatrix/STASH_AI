@@ -17,12 +17,13 @@
  *                           price. (The active phase only exists more than 72 h
  *                           before the end, so the line is always "n days left":
  *                           the last days belong to the ending-soon banner.)
- *   ending soon (last 3 d)  amber: the end ("ends Fri 6 Nov", and in the final 24 h
- *                           "ends today at 12:00" / "ends tomorrow at 12:00"), the
- *                           personal line from the recap (none until it has been
- *                           read), the real store price with both prices at equal
- *                           weight, "Keep Pro" (outlined until the last 24 h, then
- *                           filled), "See my recap"
+ *   ending soon (last 3 d)  one amber strip (owner, 25 Oct: the card was too big for
+ *                           Home): the end ("Free Pro ends Mon 9 Nov at 10:40", and in
+ *                           the final 24 h "ends today at 12:00" / "ends tomorrow at
+ *                           12:00"), the real store price in one line with both
+ *                           prices at equal weight, and a small "Keep Pro" (outlined
+ *                           until the last 24 h, then filled). The person's own
+ *                           numbers live in the recap, which the membership screen links
  *   expired                 amber, "No payment was taken", "Add new things with Pro".
  *                           With the free weekly allowance on (D26) the body says what is
  *                           still free ("You can still add 5 expenses a week for free."), or
@@ -38,7 +39,6 @@ import { StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { accent, radius, text as ink } from '../../constants/designTokens';
 import { useAccess } from '../../context/accessValue';
-import { useAuth } from '../../context/AuthContext';
 import { useAccessOffer } from '../../hooks/useAccessOffer';
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import {
@@ -48,16 +48,14 @@ import {
     formatAccessDay,
     formatAccessTime,
     grantDays,
-    isAccessRecapOpen,
     isLastDay,
 } from '../../lib/access/accessPolicy';
 import { allowanceBannerLine } from '../../lib/access/accessAllowance';
-import { accessPersonalLine, loadAccessRecapFacts, type AccessRecapFacts } from '../../lib/access/accessRecap';
 import { fillTokens, getActiveTranslationLanguage, translateUiString as t } from '../../lib/i18n/translationStore';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { AMBER_BORDER, AMBER_WASH } from './accessStyles';
-import { AccessPriceBlock } from './AccessPriceBlock';
+import { AccessPriceLine } from './AccessPriceBlock';
 import { AccessProgressRing } from './AccessRing';
 import { AMBER_LINE, AMBER_TEXT } from '../onboarding/plan/ui/Alert';
 import { useIsRtl } from '../onboarding/plan/ui/useIsRtl';
@@ -95,13 +93,11 @@ export function activeLineParts(daysLeft: number, date: string): { template: str
 
 export function AccessStatusBanner() {
     const access = useAccess();
-    const { user } = useAuth();
     const reduceMotion = useReducedMotion();
     const isRtl = useIsRtl();
     const { phase, grant } = access;
     // The price is read from the store only once it may be shown (D16).
     const offer = useAccessOffer(access.state?.experiment ?? null, phase === 'ending_soon');
-    const [facts, setFacts] = useState<AccessRecapFacts | null>(null);
 
     // The automatic start is expected: hold the green card back, but never forever.
     const armedPhase = phase === 'eligible' || phase === 'not_started';
@@ -111,17 +107,6 @@ export function AccessStatusBanner() {
         const timer = setTimeout(() => setStalled(true), START_CARD_GRACE_MS);
         return () => clearTimeout(timer);
     }, [armedPhase]);
-
-    // The personal line of the ending-soon banner: what the person did in the window.
-    const userId = user?.id;
-    const grantId = grant?.id;
-    useEffect(() => {
-        if (phase !== 'ending_soon' || !userId || !grant) return;
-        let cancelled = false;
-        void loadAccessRecapFacts(userId, grant, access.serverNow()).then(f => { if (!cancelled) setFacts(f); });
-        return () => { cancelled = true; };
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- the window is the grant; the clock only trims its end
-    }, [phase, userId, grantId]);
 
     if (armedPhase) {
         if (!access.startFailed && !stalled) return null;
@@ -168,40 +153,35 @@ export function AccessStatusBanner() {
 
     if (phase === 'ending_soon' && grant) {
         const now = access.serverNow();
-        const recapOpen = isAccessRecapOpen(grant, now);
         const lastDay = isLastDay(grant, now);
         const terms = offer.status === 'ready' ? offer.terms : null;
-        // Nothing until the recap facts have been read: a guess ("your bills are set up") is worse than a missing line.
-        const personal = accessPersonalLine(facts);
         const endTime = formatAccessTime(grant.endsAt, locale());
-        // In the final 24 h the exact end time is the point ("ends today at 12:00" / "ends tomorrow at 12:00",
-        // local calendar days). Before that the date is, with the time on a line of its own.
+        // One strip, not a card (owner, 25 Oct): the end, the price in one line, and Keep Pro. The person's own
+        // numbers, how to cancel and the recap live one tap away (the membership screen links the recap). In the
+        // final 24 h the day becomes "today" / "tomorrow" (local calendar days).
         const title = lastDay
             ? fillTokens(
                 t(calendarDaysBetween(new Date(now), new Date(grant.endsAt)) <= 0 ? 'Your free Pro ends today at {time}' : 'Your free Pro ends tomorrow at {time}'),
                 { '{time}': endTime },
             )
-            : fillTokens(t('Your free Pro ends {date}'), { '{date}': formatAccessDay(grant.endsAt, locale()) });
+            : fillTokens(t('Free Pro ends {date} at {time}'), { '{date}': formatAccessDay(grant.endsAt, locale()), '{time}': endTime });
         return (
-            <Animated.View entering={reduceMotion ? undefined : FadeInDown.duration(240)} style={[styles.card, styles.amber]} testID="access-banner-ending">
-                <Text style={[styles.endingTitle, { color: AMBER_TEXT }]} accessibilityRole="header" translate={false} maxFontSizeMultiplier={1.6}>
-                    {title}
-                </Text>
-                {!lastDay ? (
-                    <Text style={styles.endingTime} translate={false} testID="access-banner-time">
-                        {fillTokens(t('at {time}'), { '{time}': endTime })}
+            <Animated.View entering={reduceMotion ? undefined : FadeInDown.duration(240)}
+                style={[styles.strip, styles.amber, isRtl && styles.stripRtl]} testID="access-banner-ending">
+                <View style={styles.stripText}>
+                    <Text style={[styles.stripTitle, { color: AMBER_TEXT }, isRtl && styles.quietTextRtl]} accessibilityRole="header"
+                        translate={false} maxFontSizeMultiplier={1.6}>
+                        {title}
                     </Text>
-                ) : null}
-                {personal ? <Text style={styles.personal} translate={false} testID="access-banner-personal">{personal}</Text> : null}
-                <View style={styles.priceWrap} testID="access-banner-terms">
-                    {terms ? (
-                        <>
-                            <AccessPriceBlock terms={terms} />
-                            <Text style={styles.fine}>{t('Cancel any time in your store settings.')}</Text>
-                        </>
-                    ) : (
-                        <Text style={styles.body}>{t('Nothing is charged unless you choose to subscribe.')}</Text>
-                    )}
+                    <View testID="access-banner-terms">
+                        {terms ? (
+                            <AccessPriceLine terms={terms} style={isRtl ? styles.quietTextRtl : undefined} />
+                        ) : (
+                            <Text style={[styles.stripBody, isRtl && styles.quietTextRtl]} maxFontSizeMultiplier={1.6}>
+                                {t('Nothing is charged unless you choose to subscribe.')}
+                            </Text>
+                        )}
+                    </View>
                 </View>
                 {/*
                   Why this button is AMBER, outlined until the last 24 h (F16): on Home the person's own money
@@ -211,16 +191,10 @@ export function AccessStatusBanner() {
                 */}
                 <Pressable ph-label="access-banner.keep" onPress={() => router.push('/access?source=home_banner' as Href)}
                     accessibilityRole="button" accessibilityLabel={t('Keep Pro')}
-                    style={({ pressed }) => [styles.cta, lastDay ? styles.ctaAmberFilled : styles.ctaAmberOutline, pressed && styles.pressed]}
+                    style={({ pressed }) => [styles.stripCta, lastDay ? styles.ctaAmberFilled : styles.ctaAmberOutline, pressed && styles.pressed]}
                     testID="access-banner-keep">
-                    <Text style={lastDay ? styles.ctaText : styles.ctaAmberOutlineText}>{t('Keep Pro')}</Text>
+                    <Text style={lastDay ? styles.ctaText : styles.ctaAmberOutlineText} maxFontSizeMultiplier={1.6}>{t('Keep Pro')}</Text>
                 </Pressable>
-                {recapOpen ? (
-                    <Pressable ph-label="access-banner.recap" onPress={() => router.push('/access/recap' as Href)}
-                        accessibilityRole="button" accessibilityLabel={t('See my recap')} style={styles.link} testID="access-banner-recap">
-                        <Text style={[styles.linkText, { color: AMBER_TEXT }]}>{t('See my recap')}</Text>
-                    </Pressable>
-                ) : null}
             </Animated.View>
         );
     }
@@ -261,11 +235,17 @@ const styles = StyleSheet.create({
     amber: { backgroundColor: AMBER_WASH, borderColor: AMBER_BORDER },
     title: { fontSize: 17, lineHeight: 24, fontWeight: '700' },
     endingTitle: { fontSize: 17, lineHeight: 24, fontWeight: '700' },
-    endingTime: { fontSize: 13, lineHeight: 18, fontWeight: '400', color: ink.secondary },
-    personal: { marginTop: 4, fontSize: 14, lineHeight: 20, fontWeight: '400', color: ink.primary },
-    priceWrap: { marginTop: 12, gap: 6 },
     body: { fontSize: 14, lineHeight: 20, fontWeight: '400', color: ink.primary },
-    fine: { fontSize: 13, lineHeight: 18, fontWeight: '400', color: ink.muted },
+    // The ending-soon strip: text and a small Keep Pro on one row; at large text sizes the button wraps under it.
+    strip: {
+        flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 10,
+        borderWidth: 1, borderRadius: radius.panel, paddingVertical: 12, paddingHorizontal: 14, marginBottom: 12,
+    },
+    stripRtl: { flexDirection: 'row-reverse' },
+    stripText: { flexGrow: 1, flexShrink: 1, flexBasis: 190, gap: 2 },
+    stripTitle: { fontSize: 15, lineHeight: 21, fontWeight: '700' },
+    stripBody: { fontSize: 14, lineHeight: 20, fontWeight: '400', color: ink.primary },
+    stripCta: { minHeight: 44, borderRadius: radius.control, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
     cta: { alignSelf: 'stretch', marginTop: 12, minHeight: 48, borderRadius: radius.control, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
     ctaGreen: { backgroundColor: accent.base },
     ctaAmberFilled: { backgroundColor: AMBER_LINE },
@@ -273,8 +253,6 @@ const styles = StyleSheet.create({
     ctaText: { fontSize: 15, lineHeight: 22, fontWeight: '700', color: ON_FILL },
     ctaAmberOutlineText: { fontSize: 15, lineHeight: 22, fontWeight: '600', color: AMBER_TEXT },
     pressed: { opacity: 0.85, transform: [{ scale: 0.985 }] },
-    link: { alignSelf: 'center', minHeight: 44, justifyContent: 'center' },
-    linkText: { fontSize: 14, lineHeight: 20, fontWeight: '600' },
     quietRow: { flexDirection: 'row', alignItems: 'center', columnGap: 10, minHeight: 44, marginBottom: 10, paddingHorizontal: 4 },
     quietRowRtl: { flexDirection: 'row-reverse' },
     quietText: { flex: 1, fontSize: 14, lineHeight: 20, fontWeight: '500', color: ink.secondary },

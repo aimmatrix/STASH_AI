@@ -1,10 +1,14 @@
 /**
- * The first-use card's done state after G-a and G-c:
+ * The first-use card's done state (owner, 25 Oct: "does that stay there throughout the journey? that's space we're
+ * wasting once the user has read it"):
  *
- *   G-a  when the person already has a daily check-in (the start notice sets one at 20:30) the reminder QUESTION is
- *        replaced by one quiet line, "Daily check-in at {time} · Change"; Change opens the reminder sheet at that time;
- *   G-c  once, under the before/after line: "How did you hear about Stash?" with six outlined chips and a quiet Skip,
- *        answered or skipped at most once per account (hooks/useAcquisitionSource.ts).
+ *   - it only ASKS: the "logged" toast and the ring already say the expense counted, so there is no "1 expense saved."
+ *     headline and no before/after line. Its title is the one open question: "How did you hear about Stash?" (six
+ *     outlined chips and a quiet Skip, at most once per account, hooks/useAcquisitionSource.ts), then, with no reminder
+ *     yet, "Want a reminder to check your money?". An answer's confirmation is the title until the next visit;
+ *   - a daily check-in that already exists (the start notice sets one at 20:30) is not repeated on the card;
+ *   - with nothing left to ask it is not drawn at all (lib/plan/firstUseCard.ts doneCardEligibility);
+ *   - it is drawn on one visit only (hooks/useFirstUse markDoneShown).
  */
 
 import React from 'react';
@@ -49,7 +53,8 @@ import { ReminderChoiceSheet } from '../components/plan/ReminderChoiceSheet';
 import { QUIET } from '../components/dashboard/QuietCard';
 import { useAcquisitionSource } from '../hooks/useAcquisitionSource';
 import { useFirstUse, type UseFirstUseInput } from '../hooks/useFirstUse';
-import { updateFirstUse } from '../lib/plan/firstUse';
+import { readFirstUse, updateFirstUse } from '../lib/plan/firstUse';
+import { doneCardEligibility } from '../lib/plan/firstUseCard';
 import { ACQUISITION_OPTIONS, readAcquisitionAsked } from '../lib/plan/firstUseSource';
 import { markPlanHome } from '../lib/plan/planHome';
 
@@ -64,7 +69,6 @@ const card = (over: Partial<FirstMoneyActionCardProps> = {}) => render(
         {...over}
     />,
 );
-const where = (ui: ReturnType<typeof card>, needle: string) => JSON.stringify(ui.toJSON()).indexOf(needle);
 
 beforeEach(async () => {
     jest.clearAllMocks();
@@ -74,69 +78,88 @@ beforeEach(async () => {
     mockFocusFns.clear();
 });
 
-/* ------------------------------------------------------------ G-a the quiet line */
+/* ------------------------------------------------------------ the card only asks */
 
-describe('G-a the daily check-in line replaces the reminder question', () => {
-    it('with a check-in already set: "Daily check-in at {time} · Change", and no question, no Set a reminder, no Not now', () => {
-        const onChangeCheckIn = jest.fn();
-        const ui = card({ reminderAsk: 'none', checkInTimeLabel: '8:30 pm', onChangeCheckIn });
-        expect(ui.getByText('Daily check-in at 8:30 pm')).toBeTruthy();
-        expect(ui.getByTestId('first-use-check-in')).toBeTruthy();
-        const change = ui.getByTestId('first-use-check-in-change');
-        expect(change.props.accessibilityRole).toBe('button');
-        expect(change.props.accessibilityLabel).toBe('Change daily check-in time');
-        expect(ui.getByText('Change')).toBeTruthy();
-        expect(ui.queryByText('Want a reminder to check your money?')).toBeNull();
-        expect(ui.queryByTestId('first-use-reminder')).toBeNull();
-        expect(ui.queryByTestId('first-use-reminder-not-now')).toBeNull();
-        fireEvent.press(change);
-        expect(onChangeCheckIn).toHaveBeenCalledTimes(1);
-    });
-
-    it('is one quiet line: muted text, a green link with a 44pt target, no filled button on the card', () => {
-        const ui = card({ reminderAsk: 'none', checkInTimeLabel: '8:30 pm', onChangeCheckIn: jest.fn() });
-        expect(style(ui.getByText('Daily check-in at 8:30 pm'))).toMatchObject({ color: QUIET.muted, fontSize: 14 });
-        expect(style(ui.getByTestId('first-use-check-in-change'))).toMatchObject({ minHeight: 44 });
-        expect(style(ui.getByText('Change'))).toMatchObject({ color: QUIET.accentText });
-        const filled = ui.getAllByRole('button').filter((b) => /^#10b981$/i.test(String(style(b).backgroundColor ?? '')));
-        expect(filled).toHaveLength(0);
-    });
-
-    it('the dot between the words is not read out', () => {
-        const ui = card({ reminderAsk: 'none', checkInTimeLabel: '8:30 pm', onChangeCheckIn: jest.fn() });
-        const dot = ui.getByText('·', { includeHiddenElements: true });
-        expect(dot.props.accessibilityElementsHidden).toBe(true);
-        expect(dot.props.importantForAccessibility).toBe('no');
-    });
-
-    it('without a check-in the question is the old one; an opt-out (no time) shows nothing', () => {
-        expect(card({ reminderAsk: 'ask' }).getByText('Want a reminder to check your money?')).toBeTruthy();
-        const none = card({ reminderAsk: 'none', checkInTimeLabel: null, onChangeCheckIn: jest.fn() });
-        expect(none.queryByTestId('first-use-check-in')).toBeNull();
-        expect(none.queryByText('Want a reminder to check your money?')).toBeNull();
-    });
-
-    it('a reminder set from this card on this visit is confirmed as before, not shown as the quiet line', () => {
-        const ui = card({ reminderAsk: 'none', checkInTimeLabel: '8:30 pm', onChangeCheckIn: jest.fn(), reminderAnswered: 'set', reminderTimeLabel: '9:00 pm' });
-        expect(ui.getByText('Reminder set for 9:00 pm.')).toBeTruthy();
+describe('the done card only asks', () => {
+    it('never repeats the save: no "expense saved" headline, no before/after line, no check-in line', () => {
+        const ui = card({ reminderAsk: 'none', sourceAsk: true, onSource: jest.fn(), onSourceSkip: jest.fn() });
+        const text = JSON.stringify(ui.toJSON());
+        expect(text).not.toMatch(/expenses? saved/);
+        expect(text).not.toContain('→');
+        expect(text).not.toContain('Daily check-in');
+        expect(ui.queryByTestId('first-use-aha')).toBeNull();
         expect(ui.queryByTestId('first-use-check-in')).toBeNull();
+    });
+
+    it('its title is the open question: the source first, then the reminder', () => {
+        const source = card({ sourceAsk: true, onSource: jest.fn(), onSourceSkip: jest.fn() });
+        expect(source.getByTestId('first-use-done-title').props.children).toBe('How did you hear about Stash?');
+        expect(source.queryByTestId('first-use-reminder')).toBeNull();
+
+        const reminder = card({ sourceAsk: false, reminderAsk: 'ask' });
+        expect(reminder.getByTestId('first-use-done-title').props.children).toBe('Want a reminder to check your money?');
+        expect(reminder.getByTestId('first-use-reminder')).toBeTruthy();
+        expect(reminder.getByTestId('first-use-reminder-not-now')).toBeTruthy();
+    });
+
+    it('an answer given on this visit is the title until the next one', () => {
+        const ui = card({ reminderAsk: 'none', reminderAnswered: 'set', reminderTimeLabel: '9:00 pm' });
+        expect(ui.getByTestId('first-use-reminder-set').props.children).toBe('Reminder set for 9:00 pm.');
+        expect(ui.queryByTestId('first-use-reminder')).toBeNull();
+    });
+
+    it('a scan whose rows were already in the balance keeps its one sentence', () => {
+        const ui = card({ action: { kind: 'scan', count: 2, alreadyCounted: 2, balanceAfter: null, at: '' }, reminderAsk: 'none' });
+        expect(ui.getByText('They were already in your balance, so your plan is unchanged.')).toBeTruthy();
+    });
+
+    it('tells Home it has been drawn, once', () => {
+        const onDoneShown = jest.fn();
+        const ui = card({ sourceAsk: true, onSource: jest.fn(), onSourceSkip: jest.fn(), onDoneShown });
+        ui.rerender(
+            <FirstMoneyActionCard
+                mode="done" savedNotice={false} action={ACTION} freeScansLabel={null}
+                reminderAsk="ask" reminderAnswered={null} reminderTimeLabel={null}
+                onScan={jest.fn()} onManual={jest.fn()} onSeeScanAccess={jest.fn()}
+                onSetReminder={jest.fn()} onReminderNotNow={jest.fn()} onOpenSettings={jest.fn()} onDismiss={jest.fn()}
+                sourceAsk onSource={jest.fn()} onSourceSkip={jest.fn()} onDoneShown={onDoneShown}
+            />,
+        );
+        expect(onDoneShown).toHaveBeenCalledTimes(1);
+        const scan = card({ mode: 'scan', action: null, onDoneShown: jest.fn() });
+        expect(scan.queryByTestId('first-use-done-title')).toBeNull();
+    });
+});
+
+describe('doneCardEligibility: with nothing left to ask the card is not drawn', () => {
+    const view = (over: Partial<Parameters<typeof doneCardEligibility>[1]> = {}) => ({
+        mode: 'done' as const, reminderAsk: 'none' as const, reminderAnswered: null, action: ACTION, ...over,
+    });
+    it('the source question still open, a reminder to ask, or an answer to confirm keeps it', () => {
+        expect(doneCardEligibility(true, view(), true)).toBe(true);
+        expect(doneCardEligibility(true, view({ reminderAsk: 'ask' }), false)).toBe(true);
+        expect(doneCardEligibility(true, view({ reminderAsk: 'settings' }), false)).toBe(true);
+        expect(doneCardEligibility(true, view({ reminderAnswered: 'set' }), false)).toBe(true);
+    });
+    it('nothing to ask: not drawn; the source answer not read yet: held, never flashed', () => {
+        expect(doneCardEligibility(true, view(), false)).toBe(false);
+        expect(doneCardEligibility(true, view(), 'unknown')).toBe('unknown');
+    });
+    it('the task modes and a card that is not eligible are left alone', () => {
+        expect(doneCardEligibility(true, view({ mode: 'scan', action: null }), false)).toBe(true);
+        expect(doneCardEligibility(false, view({ reminderAsk: 'ask' }), true)).toBe(false);
     });
 });
 
 /* ------------------------------------------------------------ G-c the source row */
 
 describe('G-c "How did you hear about Stash?"', () => {
-    it('is one row under the before/after line and above the reminder question, with six chips and a Skip', () => {
-        const ui = card({ aha: { from: '£33.28', to: '£30.10' }, sourceAsk: true, onSource: jest.fn(), onSourceSkip: jest.fn() });
+    it('is the card: the question as its title, six chips and a Skip, and no reminder question until it is answered', () => {
+        const ui = card({ sourceAsk: true, onSource: jest.fn(), onSourceSkip: jest.fn() });
         expect(ui.getByText('How did you hear about Stash?')).toBeTruthy();
         for (const { label } of ACQUISITION_OPTIONS) expect(ui.getByText(label)).toBeTruthy();
         expect(ui.getByText('Skip')).toBeTruthy();
-        const aha = where(ui, '"testID":"first-use-aha"');
-        const source = where(ui, '"testID":"first-use-source"');
-        const reminder = where(ui, '"testID":"first-use-reminder"');
-        expect(aha).toBeGreaterThan(-1);
-        expect(source).toBeGreaterThan(aha);
-        expect(reminder).toBeGreaterThan(source);
+        expect(ui.queryByTestId('first-use-reminder')).toBeNull();
     });
 
     it.each(ACQUISITION_OPTIONS.map((o) => [o.label, o.source] as const))('the %s chip is a real button that answers %s', (label, source) => {
@@ -184,11 +207,11 @@ describe('G-c "How did you hear about Stash?"', () => {
         }
     });
 
-    it('chips wrap instead of overflowing a small phone, and the question is a plain sentence', () => {
+    it('chips wrap instead of overflowing a small phone, and the question is the card\'s heading', () => {
         const ui = card({ sourceAsk: true, onSource: jest.fn(), onSourceSkip: jest.fn() });
         const row = style(ui.getByTestId('first-use-source-chips'));
         expect(row).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
-        expect(ui.getByText('How did you hear about Stash?').props.accessibilityRole).toBeUndefined();
+        expect(ui.getByText('How did you hear about Stash?').props.accessibilityRole).toBe('header');
     });
 });
 
@@ -245,6 +268,35 @@ describe('useFirstUse exposes the check-in the person already has', () => {
         mockStoredReminder = { enabled: true, hour: 7, minute: 5, source: 'settings' };
         await focusAgain();
         await waitFor(() => expect(result.current.existingReminder).toEqual({ hour: 7, minute: 5 }));
+    });
+});
+
+describe('useFirstUse draws the done card on one visit only', () => {
+    // Leaving Home runs the focus effects' cleanups; coming back runs them again.
+    const leaveAndComeBack = async () => {
+        await act(async () => {
+            Array.from(mockFocusFns).forEach((fn) => { const cleanup = fn(); if (typeof cleanup === 'function') cleanup(); });
+            await Promise.resolve(); await Promise.resolve();
+        });
+    };
+
+    it('stays for the visit it is drawn on, and is gone after Home is left, answered or not', async () => {
+        await seed();
+        const { result } = renderHook(() => useFirstUse(base()));
+        await waitFor(() => expect(result.current.eligible).toBe(true));
+        act(() => { result.current.markDoneShown(); });
+        await waitFor(async () => expect((await readFirstUse('u1')).doneShownAt).toBeTruthy());
+        expect(result.current.eligible).toBe(true);
+        await leaveAndComeBack();
+        await waitFor(() => expect(result.current.eligible).toBe(false));
+    });
+
+    it('a card never drawn is still drawn on the next visit', async () => {
+        await seed();
+        const { result } = renderHook(() => useFirstUse(base()));
+        await waitFor(() => expect(result.current.eligible).toBe(true));
+        await leaveAndComeBack();
+        await waitFor(() => expect(result.current.eligible).toBe(true));
     });
 });
 
@@ -327,17 +379,17 @@ describe('useAcquisitionSource', () => {
 
 /* ------------------------------------------------------------ Home wires it */
 
-describe('Home wires the check-in line, Change and the source row', () => {
+describe('Home wires the source row and the one-visit rule', () => {
     const HOME = readFileSync(join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
 
-    it('passes the existing reminder\'s time to the card, opens the existing sheet at that time on Change, and hands over the source hook', () => {
+    it('reads the source answer before deciding the card, hands it over, and reports the card drawn', () => {
         const checks = {
-            timeLabel: HOME.includes('checkInTimeLabel={firstUse.existingReminder ? formatReminderTime(firstUse.existingReminder.hour, firstUse.existingReminder.minute) : null}'),
-            changeOpensTheSheet: HOME.includes('onChangeCheckIn={() => setFirstUseReminderOpen(true)}'),
-            sheetOpensAtThatTime: HOME.includes('initialTime={firstUse.existingReminder}'),
-            sourceHook: HOME.includes("const acquisition = useAcquisitionSource(user?.id, firstUseCardMode === 'done');"),
+            sourceHook: HOME.includes("const acquisition = useAcquisitionSource(user?.id, firstUse.mode === 'done');"),
+            eligibility: HOME.includes('const firstUseEligible = doneCardEligibility(firstUse.eligible, firstUse, acquisition.pending);'),
             sourceProps: HOME.includes('sourceAsk={acquisition.ask}') && HOME.includes('onSource={acquisition.answer}') && HOME.includes('onSourceSkip={acquisition.skip}'),
+            drawn: HOME.includes('onDoneShown={firstUse.markDoneShown}'),
+            noCheckInLine: !HOME.includes('checkInTimeLabel='),
         };
-        expect(checks).toEqual({ timeLabel: true, changeOpensTheSheet: true, sheetOpensAtThatTime: true, sourceHook: true, sourceProps: true });
+        expect(checks).toEqual({ sourceHook: true, eligibility: true, sourceProps: true, drawn: true, noCheckInLine: true });
     });
 });

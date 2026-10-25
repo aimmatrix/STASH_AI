@@ -112,6 +112,7 @@ import { USERNAME_STEP_TRANSLATIONS } from './usernameStepStrings';
 import { EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS } from './editTransactionAccountStrings';
 import { ONBOARDING_VNEXT_TRANSLATIONS } from './onboardingVNextStrings';
 import { ACCESS_PILOT_TRANSLATIONS } from './accessPilotStrings';
+import { STASH_JOURNEY_TRANSLATIONS } from './stashJourneyStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -435,6 +436,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Seven-day access pilot: offer, membership, recap, Home banner and first
     // finding, eligibility answers, store terms and the two local reminders.
     Object.assign(table, ACCESS_PILOT_TRANSLATIONS[code]);
+    // The 25 Oct journey design pass: the weekly reveal, Home's ending-soon strip, the recap's plan comparison
+    // and the expense form's locked link. Only new sources.
+    Object.assign(table, STASH_JOURNEY_TRANSLATIONS[code]);
     return table;
 }
 

@@ -3,10 +3,10 @@
  *
  * G-i: every access recap counts the person's records over the SAME window (lib/access/accessRecap.ts
  * accessRecapWindow): the grant's start to now while the free Pro runs, and to its END once it is over.
- * The expiry screen (app/access/index.tsx, expired), the same screen in the last 3 days, the recap screen
- * (app/access/recap.tsx) and the Home banner's personal line (components/access/AccessStatusBanner.tsx) all
- * go through the real loadAccessRecapFacts here, against a recording stand-in for the database, so what is
+ * The expiry screen (app/access/index.tsx, expired) and the recap screen (app/access/recap.tsx) both go
+ * through the real loadAccessRecapFacts here, against a recording stand-in for the database, so what is
  * compared is the `created_at` range of the queries that actually go out, not an assumption about them.
+ * (Since 25 Oct the Home banner and the membership screen in the last 3 days show no counts: they ask nothing.)
  */
 import React from 'react';
 import { act, render } from '@testing-library/react-native';
@@ -116,9 +116,7 @@ describe('the window itself', () => {
 });
 
 describe.each([
-    ['the expiry screen, in the last 3 days (ending soon)', 'ending_soon', END - 40 * H, () => <AccessScreen />],
     ['the recap screen, in the last 3 days (ending soon)', 'ending_soon', END - 40 * H, () => <AccessRecapScreen />],
-    ['the Home banner personal line, in the last 3 days (ending soon)', 'ending_soon', END - 40 * H, () => <AccessStatusBanner />],
 ])('%s', (_name, phase, now, ui) => {
     it('counts every kind of record from the grant start to now', async () => {
         mockA = { phase, now };
@@ -146,9 +144,19 @@ describe.each([
     });
 });
 
+it.each([
+    ['the membership screen', () => <AccessScreen />],
+    ['the Home banner', () => <AccessStatusBanner />],
+])('%s in the last 3 days reads no counts (the recap has them)', async (_name, ui) => {
+    mockA = { phase: 'ending_soon', now: END - 40 * H };
+    render(ui());
+    await ready();
+    expect(mockQueries).toHaveLength(0);
+});
+
 it('the expiry screen and the ending-soon recap start at the same instant and differ only at the far end', async () => {
     mockA = { phase: 'ending_soon', now: END - 2 * H };
-    const soon = render(<AccessScreen />);
+    const soon = render(<AccessRecapScreen />);
     await ready();
     const [soonFrom, soonTo] = windowsAsked()[0].split(' .. ');
     soon.unmount();

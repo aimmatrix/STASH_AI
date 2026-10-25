@@ -45,7 +45,7 @@ import {
     undatedLines,
     type PlanOutcome,
 } from '../../../../lib/plan/planBills';
-import { daysBetweenIso, formatDayMonth } from '../../../../lib/plan/planMath';
+import { daysBetweenIso, formatDayMonth, planSpendingAmount } from '../../../../lib/plan/planMath';
 import { welcomeExample } from '../../../../lib/plan/welcomeExample';
 import { parseMoneyInput } from '../../../../lib/parseMoneyInput';
 import { Pressable } from '../../../Pressable';
@@ -155,6 +155,8 @@ export function VNextWelcome({
     signupAccessDays?: number | null;
 }) {
     const example = welcomeExample(currencyCode);
+    // The app says the week (lib/weeklySafeToSpend.ts), so the example does too: a week of the daily example.
+    const weekExample = Math.round(example.amount * 7 * 100) / 100;
     return (
         <VFrame
             header={(
@@ -199,15 +201,17 @@ export function VNextWelcome({
                 <View style={[p.flowCard, s.exampleCard]} testID="vnext-welcome-card">
                     <Text style={s.exampleCaption} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>An example</Text>
                     <PlanAmount
-                        amount={example.amount}
+                        amount={weekExample}
                         symbol={currencySymbol}
                         language={language}
                         zeroDecimal={example.zeroDecimal}
-                        unit="a day"
+                        unit="a week"
                         style={s.centered}
                         testID="vnext-welcome-example"
                     />
-                    <Text style={s.exampleUntil} maxFontSizeMultiplier={LEAD_MAX_FONT_MULTIPLIER}>until your next payday</Text>
+                    <Text style={s.exampleUntil} translate={false} maxFontSizeMultiplier={LEAD_MAX_FONT_MULTIPLIER}>
+                        {tf('About {amount} a day', { '{amount}': formatMoney(example.amount, currencySymbol, language) })}
+                    </Text>
                 </View>
             </Settle>
             <View style={p.stack12}>
@@ -533,9 +537,9 @@ export function revealHeading(outcome: PlanOutcome, money: (n: number) => string
         default:
             // "Estimated" only when a typical amount stands in for a real one. A bill the
             // person typed but gave no date is counted conservatively, and says so below.
-            return t(outcome.billsState === 'estimated' && typicalEstimateLines(outcome.lines).length > 0 ? 'Estimated daily spending'
+            return t(outcome.billsState === 'estimated' && typicalEstimateLines(outcome.lines).length > 0 ? 'Estimated weekly spending'
                 : outcome.billsState === 'partial' || outcome.billsState === 'unknown' ? 'Before remaining bills'
-                    : 'Your daily spending plan');
+                    : 'You can spend');
     }
 }
 
@@ -551,6 +555,9 @@ export function VNextReveal({
     const heading = revealHeading(outcome, money);
     const untilDate = tf('until {date}', { '{date}': dateLabel });
     const untilDays = tf(outcome.days === 1 ? '{count} day' : '{count} days', { '{count}': String(outcome.days) });
+    // The plan stated by the week, with the daily average as the quiet line under it.
+    const week = revealWeek(outcome);
+    const aboutDaily = week ? tf('About {amount} a day', { '{amount}': money(week.perDay) }) : null;
     const positive = outcome.kind === 'positive' || outcome.kind === 'thin';
     const uncertain = outcome.billsState === 'partial' || outcome.billsState === 'unknown';
     const nameOf = (line: PlanOutcome['lines'][number]) => line.bill.name.trim() || t(kindLabel(line.bill.kind));
@@ -564,8 +571,8 @@ export function VNextReveal({
     React.useEffect(() => {
         if (!play || announced.current) return;
         announced.current = true;
-        const spoken = outcome.kind === 'positive' && outcome.daily !== null
-            ? `${heading}. ${tf('{amount} a day', { '{amount}': money(outcome.daily) })}, ${untilDate} · ${untilDays}`
+        const spoken = week && aboutDaily
+            ? `${heading}. ${money(week.amount)} ${t(week.untilPayday ? 'until payday' : 'a week')}. ${aboutDaily}, ${untilDate}`
             : heading;
         AccessibilityInfo.announceForAccessibility(spoken);
         if (celebrate) hapticSuccess();
@@ -617,11 +624,11 @@ export function VNextReveal({
                             <>
                                 <Text style={s.eyebrow} translate={false} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{heading}</Text>
                                 <PlanAmount
-                                    amount={outcome.kind === 'thin' ? outcome.left ?? 0 : outcome.daily ?? 0}
+                                    amount={week ? week.amount : outcome.left ?? 0}
                                     symbol={currencySymbol}
                                     language={language}
-                                    size={outcome.kind === 'thin' ? 'large' : 'hero'}
-                                    unit={outcome.kind === 'thin' ? 'left in total' : 'a day'}
+                                    size={week ? 'hero' : 'large'}
+                                    unit={week ? (week.untilPayday ? 'until payday' : 'a week') : 'left in total'}
                                     style={s.centered}
                                     testID="vnext-hero-amount"
                                 />
@@ -629,10 +636,11 @@ export function VNextReveal({
                         ) : (
                             <Heading raw focusKey={heading} center>{heading}</Heading>
                         )}
-                        {/* Two tones in one line: the date (it matters), then how many days (it explains). */}
+                        {/* Two tones in one line: the daily average (what a day comes to), then the date the plan
+                            runs to. Without a week (very little left, a shortfall) the date and its length. */}
                         <Text style={[s.untilLine, p.center]} translate={false} maxFontSizeMultiplier={1.6}>
-                            {untilDate}
-                            <Text style={s.untilDays} translate={false}>{` · ${untilDays}`}</Text>
+                            {aboutDaily ?? untilDate}
+                            <Text style={s.untilDays} translate={false}>{` · ${aboutDaily ? untilDate : untilDays}`}</Text>
                         </Text>
                         {outcome.billsState === 'none_due' ? <Text style={[p.label, p.center]}>You said nothing is due</Text> : null}
                         {estimatedNames.length > 0 ? (
@@ -704,10 +712,16 @@ export function VNextSaveSummary({ outcome, endDate, today, language, currencySy
     const uncertain = outcome.billsState === 'partial' || outcome.billsState === 'unknown';
     let amount: number | null = null;
     let unit: string;
+    const week = revealWeek(outcome);
     switch (outcome.kind) {
         case 'positive':
-            amount = outcome.daily ?? 0;
-            unit = tf('a day until {date}', { '{date}': end });
+            if (week) {
+                amount = week.amount;
+                unit = t(week.untilPayday ? 'until payday' : 'a week');
+            } else {
+                amount = outcome.daily ?? 0;
+                unit = tf('a day until {date}', { '{date}': end });
+            }
             break;
         case 'thin':
             amount = outcome.left ?? 0;
@@ -730,10 +744,27 @@ export function VNextSaveSummary({ outcome, endDate, today, language, currencySy
             ) : (
                 <Text style={p.label} translate={false}>{unit}</Text>
             )}
+            {week && outcome.kind === 'positive' ? (
+                <Text style={p.label} translate={false} testID="vnext-save-daily">
+                    {`${tf('About {amount} a day', { '{amount}': formatMoney(week.perDay, currencySymbol, language) })} · ${tf('until {date}', { '{date}': end })}`}
+                </Text>
+            ) : null}
             {typicalEstimateLines(outcome.lines).length > 0 ? <Text style={p.labelAmber}>Includes estimated bills</Text> : null}
             {uncertain ? <Text style={p.labelAmber}>Before remaining bills</Text> : null}
         </View>
     );
+}
+
+/**
+ * The plan stated by the week, as the reveal and the save screen say it: its daily rate over seven days,
+ * or every day left when the date is closer than that ("until payday"), floored to the penny
+ * (lib/plan/planMath.planSpendingAmount), with the daily figure as the quiet line. Home then shows how much
+ * of the current week is left: on a Sunday that is one day, which is why the plan itself is stated by the
+ * week and not by what is left of this one. null unless the plan has money to spread (a positive outcome).
+ */
+export function revealWeek(outcome: PlanOutcome): { amount: number; perDay: number; untilPayday: boolean } | null {
+    if (outcome.kind !== 'positive' || outcome.left == null || outcome.daily == null) return null;
+    return { amount: planSpendingAmount(outcome.left, outcome.days), perDay: outcome.daily, untilPayday: outcome.days < 7 };
 }
 
 function kindLabel(kind: string): string {

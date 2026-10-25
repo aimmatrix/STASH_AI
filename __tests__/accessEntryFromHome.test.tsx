@@ -120,12 +120,12 @@ describe('the Home banner opens the membership screen', () => {
         expect(mockPush).toHaveBeenCalledWith(HOME_HREF);
     });
 
-    it('the recap link is a different push, and both can be used from the same banner', async () => {
+    it('the strip has one way in, Keep Pro: the recap is linked from the membership screen it opens', async () => {
         render(<AccessStatusBanner />);
         await settle();
+        expect(screen.queryByTestId('access-banner-recap')).toBeNull();
         fireEvent.press(screen.getByTestId('access-banner-keep'));
-        fireEvent.press(screen.getByTestId('access-banner-recap'));
-        expect(mockPush.mock.calls).toEqual([[HOME_HREF], ['/access/recap']]);
+        expect(mockPush.mock.calls).toEqual([[HOME_HREF]]);
     });
 });
 

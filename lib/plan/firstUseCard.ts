@@ -26,7 +26,7 @@
  * button is back. Home's scroll padding (86pt button + air) stays for that case.
  */
 
-import type { FirstUseMode } from '../../hooks/useFirstUse';
+import type { FirstUseMode, FirstUseView } from '../../hooks/useFirstUse';
 
 /**
  * Every mode the card can draw, and whether the card in that mode has its own button or link for adding an expense.
@@ -64,6 +64,25 @@ export interface FirstUseCardInput {
     focusedHome: boolean;
     /** The next-step slot's winner on focused Home (null when none). */
     slotWinner: string | null;
+}
+
+/**
+ * The done card only asks (owner, 25 Oct): the "logged" toast and the ring already say the expense counted, so
+ * a card with no question left is space wasted. It stays eligible while it has something to say: where they heard
+ * about Stash (not answered yet), a reminder question, the confirmation of an answer given on this visit, or the
+ * one sentence a scan needs when its rows were already in the balance. Otherwise it is not drawn at all.
+ * `sourcePending` is 'unknown' until the device record is read, so the card never flashes up and away.
+ */
+export function doneCardEligibility(
+    eligible: boolean | 'unknown',
+    view: Pick<FirstUseView, 'mode' | 'reminderAsk' | 'reminderAnswered' | 'action'>,
+    sourcePending: boolean | 'unknown',
+): boolean | 'unknown' {
+    if (view.mode !== 'done' || eligible === false) return eligible;
+    const historyNote = view.action?.kind === 'scan' && view.action.alreadyCounted > 0;
+    if (view.reminderAnswered !== null || view.reminderAsk === 'ask' || view.reminderAsk === 'settings' || historyNote) return eligible;
+    if (sourcePending === 'unknown') return 'unknown';
+    return sourcePending ? eligible : false;
 }
 
 /** true when Home draws the first-use card in the scroll view. */

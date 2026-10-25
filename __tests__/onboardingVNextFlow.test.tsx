@@ -144,9 +144,9 @@ describe('(a) selection', () => {
         expect(ui.getByText('No bank connection needed.')).toBeTruthy();
         // The Welcome shows a labelled example number, not an unlabelled bar.
         expect(ui.getByText('An example')).toBeTruthy();
-        // "until your next payday" is said once, under the example number; the lead does not repeat it.
-        expect(ui.getAllByText(/until your next payday/)).toHaveLength(1);
-        expect(ui.getByTestId('vnext-welcome-example').props.accessibilityLabel).toBe(`${money(33.28)} a day`);
+        // The daily average is said once, under the example week; the lead does not repeat it.
+        expect(ui.getAllByText(/a day$/)).toHaveLength(1);
+        expect(ui.getByTestId('vnext-welcome-example').props.accessibilityLabel).toBe(`${money(232.96)} a week`);
         // The 14-day tick only shows when the server says the offer is open here.
         expect(ui.queryByTestId('vnext-welcome-offer')).toBeNull();
         await flush();
@@ -207,8 +207,9 @@ describe('(b) the journey', () => {
         await flush();
         fireEvent.press(ui.getByText('See my plan'));
 
-        await waitFor(() => expect(ui.getByText('Your daily spending plan')).toBeTruthy());
-        expect(ui.getByTestId('vnext-hero-amount').props.accessibilityLabel).toBe(`${money(17.85)} a day`);
+        await waitFor(() => expect(ui.getByText('You can spend')).toBeTruthy());
+        // £500 over 28 days: £125 a week.
+        expect(ui.getByTestId('vnext-hero-amount').props.accessibilityLabel).toBe(`${money(125)} a week`);
         // "Nothing is due": no bills are set aside, so the bar has no Bills legend (the number and until-line say it all).
         expect(ui.queryByText(/set aside for bills/i)).toBeNull();
         // ... and no "Bills £0" row (an amber dot and a zero are noise): the note carries it.
@@ -248,9 +249,9 @@ describe('(b) the journey', () => {
         expect(ui.getByText('Set aside for bills')).toBeTruthy();
         expect(ui.getByTestId('vnext-bills-set-aside').props.children).toBe(money(200));
         fireEvent.press(ui.getByText('See my plan'));
-        await waitFor(() => expect(ui.getByText('Your daily spending plan')).toBeTruthy());
-        // 500 − 200 over 10 days.
-        expect(ui.getByTestId('vnext-hero-amount').props.accessibilityLabel).toBe(`${money(30)} a day`);
+        await waitFor(() => expect(ui.getByText('You can spend')).toBeTruthy());
+        // 500 − 200 over 10 days is £30 a day, £210 a week.
+        expect(ui.getByTestId('vnext-hero-amount').props.accessibilityLabel).toBe(`${money(210)} a week`);
         expect(ui.getByText(`Counts Rent once, before ${formatDayMonth(END, 'en')} (no date set)`)).toBeTruthy();
         expect(ui.queryByText(/estimated/i)).toBeNull();
     });
@@ -258,7 +259,7 @@ describe('(b) the journey', () => {
     it('only a typical amount is called an estimate', async () => {
         await seedVNext('reveal', { bills: [rent({ amountBasis: 'estimate' })] });
         const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
-        await waitFor(() => expect(ui.getByText('Estimated daily spending')).toBeTruthy());
+        await waitFor(() => expect(ui.getByText('Estimated weekly spending')).toBeTruthy());
         expect(ui.getByText('Includes estimated amounts: Rent')).toBeTruthy();
         expect(ui.queryByTestId('vnext-undated-note')).toBeNull();
     });
@@ -280,7 +281,7 @@ describe('(b) the journey', () => {
     it('Back from the plan keeps every answer', async () => {
         await seedVNext('reveal');
         const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
-        await waitFor(() => expect(ui.getByText('Your daily spending plan')).toBeTruthy());
+        await waitFor(() => expect(ui.getByText('You can spend')).toBeTruthy());
         fireEvent.press(ui.getByTestId('vnext-back'));
         // Rent is listed as its bill now, so its Add row is gone.
         await waitFor(() => expect(ui.getByTestId('vnext-bill-bill-rent')).toBeTruthy());
@@ -305,7 +306,7 @@ describe('(b) the journey', () => {
 
 describe('(c) plan states', () => {
     const cases: [string, Partial<PlanDraft>, string, string, string | null][] = [
-        ['positive, entered bills', {}, 'Your daily spending plan', 'Save my plan', null],
+        ['positive, entered bills', {}, 'You can spend', 'Save my plan', null],
         ['shortfall from bills', { balanceText: '100', bills: [rent({ amount: 150 })] }, `${money(50)} short for the bills included`, 'Review bills', 'Save current picture'],
         ['exactly zero', { balanceText: '200' }, 'Nothing left after the bills included', 'Review my plan', 'Save current picture'],
         ['partly unknown bills', { bills: [rent(), emptyBill('bills', 'bill-x')] }, 'Before remaining bills', 'Save my estimate', 'Add bills'],
@@ -418,7 +419,7 @@ describe('(e) Android hardware Back', () => {
     it('steps back one screen at a time, exactly where the header Back goes, and leaves Welcome to the system', async () => {
         await seedVNext('reveal');
         const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
-        await waitFor(() => expect(ui.getByText('Your daily spending plan')).toBeTruthy());
+        await waitFor(() => expect(ui.getByText('You can spend')).toBeTruthy());
         for (const expected of ['payments', 'date', 'money', 'welcome'] as const) {
             let handled: boolean | null | undefined;
             await act(async () => { handled = press(); await new Promise((r) => setTimeout(r, 30)); });

@@ -54,6 +54,13 @@ export interface UsePlanWeek {
      * the onboarding reveal showed. NULL on a shortfall or an expired period.
      */
     daily: number | null;
+    /**
+     * The money the plan spreads (computePlan's `left`: the wallet less protected money
+     * and counted bills) and the days it is spread over, so Home can say the week
+     * (lib/weeklySafeToSpend.planWeekFigure). null / 0 until ready, null on a shortfall.
+     */
+    left?: number | null;
+    days?: number;
     /** ISO YYYY-MM-DD the money has to reach. '' until ready/expired. */
     endDate: string;
     /** "4 weeks" / "26 days", already translated (render with translate={false}). */
@@ -93,6 +100,8 @@ const IDLE: Omit<UsePlanWeek, 'refresh'> = {
     isPlanAccount: false,
     weekly: null,
     daily: null,
+    left: null,
+    days: 0,
     endDate: '',
     periodLabel: '',
     nextPayment: null,
@@ -281,6 +290,8 @@ export function usePlanWeek(
                 isPlanAccount: true,
                 weekly: result.weekly,
                 daily: result.kind === 'estimate' ? result.daily ?? null : null,
+                left: result.kind === 'estimate' ? result.left : null,
+                days: result.days,
                 endDate,
                 periodLabel: period,
                 nextPayment: next

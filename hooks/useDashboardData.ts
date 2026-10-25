@@ -129,6 +129,10 @@ export interface DashboardData {
      *  (lib/weeklySafeToSpend.ts). Absent on snapshots cached before it existed:
      *  the hero then falls back to the daily figure. */
     weekly?: WeeklySafeToSpend;
+    /** The wallet's (no bank account) countable spend since Monday, before today and
+     *  today. A plan account's week is built from it (lib/weeklySafeToSpend.planWeekFigure).
+     *  Absent on snapshots cached before it existed: Home then keeps the plan's daily figure. */
+    mainWeekSpend?: { before: number; today: number };
     /** Derived credit utilization — dashboard chip uses when limits exist */
     creditSummary?: CreditSummary;
     // Irregular-income mode (freelancers / students with no estimate)
@@ -1125,6 +1129,10 @@ export function useDashboardData() {
             const accountWeek = weekWindow(now, isStretchMode ? null : payCycle);
             const weekSpend = weekSpendByAccount(allTransactions, accountWeek.weekStart, now);
             const accountWeekElapsed = weekDaysElapsed(accountWeek.weekStart, now);
+            // A plan account's week runs Monday to Sunday whatever the pay cycle says
+            // (planWeekFigure cuts it at the plan's own payday and start).
+            const mainWeekSpend = weekSpendByAccount(allTransactions, weekWindow(now, null).weekStart, now)
+                .get(MAIN_ACCOUNT_PAGE_ID) ?? { before: 0, today: 0 };
             const weekSpendFor = (id: string) => ({
                 weekSpentBefore: weekSpend.get(id)?.before ?? 0,
                 weekSpentToday: weekSpend.get(id)?.today ?? 0,
@@ -1475,6 +1483,7 @@ export function useDashboardData() {
                 payCycleDaysRemaining: daysRemaining,
                 projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
                 weekly: sts.weekly,
+                mainWeekSpend,
                 isStretchMode,
                 stretchHorizonDays,
                 incomeCadenceLabel: formatIncomeCadenceLine({

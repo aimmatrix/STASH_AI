@@ -135,9 +135,9 @@ describe('the plan heading', () => {
 
     it('says "Estimated" only for a typical amount; an undated typed bill keeps the plain heading', () => {
         const dated = addDaysIso(TODAY, 3);
-        expect(revealHeading(outcomeOf([bill({ due: null })]), money)).toBe('Your daily spending plan');
-        expect(revealHeading(outcomeOf([bill({ due: dated })]), money)).toBe('Your daily spending plan');
-        expect(revealHeading(outcomeOf([bill({ due: dated, amountBasis: 'estimate' })]), money)).toBe('Estimated daily spending');
+        expect(revealHeading(outcomeOf([bill({ due: null })]), money)).toBe('You can spend');
+        expect(revealHeading(outcomeOf([bill({ due: dated })]), money)).toBe('You can spend');
+        expect(revealHeading(outcomeOf([bill({ due: dated, amountBasis: 'estimate' })]), money)).toBe('Estimated weekly spending');
     });
 });
 

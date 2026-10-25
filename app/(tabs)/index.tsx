@@ -99,7 +99,7 @@ import { BankNameSheet } from '../../components/BankNameSheet';
 import { SafeToSpendWhySheet } from '../../components/SafeToSpendWhySheet';
 import { planPagerPages, resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
 import { resolveGoalHoldTotal } from '../../lib/heroGoalHold';
-import { weeklyAiFigures } from '../../lib/weeklySafeToSpend';
+import { planWeekFigure, weeklyAiFigures } from '../../lib/weeklySafeToSpend';
 import { setWidgetHeroOverride, widgetHeroOverrideFor } from '../../lib/widgetSnapshot';
 import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/whatsStashDoesSlides';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
@@ -149,7 +149,7 @@ import { ExistingAccountLine } from '../../components/plan/ExistingAccountLine';
 import { useHeroPulse } from '../../components/plan/HeroPulse';
 import { ReminderChoiceSheet } from '../../components/plan/ReminderChoiceSheet';
 import { countLoggedSince, MORNING_REMINDER } from '../../lib/plan/firstUse';
-import { firstUseCardRenders } from '../../lib/plan/firstUseCard';
+import { doneCardEligibility, firstUseCardRenders } from '../../lib/plan/firstUseCard';
 import { declineFirstUseReminder, setFirstUseReminder } from '../../lib/plan/firstUseReminder';
 import { readPlanHome } from '../../lib/plan/planHome';
 import { coachStylePromptSeenKey, type CoachIntensityChoice } from '../../lib/coachIntensity';
@@ -598,9 +598,13 @@ export default function DashboardScreen() {
     pilotHold: firstUsePilotHold,
     loggedSince: loggedSincePlan,
   });
-  const firstUseActive = firstUse.eligible === true;
+  // "How did you hear about Stash?": one skippable row on the done card, once per account (lib/plan/firstUseSource.ts).
+  const acquisition = useAcquisitionSource(user?.id, firstUse.mode === 'done');
+  // The done card only asks: with nothing left to ask it is not drawn, and it does not hold the next-step slot.
+  const firstUseEligible = doneCardEligibility(firstUse.eligible, firstUse, acquisition.pending);
+  const firstUseActive = firstUseEligible === true;
   /** Auto-presented asks also wait while it is still 'unknown' (the plan loading): they must not slip in first. */
-  const firstUseMayShow = firstUse.eligible !== false;
+  const firstUseMayShow = firstUseEligible !== false;
   const [firstUseReminderOpen, setFirstUseReminderOpen] = useState(false);
   const [firstUseReminderBusy, setFirstUseReminderBusy] = useState(false);
   const [firstUseReminderTime, setFirstUseReminderTime] = useState<string | null>(null);
@@ -2453,10 +2457,14 @@ export default function DashboardScreen() {
     [activeRunwayState, allowanceUnavailable, data?.safeToSpendPages, heroFigure.source, heroFigure.safeToSpend]);
   const heroSafeToSpend = heroFigure.safeToSpend;
   const dailyBudget = heroFigure.dailyAllowance;
-  // The hero headlines the WEEK (lib/weeklySafeToSpend.ts) whenever the figure is the
-  // ordinary budget one. A runway or a weekly plan has its own numbers, and a snapshot
-  // cached before the weekly figure existed has none: those keep the daily hero.
-  const heroWeekly = heroFigure.source === 'budget' ? data?.weekly ?? null : null;
+  // The hero headlines the WEEK (lib/weeklySafeToSpend.ts) for the ordinary budget figure
+  // and for a plan account (the onboarding plan: its own money and payday, on the same
+  // maths). A runway has its own numbers, and a snapshot cached before the weekly figure
+  // (or the wallet's week spend) existed has none: those keep the daily hero.
+  const planWeekly = useMemo(() => (heroFigure.source === 'plan' && plan.status === 'ready'
+    ? planWeekFigure({ left: plan.left, days: plan.days, savedAt: plan.savedAt, now: new Date(), weekSpend: data?.mainWeekSpend })
+    : null), [heroFigure.source, plan.status, plan.left, plan.days, plan.savedAt, data?.mainWeekSpend]);
+  const heroWeekly = heroFigure.source === 'budget' ? data?.weekly ?? null : planWeekly;
   // The same week as plain numbers for the AI surfaces (memoised: the Whisper card is memo'd).
   const heroWeeklyAi = useMemo(() => weeklyAiFigures(heroWeekly), [heroWeekly]);
 
@@ -2769,7 +2777,7 @@ export default function DashboardScreen() {
   const measuredState = (id: NextStepId): boolean | 'unknown' => (slotContent[id] === undefined ? 'unknown' : slotContent[id] === true);
   const runwayPending = !runwaySettledOnceRef.current || runwaySetupDismissed === null;
   const slotEligibility: Record<NextStepId, boolean | 'unknown'> = {
-    first_money_action: firstUse.eligible,
+    first_money_action: firstUseEligible,
     income_question: measuredState('income_question'),
     plan_check: !!overDaysState,
     runway_setup: focusedHome && runwayPending ? 'unknown' : runwaySetupEligible,
@@ -2815,12 +2823,10 @@ export default function DashboardScreen() {
   // expense button is not. The button sat on top of the card's buttons, links and source chips, so every mode carries its
   // own way to add spending (a button, or the quiet "Add an expense" link in the morning and done modes).
   const firstUseCardShown = firstUseCardRenders({
-    editMode, unavailableOnly, firstUseEligible: firstUse.eligible, focusedHome, slotWinner,
+    editMode, unavailableOnly, firstUseEligible, focusedHome, slotWinner,
   });
   /** The card's mode while it is on screen, else null: the floating button hides while the card shows (lib/plan/firstUseCard.ts). */
   const firstUseCardMode = firstUseCardShown ? firstUse.mode : null;
-  // "How did you hear about Stash?": one skippable row on the done card, once per account (lib/plan/firstUseSource.ts).
-  const acquisition = useAcquisitionSource(user?.id, firstUseCardMode === 'done');
   // The first saved expense moved the number: the NUMBER (the ring) pulses once. The card is in the same hero but outside the
   // pulsing view, so it, its buttons and the rows below stay still (components/plan/HeroPulse.tsx, BalanceHeader's numberPulseStyle).
   const heroPulseStyle = useHeroPulse(firstUse.justCompleted && !!firstUse.aha);
@@ -3433,18 +3439,15 @@ export default function DashboardScreen() {
         ? (scanAccess.freeLeft === 1 ? translateUiString('1 free scan left')
           : fillTokens(translateUiString('{count} free scans left'), { '{count}': String(scanAccess.freeLeft) }))
         : null}
-      aha={firstUse.aha ? { from: formatMoney(firstUse.aha.before, currencyCode), to: formatMoney(firstUse.aha.after, currencyCode) } : null}
-      celebrate={firstUse.justCompleted}
       morningTimeLabel={formatReminderTime(MORNING_REMINDER.hour, MORNING_REMINDER.minute)}
       reminderBusy={firstUseReminderBusy}
       reminderAsk={firstUse.reminderAsk}
       reminderAnswered={firstUse.reminderAnswered}
       reminderTimeLabel={firstUseReminderTime}
-      checkInTimeLabel={firstUse.existingReminder ? formatReminderTime(firstUse.existingReminder.hour, firstUse.existingReminder.minute) : null}
-      onChangeCheckIn={() => setFirstUseReminderOpen(true)}
       sourceAsk={acquisition.ask}
       onSource={acquisition.answer}
       onSourceSkip={acquisition.skip}
+      onDoneShown={firstUse.markDoneShown}
       onScan={handleFirstUseScan}
       onManual={() => openLogSheet('first_use', 'first_use')}
       onSeeScanAccess={() => openPaywall('scanReceipts')}

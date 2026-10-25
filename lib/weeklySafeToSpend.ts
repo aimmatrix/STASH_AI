@@ -335,6 +335,60 @@ export interface AccountWeekPage {
     weekElapsed?: number;
 }
 
+/**
+ * A plan account's week (the onboarding plan, hooks/usePlanWeek.ts) on the budget week's
+ * own maths, so the onboarding reveal, Home and the budget hero all say the week.
+ *
+ * The plan spreads `left` (the wallet less protected money and counted bills, after
+ * today's spend) evenly over `days` (today up to the day before payday). Its week is
+ * Monday to Sunday, cut at payday, and starts no earlier than the day the plan was
+ * saved, so a plan made on a Wednesday has a five-day first week, not two days it never had:
+ *
+ *     pool at the start of today = left + spent today
+ *     rate      = (that pool + spent earlier this week) ÷ (days + days of the week gone)
+ *     allowance = rate × days in the week
+ *     left      = allowance − spent this week
+ *
+ * The week's spend is the wallet's since Monday (useDashboardData `mainWeekSpend`). A plan
+ * saved mid-week on an account that already logged spend that week counts it too; a new
+ * account has none.
+ *
+ * null when there is nothing to spread (no plan figure, a shortfall) or the week's spend
+ * was not read (a dashboard snapshot cached before it existed): Home keeps the daily figure.
+ */
+export function planWeekFigure(opts: {
+    left: number | null | undefined;
+    days: number | null | undefined;
+    /** When the plan was saved (ISO): its first week starts that day. */
+    savedAt?: string | null;
+    now: Date;
+    /** The wallet's countable spend since Monday: before today, and today. */
+    weekSpend: { before: number; today: number } | null | undefined;
+}): WeeklySafeToSpend | null {
+    if (opts.left == null || !opts.weekSpend) return null;
+    const left = Number(opts.left);
+    const days = Math.round(Number(opts.days));
+    if (!Number.isFinite(left) || left < 0 || !Number.isFinite(days) || days < 1) return null;
+    const today = startOfLocalDay(opts.now);
+    const saved = opts.savedAt ? new Date(opts.savedAt) : null;
+    const savedDay = saved && Number.isFinite(saved.getTime()) ? startOfLocalDay(saved) : null;
+    const win = weekWindow(opts.now, {
+        // Before Monday (or unknown) leaves the week starting on Monday.
+        cycleStart: savedDay && savedDay <= today ? savedDay : new Date(0),
+        nextPayday: new Date(today.getFullYear(), today.getMonth(), today.getDate() + days),
+        daysRemaining: days,
+    });
+    const spentToday = Math.max(0, Number(opts.weekSpend.today) || 0);
+    return buildWeeklyFigure({
+        poolNow: left + spentToday,
+        spreadDays: days,
+        elapsed: weekDaysElapsed(win.weekStart, opts.now),
+        todaySpending: spentToday,
+        spentBeforeToday: Math.max(0, Number(opts.weekSpend.before) || 0),
+        window: win,
+    });
+}
+
 export function accountWeekFigure(
     page: AccountWeekPage,
     week: Pick<WeeklySafeToSpend, 'daysLeft' | 'endsAtPayday' | 'cycleDaysAfter'>,

@@ -1278,6 +1278,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         splitWithOthers={splitWithOthers && !allowanceOn}
                         onSplitWithOthersChange={allowanceOn ? undefined : setSplitWithOthers}
                         allowanceLine={allowance ? allowanceQuietLine(allowance.perWeek, allowance.remaining, allowance.resetsAt) : null}
+                        allowanceDots={allowance ? { left: allowance.remaining, total: allowance.perWeek } : null}
                         cardsLocked={allowanceOn}
                         onLockedCardPress={openLockedCard}
                         scanLocked={scanLocked}

@@ -126,8 +126,9 @@ test('starts free Pro on arrival: no tap, no "Not now", the days, the date card 
     expect(screen.getByText('Pro ends. Nothing is charged. Your records stay.')).toBeTruthy();
     // G-a: the evening check-in is on the line BEFORE the tap, with its time.
     expect(screen.getByTestId('access-start-reminder').props.children).toBe(WITH_CHECK_IN.undecided);
-    // G-d: the included rows use words a new user knows (no Atlas or Solon).
-    expect(screen.getByText('Ask Stash AI about your money, by chat or call, and get a weekly recap')).toBeTruthy();
+    // Calm (owner, 25 Oct): the dated timeline is the story; what Pro includes lives on the membership screen.
+    expect(screen.queryByText('Ask Stash AI about your money, by chat or call, and get a weekly recap')).toBeNull();
+    expect(screen.queryByText('Screenshot your bank app to log spending')).toBeNull();
     expect(screen.queryByText(/Atlas|Solon/)).toBeNull();
     expect(screen.queryByText('Not now')).toBeNull();
     expect(screen.queryByText(/£/)).toBeNull();

@@ -809,8 +809,11 @@ const BalanceHeaderImpl = ({
     // (with an info glyph) when a breakdown exists; plain text otherwise.
     // Pre-translated as one template: the old split {'of '}{money}{'/day'}
     // could never match a translation key (audit B12).
+    // A plan's week keeps the same qualifier: its number is before the bills it skipped.
     const allowanceCaption = weeklyMode && weekly
-        ? (weekly.total > 0 && !isBalanceHidden
+        ? (beforeBills && !isBalanceHidden && onEnvelopePage
+            ? translateUiString('Before rent and bills')
+            : weekly.total > 0 && !isBalanceHidden
             ? translateUiString('of {amount}/week').replace(
                 '{amount}', formatIsolatedAmount('', formatMoney(weekly.total, currencyCode as CurrencyCode)))
             : null)
@@ -826,7 +829,9 @@ const BalanceHeaderImpl = ({
     let focusedCaption: string | null = null;
     if (focused && !isBalanceHidden) {
         if (weeklyMode && weekly) {
-            focusedCaption = weekly.total > 0
+            focusedCaption = beforeBills && onEnvelopePage
+                ? translateUiString('Before rent and bills')
+                : weekly.total > 0
                 ? translateUiString('of {amount}').replace(
                     '{amount}', formatIsolatedAmount('', formatMoney(weekly.total, currencyCode as CurrencyCode)))
                 : null;

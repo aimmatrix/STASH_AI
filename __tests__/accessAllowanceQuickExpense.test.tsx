@@ -238,7 +238,6 @@ const pressSave = async () => {
     await act(async () => { jest.advanceTimersByTime(5000); });
 };
 const queuedIds = async () => (await getQueue()).map((row) => row.localId);
-const lockedCard = (name: string) => screen.getByRole('button', { name: `${name}, Needs Stash Pro` });
 
 describe('the form with the allowance on', () => {
     it('says how many free expenses are left, once, above the amount', async () => {
@@ -256,17 +255,23 @@ describe('the form with the allowance on', () => {
         expect(screen.getByTestId('expense-allowance-line').props.children).toBe("You've used this week's free expenses. More on Monday.");
     });
 
-    it('scan transactions, scan receipt and speak it stay, locked, and a tap opens the membership screen instead of starting anything', async () => {
+    it('no row of locked cards: one quiet "Scan or speak it with Pro" link, which opens the membership screen instead of starting anything', async () => {
         await open();
-        expect(screen.getAllByTestId('expense-card-lock')).toHaveLength(3);
-        for (const [name, trigger] of [['Scan transactions', 'quick_expense_scan'], ['Scan receipt', 'quick_expense_receipt'], ['Speak it', 'quick_expense_voice']] as const) {
-            mockAccess.requireAccess.mockClear();
-            fireEvent.press(lockedCard(name));
-            expect(mockAccess.requireAccess).toHaveBeenCalledWith('premium', trigger);
-        }
+        expect(screen.queryByText('Scan transactions')).toBeNull();
+        expect(screen.queryByText('Scan receipt')).toBeNull();
+        expect(screen.queryByText('Speak it')).toBeNull();
+        mockAccess.requireAccess.mockClear();
+        fireEvent.press(screen.getByTestId('expense-locked-link'));
+        expect(mockAccess.requireAccess).toHaveBeenCalledWith('premium', 'quick_expense_scan');
         expect(mockPush).not.toHaveBeenCalled();
         const { useReceiptExpense } = jest.requireMock('../hooks/useReceiptExpense');
         expect(useReceiptExpense().run).not.toHaveBeenCalled();
+    });
+
+    it('draws a dot per free expense this week', async () => {
+        await open();
+        const dots = screen.getByTestId('expense-allowance-dots', { includeHiddenElements: true });
+        expect(dots.props.children).toHaveLength(5);
     });
 
     it('"Split this with others" is not offered, and the quiet "Screenshot it with Pro" link is not needed', async () => {
