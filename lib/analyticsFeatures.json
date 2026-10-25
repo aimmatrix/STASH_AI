@@ -409,6 +409,8 @@
     "access_recap_viewed": "access_pilot",
     "access_reminder_schedule": "access_pilot",
     "access_export_result": "access_pilot",
+    "access_allowance_used": "access_pilot",
+    "access_allowance_exhausted": "access_pilot",
     "first_value_reached": "access_pilot",
     "meaningful_return": "access_pilot",
     "finding_event": "access_pilot"

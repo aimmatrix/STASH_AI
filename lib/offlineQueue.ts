@@ -11,6 +11,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isAccessRequiredError, registerAdmittedWrites } from './access/admissionWrites';
+import { reportAllowanceFlush } from './access/allowanceQueueEvents';
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import { toAccountMinor } from '../constants/Currencies';
 import { countBand, errorCode, isUuid, queueAgeBucket, safeEmit } from './analyticsPolicy';
@@ -99,6 +100,13 @@ export interface OfflineTransaction {
      * (flushQueue opts.retryAccessBlocked), instead of burning retries or parking.
      */
     access_blocked_at?: string | null;
+    /**
+     * True when this expense was saved as one of an expired member's free weekly expenses (DECISIONS D26). Persisted with
+     * the row so that a restart offline still knows how many of this week's free expenses are already spoken for
+     * (countQueuedAllowanceUses), and so a flush that inserts it can say so (lib/access/allowanceQueueEvents). Never part
+     * of the insert (the payload below is built field by field).
+     */
+    allowance_save?: boolean;
     /**
      * Analytics only (schema 2): the row's local key, journey and origin for
      * `offline_record_resolved`. Never part of the insert (the payload below is
@@ -281,11 +289,16 @@ const liveSaveWaiters = new Set<() => void>();
  * Keep flushQueue's hands off `localId` until the returned release runs (call it
  * when the live save has finished, whatever its result). Take it BEFORE the
  * enqueue, so no flush can see the row unprotected.
+ *
+ * `allowance`: the row is an expired member's free weekly expense (D26). While held, countQueuedAllowanceUses leaves it
+ * out (its own live save counts it when the server has it); on release it is counted again if it is still queued, so the
+ * release tells listeners the queue may have changed.
  */
-export function holdForLiveSave(localId: string): () => void {
+export function holdForLiveSave(localId: string, opts?: { allowance?: boolean }): () => void {
     liveSaves.add(localId);
     return () => {
         liveSaves.delete(localId);
+        if (opts?.allowance) emitOfflineQueueChanged();
         if (liveSaves.size === 0) {
             for (const wake of Array.from(liveSaveWaiters)) wake();
         }
@@ -639,6 +652,22 @@ export async function countAccessBlocked(userId: string): Promise<number> {
     }
 }
 
+/**
+ * Free weekly expenses (D26) already spoken for by rows waiting in the PERSISTED queue for one account: tagged
+ * `allowance_save`, whether still on their way or kept because the week was used up. The server has not counted them yet
+ * but will when it takes them, so the free count the gate and the quiet line use is the server's number minus this.
+ * Read from storage, so a restart (even offline) knows. A row whose own live save is still running in this process is
+ * left out: that save counts it itself once the server has it, and the hold's release asks for a recount if it stays.
+ */
+export async function countQueuedAllowanceUses(userId: string): Promise<number> {
+    try {
+        const queue = await getQueue();
+        return queue.filter(t => t.user_id === userId && t.allowance_save === true && !liveSaves.has(t.localId)).length;
+    } catch {
+        return 0;
+    }
+}
+
 async function recordAttempt(
     localId: string,
     attempts: number,
@@ -769,6 +798,9 @@ export async function flushQueue(
     let synced = 0;
     let failed = 0;
     let parked = 0;
+    // Free weekly expenses (D26) this flush took off the queue because the server has them (lib/access/allowanceQueueEvents).
+    let allowanceInserted = 0;
+    let allowanceAlreadyThere = 0;
     const now = Date.now();
     const trigger: FlushTrigger = opts?.trigger ?? 'unknown';
 
@@ -942,6 +974,7 @@ export async function flushQueue(
                 // otherwise park a row that in fact synced.
                 await dequeue(txn.localId, { silent: true, guard: owns });
                 synced++;
+                if (txn.allowance_save) allowanceAlreadyThere++;
                 noteResolved(txn, 'already_on_server', trigger, { attempts: txn.attempts ?? 0, resN: nextResN(txn) });
             } else if (error) {
                 await handleFailure(txn, error.message, isPermanentFailure(error), error);
@@ -973,6 +1006,7 @@ export async function flushQueue(
                 }
                 await dequeue(txn.localId, { silent: true, guard: owns });
                 synced++;
+                if (txn.allowance_save) allowanceInserted++;
                 noteResolved(txn, 'synced', trigger, { attempts: txn.attempts ?? 0, resN: nextResN(txn) });
                 // Round-up the expense now that it has synced online (the offline
                 // log path can't move money into a pot, so it's applied here).
@@ -1010,6 +1044,9 @@ export async function flushQueue(
         return { synced, failed, parked };
     }
 
+    // Tell the access provider which free expenses (D26) the server took, before the queue-changed event below makes it
+    // count what is left: once per flush, and a row is only ever reported by the flush that took it off the queue.
+    reportAllowanceFlush({ userId: user.id, inserted: allowanceInserted, alreadyThere: allowanceAlreadyThere });
     const result: FlushQueueResult = { synced, failed, parked };
     emitOfflineSyncStatus(syncStatusFromResult(result));
     // Pending count may have changed via dequeue or park; ensure listeners refresh.

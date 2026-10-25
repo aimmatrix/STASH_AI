@@ -15,8 +15,24 @@ Insert at the end of section **5. Free trial**, directly before the `6. AI featu
 <p>If you choose to subscribe, the price, any introductory price, the billing period and the renewal terms are those shown by the App Store or Google Play when you subscribe. The subscription starts when you buy it; any free days remaining are not added on. We may stop offering free access to new accounts at any time; this does not shorten a free access period that has already started.</p>
 ```
 
+**If the free weekly allowance is switched on (DECISIONS D26; `access_pilot_config.expired_allowance_enabled`, off by
+default)**, replace the second paragraph above with the following, using the configured number (`expired_allowance_per_week`,
+default 5) and publish it only together with the switch:
+
+```html
+<p>During the free access period you can use the personal Pro features available in your country, within the fair-use allowances shown in the App. After it ends, using Atlas and Solon, scanning or importing spending, adding income, and creating new plans, bills and goals require a paid subscription. Without paying you can still add up to 5 manual expenses each week; the week starts on Monday at 00:00 UK time, and deleting an expense does not give that week's allowance back, except that if you undo an expense within 10 minutes of adding it you get that free expense back. You can also still view and export your existing records, restore purchases, manage billing, contact support, sign out, delete your account, and record settlement of a shared expense that already exists.</p>
+```
+
+Points for the reviewer (allowance): the number in the sentence must equal the configured value, so change the page and
+the switch together; the 10-minute Undo window is fixed in the database trigger (`release_allowance_slot_on_delete`), so
+change the sentence and the trigger together; the allowance applies to the free access cohort only, never to a subscriber; "UK time" is
+Europe/London, so the reset moves with the clock changes; no new category of personal data is collected (the weekly
+count is derived from the account's own expense records, held in a service-only table that is deleted with the
+account); check that the Start notice and membership screens in the App agree with this wording.
+
 Points for the reviewer: section 4 still says payments are processed by Apple only and that the free tier exists;
-the pilot cohort has no free tier for new records after its 14 days (DECISIONS D2/D3). The start is automatic
+the pilot cohort has no free tier for new records after its 14 days (DECISIONS D2/D3), unless the weekly allowance
+(D26, above) is switched on. The start is automatic
 (D15): check that telling the person on the screen that opens, before they use anything, is enough notice of the
 end-of-period rule, or whether the Save screen line ("New accounts get 14 days of Stash Pro free") should also
 mention it. The price is first shown in the last 3 days (D16); it is always shown by the store before any purchase.

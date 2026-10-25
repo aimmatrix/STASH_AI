@@ -23,7 +23,11 @@
  *                           read), the real store price with both prices at equal
  *                           weight, "Keep Pro" (outlined until the last 24 h, then
  *                           filled), "See my recap"
- *   expired                 amber, "No payment was taken", "Add new things with Pro"
+ *   expired                 amber, "No payment was taken", "Add new things with Pro".
+ *                           With the free weekly allowance on (D26) the body says what is
+ *                           still free ("You can still add 5 expenses a week for free."), or
+ *                           once this week's are gone, when they come back; the button is
+ *                           the same
  * Renders nothing outside the pilot, for subscribers, and while the state is
  * still being read (no flash of a paywall at a payer).
  */
@@ -40,12 +44,14 @@ import { calendarDaysBetween } from '../../utils/calendarDays';
 import {
     accessDaysLeft,
     accessRemainingShare,
+    allowancePromise,
     formatAccessDay,
     formatAccessTime,
     grantDays,
     isAccessRecapOpen,
     isLastDay,
 } from '../../lib/access/accessPolicy';
+import { allowanceBannerLine } from '../../lib/access/accessAllowance';
 import { accessPersonalLine, loadAccessRecapFacts, type AccessRecapFacts } from '../../lib/access/accessRecap';
 import { fillTokens, getActiveTranslationLanguage, translateUiString as t } from '../../lib/i18n/translationStore';
 import { Pressable } from '../Pressable';
@@ -223,10 +229,19 @@ export function AccessStatusBanner() {
         // While the server is not requiring a membership (soft pilot / pause),
         // "Add new things with Pro" would not be true: the plain offer stays.
         const expiredCta = access.state?.enforcementEnabled ? t('Add new things with Pro') : t('Keep Pro');
+        // The free weekly allowance (D26): the body says what is still free, or when it comes back; the button is unchanged.
+        const allowance = access.expiredAllowance;
+        const perWeek = allowancePromise(allowance, access.state?.enforcementEnabled);
         return (
             <View style={[styles.card, styles.amber]} testID="access-banner-expired">
                 <Text style={[styles.endingTitle, { color: AMBER_TEXT }]} accessibilityRole="header">{t('Your free Pro has ended')}</Text>
-                <Text style={styles.body}>{t('No payment was taken. Your records are still here.')}</Text>
+                {perWeek !== null ? (
+                    <Text style={styles.body} translate={false} testID="access-banner-allowance">
+                        {allowanceBannerLine(perWeek, !!allowance && allowance.applies && allowance.remaining <= 0, allowance?.resetsAt ?? null)}
+                    </Text>
+                ) : (
+                    <Text style={styles.body}>{t('No payment was taken. Your records are still here.')}</Text>
+                )}
                 <Pressable ph-label="access-banner.subscribe" onPress={() => router.push('/access?source=home_banner' as Href)}
                     accessibilityRole="button" accessibilityLabel={expiredCta}
                     style={({ pressed }) => [styles.cta, styles.ctaAmberFilled, pressed && styles.pressed]}

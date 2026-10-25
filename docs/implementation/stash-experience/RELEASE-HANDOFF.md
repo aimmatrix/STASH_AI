@@ -8,8 +8,8 @@ authorization from the owner. Conditional and rollback operations are written in
 
 | | State |
 |---|---|
-| Implemented | Server pilot (3 migrations), edge gate, client screens S01/S07/S08, Home banner + first finding, reminders, widget state, CSV export, offline/scan admissions, price-arm resolver, analytics events, reporting function, translations (7 languages), draft terms/privacy/FAQ |
-| Tested | Isolated PostgreSQL 17.6 (30 checks), jest (access suites + full suite), simulator in `__DEV__` fixture mode (screenshots). See VERIFICATION.md |
+| Implemented | Server pilot (3 migrations, plus the optional weekly-allowance migration of D26, OFF by default), edge gate, client screens S01/S07/S08, Home banner + first finding, reminders, widget state, CSV export, offline/scan admissions, price-arm resolver, analytics events, reporting function, translations (7 languages), draft terms/privacy/FAQ |
+| Tested | Isolated PostgreSQL 17.6 (52 checks, 21 of them for the allowance), jest (access suites + full suite), simulator in `__DEV__` fixture mode (screenshots). See VERIFICATION.md |
 | Committed | Local branch `feat/stash-experience-7day` in worktree `stash-wt-experience`, base `3edfb2c4` (= `origin/main`, re-fetched 23 Oct ~11:23 BST, unchanged). **Not pushed.** |
 | Deployed | **No** |
 | Live | **No** |
@@ -47,6 +47,7 @@ Re-check every row immediately before acting; these are dated observations.
 | R11 | Release-device test of the candidate binary/OTA (ota-safety.md) | Owner + tester | any client release |
 | R12 | Schedule `prune_access_pilot_evidence()` (daily is plenty) with the project's existing cron mechanism, so the 400-day email-hash retention stated in the privacy draft is actually met | Operator | enrollment |
 | R13 | Resolved by D15: there is no "Not now"; the start is automatic, and a failed start is retried | — | — |
+| R14 | Decide whether to switch the free weekly allowance of manual expenses on (D26), and its size (default 5, 1–20). The allowance paragraph in `LEGAL-DRAFTS.md` must be reviewed and on the Terms page, and a client build that reads `access_state().expired_allowance` must be live, before `expired_allowance_enabled` is set | Owner / counsel | switching the allowance on (it ships off) |
 
 ## 4. Release order (dependency-aware)
 
@@ -55,14 +56,18 @@ Each step is independently reversible and leaves everyone on today's behaviour u
 1. **Database (inert).** Apply, in order, through the project's authorised migration path — never `supabase db push`
    (memory: 221 local migrations have no remote row):
    `20261023120000_seven_day_access_pilot.sql` → `20261023120100_seven_day_access_enforcement.sql` →
-   `20261023120200_seven_day_access_reporting.sql`. (Onboarding vNext's optional
+   `20261023120200_seven_day_access_reporting.sql` → `20261025120000_access_expired_allowance.sql` (the weekly
+   allowance of D26: two config columns, a ledger table, helper functions, two guards on `transactions`
+   (`trg_access_allowance_row_guard`, `trg_access_allowance_undo`), and replacements of
+   `enforce_core_access_transactions`, `access_state_for` and `access_pilot_report`; inert while
+   `expired_allowance_enabled` is false). (Onboarding vNext's optional
    `20261023130000_weekly_plans_vnext_fields.sql` is independent of these.)
    To shorten the free period later: one config update setting `grant_hours` (whole days, 3–30) AND a new
    `policy_version` together; grants already running keep their end.
-   Before: confirm none of the three names exists in `supabase_migrations.schema_migrations`.
-   After: `access_pilot_config` has one row with enrollment, enforcement and experiment off; `access_pilot_members`
+   Before: confirm none of the four names exists in `supabase_migrations.schema_migrations`.
+   After: `access_pilot_config` has one row with enrollment, enforcement, experiment and the allowance off; `access_pilot_members`
    and `access_grants` are empty; a legacy account's insert into `transactions` still succeeds; `access_state()` for
-   any account answers `enrollment_closed`. The migrations add triggers to `profiles`, `transactions` and ~20 core
+   any account answers `enrollment_closed` and carries `expired_allowance` with `enabled: false`. The migrations add triggers to `profiles`, `transactions` and ~20 core
    tables; with no members they return immediately (DB checks 1, 16, 29).
 2. **Edge functions.** Deploy from a fresh copy that starts from the **live** source of each function, with the
    branch's changes ported on top (`_shared/accessGate.ts` new; `_shared/auth.ts`; and the call sites in
@@ -87,6 +92,14 @@ Each step is independently reversible and leaves everyone on today's behaviour u
    `enforcement_enabled` on. From then, members without a valid entitlement are refused new core records.
 7. **Price experiment.** Only after R5/R6 and only when traffic supports a decision (EXPERIMENT §9): turn
    `experiment_enabled` on (the CHECK refuses it without both arm products).
+8. **Weekly allowance (optional, D26).** Only after R14 and after enforcement has soaked: set
+   `expired_allowance_enabled` true (and `expired_allowance_per_week` if not 5). Members whose 14 days have ended can
+   then add that many manual expenses a week (London Monday 00:00 reset; an expense undone or rolled back within 10
+   minutes of saving gives its slot back, a later delete does not); scans, AI and new plans stay Pro. An app
+   build without the allowance code shows such a member the ordinary lock and never tries to save (so the server
+   allowing it changes nothing for that build); a build with it promises the allowance only while the server says `enabled`. Watch: 402s with hint
+   `allowance_used` (expected), 402s with the ordinary hint for manual expenses (should only be members with no
+   allowance), `allowance_expenses` in the readout.
 
 ## 5. Configuration manifest
 
@@ -104,11 +117,15 @@ Each step is independently reversible and leaves everyone on today's behaviour u
 | `offline_admission_limit` / `admission_completion_hours` | 30 / 72 | — | Offline lease bound (D4) |
 | `scan_admission_hours` / `scan_admission_max_rows` / `scan_admission_window_cap` | 24 / 200 / 3 | — | Scan admission bound (D4) |
 | `arm_products`, `offer_config_version` | `{}`, `unconfigured` | 4 | Store products per arm |
+| `expired_allowance_enabled` | false | 8 | Free weekly allowance of manual expenses after the free grant has ended (D26). Off = the strict lock. Only matters while `enforcement_enabled` is on |
+| `expired_allowance_per_week` | 5 | 8 | Manual expenses per London calendar week (CHECK 1–20); read live, so a change applies at once to the current week |
 
 Operator statements (described, not scripted): to open enrollment, update the single config row setting
 `eligible_after` to the chosen instant, `max_members` to the cap and `enrollment_enabled` to true, with `updated_by`
 naming the operator. To pause, set `enrollment_enabled` false (and `enforcement_enabled` false if the problem is
-enforcement). Each change is audited by the row's `updated_at`/`updated_by`.
+enforcement). To switch the weekly allowance on, set `expired_allowance_enabled` to true (and
+`expired_allowance_per_week` if it should not be 5); to take it away again, set `expired_allowance_enabled` to false,
+which restores the strict lock at once and keeps the ledger. Each change is audited by the row's `updated_at`/`updated_by`.
 
 ### Client
 
@@ -136,6 +153,11 @@ enforcement). Each change is audited by the row's `updated_at`/`updated_by`.
 
 Enforcement is server-side and applies only to members; legacy accounts can never be enforced (DB check 16).
 
+Allowance compatibility (D26): a client build that does not know `expired_allowance` reads the state without it and
+shows the ordinary lock, so it can neither promise nor use the allowance; a build that knows it treats a server
+without the key (migration not applied, or an older function) as "no allowance". The refusal is the same `402`
+`access_required` with only the hint changed, so older builds treat a used-up week like any other refused save.
+
 ## 7. Rollback
 
 - **Wrong prices or terms shown:** turn `experiment_enabled` off (members keep their arm for reporting; new members
@@ -143,6 +165,10 @@ Enforcement is server-side and applies only to members; legacy accounts can neve
   offering; the client shows "price couldn't load" instead of another price.
 - **Entitlement or access errors (anyone refused who should not be):** turn `enforcement_enabled` off — writes unlock
   immediately; grants, members and data are untouched (DB check 25).
+- **Allowance unwanted or misbehaving:** set `expired_allowance_enabled` false — the strict lock returns at once (same
+  message and hint as before D26); members, grants and the ledger are untouched, and the week's count resumes if it is
+  switched back on. The structural rollback (part 1) also drops the two allowance guards on `transactions`; part 2
+  also removes the ledger and the two columns.
 - **Too many members / cost:** turn `enrollment_enabled` off (existing members keep their week and terms) or lower
   `max_members`.
 - **Notification problems:** reminders are local, three per grant (end − 3 days, end − 24 h, end), keyed by grant id; a client update that stops
@@ -164,6 +190,21 @@ Enforcement is server-side and applies only to members; legacy accounts can neve
   language).
 - No allowlist for an internal-only production pilot; use a staging project or a small `max_members`.
 - The terms and privacy drafts are not on the pages (`LEGAL-DRAFTS.md`); merging this branch changes neither page.
+- Weekly allowance (D26):
+  - a row that took a free slot cannot be updated into income, a scan or import, a zero or positive amount or a new id
+    (`trg_access_allowance_row_guard`), so an edit flow that lets the member flip an expense's direction gets a `402`
+    with the ordinary hint for such a row while the allowance is on;
+  - Undo within 10 minutes deletes the ledger row with the expense (`trg_access_allowance_undo`; the window is fixed
+    in the trigger, not a config value), so a member can save and undo freely but never keep more than
+    `expired_allowance_per_week` a week;
+  - the database counts any direct insert of a negative-amount expense with `source = 'manual'` (including the app's own
+    `log_manual_transaction` RPC, which runs with the member's JWT), so the app, not the server, keeps debt payments,
+    pot ledger rows, plan-day logs and Atlas action cards off the allowance;
+  - slots are counted in the week the server receives a row (a Sunday offline expense flushed on Monday takes a Monday
+    slot); the ledger keeps one row per kept allowed expense (a later delete leaves it; an Undo removes it) for the
+    life of the account (at most `expired_allowance_per_week` a week) and is deleted with it;
+  - PostgREST returns the hint to supabase-js as `error.hint`, which the migration's smoke suite checks at the database
+    (`err.hint`), not through PostgREST.
 
 ## 9. Running the candidate locally
 
@@ -179,7 +220,10 @@ Enforcement is server-side and applies only to members; legacy accounts can neve
   `EXPO_PUBLIC_ACCESS_PILOT_FIXTURE=eligible|not_started|active|ending_soon|expired|subscribed` and
   `EXPO_PUBLIC_ACCESS_PILOT_FIXTURE_TERMS=intro|regular|unavailable`; start Metro (`npx expo start --dev-client`) and
   open `stashai:///access/dev` for the switcher and the banner gallery. No server call or purchase is made.
-- Database suite: start a disposable PostgreSQL 17 on port 55433 and run
+- Database suite (52 checks, 21 of them for the allowance): start a disposable PostgreSQL 17 on port 55433 and run
   `DATABASE_URL=postgres://postgres@127.0.0.1:55433/postgres PG_MODULE=<path to pg>/lib/index.js node scripts/audit/access-pilot-smoke.mjs`
-  (it creates and drops its own database; never point it at a shared server).
+  (it creates and drops its own database; never point it at a shared server). Use a vanilla or `supabase/postgres`
+  17.6.1.063 server: the `17.6.1.106` image (the local Supabase stack's) segfaults on ANY call to a function the role may
+  not execute (checked 25 Oct with `set role authenticated; select public.f()`), which the suite's permission-denied
+  checks trigger; a database restart is the only damage, but do not aim the suite at a stack other work is using.
 - Tests: `npx jest __tests__/access*` and the full `npx jest`.

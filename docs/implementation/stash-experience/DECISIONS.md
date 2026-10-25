@@ -305,3 +305,25 @@ Format: question → evidence → chosen behaviour → rejected alternative → 
 - **Not built (owner options):** a thin free lane or a one-time extension after expiry, yearly at the price moment,
   service emails for the end reminders, a money-outcome line at the price moment, an in-context lock sheet
   (`docs/verification/stash-journey-2026-10-25/FINAL-REVIEW.md`).
+
+## D26 — A free weekly allowance of manual expenses after the free Pro ends (owner request, 25 Oct 2026)
+
+- **Chosen.** After the grant ends, an expired member may still add `expired_allowance_per_week` (default 5) manual
+  expenses per Monday-to-Monday week in Europe/London. Only `transactions` rows with `type = 'expense'`,
+  `source = 'manual'` and a negative `amount` (as the app stores expenses) count; income, transfers, imports, scans,
+  split bills, new plans / bills / goals / budgets and Atlas / Solon stay Pro. Editing and deleting stay free (D3).
+  Spec: `ALLOWANCE-SPEC-2026-10-25.md`.
+- **Switch.** `access_pilot_config.expired_allowance_enabled` (default **false**): off is the strict D2/D3 behaviour,
+  unchanged. The client only promises the allowance when the server says it is on.
+- **Why.** The final review scored expiry 4/10, the harshest wall in the UK market; without a bank feed a full lock
+  ends the habit and any later conversion. A thin manual lane keeps the person's number alive while scans, AI and
+  planning remain the reasons to pay (research: freemium keeps converting late).
+- **Counting.** A ledger (`access_allowance_uses`), not a count of rows; an advisory lock makes the last slot
+  single-use under concurrency. Deleting within 10 minutes of saving (Undo, or the app rolling back a failed save)
+  gives the slot back; a later delete does not, so stored free rows can never exceed the weekly number. A free
+  expense cannot be edited into income, an import or a positive amount while the account is locked.
+- **Offline.** Expenses waiting in the offline queue count against the week, so a restart offline cannot promise
+  more than the server will take. The scheduled "has ended" notification never mentions the allowance (the switch
+  can change after it is scheduled); only live screens that read the server promise it.
+- **Entry points.** Every place a person types a plain expense without AI uses the same allowance; voice, receipt
+  and screenshot scans stay Pro.

@@ -19,13 +19,14 @@ a level that is not listed was not exercised. Nothing was run against production
 |---|---|---|
 | Typecheck | `npx tsc --noEmit -p .` | exit 0 |
 | Lint (changed files) | `git diff --name-only 3edfb2c4 … \| tr '\n' '\0' \| xargs -0 npx eslint --max-warnings=0` | 0 errors; remaining warnings are pre-existing in untouched lines (`gemini-proxy/index.ts` lines 1 and ~4285, import order in `applyScannedTransactions.test.ts` and `widgetSnapshot.test.ts`) |
-| Isolated DB suite | `DATABASE_URL=postgres://postgres@127.0.0.1:55433/postgres PG_MODULE=<pg>/lib/index.js node scripts/audit/access-pilot-smoke.mjs` | exit 0, **30/30 checks** at `ef872ed8` (list below) |
+| Isolated DB suite | `DATABASE_URL=postgres://postgres@127.0.0.1:55433/postgres PG_MODULE=<pg>/lib/index.js node scripts/audit/access-pilot-smoke.mjs` | exit 0, **52/52 checks** on 25 Oct with migration `20261025120000` (31 pilot checks + 21 for the D26 allowance); the first 30 were first verified at `ef872ed8` (list below) |
 | Negative control for H7 | same, with the core triggers temporarily reverted to BEFORE INSERT | exit 1, `PT402 access_required` on the upsert edit — confirms the check detects the defect; reverted |
+| Negative control for the allowance sign rule | same, with `coalesce(new.amount, 0) < 0` temporarily removed from `enforce_core_access_transactions` | exit 1, `Missing expected rejection` at the first positive-amount case — confirms the check detects the defect; reverted |
 | Access unit suites | `npx jest __tests__/access* __tests__/applyScannedTransactions.test.ts __tests__/widgetSnapshot.test.ts` | all pass (see full run) |
 | Full jest | `npx jest --silent` | exit 1: 1044 suites pass, 1 skipped, **1 failed = the pre-existing `storeBilledI18n.test.ts`** (same assertion as on the untouched base: source `via {store}` not rendered through `translateUiString`); 31,054 tests pass, 54 skipped, 1 failed. No failure introduced by this work. |
 | Baseline full jest (untouched base) | same, at `3edfb2c4` | 1035 suites pass, 1 skipped, 1 failed: `storeBilledI18n.test.ts` (pre-existing) |
 
-Isolated DB checks (`scripts/audit/access-pilot-smoke.mjs`, 30):
+Isolated DB checks (`scripts/audit/access-pilot-smoke.mjs`; 52 on 25 Oct, of which the 30 below are the list at `ef872ed8`, numbered as then):
 
 1 P10 defaults inert · 2 D6 legal combinations · 3 E02/A08 exclusions before assignment · 4 A01/B01 explicit start,
 168 h, no store record · 5 A02 30 concurrent starts + retry = one grant · 6 A12/A13 tampering refused · 7 A14 store
@@ -42,6 +43,19 @@ pause unlocks immediately · 26 A13 cross-account/anon refused · 27 E03/E06/E07
 refunds, sandbox/test excluded, immature apart, per currency, unpriced cost visible) · 28 E11 repeated reads identical,
 no net figure without a take-home assumption · 29 O02 migrations re-applied on a populated DB, nothing changed ·
 30 O08 rollback part 1 lifts refusals, part 2 refuses while a week runs.
+
+Added since `ef872ed8` (22 checks; the suite now numbers them in run order): the D15 pre-sign-up check
+(`access_offer_open`), and 21 for the D26 allowance — switch off = strict behaviour; `per_week` expenses pass and the next
+is refused with hint `allowance_used`; the size is read live; only a manual expense uses it (income, transfers, scans,
+imports, core tables and quotas stay refused); only a **negative** amount takes a slot (positive, zero and NaN are
+refused with the ordinary hint, also through the RPC, in a batch and with the week used up); a delete after 10 minutes
+keeps the slot used; a row that took a slot cannot be turned into income / a scan / a positive amount / a new id; Undo
+inside 10 minutes refunds (9 min 50 s yes, 10 min 10 s no) and nothing else does; save-and-undo churn and races never
+exceed `per_week`; replayed keys and upserts cost nothing; the `log_manual_transaction` RPC; a multi-row insert is
+all-or-nothing; legacy, active, not-started and subscribed accounts are never counted; switch and enforcement toggled
+mid-week; an admitted offline row uses no slot; the London Monday reset incl. the 25 Oct and 28 Mar clock changes; 20
+simultaneous saves let exactly `per_week` through; the ledger and helpers are service-role only; account deletion
+removes the ledger; the readout's `allowance_expenses`.
 
 ## 3. Fixtures (ACCEPTANCE §2)
 

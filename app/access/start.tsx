@@ -15,7 +15,9 @@
  * notification permission when it is still undecided and then schedules the
  * reminders (D20). No close X on the confirmation (swiping down still
  * dismisses), no fair-use fine print (it lives under Details on the membership
- * screen), no price.
+ * screen), no price. The closing sentence names the free weekly allowance of
+ * manual expenses when the server's switch for it is on (D26), and is the
+ * original line when it is off.
  *
  * The reminder line says only what is true of the permission AS READ (F4): it is
  * left out until the permission has been read; "We'll remind you on {date}, and check
@@ -56,9 +58,11 @@ import { useReducedMotion } from '../../components/onboarding/plan/ui/useReduced
 import { accent, border, text as ink } from '../../constants/designTokens';
 import { useAccess } from '../../context/accessValue';
 import { useAuth } from '../../context/AuthContext';
+import { allowanceAfterLine } from '../../lib/access/accessAllowance';
 import { emitAccessEvent } from '../../lib/access/accessEvents';
 import {
     ACCESS_ENDING_SOON_MS,
+    allowancePromise,
     eligibilityMessage,
     formatAccessDateLong,
     formatAccessDay,
@@ -357,6 +361,8 @@ export default function StartAccessScreen() {
                 : []),
             { key: 'end', date: formatAccessDay(grant.endsAt, lang), text: t('Pro ends. Nothing is charged. Your records stay.'), tone: 'end' },
         ];
+        // The free weekly allowance (D26): promised only when the server says its switch is on and it is enforcing.
+        const afterPerWeek = allowancePromise(access.state?.expiredAllowance, access.state?.enforcementEnabled);
         const included = [
             { icon: Camera, text: t('Screenshot your bank app to log spending') },
             { icon: Sparkles, text: t('Ask Stash AI about your money, by chat or call, and get a weekly recap') },
@@ -403,7 +409,12 @@ export default function StartAccessScreen() {
                     </View>
 
                     <View style={local.quiet} testID="access-start-after">
-                        <Text style={[local.quietText, rtlText]}>{t('After that, you can still see and export everything. Adding new things needs Stash Pro.')}</Text>
+                        {/* With the free weekly allowance on (D26) the sentence promises it, with the server's number. */}
+                        {afterPerWeek ? (
+                            <Text style={[local.quietText, rtlText]} translate={false} testID="access-start-allowance">{allowanceAfterLine(afterPerWeek)}</Text>
+                        ) : (
+                            <Text style={[local.quietText, rtlText]}>{t('After that, you can still see and export everything. Adding new things needs Stash Pro.')}</Text>
+                        )}
                         {reminderLine ? (
                             <Text style={[local.quietText, rtlText]} translate={false} testID="access-start-reminder">
                                 {fillTokens(t(reminderLine), { '{date}': formatAccessDay(priceAt, lang), '{time}': checkInTime })}

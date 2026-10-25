@@ -319,7 +319,7 @@ export async function readOfflineLease(userId: string): Promise<AccessAdmission 
     }
 }
 
-export { registerAdmittedWrites, isAccessRequiredError, type RegisterResult } from './admissionWrites';
+export { registerAdmittedWrites, isAccessRequiredError, isAllowanceUsedError, type RegisterResult } from './admissionWrites';
 
 /** Forget everything this module stored for an account (sign-out, switch, deletion). */
 export async function clearAccessCaches(userId: string): Promise<void> {

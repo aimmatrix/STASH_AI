@@ -62,6 +62,21 @@ export interface AccessExperiment {
     products: { ios?: string; android?: string };
 }
 
+/**
+ * The free weekly allowance of manual expenses after the free Pro ends (DECISIONS D26,
+ * ALLOWANCE-SPEC-2026-10-25.md), as access_state's `expired_allowance` says it. `enabled` is the operator's
+ * switch; `applies` is true only for a member whose grant has ended and who is enforced, so for anyone else
+ * `remaining` is 0 and means nothing. `resetsAt` is the next Monday 00:00 Europe/London, in ms.
+ */
+export interface ExpiredAllowance {
+    enabled: boolean;
+    perWeek: number;
+    applies: boolean;
+    usedThisWeek: number;
+    remaining: number;
+    resetsAt: number;
+}
+
 export interface AccessServerState {
     /** Server clock at the time of the answer (ms). */
     serverNow: number;
@@ -79,6 +94,8 @@ export interface AccessServerState {
     /** An entitlement that is not this pilot's grant (paid, lifetime, gift…). */
     independentEntitlement: boolean;
     coreEnforced: boolean;
+    /** The free weekly allowance for an expired member; null when the server does not say (an older server: today's strict rules). */
+    expiredAllowance: ExpiredAllowance | null;
 }
 
 const ms = (v: unknown): number | null => {
@@ -143,7 +160,72 @@ export function parseAccessState(raw: unknown): AccessServerState | null {
         entitled: raw.entitled === true,
         independentEntitlement: raw.independent_entitlement === true,
         coreEnforced: raw.core_enforced === true,
+        expiredAllowance: parseExpiredAllowance(raw.expired_allowance),
     };
+}
+
+/** The most manual expenses a week the operator can set (access_pilot_config CHECK 1 to 20). */
+export const ALLOWANCE_MAX_PER_WEEK = 20;
+const WEEK_MS = 7 * 86_400_000;
+
+const wholeCount = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
+
+/**
+ * Validate access_state's `expired_allowance`. Anything the app cannot rely on (no weekly number, a number outside the
+ * config's range, no reset time) is null: the app then keeps today's strict rules and promises nothing, which is never
+ * more than the server allows.
+ */
+export function parseExpiredAllowance(raw: unknown): ExpiredAllowance | null {
+    if (!isObj(raw)) return null;
+    const perWeek = wholeCount(raw.per_week);
+    const resetsAt = ms(raw.resets_at);
+    if (perWeek === null || perWeek < 1 || perWeek > ALLOWANCE_MAX_PER_WEEK || resetsAt === null) return null;
+    const applies = raw.applies === true;
+    const used = wholeCount(raw.used_this_week) ?? 0;
+    const remaining = wholeCount(raw.remaining) ?? Math.max(0, perWeek - used);
+    return {
+        enabled: raw.enabled === true,
+        perWeek,
+        applies,
+        usedThisWeek: used,
+        // The server says 0 unless the allowance applies; the app never trusts more than that, or more than the week holds.
+        remaining: applies ? Math.min(remaining, perWeek) : 0,
+        resetsAt,
+    };
+}
+
+/** London wall-clock parts of an instant (weekday 0 = Sunday), or null when this runtime has no time-zone data. */
+function londonParts(at: number): { weekday: number; hour: number; minute: number } | null {
+    try {
+        const parts = new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Europe/London', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+        }).formatToParts(new Date(at));
+        const get = (type: string) => parts.find(p => p.type === type)?.value ?? '';
+        const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday'));
+        const hour = Number(get('hour')) % 24; // some engines write midnight as 24
+        const minute = Number(get('minute'));
+        return weekday < 0 || !Number.isFinite(hour) || !Number.isFinite(minute) ? null : { weekday, hour, minute };
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The first Monday 00:00 Europe/London strictly after `after`: the moment a new allowance week begins. Walks back to
+ * London midnight and forward to the Monday, then moves by the hour a clock change adds or takes away. Falls back to
+ * exactly seven days on where the runtime has no time-zone data.
+ */
+export function nextLondonWeekStart(after: number): number {
+    const p = londonParts(after);
+    if (!p) return after + WEEK_MS;
+    const daysToMonday = ((8 - p.weekday) % 7) || 7;
+    const minuteStart = after - (after % 60_000);
+    const guess = minuteStart - (p.hour * 60 + p.minute) * 60_000 + daysToMonday * 86_400_000;
+    for (const candidate of [guess, guess + 3_600_000, guess - 3_600_000]) {
+        const c = londonParts(candidate);
+        if (c && c.weekday === 1 && c.hour === 0 && c.minute === 0 && candidate > after) return candidate;
+    }
+    return after + WEEK_MS;
 }
 
 /**
@@ -242,6 +324,102 @@ export function capabilitiesFor(phase: AccessPhase, serverEnforces = true): Acce
             // a scan or AI call would spend money on a promise we cannot check.
             return { coreWrite: 'allow', premium: 'wait', preserved: 'allow' };
     }
+}
+
+/** What the allowance means for one expired member right now (see expiredAllowanceView). */
+export interface AllowanceView {
+    perWeek: number;
+    /** Free expenses left this week; 0 once they are used up. */
+    remaining: number;
+    /** When the count comes back (ms). */
+    resetsAt: number;
+}
+
+/**
+ * The allowance as it stands at `now`. When the week the answer counted has ended (the app stayed open over the
+ * Sunday midnight, or the answer is a cached one read offline) the new week has begun and none of it is used; the
+ * server still counts, and a refusal ("allowance_used") settles any difference. Only for an allowance that applies.
+ */
+export function allowanceAt(allowance: ExpiredAllowance, now: number): ExpiredAllowance {
+    if (now < allowance.resetsAt) return allowance;
+    let resetsAt = allowance.resetsAt;
+    for (let i = 0; i < 60 && resetsAt <= now; i += 1) resetsAt = nextLondonWeekStart(resetsAt);
+    return { ...allowance, usedThisWeek: 0, remaining: allowance.applies ? allowance.perWeek : 0, resetsAt };
+}
+
+/**
+ * THE derived view of the free weekly allowance (D26). The gate (requireAccess), the quiet line / banner / membership
+ * screen (access.expiredAllowance) and the toast's count (noteAllowanceUsed) all read this one function, so they can
+ * never disagree about how many are left. From the server's last answer (live or cached):
+ *   1. the week it counted is rolled over when it has ended (allowanceAt);
+ *   2. an answer read BEFORE the grant ended (the app stayed open through the end, or it is a cached one) says the
+ *      allowance does not apply yet. The member is expired now, and from the first expense the server counts the week,
+ *      so it applies with the week's count. If the server disagrees, its refusal settles it;
+ *   3. `queued`: free expenses already spoken for on this phone, waiting in the offline queue (countQueuedAllowanceUses).
+ *      The server has not counted them, but takes a slot for each when it receives them, so they come off the remaining.
+ * `queued: 0` (the default) is the SERVER'S room: what a flush of kept rows may rely on, and the base a save counts down.
+ */
+export function derivedAllowance(input: {
+    state: AccessServerState | null;
+    phase: AccessPhase;
+    now: number;
+    queued?: number;
+}): ExpiredAllowance | null {
+    const { state, phase, now } = input;
+    const answered = state?.expiredAllowance;
+    if (!state || !answered) return null;
+    let current = allowanceAt(answered, now);
+    if (!current.applies && phase === 'expired' && state.entitled && !state.independentEntitlement) {
+        current = { ...current, applies: true, remaining: Math.max(0, current.perWeek - current.usedThisWeek) };
+    }
+    const waiting = Math.max(0, Math.floor(input.queued ?? 0));
+    if (waiting > 0 && current.applies) {
+        current = {
+            ...current,
+            usedThisWeek: Math.min(current.perWeek, current.usedThisWeek + waiting),
+            remaining: Math.max(0, current.remaining - waiting),
+        };
+    }
+    return current;
+}
+
+/** One more free expense taken (a save went through): the count the app shows before the server is asked again. */
+export function consumeAllowance(allowance: ExpiredAllowance, now: number): ExpiredAllowance {
+    const current = allowanceAt(allowance, now);
+    return { ...current, usedThisWeek: current.usedThisWeek + 1, remaining: Math.max(0, current.remaining - 1) };
+}
+
+/**
+ * The number the copy may promise ("add {count} expenses a week"): the operator's switch is on AND the server is
+ * enforcing (with enforcement off nothing is restricted, so there is nothing to promise). null = promise nothing.
+ */
+export function allowancePromise(allowance: ExpiredAllowance | null | undefined, enforcementEnabled: boolean | undefined): number | null {
+    return allowance && allowance.enabled && enforcementEnabled === true ? allowance.perWeek : null;
+}
+
+/**
+ * The allowance for a member who is expired NOW and whom it applies to, or null (switch off, an older server,
+ * enforcement off, not expired, a stale answer from before the grant ended). null means today's strict behaviour,
+ * byte for byte.
+ */
+export function expiredAllowanceView(
+    phase: AccessPhase,
+    enforcementEnabled: boolean | undefined,
+    allowance: ExpiredAllowance | null | undefined,
+): AllowanceView | null {
+    if (phase !== 'expired' || enforcementEnabled !== true || !allowance || !allowance.enabled || !allowance.applies) return null;
+    return { perWeek: allowance.perWeek, remaining: allowance.remaining, resetsAt: allowance.resetsAt };
+}
+
+/**
+ * The door for the Quick Expense "Expense" save (and nothing else): the core-write door, except that an expired member
+ * with free expenses left this week may add one. The server counts and decides; this only avoids a refusal it would give.
+ */
+export function manualExpenseDoor(phase: AccessPhase, serverEnforces: boolean, allowance: ExpiredAllowance | null | undefined): AccessDoor {
+    const door = capabilitiesFor(phase, serverEnforces).coreWrite;
+    if (door !== 'subscribe') return door;
+    const view = expiredAllowanceView(phase, serverEnforces, allowance);
+    return view && view.remaining > 0 ? 'allow' : door;
 }
 
 /**

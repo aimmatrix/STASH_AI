@@ -15,9 +15,15 @@
 // the dev screen /access/dev at runtime.
 
 import type { AccessOfferTerms } from './accessOffer';
-import { ACCESS_GRANT_HOURS, ACCESS_GRANT_MS, type AccessServerState } from './accessPolicy';
+import { ACCESS_GRANT_HOURS, ACCESS_GRANT_MS, nextLondonWeekStart, type AccessServerState, type ExpiredAllowance } from './accessPolicy';
 
-export const FIXTURE_PHASES = ['eligible', 'not_started', 'active', 'ending_soon', 'expired', 'subscribed'] as const;
+/**
+ * 'expired_allowance' and 'expired_allowance_used' are the expired phase with the free weekly allowance on (D26): 3 of 5
+ * left, and none left. They are expired states with `expiredAllowance` filled in, nothing more.
+ */
+export const FIXTURE_PHASES = [
+    'eligible', 'not_started', 'active', 'ending_soon', 'expired', 'expired_allowance', 'expired_allowance_used', 'subscribed',
+] as const;
 export type FixturePhase = (typeof FIXTURE_PHASES)[number];
 export const FIXTURE_TERMS = ['intro', 'regular', 'unavailable'] as const;
 export type FixtureTerms = (typeof FIXTURE_TERMS)[number];
@@ -67,6 +73,7 @@ export function fixtureState(p: FixturePhase, now: number): AccessServerState {
         entitled: false,
         independentEntitlement: false,
         coreEnforced: false,
+        expiredAllowance: null,
     };
     const grantEnding = (endsAt: number) => ({ id: 'fixture-grant', startedAt: endsAt - ACCESS_GRANT_MS, endsAt });
     switch (p) {
@@ -80,10 +87,24 @@ export function fixtureState(p: FixturePhase, now: number): AccessServerState {
             return { ...base, grant: grantEnding(now + 2 * 86_400_000 + 20 * 3_600_000), entitled: true };
         case 'expired':
             return { ...base, grant: grantEnding(now - 3 * 3_600_000), coreEnforced: true };
+        case 'expired_allowance':
+        case 'expired_allowance_used':
+            return {
+                ...base,
+                grant: grantEnding(now - 3 * 3_600_000),
+                coreEnforced: true,
+                expiredAllowance: fixtureAllowance(now, p === 'expired_allowance' ? 3 : 0),
+            };
         case 'subscribed':
         default:
             return { ...base, grant: grantEnding(now - 2 * 86_400_000), entitled: true, independentEntitlement: true };
     }
+}
+
+/** A server-shaped allowance: 5 a week, `remaining` left, back at the next London Monday midnight. */
+function fixtureAllowance(now: number, remaining: number): ExpiredAllowance {
+    const perWeek = 5;
+    return { enabled: true, perWeek, applies: true, usedThisWeek: perWeek - remaining, remaining, resetsAt: nextLondonWeekStart(now) };
 }
 
 /** Synthetic store terms for the fixture. Never purchasable. */

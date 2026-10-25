@@ -344,6 +344,10 @@ try {
     const { runEnforcement } = await import('./access-pilot-enforcement-cases.mjs');
     passed = await runEnforcement({ owner, service, user, rpc, one, denied, makeUser, setConfig, prepare, start, uid, check, as, passed });
   }
+  if (has('_expired_allowance')) {
+    const { runAllowance } = await import('./access-pilot-allowance-cases.mjs');
+    passed = await runAllowance({ owner, service, user, rpc, one, denied, makeUser, setConfig, prepare, start, uid, check, as, passed });
+  }
   if (has('_reporting')) {
     const { runReporting } = await import('./access-pilot-reporting-cases.mjs');
     passed = await runReporting({ owner, service, user, rpc, one, denied, makeUser, setConfig, prepare, start, uid, check, as, passed });
@@ -351,16 +355,18 @@ try {
   if (migrations.length === PILOT_MIGRATIONS.length) {
     // ── O02 re-apply: idempotent, data and switches preserved ─────────────
     const snap = async () => ({
-      cfg: await one(owner('select enrollment_enabled, enforcement_enabled, experiment_enabled, experiment_key, eligible_after from public.access_pilot_config')),
+      cfg: await one(owner('select enrollment_enabled, enforcement_enabled, experiment_enabled, experiment_key, eligible_after, expired_allowance_enabled, expired_allowance_per_week from public.access_pilot_config')),
       members: (await one(owner('select count(*)::int n from public.access_pilot_members'))).n,
       grants: (await one(owner('select count(*)::int n from public.access_grants'))).n,
+      ledger: (await one(owner('select count(*)::int n from public.access_allowance_uses'))).n,
       arms: (await owner('select user_id, arm from public.access_pilot_members order by id')),
     });
     const before = await snap();
     const c = await pool.connect();
     try { for (const name of PILOT_MIGRATIONS) await c.query(await readMigration(name)); } finally { c.release(); }
     assert.deepEqual(await snap(), before);
-    check('O02 all three migrations re-applied on a populated database: no error; switches, members, grants and arms unchanged');
+    assert.equal(before.cfg.expired_allowance_enabled, true); assert.ok(before.ledger > 0);
+    check('O02 all four migrations re-applied on a populated database: no error; switches (incl. the allowance), members, grants, arms and the allowance ledger unchanged');
 
     // ── O08 structural rollback ───────────────────────────────────────────
     const text = await readRepoFile(ROLLBACK);
@@ -369,7 +375,15 @@ try {
     await prepare(900); await start(900);
     await makeUser(901); await prepare(901);
     await assert.rejects(user(901, "insert into public.goals(user_id, name) values (auth.uid(), 'x')"), e => e.code === 'PT402');
+    await setConfig({ expired_allowance_enabled: true });
+    const guards = async () => (await owner(`select tgname from pg_trigger where tgrelid = 'public.transactions'::regclass
+      and tgname in ('trg_access_allowance_row_guard', 'trg_access_allowance_undo') order by 1`)).map(r => r.tgname);
+    assert.deepEqual(await guards(), ['trg_access_allowance_row_guard', 'trg_access_allowance_undo']);
     await owner(part(1));
+    assert.deepEqual(await guards(), []);
+    assert.deepEqual(await one(owner(`select to_regprocedure('public.guard_allowance_row_update()') is null as guard_gone,
+        to_regprocedure('public.release_allowance_slot_on_delete()') is null as undo_gone`)), { guard_gone: true, undo_gone: true });
+    assert.equal((await one(owner('select expired_allowance_enabled as e from public.access_pilot_config'))).e, false);
     await user(901, "insert into public.goals(user_id, name) values (auth.uid(), 'x')");
     assert.equal(await entitledAt(900, new Date()), true);
     assert.equal((await rpc(900, 'access_state', [null, null])).grant !== null, true);
@@ -377,8 +391,15 @@ try {
     await owner("update public.access_grants set ends_at = now() - interval '1 second', started_at = now() - interval '169 hours'");
     await owner(part(2));
     assert.equal((await one(owner("select to_regclass('public.access_grants') is null as gone"))).gone, true);
+    assert.deepEqual(await one(owner(`select to_regclass('public.access_allowance_uses') is null as ledger_gone,
+        to_regclass('public.access_pilot_config') is null as config_gone,
+        to_regprocedure('public.access_allowance_status(uuid, timestamptz)') is null as status_gone,
+        to_regprocedure('public.access_allowance_applies(uuid, timestamptz)') is null as applies_gone,
+        to_regprocedure('public.access_allowance_week_start(timestamptz)') is null as week_gone,
+        to_regprocedure('public.access_raise_allowance_used()') is null as raise_gone`)),
+      { ledger_gone: true, config_gone: true, status_gone: true, applies_gone: true, week_gone: true, raise_gone: true });
     assert.equal((await one(owner("select count(*)::int n from information_schema.columns where table_name = 'profiles' and column_name = 'access_pro_until'"))).n, 1);
-    check('O08 rollback: part 1 lifts every refusal while a running week keeps working; part 2 refuses while a week runs, then removes the pilot objects');
+    check('O08 rollback: part 1 lifts every refusal, switches the allowance off and drops its two transactions guards while a running week keeps working; part 2 refuses while a week runs, then removes the pilot objects, the allowance ledger, its columns and its functions');
   }
   console.log(`# ${passed} checks passed`);
 } catch (e) {

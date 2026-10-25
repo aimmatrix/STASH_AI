@@ -12,7 +12,11 @@
  *   expired               state first ("Your free Pro has ended", "No payment was
  *                         taken. Your records are still here."), what the person
  *                         built, what stays free and what needs Pro, then one
- *                         green button
+ *                         green button. With the free weekly allowance on (D26) the
+ *                         free list gains "Add up to 5 expenses a week", the Pro
+ *                         row reads "Unlimited expenses, and scans", and a refused
+ *                         save (?reason=allowance_used) puts "You've used this
+ *                         week's 5 free expenses. They come back on Monday." first
  *   subscribed            you're covered. A store subscription says so and offers
  *                         the quiet "Manage billing" row (no filled button, no
  *                         second "Manage billing"); a gift or creator window says
@@ -37,7 +41,7 @@ import { AccessActions } from '../../components/access/AccessActions';
 import { AccessCloseButton } from '../../components/access/AccessCloseButton';
 import { AccessLegalLinks } from '../../components/access/AccessLegalLinks';
 import { AccessPriceBlock } from '../../components/access/AccessPriceBlock';
-import { accessScreenStyles as base, flowCardStyle } from '../../components/access/accessStyles';
+import { accessScreenStyles as base, AMBER_BORDER, AMBER_WASH, flowCardStyle } from '../../components/access/accessStyles';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { AMBER_TEXT } from '../../components/onboarding/plan/ui/Alert';
@@ -50,9 +54,10 @@ import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import { loadAccessOffer, useAccessOffer } from '../../hooks/useAccessOffer';
 import { accessTermsCopy, termsChanged, type AccessOfferTerms } from '../../lib/access/accessOffer';
+import { allowanceFreeRow, allowanceProRow, allowanceUsedNotice } from '../../lib/access/accessAllowance';
 import { emitAccessEvent } from '../../lib/access/accessEvents';
 import { PAYWALL_PENDING_WAIT_MS } from '../../lib/access/accessGateRegistry';
-import { formatAccessDay, formatAccessEnd, isAccessRecapOpen, isFirstWeekRecapOpen } from '../../lib/access/accessPolicy';
+import { allowancePromise, formatAccessDay, formatAccessEnd, isAccessRecapOpen, isFirstWeekRecapOpen } from '../../lib/access/accessPolicy';
 import { buildAccessRecap, loadAccessRecapFacts, type AccessRecap } from '../../lib/access/accessRecap';
 import { exportTransactionsCsv } from '../../lib/access/exportRecords';
 import { devFixturePhase } from '../../lib/access/devFixture';
@@ -82,8 +87,10 @@ const STACK_FONT_SCALE = 1.3;
 export default function AccessScreen() {
     const insets = useSafeAreaInsets();
     const { fontScale } = useWindowDimensions();
-    const params = useLocalSearchParams<{ source?: string }>();
+    const params = useLocalSearchParams<{ source?: string; reason?: string }>();
     const source = typeof params.source === 'string' ? params.source : 'unknown';
+    // Opened because this week's free expenses are gone (a refused save, D26): the first thing said is when they come back.
+    const allowanceUsedReason = params.reason === 'allowance_used';
     const access = useAccess();
     const { user } = useAuth();
     const { refreshProStatus, openPaywall } = useProStatus();
@@ -276,6 +283,9 @@ export default function AccessScreen() {
     // The lists only while the server really requires a membership (not in a soft pilot or a pause).
     const showLists = expired && buy.kind !== 'done' && !!access.state?.enforcementEnabled;
     const stacked = fontScale > STACK_FONT_SCALE;
+    // The free weekly allowance (D26): named only when the server says its switch is on and it is enforcing.
+    const perWeek = allowancePromise(access.expiredAllowance, access.state?.enforcementEnabled);
+    const resetsAt = access.expiredAllowance?.resetsAt ?? null;
 
     // The terms sentence sits directly above the button: both prices in one run of
     // text (equal weight), the renewal, and how to cancel.
@@ -315,6 +325,12 @@ export default function AccessScreen() {
             <ScrollView contentContainerStyle={[base.scroll, { paddingTop: Platform.OS === 'ios' ? 16 : insets.top + 12, paddingBottom: 24 }]}
                 showsVerticalScrollIndicator={false}>
                 <AccessCloseButton onPress={close} />
+
+                {allowanceUsedReason && expired && perWeek !== null && resetsAt !== null && buy.kind !== 'done' ? (
+                    <View style={local.reason} accessibilityRole="alert" accessibilityLiveRegion="polite" testID="access-allowance-used">
+                        <Text style={local.reasonText} translate={false}>{allowanceUsedNotice(perWeek, resetsAt)}</Text>
+                    </View>
+                ) : null}
 
                 {subscribed || buy.kind === 'done' ? (
                     <>
@@ -370,10 +386,11 @@ export default function AccessScreen() {
                     <View style={[base.card, local.lists]} testID="access-lists">
                         <Text style={base.afterLabel}>{t('Always free')}</Text>
                         <FreeRow icon={Eye} label={t('See your records')} />
+                        {perWeek !== null ? <FreeRow icon={Plus} label={allowanceFreeRow(perWeek)} testID="access-row-allowance" /> : null}
                         <FreeRow icon={Download} label={t('Export them')} />
                         <FreeRow icon={Settings} label={t('Account and billing')} />
                         <Text style={[base.afterLabel, local.listGap]}>{t('Needs Stash Pro')}</Text>
-                        <ProRow icon={Plus} label={t('Add expenses and scans')} />
+                        <ProRow icon={Plus} label={perWeek !== null ? allowanceProRow() : t('Add expenses and scans')} />
                         <ProRow icon={Sparkles} label={t('Atlas and Solon')} />
                         <ProRow icon={Target} label={t('New plans, bills and goals')} />
                     </View>
@@ -466,10 +483,10 @@ export default function AccessScreen() {
 
 // The rows mirror in right-to-left languages the way AccessTimeline does (F18): the icon leads on the
 // right, the mark or chevron ends on the left, and a chevron points the way a row opens.
-function FreeRow({ icon: Icon, label }: { icon: React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>; label: string }) {
+function FreeRow({ icon: Icon, label, testID }: { icon: React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>; label: string; testID?: string }) {
     const isRtl = useIsRtl();
     return (
-        <View style={[local.listRow, isRtl && local.rowRtl]}>
+        <View style={[local.listRow, isRtl && local.rowRtl]} testID={testID}>
             <Icon size={16} color={ink.secondary} strokeWidth={2.2} />
             <Text style={[local.listText, isRtl && local.textRtl]} translate={false}>{label}</Text>
             <Check size={16} color={accent.light} strokeWidth={2.6} />
@@ -518,6 +535,8 @@ const local = StyleSheet.create({
     listGap: { marginTop: 14 },
     listRow: { minHeight: 36, flexDirection: 'row', alignItems: 'center', columnGap: 12 },
     listText: { flex: 1, fontSize: 15, lineHeight: 22, fontWeight: '400', color: ink.primary },
+    reason: { marginTop: 4, marginBottom: 8, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: AMBER_BORDER, backgroundColor: AMBER_WASH },
+    reasonText: { fontSize: 15, lineHeight: 22, fontWeight: '500', color: ink.primary },
     pending: { marginTop: 18, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(245,158,11,0.35)', backgroundColor: 'rgba(245,158,11,0.10)' },
     note: { marginTop: 14, fontSize: 14, lineHeight: 20, fontWeight: '500', color: ink.secondary },
     links: { marginTop: 18, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: border.hairline },

@@ -61,7 +61,7 @@ export default function AccessDevScreen() {
                 <Chip label="recap" on={false} onPress={() => router.push('/access/recap' as Href)} />
             </View>
             <Text style={styles.label}>Home banner, each state (real component)</Text>
-            {(['eligible', 'not_started', 'active', 'ending_soon', 'expired'] as const).map(p => {
+            {(['eligible', 'not_started', 'active', 'ending_soon', 'expired', 'expired_allowance', 'expired_allowance_used'] as const).map(p => {
                 const now = Date.now();
                 const st = fixtureState(p, now);
                 const phaseFor = resolveAccessPhase({ state: st, now, storePro: false, loading: false });
@@ -69,6 +69,7 @@ export default function AccessDevScreen() {
                 const startable = phaseFor === 'eligible' || phaseFor === 'not_started';
                 const value: AccessValue = {
                     ...access, phase: phaseFor, state: st, grant: st.grant, capabilities: capabilitiesFor(phaseFor, st.enforcementEnabled),
+                    expiredAllowance: st.expiredAllowance,
                     serverNow: () => now, startFailed: startable, autoStartArmed: false,
                 };
                 return (

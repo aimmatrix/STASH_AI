@@ -149,7 +149,7 @@ describe('endedFireAt: "has ended" waits for the morning, never fires before the
 /** The server's answer for a member whose grant is `grant`, for resolveAccessPhase. */
 const memberState = (grant: { id: string; startedAt: number; endsAt: number }): AccessServerState => ({
     serverNow: grant.startedAt, policyVersion: 'fourteen_day_v1', member: true, eligibility: 'member', startsEnabled: true,
-    enforcementEnabled: true, grantHours: 336, grant, experiment: null, entitled: true, independentEntitlement: false, coreEnforced: false,
+    enforcementEnabled: true, grantHours: 336, grant, experiment: null, entitled: true, independentEntitlement: false, coreEnforced: false, expiredAllowance: null,
 });
 const phaseAt = (grant: { id: string; startedAt: number; endsAt: number }, now: number) =>
     resolveAccessPhase({ state: memberState(grant), now, storePro: false, loading: false });

@@ -21,6 +21,11 @@ export interface ExpenseLoggedEvent {
     entry: LogSheetEntry;
     /** The expense journey that saved it (analytics: Undo and the feedback prompt carry it). */
     journeyId?: string;
+    /**
+     * Set only when this expense used one of an expired member's free weekly expenses (DECISIONS D26): how many are left
+     * after it (0 = that was the last). The toast says so; absent for every other save.
+     */
+    allowanceRemaining?: number;
 }
 
 export function emitExpenseLogged(event: ExpenseLoggedEvent): void {

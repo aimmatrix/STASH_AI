@@ -977,6 +977,29 @@ export const CANONICAL_EVENTS = {
       phase: { t: 'enum', values: ACCESS_PHASES, req: true },
     },
   },
+  access_allowance_used: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q4', 'Q5'],
+    decision: 'Whether the free weekly allowance after the free Pro gets used (and how fast it runs out), before deciding to keep, shrink or end it',
+    fires_on: 'A manual expense that used one of an expired member\'s free weekly expenses was saved: confirmed by the server at the save, or sent later by the offline flush (one event per row, from the flush that inserted it, never from a row the server already had); `remaining` is how many are left after it.',
+    props: {
+      remaining: { t: 'int', min: 0, max: 20, req: true },
+    },
+  },
+  access_allowance_exhausted: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'exposure',
+    questions: ['Q4', 'Q6'],
+    decision: 'How often an expired member meets "this week\'s free expenses are used up" and from where (the app knew, or the server said so), to size the weekly number',
+    fires_on: 'A manual expense was stopped because this week\'s free expenses are gone: the app stopped it before saving (`gate`) or the server refused it with the hint allowance_used (`server`).',
+    props: {
+      via: { t: 'enum', values: ['gate', 'server'], req: true },
+      trigger: ACCESS_CODE,
+    },
+  },
   first_value_reached: {
     status: 'canonical',
     since: 2,

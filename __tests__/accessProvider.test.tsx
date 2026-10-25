@@ -29,7 +29,7 @@ jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: mockU
 jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: mockOnline }) }));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('../lib/supabase', () => ({ supabase: {} }));
-jest.mock('../lib/offlineQueue', () => ({ countAccessBlocked: async () => 0, flushQueueSafe: async () => {} }));
+jest.mock('../lib/offlineQueue', () => ({ countAccessBlocked: async () => 0, countQueuedAllowanceUses: async () => 0, flushQueueSafe: async () => {} }));
 const mockWidget = jest.fn();
 jest.mock('../lib/widgetSnapshot', () => ({ setWidgetAccessUnavailable: (...a: unknown[]) => mockWidget(...a) }));
 jest.mock('../lib/access/accessEvents', () => ({ emitAccessEvent: jest.fn() }));
@@ -86,7 +86,7 @@ import {
 const NOW = Date.parse('2026-10-24T09:00:00Z');
 const state = (over: Partial<AccessServerState> = {}): AccessServerState => ({
     serverNow: NOW, policyVersion: 'fourteen_day_v1', member: false, eligibility: 'eligible', startsEnabled: true, enforcementEnabled: true,
-    grantHours: 336, grant: null, experiment: null, entitled: false, independentEntitlement: false, coreEnforced: false, ...over,
+    grantHours: 336, grant: null, experiment: null, entitled: false, independentEntitlement: false, coreEnforced: false, expiredAllowance: null, ...over,
 });
 const ok = (s: AccessServerState) => ({ ok: true as const, state: s, fetchedAtMono: 0, fromCache: false as const });
 const pending = state({ eligibility: 'storefront_unknown' });

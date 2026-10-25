@@ -24,6 +24,17 @@ export function isAccessRequiredError(error: unknown): boolean {
     return typeof e.message === 'string' && e.message.includes('access_required');
 }
 
+/**
+ * True when the pilot refused a manual expense because this week's free expenses are used up, not because the person
+ * is locked out: the same PT402 access_required, with the hint 'allowance_used' (DECISIONS D26). The hint is the only
+ * thing that tells the two apart, so anything else (an older server, another table) reads as the plain refusal.
+ */
+export function isAllowanceUsedError(error: unknown): boolean {
+    if (!isAccessRequiredError(error)) return false;
+    const hint = (error as { hint?: unknown }).hint;
+    return typeof hint === 'string' && hint.includes('allowance_used');
+}
+
 export type RegisterResult = {
     status: 'ok' | 'exhausted' | 'expired' | 'bad_request' | 'unknown_admission' | 'not_deployed' | 'offline' | 'error';
     admitted: string[];

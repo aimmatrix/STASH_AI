@@ -10,6 +10,52 @@
     "analytics_schema"
   ],
   "canonical_events": {
+    "access_allowance_exhausted": {
+      "decision": "How often an expired member meets \"this week's free expenses are used up\" and from where (the app knew, or the server said so), to size the weekly number",
+      "evidence": "exposure",
+      "fires_on": "A manual expense was stopped because this week's free expenses are gone: the app stopped it before saving (`gate`) or the server refused it with the hint allowance_used (`server`).",
+      "props": {
+        "trigger": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "t": "code"
+        },
+        "via": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "gate",
+            "server"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_allowance_used": {
+      "decision": "Whether the free weekly allowance after the free Pro gets used (and how fast it runs out), before deciding to keep, shrink or end it",
+      "evidence": "observed",
+      "fires_on": "A manual expense that used one of an expired member's free weekly expenses was saved: confirmed by the server at the save, or sent later by the offline flush (one event per row, from the flush that inserted it, never from a row the server already had); `remaining` is how many are left after it.",
+      "props": {
+        "remaining": {
+          "max": 20,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q5"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "access_export_result": {
       "decision": "The free CSV export works in every access state",
       "evidence": "observed",
@@ -3526,6 +3572,27 @@
       ],
       "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
       "event": "access_export_result",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "remaining"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_allowance_used",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "via",
+        "trigger"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_allowance_exhausted",
       "kind": "added",
       "removed_props": [],
       "schema": 2

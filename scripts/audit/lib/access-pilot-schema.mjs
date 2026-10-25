@@ -1,7 +1,8 @@
 // Minimal Supabase-shaped schema for the seven-day access pilot suites
 // (docs/implementation/stash-experience/VERIFICATION.md).
 //
-// The pilot migrations are loaded UNMODIFIED from supabase/migrations. The
+// The pilot migrations (the three of 23 Oct and the 25 Oct expired-allowance one)
+// are loaded UNMODIFIED from supabase/migrations. The
 // profile guard/protect triggers they compose with are the LIVE production
 // bodies, pulled read-only on 2026-10-23 (guard_profile_entitlement_columns,
 // guard_profile_insert_columns, protect_referral_pro_window,
@@ -15,6 +16,7 @@ export const PILOT_MIGRATIONS = [
   '20261023120000_seven_day_access_pilot',
   '20261023120100_seven_day_access_enforcement',
   '20261023120200_seven_day_access_reporting',
+  '20261025120000_access_expired_allowance',
 ];
 export const ROLLBACK = 'docs/implementation/stash-experience/rollback-seven-day-access.sql';
 
@@ -163,8 +165,12 @@ export const PLATFORM_SQL = `
 /** Core tables the enforcement migration attaches to, with RLS like production (owner rows only). */
 export const CORE_TABLES_SQL = `
   create table public.transactions(id uuid primary key default gen_random_uuid(),
-    user_id uuid not null references auth.users on delete cascade, amount numeric not null, type text default 'expense',
-    category text, merchant text, description text, currency_code text, external_id text, source text,
+    user_id uuid not null references auth.users on delete cascade, amount numeric not null,
+    type text default 'expense' check (type in ('income', 'expense', 'transfer')),
+    category text, merchant text, description text, currency_code text, external_id text,
+    -- As production: type nullable default 'expense' (transactions_type_check); source NOT NULL DEFAULT 'manual'
+    -- (transactions_source_check, 20260912010000).
+    source text not null default 'manual' check (source in ('manual', 'statement_import', 'statement_scan')),
     is_sample boolean default false, created_at timestamptz default now());
   create unique index idx_transactions_user_external_id on public.transactions(user_id, external_id) where external_id is not null;
   create table public.goals(id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users on delete cascade,
@@ -210,6 +216,21 @@ export const CORE_TABLES_SQL = `
   end $$;
   revoke all on function public.apply_split_payment(uuid, numeric) from public, anon, authenticated;
   grant execute on function public.apply_split_payment(uuid, numeric) to service_role;
+  -- Shaped like the live log_manual_transaction (the idempotent logger the app calls for manual rows): SECURITY
+  -- DEFINER, but the caller's JWT is still the member's, so the transactions guard sees the caller's own insert.
+  create function public.log_manual_transaction(p_user_id uuid, p_amount numeric, p_merchant text, p_category text,
+    p_type text, p_created_at timestamptz, p_external_id text, out transaction_id uuid, out inserted boolean)
+    returns record language plpgsql security definer set search_path to 'public', 'pg_temp' as $$
+  begin
+    if auth.uid() is distinct from p_user_id then raise exception 'Not authorized'; end if;
+    insert into transactions (user_id, amount, merchant, category, type, created_at, external_id)
+    values (p_user_id, p_amount, p_merchant, p_category, p_type, coalesce(p_created_at, now()), p_external_id)
+    on conflict (user_id, external_id) where external_id is not null do nothing
+    returning id into transaction_id;
+    inserted := transaction_id is not null;
+  end $$;
+  revoke all on function public.log_manual_transaction(uuid, numeric, text, text, text, timestamptz, text) from public, anon;
+  grant execute on function public.log_manual_transaction(uuid, numeric, text, text, text, timestamptz, text) to authenticated, service_role;
 `;
 
 export const CORE_TABLE_NAMES = ['transactions', 'goals', 'pots', 'obligations', 'weekly_plans', 'category_budgets'];

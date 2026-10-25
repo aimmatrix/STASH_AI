@@ -11,6 +11,9 @@
 //   lastday  ends_at − 24 h     "Free Stash Pro ends Friday at 12:00"
 //   ended    ends_at            "Your free Stash Pro has ended"
 //
+// None of them ever mentions the free weekly allowance (D26): a note is scheduled days before it is shown, and the
+// operator's switch can change in between. Only live screens that read the server's switch promise the allowance.
+//
 // Every one deep-links to /access (the recap one to /access/recap), see
 // app/_layout.tsx.
 //

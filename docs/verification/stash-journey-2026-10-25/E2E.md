@@ -51,6 +51,24 @@ simulators. **Delete the worktree's `.env` before any `ota:prepare`, `ota:publis
 
 Full jest after the last commit: 1,091 suites pass; only `storeBilledI18n` fails (it also fails on untouched main). tsc clean.
 
+## Free weekly allowance after expiry (D26), local backend, iPhone 17
+
+Migration `20261025120000_access_expired_allowance.sql` applied to the LOCAL stack only; switch on locally
+(`expired_allowance_enabled = true`, 5 a week). Test account qa+e2e1 (grant ended).
+
+| Check | Result | Evidence |
+|---|---|---|
+| Home, expired | "No payment was taken. You can still add 5 expenses a week for free." | allow-01 |
+| Quick Expense | "5 of 5 free expenses left this week"; Scan transactions / Scan receipt / Speak it locked | allow-02 |
+| First free expense | Saved; server ledger 1; toast "£6.50 logged · 4 free expenses left this week"; wallet and daily number updated | allow-03 |
+| Undo within 10 minutes | Row deleted and the slot given back (server remaining stayed 4) | DB check |
+| Last free expense | "£4.75 logged · that was this week's last free expense"; server remaining 0 | allow-04 |
+| Used up | Quick Expense says "You've used this week's free expenses. More on Monday."; saving opens the membership screen with "You've used this week's 5 free expenses. They come back on Monday."; nothing reaches the server | allow-05, allow-06 |
+| Switch off | The same screens return to the strict lists live (no allowance promised) | allow-07 |
+
+DB smoke suite on a disposable Postgres: 52/52 (31 pilot + 21 allowance), including concurrency, London week
+boundaries across both clock changes, the 10-minute undo refund, the edit guard and the negative-amount rule.
+
 ## Found on the device and fixed in this branch
 
 1. The floating Add expense covered the first-use card's buttons (fixed: hidden while the card shows).

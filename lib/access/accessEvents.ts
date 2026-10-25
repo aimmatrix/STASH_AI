@@ -18,6 +18,8 @@ export type AccessEventName =
     | 'access_recap_viewed'
     | 'access_reminder_schedule'
     | 'access_export_result'
+    | 'access_allowance_used'
+    | 'access_allowance_exhausted'
     | 'first_value_reached'
     | 'meaningful_return'
     | 'finding_event';
