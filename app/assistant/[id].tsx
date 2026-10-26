@@ -14,7 +14,8 @@ import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronUp, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, ShoppingBasket, Sparkles, Target } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
+import { useChatPane, usePaneParams } from '../../context/ChatPaneContext';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, View, type View as RNView } from 'react-native';
@@ -598,7 +599,9 @@ export default function Chat() {
     // fallback for the window before that fetch lands — never a hardcoded 'GBP'.
     const { currencyCode: userCurrencyCode } = useCurrency();
     const { open: openCamera, cameraElement } = useStashCamera();
-    const params = useLocalSearchParams<{
+    // Embedded beside the list on a wide Chat tab, the params come from the pane.
+    const pane = useChatPane();
+    const params = usePaneParams<{
         id?: string;
         ask?: string;
         shoppingList?: string;
@@ -674,6 +677,8 @@ export default function Chat() {
     }, []);
     const openAtlasMemory = useCallback(() => { router.push('/profile/atlas-memory' as never); }, []);
     const insets = useSafeAreaInsets();
+    // Embedded, the tab's header already sits above this screen.
+    const topInset = pane.embedded ? 0 : insets.top;
     // Global connectivity (NetworkProvider is the outermost app provider) —
     // used only as a send pre-flight; nothing else on this screen renders from it.
     const { isOnline } = useNetwork();
@@ -5209,9 +5214,9 @@ export default function Chat() {
             keyboardVerticalOffset={0}
         >
             {/* Fixed Header */}
-            <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+            <View style={[styles.header, { paddingTop: topInset + 8 }]}>
                 <View style={styles.headerSide}>
-                    <Pressable
+                    {!pane.embedded && <Pressable
                         ph-label="atlas.back"
                         onPress={() => safeGoBack('/(tabs)/chat')}
                         hitSlop={8}
@@ -5221,7 +5226,7 @@ export default function Chat() {
                         accessibilityLabel={translateUiString('Back to chats')}
                     >
                         <ChevronLeft size={22} color={textTok.primary} />
-                    </Pressable>
+                    </Pressable>}
                     <Pressable
                         ph-label="atlas.conversations"
                         ref={menuButtonRef}
@@ -5332,14 +5337,16 @@ export default function Chat() {
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('Close')}
                     />
-                    <View style={[styles.personaMenu, { top: insets.top + 58 }]}>
+                    <View style={[styles.personaMenu, { top: topInset + 58 }]}>
                         {(['atlas', 'solon'] as const).map((p) => (
                             <Pressable
                                 key={p}
                                 style={styles.personaMenuRow}
                                 onPress={() => {
                                     setPersonaMenuVisible(false);
-                                    if (p !== persona) router.replace(`/assistant/${p}` as never);
+                                    if (p === persona) return;
+                                    if (pane.onSwitchPersona) pane.onSwitchPersona(p);
+                                    else router.replace(`/assistant/${p}` as never);
                                 }}
                                 accessible={true}
                                 accessibilityRole="button"

@@ -4,7 +4,7 @@ import { pushSolonCall } from '@/lib/solonCallRoute';
 import * as Haptics from 'expo-haptics';
 import { Check, CheckCheck, ChevronRight, MessageCircle, Phone } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
+import { FlatList, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { useGoals } from '../../hooks/useGoals';
@@ -25,6 +25,10 @@ import { translateUiString } from '../../lib/i18n/translationStore';
 import TypingDots from '../../components/TypingDots';
 import ChatListSkeleton from '../../components/skeletons/ChatListSkeleton';
 import { orderChatsByRecentActivity } from '../../lib/chatListOrder';
+import { HOME_WIDE_MIN_WIDTH, useWideLayout } from '../../hooks/useWideLayout';
+import { ChatPaneContext, type ChatPane } from '../../context/ChatPaneContext';
+import AssistantChat from '../assistant/[id]';
+import GoalChatScreen from '../goal-chat/[id]';
 
 // The Chat tab used to present Atlas / Solon / Simulator as three co-equal
 // rows — the single clearest activation-path confusion: a new user had no idea
@@ -32,6 +36,8 @@ import { orderChatsByRecentActivity } from '../../lib/chatListOrder';
 // Atlas text, Call → Solon voice, the differentiator), the Simulator demoted to
 // a tool, and group chats below. See lib/analytics coachMessageTapped/coachCallTapped.
 type GoalRow = { kind: 'goal'; key: string; goal: Goal };
+// Wide screens open a conversation beside the list instead of pushing it.
+type OpenChat = { kind: 'assistant'; persona: string } | { kind: 'goal'; goalId: string };
 
 const COLORS = {
     bg: '#0B1220',
@@ -82,11 +88,14 @@ function StatusIndicator({ status }: { status: ChatStatus }) {
 const CoachCard = memo(function CoachCard({
     hasUnread,
     showFreeCallOffer,
+    selected = false,
     onMessage,
     onCall,
 }: {
     hasUnread: boolean;
     showFreeCallOffer: boolean;
+    /** Wide screens: the coach's chat is the one open beside the list. */
+    selected?: boolean;
     onMessage: () => void;
     onCall: () => void;
 }) {
@@ -97,7 +106,7 @@ const CoachCard = memo(function CoachCard({
             : translateUiString('Your AI money team — ask anything, or get a call');
 
     return (
-        <View style={styles.coachCard}>
+        <View style={[styles.coachCard, selected && styles.coachCardSelected]}>
             <View style={styles.coachHeader}>
                 <View style={styles.coachAvatarWrap}>
                     <View style={styles.coachAvatar}>
@@ -197,6 +206,7 @@ const ChatRow = memo(function ChatRow({
     lastActivityAt,
     unreadCount,
     typingNow,
+    selected = false,
     onPress,
 }: {
     item: GoalRow;
@@ -205,6 +215,7 @@ const ChatRow = memo(function ChatRow({
     lastActivityAt: string | null;
     unreadCount: number;
     typingNow: boolean;
+    selected?: boolean;
     onPress: (row: GoalRow) => void;
 }) {
     const timeLabel = formatChatTime(lastActivityAt);
@@ -225,7 +236,8 @@ const ChatRow = memo(function ChatRow({
                 accessibilityLabel={`${translateUiString('Open')} ${item.goal.name ?? translateUiString('group goal')} ${translateUiString('chat —')} ${translateUiString(STATUS_LABELS[status])}${
                     hasUnread ? `, ${unreadCount} ${translateUiString('unread')}` : ''
                 }`}
-                style={styles.rowTouch}
+                accessibilityState={{ selected }}
+                style={[styles.rowTouch, selected && styles.rowSelected]}
             >
                 <View style={styles.row}>
                     <View style={styles.avatarWrap}>
@@ -357,12 +369,42 @@ export default function ChatList() {
         [sharedGoals, groups],
     );
 
+    // Unfolded foldable or iPad in landscape: the list on the left half, the open
+    // chat on the right, so the divider sits on the fold. Atlas is open to start.
+    const wide = useWideLayout(HOME_WIDE_MIN_WIDTH);
+    const { width: windowWidth } = useWindowDimensions();
+    const listWidth = Math.round(Math.min(460, Math.max(320, windowWidth / 2)));
+    const [openChat, setOpenChat] = useState<OpenChat>({ kind: 'assistant', persona: 'atlas' });
+    // A group chat the user has since left falls back to the coach.
+    const shownChat: OpenChat =
+        openChat.kind === 'goal' && !sharedGoals.some((g) => g.id === openChat.goalId)
+            ? { kind: 'assistant', persona: 'atlas' }
+            : openChat;
+    const shownKey = shownChat.kind === 'goal' ? `goal-${shownChat.goalId}` : `assistant-${shownChat.persona}`;
+    const pane: ChatPane = useMemo(
+        () => shownChat.kind === 'goal'
+            ? { embedded: true, params: { id: shownChat.goalId } }
+            : {
+                embedded: true,
+                params: { id: shownChat.persona },
+                onSwitchPersona: (persona: string) => setOpenChat({ kind: 'assistant', persona }),
+            },
+        // shownKey captures everything the pane depends on.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [shownKey],
+    );
+    const selectedGoalId = wide && shownChat.kind === 'goal' ? shownChat.goalId : null;
+
     const openMessage = useCallback(() => {
         Haptics.selectionAsync();
         Analytics.coachMessageTapped();
         markOpenedLocal('assistant', 'atlas');
+        if (wide) {
+            setOpenChat({ kind: 'assistant', persona: 'atlas' });
+            return;
+        }
         router.push('/assistant/atlas' as never);
-    }, [markOpenedLocal]);
+    }, [markOpenedLocal, wide]);
 
     // Mirror the assistant screen's gate exactly: Pro is unlimited; a free user
     // gets ONE call, ever, else the paywall. The authoritative
@@ -404,8 +446,12 @@ export default function ChatList() {
                     { onConflict: 'user_id,goal_id' },
                 );
         }
+        if (wide) {
+            setOpenChat({ kind: 'goal', goalId: row.goal.id });
+            return;
+        }
         router.push(`/goal-chat/${row.goal.id}` as never);
-    }, [markOpenedLocal, user?.id]);
+    }, [markOpenedLocal, user?.id, wide]);
 
     const previewFor = useCallback((row: GoalRow): StatusPreview & { unreadCount: number } => {
         const g = groups[row.goal.id];
@@ -423,10 +469,11 @@ export default function ChatList() {
                 lastActivityAt={preview.lastActivityAt}
                 unreadCount={preview.unreadCount}
                 typingNow={isTyping(item.goal.id)}
+                selected={item.goal.id === selectedGoalId}
                 onPress={handlePress}
             />
         );
-    }, [previewFor, isTyping, handlePress]);
+    }, [previewFor, isTyping, handlePress, selectedGoalId]);
 
     const listHeader = useMemo(
         () => (
@@ -434,13 +481,14 @@ export default function ChatList() {
                 <CoachCard
                     hasUnread={coachHasUnread}
                     showFreeCallOffer={showFreeCallOffer}
+                    selected={wide && shownChat.kind === 'assistant'}
                     onMessage={openMessage}
                     onCall={startCall}
                 />
                 <ToolsSection onSimulator={openSimulator} />
             </View>
         ),
-        [coachHasUnread, showFreeCallOffer, openMessage, startCall, openSimulator],
+        [coachHasUnread, showFreeCallOffer, wide, shownChat.kind, openMessage, startCall, openSimulator],
     );
 
     const chatDataLoading = goalsLoading || previewsLoading;
@@ -465,7 +513,8 @@ export default function ChatList() {
     }, [showChatSkeleton, sharedGoals.length, memoLanguage]);
 
     return (
-        <View style={styles.container}>
+        <View style={[styles.container, wide && styles.split]}>
+            <View style={wide ? [styles.listPane, { width: listWidth }] : styles.fill}>
             <FlatList
                 data={rows}
                 keyExtractor={(r) => r.key}
@@ -478,6 +527,16 @@ export default function ChatList() {
                     <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#10B981" colors={['#10B981']} />
                 }
             />
+            </View>
+            {wide ? (
+                <View style={styles.chatPane} testID="chat-wide-pane">
+                    <ChatPaneContext.Provider value={pane}>
+                        {shownChat.kind === 'goal'
+                            ? <GoalChatScreen key={shownKey} />
+                            : <AssistantChat key={shownKey} />}
+                    </ChatPaneContext.Provider>
+                </View>
+            ) : null}
             <ProPaywallModal
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}
@@ -496,6 +555,20 @@ const styles = StyleSheet.create({
         flex: 1,
         backgroundColor: COLORS.bg,
     },
+    split: {
+        flexDirection: 'row',
+    },
+    fill: {
+        flex: 1,
+    },
+    listPane: {
+        borderRightWidth: StyleSheet.hairlineWidth,
+        borderRightColor: COLORS.border,
+    },
+    chatPane: {
+        flex: 1,
+        minWidth: 0,
+    },
     listContent: {
         paddingTop: 4,
         paddingBottom: 32,
@@ -510,6 +583,10 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.surface,
         borderWidth: 1,
         borderColor: 'rgba(16,185,129,0.22)',
+    },
+    coachCardSelected: {
+        borderColor: COLORS.emerald,
+        backgroundColor: '#16202E',
     },
     coachHeader: {
         flexDirection: 'row',
@@ -628,6 +705,9 @@ const styles = StyleSheet.create({
     rowTouch: {
         width: '100%',
         backgroundColor: COLORS.bg,
+    },
+    rowSelected: {
+        backgroundColor: '#16202E',
     },
     row: {
         width: '100%',
