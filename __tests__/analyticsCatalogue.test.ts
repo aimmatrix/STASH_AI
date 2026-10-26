@@ -283,6 +283,8 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
         prompt_id: 'R local_id',
         how: 'R enum',
     },
+    // The first-use card's "How did you hear about Stash?" row (self-reported, once per account).
+    acquisition_source_answered: { source: 'R enum' },
     stash_opened: { stage: 'R enum', battery: 'R enum', points: 'R int 0-1000000', first: 'O bool' },
     stash_points_earned: { reason: 'R enum', points: 'R int 0-10000' },
     stash_item_bought: { kind: 'R enum', item_id: 'R code 24', cost_points: 'R int 0-100000', stage: 'R enum' },
@@ -296,6 +298,20 @@ const EXPECTED_PROPS: Record<string, Record<string, string>> = {
     stash_gym: { stage: 'R enum', workout: 'R enum', meals_out: 'R int 0-200' },
     stash_bot_nudge_shown: { nudge: 'R enum', reaction: 'R enum' },
     stash_bot_nudge_tapped: { nudge: 'R enum', reaction: 'R enum' },
+    // Seven-day access pilot (docs/implementation/stash-experience/EXPERIMENT.md).
+    access_offer_viewed: { source: 'O code 40', arm: 'R enum', offer_status: 'R enum', terms_kind: 'R enum', arm_mismatch: 'O bool' },
+    access_start_result: { result: 'R enum', reason: 'O code 40', arm: 'R enum' },
+    access_gate_shown: { kind: 'R enum', phase: 'R enum', door: 'R enum', trigger: 'O code 40' },
+    access_subscribe_result: { result: 'R enum', arm: 'R enum', terms_kind: 'O enum', phase: 'O enum', error_code: 'O enum' },
+    access_recap_viewed: { phase: 'R enum', coverage: 'R enum', lines: 'O int 0-10' },
+    access_reminder_schedule: { outcome: 'R enum', phase: 'R enum' },
+    access_export_result: { outcome: 'R enum', phase: 'R enum' },
+    // The free weekly allowance of manual expenses after the free Pro ends (DECISIONS D26).
+    access_allowance_used: { remaining: 'R int 0-20' },
+    access_allowance_exhausted: { via: 'R enum', trigger: 'O code 40' },
+    first_value_reached: { path: 'R enum', phase: 'R enum', minutes_since_access_start: 'O int 0-20160' },
+    meaningful_return: { action: 'R enum', phase: 'R enum', days_since_start: 'O int 0-400' },
+    finding_event: { finding_kind: 'O code 40', state: 'R enum', action_kind: 'O code 40' },
 };
 
 /** The enums §A.2/§A.3 spell out inline for one event (literal design values). */
@@ -323,6 +339,7 @@ const EXPECTED_INLINE_ENUMS: Record<string, readonly string[]> = {
     'expense_record_changed.direction': ['expense', 'income', 'transfer', 'unknown'],
     'expense_record_changed.fields': ['amount', 'name', 'category', 'date', 'budget_exclusion', 'direction', 'account'],
     'expense_record_changed.amount_change': ['same', 'down_small', 'down_large', 'up_small', 'up_large', 'decimal_slip'],
+    'access_allowance_exhausted.via': ['gate', 'server'],
     'stash_bot_nudge_shown.nudge': ['log_today', 'hungry', 'bill_tomorrow', 'over_budget', 'goal_close', 'streak', 'late_night', 'hello'],
     'stash_bot_nudge_shown.reaction': ['peekIn', 'wave', 'point', 'celebrate', 'worried', 'sleepy', 'nudge'],
     'stash_bot_nudge_tapped.nudge': ['log_today', 'hungry', 'bill_tomorrow', 'over_budget', 'goal_close', 'streak', 'late_night', 'hello'],
@@ -358,6 +375,7 @@ const EXPECTED_INLINE_ENUMS: Record<string, readonly string[]> = {
     'feedback_prompt_shown.question': ['intent', 'discovery'],
     'feedback_prompt_shown.placement': ['post_expense_save'],
     'feedback_prompt_dismissed.how': ['not_now', 'ignored_timeout', 'navigated_away', 'backgrounded', 'undo'],
+    'acquisition_source_answered.source': ['tiktok', 'instagram', 'friend', 'app_store', 'ai_assistant', 'other'],
     'stash_points_earned.reason': ['welcome', 'daily_log', 'goal_deposit', 'week_under_budget', 'pro_daily', 'daily_goal', 'weekly_goal'],
     'stash_tab_opened.tab': ['today', 'wear', 'colour', 'face', 'light'],
     'stash_tapped.part': ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'],
@@ -390,6 +408,7 @@ describe('(a) catalogue integrity', () => {
             'feedback_prompt_shown',
             'feedback_prompt_answered',
             'feedback_prompt_dismissed',
+            'acquisition_source_answered',
             'stash_opened',
             'stash_points_earned',
             'stash_item_bought',
@@ -403,6 +422,18 @@ describe('(a) catalogue integrity', () => {
             'stash_gym',
             'stash_bot_nudge_shown',
             'stash_bot_nudge_tapped',
+            'access_offer_viewed',
+            'access_start_result',
+            'access_gate_shown',
+            'access_subscribe_result',
+            'access_recap_viewed',
+            'access_reminder_schedule',
+            'access_export_result',
+            'access_allowance_used',
+            'access_allowance_exhausted',
+            'first_value_reached',
+            'meaningful_return',
+            'finding_event',
         ]);
         expect(new Set(NAMES).size).toBe(NAMES.length);
     });
@@ -636,6 +667,12 @@ describe('(a) catalogue integrity', () => {
             'voice_expense_logged',
             'statement_backfill_accepted',
             'balance_checkin_saved',
+            // vNext onboarding (25 Oct 2026): closed-enum properties on the funnel events.
+            'onboarding_started',
+            'onboarding_step_viewed',
+            'onboarding_step_completed',
+            'onboarding_completed',
+            'onboarding_reveal_viewed',
         ]);
         const added = CHANGELOG.filter((r) => r.kind === 'added').map((r) => r.event);
         expect(added).toEqual(NAMES);
@@ -646,6 +683,10 @@ describe('(a) catalogue integrity', () => {
         const dictNames = PROPERTY_DICTIONARY.map((d) => d.name);
         expect(new Set(dictNames).size).toBe(dictNames.length);
         for (const required of ['journey_id', 'entry_point', 'error_code', 'currency_iso', 'log_delay', 'net', 'source']) {
+            expect(dictNames).toContain(required);
+        }
+        // The vNext onboarding's closed-enum properties are catalogued (never an amount).
+        for (const required of ['flow_variant', 'flow_version', 'result', 'bills_state', 'has_reserve', 'time_to_plan_seconds']) {
             expect(dictNames).toContain(required);
         }
     });

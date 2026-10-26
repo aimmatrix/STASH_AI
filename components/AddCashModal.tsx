@@ -5,7 +5,9 @@ import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, S
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
+import { useAccess } from '../context/accessValue';
 import { useAuth } from '../context/AuthContext';
+import { isAccessRequiredError } from '../lib/access/admissionWrites';
 import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
@@ -45,6 +47,17 @@ interface Pot {
 
 export function AddCashModal({ visible, onClose, currencySymbol, currencyCode, onSuccess, walletBalance: walletBalanceProp }: AddCashModalProps) {
     const { user } = useAuth();
+    // Free Pro (the 14-day pilot): adding money is new work. Once the free days are over (or
+    // before they start) the sheet never opens: the one right screen does.
+    const access = useAccess();
+    const { requireAccess, handleServerRefusal } = access;
+    const accessBlocked = access.capabilities.coreWrite === 'start' || access.capabilities.coreWrite === 'subscribe';
+    useEffect(() => {
+        if (!visible || !accessBlocked) return;
+        requireAccess('coreWrite', 'add_cash');
+        onClose();
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per opening that is blocked
+    }, [visible, accessBlocked]);
     // Custom name for the manual balance ("Wallet" until the user names it).
     const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
     const [amount, setAmount] = useState('');
@@ -149,6 +162,8 @@ export function AddCashModal({ visible, onClose, currencySymbol, currencyCode, o
         // Source is optional — "Income" is a fine label when you just want the
         // money logged with zero typing (irregular earners do this weekly).
         const sourceLabel = source.trim() || 'Income';
+        // The state may have changed while the sheet was open.
+        if (!requireAccess('coreWrite', 'add_cash')) return;
         const toAccount = selectedAccountId !== null;
         // The account's own currency sets its balance_minor scale (OMR: x1000).
         const accountCurrency = bankAccounts.find((a) => a.id === selectedAccountId)?.currency ?? null;
@@ -212,6 +227,16 @@ export function AddCashModal({ visible, onClose, currencySymbol, currencyCode, o
             // account credit, and there is no row of ours to roll back.
             if (isDuplicateTxnInsertError(txError, { sentExternalId: true })) {
                 await showSuccess();
+                return;
+            }
+
+            // The server says this account has no access now (this device was behind): close the
+            // sheet and show the one way forward instead of a generic failure. Nothing was added.
+            if (txError && isAccessRequiredError(txError)) {
+                setLoading(false);
+                onClose();
+                // After the sheet's own dismissal, or the screen would open behind it.
+                setTimeout(() => handleServerRefusal('add_cash_refused'), 350);
                 return;
             }
 
@@ -312,7 +337,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, currencyCode, o
 
     return (
         <Modal
-            visible={visible}
+            visible={visible && !accessBlocked}
             animationType="slide"
             presentationStyle="pageSheet"
             onRequestClose={onClose}

@@ -417,3 +417,18 @@ test('invalid balances produce an unavailable state instead of a ready card with
     expect(r.current.status).toBe('error');
     expect(r.current.weekly).toBeNull();
 });
+
+test('a vNext plan says "before remaining bills" until the person adds a bill on Home', async () => {
+    const end = addDaysIso(todayIso(), 20);
+    mockMarker.value = { ...MARKER, endDate: end, flow: 'vnext', billsUnknown: true, paymentsMode: 'later' };
+    mockProfile.row = profile({ next_payday: end });
+    mockPlanned.rows = [
+        { id: '1', label: 'Rent', amount: 300, due_date: addDaysIso(todayIso(), 3), source: 'rent', direction: 'expense', currency_code: 'GBP', status: 'planned', origin_key: 'weekly-plan:bill-row:b1:0' },
+    ];
+    expect((await load()).current.billsUnknown).toBe(true);
+
+    // Added later in Money plan (no weekly-plan origin): the onboarding's gap is no longer the story.
+    mockPlanned.rows = [...mockPlanned.rows,
+        { id: '2', label: 'Phone', amount: 20, due_date: addDaysIso(todayIso(), 5), source: 'bill', direction: 'expense', currency_code: 'GBP', status: 'planned', origin_key: null }];
+    expect((await load()).current.billsUnknown).toBe(false);
+});

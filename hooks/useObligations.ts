@@ -9,6 +9,8 @@
 //     `obligation_monthly_needed`) returns per-row monthly contribution from
 //     billing frequency + due date.
 
+import { accessBlocks, openAccessFor } from '../lib/access/accessGateRegistry';
+import { noteReturnAction } from '../lib/access/accessNotes';
 import { useCallback, useEffect, useState } from 'react';
 import {
     cancelObligationReminders,
@@ -227,6 +229,11 @@ export function useObligations(): UseObligationsResult {
     const refetch = useCallback(() => fetchData(true), [fetchData]);
 
     const createObligation = useCallback(async (input: CreateObligationInput): Promise<Obligation | null> => {
+        // Seven-day access pilot: new bills need access for members; the form keeps its values.
+        if (accessBlocks('coreWrite')) {
+            openAccessFor('obligation_create');
+            return null;
+        }
         try {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) throw new Error('Not signed in');
@@ -269,6 +276,9 @@ export function useObligations(): UseObligationsResult {
             })).catch(err => {
                 if (__DEV__) console.log('[useObligations] schedule reminders skipped:', err);
             });
+
+            // A bill confirmed is a completed money action (meaningful return, EXPERIMENT.md).
+            noteReturnAction(user.id, 'bill_reviewed');
 
             // The AFTER-INSERT trigger may have populated associated_pot_id;
             // we re-fetch to pick up the linked pot + the refreshed summary.
@@ -320,6 +330,9 @@ export function useObligations(): UseObligationsResult {
                     if (__DEV__) console.log('[useObligations] reschedule reminders skipped:', err);
                 });
             }
+
+            // A bill reviewed and saved is a completed money action (meaningful return, EXPERIMENT.md).
+            noteReturnAction(user.id, 'bill_reviewed');
 
             await fetchData(true);
             return true;

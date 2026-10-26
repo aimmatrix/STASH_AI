@@ -8,6 +8,9 @@
 
 export type UserFacingErrorKind =
     | 'pro_required'
+    // The free-Pro pilot refused new work (PostgREST PT402 / access_required): route it
+    // to the access screens, never a generic "couldn't save".
+    | 'access_required'
     | 'auth'
     | 'rate_limit'
     | 'service_unavailable'
@@ -39,6 +42,7 @@ export const USER_FACING_MESSAGES = {
     serviceUnavailable: 'This feature is temporarily unavailable. Try again in a moment.',
     auth: 'Your session has expired. Please sign in again.',
     proRequired: 'This feature requires Stash Pro.',
+    accessRequired: 'Adding this needs Stash Pro. Nothing was changed.',
     rateLimit: 'Too many requests — please wait a moment and try again.',
     voiceRateLimit: 'Voice is busy right now. Try again in a moment.',
     serverConfig: 'This service is not configured yet. Please contact support.',
@@ -153,6 +157,8 @@ function messageForKind(
     switch (kind) {
         case 'pro_required':
             return USER_FACING_MESSAGES.proRequired;
+        case 'access_required':
+            return USER_FACING_MESSAGES.accessRequired;
         case 'auth':
             return USER_FACING_MESSAGES.auth;
         case 'rate_limit':
@@ -188,6 +194,17 @@ export function normalizeUserFacingError(
 ): NormalizedUserFacingError {
     const { message: raw, code, status } = extractRaw(err);
     const combined = `${code ?? ''} ${raw}`.trim();
+
+    // The pilot's refusal of new work. PostgREST reports it with code PT402 and NO http status,
+    // and an edge function may answer 402 with the same slug, so it is read before the generic
+    // 402 -> pro_required below (which would send an expired member to the legacy paywall).
+    if (code === 'PT402' || code === 'access_required' || /\baccess_required\b/.test(combined)) {
+        return {
+            kind: 'access_required',
+            message: messageForKind('access_required', context),
+            code: 'access_required',
+        };
+    }
 
     // Known sentinels (exact or embedded)
     if (

@@ -25,6 +25,10 @@ import { HeroColorRow } from '../../components/HeroColorRow';
 import { NudgeBanner } from '../../components/NudgeBanner';
 import { StudentDiscountBanner } from '../../components/StudentDiscountBanner';
 import { PromoBanner } from '../../components/PromoBanner';
+import { AccessStatusBanner } from '../../components/access/AccessStatusBanner';
+import { AccessFindingCard } from '../../components/access/AccessFindingCard';
+import { useAccess } from '../../context/accessValue';
+import { isAccessRecapOpen, isPilotPhase } from '../../lib/access/accessPolicy';
 import { UpdateAvailableBanner } from '../../components/UpdateAvailableBanner';
 import { GiveawayEntryCard } from '../../components/giveaway/GiveawayEntryCard';
 import { GiveawayHomeCard } from '../../components/giveaway/GiveawayHomeCard';
@@ -86,7 +90,7 @@ import HomeWidgetNudge, { HomeWidgetHowToSheet } from '../../components/HomeWidg
 import { isFeatureInNav } from '../../lib/featureGates';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { PmfSurveyModal, type PmfSurveyResult } from '../../components/PmfSurveyModal';
-import { getActiveTranslationLanguage, translateUiString } from '../../lib/i18n/translationStore';
+import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../../lib/i18n/translationStore';
 import { useTranslation } from '../../context/LanguageContext';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
 import { effectiveIncomeMode } from '../../lib/incomeMode';
@@ -95,7 +99,7 @@ import { BankNameSheet } from '../../components/BankNameSheet';
 import { SafeToSpendWhySheet } from '../../components/SafeToSpendWhySheet';
 import { planPagerPages, resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
 import { resolveGoalHoldTotal } from '../../lib/heroGoalHold';
-import { weeklyAiFigures } from '../../lib/weeklySafeToSpend';
+import { planWeekFigure, weeklyAiFigures } from '../../lib/weeklySafeToSpend';
 import { setWidgetHeroOverride, widgetHeroOverrideFor } from '../../lib/widgetSnapshot';
 import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/whatsStashDoesSlides';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
@@ -135,11 +139,23 @@ import { getSoftUpdatePrompt, markSoftUpdatePrompted, type SoftUpdatePrompt as S
 import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
 import { PlanHomeRow, PlanHomeDateSheet } from '../../components/plan/PlanHomeRow';
 import { usePlanWeek } from '../../hooks/usePlanWeek';
+import { useAcquisitionSource } from '../../hooks/useAcquisitionSource';
+import { firstUseHeldForPilot, useFirstUse } from '../../hooks/useFirstUse';
+import { ARRIVAL_DELAY_MS, SAVED_NOTICE_ARRIVAL_DELAY_MS, useHomeAccessArrival } from '../../hooks/useHomeAccessArrival';
+import { notifPrePromptMayQueue, notifPrePromptMayShow, scanGiftMayEvaluate } from '../../lib/access/homePromptHolds';
+import { FirstMoneyActionCard } from '../../components/plan/FirstMoneyActionCard';
+import { HomeAddExpenseFab } from '../../components/plan/HomeAddExpenseFab';
+import { ExistingAccountLine } from '../../components/plan/ExistingAccountLine';
+import { useHeroPulse } from '../../components/plan/HeroPulse';
+import { ReminderChoiceSheet } from '../../components/plan/ReminderChoiceSheet';
+import { countLoggedSince, MORNING_REMINDER } from '../../lib/plan/firstUse';
+import { doneCardEligibility, firstUseCardRenders } from '../../lib/plan/firstUseCard';
+import { declineFirstUseReminder, setFirstUseReminder } from '../../lib/plan/firstUseReminder';
 import { readPlanHome } from '../../lib/plan/planHome';
 import { coachStylePromptSeenKey, type CoachIntensityChoice } from '../../lib/coachIntensity';
 import { loadCoachIntensity, useCoachIntensity } from '../../hooks/useCoachIntensity';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
-import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
+import { NotificationPrePrompt, formatReminderTime } from '../../components/NotificationPrePrompt';
 import { readNotificationAsk, RemindersOffBanner } from '../../components/dashboard/RemindersOffBanner';
 import { getPrepromptState, isPrepromptDue, recordPrepromptShown } from '../../lib/notificationPrePromptState';
 import { canDeliver, getNotificationPermissionState, syncNotificationStateToProfile } from '../../lib/notificationPermission';
@@ -560,6 +576,52 @@ export default function DashboardScreen() {
   // enough to tell whether it has logged any spending yet.
   const hasLoggedSpending = (data?.recentTransactions ?? []).some((tx) => tx.amount < 0);
   const notifAskWaitsForFirstLog = inFirstDays && !hasLoggedSpending;
+  // vNext first-use task (hooks/useFirstUse.ts): eligible only for a plan the vNext
+  // onboarding saved; every other account sees Home exactly as before.
+  const planSavedAt = plan.savedAt ?? '';
+  const loggedSincePlan = useMemo(
+    () => (planSavedAt ? countLoggedSince(data?.recentTransactions ?? [], planSavedAt) : 0),
+    [data?.recentTransactions, planSavedAt],
+  );
+  // Seven-day access pilot (context/AccessContext.tsx). Read through a ref in
+  // the prompt effects below so they do not re-run on every clock tick.
+  const access = useAccess();
+  // The free-Pro start comes first: while the account is eligible or has not started
+  // (armed, pending or failed) the first-use card is held, so the start banner is the
+  // one primary action and the card never tells a pilot member they are out of scans.
+  const firstUsePilotHold = firstUseHeldForPilot(access);
+  const firstUse = useFirstUse({
+    userId: user?.id,
+    plan,
+    isOnline,
+    scan: { loading: scanAccess.loading, canScan: scanAccess.canScan, pilotMember: scanAccess.pilotMember },
+    pilotHold: firstUsePilotHold,
+    loggedSince: loggedSincePlan,
+  });
+  // "How did you hear about Stash?": one skippable row on the done card, once per account (lib/plan/firstUseSource.ts).
+  const acquisition = useAcquisitionSource(user?.id, firstUse.mode === 'done');
+  // The done card only asks: with nothing left to ask it is not drawn, and it does not hold the next-step slot.
+  const firstUseEligible = doneCardEligibility(firstUse.eligible, firstUse, acquisition.pending);
+  const firstUseActive = firstUseEligible === true;
+  /** Auto-presented asks also wait while it is still 'unknown' (the plan loading): they must not slip in first. */
+  const firstUseMayShow = firstUseEligible !== false;
+  const [firstUseReminderOpen, setFirstUseReminderOpen] = useState(false);
+  const [firstUseReminderBusy, setFirstUseReminderBusy] = useState(false);
+  const [firstUseReminderTime, setFirstUseReminderTime] = useState<string | null>(null);
+  /** Schedule the daily reminder at `time` (the sheet's pick, or the morning card's visible time). Permission is asked only now, after the tap. */
+  const commitFirstUseReminder = useCallback((time: { hour: number; minute: number }) => {
+    if (!user?.id || firstUseReminderBusy) return;
+    const userId = user.id;
+    setFirstUseReminderBusy(true);
+    void setFirstUseReminder(userId, time)
+      .then(({ outcome }) => {
+        if (outcome === 'set') setFirstUseReminderTime(formatReminderTime(time.hour, time.minute));
+        // A scheduling failure with permission granted keeps the question open.
+        if (outcome !== 'failed') firstUse.answerReminder(outcome === 'set' ? 'set' : 'denied');
+      })
+      .catch(() => { /* the question stays open */ })
+      .finally(() => { setFirstUseReminderBusy(false); setFirstUseReminderOpen(false); });
+  }, [user?.id, firstUseReminderBusy, firstUse]);
   // incomeMode only changes the DEFAULT layout — non-salary users lead with the
   // runway + top-goal widgets, and mode `none` also hides income-centric ones.
   // A customised layout is untouched; it gets the one-time offer below instead.
@@ -571,6 +633,8 @@ export default function DashboardScreen() {
   // lock badge (→ paywall) instead of a "+" add badge for free users, mirroring
   // DashboardCustomizeModal's gating.
   const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
+  const accessRef = useRef(access);
+  accessRef.current = access;
   const firstRunHeroBlocking = !user?.id || firstRunReadyUserId !== user.id;
 
   /** The top-goal card's `+` — same sheet the goals list opens. */
@@ -1005,6 +1069,18 @@ export default function DashboardScreen() {
   const isFocusedRef = useRef(isFocused);
   isFocusedRef.current = isFocused;
 
+  // Free Pro starts on the first Home visit (hooks/useHomeAccessArrival.ts): the
+  // start notice opens once per session, only while Home is focused and the app is
+  // active, and `holdUpsells` keeps every other Pro message away until the start
+  // question is settled (plan Pro card, scan-gift popup, notification pre-prompt).
+  const { holdUpsells } = useHomeAccessArrival({
+    userId: user?.id,
+    access,
+    isFocused,
+    hasBlockingModal: hasBlockingDashboardModal,
+    delayMs: firstUse.savedNotice ? SAVED_NOTICE_ARRIVAL_DELAY_MS : ARRIVAL_DELAY_MS,
+  });
+
   const openWeeklyRecap = useCallback(() => {
     // Ungated (growth plan #4): the weekly "money check-in" is the Day-7 habit
     // hook for the 95% on free — they get the notification AND the report, not a
@@ -1386,13 +1462,22 @@ export default function DashboardScreen() {
   // it asks while the OS can still show its dialog (readNotificationAsk: 'ask').
   useEffect(() => {
     if (!user?.id) { setNotifPromptPending(false); return; }
-    // One evaluation per account per mount: the ask is only recorded when it
-    // is answered, so re-running while it is on screen would queue it twice.
-    if (notifAskQueuedForRef.current === user.id) return;
-    // Quiet first days: a new account is asked for one thing, today's
-    // spending. The dashboard's notification ask waits until they have logged
-    // some (sign-up's reminder step, right after the spend step, asks the rest).
-    if (notifAskWaitsForFirstLog) return;
+    // The rules live in lib/access/homePromptHolds.ts (pure, unit-tested):
+    //  · one evaluation per account per mount: the ask is only recorded when it
+    //    is answered, so re-running while it is on screen would queue it twice;
+    //  · quiet first days: a new account is asked for one thing, today's
+    //    spending. The dashboard's notification ask waits until they have logged
+    //    some (sign-up's reminder step, right after the spend step, asks the rest);
+    //  · the vNext first-use card asks about a reminder itself, after the first
+    //    money action and inline; never a second, modal ask over it;
+    //  · nor while the free-Pro start is on its way: the start notice asks for
+    //    notifications itself, once, and a second ask would land on top of it.
+    if (!notifPrePromptMayQueue({
+      alreadyQueued: notifAskQueuedForRef.current === user.id,
+      waitsForFirstLog: notifAskWaitsForFirstLog,
+      firstUseMayShow,
+      holdUpsells,
+    })) return;
     const userId = user.id;
     let cancelled = false;
     (async () => {
@@ -1416,10 +1501,11 @@ export default function DashboardScreen() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, notifAskWaitsForFirstLog]);
+  }, [user?.id, notifAskWaitsForFirstLog, firstUseMayShow, holdUpsells]);
 
   useEffect(() => {
-    if (!notifPromptPending) return;
+    // Queued before the card was known or the start question settled: it stays queued, never over either.
+    if (!notifPrePromptMayShow({ pending: notifPromptPending, firstUseMayShow, holdUpsells })) return;
     if (deferNotifPrePrompt()) return; // re-runs when any overlay opens/closes
     // Short breath after the previous overlay closes so it never slams in.
     const timer = setTimeout(() => {
@@ -1429,7 +1515,7 @@ export default function DashboardScreen() {
       try { track('notif_preprompt_shown'); } catch { /* best-effort */ }
     }, 800);
     return () => clearTimeout(timer);
-  }, [notifPromptPending, deferNotifPrePrompt]);
+  }, [notifPromptPending, deferNotifPrePrompt, firstUseMayShow, holdUpsells]);
 
   // Remove the seeded first-run SAMPLE subscriptions once the user has real
   // activity (a real subscription or a logged expense). Best-effort; the util
@@ -1481,6 +1567,10 @@ export default function DashboardScreen() {
         const today = new Date();
         const day = today.getDay(); // 0 = Sunday
         if (day !== 0 && day !== 1) return;
+        // The free week's own recap covers these days (N02): one recap, not two.
+        const a = accessRef.current;
+        if (a.grant && (a.phase === 'active' || a.phase === 'ending_soon' || a.phase === 'expired')
+            && isAccessRecapOpen(a.grant, a.serverNow())) return;
 
         // ISO week key so we only show once per week
         const d = new Date(today);
@@ -1503,6 +1593,13 @@ export default function DashboardScreen() {
       cancelled = true;
     };
   }, [recapUserId, data, hasBlockingDashboardModal, openWeeklyRecap, inQuietDays]);
+
+  // ── Free Pro starts on the first Home visit (S01, D15) ─────────────────────
+  // An eligible account arriving Home has its free Pro started and is told so,
+  // once per account. The whole sequence (focus and app-active gating, the
+  // terminal-state stamp, the once-per-session retry for eligible AND
+  // not-started accounts, the arrival re-read) lives in useHomeAccessArrival,
+  // called above next to the focus ref; nothing else here opens the notice.
 
   // ── "Roast Me" one-time invite ─────────────────────────────────────────────
   //
@@ -1629,8 +1726,18 @@ export default function DashboardScreen() {
 
   useEffect(() => {
     const userId = user?.id;
-    if (!userId || !data || !isFocused || !scanGiftVariant) return;
-    if (scanGiftAttemptedUserRef.current === userId) return;
+    // The vNext first-use card already leads with the scan and states the allowance, and the
+    // popup never lands on top of the free-Pro start ("3 free scans" right after "Every Pro
+    // feature is yours" contradicts it): lib/access/homePromptHolds.ts decides.
+    if (!userId || !scanGiftMayEvaluate({
+      hasUser: true,
+      dataLoaded: !!data,
+      focused: isFocused,
+      hasVariant: !!scanGiftVariant,
+      alreadyAttempted: scanGiftAttemptedUserRef.current === userId,
+      firstUseMayShow,
+      holdUpsells,
+    })) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     (async () => {
@@ -1669,7 +1776,7 @@ export default function DashboardScreen() {
     };
     // deferSecondaryPrompts is re-created whenever any blocking surface changes,
     // which is exactly when this should re-evaluate.
-  }, [user?.id, data, isFocused, scanGiftVariant, scanGiftRemaining, scanGiftCap, deferSecondaryPrompts]);
+  }, [user?.id, data, isFocused, scanGiftVariant, scanGiftRemaining, scanGiftCap, deferSecondaryPrompts, firstUseMayShow, holdUpsells]);
 
   const closeScanGift = useCallback(() => {
     scanGiftVisibleRef.current = false;
@@ -1798,10 +1905,16 @@ export default function DashboardScreen() {
   }, []);
   useFocusEffect(useCallback(() => {
     if (!user?.id) return;
+    const userId = user.id;
     // In the first days this also sets up the sign-up default reminder, for an
     // account whose app was killed on the sign-up reminder step. That step's
     // completion also stamps What's New seen, so stamp it here too.
-    void syncLoggingReminderOnHome(user.id, { inFirstDays });
+    // A vNext plan never had that step: its reminder is the person's own choice
+    // after the first money action, so no quiet default is created for it.
+    void readPlanHome().catch(() => null).then((marker) => {
+      const vnextPlan = marker?.userId === userId && marker.flow === 'vnext';
+      void syncLoggingReminderOnHome(userId, { inFirstDays: inFirstDays && !vnextPlan });
+    });
     if (inFirstDays) void markWhatsNewSeen();
   }, [user?.id, inFirstDays]));
 
@@ -2209,6 +2322,12 @@ export default function DashboardScreen() {
     });
   }, []);
   const handleOpenBottomSheet = useCallback(() => openLogSheet('home'), [openLogSheet]);
+  /** The first-use card's scan: the real scanner, in first-use mode (history is never taken off twice). */
+  const handleFirstUseScan = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    safeEmit(() => noteExpenseEntryPoint('first_use'));
+    router.push('/scan-expenses?from=first_use' as Href);
+  }, [router]);
   const handleTourLogSpend = useCallback(() => openLogSheet('home', 'feature_tour'), [openLogSheet]);
   const handleWhatsNewLogSpend = useCallback(() => openLogSheet('home', 'whats_new'), [openLogSheet]);
 
@@ -2338,10 +2457,14 @@ export default function DashboardScreen() {
     [activeRunwayState, allowanceUnavailable, data?.safeToSpendPages, heroFigure.source, heroFigure.safeToSpend]);
   const heroSafeToSpend = heroFigure.safeToSpend;
   const dailyBudget = heroFigure.dailyAllowance;
-  // The hero headlines the WEEK (lib/weeklySafeToSpend.ts) whenever the figure is the
-  // ordinary budget one. A runway or a weekly plan has its own numbers, and a snapshot
-  // cached before the weekly figure existed has none: those keep the daily hero.
-  const heroWeekly = heroFigure.source === 'budget' ? data?.weekly ?? null : null;
+  // The hero headlines the WEEK (lib/weeklySafeToSpend.ts) for the ordinary budget figure
+  // and for a plan account (the onboarding plan: its own money and payday, on the same
+  // maths). A runway has its own numbers, and a snapshot cached before the weekly figure
+  // (or the wallet's week spend) existed has none: those keep the daily hero.
+  const planWeekly = useMemo(() => (heroFigure.source === 'plan' && plan.status === 'ready'
+    ? planWeekFigure({ left: plan.left, days: plan.days, savedAt: plan.savedAt, now: new Date(), weekSpend: data?.mainWeekSpend })
+    : null), [heroFigure.source, plan.status, plan.left, plan.days, plan.savedAt, data?.mainWeekSpend]);
+  const heroWeekly = heroFigure.source === 'budget' ? data?.weekly ?? null : planWeekly;
   // The same week as plain numbers for the AI surfaces (memoised: the Whisper card is memo'd).
   const heroWeeklyAi = useMemo(() => weeklyAiFigures(heroWeekly), [heroWeekly]);
 
@@ -2654,6 +2777,7 @@ export default function DashboardScreen() {
   const measuredState = (id: NextStepId): boolean | 'unknown' => (slotContent[id] === undefined ? 'unknown' : slotContent[id] === true);
   const runwayPending = !runwaySettledOnceRef.current || runwaySetupDismissed === null;
   const slotEligibility: Record<NextStepId, boolean | 'unknown'> = {
+    first_money_action: firstUseEligible,
     income_question: measuredState('income_question'),
     plan_check: !!overDaysState,
     runway_setup: focusedHome && runwayPending ? 'unknown' : runwaySetupEligible,
@@ -2673,6 +2797,7 @@ export default function DashboardScreen() {
   // Nothing below the winner mounts, so a card that cannot win never runs its own
   // impression analytics, seen-caps, fetches or alerts.
   const slotMount: Record<NextStepId, boolean> = {
+    first_money_action: false,
     income_question: false, plan_check: false, runway_setup: false, friend_request: false,
     reminders_off: false, widget_tip: false, student_verification: false,
     habit_change: false, budget_rebalance: false, layout_offer: false,
@@ -2694,6 +2819,17 @@ export default function DashboardScreen() {
         { quietDays: inQuietDays },
       ))
     : null;
+  // The first-use card is drawn inside the hero (firstUseCardElement below); while it shows, in any mode, the floating Add
+  // expense button is not. The button sat on top of the card's buttons, links and source chips, so every mode carries its
+  // own way to add spending (a button, or the quiet "Add an expense" link in the morning and done modes).
+  const firstUseCardShown = firstUseCardRenders({
+    editMode, unavailableOnly, firstUseEligible, focusedHome, slotWinner,
+  });
+  /** The card's mode while it is on screen, else null: the floating button hides while the card shows (lib/plan/firstUseCard.ts). */
+  const firstUseCardMode = firstUseCardShown ? firstUse.mode : null;
+  // The first saved expense moved the number: the NUMBER (the ring) pulses once. The card is in the same hero but outside the
+  // pulsing view, so it, its buttons and the rows below stay still (components/plan/HeroPulse.tsx, BalanceHeader's numberPulseStyle).
+  const heroPulseStyle = useHeroPulse(firstUse.justCompleted && !!firstUse.aha);
   useEffect(() => {
     if (!slotEnabled) return;
     if (slotLostShown && !slotLatched) {
@@ -2820,20 +2956,7 @@ export default function DashboardScreen() {
             </View>
             )}
           </ScrollView>
-          <Pressable
-            ph-label="home.add-expense-offline"
-            style={styles.fab}
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              openLogSheet('offline');
-            }}
-            accessible
-            accessibilityRole="button"
-            accessibilityLabel="Add expense"
-          >
-            <Plus color="#000000" size={22} strokeWidth={2.5} />
-            <Text style={styles.fabLabel}>Add expense</Text>
-          </Pressable>
+          <HomeAddExpenseFab phLabel="home.add-expense-offline" onPress={() => openLogSheet('offline')} />
           <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
           <SolonImpulseModal
             visible={solonImpulseVisible}
@@ -3301,6 +3424,53 @@ export default function DashboardScreen() {
     }
   }
 
+  // vNext first-use task. It wins the next-step slot (so nothing else competes) and is drawn inside the hero, directly
+  // under the number (PlanHomeRow's beforeRow slot), above "Improve your plan" and the Wallet row, so a small screen
+  // shows its title and button on arrival. Nothing else draws it.
+  const firstUseCardElement = firstUseCardShown ? (
+    <FirstMoneyActionCard
+      mode={firstUse.mode}
+      savedNotice={firstUse.savedNotice}
+      action={firstUse.action}
+      // Free Pro includes scanning: no allowance is counted while the pilot has this account, or is about to
+      // (armed / still being read / eligible or not started whatever the start's outcome) - the label would
+      // contradict "Every Pro feature is yours" a moment later.
+      freeScansLabel={!scanAccess.isPro && !scanAccess.pilotMember && !holdUpsells && !firstUsePilotHold && (scanAccess.freeLeft ?? 0) > 0
+        ? (scanAccess.freeLeft === 1 ? translateUiString('1 free scan left')
+          : fillTokens(translateUiString('{count} free scans left'), { '{count}': String(scanAccess.freeLeft) }))
+        : null}
+      morningTimeLabel={formatReminderTime(MORNING_REMINDER.hour, MORNING_REMINDER.minute)}
+      reminderBusy={firstUseReminderBusy}
+      reminderAsk={firstUse.reminderAsk}
+      reminderAnswered={firstUse.reminderAnswered}
+      reminderTimeLabel={firstUseReminderTime}
+      sourceAsk={acquisition.ask}
+      onSource={acquisition.answer}
+      onSourceSkip={acquisition.skip}
+      onDoneShown={firstUse.markDoneShown}
+      onScan={handleFirstUseScan}
+      onManual={() => openLogSheet('first_use', 'first_use')}
+      onSeeScanAccess={() => openPaywall('scanReceipts')}
+      // The morning card sets its visible time in one tap; the done card lets the person pick one first.
+      onSetReminder={() => { if (firstUse.mode === 'morning') commitFirstUseReminder(MORNING_REMINDER); else setFirstUseReminderOpen(true); }}
+      onReminderNotNow={() => { void declineFirstUseReminder(); firstUse.answerReminder('not_now'); dismissSlot('first_money_action'); }}
+      onOpenSettings={() => { void Linking.openSettings().catch(() => {}); }}
+      // Hiding the morning card is an answer (it is the ask), so it is not shown again; hiding the task card is not.
+      onDismiss={() => {
+        if (firstUse.mode === 'morning') { void declineFirstUseReminder(); firstUse.answerReminder('not_now'); } else firstUse.dismiss();
+        dismissSlot('first_money_action');
+      }}
+    />
+  ) : null;
+  // Under the number, in this order: the existing-account line (one line, once, for an account that signed in on the Save
+  // screen: it says why its own plan was kept), then the first-use card. Both are PlanHomeRow's beforeRow.
+  const heroBeforeRow = (!editMode && !unavailableOnly && user?.id) || firstUseCardElement ? (
+    <>
+      {!editMode && !unavailableOnly && user?.id ? <ExistingAccountLine key={user.id} userId={user.id} focused={isFocused} /> : null}
+      {firstUseCardElement}
+    </>
+  ) : null;
+
   const dashboardTree = (
     <BottomSheetModalProvider>
       <View style={styles.container}>
@@ -3351,15 +3521,22 @@ export default function DashboardScreen() {
               // Focused Home: the Pro banner is the one optional status item.
               // Measured so the Plan Pro card and the tip's upgrade line yield.
               <View collapsable={false} onLayout={(e) => handleProBannerLayout(e.nativeEvent.layout.height)}>
-                <PromoBanner />
+                <AccessStatusBanner />
+                <AccessFindingCard currency={currencyCode} />
+                {/* One Pro message at a time: the free-Pro banner replaces the promo one. */}
+                {isPilotPhase(access.phase) ? null : <PromoBanner />}
               </View>
             ) : (
               <>
-                <PromoBanner />
+                <AccessStatusBanner />
+                <AccessFindingCard currency={currencyCode} />
+                {/* One Pro message at a time: the free-Pro banner replaces the promo one. */}
+                {isPilotPhase(access.phase) ? null : <PromoBanner />}
                 {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
               </>
             )}
-            {user && (!focusedHome || (proBannerMeasured && !proBannerShown)) ? <PlanHomeSection key={user.id} planStatus={plan.status} /> : null}
+            {/* No plan Pro ask while the free-Pro answer is loading, being asked again, or about to open: a card that appears then vanishes is a second Pro message (P-G14). */}
+            {user && !holdUpsells && (!focusedHome || (proBannerMeasured && !proBannerShown)) ? <PlanHomeSection key={user.id} planStatus={plan.status} /> : null}
               </>
             )}
             {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
@@ -3376,13 +3553,16 @@ export default function DashboardScreen() {
               <ProTileRefreshBanner onRetry={retryCardAlerts} />
             ) : null}
 
-            {/* Hero Section — Wallet Balance + Safe-to-Spend */}
+            {/* Hero Section — Wallet Balance + Safe-to-Spend. The ring pulses once when the first saved
+                expense or scan has just moved the number ("£33.28 → £30.10 a day" on the card under it);
+                the card is not part of the pulse. */}
             <View style={[styles.hero, (plan.status === 'ready' || plan.status === 'expired') && styles.planHero]}>
               {/* New Balance Header implementation */}
               <BalanceHeader
                 allowanceUnavailable={allowanceUnavailable}
                 /* Edit mode: colour swatches right under the ring they recolour. */
-                belowRing={editMode ? <HeroColorRow /> : <PlanHomeRow key={user?.id} plan={plan} onSetDate={() => { planDateOpenRef.current = true; setPlanDateOpen(true); }} />}
+                belowRing={editMode ? <HeroColorRow /> : <PlanHomeRow key={user?.id} plan={plan} onSetDate={() => { planDateOpenRef.current = true; setPlanDateOpen(true); }} beforeRow={heroBeforeRow} />}
+                numberPulseStyle={heroPulseStyle}
                 safeToSpend={heroSafeToSpend}
                 weekly={heroWeekly}
                 walletBalance={data.walletBalance}
@@ -3796,7 +3976,7 @@ export default function DashboardScreen() {
                     take screenshots, so each pill names its outcome. Both Home
                     variants show both (ph-labels kept for continuity; the
                     entry-point enum is still 'home_daily_scan'). */}
-                <Pressable ph-label="home.scan-today" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); safeEmit(() => noteExpenseEntryPoint('home_daily_scan')); router.push('/scan-expenses' as Href); }} accessibilityRole="button" accessibilityLabel={translateUiString('Scan transactions')} accessibilityHint={translateUiString('Scan screenshots of your bank app’s transactions')} testID="home-scan-transactions-pill">
+                <Pressable ph-label="home.scan-today" style={[styles.importPillBtn, focusedHome && styles.importPillBtnFocused]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); safeEmit(() => noteExpenseEntryPoint(firstUseActive ? 'first_use' : 'home_daily_scan')); router.push((firstUseActive ? '/scan-expenses?from=first_use' : '/scan-expenses') as Href); }} accessibilityRole="button" accessibilityLabel={translateUiString('Scan transactions')} accessibilityHint={translateUiString('Scan screenshots of your bank app’s transactions')} testID="home-scan-transactions-pill">
                   <ScanLine size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>Scan transactions</Text>
                 </Pressable>
@@ -4062,23 +4242,18 @@ export default function DashboardScreen() {
             onDateSaved={refetch}
           />
 
-          {/* One persistent, labelled action for daily logging. */}
-          {!editMode && (
-            <Pressable
-              ph-label="home.add-expense"
-              style={styles.fab}
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                handleOpenBottomSheet();
-              }}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel="Add expense"
-            >
-              <Plus color="#000000" size={22} strokeWidth={2.5} />
-              <Text style={styles.fabLabel}>Add expense</Text>
-            </Pressable>
-          )}
+          {/* vNext first-use reminder: time visible, one action, permission only after the tap. */}
+          <ReminderChoiceSheet
+            visible={firstUseReminderOpen}
+            busy={firstUseReminderBusy}
+            onClose={() => setFirstUseReminderOpen(false)}
+            onSet={commitFirstUseReminder}
+            initialTime={firstUse.existingReminder}
+          />
+
+          {/* One persistent, labelled action for daily logging. Not while the first-use card shows, in any mode: this button
+              sat on top of its buttons, links and source chips, and every mode of the card has its own way to add spending. */}
+          <HomeAddExpenseFab editMode={editMode} firstUseCardMode={firstUseCardMode} onPress={handleOpenBottomSheet} />
 
           {/* Edit-mode floating chrome — replaces the FABs above while editing.
               "Add widgets" reopens the existing DashboardCustomizeModal (the
@@ -4723,11 +4898,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // Bottom room (worked out from the button and dock styles, E1 25 Oct): the floating Add expense button (components/plan/HomeAddExpenseFab.tsx)
+  // is 56pt tall at bottom: 30, so the last card must clear 86pt; the tab bar is a sibling BELOW the scene, and
+  // only the Stash Bot's head overhangs it (18pt). 100pt clears both with room to spare. A first-use card hides the button
+  // in every mode (each has its own expense entry); with the card gone the button is back, and the last widget scrolls
+  // clear of its corner; __tests__/homeFirstUseFab.test.tsx pins the numbers.
   content: {
     padding: 20,
-    paddingBottom: 100, // Extra padding for FAB
+    paddingBottom: 100,
   },
-  // Focused Home: the FAB is 56pt tall at bottom: 30, so the last row must clear 86pt.
+  // Focused Home: the same 86pt, with a full row of air under the last card.
   contentFocused: {
     paddingBottom: 124,
   },
@@ -5032,27 +5212,6 @@ const styles = StyleSheet.create({
   transactionNegative: {
     color: '#EF4444',
   },
-  fab: {
-    position: 'absolute',
-    bottom: 30,
-    right: 20,
-    minHeight: 56,
-    maxWidth: '90%',
-    paddingHorizontal: 22,
-    paddingVertical: 14,
-    flexDirection: 'row',
-    gap: 8,
-    borderRadius: 28,
-    backgroundColor: '#10B981',
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 8,
-    shadowColor: '#10B981',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-  },
-  fabLabel: { color: '#04140E', fontSize: 16, fontWeight: '700', flexShrink: 1 },
   // Edit-mode floating chrome — replaces the FAB tray while editing (U2).
   editModeChrome: {
     position: 'absolute',

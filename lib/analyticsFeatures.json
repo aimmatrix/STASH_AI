@@ -59,7 +59,8 @@
     "other": "other",
     "checkins": "ai",
     "platform": "platform",
-    "stash_pet": "engagement"
+    "stash_pet": "engagement",
+    "access_pilot": "monetisation"
   },
   "events": {
     "onboarding_started": "onboarding",
@@ -334,6 +335,7 @@
     "feedback_prompt_shown": "surveys",
     "feedback_prompt_answered": "surveys",
     "feedback_prompt_dismissed": "surveys",
+    "acquisition_source_answered": "surveys",
     "uk_tax_card_hidden": "tax",
     "checkin_advised": "checkins",
     "checkin_answered": "checkins",
@@ -399,7 +401,19 @@
     "stash_rebooted": "stash_pet",
     "stash_gym": "stash_pet",
     "stash_bot_nudge_shown": "stash_pet",
-    "stash_bot_nudge_tapped": "stash_pet"
+    "stash_bot_nudge_tapped": "stash_pet",
+    "access_offer_viewed": "access_pilot",
+    "access_start_result": "access_pilot",
+    "access_gate_shown": "access_pilot",
+    "access_subscribe_result": "access_pilot",
+    "access_recap_viewed": "access_pilot",
+    "access_reminder_schedule": "access_pilot",
+    "access_export_result": "access_pilot",
+    "access_allowance_used": "access_pilot",
+    "access_allowance_exhausted": "access_pilot",
+    "first_value_reached": "access_pilot",
+    "meaningful_return": "access_pilot",
+    "finding_event": "access_pilot"
   },
   "screens": [
     [
@@ -713,6 +727,10 @@
     [
       "/stash",
       "stash_pet"
+    ],
+    [
+      "/access",
+      "access_pilot"
     ]
   ],
   "screensIgnored": [

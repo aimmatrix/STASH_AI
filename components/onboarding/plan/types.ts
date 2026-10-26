@@ -11,15 +11,16 @@
  */
 
 export type PlanScreen =
-    'welcome' | 'money' | 'date' | 'spend' | 'payments' | 'budget' | 'reveal' | 'save' | 'swipe' | 'extras' | 'currency';
+    'welcome' | 'money' | 'date' | 'spend' | 'payments' | 'budget' | 'reveal' | 'save' | 'swipe' | 'extras' | 'currency' | 'statement';
 
 /**
  * Canonical order: analytics `index` and the draft whitelist. payments/budget
  * are optional detours reached from reveal. 'swipe' and 'extras' (the dormant
- * swipe variant) are APPENDED so every existing index stays where it was.
+ * swipe variant) and 'statement' (vNext's optional upload step) are APPENDED
+ * so every existing index stays where it was.
  */
 export const PLAN_SCREEN_ORDER: readonly PlanScreen[] =
-    ['welcome', 'money', 'date', 'spend', 'reveal', 'payments', 'budget', 'save', 'swipe', 'extras', 'currency'];
+    ['welcome', 'money', 'date', 'spend', 'reveal', 'payments', 'budget', 'save', 'swipe', 'extras', 'currency', 'statement'];
 
 export type PlanSpendSource = 'scan' | 'typed';
 
@@ -112,8 +113,35 @@ export interface PlanDraft {
      * 'swipe' = the dormant swipe variant (lib/plan/swipeCards.ts): money →
      * date → five swipe cards → "Anything else?" → reveal. Absent = the live
      * flow. Set once at flow start so a resumed draft stays on its variant.
+     *
+     * 'vnext' = the candidate flow (lib/plan/planBills.ts): welcome → money →
+     * date → bills ('payments') → reveal → save → Home. Development/test
+     * selection only (lib/plan/onboardingFlow.ts). It uses only screen names
+     * every reader already knows, and keeps `payments`/`paymentsMode` synced
+     * from its bills, so an older bundle that does not know the variant reads
+     * the draft as the Questions flow with the same balance, date and bills.
      */
-    variant?: 'swipe';
+    variant?: 'swipe' | 'vnext';
+    /** vNext: the flow version recorded once when the draft was created. */
+    vnextVersion?: 1;
+    /** vNext: money kept outside the plan, raw text as typed. '' / absent = none. */
+    reserveText?: string;
+    /** vNext: what needs paying before the end date (lib/plan/planBills.ts). */
+    bills?: import('../../../lib/plan/planBills').PlanBill[];
+    /**
+     * vNext: the person picked a date or chose a planning period. The draft's
+     * end date is pre-seeded, so this is what tells "not answered" apart from
+     * "a 4-week period they chose".
+     */
+    dateAnswered?: boolean;
+    /** vNext: the bills question's answer; null/absent = not answered yet. */
+    billsAnswer?: import('../../../lib/plan/planBills').BillsAnswer | null;
+    /**
+     * vNext: when the balance was stated (ISO). Set on every balance edit, or
+     * to a statement's closing date when its closing balance is used. The
+     * first-use scan explains history against this moment, not the save.
+     */
+    balanceAt?: string;
     /** v3 keeps the port's existing draft format, without reinterpreting old anchored drafts. */
     swipeVersion?: 3;
     swipeStartDate?: string;
@@ -162,6 +190,11 @@ export interface PlanMathInput {
     dateMode: DateMode;
     payments: PlanPayment[];
     paymentsMode: PaymentsMode;
+    /**
+     * ISO code of the plan currency. Amounts are then rounded in its own
+     * minor unit (OMR keeps 3 decimals). Absent = pennies, the old behaviour.
+     */
+    currencyCode?: string;
 }
 
 export type PlanResultKind = 'estimate' | 'shortfall' | 'missing';

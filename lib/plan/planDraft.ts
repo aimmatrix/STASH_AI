@@ -18,6 +18,7 @@ import { targetEndDate } from './planMath';
 import { MAX_PLAN_SPENDS, isValidPlanSpend } from './planSpend';
 import { sanitizeSwipeAnswers } from './swipeCards';
 import { HABIT_CARDS, habitCount } from './swipeV3';
+import { VNEXT_SCREENS, isBillsAnswer, sanitizeBills } from './planBills';
 import { normalizePreferredName, PREFERRED_NAME_MAX } from '../preferredName';
 import { TXN_EXTERNAL_ID_PREFIX } from '../txnIdempotency';
 import type { ScannedTransaction } from '../scanParsing';
@@ -171,7 +172,7 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
         parsed.autoSaveOnSignIn = parsed.autoSaveOnSignIn === true;
         // Swipe variant. Anything unreadable falls back to the live flow's
         // shape rather than nulling the draft, like the spend fields above.
-        parsed.variant = parsed.variant === 'swipe' ? 'swipe' : undefined;
+        parsed.variant = parsed.variant === 'swipe' || parsed.variant === 'vnext' ? parsed.variant : undefined;
         parsed.swipeVersion = parsed.variant === 'swipe' && parsed.swipeVersion === 3 ? 3 : undefined;
         parsed.currencyConfirmed = parsed.currencyConfirmed === true;
         parsed.swipeStartDate = parsed.swipeStartDate && planDate(parsed.swipeStartDate) ? parsed.swipeStartDate : undefined;
@@ -198,6 +199,30 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
             planDate(forShape.endDate) && typeof forShape.currencyCode === 'string'
             ? { endDate: forShape.endDate, currencyCode: forShape.currencyCode }
             : undefined;
+        // vNext (lib/plan/planBills.ts): its own optional fields, each sanitised
+        // alone. Swipe answers never apply to it. Any screen it does not have
+        // (a damaged draft) resumes at the date step, where every later answer
+        // is still on the draft.
+        if (parsed.variant === 'vnext') {
+            parsed.vnextVersion = 1;
+            parsed.reserveText = typeof parsed.reserveText === 'string' ? parsed.reserveText.slice(0, 32) : '';
+            parsed.dateAnswered = parsed.dateAnswered === true;
+            parsed.balanceAt = typeof parsed.balanceAt === 'string' && Number.isFinite(Date.parse(parsed.balanceAt)) ? parsed.balanceAt : undefined;
+            parsed.bills = sanitizeBills(parsed.bills);
+            parsed.billsAnswer = isBillsAnswer(parsed.billsAnswer) && !(parsed.billsAnswer === 'listed' && parsed.bills.length === 0)
+                ? parsed.billsAnswer : null;
+            parsed.swipeAnswers = undefined;
+            parsed.swipeFor = undefined;
+            parsed.swipeStartDate = undefined;
+            if (!(VNEXT_SCREENS as readonly string[]).includes(parsed.screen)) parsed.screen = 'date';
+        } else {
+            parsed.vnextVersion = undefined;
+            parsed.reserveText = undefined;
+            parsed.dateAnswered = undefined;
+            parsed.balanceAt = undefined;
+            parsed.bills = undefined;
+            parsed.billsAnswer = undefined;
+        }
         // The variant's screens mean nothing to the live flow (the flag was
         // switched off, or the draft is damaged): resume at the date step.
         if (parsed.variant !== 'swipe' && (parsed.screen === 'swipe' || parsed.screen === 'extras' || parsed.screen === 'currency')) parsed.screen = 'date';
@@ -221,6 +246,26 @@ export async function writePlanDraft(draft: PlanDraft): Promise<void> {
         await AsyncStorage.setItem(PLAN_DRAFT_KEY, payload);
     }).catch(() => { /* best-effort */ });
     await storageQueue;
+}
+
+/**
+ * writePlanDraft, but says whether the draft really reached storage, so a save
+ * failure can truthfully say "Your plan is still on this device" (or not).
+ * Queued behind any write already running, like every other write here.
+ */
+export async function writePlanDraftChecked(draft: PlanDraft): Promise<boolean> {
+    const payload = JSON.stringify({
+        ...draft,
+        creatorCode: safeCreatorCode(draft.creatorCode),
+        updatedAt: new Date().toISOString(),
+    });
+    let ok = false;
+    storageQueue = storageQueue.then(async () => {
+        await AsyncStorage.setItem(PLAN_DRAFT_KEY, payload);
+        ok = (await AsyncStorage.getItem(PLAN_DRAFT_KEY)) === payload;
+    }).catch(() => { ok = false; });
+    await storageQueue;
+    return ok;
 }
 
 export async function clearPlanDraft(): Promise<void> {

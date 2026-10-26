@@ -26,6 +26,7 @@ import { CurrencyCode, SUPPORTED_CURRENCIES, formatMoney, roundMoney } from '../
 import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
 import { useGoalWithdrawals } from '../../../hooks/useGoalWithdrawals';
+import { accessBlocks, openAccessFor } from '../../../lib/access/accessGateRegistry';
 import { convertAmount, getExchangeRate } from '../../../lib/exchangeRates';
 import { invokeAuthedFunction } from '../../../lib/functionAuth';
 import {
@@ -2252,6 +2253,12 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
     const openAddSavings = useCallback((prefill: number | null, openedFrom: string | null) => {
         if (!goalRow) return;
+        // Free Pro (the 14-day pilot): a contribution is new work, so once the free days are
+        // over (or before they start) the one right screen opens instead of the save panel.
+        if (accessBlocks('coreWrite')) {
+            openAccessFor('goal_contribution');
+            return;
+        }
         saveRequestIdRef.current = coach.newRequestId();
         saveOpenedFromRef.current = openedFrom;
         reviewedTotalRef.current = goalRow.current_amount;

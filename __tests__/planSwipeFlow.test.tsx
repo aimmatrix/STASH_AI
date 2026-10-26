@@ -290,8 +290,8 @@ describe('the swipe step', () => {
         await waitFor(() => ui.getByText('When is it next due?'));
         const pick = addDaysIso(TODAY, 3);
         // The grid opens on the end date's month; the day may be in the one before.
-        if (ui.queryAllByLabelText(pick).length === 0) fireEvent.press(ui.getByLabelText('Previous month'));
-        fireEvent.press(ui.getAllByLabelText(pick)[0]);
+        if (ui.queryAllByTestId(`plan-day-${pick}`).length === 0) fireEvent.press(ui.getByLabelText('Previous month'));
+        fireEvent.press(ui.getAllByTestId(`plan-day-${pick}`)[0]);
         fireEvent.press(ui.getByLabelText('Use this date'));
         await waitFor(() => ui.getByText('2 of 5'));
         const draft = await lastDraft();

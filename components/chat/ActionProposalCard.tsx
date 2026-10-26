@@ -60,6 +60,9 @@ import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../
 import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { formatMoneyAnyCurrency } from '../../constants/Currencies';
 import { supabase } from '../../lib/supabase';
+import { allowanceEditRefused } from '../../lib/access/accessAllowance';
+import { isAccessRequiredError } from '../../lib/access/admissionWrites';
+import { noteReturnAction } from '../../lib/access/accessNotes';
 import { canCreatePot, canCreateGoal } from '../../lib/subscription';
 import { useGoalWithdrawals } from '../../hooks/useGoalWithdrawals';
 import { txnExternalIdForLocalId } from '../../lib/txnIdempotency';
@@ -565,7 +568,12 @@ function MoneyActionProposalCard({
             ...(changes.category ? { category: changes.category } : {}),
             analytics: { surface: 'atlas_card' },
         });
-        if (error) return failed();
+        if (error) {
+            // The server refused to turn a free-allowance expense into money in (D26): the row is untouched, so the
+            // card says why in one plain line instead of the generic failure.
+            if (isAccessRequiredError(error)) return { state: 'error', message: allowanceEditRefused() };
+            return failed();
+        }
         return { state: 'done' };
     }, [proposal, userId]);
 
@@ -664,9 +672,11 @@ function MoneyActionProposalCard({
         if (next.state === 'done') {
             markProposalApplied(appliedKey);
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            // An approved Atlas action is a completed money action (meaningful return, EXPERIMENT.md).
+            noteReturnAction(userId, 'action_approved');
             onCompleted?.();
         }
-    }, [status.state, appliedKey, proposal.kind, runLog, runPlanAction, runContributeToGoal, runSetCategoryBudget, runDeleteTransaction, runEditTransaction, runPlanDay, onCompleted]);
+    }, [status.state, appliedKey, userId, proposal.kind, runLog, runPlanAction, runContributeToGoal, runSetCategoryBudget, runDeleteTransaction, runEditTransaction, runPlanDay, onCompleted]);
 
     const memoryId = (proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') ? proposal.memory_id : undefined;
     const handleDismiss = useCallback(() => {

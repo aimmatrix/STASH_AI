@@ -1,5 +1,10 @@
 // One quiet next step below a plan account's circle. An expired plan asks for
 // its next end date; a current plan links to the existing money-plan screen.
+//
+// `beforeRow` is where Home draws the vNext first-use card while it shows: directly under
+// the number (after its qualifier, which belongs to the number) and above "Improve your plan"
+// and the Wallet row, so its title and button are on screen on arrival on a small phone.
+// It draws even when there is no plan row (the offline fallback has none).
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
@@ -12,17 +17,28 @@ import { todayIso, targetEndDate, daysBetweenIso, formatDayMonth } from '../../l
 import type { UsePlanWeek } from '../../hooks/usePlanWeek';
 import { useTranslation } from '../../context/LanguageContext';
 
-export function PlanHomeRow({ plan, onSetDate }: { plan: UsePlanWeek; onSetDate: () => void }) {
+export function PlanHomeRow({ plan, onSetDate, beforeRow = null }: { plan: UsePlanWeek; onSetDate: () => void; beforeRow?: React.ReactNode }) {
     const router = useRouter();
     const { isRtl, language } = useTranslation();
     const RowChevron = isRtl ? ChevronLeft : ChevronRight;
     const expired = plan.status === 'expired';
-    if (!expired && plan.status !== 'ready') return null;
+    if (!expired && plan.status !== 'ready') return beforeRow ? <View style={styles.wrap}>{beforeRow}</View> : null;
     const label = expired
         ? tf('Your plan ended {date} · Set a new date', { '{date}': formatDayMonth(plan.endDate, language) })
         : t('Improve your plan');
+    // A vNext plan keeps the reveal's qualifier under the number on Home: the
+    // same words, from the saved plan's own data, never a fresh guess.
+    const qualifier = !expired && plan.flow === 'vnext'
+        ? plan.billsUnknown ? t('Before remaining bills')
+            : plan.kind === 'estimate' && plan.daily === 0 ? t('Nothing left after the bills included')
+                : plan.estimatedBills ? t('Includes estimated bills') : null
+        : null;
     return (
         <View style={styles.wrap}>
+            {qualifier ? (
+                <Text translate={false} style={[styles.qualifier, isRtl && styles.labelRTL]} testID="plan-home-qualifier">{qualifier}</Text>
+            ) : null}
+            {beforeRow}
             <Pressable
                 ph-label={expired ? 'plan.set-date' : 'plan.improve'}
                 style={[styles.row, isRtl && styles.rowRTL]}
@@ -82,5 +98,6 @@ const styles = StyleSheet.create({
     row: { minHeight: 44, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
     rowRTL: { flexDirection: 'row-reverse' },
     label: { flex: 1, fontSize: 14, lineHeight: 20, color: '#9CA3AF', fontFamily: 'Inter_500Medium' },
+    qualifier: { fontSize: 13, lineHeight: 18, color: '#FBBF24', fontFamily: 'Inter_500Medium', textAlign: 'center' },
     labelRTL: { textAlign: 'right' },
 });

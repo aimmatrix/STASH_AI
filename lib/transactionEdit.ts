@@ -430,6 +430,11 @@ export async function editTransactionAmount(opts: {
             .eq('id', opts.id)
             .eq('user_id', opts.userId));
     }
+    // A refused update changed nothing: it is one statement and no balance step has run, so there is no row to put back.
+    // That includes the pilot's PT402 / access_required (DECISIONS D26): while the free Pro has ended, an expense that
+    // took a free weekly slot cannot be edited into income, a transfer, an import or a non-negative amount (the `type`
+    // realignment above is what a sign flip sends). The error goes back untouched so the edit screen can say why in one
+    // plain line (lib/access/accessAllowance allowanceEditRefused) instead of "something went wrong".
     if (updateErr) return finish({ error: updateErr });
 
     const oldSignedAmount = Number((row as { amount: number }).amount);

@@ -50,8 +50,10 @@
 import {
     AuthError,
     authErrorResponse,
+    reconcileProEntitlement,
     requireAuthenticatedUser,
 } from '../_shared/auth.ts';
+import { ACCESS_REQUIRED, isCoreAccessEnforced } from '../_shared/accessGate.ts';
 import { deferPush, sendPushAndReconcile } from '../_shared/expoPush.ts';
 import { sendRawProductEmail } from '../_shared/email.ts';
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
@@ -462,6 +464,12 @@ Deno.serve(async (req: Request) => {
                 return jsonError(err.status, err.message, 'auth_error', cors);
             }
             throw err;
+        }
+
+        // Seven-day access pilot: a new shared bill is new core use. Settling an
+        // existing one (splitbill-mark-paid / splitbill-submit-proof) stays open.
+        if (await isCoreAccessEnforced(ctx.serviceClient, ctx.user.id, reconcileProEntitlement)) {
+            return jsonError(402, ACCESS_REQUIRED, ACCESS_REQUIRED, cors);
         }
 
         // ── Mirrored IOU: identity + friendship gate ─────────────────────────

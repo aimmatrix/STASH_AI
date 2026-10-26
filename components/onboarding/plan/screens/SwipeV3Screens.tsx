@@ -70,9 +70,9 @@ function FanCard({ index }: { index: number }) {
         {index === 2 && <><Text allowFontScaling={false} style={s.fanQuestion}>Eat out sometimes?</Text><Animated.View style={[s.fanStamp, stamp]}><Text allowFontScaling={false} style={s.stampText}>Yes</Text></Animated.View></>}
     </Animated.View>;
 }
-export function SwipeIntroScreen({ onStart, onLogIn, onOpenLocale, localeLabel }: { onStart: () => void; onLogIn: () => void; onOpenLocale: () => void; localeLabel: string }) {
+export function SwipeIntroScreen({ onStart, onLogIn, onOpenLocale, localeLabel, devPicker }: { onStart: () => void; onLogIn: () => void; onOpenLocale: () => void; localeLabel: string; devPicker?: React.ReactNode }) {
     return <Frame trailing={<Pressable onPress={onOpenLocale} style={s.locale} accessibilityRole="button" accessibilityLabel={translateUiString('Language and currency')}><Text translate={false} style={p.labelPrimary}>{localeLabel}</Text><ChevronDown size={14} color={textToken.secondary} /></Pressable>}
-        footer={<><PlanButton title="Start" onPress={onStart} trailing={<ArrowRight size={19} color={accent.onAccent} />} /><Pressable onPress={onLogIn} style={s.quiet} accessibilityRole="link" accessibilityLabel={translateUiString('Log in')}><Text style={p.labelAccent}>Log in</Text></Pressable></>}>
+        footer={<>{devPicker}<PlanButton title="Start" onPress={onStart} trailing={<ArrowRight size={19} color={accent.onAccent} />} /><Pressable onPress={onLogIn} style={s.quiet} accessibilityRole="link" accessibilityLabel={translateUiString('Log in')}><Text style={p.labelAccent}>Log in</Text></Pressable></>}>
         <View style={s.fan} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{[0, 1, 2].map(index => <FanCard key={index} index={index} />)}</View>
         <Rise><Text style={[s.title, p.center]}>Let’s learn how you spend.</Text><Text style={[s.lead, p.center]}>6 quick questions.</Text><Text style={[s.lead, p.center]}>Swipe right for yes, left for no.</Text></Rise>
     </Frame>;
@@ -207,7 +207,7 @@ function HabitPlanRow({ row, symbol, currencyCode, language, open, onToggle, onT
     </View>;
 }
 const s = StyleSheet.create({
-    frame: { width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: '#0D1923' },
+    frame: { width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: surface.flow },
     ambient: { position: 'absolute', top: -220, left: -120, width: 600, height: 520, borderRadius: 300, backgroundColor: '#173A32', opacity: 0.35 },
     body: { flexGrow: 1, padding: 24, gap: 18 },
     introHeader: { minHeight: 44, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 24, gap: 10 },

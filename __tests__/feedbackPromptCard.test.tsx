@@ -562,6 +562,43 @@ describe('discovery question', () => {
         await showCard();
         expect(screen.getByText('Quick question')).toBeTruthy();
     });
+
+    describe('the first-use card already asked "How did you hear about Stash?" (acquisition_source_v1:<userId>)', () => {
+        const firstUseKey = `acquisition_source_v1:${UID}`;
+        const answered = JSON.stringify({ outcome: 'answered', source: 'tiktok', at: new Date(NOW - DAY).toISOString() });
+        const skipped = JSON.stringify({ outcome: 'skipped', at: new Date(NOW - DAY).toISOString() });
+
+        it.each([['an answer', answered], ['a Skip', skipped]])('%s there counts as the discovery question done: the intent question is asked instead, with no nudge row', async (_name, stored) => {
+            mockConfigValue = BOTH;
+            await AsyncStorage.setItem(firstUseKey, stored);
+            await showCard();
+            expect(screen.queryByText('How did you first hear about Stash?')).toBeNull();
+            expect(screen.getByText('Quick question')).toBeTruthy();
+            expect(mockUpserts).toEqual([]);
+        });
+
+        it('with only the discovery question enabled, nothing shows at all', async () => {
+            mockConfigValue = { ...BOTH, questions: { 'expense_log.intent': { enabled: false }, 'account.discovery': { enabled: true } } };
+            await AsyncStorage.setItem(firstUseKey, answered);
+            await showCard();
+            expect(screen.queryByTestId('feedback-prompt')).toBeNull();
+            expect(feedbackEvents()).toEqual([]);
+        });
+
+        it('another account\'s answer on this device does not count, and an unreadable record reads as not asked', async () => {
+            mockConfigValue = BOTH;
+            await AsyncStorage.setItem('acquisition_source_v1:someone-else', answered);
+            await AsyncStorage.setItem(firstUseKey, '{not json');
+            await showCard();
+            expect(screen.getByText('How did you first hear about Stash?')).toBeTruthy();
+        });
+
+        it('never reads the first-use record when the discovery question is off', async () => {
+            const read = jest.spyOn(AsyncStorage, 'getItem');
+            await showCard();
+            expect(read.mock.calls.map(([key]) => key)).not.toContain(firstUseKey);
+        });
+    });
 });
 
 // ─── Cancelled and suppressed ────────────────────────────────────────────────

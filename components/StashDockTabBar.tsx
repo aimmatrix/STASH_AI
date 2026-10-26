@@ -1,5 +1,6 @@
-// The main tab bar: a floating dock with Stash Bot peeking out of the middle, between
-// Goals and Chat. Tapping the bot opens /stash. Stash Bot is Pro-only
+// The main tab bar: a floating dock with Stash Bot's face in the middle, between
+// Goals and Chat, drawn as a line icon like the other tabs (owner, 26 Oct: the
+// standing bot with its glowing ring rose over Home and was too much). Tapping the bot opens /stash. Stash Bot is Pro-only
 // (lib/stashBot/access.ts), so for everyone else the same dock shows just the four tabs,
 // the same way Profile and the dashboard hide their Stash Bot entries.
 //
@@ -16,7 +17,7 @@ import { canUseStashBot } from '../lib/stashBot/access';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { StashBotFace } from './stashBot/StashBotFace';
+import { StashBotMark } from './stashBot/StashBotFace';
 
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 
@@ -90,10 +91,11 @@ export function StashDockTabBar({ state, descriptors, navigation, insets }: TabB
                                     onPress={openBot}
                                     style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
                                 >
-                                    <View style={styles.ring} />
-                                    <View style={styles.face}>
-                                        <StashBotFace size={70} body />
-                                    </View>
+                                    {/* 24, not 22: the face fills less of its box than the other icons, and this lines its label up with theirs. */}
+                                    <StashBotMark size={24} color={INACTIVE} />
+                                    <Text translate={false} numberOfLines={1} style={[styles.label, { color: INACTIVE }]}>
+                                        Stash
+                                    </Text>
                                 </Pressable>
                             ) : null}
                         </React.Fragment>
@@ -151,21 +153,4 @@ const styles = StyleSheet.create({
     // After the caller's style, so its translate/size tweaks for the stock bar don't move it.
     badgeAnchor: { position: 'absolute', top: -4, right: -10, transform: [] },
     badgeText: { fontSize: 10, fontWeight: '700', color: '#FFFFFF', lineHeight: 14 },
-    // The glowing floor ring the 3D bot stands on, squashed into an ellipse.
-    ring: {
-        position: 'absolute',
-        bottom: -18,
-        width: 64,
-        height: 64,
-        borderRadius: 32,
-        borderWidth: 2,
-        borderColor: 'rgba(16,185,129,0.8)',
-        transform: [{ scaleY: 0.22 }],
-        shadowColor: ACTIVE,
-        shadowOpacity: 0.8,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 0 },
-    },
-    // Bottom-anchored so the bot stands on the ring and its head rises above the dock.
-    face: { position: 'absolute', bottom: 4 },
 });

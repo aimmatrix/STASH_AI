@@ -75,6 +75,7 @@ import { IncomeModeProvider } from '../hooks/useIncomeMode';
 import { LanguageProvider } from '../context/LanguageContext';
 import { NetworkProvider } from '../context/NetworkContext';
 import { openGlobalPaywall, ProStatusProvider } from '../context/ProStatusContext';
+import { AccessProvider } from '../context/AccessContext';
 import { RegionProvider } from '../context/RegionProvider';
 import { GoalsProvider } from '../hooks/useGoals';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
@@ -165,6 +166,7 @@ const SPLASH_FALLBACK_MS = SPLASH_TOTAL_MS + 650;
 type CardAlertType = 'utilization' | 'sub_price_increase' | 'overdue_payment';
 
 type NotificationData =
+  | { type: 'access_period'; kind?: string; grant_id?: string }
   | { type: 'card_due'; accountId: string; leadDays: number }
   | { type: 'card_alert'; alertType: CardAlertType; accountId: string }
   | { type: 'large_transaction'; transaction_id: string }
@@ -324,6 +326,14 @@ function handleTypedNotificationTap(data: unknown): Promise<string> | void {
     // card detail screen is the single place the user can action any of
     // utilization / sub_price_increase / overdue_payment.
     navigateToCreditCard(data.accountId);
+    return;
+  }
+  if (data.type === 'access_period') {
+    // Seven-day access pilot reminder. The screen reads live state, so a tap
+    // after a purchase or an account switch lands on what is true now (N12).
+    const kind = (data as { kind?: unknown }).kind === 'recap' ? 'recap' : 'ended';
+    pushRoute((kind === 'recap' ? '/access/recap' : '/access?source=notification') as Href,
+      kind === 'recap' ? 'stashai:///access/recap' : 'stashai:///access?source=notification');
     return;
   }
   if (data.type === 'friend_request' || data.type === 'friend_accepted') {
@@ -1076,6 +1086,10 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="solon-bench" options={{ headerShown: false }} />
       <Stack.Screen name="solon-call" options={{ headerShown: false, presentation: 'modal', animation: 'slide_from_bottom' }} />
       <Stack.Screen name="promo-offer" options={{ headerShown: false, presentation: 'modal', animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="access/start" options={{ headerShown: false, presentation: 'modal', animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="access/index" options={{ headerShown: false, presentation: 'modal', animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="access/recap" options={{ headerShown: false, presentation: 'modal', animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="access/dev" options={{ headerShown: false }} />
       <Stack.Screen name="add-friend/[username]" options={{ headerShown: false }} />
       {/* A payment screenshot is a photo: black, edge to edge, fading in over
           whatever opened it rather than sliding in like another page. */}
@@ -1424,6 +1438,7 @@ export default function RootLayout() {
                   <LanguageProvider>
                   <IncomeModeProvider>
                   <ProStatusProvider>
+                    <AccessProvider>
                     <GoalsProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
                     <NewBadgeModal />
@@ -1450,6 +1465,7 @@ export default function RootLayout() {
                     <StatusBar style="light" />
                     {splashVisible && <AnimatedSplashScreen mode={splashMode} onFinish={handleSplashFinish} />}
                     </GoalsProvider>
+                    </AccessProvider>
                   </ProStatusProvider>
                   </IncomeModeProvider>
                   </LanguageProvider>

@@ -132,3 +132,20 @@ export const FAQ_SECTIONS: FaqSection[] = [
         ],
     },
 ];
+
+/**
+ * Answers that differ for an account in the seven-day access pilot (lib/access,
+ * docs/implementation/stash-experience/ACCESS-MATRIX.md): after the free Pro period,
+ * new entries, scans, Atlas and Solon, and new plans, bills, goals and splits
+ * need Pro, while records, export and settling an existing split stay free.
+ * Keyed by the question; app/profile/faq.tsx swaps them in only for pilot
+ * members. Translations: constants/i18n/accessPilotStrings.ts.
+ */
+export const FAQ_ACCESS_PILOT_ANSWERS: Record<string, string> = {
+    'What is included in Stash Pro?':
+        'Stash Pro includes logging and scanning spending, your plan, bills and goals, Atlas and Solon, splits, shared goals and the debt payoff planner. Your free Pro includes all of it. Afterwards you can still view and export your records without paying.',
+    'Can I use Stash with friends or housemates?':
+        'Yes. Tap Friends on your Dashboard to add friends, then split a bill or save towards a goal together. After your free Pro ends, new splits and shared goals need Pro; settling a split that already exists stays free. Only what you choose to share is visible to them.',
+    'How does splitting a bill work?':
+        'Open Split bills from Money tools where it is available, add the total and who was there, and Stash works out each share. Send a request to your friend and settle through your usual app or bank. After your free Pro ends, a new split needs Pro; settling one that already exists stays free.',
+};

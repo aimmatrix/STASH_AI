@@ -939,6 +939,22 @@ describe('ActionProposalCard — edit_transaction', () => {
         await waitFor(() => expect(ui.getByText("That didn't work. Try again.")).toBeTruthy());
         expect(ui.onCompleted).not.toHaveBeenCalled();
     });
+
+    it('an edit the server refuses (a free-allowance expense into money in) says why, not the generic failure', async () => {
+        mockTxnRead.mockResolvedValue({ data: { id: 'txn-9', amount: -14.2, type: 'expense' }, error: null });
+        mockEditTransactionAmount.mockResolvedValue({ error: { code: 'PT402', message: 'access_required', hint: null } });
+        const ui = setup({
+            kind: 'edit_transaction', transaction_id: 'txn-9', description: 'Uber', amount: 14.2, changes: { amount: 12 },
+        });
+
+        fireEvent.press(ui.getByLabelText('Save change'));
+
+        await waitFor(() => expect(ui.getByText(
+            "This expense was added with your free weekly allowance, so it can't be changed into money in while your free Pro has ended.",
+        )).toBeTruthy());
+        expect(ui.queryByText("That didn't work. Try again.")).toBeNull();
+        expect(ui.onCompleted).not.toHaveBeenCalled();
+    });
 });
 
 describe('ActionProposalCard — plan_day', () => {

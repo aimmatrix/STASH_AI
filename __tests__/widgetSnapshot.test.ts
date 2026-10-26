@@ -25,7 +25,7 @@ jest.mock('@bacons/apple-targets', () => ({
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { stripIsolates } from '../lib/currencyBidi';
-import { buildWidgetSnapshot, pickNextBill, writeWidgetSnapshot, clearWidgetSnapshot, refreshWidgetSnapshot, setWidgetHeroOverride, widgetHeroOverrideFor, WIDGET_DAY_UNAVAILABLE } from '../lib/widgetSnapshot';
+import { buildWidgetSnapshot, pickNextBill, writeWidgetSnapshot, clearWidgetSnapshot, refreshWidgetSnapshot, setWidgetAccessUnavailable, setWidgetHeroOverride, widgetHeroOverrideFor, WIDGET_DAY_UNAVAILABLE } from '../lib/widgetSnapshot';
 import { localDayKey } from '../lib/localDay';
 import { resolveHeroFigure } from '../lib/heroFigure';
 
@@ -607,6 +607,37 @@ describe('widget figure = hero figure (audit B5)', () => {
     });
 });
 
+
+describe('seven-day access pilot: an ended free week never leaves live money on the widget (ACCEPTANCE N11)', () => {
+    beforeEach(() => { setCalls.length = 0; clearWidgetSnapshot(); });
+    const tick = async () => { await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0)); };
+    const last = () => JSON.parse(setCalls[setCalls.length - 1].value as string);
+
+    it('expired / not started shows Open Stash, even over a runway figure, and follows access back', async () => {
+        await writeWidgetSnapshot({ ...baseInputs, safeToSpend: 38.2, dailyAllowance: 45 });
+        setWidgetHeroOverride('user-1', { safeToSpend: 12.5, dailyAllowance: 20, projectedTomorrowAllowance: 21 });
+        await tick();
+        expect(stripIsolates(last().safeRemaining)).toContain('12.50');
+
+        setWidgetAccessUnavailable('user-1');
+        await tick();
+        expect(last().dayKey).toBe(WIDGET_DAY_UNAVAILABLE);
+        expect(last().safeRemaining).toBe('');
+
+        // Subscribed (or a new week started): the figure returns.
+        setWidgetAccessUnavailable(null);
+        await tick();
+        expect(stripIsolates(last().safeRemaining)).toContain('12.50');
+        setWidgetHeroOverride('user-1', null);
+    });
+
+    it('is scoped to the account it was set for', async () => {
+        setWidgetAccessUnavailable('someone-else');
+        await writeWidgetSnapshot({ ...baseInputs, safeToSpend: 38.2 });
+        expect(stripIsolates(last().safeRemaining)).toContain('38.20');
+        setWidgetAccessUnavailable(null);
+    });
+});
 
 describe('weekly-plan widget / circle parity', () => {
     const data = { safeToSpend: 3.3, dailyAllowance: 4, monthlyBudget: 0 };

@@ -8,7 +8,7 @@
  *
  * Rules:
  *  - Only a live server read may promise anything: cache-only / offline / loading
- *    defer. Pro (paid, promo, trial) never sees it. A server that has not rolled
+ *    defer. Pro (paid, promo, trial) and any member of the free-Pro pilot never see it. A server that has not rolled
  *    the 3-scan cap out yet (cap < 3) never triggers it.
  *  - Acknowledged = Not now / X / backdrop ('dismissed') or Try a scan ('acted').
  *    The local cache is written FIRST (suppresses immediately), then the server
@@ -45,6 +45,8 @@ export interface ScanAnnouncement {
 export interface ScanAnnouncementAccess {
     loading: boolean;
     isPro: boolean;
+    /** A member of the 14-day free-Pro pilot: free scans are not part of their story. */
+    pilotMember?: boolean;
     freeLeft: number | null;
     cap: number | null;
     fromServer: boolean;
@@ -58,7 +60,7 @@ export function scanAnnouncementFor(
     access: ScanAnnouncementAccess,
     ack: ScanAnnouncementAck,
 ): ScanAnnouncement | null {
-    if (access.loading || !access.fromServer || access.isPro) return null;
+    if (access.loading || !access.fromServer || access.isPro || access.pilotMember) return null;
     if (ack !== 'not_acked') return null;
     const { freeLeft, cap } = access;
     if (freeLeft === null || freeLeft <= 0) return null;

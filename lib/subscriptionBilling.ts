@@ -1,4 +1,6 @@
 import { supabase } from './supabase';
+import { accessBlocks } from './access/accessGateRegistry';
+import { noteReturnAction } from './access/accessNotes';
 import { hydrateSubscriptionSource, SUBSCRIPTION_WITH_SOURCE_SELECT, Subscription } from './subscriptionDetector';
 import { scheduleSubscriptionReminder } from './subscriptionNotifications';
 import { applyBnplPayment, catchUpBnpl, type BnplAdvance } from './bnpl';
@@ -35,6 +37,10 @@ export interface BillingResult {
  * and next date commit together; another device cannot charge the same cycle.
  */
 export async function processSubscriptionBilling(): Promise<BillingResult | null> {
+    // Seven-day access pilot: auto-posting a due bill adds a ledger row, which
+    // the server refuses for a member without access (the RPC rolls back whole).
+    // Skip quietly instead of failing on every app open; reminders are untouched.
+    if (accessBlocks('coreWrite')) return null;
     try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return null;
@@ -296,6 +302,8 @@ export async function markBnplInstallmentPaid(sub: Subscription): Promise<BnplAd
         if (error) return null;
 
         if (adv.isComplete) await cleanupBnplRecurringRow(user.id, sub.merchant);
+        // A bill marked paid is a completed money action (meaningful return, EXPERIMENT.md).
+        noteReturnAction(user.id, 'bill_reviewed');
         return adv;
     } catch (err) {
         if (__DEV__) console.warn('[SubBilling] markBnplInstallmentPaid error:', err);

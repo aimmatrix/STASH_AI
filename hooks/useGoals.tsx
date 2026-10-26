@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { Alert, DeviceEventEmitter } from 'react-native';
 import { type CurrencyCode } from '../constants/Currencies';
 import { DEMO_GOALS, USE_DEMO_DATA } from '../lib/demoData';
+import { accessRefusalSource } from '../lib/access/accessGateRegistry';
 import { Analytics } from '../lib/analytics';
 import { convertAmount } from '../lib/exchangeRates';
 import {
@@ -373,6 +374,12 @@ function useGoalsStore(enabled: boolean) {
             Alert.alert(translateUiString('Could not add savings'), translateUiString(message));
             return false;
         };
+
+        // Free Pro (the 14-day pilot): a contribution is new work. Refuse it before it moves a
+        // balance whose ledger row the server would refuse (the sheet that collects the amount
+        // already asked for access; this only catches a state that changed under it).
+        const refusal = accessRefusalSource('coreWrite');
+        if (refusal) return alertFailure(refusal);
 
         try {
             const { data: { user } } = await supabase.auth.getUser();

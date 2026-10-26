@@ -14,6 +14,7 @@ import { useRouter } from 'expo-router';
 import { useCallback } from 'react';
 import { Alert } from 'react-native';
 
+import { useAccess } from '@/context/accessValue';
 import { normalizeUserFacingError } from '@/lib/userFacingError';
 
 export interface EdgeFunctionErrorLike {
@@ -66,6 +67,7 @@ function extract(err: unknown): { message: string; code?: string; status?: numbe
  */
 export function useEdgeFunctionError() {
     const router = useRouter();
+    const access = useAccess();
 
     return useCallback((err: unknown, opts: EdgeFunctionErrorHandlerOptions = {}) => {
         const { message, code, status } = extract(err);
@@ -74,6 +76,13 @@ export function useEdgeFunctionError() {
             { message, code, status },
             'edge',
         );
+
+        // ── Free Pro (the 14-day pilot) refused new work ─────────────────
+        // One shared handler: reconcile a payer, else open the start / subscribe screen.
+        if (normalized.kind === 'access_required') {
+            access.handleServerRefusal('server_refused');
+            return;
+        }
 
         // ── Pro paywall ─────────────────────────────────────────────────
         if (normalized.kind === 'pro_required' || code === 'pro_required' || status === 402) {
@@ -171,5 +180,5 @@ export function useEdgeFunctionError() {
         } else {
             Alert.alert(title, safeFallback);
         }
-    }, [router]);
+    }, [router, access]);
 }

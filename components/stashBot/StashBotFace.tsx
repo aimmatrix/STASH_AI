@@ -91,3 +91,20 @@ export function StashBotFace({ size = 76, body = false }: { size?: number; body?
         </Svg>
     );
 }
+
+/**
+ * The tab-dock mark: the bot's face drawn as a line icon, like the dock's other tab
+ * icons (owner, 26 Oct: the standing bot with its ring and glow was too much; of the
+ * calmer options, the line icon). Rounded helmet, antenna, two eyes; `color` is the
+ * tab's colour, so it sits in the dock the same way the other icons do.
+ */
+export function StashBotMark({ size = 22, color }: { size?: number; color: string }) {
+    return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false} importantForAccessibility="no-hide-descendants">
+            <Line x1="12" y1="6" x2="12" y2="3.5" stroke={color} strokeWidth={2} strokeLinecap="round" />
+            <Rect x="3.5" y="6" width="17" height="14" rx="5" stroke={color} strokeWidth={2} />
+            <Circle cx="9" cy="13" r="1.2" fill={color} />
+            <Circle cx="15" cy="13" r="1.2" fill={color} />
+        </Svg>
+    );
+}

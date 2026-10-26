@@ -35,11 +35,11 @@
 // the wrong identity, so `onBeforeAuth` signs it out first. The draft lives on
 // the device, so nothing is lost by doing so.
 
-import { Check, ChevronDown, ChevronUp, Gift, Lock, Mail, User } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronUp, Gift, Lock, Mail, Sparkles, User } from 'lucide-react-native';
 import React, { useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { accent, text as textToken, type as typeToken } from '../../../../constants/designTokens';
+import { accent, border, surface, text as textToken, type as typeToken } from '../../../../constants/designTokens';
 import { LEGAL_URLS } from '../../../../constants/Legal';
 import { useAuth } from '../../../../context/AuthContext';
 import { Analytics, markSignUpOnce } from '../../../../lib/analytics';
@@ -62,12 +62,22 @@ import { PlanField } from '../ui/PlanField';
 import { StepHeader } from '../ui/StepHeader';
 import { t, tf } from '../ui/format';
 import { FIELD_ICON, planStyles as p } from '../ui/planStyles';
+import { useIsRtl } from '../ui/useIsRtl';
 
 import { capturePendingReferralCode, getPendingReferralCode } from '../../../../lib/referral';
 import { isWebAuditCode, setPendingWebAuditCode } from '../../../../lib/webAudit';
 
 /** Long enough for the keyboard's frame change to resize the body first. */
 const KEYBOARD_SETTLE_MS = Platform.OS === 'ios' ? 280 : 120;
+
+/**
+ * Window heights under this are compact: the iPhone SE and 8 (667pt) and any
+ * Android phone that short. Taller phones (iPhone 12 mini's 812 upward) keep the
+ * roomy layout. See `contentVNextCompact` for what compact trades away and why.
+ */
+export const SAVE_COMPACT_HEIGHT = 700;
+/** The compact "Have a code?" link is 32pt tall; this slop restores its 44pt touch target. */
+export const SAVE_CODE_LINK_SLOP = { top: 6, bottom: 6 } as const;
 
 export interface SavePlanScreenProps {
     /** "£12.50" a day, or the shortfall — already formatted and bidi-isolated. */
@@ -120,6 +130,28 @@ export interface SavePlanScreenProps {
     onBack: () => void;
     onViewPlan: () => void;
     onLogIn: () => void;
+    /** vNext: the heading ("Keep your plan."); absent = "Save your plan." */
+    title?: string;
+    /** vNext: the summary card's body (amount or state, unit, date, qualifier); absent = the daily line. */
+    summary?: React.ReactNode;
+    /**
+     * After a failed save: whether the draft was confirmed written to this
+     * device. true/false pick truthful copy; undefined keeps the old copy.
+     */
+    draftKept?: boolean;
+    /** No connection: said once above the sign-in choices, which would fail. */
+    offline?: boolean;
+    /** vNext passes false: the optional name waits for later, so signing in is the only task. */
+    askName?: boolean;
+    /** Free-access pilot: days of Pro a new account gets, when the server says it is open (null = say nothing). */
+    signupAccessDays?: number | null;
+    /**
+     * The vNext layout: the flow's own navy, one raised summary card, the
+     * Free-Pro perk as a single panel above the sign-in choices, "Have a code?"
+     * as a quiet link below them, and a 44pt "Log in". The swipe and Questions
+     * flows keep the layout they were approved with.
+     */
+    vnext?: boolean;
 }
 
 export function SavePlanScreen({
@@ -148,9 +180,20 @@ export function SavePlanScreen({
     onBack,
     onViewPlan,
     onLogIn,
+    title,
+    summary,
+    draftKept,
+    offline = false,
+    askName = true,
+    signupAccessDays = null,
+    vnext = false,
 }: SavePlanScreenProps) {
     const insets = useSafeAreaInsets();
+    const isRtl = useIsRtl();
     const { signUp, signInWithApple, signInWithGoogle } = useAuth();
+    // vNext on a short screen: the legal line must be on screen with the sign-in choices (see styles).
+    const windowHeight = useWindowDimensions().height;
+    const compact = vnext && windowHeight < SAVE_COMPACT_HEIGHT;
 
     const [showCode, setShowCode] = useState(false);
     const [codeError, setCodeError] = useState<string | null>(null);
@@ -256,6 +299,7 @@ export function SavePlanScreen({
      * silently dropped after the account exists.
      */
     const checkName = (): boolean => {
+        if (!askName) return true; // No field on screen: nothing to fix, nothing to refuse.
         const result = checkPreferredName(preferredName);
         if (result.ok) { setNameError(null); return true; }
         setNameError(result.reason === 'too_short'
@@ -279,14 +323,14 @@ export function SavePlanScreen({
             const { error: socialError } = provider === 'apple'
                 ? await signInWithApple()
                 : await signInWithGoogle();
-            if (socialError) {
-                setAuthFailed(true);
-                setError(socialError.message || 'Sign-in failed. Please try again.');
-            }
+            // A failure shows the one translated "Sign-in didn't complete" line and
+            // the retry buttons; the provider's own message is untranslated system
+            // text ("The authorization attempt failed…"), so it is not repeated.
+            // A cancel returns no error at all (AuthContext), so it shows nothing.
+            if (socialError) setAuthFailed(true);
             // Success: the session lands via onAuthStateChange and the flow saves.
         } catch {
             setAuthFailed(true);
-            setError('Sign-in could not complete. Please try again.');
         } finally {
             setBusy(null);
         }
@@ -351,9 +395,14 @@ export function SavePlanScreen({
     // and a raw provider message passes through unchanged.
     const errorNode = error ? <AuthError message={t(error)} /> : null;
 
+    // vNext: the code field is a quiet link under the sign-in choices (a rarely used field
+    // must not lead the primary choice) and, once a code is typed, the perk below it steps aside.
+    const hasCode = code.trim() !== '';
+    const showPerk = vnext && !!signupAccessDays && !hasCode;
+
     const codeBlock = (
         <View
-            style={[p.stack8, !emailForm && styles.pushDown]}
+            style={[p.stack8, !emailForm && !vnext && styles.pushDown]}
             onLayout={(e) => { codeY.current = e.nativeEvent.layout.y; }}
         >
             {showCode ? (
@@ -385,6 +434,21 @@ export function SavePlanScreen({
                         </Pressable>
                     )}
                 />
+            ) : vnext ? (
+                <Pressable
+                    style={[styles.codeLink, compact && styles.codeLinkCompact]}
+                    hitSlop={compact ? SAVE_CODE_LINK_SLOP : undefined}
+                    onPress={() => setShowCode(true)}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: false }}
+                    accessibilityLabel="Have a code?"
+                >
+                    {hasCode ? (
+                        <Text style={p.quietLink} translate={false} numberOfLines={1}>{code}</Text>
+                    ) : (
+                        <Text style={p.quietLink}>Have a code?</Text>
+                    )}
+                </Pressable>
             ) : (
                 <Pressable
                     style={p.field}
@@ -410,7 +474,7 @@ export function SavePlanScreen({
     );
 
     const consentLine = (
-        <Text style={[p.meta, p.center, styles.consentLine]}>
+        <Text style={[p.meta, p.center, styles.consentLine, vnext && styles.consentLineVNext]}>
             By continuing you confirm you&apos;re 13 or over and agree to the{' '}
             <AuthInlineLink onPress={() => void Linking.openURL(LEGAL_URLS.terms)}>
                 Terms of Service
@@ -433,8 +497,33 @@ export function SavePlanScreen({
         </Text>
     );
 
+    // Apple, Google, then email: three equal 52px buttons.
+    const signInChoices = (
+        <>
+            <AuthSocialButtons
+                ph-label="onboarding.save-social-auth"
+                tall
+                // vNext: Google and email sit on the flow's raised card colour with a hairline
+                // (Apple keeps its white platform button).
+                googleStyle={vnext ? styles.flowButton : undefined}
+                onApple={() => void handleSocial('apple')}
+                onGoogle={() => void handleSocial('google')}
+                disabled={busyOrSaving}
+            />
+            <PlanButton
+                ph-label="onboarding.save-email"
+                title="Continue with email"
+                icon={<Mail size={18} color={textToken.primary} />}
+                onPress={() => { setShowEmailForm(true); setAuthFailed(false); setError(null); }}
+                variant="grey"
+                style={vnext ? styles.flowButton : undefined}
+                disabled={busyOrSaving}
+            />
+        </>
+    );
+
     return (
-        <View style={p.screen}>
+        <View style={[p.screen, vnext && styles.flowScreen]} testID="save-screen">
             <View style={{ height: Math.max(insets.top, 20) }} />
             <StepHeader ph-label="onboarding.save-back" onBack={() => { if (!busyOrSaving) onBack(); }} />
 
@@ -445,24 +534,28 @@ export function SavePlanScreen({
                 <ScrollView
                     ref={scrollRef}
                     style={p.scroll}
-                    contentContainerStyle={[p.scrollContent, styles.content]}
+                    contentContainerStyle={[p.scrollContent, styles.content, vnext && styles.contentVNext, compact && styles.contentVNextCompact]}
                     keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={false}
                 >
                     {/* Summary — stays "not saved yet" until the server confirms. */}
-                    <View style={[p.panel, styles.summary]}>
+                    <View style={[vnext ? p.flowCard : p.panel, styles.summary, vnext && styles.summaryVNext, compact && styles.summaryVNextCompact]} testID="save-summary-card">
                         <Text style={p.label}>Not saved yet</Text>
-                        <View style={p.rowBaseline}>
-                            <Text style={p.moneyMedium} translate={false}>{dailyLabel}</Text>
-                            <Text style={[p.label, styles.summaryUnit]} translate={false}>
-                                {shortfall ? tf('short by {date}', { '{date}': endShort }) : tf('a day until {date}', { '{date}': endShort })}
-                            </Text>
-                        </View>
-                        {beforeBills ? <Text style={p.labelAmber}>Before rent and bills</Text> : null}
+                        {summary ?? (
+                            <>
+                                <View style={p.rowBaseline}>
+                                    <Text style={p.moneyMedium} translate={false}>{dailyLabel}</Text>
+                                    <Text style={[p.label, styles.summaryUnit]} translate={false}>
+                                        {shortfall ? tf('short by {date}', { '{date}': endShort }) : tf('a day until {date}', { '{date}': endShort })}
+                                    </Text>
+                                </View>
+                                {beforeBills ? <Text style={p.labelAmber}>Before rent and bills</Text> : null}
+                            </>
+                        )}
                     </View>
 
                     <View style={p.stack10}>
-                        <Text style={p.h1}>Save your plan.</Text>
+                        {title ? <Text style={p.h1} accessibilityRole="header" maxFontSizeMultiplier={1.8}>{title}</Text> : <Text style={p.h1}>Save your plan.</Text>}
                         {signedIn ? (
                             <Text style={p.body16} translate={false}>
                                 {tf(
@@ -470,12 +563,25 @@ export function SavePlanScreen({
                                     { '{email}': signedInEmail ?? '' },
                                 )}
                             </Text>
-                        ) : (
+                        ) : vnext ? null : (
+                            // vNext says it once, in the title; the sub-line only repeated it.
                             <Text style={p.body16}>Create an account to keep your plan.</Text>
                         )}
+                        {/* vNext, email form open: the panel is gone (it would push the fields down exactly when
+                            the person decides), so the same promise stays as one quiet line under the title. */}
+                        {emailForm && showPerk ? (
+                            <View style={[styles.perkLine, isRtl && styles.perkRtl]} testID="save-signup-access-line">
+                                <View style={styles.perkLineIcon}>
+                                    <Sparkles size={14} color={accent.base} strokeWidth={2.4} />
+                                </View>
+                                <Text style={styles.perkLineText} translate={false} maxFontSizeMultiplier={1.5}>
+                                    {tf('New accounts get {days} days of Stash Pro, free. No card needed.', { '{days}': String(signupAccessDays) })}
+                                </Text>
+                            </View>
+                        ) : null}
                     </View>
 
-                    {choosing ? (
+                    {choosing && askName ? (
                         <View style={p.stack8} onLayout={(e) => { nameY.current = e.nativeEvent.layout.y; }}>
                             <PlanField
                                 icon={User}
@@ -516,11 +622,27 @@ export function SavePlanScreen({
                             <Text style={alertTextStyles.strong}>
                                 Account created · plan not saved yet
                             </Text>
-                            <Text style={alertTextStyles.redAction}>
-                                We couldn&apos;t save your plan just now. It&apos;s still on this screen —
-                                try again in a moment.
-                            </Text>
+                            {draftKept === true ? (
+                                <Text style={alertTextStyles.redAction}>
+                                    We couldn&apos;t save your plan just now. Your plan is still on this device. Try again in a moment.
+                                </Text>
+                            ) : draftKept === false ? (
+                                <Text style={alertTextStyles.redAction}>
+                                    We couldn&apos;t save your plan just now. Keep this screen open and try again in a moment.
+                                </Text>
+                            ) : (
+                                <Text style={alertTextStyles.redAction}>
+                                    We couldn&apos;t save your plan just now. It&apos;s still on this screen —
+                                    try again in a moment.
+                                </Text>
+                            )}
                         </PlanAlert>
+                    ) : null}
+
+                    {offline && !signedIn ? (
+                        <AlertText tone="amber">
+                            You&apos;re offline. Your plan stays on this phone. Connect to the internet to create your account.
+                        </AlertText>
                     ) : null}
 
                     {!signedIn && authFailed && !awaitingConfirm ? (
@@ -530,7 +652,7 @@ export function SavePlanScreen({
                     ) : null}
 
                     {!signedIn && awaitingConfirm ? (
-                        <View style={[p.card, styles.confirmCard]}>
+                        <View style={[vnext ? p.flowCard : p.card, styles.confirmCard]}>
                             <Text style={styles.confirmTitle}>Check your email</Text>
                             <Text style={p.label} translate={false}>
                                 {tf(
@@ -564,14 +686,19 @@ export function SavePlanScreen({
                     ) : null}
 
                     {!signedIn && !awaitingConfirm && underAge ? (
-                        <View style={[p.card, styles.ineligibleCard]}>
+                        <View style={[vnext ? p.flowCard : p.card, styles.ineligibleCard]}>
                             <Text style={p.bodyStrong}>
                                 Stash is for people aged 13 and over.
                             </Text>
-                            <Text style={p.label}>
-                                You can&apos;t create an account yet. Your daily number stays on
-                                the previous screen for as long as you keep the app open.
-                            </Text>
+                            {vnext ? (
+                                // The vNext draft lives on the phone, not just while the app is open.
+                                <Text style={p.label}>You can&apos;t create an account yet. Your plan stays on this phone.</Text>
+                            ) : (
+                                <Text style={p.label}>
+                                    You can&apos;t create an account yet. Your daily number stays on
+                                    the previous screen for as long as you keep the app open.
+                                </Text>
+                            )}
                             <PlanButton
                                 title="Back to my number"
                                 onPress={() => { if (!busyOrSaving) onViewPlan(); }}
@@ -629,39 +756,72 @@ export function SavePlanScreen({
                         </View>
                     ) : null}
 
-                    {choosing ? codeBlock : null}
-
-                    {choosing && !emailForm ? (
-                        <View style={p.stack12}>
-                            <AuthSocialButtons
-                                ph-label="onboarding.save-social-auth"
-                                tall
-                                onApple={() => void handleSocial('apple')}
-                                onGoogle={() => void handleSocial('google')}
-                                disabled={busyOrSaving}
-                            />
-                            <PlanButton
-                                ph-label="onboarding.save-email"
-                                title="Continue with email"
-                                icon={<Mail size={18} color={textToken.primary} />}
-                                onPress={() => { setShowEmailForm(true); setAuthFailed(false); setError(null); }}
-                                variant="grey"
-                                disabled={busyOrSaving}
-                            />
-                            {errorNode}
+                    {/* vNext: perk right under the title, then (pinned low, with the free space above them) the
+                        three ways in, then the quiet code link, then the legal line.
+                        Every other flow keeps its approved order (code field above the buttons). */}
+                    {vnext && choosing && !emailForm ? (
+                        <>
+                            {showPerk ? (
+                                <View style={[p.flowPanel, styles.perk, isRtl && styles.perkRtl, styles.perkUnderTitle, compact && styles.perkCompact]} testID="save-signup-access">
+                                    <View style={styles.perkIcon}>
+                                        <Sparkles size={16} color={accent.base} strokeWidth={2.4} />
+                                    </View>
+                                    <View style={p.rowFill}>
+                                        <Text style={styles.perkTitle} translate={false} maxFontSizeMultiplier={1.6}>
+                                            {tf('New accounts get {days} days of Stash Pro, free. No card needed.', { '{days}': String(signupAccessDays) })}
+                                        </Text>
+                                        {/* Taller screens keep the quiet second line; a short one drops it so the legal line fits above the fold. */}
+                                        {compact ? null : (
+                                            <Text style={styles.perkQuiet} maxFontSizeMultiplier={1.5}>After that, everything you added stays yours to see and export.</Text>
+                                        )}
+                                    </View>
+                                </View>
+                            ) : null}
+                            <View style={[p.stack12, styles.pushDown]}>
+                                {signInChoices}
+                                {errorNode}
+                            </View>
+                            {codeBlock}
                             {consentLine}
-                        </View>
-                    ) : null}
+                        </>
+                    ) : (
+                        <>
+                            {choosing ? codeBlock : null}
+                            {choosing && !emailForm ? (
+                                <View style={p.stack12}>
+                                    {signInChoices}
+                                    {errorNode}
+                                    {consentLine}
+                                </View>
+                            ) : null}
+                        </>
+                    )}
 
                     {emailForm ? (
                         <View style={[p.stack8, styles.pushDown]}>
-                            <PlanButton
-                                ph-label="onboarding.save-social"
-                                title="Use Apple or Google instead"
-                                onPress={() => { setShowEmailForm(false); setError(null); }}
-                                variant="quiet"
-                                disabled={busyOrSaving}
-                            />
+                            {vnext ? (
+                                // Tappable, so it looks tappable: the flow's quiet link (green, 44pt), not grey body text.
+                                <Pressable
+                                    ph-label="onboarding.save-social"
+                                    style={[styles.switchLink, busyOrSaving && styles.switchLinkOff]}
+                                    onPress={() => { setShowEmailForm(false); setError(null); }}
+                                    disabled={busyOrSaving}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ disabled: busyOrSaving }}
+                                    accessibilityLabel="Use Apple or Google instead"
+                                    testID="save-use-social"
+                                >
+                                    <Text style={styles.switchLinkText} maxFontSizeMultiplier={1.5}>Use Apple or Google instead</Text>
+                                </Pressable>
+                            ) : (
+                                <PlanButton
+                                    ph-label="onboarding.save-social"
+                                    title="Use Apple or Google instead"
+                                    onPress={() => { setShowEmailForm(false); setError(null); }}
+                                    variant="quiet"
+                                    disabled={busyOrSaving}
+                                />
+                            )}
                             {consentLine}
                         </View>
                     ) : null}
@@ -713,9 +873,17 @@ export function SavePlanScreen({
                             disabled={!canSubmitEmail || busyOrSaving}
                         />
                     ) : null}
-                    <Text style={[p.label, p.center]} onPress={() => { if (!busyOrSaving) onLogIn(); }} accessibilityRole="link">
-                        Already have an account? <Text style={p.labelAccent}>Log in</Text>
-                    </Text>
+                    {vnext ? (
+                        // A real 44pt target: the one door back for anyone who already has an account.
+                        <Pressable style={styles.loginRow} onPress={() => { if (!busyOrSaving) onLogIn(); }} accessibilityRole="link" accessibilityLabel="Log in">
+                            <Text style={p.label}>Already have an account?</Text>
+                            <Text style={p.quietLink}>Log in</Text>
+                        </Pressable>
+                    ) : (
+                        <Text style={[p.label, p.center]} onPress={() => { if (!busyOrSaving) onLogIn(); }} accessibilityRole="link">
+                            Already have an account? <Text style={p.labelAccent}>Log in</Text>
+                        </Text>
+                    )}
                 </PlanFooter>
             </KeyboardAvoidingView>
         </View>
@@ -726,8 +894,57 @@ export function SavePlanScreen({
 const styles = StyleSheet.create({
     // flexGrow, never flex: 1 — flex on a ScrollView's content container stops it scrolling.
     content: { flexGrow: 1, paddingTop: 12 },
+    // vNext packs the page so the sign-in choices AND the legal line sit above the fold on an iPhone SE
+    // (375 × 667, default text size). The scroll viewport there is 667 − 20 status − 44 header − 90 footer
+    // = 513pt. Taller phones (iPhone 17, 402 × 874: 678pt) have room to spare; the free space falls between
+    // the perk and the providers (they are pinned low), never between the title and the perk.
+    //
+    // Roomy stack, English: 4 top + summary 96 (116 when the unit drops under a long figure) + 12 + title 36
+    // + 16 (the perk sits 16 under the title) + perk 114 + 12 + Apple/Google/email 180 + 12 + "Have a code?" 44
+    // + 12 + legal line 48 (12/16, three lines at 375pt) = 586. On an SE that is 73pt below the fold, so a
+    // person could tap Continue with Apple without ever seeing "you're 13 or over and agree to the Terms".
+    //
+    // Compact (window height under SAVE_COMPACT_HEIGHT) takes it back, none of it touching a required line
+    // or a tap target: the perk's quiet second line goes (−44), the content gap 12 → 8 (the perk then sits 12
+    // under the title), the summary and perk padding 12 → 10, "Have a code?" 44 → 32 with 6pt of hit slop each
+    // side so its touch target stays 44, and the scroll content's bottom padding 16 → 8.
+    // Compact stack: 4 + 92 + 8 + 36 + 12 + 66 + 8 + 180 + 8 + 32 + 8 + 48 = 502, so the legal line ends at 502
+    // of 513 (11pt to spare), 510 with the bottom padding: the page fits without scrolling. (When the summary's
+    // unit drops under a long figure that is +20: the legal line then ends 9pt below the fold, its short last
+    // line part cut, and the page scrolls by that much.)
+    // Pinned by the "iPhone SE" and "iPhone 17" tests; do not loosen these without re-running them.
+    contentVNext: { gap: 12, paddingTop: 4 },
+    contentVNextCompact: { gap: 8, paddingBottom: 8 },
+    flowScreen: { backgroundColor: surface.flow },
     summary: { gap: 2, paddingVertical: 14, paddingHorizontal: 16 },
+    summaryVNext: { paddingVertical: 12 },
+    summaryVNextCompact: { paddingVertical: 10 },
+    // The Free-Pro perk: one contained object, not a line of green text. The icon and padding are
+    // as small as still reads as a badge, so the promise fits two lines in most languages on a 375pt screen.
+    perk: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 12, paddingHorizontal: 14 },
+    perkRtl: { flexDirection: 'row-reverse' },
+    // Content gap 12 + 4 = 16 under the title.
+    perkUnderTitle: { marginTop: 4 },
+    // Compact: no quiet second line, so the panel is the promise alone with 10pt above and below it.
+    perkCompact: { paddingVertical: 10 },
+    // Email form open: the perk as one quiet line (icon 14, text 14/20 secondary) under the title.
+    perkLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    perkLineIcon: { height: 20, justifyContent: 'center' },
+    perkLineText: { flex: 1, minWidth: 0, fontSize: 14, lineHeight: 20, color: textToken.secondary },
+    // "Use Apple or Google instead": the quiet link every tappable text in the flow shares (green, 600, 44pt).
+    switchLink: { minHeight: 44, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+    switchLinkOff: { opacity: 0.45 },
+    switchLinkText: { fontSize: 15, lineHeight: 22, fontWeight: '600', color: accent.light, textAlign: 'center' },
+    perkIcon: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: accent.washStrong },
+    perkTitle: { fontSize: 15, lineHeight: 22, fontWeight: '600', color: textToken.primary },
+    perkQuiet: { marginTop: 4, fontSize: 14, lineHeight: 20, color: textToken.secondary },
     summaryUnit: { marginLeft: 6 },
+    // The vNext Google and email buttons: the raised card colour (not the translucent grey) and a hairline.
+    flowButton: { backgroundColor: surface.flowCard, borderColor: border.hairline },
+    codeLink: { minHeight: 44, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+    // Compact: 32pt of layout, 44pt of touch target (SAVE_CODE_LINK_SLOP on the Pressable).
+    codeLinkCompact: { minHeight: 32 },
+    loginRow: { minHeight: 44, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
     // The first of the bottom-anchored group: takes the free space above it,
     // none once the keyboard has taken the room.
     pushDown: { marginTop: 'auto' },
@@ -738,6 +955,8 @@ const styles = StyleSheet.create({
     confirmQuiet: { height: 36 },
     ineligibleCard: { padding: 16, gap: 8 },
     consentLine: { paddingHorizontal: 8 },
+    // 12/16 is the smallest text in the journey.
+    consentLineVNext: { fontSize: 12, lineHeight: 16 },
 });
 
 export default SavePlanScreen;

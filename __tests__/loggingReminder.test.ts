@@ -598,11 +598,14 @@ describe('syncLoggingReminderOnHome', () => {
 });
 
 describe('Home wires the first-days reminder (static)', () => {
-    it('calls syncLoggingReminderOnHome with inFirstDays on focus', () => {
+    it('calls syncLoggingReminderOnHome with inFirstDays on focus (never the quiet default for a vNext plan)', () => {
         const fs = require('fs') as typeof import('fs');
         const path = require('path') as typeof import('path');
         const home = fs.readFileSync(path.join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
-        expect(home).toContain('void syncLoggingReminderOnHome(user.id, { inFirstDays });');
+        // A vNext plan asks for its reminder after the first money action instead
+        // (lib/plan/firstUseReminder.ts); every other account keeps the default.
+        expect(home).toContain("const vnextPlan = marker?.userId === userId && marker.flow === 'vnext';");
+        expect(home).toContain('void syncLoggingReminderOnHome(userId, { inFirstDays: inFirstDays && !vnextPlan });');
         expect(home).not.toMatch(/restoreLoggingReminder\(/);
     });
 });
@@ -683,6 +686,26 @@ describe('enableReminderFromPrompt', () => {
         await expect(enableReminderFromPrompt('a')).resolves.toBe(true);
         expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 7, minute: 15, source: 'settings' });
         expect(requests()[0].trigger).toEqual({ type: 'date', date: new Date(2026, 8, 29, 7, 15) });
+    });
+
+    it('the start notice\'s default check-in is stored and reported with its own source, not as a choice', async () => {
+        await expect(enableReminderFromPrompt('a', { hour: 20, minute: 30 }, { source: 'access_notice_default' })).resolves.toBe(true);
+        expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 20, minute: 30, source: 'access_notice_default' });
+        expect(Analytics.loggingReminderSet).toHaveBeenCalledTimes(1);
+        expect(Analytics.loggingReminderSet).toHaveBeenCalledWith({ enabled: true, source: 'access_notice_default', state: 'full' });
+        expect(Analytics.loggingReminderSet).not.toHaveBeenCalledWith(expect.objectContaining({ source: 'settings' }));
+    });
+
+    it('a time the person then picks is a choice again: settings', async () => {
+        await enableReminderFromPrompt('a', { hour: 20, minute: 30 }, { source: 'access_notice_default' });
+        await saveLoggingReminder('a', { enabled: true, hour: 8, minute: 0, source: 'settings' });
+        expect(await loadLoggingReminder('a')).toEqual({ enabled: true, hour: 8, minute: 0, source: 'settings' });
+        expect(Analytics.loggingReminderSet).toHaveBeenLastCalledWith({ enabled: true, source: 'settings', state: 'full' });
+    });
+
+    it('every other caller of enableReminderFromPrompt still reports settings', async () => {
+        await enableReminderFromPrompt('a', { hour: 21, minute: 0 });
+        expect(Analytics.loggingReminderSet).toHaveBeenCalledWith({ enabled: true, source: 'settings', state: 'full' });
     });
 
     it('saves nothing when the device cannot deliver', async () => {

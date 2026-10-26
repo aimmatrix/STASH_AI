@@ -19,7 +19,7 @@
 import { type ReactNode, type Ref, useEffect, useState } from 'react';
 import { ActivityIndicator, Keyboard, StyleSheet, Switch, View, type LayoutChangeEvent, type TextInput as RNTextInput } from 'react-native';
 import Animated, { Easing, Extrapolation, FadeInDown, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
-import { CalendarDays, Check, ChevronRight, Mic, Receipt, Smartphone, Users, Wallet, WifiOff } from 'lucide-react-native';
+import { CalendarDays, Check, ChevronRight, Lock, Mic, Receipt, Smartphone, Users, Wallet, WifiOff } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { TextInput } from './TextInput';
@@ -70,6 +70,20 @@ export type ExpenseEntryProps = {
     /** Receipt scanning has no backend mode yet; the card renders only once a handler exists. */
     onScanReceipt?: () => void;
     onSpeakExpense?: () => void;
+    /**
+     * The free weekly allowance after the free Pro ends (DECISIONS D26): one quiet line above the amount, e.g. "3 of 5 free
+     * expenses left this week". Already translated. Absent when the allowance is off, so the form is exactly as before.
+     */
+    allowanceLine?: string | null;
+    /** The week's free expenses as dots (the ones left in green); `left` 0 draws the line as a soft notice instead. */
+    allowanceDots?: { left: number; total: number } | null;
+    /**
+     * Scanning and speaking need Stash Pro for this person (an expired member on the allowance): the three cards go,
+     * and one quiet "Scan or speak it with Pro" link under Save calls onLockedCardPress (the parent opens the
+     * membership screen). The "Screenshot it with Pro" link is not needed then.
+     */
+    cardsLocked?: boolean;
+    onLockedCardPress?: (card: LockedCard) => void;
     /** Which day the spend happened. The "When" row only shows with a handler. */
     day?: ExpenseDay;
     onDayChange?: (day: ExpenseDay) => void;
@@ -83,6 +97,7 @@ export type ExpenseEntryProps = {
     amountRef?: Ref<RNTextInput>;
 };
 
+export type LockedCard = 'scan_bank' | 'scan_receipt' | 'speak';
 export type ExpensePicker = 'category' | 'day' | 'account';
 export type ExpenseDay = 'today' | 'yesterday';
 const DAY_OPTIONS: readonly { id: ExpenseDay; label: string }[] = [
@@ -137,7 +152,7 @@ export function ExpenseEntry({
     onScanBankApp, onScanReceipt, onSpeakExpense, splitWithOthers = false, onSplitWithOthersChange, recents, children, amountRef, saveOnNameSubmit = false,
     day = 'today', onDayChange,
     saved = false, receiptStatus = 'idle', receiptRunId = 0, scanLocked = false,
-    scanPending = false,
+    scanPending = false, allowanceLine = null, allowanceDots = null, cardsLocked = false, onLockedCardPress,
 }: ExpenseEntryProps) {
     const reduceMotion = useReducedMotion();
     // After a receipt read, the filled fields land in a stagger. Keyed on the
@@ -174,7 +189,9 @@ export function ExpenseEntry({
                 why; speaking works on-device. Locked (no free scan left) the
                 scans go entirely and the Pro link under Save takes their
                 place. While scan access is unknown they stay, inert. */}
-            {receiptStatus !== 'reading' && (!scanLocked || canSpeak) && <View>
+            {/* Locked for this person (an expired member on the free allowance): no row of three locked cards, one
+                quiet "Scan or speak it with Pro" link under Save instead (owner, 25 Oct: calmer). */}
+            {receiptStatus !== 'reading' && !cardsLocked && (!scanLocked || canSpeak) && <View>
                 <View style={styles.scanRow}>
                     {!scanLocked && <>
                         <ScanCard ph-label="expense.scan-bank-app" icon={<Smartphone size={18} color={accent.light} />} label="Scan transactions" onPress={onScanBankApp} disabled={!isOnline || scanPending} />
@@ -194,6 +211,29 @@ export function ExpenseEntry({
                     <ReceiptScanBeam />
                 </View>
             ) : (
+            <>
+            {/* The week's free expenses (D26): one quiet line with a dot per free expense (the ones left in green), right
+                where the amount is typed. Once they are used, the same words in a soft box: Save still keeps the draft. */}
+            {allowanceLine ? (allowanceDots && allowanceDots.left <= 0 ? (
+                <View style={styles.allowanceUsed}>
+                    <Text style={styles.allowanceUsedText} translate={false} testID="expense-allowance-line" accessibilityLiveRegion="polite">
+                        {allowanceLine}
+                    </Text>
+                </View>
+            ) : (
+                <View style={styles.allowanceRow}>
+                    {allowanceDots ? (
+                        <View style={styles.allowanceDots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" testID="expense-allowance-dots">
+                            {Array.from({ length: Math.min(20, Math.max(0, allowanceDots.total)) }, (_, i) => (
+                                <View key={i} style={[styles.allowanceDot, i >= allowanceDots.total - allowanceDots.left && styles.allowanceDotLeft]} />
+                            ))}
+                        </View>
+                    ) : null}
+                    <Text style={styles.allowanceLine} translate={false} testID="expense-allowance-line" accessibilityLiveRegion="polite">
+                        {allowanceLine}
+                    </Text>
+                </View>
+            )) : null}
             <Animated.View key={`${runKey}-amount`} entering={land(0)} style={styles.amountRow}>
                 <Text style={styles.currency} translate={false}>{currencySymbol}</Text>
                 <TextInput
@@ -210,6 +250,7 @@ export function ExpenseEntry({
                     maxLength={12}
                 />
             </Animated.View>
+            </>
             )}
 
             {receiptStatus !== 'reading' && (
@@ -385,7 +426,7 @@ export function ExpenseEntry({
                 accessibilityLabel={translateUiString(isOnline ? 'Save expense' : 'Save expense offline')}
             />
             {/* The one secondary action, quiet, and gone while Save is busy. */}
-            {scanLocked && !loading && !saved && (
+            {scanLocked && !cardsLocked && !loading && !saved && (
                 <Pressable
                     ph-label="expense.scan-pro-link"
                     onPress={onScanBankApp}
@@ -394,6 +435,19 @@ export function ExpenseEntry({
                     accessibilityLabel={translateUiString(SCAN_WITH_PRO)}
                 >
                     <Text style={styles.proLinkText}>{SCAN_WITH_PRO}</Text>
+                </Pressable>
+            )}
+            {cardsLocked && !loading && !saved && (
+                <Pressable
+                    ph-label="expense.locked-pro-link"
+                    onPress={() => onLockedCardPress?.('scan_bank')}
+                    style={[styles.proLink, styles.lockedLink]}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Scan or speak it with Pro')}
+                    testID="expense-locked-link"
+                >
+                    <Lock size={14} color={text.secondary} strokeWidth={2.2} />
+                    <Text style={styles.lockedLinkText}>Scan or speak it with Pro</Text>
                 </Pressable>
             )}
             </>)}
@@ -530,6 +584,18 @@ const styles = StyleSheet.create({
     },
     scanIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: accent.washStrong, alignItems: 'center', justifyContent: 'center' },
     scanLabel: { color: text.primary, fontSize: 13, lineHeight: 17, fontWeight: '500', textAlign: 'center' },
+    allowanceRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', columnGap: 8, rowGap: 4, marginBottom: -4 },
+    allowanceDots: { flexDirection: 'row', columnGap: 4 },
+    allowanceDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: 'rgba(148,163,184,0.28)' },
+    allowanceDotLeft: { backgroundColor: accent.base },
+    allowanceLine: { color: text.secondary, fontSize: 13, lineHeight: 18, textAlign: 'center' },
+    allowanceUsed: {
+        alignSelf: 'stretch', paddingVertical: 10, paddingHorizontal: 14, borderRadius: 12,
+        backgroundColor: surface.subtle, borderWidth: 1, borderColor: border.hairline,
+    },
+    allowanceUsedText: { color: text.primary, fontSize: 14, lineHeight: 20, textAlign: 'center' },
+    lockedLink: { flexDirection: 'row', alignItems: 'center', columnGap: 8 },
+    lockedLinkText: { color: text.secondary, fontSize: 14, fontWeight: '500', textAlign: 'center' },
     scanHint: { color: text.muted, fontSize: 13, textAlign: 'center', paddingTop: 8 },
     proLink: { alignSelf: 'center', minHeight: 44, paddingHorizontal: 12, justifyContent: 'center' },
     proLinkText: { color: accent.light, fontSize: 14, fontWeight: '600', textAlign: 'center' },

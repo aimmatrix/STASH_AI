@@ -110,6 +110,9 @@ import { FEEDBACK_PROMPT_TRANSLATIONS } from './feedbackPromptStrings';
 import { ONBOARDING_IDENTITY_TRANSLATIONS } from './onboardingIdentityStrings';
 import { USERNAME_STEP_TRANSLATIONS } from './usernameStepStrings';
 import { EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS } from './editTransactionAccountStrings';
+import { ONBOARDING_VNEXT_TRANSLATIONS } from './onboardingVNextStrings';
+import { ACCESS_PILOT_TRANSLATIONS } from './accessPilotStrings';
+import { STASH_JOURNEY_TRANSLATIONS } from './stashJourneyStrings';
 import { PAYWALL_COMPARE_TRANSLATIONS } from './paywallCompareStrings';
 
 /**
@@ -429,6 +432,14 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, STASH_BOT_WIDGET_LINE_TRANSLATIONS[code]);
     // Edit transaction › Paid from: the label and the move-summary line.
     Object.assign(table, EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS[code]);
+    // The vNext onboarding candidate, its Home first-use card and the scanner's first-use lines. Only new sources.
+    Object.assign(table, ONBOARDING_VNEXT_TRANSLATIONS[code]);
+    // Seven-day access pilot: offer, membership, recap, Home banner and first
+    // finding, eligibility answers, store terms and the two local reminders.
+    Object.assign(table, ACCESS_PILOT_TRANSLATIONS[code]);
+    // The 25 Oct journey design pass: the weekly reveal, Home's ending-soon strip, the recap's plan comparison
+    // and the expense form's locked link. Only new sources.
+    Object.assign(table, STASH_JOURNEY_TRANSLATIONS[code]);
     // The paywall's Free / Pro switch (2026-10-25): headlines, tile labels and free limits. Only new sources.
     Object.assign(table, PAYWALL_COMPARE_TRANSLATIONS[code]);
     return table;

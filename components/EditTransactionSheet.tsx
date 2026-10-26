@@ -19,6 +19,8 @@ import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
+import { allowanceEditRefused } from '../lib/access/accessAllowance';
+import { isAccessRequiredError } from '../lib/access/admissionWrites';
 import { fetchBankAccountOptions, shortAccountName, type BankAccountOption } from '../lib/accountOptions';
 import { formatUiMoney } from '../lib/i18n/formatting';
 import { fillTokens, getActiveTranslationLanguage, translateUiString } from '../lib/i18n/translationStore';
@@ -201,6 +203,12 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
         });
         setBusy(false);
         if (error) {
+            // The server refused to turn a free-allowance expense into money in (D26): the row is untouched, so say
+            // why in one plain line, never "something went wrong". The sheet stays open on the unchanged row.
+            if (isAccessRequiredError(error)) {
+                Alert.alert('Could not save', allowanceEditRefused());
+                return;
+            }
             Alert.alert('Could not save', 'Something went wrong updating this transaction. Please try again.');
             return;
         }

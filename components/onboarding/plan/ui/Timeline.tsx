@@ -85,9 +85,12 @@ export function Timeline({
                 <View style={[styles.dot, styles.dotEnd, styles.dotGhost]} />
             )}
 
+            {/* Axis labels: capped and half-width each, so the largest text sizes
+                can't push "Today" and the end date into each other. */}
             <Text
                 style={[styles.label, styles.labelStart]}
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.4}
                 translate={false}
             >
                 {startLabel}
@@ -95,6 +98,7 @@ export function Timeline({
             <Text
                 style={[styles.label, styles.labelEnd, endLabelMuted && styles.labelUnreached]}
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.4}
                 translate={false}
             >
                 {endLabel}
@@ -161,6 +165,7 @@ const styles = StyleSheet.create({
         lineHeight: 14,
         fontWeight: '600',
         color: textToken.muted,
+        maxWidth: '48%',
     },
     labelStart: { left: 0 },
     labelEnd: { right: 0 },

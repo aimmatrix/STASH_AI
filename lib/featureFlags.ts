@@ -89,6 +89,18 @@ interface FeatureFlags {
      * STASH_SWIPE_ONBOARDING=0 for a Questions rollback. Existing drafts
      * always resume their recorded variant. */
     swipeOnboarding: boolean;
+    /** The vNext onboarding (docs/verification/onboarding-vnext) for fresh
+     * drafts. Default on (decision D18, 25 Oct 2026); bake
+     * STASH_ONBOARDING_VNEXT=0 to fall back to swipe at build time. Swipe and
+     * Questions stay in the code for one release, and existing drafts always
+     * resume their recorded variant. */
+    onboardingVNext: boolean;
+    /** Seven-day access pilot surfaces (offer, banner, recap, expiry). Default
+     *  off; a bundle built with STASH_ACCESS_PILOT=1 shows them to accounts the
+     *  server has made pilot members. Not forced on in __DEV__: the simulator
+     *  shows what the bundle's users would see. Server switches are separate
+     *  (access_pilot_config) and are the authority. */
+    accessPilot: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -103,6 +115,8 @@ const DEFAULT_FLAGS: FeatureFlags = {
     offThesisFeatures: false,
     unprovenNav: false,
     swipeOnboarding: true,
+    onboardingVNext: true,
+    accessPilot: false,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -130,6 +144,9 @@ function resolve(): FeatureFlags {
         unprovenNav: typeof raw.unprovenNav === 'boolean' ? raw.unprovenNav : DEFAULT_FLAGS.unprovenNav,
         swipeOnboarding:
             typeof raw.swipeOnboarding === 'boolean' ? raw.swipeOnboarding : DEFAULT_FLAGS.swipeOnboarding,
+        onboardingVNext:
+            typeof raw.onboardingVNext === 'boolean' ? raw.onboardingVNext : DEFAULT_FLAGS.onboardingVNext,
+        accessPilot: typeof raw.accessPilot === 'boolean' ? raw.accessPilot : DEFAULT_FLAGS.accessPilot,
     };
 }
 
@@ -207,4 +224,17 @@ export function isUnprovenNavEnabled(): boolean {
 // STASH_SWIPE_ONBOARDING=1; no __DEV__ force-on (see the flag's comment).
 export function isSwipeOnboardingEnabled(): boolean {
     return FLAGS.swipeOnboarding;
+}
+
+// The vNext onboarding, on by default. No __DEV__ force-on here: development
+// builds can still switch flows through the explicit flow picker
+// (lib/plan/onboardingFlow.ts), so the simulator's default flow matches what
+// users get. STASH_ONBOARDING_VNEXT=0 (app.config.js) restores swipe.
+export function isOnboardingVNextEnabled(): boolean {
+    return FLAGS.onboardingVNext;
+}
+
+// Seven-day access pilot surfaces. Off by default; see the flag's comment.
+export function isAccessPilotEnabled(): boolean {
+    return FLAGS.accessPilot;
 }

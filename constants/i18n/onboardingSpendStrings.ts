@@ -109,8 +109,6 @@ export const ONBOARDING_SPEND_UI_STRINGS = [
     "By continuing you confirm you're 13 or over and agree to the",
     'Under 13?',
     "I'm 13 or over after all",
-    'Sign-in failed. Please try again.',
-    'Sign-in could not complete. Please try again.',
     'Could not create your account. Please try again.',
     'Could not resend the confirmation email. Please try again.',
     "Sign-in didn't complete. Your answers are still here; try again or use another method.",
@@ -205,8 +203,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'بالمتابعة، تؤكد أنك في الثالثة عشرة من العمر أو أكثر وتوافق على',
         'Under 13?': 'أقل من 13؟',
         "I'm 13 or over after all": 'في الواقع، أنا في الثالثة عشرة أو أكثر',
-        'Sign-in failed. Please try again.': 'فشل تسجيل الدخول. يرجى المحاولة مرة أخرى.',
-        'Sign-in could not complete. Please try again.': 'تعذّر إكمال تسجيل الدخول. يرجى المحاولة مرة أخرى.',
         'Could not create your account. Please try again.': 'تعذّر إنشاء حسابك. يرجى المحاولة مرة أخرى.',
         'Could not resend the confirmation email. Please try again.':
             'تعذّر إعادة إرسال رسالة التأكيد. يرجى المحاولة مرة أخرى.',
@@ -301,9 +297,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Mit dem Fortfahren bestätigst du, dass du 13 oder älter bist, und akzeptierst die',
         'Under 13?': 'Unter 13?',
         "I'm 13 or over after all": 'Ich bin doch 13 oder älter',
-        'Sign-in failed. Please try again.': 'Anmeldung fehlgeschlagen. Bitte versuche es erneut.',
-        'Sign-in could not complete. Please try again.':
-            'Die Anmeldung konnte nicht abgeschlossen werden. Bitte versuche es erneut.',
         'Could not create your account. Please try again.':
             'Dein Konto konnte nicht erstellt werden. Bitte versuche es erneut.',
         'Could not resend the confirmation email. Please try again.':
@@ -399,8 +392,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Al continuar, confirmas que tienes 13 años o más y aceptas los',
         'Under 13?': '¿Menos de 13?',
         "I'm 13 or over after all": 'En realidad, tengo 13 años o más',
-        'Sign-in failed. Please try again.': 'Error al iniciar sesión. Inténtalo de nuevo.',
-        'Sign-in could not complete. Please try again.': 'No se pudo completar el inicio de sesión. Inténtalo de nuevo.',
         'Could not create your account. Please try again.': 'No se pudo crear tu cuenta. Inténtalo de nuevo.',
         'Could not resend the confirmation email. Please try again.':
             'No se pudo reenviar el correo de confirmación. Inténtalo de nuevo.',
@@ -495,8 +486,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'En continuant, tu confirmes avoir 13 ans ou plus et acceptes les',
         'Under 13?': 'Moins de 13 ans ?',
         "I'm 13 or over after all": "En fait, j'ai 13 ans ou plus",
-        'Sign-in failed. Please try again.': 'Échec de la connexion. Réessaie.',
-        'Sign-in could not complete. Please try again.': 'Impossible de terminer la connexion. Réessaie.',
         'Could not create your account. Please try again.': 'Impossible de créer ton compte. Réessaie.',
         'Could not resend the confirmation email. Please try again.':
             "Impossible de renvoyer l'e-mail de confirmation. Réessaie.",
@@ -591,8 +580,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Continuando, confermi di avere almeno 13 anni e accetti i',
         'Under 13?': 'Meno di 13 anni?',
         "I'm 13 or over after all": 'In realtà, ho almeno 13 anni',
-        'Sign-in failed. Please try again.': 'Accesso non riuscito. Riprova.',
-        'Sign-in could not complete. Please try again.': "Impossibile completare l'accesso. Riprova.",
         'Could not create your account. Please try again.': 'Impossibile creare il tuo account. Riprova.',
         'Could not resend the confirmation email. Please try again.':
             "Impossibile reinviare l'email di conferma. Riprova.",
@@ -687,8 +674,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Door verder te gaan bevestig je dat je 13 of ouder bent en akkoord gaat met de',
         'Under 13?': 'Jonger dan 13?',
         "I'm 13 or over after all": 'Ik ben toch 13 of ouder',
-        'Sign-in failed. Please try again.': 'Inloggen mislukt. Probeer het opnieuw.',
-        'Sign-in could not complete. Please try again.': 'Inloggen kon niet worden voltooid. Probeer het opnieuw.',
         'Could not create your account. Please try again.': 'Je account kon niet worden aangemaakt. Probeer het opnieuw.',
         'Could not resend the confirmation email. Please try again.':
             'De bevestigingsmail kon niet opnieuw worden verzonden. Probeer het opnieuw.',
@@ -782,8 +767,6 @@ export const ONBOARDING_SPEND_TRANSLATIONS: Partial<Record<LanguageCode, Record<
             'Devam ederek 13 yaşında veya daha büyük olduğunu onaylar ve şunu kabul edersin:',
         'Under 13?': "13'ten küçük mü?",
         "I'm 13 or over after all": 'Aslında 13 yaşında veya daha büyüğüm',
-        'Sign-in failed. Please try again.': 'Giriş başarısız oldu. Lütfen tekrar dene.',
-        'Sign-in could not complete. Please try again.': 'Giriş tamamlanamadı. Lütfen tekrar dene.',
         'Could not create your account. Please try again.': 'Hesabın oluşturulamadı. Lütfen tekrar dene.',
         'Could not resend the confirmation email. Please try again.':
             'Onay e-postası yeniden gönderilemedi. Lütfen tekrar dene.',

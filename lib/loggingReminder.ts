@@ -35,12 +35,22 @@ import {
 } from './notificationPermission';
 import { reminderSound, scheduledSoundMatches } from './notificationSounds';
 
+/**
+ * Who set a reminder: 'default' is the sign-up default, 'settings' is a choice the person made (the reminder
+ * screen, or a "Set a reminder" they tapped), 'access_notice_default' is the daily check-in the start notice
+ * sets on "Let's go" (lib/plan/firstUseCheckIn.ts): promised on the notice, but not a choice the person made
+ * about the reminder itself, so `logging_reminder_set` must not count it as one.
+ */
+export type LoggingReminderSource = 'default' | 'settings' | 'access_notice_default';
+
+const REMINDER_SOURCES: readonly LoggingReminderSource[] = ['default', 'settings', 'access_notice_default'];
+
 export interface LoggingReminder {
     enabled: boolean;
     hour: number;
     minute: number;
-    /** Who set it: the sign-up default, or the user in the reminder screen. */
-    source?: 'default' | 'settings';
+    /** Who set it (see LoggingReminderSource). */
+    source?: LoggingReminderSource;
 }
 
 /**
@@ -170,7 +180,7 @@ export async function loadLoggingReminder(userId: string): Promise<LoggingRemind
             || !Number.isInteger(value.hour) || value.hour < 0 || value.hour > 23
             || !Number.isInteger(value.minute) || value.minute < 0 || value.minute > 59) return null;
         const reminder: LoggingReminder = { enabled: value.enabled, hour: value.hour, minute: value.minute };
-        if (value.source === 'default' || value.source === 'settings') reminder.source = value.source;
+        if (REMINDER_SOURCES.includes(value.source)) reminder.source = value.source;
         return reminder;
     } catch { return null; }
 }
@@ -238,12 +248,16 @@ export async function saveLoggingReminder(
  * The preference is stored before scheduling (enabled, same key and format
  * restoreLoggingReminder reads), so a scheduling failure, or the app being
  * killed mid-schedule, is picked up by the next Home focus.
- * `source` is 'settings': the user chose this reminder here. It only reaches
+ * `source` is 'settings' (the person chose this reminder here) unless the caller
+ * passes another: the start notice's default daily check-in passes
+ * 'access_notice_default' (lib/plan/firstUseCheckIn.ts), so `logging_reminder_set`
+ * does not count a default the person never chose as a choice. It only reaches
  * local storage and an analytics property, never a DB column.
  */
 export async function enableReminderFromPrompt(
     userId: string,
     time?: { hour: number; minute: number },
+    opts?: { source?: Exclude<LoggingReminderSource, 'default'> },
 ): Promise<boolean> {
     try {
         if (!canDeliver(await getNotificationPermissionState())) return false;
@@ -261,7 +275,7 @@ export async function enableReminderFromPrompt(
             // an unreadable stored time falls back to the default
         }
     }
-    const value: LoggingReminder = { enabled: true, hour, minute, source: 'settings' };
+    const value: LoggingReminder = { enabled: true, hour, minute, source: opts?.source ?? 'settings' };
     // Store the preference FIRST (the key and format restoreLoggingReminder
     // reads). Scheduling awaits a server read with no deadline and can throw, and
     // the pre-prompt never shows again once permission is granted, so an app

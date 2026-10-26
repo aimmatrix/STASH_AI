@@ -10,6 +10,408 @@
     "analytics_schema"
   ],
   "canonical_events": {
+    "access_allowance_exhausted": {
+      "decision": "How often an expired member meets \"this week's free expenses are used up\" and from where (the app knew, or the server said so), to size the weekly number",
+      "evidence": "exposure",
+      "fires_on": "A manual expense was stopped because this week's free expenses are gone: the app stopped it before saving (`gate`) or the server refused it with the hint allowance_used (`server`).",
+      "props": {
+        "trigger": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "t": "code"
+        },
+        "via": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "gate",
+            "server"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_allowance_used": {
+      "decision": "Whether the free weekly allowance after the free Pro gets used (and how fast it runs out), before deciding to keep, shrink or end it",
+      "evidence": "observed",
+      "fires_on": "A manual expense that used one of an expired member's free weekly expenses was saved: confirmed by the server at the save, or sent later by the offline flush (one event per row, from the flush that inserted it, never from a row the server already had); `remaining` is how many are left after it.",
+      "props": {
+        "remaining": {
+          "max": 20,
+          "min": 0,
+          "req": true,
+          "t": "int"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q5"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_export_result": {
+      "decision": "The free CSV export works in every access state",
+      "evidence": "observed",
+      "fires_on": "A CSV export of transactions finished.",
+      "props": {
+        "outcome": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "shared",
+            "empty",
+            "unavailable",
+            "error"
+          ]
+        },
+        "phase": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        }
+      },
+      "questions": [
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_gate_shown": {
+      "decision": "Where members meet the start/subscribe door, and how often work waits on access",
+      "evidence": "exposure",
+      "fires_on": "New work was routed to the start or subscribe screen (or waited for access), or the expiry screen showed.",
+      "props": {
+        "door": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "start",
+            "subscribe",
+            "wait"
+          ]
+        },
+        "kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "coreWrite",
+            "premium",
+            "expiry_screen"
+          ]
+        },
+        "phase": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        },
+        "trigger": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "t": "code"
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q6"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_offer_viewed": {
+      "decision": "Whether the free-week offer and its after-week terms render; exposure denominator for the price arms",
+      "evidence": "exposure",
+      "fires_on": "The start-your-free-week screen finished loading its terms (ready or unavailable), once per opening.",
+      "props": {
+        "arm": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "A",
+            "B",
+            "none"
+          ]
+        },
+        "arm_mismatch": {
+          "t": "bool"
+        },
+        "offer_status": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "ready",
+            "unavailable",
+            "loading"
+          ]
+        },
+        "source": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "t": "code"
+        },
+        "terms_kind": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "intro",
+            "regular",
+            "none"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_recap_viewed": {
+      "decision": "Whether the free-week recap reaches people before the end, and how much it has to say",
+      "evidence": "exposure",
+      "fires_on": "The free-week recap screen loaded its facts.",
+      "props": {
+        "coverage": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "none",
+            "setup_only",
+            "some"
+          ]
+        },
+        "lines": {
+          "max": 10,
+          "min": 0,
+          "t": "int"
+        },
+        "phase": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        }
+      },
+      "questions": [
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_reminder_schedule": {
+      "decision": "How many members can be reminded at all; scheduling is not delivery",
+      "evidence": "system",
+      "fires_on": "The app (re)scheduled the free-week recap/end notifications.",
+      "props": {
+        "outcome": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "scheduled",
+            "no_permission",
+            "unsupported",
+            "nothing_due",
+            "error"
+          ]
+        },
+        "phase": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        }
+      },
+      "questions": [
+        "Q3",
+        "Q4"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_start_result": {
+      "decision": "Free-week start reliability; the authoritative start is access_grant_events",
+      "evidence": "observed",
+      "fires_on": "The start request returned (started, existing, or refused with a reason).",
+      "props": {
+        "arm": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "A",
+            "B",
+            "none"
+          ]
+        },
+        "reason": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "t": "code"
+        },
+        "result": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "started",
+            "existing",
+            "refused"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "access_subscribe_result": {
+      "decision": "Checkout reliability per arm (diagnostic); revenue comes from the store ledger",
+      "evidence": "observed",
+      "fires_on": "A subscribe attempt from the pilot screen ended: purchased, purchased but not yet confirmed, cancelled, pending, failed, terms changed or price unavailable.",
+      "props": {
+        "arm": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "A",
+            "B",
+            "none"
+          ]
+        },
+        "error_code": {
+          "t": "enum",
+          "values": [
+            "network",
+            "timeout",
+            "offline",
+            "auth",
+            "permission",
+            "not_found",
+            "conflict",
+            "constraint",
+            "rate_limited",
+            "pro_required",
+            "server",
+            "bad_request",
+            "cancelled",
+            "store_pending",
+            "store_not_allowed",
+            "store_unavailable",
+            "store_already_owned",
+            "store_ineligible",
+            "store_problem",
+            "store_config",
+            "push_no_fcm",
+            "push_permission",
+            "parse",
+            "unknown",
+            "image_unreadable",
+            "image_too_large",
+            "too_many_pages",
+            "receipt_unreadable",
+            "empty",
+            "unparseable",
+            "parse_rejected",
+            "mic_permission",
+            "dictation_unavailable",
+            "rpc_account_failed",
+            "rpc_wallet_failed",
+            "local_storage",
+            "save_threw",
+            "pending_spends"
+          ]
+        },
+        "phase": {
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        },
+        "result": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "purchased",
+            "unconfirmed",
+            "cancelled",
+            "pending",
+            "failed",
+            "terms_changed",
+            "unavailable"
+          ]
+        },
+        "terms_kind": {
+          "t": "enum",
+          "values": [
+            "intro",
+            "regular",
+            "none"
+          ]
+        }
+      },
+      "questions": [
+        "Q4",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "account_deletion_result": {
       "decision": "Churn by deletion; input to the person-deletion script",
       "evidence": "observed",
@@ -76,6 +478,30 @@
       "questions": [
         "Q4",
         "Q5"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "acquisition_source_answered": {
+      "decision": "Which channels new installs say they came from (TikTok, Instagram, a friend, search, an AI assistant); where to spend creator and content effort",
+      "evidence": "self_reported",
+      "fires_on": "A chip of the first-use card's \"How did you hear about Stash?\" row was tapped (once per account; Skip sends nothing).",
+      "props": {
+        "source": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "tiktok",
+            "instagram",
+            "friend",
+            "app_store",
+            "ai_assistant",
+            "other"
+          ]
+        }
+      },
+      "questions": [
+        "Q1"
       ],
       "since": 2,
       "status": "canonical"
@@ -557,6 +983,7 @@
             "statement_import_offer",
             "statement_switch",
             "stash_pet",
+            "first_use",
             "unknown"
           ]
         },
@@ -903,6 +1330,7 @@
             "statement_import_offer",
             "statement_switch",
             "stash_pet",
+            "first_use",
             "unknown"
           ]
         },
@@ -932,6 +1360,7 @@
             "plan_checkin",
             "scanner",
             "first_wins",
+            "first_use",
             "audit",
             "unknown"
           ]
@@ -1188,7 +1617,8 @@
             "missing_name",
             "nothing_included",
             "offline_card_unavailable",
-            "no_session"
+            "no_session",
+            "access_required"
           ]
         },
         "cancel_point": {
@@ -1528,6 +1958,87 @@
       "since": 2,
       "status": "canonical"
     },
+    "finding_event": {
+      "decision": "Whether computed findings are useful (acted on) or noise (dismissed, stale)",
+      "evidence": "observed",
+      "fires_on": "A computed finding was shown, dismissed, acted on, went stale, none was found, or the explanation failed.",
+      "props": {
+        "action_kind": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "t": "code"
+        },
+        "finding_kind": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "t": "code"
+        },
+        "state": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "shown",
+            "dismissed",
+            "acted",
+            "stale",
+            "none_found",
+            "failed"
+          ]
+        }
+      },
+      "questions": [
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "first_value_reached": {
+      "decision": "Frozen first-meaningful-value definition (EXPERIMENT.md): saved plan or reviewed import followed by a rendered grounded result",
+      "evidence": "observed",
+      "fires_on": "The first grounded result rendered after a saved plan or a saved reviewed import, once per account.",
+      "props": {
+        "minutes_since_access_start": {
+          "max": 20160,
+          "min": 0,
+          "t": "int"
+        },
+        "path": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "plan",
+            "scan",
+            "manual",
+            "statement"
+          ]
+        },
+        "phase": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        }
+      },
+      "questions": [
+        "Q1",
+        "Q5",
+        "Q7"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "identity_reset": {
       "decision": "Forced sign-outs are friction (fix session refresh); person boundaries",
       "evidence": "system",
@@ -1547,6 +2058,52 @@
       "questions": [
         "Q4",
         "Q0"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
+    "meaningful_return": {
+      "decision": "Frozen meaningful-return definition: a completed money action on a later day, not an app open",
+      "evidence": "observed",
+      "fires_on": "The first completed financial update / reviewed bill / recap decision / approved action of a calendar day after the first-value day.",
+      "props": {
+        "action": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "expense_saved",
+            "scan_saved",
+            "bill_reviewed",
+            "recap_decision",
+            "plan_updated",
+            "action_approved"
+          ]
+        },
+        "days_since_start": {
+          "max": 400,
+          "min": 0,
+          "t": "int"
+        },
+        "phase": {
+          "req": true,
+          "t": "enum",
+          "values": [
+            "loading",
+            "unknown",
+            "not_in_pilot",
+            "eligible",
+            "not_started",
+            "active",
+            "ending_soon",
+            "expired",
+            "subscribed"
+          ]
+        }
+      },
+      "questions": [
+        "Q3",
+        "Q5",
+        "Q7"
       ],
       "since": 2,
       "status": "canonical"
@@ -2780,6 +3337,16 @@
     },
     {
       "added_props": [
+        "source"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "acquisition_source_answered",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
         "stage",
         "battery",
         "points",
@@ -2921,6 +3488,150 @@
       "kind": "added",
       "removed_props": [],
       "schema": 2
+    },
+    {
+      "added_props": [
+        "source",
+        "arm",
+        "offer_status",
+        "terms_kind",
+        "arm_mismatch"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_offer_viewed",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "result",
+        "reason",
+        "arm"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_start_result",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "kind",
+        "phase",
+        "door",
+        "trigger"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_gate_shown",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "result",
+        "arm",
+        "terms_kind",
+        "phase",
+        "error_code"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_subscribe_result",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "phase",
+        "coverage",
+        "lines"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_recap_viewed",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "outcome",
+        "phase"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_reminder_schedule",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "outcome",
+        "phase"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_export_result",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "remaining"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_allowance_used",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "via",
+        "trigger"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "access_allowance_exhausted",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "path",
+        "phase",
+        "minutes_since_access_start"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "first_value_reached",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "action",
+        "phase",
+        "days_since_start"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "meaningful_return",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "finding_kind",
+        "state",
+        "action_kind"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "finding_event",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
     }
   ],
   "legacy_changed": [
@@ -2995,6 +3706,62 @@
       ],
       "detail": "+ difference_band (amount_band of the correction) + currency_iso + queue_flushed_first bool",
       "event": "balance_checkin_saved",
+      "kind": "added_prop",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "flow_variant",
+        "flow_version"
+      ],
+      "detail": "flow_variant (swipe/vnext/questions) + flow_version (v6_uk_spend/v8_swipe3/v9_vnext) are stamped on EVERY onboarding_* and signup_* event, so cohorts split by flow even when an OTA keeps $app_version.",
+      "event": "onboarding_started",
+      "kind": "added_prop",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "plan_result",
+        "bills_state"
+      ],
+      "detail": "vNext: + plan_result (missing/positive/thin/zero/shortfall) and bills_state on the plan-state step events.",
+      "event": "onboarding_step_viewed",
+      "kind": "added_prop",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "action",
+        "count_band"
+      ],
+      "detail": "vNext 'first_money_action' only (the `extra` argument): action (scan/manual) + count_band; never an amount.",
+      "event": "onboarding_step_completed",
+      "kind": "added_prop",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "outcome"
+      ],
+      "detail": "vNext: + outcome (plan_saved: a new account's plan was written / already_onboarded: an existing account signed in and nothing was written).",
+      "event": "onboarding_completed",
+      "kind": "added_prop",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "result",
+        "bills_state",
+        "has_reserve",
+        "time_to_plan_seconds"
+      ],
+      "detail": "vNext: + result (missing/positive/thin/zero/shortfall), bills_state (none_due/confirmed/estimated/partial/unknown), has_reserve bool, time_to_plan_seconds (whole seconds from Welcome first shown to this screen first shown, once; absent for a draft resumed past Welcome).",
+      "event": "onboarding_reveal_viewed",
       "kind": "added_prop",
       "removed_props": [],
       "schema": 2
@@ -3389,6 +4156,7 @@
         "statement_import_offer",
         "statement_switch",
         "stash_pet",
+        "first_use",
         "unknown"
       ]
     },
@@ -3440,7 +4208,7 @@
       ]
     },
     {
-      "meaning": "Result of a step. Journey: saved, partially_saved, duplicates_only, unconfirmed, failed, blocked, abandoned. Save: server_confirmed, local_queued, mixed, partial, duplicates_only, failed, blocked, cancelled, unconfirmed. Capture: rows, empty, unparseable, cancelled, blocked, error.",
+      "meaning": "Result of a step. Journey: saved, partially_saved, duplicates_only, unconfirmed, failed, blocked, abandoned. Save: server_confirmed, local_queued, mixed, partial, duplicates_only, failed, blocked, cancelled, unconfirmed. Capture: rows, empty, unparseable, cancelled, blocked, error. onboarding_completed (vNext): plan_saved, already_onboarded.",
       "name": "outcome",
       "type": "per_event"
     },
@@ -3467,7 +4235,8 @@
         "missing_name",
         "nothing_included",
         "offline_card_unavailable",
-        "no_session"
+        "no_session",
+        "access_required"
       ]
     },
     {
@@ -3726,7 +4495,56 @@
       "type": "int"
     },
     {
-      "meaning": "Per event: subscription_* / free_trial_started / trial_* = the emitting system (client, revenuecat_webhook, atlas_checkin); balance_checkin_* = CheckInSource (plan_card, reminder, link, home_balance, accounts, scan); other legacy events unchanged.",
+      "meaning": "Which onboarding produced an onboarding_* / signup_* event (vNext is the default from 25 Oct 2026).",
+      "name": "flow_variant",
+      "type": "enum",
+      "values": [
+        "swipe",
+        "vnext",
+        "questions"
+      ]
+    },
+    {
+      "meaning": "Onboarding flow version stamped on every onboarding_* / signup_* event: v6_uk_spend (Questions), v8_swipe3 (swipe), v9_vnext. Legacy events only: canonical specs never use it.",
+      "name": "flow_version",
+      "type": "code"
+    },
+    {
+      "meaning": "onboarding_reveal_viewed (vNext): the plan's closed-enum outcome. plan_result on onboarding_step_viewed uses the same domain.",
+      "name": "result",
+      "type": "enum",
+      "values": [
+        "missing",
+        "positive",
+        "thin",
+        "zero",
+        "shortfall"
+      ]
+    },
+    {
+      "meaning": "What the vNext plan knows about bills (lib/plan/planBills.billsState); never an amount.",
+      "name": "bills_state",
+      "type": "enum",
+      "values": [
+        "none_due",
+        "confirmed",
+        "estimated",
+        "partial",
+        "unknown"
+      ]
+    },
+    {
+      "meaning": "The vNext plan keeps money outside it (a reserve above zero).",
+      "name": "has_reserve",
+      "type": "bool"
+    },
+    {
+      "meaning": "onboarding_reveal_viewed (vNext): whole seconds from Welcome first shown to the plan first shown, sent once; absent for a draft resumed past Welcome.",
+      "name": "time_to_plan_seconds",
+      "type": "int"
+    },
+    {
+      "meaning": "Per event: subscription_* / free_trial_started / trial_* = the emitting system (client, revenuecat_webhook, atlas_checkin); balance_checkin_* = CheckInSource (plan_card, reminder, link, home_balance, accounts, scan); acquisition_source_answered = AcquisitionSource (tiktok, instagram, friend, app_store, ai_assistant, other); other legacy events unchanged.",
       "name": "source",
       "type": "per_event"
     }

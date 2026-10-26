@@ -117,7 +117,7 @@ describe('ExpenseLoggedToast', () => {
         expect(screen.getByText(expectedTitle)).toBeTruthy();
     });
 
-    it('renders the plan line when usePlanWeek is ready, and none when it is not', () => {
+    it('is one line for a plan on track: no daily figure (the ring says the week), and a short plan says so', () => {
         mockUsePlanWeek.mockReturnValue({
             status: 'ready',
             kind: 'estimate',
@@ -126,13 +126,26 @@ describe('ExpenseLoggedToast', () => {
             currencySymbol: '£',
             endDate: '2026-10-05',
         });
+        const ui = render(<ExpenseLoggedToast />);
+        emit();
+        expect(screen.queryByTestId('expense-logged-plan-line')).toBeNull();
+        expect(JSON.stringify(ui.toJSON())).not.toContain('a day until');
+        ui.unmount();
+
+        mockUsePlanWeek.mockReturnValue({
+            status: 'ready',
+            kind: 'shortfall',
+            daily: null,
+            shortBy: 40,
+            currencySymbol: '£',
+            endDate: '2026-10-05',
+        });
         render(<ExpenseLoggedToast />);
         emit();
-        const expectedLine = tf('You can spend {amount} a day until {date}.', {
-            '{amount}': formatMoney(14, '£'),
+        expect(screen.getByTestId('expense-logged-plan-line').props.children).toBe(tf('Short by {amount} until {date}.', {
+            '{amount}': formatMoney(40, '£'),
             '{date}': formatDayMonth('2026-10-05'),
-        });
-        expect(screen.getByTestId('expense-logged-plan-line').props.children).toBe(expectedLine);
+        }));
     });
 
     it('shows no plan line while usePlanWeek is not ready', () => {
@@ -445,7 +458,7 @@ describe('ExpenseLoggedToast: over today', () => {
     });
 
     it('a failed read leaves the plan line alone instead of guessing', async () => {
-        mockUsePlanWeek.mockReturnValue({ status: 'ready', kind: 'estimate', daily: 14, shortBy: 0, currencySymbol: '£', endDate: '2026-10-05' });
+        mockUsePlanWeek.mockReturnValue({ status: 'ready', kind: 'shortfall', daily: null, shortBy: 40, currencySymbol: '£', endDate: '2026-10-05' });
         mockLoadSnapshot.mockRejectedValue(new Error('offline'));
         render(<ExpenseLoggedToast />);
         emit();

@@ -226,3 +226,29 @@ describe('resolveVoiceUiError', () => {
         expect(r.message).toBe(USER_FACING_MESSAGES.auth);
     });
 });
+
+describe('P8 the free-Pro pilot refusing new work (PostgREST PT402 / access_required)', () => {
+    it('reads the PostgREST error as access_required, never a generic failure', () => {
+        // PostgREST reports the trigger's sqlstate as `code` and sets no http status.
+        const n = normalizeUserFacingError({ code: 'PT402', message: 'access_required', details: null, hint: 'Subscribe to Stash Pro to add new records.' });
+        expect(n.kind).toBe('access_required');
+        expect(n.code).toBe('access_required');
+        expect(n.message).toBe(USER_FACING_MESSAGES.accessRequired);
+        expect(n.message).not.toBe(USER_FACING_MESSAGES.generic);
+    });
+
+    it('reads it from a thrown Error, the bare slug, and an edge 402 carrying the slug', () => {
+        expect(normalizeUserFacingError(new Error('access_required')).kind).toBe('access_required');
+        expect(normalizeUserFacingError('access_required').kind).toBe('access_required');
+        expect(normalizeUserFacingError({ message: 'access_required', status: 402 }).kind).toBe('access_required');
+    });
+
+    it('a plain 402 stays pro_required (the legacy paywall path), and a lookalike code is not a refusal', () => {
+        expect(normalizeUserFacingError({ status: 402, message: 'Pro subscription required' }).kind).toBe('pro_required');
+        expect(normalizeUserFacingError({ code: 'P0001', message: 'pro_required' }).kind).not.toBe('access_required');
+    });
+
+    it('the message says nothing was changed', () => {
+        expect(USER_FACING_MESSAGES.accessRequired).toBe('Adding this needs Stash Pro. Nothing was changed.');
+    });
+});

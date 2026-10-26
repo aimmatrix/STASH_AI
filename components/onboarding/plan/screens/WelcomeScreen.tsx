@@ -37,9 +37,11 @@ export interface WelcomeScreenProps {
     onLogIn: () => void;
     /** Development builds only: start the swipe variant for this run (ui/DevSwipeLink). */
     onTrySwipe?: () => void;
+    /** Development builds only: the flow picker (ui/DevFlowPicker); undefined in store builds. */
+    devPicker?: React.ReactNode;
 }
 
-export function WelcomeScreen({ localeLabel, onOpenLocale, onStart, onLogIn, onTrySwipe }: WelcomeScreenProps) {
+export function WelcomeScreen({ localeLabel, onOpenLocale, onStart, onLogIn, onTrySwipe, devPicker }: WelcomeScreenProps) {
     const insets = useSafeAreaInsets();
     const { width: windowWidth, fontScale = 1 } = useWindowDimensions();
     const width = Math.min(windowWidth, 520);
@@ -68,6 +70,7 @@ export function WelcomeScreen({ localeLabel, onOpenLocale, onStart, onLogIn, onT
 
     const footer = (
             <PlanFooter>
+                {devPicker}
                 {onTrySwipe ? <DevSwipeLink onPress={onTrySwipe} /> : null}
                 <Pressable accessibilityRole="button" accessibilityLabel="Build my plan" accessibilityState={{ disabled: scrolling }} disabled={scrolling} onPress={() => onStart(GOALS[selected].goal)} style={[styles.primaryButton, scrolling && { opacity: 0.45 }]}>
                     <Text style={styles.primaryButtonText}>Build my plan</Text><ArrowRight size={19} color={accent.onAccent} />

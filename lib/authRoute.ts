@@ -30,6 +30,7 @@
  * signed out first — see handleLogIn in PlanOnboardingFlow.
  */
 import { STASH_PET_DEMO } from './stashPet/demoServer';
+import { devFixturePhase } from './access/devFixture';
 
 const PRE_ONBOARDING_AUTH_ROUTES = new Set([
     'onboarding',
@@ -87,6 +88,8 @@ export function decideAuthRoute({
     if (SELF_MANAGED_ROUTES.has(group)) return null;
     // DEV ONLY: the Stash pet demo (EXPO_PUBLIC_STASH_PET_DEMO) shows the pet with no account.
     if (STASH_PET_DEMO && group === 'stash') return null;
+    // DEV ONLY: the access pilot's fixture states (lib/access/devFixture) are reviewable with no account.
+    if (group === 'access' && devFixturePhase() !== null) return null;
     if (inAuthGroup && SELF_MANAGED_AUTH_ROUTES.has(route)) return null;
 
     // An anonymous session (created by the plan flow's statement scan) is NOT a

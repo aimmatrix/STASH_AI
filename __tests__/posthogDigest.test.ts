@@ -366,7 +366,7 @@ describe('feature availability (scripts/posthog/featureAvailability.json)', () =
 
   it('marks the switched-off features off and everything else live', () => {
     const off = Object.keys(availability).filter((k) => availability[k] !== 'live').sort();
-    expect(off).toEqual(['bank_linking', 'complaints', 'credit_health', 'debt_help', 'giveaway', 'summer_challenge', 'tax']);
+    expect(off).toEqual(['access_pilot', 'bank_linking', 'complaints', 'credit_health', 'debt_help', 'giveaway', 'summer_challenge', 'tax']);
   });
 
   it('keeps an off feature out of the low-reach list in the digest', () => {

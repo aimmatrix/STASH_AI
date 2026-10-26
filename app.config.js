@@ -115,6 +115,15 @@ module.exports = {
       // Default new-user flow. Set STASH_SWIPE_ONBOARDING=0 to roll back
       // fresh starts to Questions; existing drafts keep their recorded variant.
       swipeOnboarding: process.env['STASH_SWIPE_ONBOARDING'] !== '0',
+      // The vNext onboarding is the default for fresh installs (D18). Set
+      // STASH_ONBOARDING_VNEXT=0 to roll fresh starts back to swipe at build
+      // time; existing drafts keep their recorded variant either way.
+      onboardingVNext: process.env['STASH_ONBOARDING_VNEXT'] !== '0',
+      // Free-access pilot surfaces, 14 days (docs/implementation/stash-experience).
+      // OFF unless a build sets STASH_ACCESS_PILOT=1. The server decides who
+      // is a member (access_pilot_config); this only lets a bundle show the
+      // start notice, banner, recap and expiry screens to them.
+      accessPilot: process.env['STASH_ACCESS_PILOT'] === '1',
     },
   },
 };

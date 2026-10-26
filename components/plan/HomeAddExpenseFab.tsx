@@ -1,0 +1,77 @@
+// components/plan/HomeAddExpenseFab.tsx
+//
+// Home's one persistent, labelled action for daily logging: the floating "Add expense"
+// button at the bottom right. It is not drawn in dashboard edit mode (Home draws its own
+// edit chrome there) and not while the vNext first-use card is on screen, in any mode: the
+// button used to sit on top of the card's buttons, links and source chips, so every mode of
+// the card has its own expense entry (a button, or the quiet "Add an expense" link in the
+// morning and done modes). lib/plan/firstUseCard.ts holds the rule.
+//
+// Position: bottom 30, 56pt tall, so it occupies 30-86pt above the tab bar. Home's scroll
+// content keeps 100pt (124pt on focused Home) of bottom padding, which clears it.
+
+import * as Haptics from 'expo-haptics';
+import { Plus } from 'lucide-react-native';
+import React from 'react';
+import { StyleSheet } from 'react-native';
+import type { FirstUseMode } from '../../hooks/useFirstUse';
+import { floatingAddExpenseRenders } from '../../lib/plan/firstUseCard';
+import { Pressable } from '../Pressable';
+import { Text } from '../Text';
+
+export interface HomeAddExpenseFabProps {
+    /** Dashboard edit mode. Omitted: not editing. */
+    editMode?: boolean;
+    /** The first-use card's mode while the card is on screen (lib/plan/firstUseCard.ts firstUseCardRenders). Omitted or null: it is not, and the button is drawn. */
+    firstUseCardMode?: FirstUseMode | null;
+    onPress: () => void;
+    /** PostHog autocapture label; the offline fallback screen uses its own. */
+    phLabel?: string;
+}
+
+export function HomeAddExpenseFab({ editMode = false, firstUseCardMode = null, onPress, phLabel = 'home.add-expense' }: HomeAddExpenseFabProps) {
+    if (!floatingAddExpenseRenders({ editMode, firstUseCardMode })) return null;
+    return (
+        <Pressable
+            ph-label={phLabel}
+            testID="home-add-expense-fab"
+            style={styles.fab}
+            onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                onPress();
+            }}
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel="Add expense"
+        >
+            <Plus color="#000000" size={22} strokeWidth={2.5} />
+            <Text style={styles.fabLabel}>Add expense</Text>
+        </Pressable>
+    );
+}
+
+const styles = StyleSheet.create({
+    fab: {
+        position: 'absolute',
+        bottom: 30,
+        right: 20,
+        minHeight: 56,
+        maxWidth: '90%',
+        paddingHorizontal: 22,
+        paddingVertical: 14,
+        flexDirection: 'row',
+        gap: 8,
+        borderRadius: 28,
+        backgroundColor: '#10B981',
+        alignItems: 'center',
+        justifyContent: 'center',
+        elevation: 8,
+        shadowColor: '#10B981',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.3,
+        shadowRadius: 8,
+    },
+    fabLabel: { color: '#04140E', fontSize: 16, fontWeight: '700', flexShrink: 1 },
+});
+
+export default HomeAddExpenseFab;

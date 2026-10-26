@@ -1,4 +1,4 @@
-import { ExpenseEntry, SAVED_HOLD_MS, entryScanCountKnown, entryScanRow, type ExpenseDay } from './ExpenseEntry';
+import { ExpenseEntry, SAVED_HOLD_MS, entryScanCountKnown, entryScanRow, type ExpenseDay, type LockedCard } from './ExpenseEntry';
 import { useReceiptExpense } from '../hooks/useReceiptExpense';
 import { useScanAccess } from '../hooks/useScanAccess';
 import { readCachedScanAllowance } from '../lib/scanAllowance';
@@ -73,6 +73,13 @@ import { advanceSubscriptionIfMatch } from '../lib/subscriptionBilling';
 import { unnamedSpendMerchant } from '../lib/unnamedSpend';
 import { cacheCategory } from '../lib/merchantCategoryCache';
 import { useAuth } from '../context/AuthContext';
+import { useAccess } from '../context/accessValue';
+import { isAccessRequiredError, isAllowanceUsedError } from '../lib/access/admissionWrites';
+import { currentOfflineLeaseId } from '../lib/access/accessClient';
+import { allowanceKeptBody, allowanceQuietLine } from '../lib/access/accessAllowance';
+import { noteFirstValue, noteMeaningfulAction } from '../lib/access/accessMilestones';
+import { expiredAllowanceView, refusalAction } from '../lib/access/accessPolicy';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
 import { fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
@@ -149,6 +156,8 @@ interface OnlineExpense {
     entry: LogSheetEntry;
     /** "Split this with others" was on: open the split once the expense is safe. */
     splitAfterSave: boolean;
+    /** This save uses one of the week's free expenses (an expired member on the allowance, D26): it is counted when the server has the row. */
+    allowanceSave: boolean;
     /**
      * Analytics: this save's journey and save try, and what is known about it at
      * Save. A snapshot: the tail outlives the open, and the next open replaces
@@ -206,6 +215,13 @@ function suggestedCategory(name: string, recents: RecentMerchant[]): Promise<str
 export function QuickExpenseModal({ visible, onClose, suspended = false }: QuickExpenseModalProps) {
     const shown = visible && !suspended;
     const { user } = useAuth();
+    // Seven-day access pilot: new expenses need access for pilot members; the
+    // draft stays in this sheet when they don't have it (context/AccessContext).
+    const access = useAccess();
+    // The free weekly allowance after the free Pro ends (D26): an expired member the server lets add a few manual expenses
+    // a week. null (switch off, an older server, not expired) leaves every line below exactly as it was.
+    const allowance = expiredAllowanceView(access.phase, access.state?.enforcementEnabled, access.expiredAllowance);
+    const allowanceOn = allowance !== null;
     // Custom name for the manual balance ("Wallet" until the user names it).
     const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
     const { currencySymbol, currencyCode } = useCurrency();
@@ -238,6 +254,18 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         };
     }, [visible, scanUserId]);
     const { scanLocked, scanPending } = entryScanRow(scanAccess, cachedFreeLeft);
+
+    // The week's free expenses (D26) may have moved since this sheet last opened (another device, a queue that flushed):
+    // each open of the sheet reads the count fresh while online. Offline the cached count stands.
+    const allowanceOnRef = useRef(allowanceOn);
+    allowanceOnRef.current = allowanceOn;
+    const accessRef = useRef(access);
+    accessRef.current = access;
+    const isOnlineRef = useRef(isOnline);
+    isOnlineRef.current = isOnline;
+    useEffect(() => {
+        if (visible && allowanceOnRef.current && isOnlineRef.current) void accessRef.current.refresh();
+    }, [visible]);
 
     const [merchant, setMerchant] = useState('');
     const [amount, setAmount] = useState('');
@@ -571,6 +599,18 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             saveTry?.result({ outcome: 'blocked', blockReason: 'no_session' });
             return;
         }
+        // 'manualExpense' is this sheet's "Expense" save and nothing else: the core-write door, except that an expired
+        // member with free expenses left this week may add one (D26).
+        if (!access.requireAccess('manualExpense', 'quick_expense')) {
+            saveTry?.result({ outcome: 'blocked', blockReason: 'access_required' });
+            return;
+        }
+        const allowanceSave = allowanceOn;
+        // Rows queued while the free week runs carry its offline lease, so they
+        // still save once if they only reach the server after it ends (D4).
+        const accessAdmissionId = access.phase === 'active' || access.phase === 'ending_soon'
+            ? await currentOfflineLeaseId(user.id)
+            : null;
         const name = (line ? line.merchant : merchant).trim();
         const named = name.length > 0;
 
@@ -586,7 +626,8 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         const saveFields = saveFieldsFor({ name, amountValue, category: saveCategory, backdated, named });
         const loggedAtIso = new Date(Date.now() - (backdated ? DAY_MS : 0)).toISOString();
         const entry = entryRef.current;
-        const splitAfterSave = splitWithOthers && isOnline;
+        // A split is a Pro feature: with the allowance on there is no switch to turn on, and none is honoured.
+        const splitAfterSave = splitWithOthers && isOnline && !allowanceOn;
 
         // ONE idempotency key per save attempt, minted before the first
         // network call and reused by the offline-queue fallback (localId ===
@@ -623,6 +664,10 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     type: 'expense',
                     created_at: loggedAtIso,
                     queued_at: new Date().toISOString(),
+                    ...(accessAdmissionId ? { access_admission_id: accessAdmissionId } : {}),
+                    // A free expense of the week (D26): tagged in the queue itself, so the free count (server's number minus
+                    // the tagged rows waiting) already agrees for the next Save, and still does after a restart offline.
+                    ...(allowanceSave ? { allowance_save: true } : {}),
                     ...queueAnalytics('qe_offline', journey, inputMethod),
                 };
                 journey?.stage('saving_local');
@@ -670,7 +715,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         const bankAccountCurrency = bankAccounts.find((a) => a.id === selectedBankAccountId)?.currency ?? null;
         // Taken BEFORE the enqueue: no flush may see the row while this
         // save's own insert is still running (it would insert and debit twice).
-        const releaseLiveHold = holdForLiveSave(opId);
+        const releaseLiveHold = holdForLiveSave(opId, allowanceSave ? { allowance: true } : undefined);
         let queued = false;
         try {
             await enqueue({
@@ -683,6 +728,9 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 created_at: loggedAtIso,
                 queued_at: new Date().toISOString(),
                 ...(selectedBankAccountId ? { bank_account_id: selectedBankAccountId, account_currency: bankAccountCurrency } : {}),
+                ...(accessAdmissionId ? { access_admission_id: accessAdmissionId } : {}),
+                // Tagged even while its own save runs: if the app dies before the tail, the orphan still counts (D26).
+                ...(allowanceSave ? { allowance_save: true } : {}),
                 ...queueAnalytics('qe_write_ahead', journey, inputMethod),
             // Silent: this row is expected to leave again within moments, and the
             // pending banner must not flash for every online save.
@@ -705,6 +753,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             backdated,
             entry,
             splitAfterSave,
+            allowanceSave,
             journey,
             saveTry,
             inputMethod,
@@ -791,6 +840,14 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             emitOfflineQueueChanged();
             void refreshPending();
         };
+        /**
+         * A free expense whose row was just taken back (the balance step failed): the server gives the slot back for a delete
+         * within 10 minutes of the save, so the count is read again (even past a read already under way, which began before
+         * the delete) and the slot returns on screen.
+         */
+        const resyncAllowance = () => {
+            if (expenseSnapshot.allowanceSave) void access.refreshAfterChange();
+        };
         const failedSave = (code: { error_code: SaveResultInput['errorCode']; error_status?: number }) => {
             // A row still in the queue is not lost, and a failed save that already
             // stored items is `partial` (lib/expenseJourney): the journey ends
@@ -808,6 +865,8 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
         const duplicateSave = async () => {
             // A previous attempt of THIS save already inserted the row.
             await leaveQueue();
+            // That attempt took the free expense (D26) without this tail ever counting it: read the number.
+            if (expenseSnapshot.allowanceSave) void access.refresh();
             saveTry?.result({ outcome: 'server_confirmed', items: { duplicate: 1 }, ...saveFields });
             journey?.end();
         };
@@ -861,6 +920,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         type: 'expense',
                         created_at: expenseSnapshot.createdAt,
                         queued_at: new Date().toISOString(),
+                        ...(expenseSnapshot.allowanceSave ? { allowance_save: true } : {}),
                         ...queueAnalytics('qe_net_fallback', journey, expenseSnapshot.inputMethod),
                     };
                     await enqueue(offlineTxn);
@@ -909,6 +969,35 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     await duplicateSave();
                     return;
                 }
+                // Seven-day access pilot: the server says this account has no
+                // access now (this device was behind). The write-ahead copy stays
+                // on the phone — the flush completes it once if a lease covers
+                // it, otherwise it waits for access — and the person is shown
+                // the one way forward instead of a generic failure.
+                if (error && isAccessRequiredError(error)) {
+                    // A payer whose purchase has not reached the server yet is
+                    // re-verified and the kept row resent; nobody pays twice (B08).
+                    const payer = refusalAction(access.phase) === 'reconcile';
+                    // This week's free expenses are gone (D26): the hint says so, and the row waits for the new week.
+                    const allowanceUsed = !payer && isAllowanceUsedError(error);
+                    const comesBackAt = access.expiredAllowance?.resetsAt;
+                    if (rowQueued) {
+                        announceQueued();
+                        Alert.alert(
+                            translateUiString('Kept on your phone'),
+                            allowanceUsed && comesBackAt
+                                ? allowanceKeptBody(expenseSnapshot.merchant, comesBackAt)
+                                : fillTokens(translateUiString(payer
+                                    ? '{merchant} is saved on this phone. Stash is confirming your subscription and will add it in a moment.'
+                                    : '{merchant} is saved on this phone and will be added to your records when your Stash Pro access is active.'),
+                                { '{merchant}': expenseSnapshot.merchant }),
+                        );
+                    }
+                    if (allowanceUsed) access.handleServerRefusal('quick_expense_refused', { allowanceUsed: true });
+                    else access.handleServerRefusal('quick_expense_refused');
+                    failedSave({ error_code: 'pro_required', error_status: 402 });
+                    return;
+                }
                 if (error && isNetworkFailure(error) && await tryOfflineFallback()) return;
                 // A permanent refusal would only be parked by the flush: take the
                 // queued copy off and ask for a retry. Anything transient stays
@@ -941,6 +1030,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                     // dedup path finishes the debit.
                     const rolledBack = await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);
                     if (!rolledBack?.error) await leaveQueue();
+                    resyncAllowance();
                     if (rowQueued) {
                         // The row is still on the server and queued: the flush settles the account.
                         alertWillSync();
@@ -965,6 +1055,7 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                 if (walletError) {
                     const rolledBack = await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);
                     if (!rolledBack?.error) await leaveQueue();
+                    resyncAllowance();
                     if (rowQueued) {
                         // The row is still on the server and queued: the flush's dedup path debits the wallet once.
                         alertWillSync();
@@ -992,12 +1083,23 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             // it directly, now that the row and the balance both agree.
             emitDashboardInvalidate('quick-expense');
 
+            // A free expense of the week was used (D26): count it, so the toast, the line and the next Save agree
+            // before the server is asked again.
+            const allowanceRemaining = expenseSnapshot.allowanceSave ? access.noteAllowanceUsed() : null;
             // The confirmation and its Undo: the row and the balance agree now.
             const journeyId = journeyIdOf(journey);
             emitExpenseLogged({
                 id: inserted.id, userId: user.id, amount: amountValue, currencySymbol, entry: expenseSnapshot.entry,
                 ...(journeyId ? { journeyId } : {}),
+                ...(allowanceRemaining !== null ? { allowanceRemaining } : {}),
             });
+            // The first saved expense is first value (EXPERIMENT.md); only then, from the next
+            // local day, does a saved expense count as a meaningful return.
+            void (async () => {
+                const milestone = { phase: access.phase, grantStartedAt: access.grant?.startedAt ?? null };
+                await noteFirstValue(user.id, { path: 'manual', ...milestone });
+                await noteMeaningfulAction(user.id, { action: 'expense_saved', ...milestone });
+            })();
             openSplit();
 
             safeEmit(() => Analytics.transactionLogged({
@@ -1072,6 +1174,15 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             const thrown = classifyExpenseError(e);
             failedSave(thrown.error_code === 'unknown' ? classifyExpenseError(e, 'save_threw') : thrown);
         }
+    };
+
+    // The scan, receipt and voice cards of an expired member on the allowance (D26) are Pro: a tap opens the membership
+    // screen, which says why. The sheet stays under it with the draft in it, like every other refusal here.
+    const openLockedCard = (card: LockedCard) => {
+        Keyboard.dismiss();
+        // Analytics: a screenshot attempt the Pro gate stopped; the journey goes on.
+        if (card === 'scan_bank') journeyRef.current?.beginAttempt('screenshot_scan').captureResult({ outcome: 'blocked', errorCode: 'pro_required' });
+        access.requireAccess('premium', card === 'speak' ? 'quick_expense_voice' : card === 'scan_receipt' ? 'quick_expense_receipt' : 'quick_expense_scan');
     };
 
     // Double-tap guard. `loading` is only set on the offline branch and
@@ -1164,8 +1275,12 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
                         saveOnNameSubmit
                         day={day}
                         onDayChange={setDay}
-                        splitWithOthers={splitWithOthers}
-                        onSplitWithOthersChange={setSplitWithOthers}
+                        splitWithOthers={splitWithOthers && !allowanceOn}
+                        onSplitWithOthersChange={allowanceOn ? undefined : setSplitWithOthers}
+                        allowanceLine={allowance ? allowanceQuietLine(allowance.perWeek, allowance.remaining, allowance.resetsAt) : null}
+                        allowanceDots={allowance ? { left: allowance.remaining, total: allowance.perWeek } : null}
+                        cardsLocked={allowanceOn}
+                        onLockedCardPress={openLockedCard}
                         scanLocked={scanLocked}
                         scanPending={scanPending}
                         onScanBankApp={() => {

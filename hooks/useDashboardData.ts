@@ -129,6 +129,10 @@ export interface DashboardData {
      *  (lib/weeklySafeToSpend.ts). Absent on snapshots cached before it existed:
      *  the hero then falls back to the daily figure. */
     weekly?: WeeklySafeToSpend;
+    /** The wallet's (no bank account) countable spend since Monday, before today and
+     *  today. A plan account's week is built from it (lib/weeklySafeToSpend.planWeekFigure).
+     *  Absent on snapshots cached before it existed: Home then keeps the plan's daily figure. */
+    mainWeekSpend?: { before: number; today: number };
     /** Derived credit utilization — dashboard chip uses when limits exist */
     creditSummary?: CreditSummary;
     // Irregular-income mode (freelancers / students with no estimate)
@@ -304,6 +308,10 @@ export interface Transaction {
     is_one_off?: boolean;
     /** Friendly bank account label when transaction is tied to bank_accounts */
     bankAccountLabel?: string | null;
+    /** 'expense' | 'income' | 'transfer' (balance check-ins and pot moves are transfers). */
+    type?: string | null;
+    /** 'manual' or 'statement_import' (balance-neutral history). */
+    source?: string | null;
 }
 
 const IS_DEMO = __DEV__ && USE_DEMO_DATA;
@@ -647,7 +655,7 @@ export function useDashboardData() {
                 supabase
                     .from('transactions')
                     .select(
-                        'id, amount, merchant, description, created_at, recorded_at, category, is_one_off, bank_account_id',
+                        'id, amount, merchant, description, created_at, recorded_at, category, is_one_off, bank_account_id, type, source',
                     )
                     .eq('user_id', user.id)
                     .order('created_at', { ascending: false })
@@ -1002,6 +1010,8 @@ export function useDashboardData() {
                 category?: string | null;
                 is_one_off?: boolean | null;
                 bank_account_id?: string | null;
+                type?: string | null;
+                source?: string | null;
             };
             const recentTransactions: Transaction[] = orderByTransactionDate(
                 ((recentFeedRows ?? []) as RecentFeedRow[]),
@@ -1020,6 +1030,8 @@ export function useDashboardData() {
                         created_at: t.created_at,
                         is_one_off: t.is_one_off ?? undefined,
                         bankAccountLabel: acctLabel,
+                        type: t.type ?? null,
+                        source: t.source ?? null,
                     };
                 });
 
@@ -1117,6 +1129,10 @@ export function useDashboardData() {
             const accountWeek = weekWindow(now, isStretchMode ? null : payCycle);
             const weekSpend = weekSpendByAccount(allTransactions, accountWeek.weekStart, now);
             const accountWeekElapsed = weekDaysElapsed(accountWeek.weekStart, now);
+            // A plan account's week runs Monday to Sunday whatever the pay cycle says
+            // (planWeekFigure cuts it at the plan's own payday and start).
+            const mainWeekSpend = weekSpendByAccount(allTransactions, weekWindow(now, null).weekStart, now)
+                .get(MAIN_ACCOUNT_PAGE_ID) ?? { before: 0, today: 0 };
             const weekSpendFor = (id: string) => ({
                 weekSpentBefore: weekSpend.get(id)?.before ?? 0,
                 weekSpentToday: weekSpend.get(id)?.today ?? 0,
@@ -1467,6 +1483,7 @@ export function useDashboardData() {
                 payCycleDaysRemaining: daysRemaining,
                 projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
                 weekly: sts.weekly,
+                mainWeekSpend,
                 isStretchMode,
                 stretchHorizonDays,
                 incomeCadenceLabel: formatIncomeCadenceLine({

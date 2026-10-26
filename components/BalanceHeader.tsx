@@ -20,6 +20,7 @@ import type { HeroZeroState } from '../lib/safeToSpendBreakdown';
 import type { HeroPlanLine } from '../lib/heroPlanLine';
 import { accountWeekFigure, type WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
 import { C, MONO } from './chat/chatTokens';
+import { HeroPulseView, type HeroPulseStyle } from './plan/HeroPulse';
 import { FOCUSED_HERO_TITLE } from '../lib/homeFocused';
 
 // Re-exported for tests + widget parity (the source of truth is the lib).
@@ -99,6 +100,7 @@ function SafeToSpendRing({
     okTone,
     solidColor,
     ringRef,
+    pulseStyle,
     children,
 }: {
     /** 0..1 — fraction of the daily budget still left. */
@@ -118,6 +120,11 @@ function SafeToSpendRing({
      * cutout lands perfectly concentric with the circle.
      */
     ringRef?: React.Ref<View>;
+    /**
+     * The first-use pulse (components/plan/HeroPulse.tsx): when set, the ring and the figure inside it scale
+     * together, and nothing else in the hero does. The card Home draws under the number is not inside this view.
+     */
+    pulseStyle?: HeroPulseStyle;
     children: React.ReactNode;
 }) {
     const animated = useRef(new Animated.Value(progress)).current;
@@ -143,7 +150,7 @@ function SafeToSpendRing({
     const gradId = `stsRingGrad-${tone}-${toneColors.to.replace('#', '')}`;
     const stroke = solidColor ?? `url(#${gradId})`;
 
-    return (
+    const ring = (
         <View ref={ringRef} collapsable={false} style={styles.ringWrap}>
             <Svg width={RING_SIZE} height={RING_SIZE} viewBox="0 0 160 160" style={styles.ringSvg}>
                 {solidColor ? null : (
@@ -170,6 +177,7 @@ function SafeToSpendRing({
             <View style={styles.ringCenter}>{children}</View>
         </View>
     );
+    return pulseStyle ? <HeroPulseView style={pulseStyle}>{ring}</HeroPulseView> : ring;
 }
 
 export interface SafeToSpendPage {
@@ -238,6 +246,12 @@ interface BalanceHeaderProps {
     rightAction?: React.ReactNode;
     /** Spotlight target for the first-run tour — the ring itself, not the hero. */
     ringRef?: React.Ref<View>;
+    /**
+     * Home's first-use pulse (useHeroPulse): the RING scales once when the first saved expense moved the number.
+     * Only the ring is wrapped, so `belowRing` (the first-use card, "Improve your plan") never scales with it.
+     * Pass it on every render or never: the wrapper's presence is stable, so the ring is not remounted.
+     */
+    numberPulseStyle?: HeroPulseStyle;
     /** Per-goal daily savings reservations from deriveSafeToSpend — used only
      *  to NAME the single-goal case in the footnote below the ring. */
     goalReserveLines?: GoalReserveLine[];
@@ -372,6 +386,7 @@ const BalanceHeaderImpl = ({
     leftAction,
     rightAction,
     ringRef,
+    numberPulseStyle,
     goalReserveLines,
     goalHoldTotal,
     zeroState,
@@ -794,8 +809,11 @@ const BalanceHeaderImpl = ({
     // (with an info glyph) when a breakdown exists; plain text otherwise.
     // Pre-translated as one template: the old split {'of '}{money}{'/day'}
     // could never match a translation key (audit B12).
+    // A plan's week keeps the same qualifier: its number is before the bills it skipped.
     const allowanceCaption = weeklyMode && weekly
-        ? (weekly.total > 0 && !isBalanceHidden
+        ? (beforeBills && !isBalanceHidden && onEnvelopePage
+            ? translateUiString('Before rent and bills')
+            : weekly.total > 0 && !isBalanceHidden
             ? translateUiString('of {amount}/week').replace(
                 '{amount}', formatIsolatedAmount('', formatMoney(weekly.total, currencyCode as CurrencyCode)))
             : null)
@@ -811,7 +829,9 @@ const BalanceHeaderImpl = ({
     let focusedCaption: string | null = null;
     if (focused && !isBalanceHidden) {
         if (weeklyMode && weekly) {
-            focusedCaption = weekly.total > 0
+            focusedCaption = beforeBills && onEnvelopePage
+                ? translateUiString('Before rent and bills')
+                : weekly.total > 0
                 ? translateUiString('of {amount}').replace(
                     '{amount}', formatIsolatedAmount('', formatMoney(weekly.total, currencyCode as CurrencyCode)))
                 : null;
@@ -1093,7 +1113,7 @@ const BalanceHeaderImpl = ({
             )}
 
             {allowanceUnavailable ? (
-                <SafeToSpendRing progress={0} tone="zero" okTone={okTone} ringRef={ringRef}>
+                <SafeToSpendRing progress={0} tone="zero" okTone={okTone} ringRef={ringRef} pulseStyle={numberPulseStyle}>
                     {/* Auto-translated by <Text> (keys in safeToSpendStrings.ts) —
                         these two lines used to render in English in every language. */}
                     <Text style={styles.ringCaption} accessibilityRole="alert">Allowance unavailable</Text>
@@ -1101,7 +1121,7 @@ const BalanceHeaderImpl = ({
                 </SafeToSpendRing>
             ) : pagerActive && pages ? (
                 <>
-                    <SafeToSpendRing progress={ringProgress} tone={ringTone} okTone={okTone} solidColor={ringSolid} ringRef={ringRef}>
+                    <SafeToSpendRing progress={ringProgress} tone={ringTone} okTone={okTone} solidColor={ringSolid} ringRef={ringRef} pulseStyle={numberPulseStyle}>
                         <ScrollView
                             ref={scrollRef}
                             horizontal
@@ -1231,7 +1251,7 @@ const BalanceHeaderImpl = ({
                     ) : null}
                 </>
             ) : (
-                <SafeToSpendRing progress={ringProgress} tone={ringTone} okTone={okTone} solidColor={ringSolid} ringRef={ringRef}>
+                <SafeToSpendRing progress={ringProgress} tone={ringTone} okTone={okTone} solidColor={ringSolid} ringRef={ringRef} pulseStyle={numberPulseStyle}>
                     {/* Stretch mode has no pager label above the amount, so
                         name what the number is — the pager's total page gets
                         the same three-line stack from its own caption. */}

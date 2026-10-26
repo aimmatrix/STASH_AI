@@ -1,7 +1,7 @@
 // components/ExpenseLoggedToast.tsx
 //
-// The confirmation after a Quick Expense save: "£3.20 logged", the plan's new
-// "£X a day until …" when the account has a plan, and one Undo. Launch review
+// The confirmation after a Quick Expense save: "£3.20 logged" and one Undo (a plan that is now
+// short adds "Short by £X until …"; the new number itself is the ring's, by the week). Launch review
 // 2026-09-27 (5.2): the sheet closes on Save, so the reward and the way back
 // have to live somewhere that outlasts it.
 //
@@ -16,6 +16,9 @@
 //  - Hidden while the Face ID vault is locked, and gone the moment the app
 //    leaves the foreground, so neither the lock screen nor the app-switcher
 //    snapshot shows an amount, and Undo can't run behind the lock.
+// After a free expense of an expired member's weekly allowance (DECISIONS D26) the title also says how many are left
+// ("£3.20 logged · 4 free expenses left this week"; the last one: "…that was this week's last free expense"). Undo of
+// such an expense reads the access state again, because the server gives the slot back for a delete within 10 minutes.
 // Undo goes through lib/transactionEdit's deleteTransaction (reverses the
 // wallet or manual-card balance, then deletes the row), the path the voice
 // logger's Undo uses. It first dismisses any impulse flag the row raised.
@@ -48,6 +51,8 @@ import { clearSolonFlagNotification } from '../lib/notificationService';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
 import { formatDayMonth } from '../lib/plan/planMath';
 import { formatPlanMoney, planTf } from '../lib/planCopy';
+import { allowanceToastTitle } from '../lib/access/accessAllowance';
+import { useAccess } from '../context/accessValue';
 import { loggedExpenseMayTakeTodayOver } from '../lib/homeAllowanceMemo';
 import { loadPlanSheetSnapshot } from '../lib/planSheetState';
 import { supabase } from '../lib/supabase';
@@ -76,6 +81,7 @@ async function dismissSolonFlags(userId: string, transactionId: string): Promise
 export function ExpenseLoggedToast() {
     const insets = useSafeAreaInsets();
     const unlocked = useVaultUnlocked();
+    const access = useAccess();
     const [logged, setLogged] = useState<(ExpenseLoggedEvent & { key: number }) | null>(null);
     const [undoing, setUndoing] = useState(false);
     const opacity = useRef(new Animated.Value(0)).current;
@@ -114,8 +120,11 @@ export function ExpenseLoggedToast() {
             if (timer.current) clearTimeout(timer.current);
             timer.current = setTimeout(() => hide(), LOGGED_TOAST_MS);
             try {
+                const amount = formatMoney(event.amount, event.currencySymbol);
                 AccessibilityInfo.announceForAccessibility(
-                    tf('{amount} logged', { '{amount}': formatMoney(event.amount, event.currencySymbol) }),
+                    event.allowanceRemaining === undefined
+                        ? tf('{amount} logged', { '{amount}': amount })
+                        : allowanceToastTitle(amount, event.allowanceRemaining),
                 );
             } catch { /* best-effort */ }
         });
@@ -188,6 +197,9 @@ export function ExpenseLoggedToast() {
         undoExpenseLoggedForReview(userId);
         try { Analytics.transactionLogUndone({ entry }, { journey_id: journeyId }); } catch { /* best-effort */ }
         emitDashboardInvalidate('quick-expense-undo');
+        // Taking back a free expense of the week (D26) within the server's refund window gives the slot back: read the
+        // count again, past any read already under way (it began before the delete), so the free count returns on screen.
+        if (logged.allowanceRemaining !== undefined) void access.refreshAfterChange();
     };
 
     // While the toast or its Undo is on screen, the optional feedback card waits.
@@ -209,18 +221,13 @@ export function ExpenseLoggedToast() {
     if (!logged || !unlocked) return null;
 
     const amountText = formatMoney(logged.amount, logged.currencySymbol);
-    const planLine = plan.status === 'ready'
-        ? plan.kind === 'shortfall'
-            ? tf('Short by {amount} until {date}.', {
-                '{amount}': formatMoney(plan.shortBy, plan.currencySymbol),
-                '{date}': formatDayMonth(plan.endDate),
-            })
-            : plan.daily !== null
-                ? tf('You can spend {amount} a day until {date}.', {
-                    '{amount}': formatMoney(plan.daily, plan.currencySymbol),
-                    '{date}': formatDayMonth(plan.endDate),
-                })
-                : ''
+    // One line (owner, 25 Oct): the ring on Home already shows the new number, by the week. Only a plan that is
+    // now short says so here, because that changes what the person should do.
+    const planLine = plan.status === 'ready' && plan.kind === 'shortfall'
+        ? tf('Short by {amount} until {date}.', {
+            '{amount}': formatMoney(plan.shortBy, plan.currencySymbol),
+            '{date}': formatDayMonth(plan.endDate),
+        })
         : '';
 
     // No Pressable sits inside another: a Pressable inside a Pressable makes the OUTER one race
@@ -246,8 +253,11 @@ export function ExpenseLoggedToast() {
                 </View>
                 <View style={styles.body} pointerEvents="box-none">
                     <View pointerEvents="none">
-                        <Text style={styles.title} translate={false} numberOfLines={1}>
-                            {tf('{amount} logged', { '{amount}': amountText })}
+                        {/* A free expense of the week (D26) says how many are left; the longer line may take two. */}
+                        <Text style={styles.title} translate={false} numberOfLines={logged.allowanceRemaining === undefined ? 1 : 2} testID="expense-logged-title">
+                            {logged.allowanceRemaining === undefined
+                                ? tf('{amount} logged', { '{amount}': amountText })
+                                : allowanceToastTitle(amountText, logged.allowanceRemaining)}
                         </Text>
                     </View>
                     {over ? (
