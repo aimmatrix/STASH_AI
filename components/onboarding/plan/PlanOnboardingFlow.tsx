@@ -152,7 +152,8 @@ import { SavePlanScreen } from './screens/SavePlanScreen';
 import { SwipeCardsScreen } from './screens/SwipeCardsScreen';
 import { SpendTodayScreen } from './screens/SpendTodayScreen';
 import { WelcomeScreen } from './screens/WelcomeScreen';
-import { VNextDate, VNextMoney, VNextReveal, VNextSaveSummary, VNextWelcome } from './screens/VNextScreens';
+import { VNextDate, VNextMoney, VNextReveal, VNextSaveSummary, VNextWelcome, WideAsideContext } from './screens/VNextScreens';
+import { PlanSoFar } from './ui/PlanSoFar';
 import { VNextBillsScreen } from './screens/VNextBillsScreen';
 import { VNextHowSheet } from './sheets/VNextHowSheet';
 import { DevFlowPicker } from './ui/DevFlowPicker';
@@ -1316,8 +1317,20 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             ? formatNegativeMoney(result.dueInPeriod, draft.currencySymbol)
             : formatMoney(0, draft.currencySymbol);
 
+    // Wide screens only (an unfolded foldable, an iPad): the card VFrame keeps beside each vNext step.
+    const planSoFar = vnext && vOutcome ? (
+        <PlanSoFar
+            outcome={vOutcome}
+            endDate={draft.endDate}
+            dateAnswered={draft.dateAnswered === true}
+            today={today}
+            language={draft.languageCode}
+            currencySymbol={draft.currencySymbol}
+        />
+    ) : null;
+
     return (
-        <>
+        <WideAsideContext.Provider value={planSoFar}>
             {vnext && vOutcome && draft.screen === 'welcome' ? (
                 <VNextWelcome
                     localeLabel={`${draft.languageCode.toUpperCase()} · ${draft.currencySymbol}`}
@@ -1920,7 +1933,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 onEditPayments={() => goTo('payments')}
                 onEditDate={() => goTo('date')}
             />
-        </>
+        </WideAsideContext.Provider>
     );
 }
 
