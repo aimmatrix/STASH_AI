@@ -859,7 +859,8 @@ function nextCycleDate(from: Date, cycle: string, billingDay: number): Date {
 
 /**
  * Committed subscription/BNPL charges due in [from, untilExclusive), in minor
- * units. A line-for-line mirror of sumUpcomingBills in lib/safeToSpend.ts —
+ * units. A line-for-line mirror of listUpcomingBills (summed by sumUpcomingBills)
+ * in lib/safeToSpend.ts —
  * same eligibility rules (no inactive, no first-run sample rows, no
  * foreign-currency rows, finite BNPL plans capped at their remaining
  * installments) and the same in-window cycle roll-forward, so the server and

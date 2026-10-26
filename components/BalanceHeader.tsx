@@ -984,6 +984,11 @@ const BalanceHeaderImpl = ({
         }
     }
 
+    // The weekly pill is a warning, not just the daily average, once the week is spent or
+    // over ("Next week starts at £40", "Nothing left until payday"). The bills line never
+    // hides that.
+    const pillWarns = !!weeklyPill && !!shownWeek && shownWeek.left <= 0;
+
     // ── Focused: the ONE line under the ring ─────────────────────────────────────────────
     // A plan / comeback line or a zero reason (the hero's honest explanations of an odd
     // figure) wins; then the "from tomorrow" note, the bills line (new accounts only), the
@@ -994,18 +999,18 @@ const BalanceHeaderImpl = ({
         : showPlanLine && planLine ? 'plan'
         : zeroReasonText ? 'zero'
         : adjustedNoteText ? 'adjusted'
-        : billsPill ? 'bills'
+        : billsPill && !pillWarns ? 'bills'
         : weeklyPill ? 'pill'
         : runwayActive && !allowanceUnavailable && !isBalanceHidden && onEnvelopePage && runwayWhy ? 'runway'
         : null;
     const lineShown = (kind: 'plan' | 'zero' | 'adjusted' | 'pill'): boolean => !focused || focusedLine === kind;
-    // The bills line stands aside for a plan line and a zero reason, which already say
-    // what is holding the figure. It takes the weekly daily-average pill's place in both
-    // heroes (one quiet line, not two); the average is still in "Why this number",
-    // behind the ring's own caption.
+    // The bills line stands aside for a plan line, a zero reason and a weekly warning,
+    // which already say what is holding the figure. Otherwise it takes the weekly
+    // daily-average pill's place in both heroes (one quiet line, not two); the average
+    // is still in "Why this number".
     const billsShown = !!billsPill && (focused
         ? focusedLine === 'bills'
-        : !zeroReasonText && !(showPlanLine && planLine));
+        : !zeroReasonText && !(showPlanLine && planLine) && !pillWarns);
     const streakDays = loggingStreak != null && loggingStreak >= 1 ? loggingStreak : 0;
     const streakText = streakDays === 1
         ? translateUiString('1 day')

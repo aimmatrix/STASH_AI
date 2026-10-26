@@ -132,6 +132,20 @@ describe('hero: the bills line', () => {
         }
     });
 
+    it('never hides the weekly warning once the week is spent or over, in both heroes', () => {
+        const over = buildWeeklyFigure({
+            poolNow: 100, spreadDays: 28, elapsed: 3, todaySpending: 10, spentBeforeToday: 90,
+            window: { daysLeft: 4, endsAtPayday: false, cycleDaysAfter: 21 },
+        });
+        expect(over.left).toBeLessThanOrEqual(0);
+        for (const focused of [false, true]) {
+            const ui = render(<BalanceHeader {...base} weekly={over} focused={focused} billsLine={700} onOpenBills={jest.fn()} onExplainAllowance={jest.fn()} />);
+            expect(ui.getByTestId('weekly-daily-average')).toBeTruthy();
+            expect(ui.queryByTestId('hero-bills-line', hidden)).toBeNull();
+            ui.unmount();
+        }
+    });
+
     it.each([
         ['not in the cohort', { billsLine: null }],
         ['no bills', { billsLine: 0 }],

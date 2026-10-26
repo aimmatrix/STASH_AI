@@ -60,7 +60,7 @@ export function BillsSheet({ visible, onClose, breakdown, currencyCode, onExplai
         <ScreenOverlay visible={visible && total > 0} onRequestClose={onClose} animationType="fade" style={styles.dim} testID="bills-sheet">
             {/* The scrim closes the sheet. A sibling, not a parent: a ScrollView inside a
                 Pressable would not scroll, and at the largest text sizes this one has to. */}
-            <Pressable style={styles.backdrop} onPress={onClose} testID="bills-sheet-backdrop" accessibilityLabel="Close" />
+            <Pressable style={styles.backdrop} onPress={onClose} testID="bills-sheet-backdrop" accessibilityLabel={translateUiString('Close')} />
             <View style={styles.sheet}>
                 <View style={styles.handle} />
                 <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false} bounces={false}>
