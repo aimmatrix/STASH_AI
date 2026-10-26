@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { fireEvent, render, within } from '@testing-library/react-native';
 
 import Profile from '../app/(tabs)/profile';
 let mockPro = { viewerIsPro: false, proStatusLoading: false };
@@ -74,7 +74,9 @@ it('shows the Pro row and opens Stash Bot', () => {
     const view = render(<Profile />);
     fireEvent.press(view.getByTestId('profile-row-stash-pet'));
     expect(mockPush).toHaveBeenCalledWith('/stash');
-    expect(view.getByText('Your pet')).toBeTruthy();
+    // It lives on the profile card now, not in a "Your pet" section of its own.
+    expect(within(view.getByTestId('profile-card')).getByText('Stash Bot')).toBeTruthy();
+    expect(view.queryByText('Your pet')).toBeNull();
 });
 
 it('preserves the signed-out DEV demo', () => {
