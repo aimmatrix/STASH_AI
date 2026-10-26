@@ -35,6 +35,8 @@ export function StashDockTabBar({ state, descriptors, navigation, insets }: TabB
     const { viewerIsPro, proStatusLoading } = useProStatus();
     const showBot = canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO });
     const focusedKey = state.routes[state.index]?.key;
+    // Wide screens (app/(tabs)/_layout.tsx): a rail down the right edge, centred top to bottom, under the right thumb.
+    const rail = focusedKey ? descriptors[focusedKey]?.options.tabBarPosition === 'right' : false;
     const routes = DOCK_TABS.map((name) => state.routes.find((r) => r.name === name)).filter(
         (r): r is (typeof state.routes)[number] => !!r,
     );
@@ -45,8 +47,11 @@ export function StashDockTabBar({ state, descriptors, navigation, insets }: TabB
     };
 
     return (
-        <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom - 8, 10) }]}>
-            <View style={styles.dock}>
+        <View style={rail
+            ? [styles.wrap, styles.railWrap, { paddingRight: Math.max(insets.right, 12) }]
+            : [styles.wrap, { paddingBottom: Math.max(insets.bottom - 8, 10) }]}
+        >
+            <View style={[styles.dock, rail && styles.rail]}>
                 {routes.map((route) => {
                     const { options } = descriptors[route.key];
                     const focused = route.key === focusedKey;
@@ -67,7 +72,7 @@ export function StashDockTabBar({ state, descriptors, navigation, insets }: TabB
                                 accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
                                 onPress={onPress}
                                 onLongPress={onLongPress}
-                                style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
+                                style={({ pressed }) => [styles.tab, rail && styles.railTab, pressed && styles.pressed]}
                             >
                                 <View>
                                     {options.tabBarIcon?.({ focused, color, size: 22 })}
@@ -89,7 +94,7 @@ export function StashDockTabBar({ state, descriptors, navigation, insets }: TabB
                                     accessibilityRole="button"
                                     accessibilityLabel="Stash Bot"
                                     onPress={openBot}
-                                    style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
+                                    style={({ pressed }) => [styles.tab, rail && styles.railTab, pressed && styles.pressed]}
                                 >
                                     {/* 24, not 22: the face fills less of its box than the other icons, and this lines its label up with theirs. */}
                                     <StashBotMark size={24} color={INACTIVE} />
@@ -133,6 +138,9 @@ const styles = StyleSheet.create({
         shadowOffset: { width: 0, height: 6 },
         elevation: 10,
     },
+    railWrap: { justifyContent: 'center', paddingTop: 0, paddingHorizontal: 0, paddingLeft: 8 },
+    rail: { height: undefined, width: 72, borderRadius: 36, flexDirection: 'column', paddingHorizontal: 0, paddingVertical: 6 },
+    railTab: { flex: 0, height: 64 },
     tab: {
         flex: 1,
         alignItems: 'center',

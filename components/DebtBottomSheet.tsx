@@ -26,6 +26,7 @@ import {
     resolveDebtName,
     type DebtKind,
 } from '../lib/debtKinds';
+import { ResetOnResize } from './ResetOnResize';
 
 interface DebtBottomSheetProps {
     onDebtAdded: () => void;
@@ -141,6 +142,7 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
         };
 
         return (
+            <ResetOnResize>
             <BottomSheet
                 ref={ref}
                 index={-1}
@@ -333,6 +335,7 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                     </Pressable>
                 </BottomSheetScrollView>
             </BottomSheet>
+            </ResetOnResize>
         );
     },
 );

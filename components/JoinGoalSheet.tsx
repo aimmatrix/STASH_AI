@@ -51,6 +51,7 @@ import { resolveDisplayName } from '../lib/userDisplay';
 import { parseLocalDate } from '../utils/paydayLogic';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
+import { ResetOnResize } from './ResetOnResize';
 
 const CODE_LENGTH = 6;
 
@@ -451,6 +452,7 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
 
         return (
             <>
+            <ResetOnResize>
             <BottomSheet
                 ref={bottomSheetRef}
                 index={-1}
@@ -810,6 +812,7 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                     )}
                 </BottomSheetScrollView>
             </BottomSheet>
+            </ResetOnResize>
             </>
         );
     }

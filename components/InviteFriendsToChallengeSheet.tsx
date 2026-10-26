@@ -29,6 +29,7 @@ import { Analytics } from '../lib/analytics';
 import { notifyChallengeInvite } from '../lib/challengeStore';
 import { buildShareMessage } from '../lib/inviteLinks';
 import { trackFriendsUsed } from '../lib/friendsTracking';
+import { ResetOnResize } from './ResetOnResize';
 
 export interface InviteFriendsToChallengeSheetRef {
     open: () => void;
@@ -122,6 +123,7 @@ export const InviteFriendsToChallengeSheet = forwardRef<InviteFriendsToChallenge
         const disabled = selected.length === 0 || sending;
 
         return (
+            <ResetOnResize>
             <BottomSheet
                 ref={sheetRef}
                 index={-1}
@@ -209,6 +211,7 @@ export const InviteFriendsToChallengeSheet = forwardRef<InviteFriendsToChallenge
                     </Pressable>
                 </View>
             </BottomSheet>
+            </ResetOnResize>
         );
     },
 );

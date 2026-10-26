@@ -20,6 +20,7 @@ import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics } from '../lib/analytics';
 import { translateUiString, fillTokens } from '../lib/i18n/translationStore';
 import { TextInput } from './TextInput';
+import { ResetOnResize } from './ResetOnResize';
 
 const C = { bg: '#111827', surface: '#1F2937', border: '#374151', text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981', amber: '#F59E0B' };
 
@@ -188,6 +189,7 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
         .sort((a, b) => Number(!!b.isDefault) - Number(!!a.isDefault));
 
     return (
+        <ResetOnResize>
         <BottomSheet ref={sheetRef} index={-1} snapPoints={snapPoints} enablePanDownToClose
             backdropComponent={renderBackdrop} handleIndicatorStyle={{ backgroundColor: '#4B5563' }} backgroundStyle={{ backgroundColor: C.bg }}>
             <BottomSheetScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
@@ -365,6 +367,7 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
                 </Text>
             </BottomSheetScrollView>
         </BottomSheet>
+        </ResetOnResize>
     );
 });
 

@@ -28,7 +28,8 @@ function circle(p: HeroFigurePlan, extra: { beforeBills?: boolean } = {}) {
 describe('the weekly plan uses the permanent Home circle', () => {
     it('puts the Pro ask after the existing banners and above the circle, and the quiet row below', () => {
         expect(HOME.indexOf('<PlanHomeSection')).toBeGreaterThan(HOME.indexOf('<RemindersOffBanner'));
-        expect(HOME.indexOf('<PlanHomeSection')).toBeLessThan(HOME.indexOf('<BalanceHeader'));
+        // The hero (BalanceHeader) is built once as heroBlock and placed in the scroll on a phone; the Pro ask comes before that spot.
+        expect(HOME.indexOf('<PlanHomeSection')).toBeLessThan(HOME.indexOf('{wideHome ? null : heroBlock}'));
         expect(HOME.indexOf('<PlanHomeRow')).toBeGreaterThan(HOME.indexOf('<BalanceHeader'));
         expect(HOME).not.toContain('PlanWeekCard');
         expect(HOME).not.toContain('planHomeReady');

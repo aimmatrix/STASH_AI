@@ -8,6 +8,7 @@ import { Text } from './Text';
 import { useSubGoals } from '../hooks/useSubGoals';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { ResetOnResize } from './ResetOnResize';
 
 interface SubGoalBottomSheetProps {
     parentGoalId: string;
@@ -89,6 +90,7 @@ export const SubGoalBottomSheet = forwardRef<SubGoalBottomSheetRef, SubGoalBotto
         };
 
         return (
+            <ResetOnResize>
             <BottomSheet
                 ref={sheetRef}
                 index={-1}
@@ -135,6 +137,7 @@ export const SubGoalBottomSheet = forwardRef<SubGoalBottomSheetRef, SubGoalBotto
                 </BottomSheetScrollView>
 
             </BottomSheet>
+            </ResetOnResize>
         );
     },
 );

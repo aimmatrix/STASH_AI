@@ -19,12 +19,12 @@ const NAMES = ['index', 'goals', 'calendar', 'chat', 'spending', 'profile', 'aud
 const TITLES: Record<string, string> = { index: 'Dashboard', goals: 'Goals', chat: 'Chat', profile: 'Profile' };
 const TEST_IDS: Record<string, string> = { index: 'tab.home', goals: 'tab.goals', chat: 'tab.chat', profile: 'tab.profile' };
 
-function setup(focused = 'index', badges: Record<string, number> = {}) {
+function setup(focused = 'index', badges: Record<string, number> = {}, tabBarPosition: 'bottom' | 'right' = 'bottom') {
     const routes = NAMES.map((name) => ({ key: `${name}-k`, name, params: undefined }));
     const descriptors = Object.fromEntries(
         routes.map((r) => [
             r.key,
-            { options: { title: TITLES[r.name] ?? r.name, tabBarButtonTestID: TEST_IDS[r.name], tabBarBadge: badges[r.name] } },
+            { options: { title: TITLES[r.name] ?? r.name, tabBarButtonTestID: TEST_IDS[r.name], tabBarBadge: badges[r.name], tabBarPosition } },
         ]),
     );
     const emit = jest.fn(() => ({ defaultPrevented: false }));
@@ -72,4 +72,16 @@ test('a tab press emits tabPress and navigates only to a different tab', () => {
 test('shows tab badges', () => {
     const { getByText } = setup('index', { chat: 3 });
     expect(getByText('3')).toBeTruthy();
+});
+
+test('on a wide screen (tabBarPosition right) it is a rail down the right edge, same tabs in the same order', () => {
+    const { StyleSheet } = require('react-native');
+    const { getAllByRole, getByTestId } = setup('index', {}, 'right');
+    const order = getAllByRole(/tab|button/).map((n) => n.props.testID);
+    expect(order).toEqual(['tab.home', 'tab.goals', 'tab.stashbot', 'tab.chat', 'tab.profile']);
+    // The dock is the nearest ancestor laid out as a column.
+    let node = getByTestId('tab.home').parent;
+    while (node && StyleSheet.flatten(node.props.style)?.flexDirection !== 'column') node = node.parent;
+    expect(node).toBeTruthy();
+    expect(StyleSheet.flatten(node!.props.style).width).toBe(72);
 });

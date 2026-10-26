@@ -225,6 +225,7 @@ import { syncAllBankProviders } from '../../lib/banking/enableBanking';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests, consumeBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getCachedTile, setCachedTile } from '../../lib/tileCache';
 import { isFocusedHomeEnabled } from '../../lib/homeFocused';
+import { HOME_WIDE_MIN_WIDTH, useWideLayout } from '../../hooks/useWideLayout';
 import { NEXT_STEP_PRIORITY, isQuietDayCandidate, pickNextStep, type NextStepId } from '../../lib/homeNextStep';
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import { formatDayMonth } from '../../lib/plan/planMath';
@@ -2734,6 +2735,8 @@ export default function DashboardScreen() {
   // ── Focused Home (lib/homeFocused.ts; spec docs/design/home-focused-build-spec-2026-10-08.md) ──
   // Computed once per mount. False = Home renders exactly as it always has.
   const focusedHome = useMemo(() => isFocusedHomeEnabled(), []);
+  const wideScreen = useWideLayout(HOME_WIDE_MIN_WIDTH);
+  const wideHome = focusedHome && wideScreen;
   // Where the ScrollView is, for cards that only wake while seen (Stash Bot). Never re-renders.
   const scrollViewport = useScrollViewport();
   // The unavailable state: the number could not be worked out (offline / failed).
@@ -3482,11 +3485,160 @@ export default function DashboardScreen() {
     </>
   ) : null;
 
+  // The ring, its weekly line, Improve your plan and the wallet row. Inline at the top of the scroll on a phone;
+  // the fixed left column on a wide screen (wideHome).
+  // Hero Section — Wallet Balance + Safe-to-Spend. The ring pulses once when the first saved
+  // expense or scan has just moved the number ("£33.28 → £30.10 a day" on the card under it);
+  // the card is not part of the pulse.
+  const heroBlock = (
+    <View style={[styles.hero, (plan.status === 'ready' || plan.status === 'expired') && styles.planHero]}>
+      {/* New Balance Header implementation */}
+      <BalanceHeader
+        allowanceUnavailable={allowanceUnavailable}
+        /* Edit mode: colour swatches right under the ring they recolour. */
+        belowRing={editMode ? <HeroColorRow /> : <PlanHomeRow key={user?.id} plan={plan} onSetDate={() => { planDateOpenRef.current = true; setPlanDateOpen(true); }} beforeRow={heroBeforeRow} />}
+        numberPulseStyle={heroPulseStyle}
+        safeToSpend={heroSafeToSpend}
+        weekly={heroWeekly}
+        walletBalance={data.walletBalance}
+        walletName={walletDisplayName}
+        dailyBudget={dailyBudget}
+        currencyCode={currencyCode}
+        onEditWallet={handleEditWallet}
+        onOpenAccount={handleOpenAccount}
+        totalDebt={data.totalDebt}
+        lockedInPots={data.totalLocked}
+        yesterdayAllowance={activeRunwayState || planFigure ? undefined : data.yesterdayAllowance}
+        /* Both sides of the trend arrow are plan-neutral (a plan never fakes a trend). */
+        trendAllowance={activeRunwayState || planFigure ? undefined : data.trendAllowance}
+        planLine={planFigure || allowanceUnavailable ? null : planLine}
+        onPlanLinePress={handlePlanLinePress}
+        isStretchMode={!planFigure && data.isStretchMode}
+        stretchHorizonDays={data.stretchHorizonDays}
+        safeToSpendPages={safeToSpendPages}
+        loggingStreak={loggingStreak}
+        projectedTomorrowAllowance={heroFigure.projectedTomorrowAllowance}
+        payCycleDaysRemaining={data.payCycleDaysRemaining}
+        goalReserveLines={planFigure ? undefined : data.goalReserve?.lines}
+        goalHoldTotal={planFigure ? null : resolveGoalHoldTotal({
+          breakdown: data.allowanceDetail?.breakdown,
+          goalReserve: data.goalReserve,
+          isStretchMode: data.isStretchMode,
+        })}
+        zeroState={allowanceUnavailable ? null : planFigure ? heroFigure.zeroState : activeRunwayState ? runwayZeroState(activeRunwayState) : data.allowanceDetail?.zero ?? null}
+        beforeBills={!!planFigure && plan.status === 'ready' && plan.beforeBills}
+        onExplainAllowance={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleExplainAllowance}
+        /* New accounts only (lib/featureFlags.ts), and never over a runway or plan figure. */
+        billsLine={isBillsLineShownFor(user?.created_at)
+          ? Math.abs(data.allowanceDetail?.breakdown.rows.find(r => r.key === 'bills')?.amount ?? 0)
+          : null}
+        onOpenBills={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleOpenBills}
+        onSetBudget={handleOpenBudgetModal}
+        focused={focusedHome}
+        focusedUntil={activeRunwayState ? activeRunwayState.runway.end_date : planFigure ? (plan.endDate || null) : null}
+        runwayActive={!!activeRunwayState}
+        onExplainRunway={activeRunwayState ? handleExplainRunway : undefined}
+        onRetry={() => { refetch(); }}
+        offline={!isOnline}
+        loading={planStillLoading}
+        leftAction={
+          !editMode ? (
+            <StashPressable
+              style={styles.heroSideButton}
+              onPress={() => {
+                try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                setEditMode(true);
+              }}
+              accessible
+              accessibilityRole="button"
+              accessibilityLabel={translateUiString('Customize dashboard')}
+              testID="dashboard-customize"
+            >
+              <SlidersHorizontal size={18} color="#9CA3AF" strokeWidth={2} />
+            </StashPressable>
+          ) : undefined
+        }
+        rightAction={focusedHome ? undefined : (
+          <Pressable
+            ph-label="home.reports"
+            style={styles.heroSideButton}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              router.push('/audit');
+            }}
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel="View reports"
+          >
+            <FileText color="#10B981" size={18} />
+          </Pressable>
+        )}
+      />
+
+      {/* The ring's "of £X/day" caption now covers the daily-budget
+          line, so only the windfall / stretch hints remain here. */}
+      {focusedHome || planFigure || allowanceUnavailable ? null : data.todayWindfall > 0 ? (
+        <Text style={styles.heroSubtext}>
+          Includes <Text style={{ color: '#FBBF24', fontWeight: '700' }}>{formatMoney(data.todayWindfall, currencyCode)}</Text> windfall
+        </Text>
+      ) : data.incomeCadenceLabel ? (
+        <Text style={styles.heroSubtext}>{data.incomeCadenceLabel}</Text>
+      ) : data.isStretchMode ? (
+        <Text style={styles.heroSubtext}>
+          Log income via Add Cash when received
+        </Text>
+      ) : null}
+      {refreshing && (
+        <View style={styles.updatingContainer}>
+          {/* B12 — branded coin-flip refresh spinner (all-2/Pull To Refresh) */}
+          <CoinFlipSpinner />
+          <Text style={styles.updatingText}>Updating...</Text>
+        </View>
+      )}
+    </View>
+  );
+
+  // Pull to refresh. On a wide screen both columns have it, so the fixed number can be pulled too.
+  const homeRefreshControl = (
+    <RefreshControl
+      refreshing={refreshing}
+      onRefresh={() => {
+        // Trigger a bank sync FIRST so newly-cleared bank transactions
+        // (e.g. a Locked→Nafil App pot move that hasn't hit the
+        // hourly cron yet) actually land before the dashboard
+        // refetches. Fire-and-forget — the realtime listener on
+        // `transactions` will refetch the dashboard automatically
+        // when new rows arrive, so we don't need to await.
+        void syncAllBankProviders().catch(() => {});
+        refetch();
+        void plan.refresh();
+        // These two are single-flighted (see their definitions), so a
+        // burst of pulls can't stack duplicate edge-function calls.
+        void fetchCashflowSummary(true).catch(() => {});
+        void fetchNetWorth(true).catch(() => {});
+        // Pull-to-refresh also regenerates the AI Whisper for Pro
+        // users; a free user keeps today's insight, never a paywall.
+        void aiWhisperRef.current?.fetchAIWhisper(true);
+      }}
+      tintColor="#10B981"
+      colors={['#10B981']}
+    />
+  );
+
   const dashboardTree = (
     <BottomSheetModalProvider>
-      <View style={styles.container}>
+      <View style={[styles.container, wideHome && styles.wideContainer]}>
         {/* Photographs the user's own Stash Bot for the Home Screen widget when its look or stage changed; invisible. */}
         <WidgetBotArtist />
+        {wideHome ? (
+          // Unfolded foldable or iPad: the number, the wallet and Add expense stay put on the left while
+          // everything else scrolls on the right. It only scrolls itself when the first-use card makes it taller.
+          <ScrollView style={styles.wideLeft} contentContainerStyle={styles.wideLeftContent} refreshControl={homeRefreshControl} showsVerticalScrollIndicator={false} testID="home-wide-left">
+            {heroBlock}
+            <View style={styles.wideLeftSpacer} />
+            <HomeAddExpenseFab docked editMode={editMode} firstUseCardMode={firstUseCardMode} onPress={handleOpenBottomSheet} />
+          </ScrollView>
+        ) : null}
         <ScrollView
           {...scrollViewport.scrollProps}
           style={styles.scrollView}
@@ -3494,31 +3646,7 @@ export default function DashboardScreen() {
             // Suspend scrolling while a widget is being dragged so the pan owns
             // the vertical axis (belt to activateAfterLongPress's suspenders).
             scrollEnabled={draggingIdJS === null}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={() => {
-                  // Trigger a bank sync FIRST so newly-cleared bank transactions
-                  // (e.g. a Locked→Nafil App pot move that hasn't hit the
-                  // hourly cron yet) actually land before the dashboard
-                  // refetches. Fire-and-forget — the realtime listener on
-                  // `transactions` will refetch the dashboard automatically
-                  // when new rows arrive, so we don't need to await.
-                  void syncAllBankProviders().catch(() => {});
-                  refetch();
-                  void plan.refresh();
-                  // These two are single-flighted (see their definitions), so a
-                  // burst of pulls can't stack duplicate edge-function calls.
-                  void fetchCashflowSummary(true).catch(() => {});
-                  void fetchNetWorth(true).catch(() => {});
-                  // Pull-to-refresh also regenerates the AI Whisper for Pro
-                  // users; a free user keeps today's insight, never a paywall.
-                  void aiWhisperRef.current?.fetchAIWhisper(true);
-                }}
-                tintColor="#10B981"
-                colors={['#10B981']}
-              />
-            }
+            refreshControl={homeRefreshControl}
           >
             {/* First on the dashboard: we want everyone on the latest build. OTA
                 can't reach a device already behind the store (runtimeVersion
@@ -3564,114 +3692,8 @@ export default function DashboardScreen() {
               <ProTileRefreshBanner onRetry={retryCardAlerts} />
             ) : null}
 
-            {/* Hero Section — Wallet Balance + Safe-to-Spend. The ring pulses once when the first saved
-                expense or scan has just moved the number ("£33.28 → £30.10 a day" on the card under it);
-                the card is not part of the pulse. */}
-            <View style={[styles.hero, (plan.status === 'ready' || plan.status === 'expired') && styles.planHero]}>
-              {/* New Balance Header implementation */}
-              <BalanceHeader
-                allowanceUnavailable={allowanceUnavailable}
-                /* Edit mode: colour swatches right under the ring they recolour. */
-                belowRing={editMode ? <HeroColorRow /> : <PlanHomeRow key={user?.id} plan={plan} onSetDate={() => { planDateOpenRef.current = true; setPlanDateOpen(true); }} beforeRow={heroBeforeRow} />}
-                numberPulseStyle={heroPulseStyle}
-                safeToSpend={heroSafeToSpend}
-                weekly={heroWeekly}
-                walletBalance={data.walletBalance}
-                walletName={walletDisplayName}
-                dailyBudget={dailyBudget}
-                currencyCode={currencyCode}
-                onEditWallet={handleEditWallet}
-                onOpenAccount={handleOpenAccount}
-                totalDebt={data.totalDebt}
-                lockedInPots={data.totalLocked}
-                yesterdayAllowance={activeRunwayState || planFigure ? undefined : data.yesterdayAllowance}
-                /* Both sides of the trend arrow are plan-neutral (a plan never fakes a trend). */
-                trendAllowance={activeRunwayState || planFigure ? undefined : data.trendAllowance}
-                planLine={planFigure || allowanceUnavailable ? null : planLine}
-                onPlanLinePress={handlePlanLinePress}
-                isStretchMode={!planFigure && data.isStretchMode}
-                stretchHorizonDays={data.stretchHorizonDays}
-                safeToSpendPages={safeToSpendPages}
-                loggingStreak={loggingStreak}
-                projectedTomorrowAllowance={heroFigure.projectedTomorrowAllowance}
-                payCycleDaysRemaining={data.payCycleDaysRemaining}
-                goalReserveLines={planFigure ? undefined : data.goalReserve?.lines}
-                goalHoldTotal={planFigure ? null : resolveGoalHoldTotal({
-                  breakdown: data.allowanceDetail?.breakdown,
-                  goalReserve: data.goalReserve,
-                  isStretchMode: data.isStretchMode,
-                })}
-                zeroState={allowanceUnavailable ? null : planFigure ? heroFigure.zeroState : activeRunwayState ? runwayZeroState(activeRunwayState) : data.allowanceDetail?.zero ?? null}
-                beforeBills={!!planFigure && plan.status === 'ready' && plan.beforeBills}
-                onExplainAllowance={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleExplainAllowance}
-                /* New accounts only (lib/featureFlags.ts), and never over a runway or plan figure. */
-                billsLine={isBillsLineShownFor(user?.created_at)
-                  ? Math.abs(data.allowanceDetail?.breakdown.rows.find(r => r.key === 'bills')?.amount ?? 0)
-                  : null}
-                onOpenBills={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleOpenBills}
-                onSetBudget={handleOpenBudgetModal}
-                focused={focusedHome}
-                focusedUntil={activeRunwayState ? activeRunwayState.runway.end_date : planFigure ? (plan.endDate || null) : null}
-                runwayActive={!!activeRunwayState}
-                onExplainRunway={activeRunwayState ? handleExplainRunway : undefined}
-                onRetry={() => { refetch(); }}
-                offline={!isOnline}
-                loading={planStillLoading}
-                leftAction={
-                  !editMode ? (
-                    <StashPressable
-                      style={styles.heroSideButton}
-                      onPress={() => {
-                        try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
-                        setEditMode(true);
-                      }}
-                      accessible
-                      accessibilityRole="button"
-                      accessibilityLabel={translateUiString('Customize dashboard')}
-                      testID="dashboard-customize"
-                    >
-                      <SlidersHorizontal size={18} color="#9CA3AF" strokeWidth={2} />
-                    </StashPressable>
-                  ) : undefined
-                }
-                rightAction={focusedHome ? undefined : (
-                  <Pressable
-                    ph-label="home.reports"
-                    style={styles.heroSideButton}
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                      router.push('/audit');
-                    }}
-                    accessible
-                    accessibilityRole="button"
-                    accessibilityLabel="View reports"
-                  >
-                    <FileText color="#10B981" size={18} />
-                  </Pressable>
-                )}
-              />
-
-              {/* The ring's "of £X/day" caption now covers the daily-budget
-                  line, so only the windfall / stretch hints remain here. */}
-              {focusedHome || planFigure || allowanceUnavailable ? null : data.todayWindfall > 0 ? (
-                <Text style={styles.heroSubtext}>
-                  Includes <Text style={{ color: '#FBBF24', fontWeight: '700' }}>{formatMoney(data.todayWindfall, currencyCode)}</Text> windfall
-                </Text>
-              ) : data.incomeCadenceLabel ? (
-                <Text style={styles.heroSubtext}>{data.incomeCadenceLabel}</Text>
-              ) : data.isStretchMode ? (
-                <Text style={styles.heroSubtext}>
-                  Log income via Add Cash when received
-                </Text>
-              ) : null}
-              {refreshing && (
-                <View style={styles.updatingContainer}>
-                  {/* B12 — branded coin-flip refresh spinner (all-2/Pull To Refresh) */}
-                  <CoinFlipSpinner />
-                  <Text style={styles.updatingText}>Updating...</Text>
-                </View>
-              )}
-            </View>
+            {/* Wide Home: the hero lives in the fixed left column instead (heroBlock). */}
+            {wideHome ? null : heroBlock}
 
             {/* The AI insight is the second thing on the screen: right under what
                 you can spend and what you have (the ring and the accounts above),
@@ -4269,7 +4291,7 @@ export default function DashboardScreen() {
 
           {/* One persistent, labelled action for daily logging. Not while the first-use card shows, in any mode: this button
               sat on top of its buttons, links and source chips, and every mode of the card has its own way to add spending. */}
-          <HomeAddExpenseFab editMode={editMode} firstUseCardMode={firstUseCardMode} onPress={handleOpenBottomSheet} />
+          {wideHome ? null : <HomeAddExpenseFab editMode={editMode} firstUseCardMode={firstUseCardMode} onPress={handleOpenBottomSheet} />}
 
           {/* Edit-mode floating chrome — replaces the FABs above while editing.
               "Add widgets" reopens the existing DashboardCustomizeModal (the
@@ -4917,6 +4939,12 @@ const styles = StyleSheet.create({
   scrollView: {
     flex: 1,
   },
+  // Wide Home: a fixed column for the number beside the scrolling one.
+  wideContainer: { flexDirection: 'row' },
+  wideLeft: { width: 380, flexGrow: 0, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: '#1F2937' },
+  wideLeftContent: { flexGrow: 1, padding: 20, gap: 12 },
+  // Add expense sits at the foot of the column, under the thumb, wherever the hero ends.
+  wideLeftSpacer: { flexGrow: 1 },
   loadingContainer: {
     flex: 1,
     backgroundColor: '#111827',

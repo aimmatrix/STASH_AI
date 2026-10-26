@@ -12,8 +12,9 @@ import { fireEvent, render, within } from '@testing-library/react-native';
 import { accent, border, radius, spacing, surface, text as textToken } from '../constants/designTokens';
 import { SAVE_CODE_LINK_SLOP, SAVE_COMPACT_HEIGHT, SavePlanScreen, type SavePlanScreenProps } from '../components/onboarding/plan/screens/SavePlanScreen';
 import { VNextBillsScreen } from '../components/onboarding/plan/screens/VNextBillsScreen';
-import { VNextDate, VNextMoney, VNextReveal, VNextSaveSummary, VNextWelcome } from '../components/onboarding/plan/screens/VNextScreens';
-import { DANGER_TEXT } from '../components/onboarding/plan/ui/Alert';
+import { VNextDate, VNextMoney, VNextReveal, VNextSaveSummary, VNextWelcome, WideAsideContext } from '../components/onboarding/plan/screens/VNextScreens';
+import { PlanSoFar } from '../components/onboarding/plan/ui/PlanSoFar';
+import { AMBER_TEXT, DANGER_TEXT } from '../components/onboarding/plan/ui/Alert';
 import { MonthGrid } from '../components/onboarding/plan/ui/MonthGrid';
 import { PlanCalendar } from '../components/onboarding/plan/ui/PlanCalendar';
 import { amountBoxHeight, amountFontSize, symbolFontSize } from '../components/onboarding/plan/ui/amountFit';
@@ -145,6 +146,29 @@ describe('Welcome', () => {
         expect(flat(login.props.style).minHeight).toBeGreaterThanOrEqual(44);
         fireEvent.press(login);
         expect(onLogIn).toHaveBeenCalledTimes(1);
+    });
+
+    describe('on a wide screen (an unfolded foldable or an iPad)', () => {
+        const onWindow = (width: number, fontScale = 1) => jest.spyOn(jest.requireActual('react-native'), 'useWindowDimensions').mockReturnValue({ width, height: 1133, scale: 2, fontScale });
+        afterEach(() => jest.restoreAllMocks());
+
+        it('puts the card beside the words, with the one button under the words', () => {
+            onWindow(744);
+            const ui = welcome();
+            const row = ui.getByTestId('vnext-welcome-wide');
+            expect(flat(row.props.style).flexDirection).toBe('row');
+            expect(within(row).getByTestId('vnext-welcome-card')).toBeTruthy();
+            expect(within(row).getByText('Know what you can spend.')).toBeTruthy();
+            expect(within(row).getAllByRole('button', { name: 'Build my plan' })).toHaveLength(1);
+        });
+
+        it('keeps the stacked phone layout on a phone, and at large text sizes on a wide screen', () => {
+            onWindow(430);
+            expect(welcome().queryByTestId('vnext-welcome-wide')).toBeNull();
+            jest.restoreAllMocks();
+            onWindow(744, 2);
+            expect(welcome().queryByTestId('vnext-welcome-wide')).toBeNull();
+        });
     });
 });
 
@@ -655,6 +679,17 @@ describe('Save (vNext layout)', () => {
         expect(ui.getByText('Keep your plan.')).toBeTruthy();
         // The repeated sub-line is gone.
         expect(ui.queryByText('Create an account to keep your plan.')).toBeNull();
+    });
+
+    it('on a wide screen, keeps the summary card beside the sign-in choices; a phone keeps one column', () => {
+        const window = jest.spyOn(jest.requireActual('react-native'), 'useWindowDimensions').mockReturnValue({ width: 744, height: 1133, scale: 2, fontScale: 1 });
+        const wide = render(<SavePlanScreen {...props()} />);
+        const split = wide.getByTestId('save-wide-split');
+        expect(within(split).getByTestId('save-summary-card')).toBeTruthy();
+        expect(within(split).getByText('Continue with Google')).toBeTruthy();
+        window.mockReturnValue({ width: 402, height: 874, scale: 3, fontScale: 1 });
+        expect(render(<SavePlanScreen {...props()} />).queryByTestId('save-wide-split')).toBeNull();
+        window.mockRestore();
     });
 
     it('shows the perk as one panel above the sign-in choices, with one quiet line under it', () => {
@@ -1197,3 +1232,73 @@ describe('Calendars match: the due-date sheet and the payday calendar draw days 
         expect(ar.queryByText('ا', HIDDEN)).toBeNull();
     });
 });
+
+/* ------------------------------------------------- wide screens (foldable, iPad) */
+
+describe('Wide screens: the plan beside each step', () => {
+    const onWindow = (width: number, fontScale = 1) => jest.spyOn(jest.requireActual('react-native'), 'useWindowDimensions').mockReturnValue({ width, height: 1133, scale: 2, fontScale });
+    afterEach(() => jest.restoreAllMocks());
+    const soFar = (over: Partial<ReturnType<typeof emptyDraft>> = {}, bills: PlanBill[] = []) => {
+        const draft = draftOf(bills, over);
+        return render(<PlanSoFar outcome={vnextOutcome(draft, TODAY)} endDate={draft.endDate} dateAnswered={draft.dateAnswered === true} today={TODAY} language="en" currencySymbol="£" />);
+    };
+    const moneyStep = (aside: React.ReactNode) => (
+        <WideAsideContext.Provider value={aside}>
+            <VNextMoney currencySymbol="£" currencyCode="GBP" language="en" balanceText="" reserveText="" onChangeBalance={jest.fn()} onChangeReserve={jest.fn()}
+                onOpenLocale={jest.fn()} onOpenAddUp={jest.fn()} onBack={jest.fn()} onNext={jest.fn()} />
+        </WideAsideContext.Provider>
+    );
+
+    it('puts the flow\'s card beside the step, with the step\'s one button in the step column', () => {
+        onWindow(744);
+        const ui = render(moneyStep(<View testID="side-card" />));
+        const split = ui.getByTestId('vnext-wide-split');
+        expect(flat(split.props.style).flexDirection).toBe('row');
+        expect(within(split).getByTestId('side-card')).toBeTruthy();
+        expect(within(split).getAllByRole('button', { name: 'Choose my date' })).toHaveLength(1);
+    });
+
+    it('keeps one column on a phone, and at large text sizes on a wide screen', () => {
+        onWindow(402);
+        expect(render(moneyStep(<View testID="side-card" />)).queryByTestId('side-card')).toBeNull();
+        jest.restoreAllMocks();
+        onWindow(744, 2);
+        expect(render(moneyStep(<View testID="side-card" />)).queryByTestId('side-card')).toBeNull();
+    });
+
+    it('says "Still to come" for every answer not given yet, never a zero', () => {
+        const ui = soFar({ balanceText: '', dateAnswered: false, billsAnswer: null });
+        expect(ui.getAllByText('Still to come')).toHaveLength(4);
+        expect(ui.queryByText(money0())).toBeNull();
+    });
+
+    it('fills in as the steps are answered: balance, date, bills in amber, then what is left', () => {
+        const ui = soFar({}, [rent()]);
+        expect(ui.getByText(formatMoney(500, '£', 'en'))).toBeTruthy();
+        expect(ui.getByText(formatMoney(200, '£', 'en'))).toBeTruthy();
+        expect(flat(ui.getByText(formatMoney(200, '£', 'en')).props.style).color).toBe(AMBER_TEXT);
+        expect(ui.getByText(formatMoney(300, '£', 'en'))).toBeTruthy();
+        expect(ui.queryByText('Still to come')).toBeNull();
+    });
+
+    it('says "Nothing due" when the person said so, and still works out what is left', () => {
+        const ui = soFar({ billsAnswer: 'none' });
+        expect(ui.getByText('Nothing due')).toBeTruthy();
+        // Available now and Left to spend are the same £500.
+        expect(ui.getAllByText(formatMoney(500, '£', 'en'))).toHaveLength(2);
+    });
+
+    it('on Your plan, moves the number into the card beside the bar and the one button', () => {
+        onWindow(744);
+        const ui = render(
+            <VNextReveal outcome={vnextOutcome(draftOf([rent()]), TODAY)} today={TODAY} endDate={END} language="en" currencySymbol="£"
+                play={false} onSave={jest.fn()} onEditMoney={jest.fn()} onEditDate={jest.fn()} onEditBills={jest.fn()} onHow={jest.fn()} onBack={jest.fn()} />,
+        );
+        const split = ui.getByTestId('vnext-wide-split');
+        expect(within(split).getByTestId('vnext-hero-amount')).toBeTruthy();
+        expect(within(split).getByTestId('vnext-reveal-shape')).toBeTruthy();
+        expect(within(split).getAllByRole('button', { name: 'Save my plan' })).toHaveLength(1);
+    });
+});
+
+const money0 = () => formatMoney(0, '£', 'en');

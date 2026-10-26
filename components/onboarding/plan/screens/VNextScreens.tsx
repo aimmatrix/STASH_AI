@@ -66,6 +66,7 @@ import { StashBrand } from '../ui/StashBrand';
 import { formatMoney, groupMoneyInput, t, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 import { useIsRtl } from '../ui/useIsRtl';
+import { useWideLayout } from '../../../../hooks/useWideLayout';
 
 /** Lead paragraphs stop growing here, so the heading is never pushed off a screen at the largest text size. */
 export const LEAD_MAX_FONT_MULTIPLIER = 1.5;
@@ -79,19 +80,45 @@ const MONEY_FIELD_GAP = 10;
 /** The currency chip before it is measured (about 70pt: a three-letter code, a chevron, 12pt of padding each side). */
 const CURRENCY_CHIP_ESTIMATE = 74;
 
+/** The flow's "Your plan so far" card (ui/PlanSoFar). VFrame shows it beside the step on a wide screen. */
+export const WideAsideContext = React.createContext<React.ReactNode>(null);
+
 /* ---------------------------------------------------------------- frame */
 
-export function VFrame({ header, children, footer, stickyFooter = false }: {
+export function VFrame({ header, children, footer, stickyFooter = false, aside }: {
     header: React.ReactNode;
     children: React.ReactNode;
     footer: React.ReactNode;
     /** Keep the footer pinned even at the largest text sizes (screens with a keyboard). */
     stickyFooter?: boolean;
+    /** Wide screens only: what sits beside the step. Defaults to the flow's WideAsideContext. */
+    aside?: React.ReactNode;
 }) {
     const insets = useSafeAreaInsets();
     const { fontScale } = useWindowDimensions();
     const keyboardUp = useKeyboardUp();
+    const flowAside = React.useContext(WideAsideContext);
+    const side = useWideLayout() ? aside ?? flowAside : null;
     const inScroll = fontScale > 1.5 && !stickyFooter;
+    if (side) {
+        // An unfolded foldable or an iPad: the plan on one side, the step and its one button on the
+        // other. The step column is the phone screen, so unfolding mid-flow keeps the person's place.
+        return (
+            <KeyboardAvoidingView key={fontScale} style={[p.screen, s.frame, s.wideFrame]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+                <View style={{ height: Math.max(insets.top, 20) }} />
+                {header}
+                <View style={s.wideSplit} testID="vnext-wide-split">
+                    <View style={s.wideAside}>{side}</View>
+                    <View style={s.wideMain}>
+                        <ScrollView style={p.scroll} contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                            {children}
+                        </ScrollView>
+                        {footer ? <PlanFooter compact={keyboardUp}>{footer}</PlanFooter> : null}
+                    </View>
+                </View>
+            </KeyboardAvoidingView>
+        );
+    }
     return (
         // Re-measure native text when Dynamic Type changes while the app is open.
         <KeyboardAvoidingView key={fontScale} style={[p.screen, s.frame]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
@@ -159,72 +186,101 @@ export function VNextWelcome({
     const weekExample = Math.round(example.amount * 7 * 100) / 100;
     // Short phones (iPhone SE, 667 pt) can't fit the full card, heading, lead and footer at once:
     // the card tightens and drops its daily line so the lead isn't cut off behind the footer.
-    const compact = useWindowDimensions().height < 700;
+    const { height, fontScale } = useWindowDimensions();
+    const compact = height < 700;
+    // An unfolded foldable or an iPad: the card sits beside the words instead of a tall phone
+    // column with empty gaps.
+    const wide = useWideLayout();
+    const insets = useSafeAreaInsets();
     // Forward points the way the text reads: left in Arabic.
     const Forward = useIsRtl() ? ArrowLeft : ArrowRight;
-    return (
-        <VFrame
-            header={(
-                <View style={s.introHeader}>
-                    <StashBrand />
-                    <Pressable onPress={onOpenLocale} style={s.locale} accessibilityRole="button" accessibilityLabel="Language and currency">
-                        <Text translate={false} style={[p.labelPrimary, s.chipText]} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>{localeLabel}</Text>
-                        <ChevronDown size={14} color={textToken.secondary} />
-                    </Pressable>
-                </View>
-            )}
-            footer={(
-                <>
-                    {devPicker}
-                    <Rise delay={riseDelay(3)} style={s.footerStack}>
-                        <PlanButton title="Build my plan" onPress={onStart} trailing={<Forward size={19} color={accent.onAccent} />} />
-                        <View style={s.reassureStack}>
-                            <View style={s.reassureRow}>
-                                <Check size={16} color={accent.light} strokeWidth={2.6} />
-                                <Text style={s.reassure} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>No bank connection needed.</Text>
-                            </View>
-                            {signupAccessDays ? (
-                                <View style={s.reassureRow} testID="vnext-welcome-offer">
-                                    <Check size={16} color={accent.light} strokeWidth={2.6} />
-                                    <Text style={s.reassure} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>
-                                        {tf('New accounts: {days} days of Pro free, no card.', { '{days}': String(signupAccessDays) })}
-                                    </Text>
-                                </View>
-                            ) : null}
-                        </View>
-                        <Pressable style={s.loginRow} onPress={onLogIn} accessibilityRole="link" accessibilityLabel="Log in">
-                            <Text style={p.label}>Already have an account?</Text>
-                            <Text style={p.quietLink}>Log in</Text>
-                        </Pressable>
-                    </Rise>
-                </>
-            )}
-        >
-            {/* A labelled example, not a picture of nothing: the promise is a number. It sits in a card,
-                centred in the room above the heading, so the screen reads as a preview of the product. */}
-            <Settle style={[s.welcomeArt, compact && s.welcomeArtCompact]}>
-                <View style={[p.flowCard, s.exampleCard, compact && s.exampleCardCompact]} testID="vnext-welcome-card">
-                    <Text style={s.exampleCaption} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>An example</Text>
-                    <PlanAmount
-                        amount={weekExample}
-                        symbol={currencySymbol}
-                        language={language}
-                        zeroDecimal={example.zeroDecimal}
-                        unit="a week"
-                        style={s.centered}
-                        testID="vnext-welcome-example"
-                    />
-                    {compact ? null : (
-                        <Text style={s.exampleUntil} translate={false} maxFontSizeMultiplier={LEAD_MAX_FONT_MULTIPLIER}>
-                            {tf('About {amount} a day', { '{amount}': formatMoney(example.amount, currencySymbol, language) })}
-                        </Text>
-                    )}
-                </View>
-            </Settle>
-            <View style={p.stack12}>
-                <Rise delay={riseDelay(1)}><Heading>Know what you can spend.</Heading></Rise>
-                <Rise delay={riseDelay(2)}><Lead>A simple plan for your pay, loan or allowance.</Lead></Rise>
+    const header = (
+        <View style={[s.introHeader, wide && s.wideHeader]}>
+            <StashBrand />
+            <Pressable onPress={onOpenLocale} style={s.locale} accessibilityRole="button" accessibilityLabel="Language and currency">
+                <Text translate={false} style={[p.labelPrimary, s.chipText]} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>{localeLabel}</Text>
+                <ChevronDown size={14} color={textToken.secondary} />
+            </Pressable>
+        </View>
+    );
+    // A labelled example, not a picture of nothing: the promise is a number. It sits in a card,
+    // centred in the room above the heading, so the screen reads as a preview of the product.
+    const card = (
+        <Settle style={wide ? s.wideCol : [s.welcomeArt, compact && s.welcomeArtCompact]}>
+            <View style={[p.flowCard, s.exampleCard, wide && s.wideCard, compact && s.exampleCardCompact]} testID="vnext-welcome-card">
+                <Text style={s.exampleCaption} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>An example</Text>
+                <PlanAmount
+                    amount={weekExample}
+                    symbol={currencySymbol}
+                    language={language}
+                    zeroDecimal={example.zeroDecimal}
+                    unit="a week"
+                    style={s.centered}
+                    testID="vnext-welcome-example"
+                />
+                {compact ? null : (
+                    <Text style={s.exampleUntil} translate={false} maxFontSizeMultiplier={LEAD_MAX_FONT_MULTIPLIER}>
+                        {tf('About {amount} a day', { '{amount}': formatMoney(example.amount, currencySymbol, language) })}
+                    </Text>
+                )}
             </View>
+        </Settle>
+    );
+    const words = (
+        <View style={p.stack12}>
+            <Rise delay={riseDelay(1)}><Heading>Know what you can spend.</Heading></Rise>
+            <Rise delay={riseDelay(2)}><Lead>A simple plan for your pay, loan or allowance.</Lead></Rise>
+        </View>
+    );
+    const actions = (
+        <>
+            {devPicker}
+            <Rise delay={riseDelay(3)} style={s.footerStack}>
+                <PlanButton title="Build my plan" onPress={onStart} trailing={<Forward size={19} color={accent.onAccent} />} />
+                <View style={[s.reassureStack, wide && s.wideStart]}>
+                    <View style={s.reassureRow}>
+                        <Check size={16} color={accent.light} strokeWidth={2.6} />
+                        <Text style={s.reassure} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>No bank connection needed.</Text>
+                    </View>
+                    {signupAccessDays ? (
+                        <View style={s.reassureRow} testID="vnext-welcome-offer">
+                            <Check size={16} color={accent.light} strokeWidth={2.6} />
+                            <Text style={s.reassure} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>
+                                {tf('New accounts: {days} days of Pro free, no card.', { '{days}': String(signupAccessDays) })}
+                            </Text>
+                        </View>
+                    ) : null}
+                </View>
+                <Pressable style={[s.loginRow, wide && s.wideStart]} onPress={onLogIn} accessibilityRole="link" accessibilityLabel="Log in">
+                    <Text style={p.label}>Already have an account?</Text>
+                    <Text style={p.quietLink}>Log in</Text>
+                </Pressable>
+            </Rise>
+        </>
+    );
+    if (wide) {
+        // Card on one side, words and the one button on the other, the pair centred on the screen.
+        // The button stays the last thing in reading order, under the words it acts on.
+        return (
+            <View key={fontScale} style={[p.screen, s.frame, s.wideFrame]}>
+                <View style={{ height: Math.max(insets.top, 20) }} />
+                {header}
+                <ScrollView style={p.scroll} contentContainerStyle={[s.wideBody, { paddingBottom: Math.max(insets.bottom, 34) }]} showsVerticalScrollIndicator={false}>
+                    <View style={s.wideRow} testID="vnext-welcome-wide">
+                        {card}
+                        <View style={[s.wideCol, s.wideWords]}>
+                            {words}
+                            {actions}
+                        </View>
+                    </View>
+                </ScrollView>
+            </View>
+        );
+    }
+    return (
+        <VFrame header={header} footer={actions}>
+            {card}
+            {words}
         </VFrame>
     );
 }
@@ -556,6 +612,7 @@ export function VNextReveal({
     onSave, onEditMoney, onEditDate, onEditBills, onHow, onBack,
 }: VNextRevealProps) {
     const isRtl = useIsRtl();
+    const wide = useWideLayout();
     const HowChevron = isRtl ? ChevronLeft : ChevronRight;
     const money = (n: number) => formatMoney(n, currencySymbol, language);
     const dateLabel = formatPlanDate(endDate, language, today);
@@ -608,9 +665,66 @@ export function VNextReveal({
         ? { title: 'Save current picture', onPress: onSave }
         : positive && uncertain ? { title: 'Add bills', onPress: onEditBills } : null;
 
+    // The number, its date line and any notes. On a wide screen it is the card beside the step.
+    const hero = outcome.kind === 'missing' ? null : (
+        <Settle play={play} style={wide ? [s.hero, p.flowCard, s.wideHero] : s.hero}>
+            {positive ? (
+                <>
+                    <Text style={s.eyebrow} translate={false} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{heading}</Text>
+                    <PlanAmount
+                        amount={week ? week.amount : outcome.left ?? 0}
+                        symbol={currencySymbol}
+                        language={language}
+                        size={week ? 'hero' : 'large'}
+                        unit={week ? (week.untilPayday ? 'until payday' : 'a week') : 'left in total'}
+                        style={s.centered}
+                        testID="vnext-hero-amount"
+                    />
+                </>
+            ) : (
+                <Heading raw focusKey={heading} center>{heading}</Heading>
+            )}
+            {/* Two tones in one line: the daily average (what a day comes to), then the date the plan
+                runs to. Without a week (very little left, a shortfall) the date and its length. */}
+            <Text style={[s.untilLine, p.center]} translate={false} maxFontSizeMultiplier={1.6}>
+                {aboutDaily ?? untilDate}
+                <Text style={s.untilDays} translate={false}>{` · ${aboutDaily ? untilDate : untilDays}`}</Text>
+            </Text>
+            {outcome.billsState === 'none_due' ? <Text style={[p.label, p.center]}>You said nothing is due</Text> : null}
+            {estimatedNames.length > 0 ? (
+                <View style={s.noteRow}>
+                    <Info size={16} color={AMBER_TEXT} />
+                    <Text style={[s.amberLine, p.rowFill]} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>{tf('Includes estimated amounts: {names}', { '{names}': estimatedNames.join(', ') })}</Text>
+                </View>
+            ) : null}
+            {undated.length > 0 ? (
+                <View style={s.noteRow} testID="vnext-undated-note">
+                    <Info size={16} color={AMBER_TEXT} />
+                    <Text style={[s.amberLine, p.rowFill]} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>
+                        {tf(undated.every((line) => line.count === 1)
+                            ? 'Counts {names} once, before {date} (no date set)'
+                            : 'Counts {names} before {date} (no date set)',
+                        { '{names}': undated.map(nameOf).join(', '), '{date}': endShort })}
+                    </Text>
+                </View>
+            ) : null}
+            {uncertain ? (
+                <View style={s.noteRow}>
+                    <Info size={16} color={AMBER_TEXT} />
+                    <Text style={[s.amberLine, p.rowFill]} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>
+                        {unknownNames.length > 0 && outcome.billsState === 'partial'
+                            ? tf('Not included yet: {names}. Add the amount when you know it.', { '{names}': unknownNames.join(', ') })
+                            : t('Bills aren’t included yet. Your plan is before them.')}
+                    </Text>
+                </View>
+            ) : null}
+        </Settle>
+    );
+
     return (
         <VFrame
             header={<Header stage="plan" onBack={onBack} />}
+            aside={wide ? hero : undefined}
             footer={(
                 <>
                     <PlanButton title={primary.title} onPress={primary.onPress} labelMaxFontSizeMultiplier={2} />
@@ -627,58 +741,7 @@ export function VNextReveal({
                 // The hero cluster sits in the middle of the room between header and footer;
                 // "How it's worked out" stays pinned just above the footer.
                 <View style={s.revealBody}>
-                    <Settle play={play} style={s.hero}>
-                        {positive ? (
-                            <>
-                                <Text style={s.eyebrow} translate={false} accessibilityRole="header" maxFontSizeMultiplier={1.6}>{heading}</Text>
-                                <PlanAmount
-                                    amount={week ? week.amount : outcome.left ?? 0}
-                                    symbol={currencySymbol}
-                                    language={language}
-                                    size={week ? 'hero' : 'large'}
-                                    unit={week ? (week.untilPayday ? 'until payday' : 'a week') : 'left in total'}
-                                    style={s.centered}
-                                    testID="vnext-hero-amount"
-                                />
-                            </>
-                        ) : (
-                            <Heading raw focusKey={heading} center>{heading}</Heading>
-                        )}
-                        {/* Two tones in one line: the daily average (what a day comes to), then the date the plan
-                            runs to. Without a week (very little left, a shortfall) the date and its length. */}
-                        <Text style={[s.untilLine, p.center]} translate={false} maxFontSizeMultiplier={1.6}>
-                            {aboutDaily ?? untilDate}
-                            <Text style={s.untilDays} translate={false}>{` · ${aboutDaily ? untilDate : untilDays}`}</Text>
-                        </Text>
-                        {outcome.billsState === 'none_due' ? <Text style={[p.label, p.center]}>You said nothing is due</Text> : null}
-                        {estimatedNames.length > 0 ? (
-                            <View style={s.noteRow}>
-                                <Info size={16} color={AMBER_TEXT} />
-                                <Text style={[s.amberLine, p.rowFill]} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>{tf('Includes estimated amounts: {names}', { '{names}': estimatedNames.join(', ') })}</Text>
-                            </View>
-                        ) : null}
-                        {undated.length > 0 ? (
-                            <View style={s.noteRow} testID="vnext-undated-note">
-                                <Info size={16} color={AMBER_TEXT} />
-                                <Text style={[s.amberLine, p.rowFill]} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>
-                                    {tf(undated.every((line) => line.count === 1)
-                                        ? 'Counts {names} once, before {date} (no date set)'
-                                        : 'Counts {names} before {date} (no date set)',
-                                    { '{names}': undated.map(nameOf).join(', '), '{date}': endShort })}
-                                </Text>
-                            </View>
-                        ) : null}
-                        {uncertain ? (
-                            <View style={s.noteRow}>
-                                <Info size={16} color={AMBER_TEXT} />
-                                <Text style={[s.amberLine, p.rowFill]} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>
-                                    {unknownNames.length > 0 && outcome.billsState === 'partial'
-                                        ? tf('Not included yet: {names}. Add the amount when you know it.', { '{names}': unknownNames.join(', ') })
-                                        : t('Bills aren’t included yet. Your plan is before them.')}
-                                </Text>
-                            </View>
-                        ) : null}
-                    </Settle>
+                    {wide ? null : hero}
 
                     {/* The full sum, the "not a guarantee" line and the edits live in How it's worked out. */}
                     <View style={s.revealBar}>
@@ -814,6 +877,20 @@ const s = StyleSheet.create({
     reassureStack: { gap: 6, alignItems: 'center' },
     reassureRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, flexWrap: 'wrap' },
     reassure: { fontSize: 14, lineHeight: 20, color: textToken.secondary },
+    // The wide welcome: two equal columns, centred as a pair in the window.
+    wideFrame: { maxWidth: 980 },
+    wideHeader: { paddingHorizontal: 40 },
+    wideBody: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 40, paddingTop: 24 },
+    wideRow: { flexDirection: 'row', alignItems: 'center', gap: 48 },
+    wideCol: { flex: 1 },
+    wideWords: { gap: 28 },
+    wideCard: { paddingVertical: 40 },
+    wideStart: { alignItems: 'flex-start', justifyContent: 'flex-start' },
+    // Every other wide step: the plan card beside the step column (VFrame).
+    wideSplit: { flex: 1, flexDirection: 'row', gap: 24, paddingStart: 24 },
+    wideAside: { width: 340, paddingTop: 24 },
+    wideMain: { flex: 1 },
+    wideHero: { paddingVertical: 32, paddingHorizontal: 20 },
     error: vnextStyles.error,
     moneyBlock: { marginTop: 20 },
     // One underlined amount, no box: colour changes only (never a shadow) so the input keeps focus.
