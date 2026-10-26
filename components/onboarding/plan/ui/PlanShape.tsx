@@ -29,10 +29,13 @@ import { Text } from '../../../Text';
 import { AMBER_LINE, AMBER_TEXT } from './Alert';
 import { formatMoney, tf } from './format';
 import { BAR_MS, EASE, STAGGER_MS } from './motion';
+import { useIsRtl } from './useIsRtl';
 import { useReducedMotion } from './useReducedMotion';
 
 /** Slate for money kept outside the plan: present, but not for spending. */
 export const KEPT_COLOR = 'rgba(148,163,184,0.45)';
+/** The legend repeats amounts the screen already states: readable at 1.4×, never crowding the number. */
+const LEGEND_MAX_FONT_MULTIPLIER = 1.4;
 /**
  * When the first segment starts growing, so the last one (two staggers later,
  * BAR_MS long) lands at 80 + 2 × 60 + 220 = 420 ms.
@@ -84,6 +87,9 @@ export function PlanShape({
     testID,
 }: PlanShapeProps) {
     const money = (n: number) => formatMoney(n, currencySymbol, language);
+    // The app does not force-mirror, so the picture mirrors itself in Arabic: the bar and its
+    // legend start on the right, each swatch before (to the right of) its label.
+    const isRtl = useIsRtl();
     const known = balance !== null && Number.isFinite(balance);
     const billsKnown = bills !== null && bills !== undefined;
     // A segment and a legend row exist only for money that is actually set aside for bills.
@@ -109,7 +115,7 @@ export function PlanShape({
 
     return (
         <View style={styles.root} accessible accessibilityRole="image" accessibilityLabel={a11y || undefined} testID={testID}>
-            <View style={[styles.bar, known && balance <= 0 && styles.barEmpty]}>
+            <View style={[styles.bar, isRtl && styles.reverse, known && balance <= 0 && styles.barEmpty]}>
                 {known && balance > 0 ? (
                     <>
                         <Segment share={shares.kept} color={KEPT_COLOR} animate={animate} order={0} testID="plan-shape-kept" />
@@ -119,11 +125,11 @@ export function PlanShape({
                 ) : null}
             </View>
             {rows.length > 0 ? (
-                <View style={styles.legend} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                <View style={[styles.legend, isRtl && styles.reverse]} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
                     {rows.map((row) => (
-                        <View key={row.key} style={styles.legendRow}>
+                        <View key={row.key} style={[styles.legendRow, isRtl && styles.reverse]}>
                             <View style={[styles.swatch, row.outline ? { borderColor: row.color, borderWidth: 1.5 } : { backgroundColor: row.color }]} />
-                            <Text translate={false} style={[styles.legendText, row.key === 'short' && styles.legendShort]}>{row.label}</Text>
+                            <Text translate={false} maxFontSizeMultiplier={LEGEND_MAX_FONT_MULTIPLIER} style={[styles.legendText, row.key === 'short' && styles.legendShort]}>{row.label}</Text>
                         </View>
                     ))}
                 </View>
@@ -146,9 +152,11 @@ const styles = StyleSheet.create({
     segment: { height: '100%', borderRadius: 3 },
     // Side by side under the bar, wrapping only when the text is too big to fit.
     legend: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 18, rowGap: 6 },
+    reverse: { flexDirection: 'row-reverse' },
     legendRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     swatch: { width: 10, height: 10, borderRadius: 3 },
-    legendText: { fontSize: 14, lineHeight: 20, color: textToken.primary, flexShrink: 1 },
+    // No fixed lineHeight: it keeps scaling past the capped font and drops the swatch below its label.
+    legendText: { fontSize: 14, color: textToken.primary, flexShrink: 1 },
     legendShort: { color: AMBER_TEXT, fontWeight: '600' },
 });
 

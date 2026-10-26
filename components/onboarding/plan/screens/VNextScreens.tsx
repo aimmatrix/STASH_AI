@@ -20,7 +20,7 @@
 //    chosen day and the free-to-spend segment; green text is for things you can
 //    tap and for success; amber is bills, estimates and anything unsure.
 
-import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Info } from 'lucide-react-native';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Info } from 'lucide-react-native';
 import React from 'react';
 import {
     AccessibilityInfo,
@@ -157,13 +157,18 @@ export function VNextWelcome({
     const example = welcomeExample(currencyCode);
     // The app says the week (lib/weeklySafeToSpend.ts), so the example does too: a week of the daily example.
     const weekExample = Math.round(example.amount * 7 * 100) / 100;
+    // Short phones (iPhone SE, 667 pt) can't fit the full card, heading, lead and footer at once:
+    // the card tightens and drops its daily line so the lead isn't cut off behind the footer.
+    const compact = useWindowDimensions().height < 700;
+    // Forward points the way the text reads: left in Arabic.
+    const Forward = useIsRtl() ? ArrowLeft : ArrowRight;
     return (
         <VFrame
             header={(
                 <View style={s.introHeader}>
                     <StashBrand />
                     <Pressable onPress={onOpenLocale} style={s.locale} accessibilityRole="button" accessibilityLabel="Language and currency">
-                        <Text translate={false} style={p.labelPrimary}>{localeLabel}</Text>
+                        <Text translate={false} style={[p.labelPrimary, s.chipText]} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>{localeLabel}</Text>
                         <ChevronDown size={14} color={textToken.secondary} />
                     </Pressable>
                 </View>
@@ -172,7 +177,7 @@ export function VNextWelcome({
                 <>
                     {devPicker}
                     <Rise delay={riseDelay(3)} style={s.footerStack}>
-                        <PlanButton title="Build my plan" onPress={onStart} trailing={<ArrowRight size={19} color={accent.onAccent} />} />
+                        <PlanButton title="Build my plan" onPress={onStart} trailing={<Forward size={19} color={accent.onAccent} />} />
                         <View style={s.reassureStack}>
                             <View style={s.reassureRow}>
                                 <Check size={16} color={accent.light} strokeWidth={2.6} />
@@ -197,8 +202,8 @@ export function VNextWelcome({
         >
             {/* A labelled example, not a picture of nothing: the promise is a number. It sits in a card,
                 centred in the room above the heading, so the screen reads as a preview of the product. */}
-            <Settle style={s.welcomeArt}>
-                <View style={[p.flowCard, s.exampleCard]} testID="vnext-welcome-card">
+            <Settle style={[s.welcomeArt, compact && s.welcomeArtCompact]}>
+                <View style={[p.flowCard, s.exampleCard, compact && s.exampleCardCompact]} testID="vnext-welcome-card">
                     <Text style={s.exampleCaption} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>An example</Text>
                     <PlanAmount
                         amount={weekExample}
@@ -209,9 +214,11 @@ export function VNextWelcome({
                         style={s.centered}
                         testID="vnext-welcome-example"
                     />
-                    <Text style={s.exampleUntil} translate={false} maxFontSizeMultiplier={LEAD_MAX_FONT_MULTIPLIER}>
-                        {tf('About {amount} a day', { '{amount}': formatMoney(example.amount, currencySymbol, language) })}
-                    </Text>
+                    {compact ? null : (
+                        <Text style={s.exampleUntil} translate={false} maxFontSizeMultiplier={LEAD_MAX_FONT_MULTIPLIER}>
+                            {tf('About {amount} a day', { '{amount}': formatMoney(example.amount, currencySymbol, language) })}
+                        </Text>
+                    )}
                 </View>
             </Settle>
             <View style={p.stack12}>
@@ -362,7 +369,8 @@ export function VNextMoney({
                         testID="vnext-balance"
                     />
                     <Pressable onPress={onOpenLocale} onLayout={measure(setChipWidth)} hitSlop={10} style={s.currencyChip} accessibilityRole="button" accessibilityLabel={tf('Change currency: {currency}', { '{currency}': currencyCode })}>
-                        <Text style={p.labelPrimary} translate={false}>{currencyCode}</Text>
+                        {/* A chip, not content: capped so it never competes with the amount it sits beside. */}
+                        <Text style={[p.labelPrimary, s.chipText]} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>{currencyCode}</Text>
                         <ChevronDown size={14} color={textToken.primary} />
                     </Pressable>
                 </Pressable>
@@ -646,13 +654,13 @@ export function VNextReveal({
                         {estimatedNames.length > 0 ? (
                             <View style={s.noteRow}>
                                 <Info size={16} color={AMBER_TEXT} />
-                                <Text style={[s.amberLine, p.rowFill]} translate={false} numberOfLines={2}>{tf('Includes estimated amounts: {names}', { '{names}': estimatedNames.join(', ') })}</Text>
+                                <Text style={[s.amberLine, p.rowFill]} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>{tf('Includes estimated amounts: {names}', { '{names}': estimatedNames.join(', ') })}</Text>
                             </View>
                         ) : null}
                         {undated.length > 0 ? (
                             <View style={s.noteRow} testID="vnext-undated-note">
                                 <Info size={16} color={AMBER_TEXT} />
-                                <Text style={[s.amberLine, p.rowFill]} translate={false} numberOfLines={2}>
+                                <Text style={[s.amberLine, p.rowFill]} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>
                                     {tf(undated.every((line) => line.count === 1)
                                         ? 'Counts {names} once, before {date} (no date set)'
                                         : 'Counts {names} before {date} (no date set)',
@@ -663,7 +671,7 @@ export function VNextReveal({
                         {uncertain ? (
                             <View style={s.noteRow}>
                                 <Info size={16} color={AMBER_TEXT} />
-                                <Text style={[s.amberLine, p.rowFill]} translate={false}>
+                                <Text style={[s.amberLine, p.rowFill]} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>
                                     {unknownNames.length > 0 && outcome.billsState === 'partial'
                                         ? tf('Not included yet: {names}. Add the amount when you know it.', { '{names}': unknownNames.join(', ') })
                                         : t('Bills aren’t included yet. Your plan is before them.')}
@@ -689,7 +697,7 @@ export function VNextReveal({
             )}
 
             <Pressable onPress={onHow} style={[s.howLink, s.centerSelf]} accessibilityRole="button" accessibilityLabel="How it's worked out">
-                <Text style={s.howText}>How it&apos;s worked out</Text>
+                <Text style={s.howText} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>How it&apos;s worked out</Text>
                 <HowChevron size={16} color={accent.light} />
             </Pressable>
         </VFrame>
@@ -745,12 +753,12 @@ export function VNextSaveSummary({ outcome, endDate, today, language, currencySy
                 <Text style={p.label} translate={false}>{unit}</Text>
             )}
             {week && outcome.kind === 'positive' ? (
-                <Text style={p.label} translate={false} testID="vnext-save-daily">
+                <Text style={p.label} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER} testID="vnext-save-daily">
                     {`${tf('About {amount} a day', { '{amount}': formatMoney(week.perDay, currencySymbol, language) })} · ${tf('until {date}', { '{date}': end })}`}
                 </Text>
             ) : null}
-            {typicalEstimateLines(outcome.lines).length > 0 ? <Text style={p.labelAmber}>Includes estimated bills</Text> : null}
-            {uncertain ? <Text style={p.labelAmber}>Before remaining bills</Text> : null}
+            {typicalEstimateLines(outcome.lines).length > 0 ? <Text style={p.labelAmber} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>Includes estimated bills</Text> : null}
+            {uncertain ? <Text style={p.labelAmber} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>Before remaining bills</Text> : null}
         </View>
     );
 }
@@ -796,7 +804,9 @@ const s = StyleSheet.create({
     footerStack: { gap: 6 },
     // The example card, centred vertically in the room above the heading.
     welcomeArt: { flexGrow: 1, justifyContent: 'center', paddingVertical: 16, minHeight: 200 },
+    welcomeArtCompact: { paddingVertical: 0, minHeight: 0 },
     exampleCard: { padding: 20, alignItems: 'center', gap: 6 },
+    exampleCardCompact: { paddingVertical: 12, gap: 2 },
     exampleCaption: { fontSize: 13, lineHeight: 18, fontWeight: '500', color: textToken.muted, textAlign: 'center' },
     exampleUntil: { fontSize: 15, lineHeight: 22, color: textToken.secondary, textAlign: 'center' },
     title: vnextStyles.title,
@@ -821,6 +831,8 @@ const s = StyleSheet.create({
     // ui/amountFit) and the minimum height (the 56pt line) are set where it is drawn, so the row
     // keeps one height whichever size the number needs.
     input: { flex: 1, minWidth: 0, alignSelf: 'stretch', fontFamily: moneyFont, fontSize: 56, color: textToken.bright },
+    // No fixed lineHeight: past the cap it would stretch the chip taller than its text.
+    chipText: { lineHeight: undefined },
     currencyChip: {
         flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36, paddingHorizontal: 12,
         borderRadius: 18, borderWidth: 1, borderColor: border.hairline,
@@ -841,8 +853,10 @@ const s = StyleSheet.create({
     untilLine: { fontSize: 17, lineHeight: 24, fontWeight: '600', color: textToken.primary },
     untilDays: { fontSize: 17, lineHeight: 24, fontWeight: '400', color: textToken.secondary },
     revealBar: { marginTop: 4 },
+    // Notes wrap in full (never clamped with "…"): their size is capped at 1.4× instead.
     noteRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center', gap: 8 },
     amberLine: { fontSize: 14, lineHeight: 20, color: AMBER_TEXT },
     howLink: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4 },
-    howText: { fontSize: 15, lineHeight: 22, fontWeight: '600', color: accent.light },
+    // No fixed lineHeight: past the font cap it would push the chevron off the text's line.
+    howText: { fontSize: 15, fontWeight: '600', color: accent.light },
 });

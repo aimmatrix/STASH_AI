@@ -10,7 +10,7 @@
 // in this app is a pushed screen that relies on a navigator header it does not
 // have. Back never clears an input; the flow owns the draft.
 
-import { ChevronLeft } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, {
@@ -25,6 +25,7 @@ import {
 } from '../../../../constants/designTokens';
 import { Pressable } from '../../../Pressable';
 import { tf } from './format';
+import { useIsRtl } from './useIsRtl';
 import { useReducedMotion } from './useReducedMotion';
 
 /** How long the bar for the step you just reached takes to fill. */
@@ -41,8 +42,12 @@ export interface StepHeaderProps {
 }
 
 export function StepHeader({ onBack, step, trailing }: StepHeaderProps) {
+    // RTL: Back sits on the right, pointing right, and the bars fill from the right
+    // (the app does not force-mirror, so the row does it here, as StageHeader does).
+    const isRtl = useIsRtl();
+    const Back = isRtl ? ChevronRight : ChevronLeft;
     return (
-        <View style={styles.row}>
+        <View style={[styles.row, isRtl && styles.reverse]}>
             <Pressable
                 style={styles.iconButton}
                 onPress={onBack}
@@ -50,17 +55,17 @@ export function StepHeader({ onBack, step, trailing }: StepHeaderProps) {
                 accessibilityRole="button"
                 accessibilityLabel="Back"
             >
-                <ChevronLeft size={20} color={textToken.primary} />
+                <Back size={20} color={textToken.primary} />
             </Pressable>
 
             {step ? (
                 <View
-                    style={styles.bars}
+                    style={[styles.bars, isRtl && styles.reverse]}
                     accessible
                     accessibilityLabel={tf('{step} of 3', { '{step}': String(step) })}
                 >
                     {[1, 2, 3].map((n) => (
-                        <Bar key={n} filled={n <= step} animate={n === step} />
+                        <Bar key={n} filled={n <= step} animate={n === step} rtl={isRtl} />
                     ))}
                 </View>
             ) : null}
@@ -75,7 +80,7 @@ export function StepHeader({ onBack, step, trailing }: StepHeaderProps) {
  * just arrived at fills left to right, so the header answers "did that count?"
  * without a number changing.
  */
-function Bar({ filled, animate }: { filled: boolean; animate: boolean }) {
+function Bar({ filled, animate, rtl }: { filled: boolean; animate: boolean; rtl: boolean }) {
     const reduceMotion = useReducedMotion();
     const grow = useSharedValue(filled && !animate ? 1 : 0);
 
@@ -88,7 +93,7 @@ function Bar({ filled, animate }: { filled: boolean; animate: boolean }) {
     const fillStyle = useAnimatedStyle(() => ({ width: grow.value * BAR_WIDTH }));
 
     return (
-        <View style={styles.bar}>
+        <View style={[styles.bar, rtl && styles.reverse]}>
             <Animated.View style={[styles.barFill, fillStyle]} />
         </View>
     );
@@ -111,6 +116,7 @@ const styles = StyleSheet.create({
         backgroundColor: surface.subtle,
     },
     bars: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    reverse: { flexDirection: 'row-reverse' },
     bar: {
         width: BAR_WIDTH,
         height: BAR_HEIGHT,

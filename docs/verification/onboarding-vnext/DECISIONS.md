@@ -115,3 +115,19 @@ Also from the final native pass:
 - Home card: title "Add what you've spent" so it no longer repeats the button; the free-scan count sits beside "Enter an expense instead".
 **Kept deliberately.** The Pro card on Home (workflow rule: eligible users' Pro CTA stays near the top), the Have a code? row on Save, and the existing heading copy (already translated in eight languages).
 **Verification.** tsc 0; eslint 0 errors; onboarding suites 1 423/1 423; full jest fails only `storeBilledI18n` (pre-existing on base). Native: iPhone 17 sim, screenshots `screenshots/clean-*.png`.
+
+## D17 — Small screen, largest text and Arabic pass on main (26 Oct)
+
+**Scope.** `main` at 73f30f51, which includes the calmer pass (D16) plus the later journey and statement-step work. Checked on a private iPhone SE (3rd gen, 375×667) simulator: at default text, at Accessibility XXXL, and with the device set to Arabic. Screenshots are in `screenshots/calm-checks/` (before/after pairs where something was fixed).
+**Fixed.**
+- Welcome on SE: the lead was cut in half behind the footer. On screens under 700 pt the example card tightens and drops its daily line.
+- Save at XXXL: the summary card and the pinned Log in row pushed every sign-in button off screen. Captions ("Not saved yet", the daily line, the estimate notes, Log in) are now capped at 1.4×. The heading, amount and buttons still scale.
+- Plan at XXXL: the estimate note was clamped with "…" so it lost its meaning. It is now unclamped and capped at 1.4×. The legend and "How it's worked out" are capped too. Fixed `lineHeight`s that kept scaling past the cap were removed, because they dropped the swatches and the chevron off their line.
+- How it's worked out at XXXL: the title filled the sheet and labels split mid-word ("Av/aila/ble"). The sheet title (shared `PlanSheet`) is capped at 1.8×, like the screen headings, and rows stack the label above the amount past 1.5×.
+- Money and Welcome at XXXL: the GBP and "EN · £" chips grew as large as the amount. Both are capped at 1.4×.
+- Arabic calendar: every weekday showed "ا", because each Arabic day name starts with "ال" and the code took the first letter. It now uses the locale's narrow weekday names, as MonthGrid does (regression test added).
+- Arabic: the Build my plan arrow now points left. The plan bar and legend mirror. Save's header (`StepHeader`, shared with the older flows) now puts Back on the right, pointing right, like `StageHeader`.
+**Not changed (flagged).**
+- Arabic paragraphs are left-aligned app-wide, because the app deliberately doesn't force RTL. Fixing that is a broader decision than these screens.
+- Back sometimes ignored its first tap on the simulator. With logging in place it never reproduced: every logged tap reached `stepBack` first time. The misses came right after a cold relaunch, a sheet closing or a code reload, so it is probably the dev build or simulator. Unconfirmed on a device.
+**Verification.** tsc 0; eslint 0 errors on changed files; onboarding suites 1 614/1 614; the new Arabic weekday test fails on the old code and passes on the fix.

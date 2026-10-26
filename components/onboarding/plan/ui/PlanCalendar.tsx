@@ -11,7 +11,6 @@ import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { accent, text as textToken, border, surface } from '../../../../constants/designTokens';
 import { hapticSelection } from '../../../../lib/haptics';
-import { translateUiString } from '../../../../lib/i18n/translationStore';
 import { habitCalendar } from '../../../../lib/plan/swipeV3';
 import { addDaysIso } from '../../../../lib/plan/planMath';
 import { Pressable } from '../../../Pressable';
@@ -60,15 +59,23 @@ export function PlanCalendar({ today, selected, maxDays, language, onPick }: {
         return Math.min(26, Math.max(6, Math.ceil(diff / 42) * 6));
     });
     const cells = habitCalendar(today, weeks);
+    // The locale's own narrow weekday names (as MonthGrid does). The first letter of the translated
+    // name was "ا" for every day in Arabic, where each name starts with "ال".
+    const locale = !language || language === 'en' ? 'en-GB' : language;
+    const weekdayInitials = WEEKDAYS.map((day, i) => ({
+        key: day,
+        // 22 June 2026 is a Monday: the grid stays Monday-first in every language.
+        label: new Intl.DateTimeFormat(locale, { weekday: 'narrow' }).format(new Date(2026, 5, 22 + i)),
+    }));
     const cellHeight = Math.max(48, 38 * Math.min(fontScale, CALENDAR_FONT_CAP));
     return (
         <View style={styles.wrap}>
             <View style={styles.card}>
                 <View style={styles.grid} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-                    {WEEKDAYS.map((day) => (
-                        <View key={day} style={styles.cell}>
+                    {weekdayInitials.map(({ key, label }) => (
+                        <View key={key} style={styles.cell}>
                             <Text style={styles.weekday} maxFontSizeMultiplier={CALENDAR_FONT_CAP} numberOfLines={1} translate={false}>
-                                {translateUiString(day).slice(0, 1)}
+                                {label}
                             </Text>
                         </View>
                     ))}

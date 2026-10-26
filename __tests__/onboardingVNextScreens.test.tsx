@@ -1182,4 +1182,18 @@ describe('Calendars match: the due-date sheet and the payday calendar draw days 
         const chosenToday = render(<PlanCalendar today={TODAY} selected={TODAY} maxDays={60} language="en" onPick={jest.fn()} />);
         expect(chosenToday.queryByTestId('plan-today-ring')).toBeNull();
     });
+
+    // Every Arabic day name starts with "ال", so the first letter of each was "ا": seven identical bars.
+    it('payday calendar: weekday initials are the locale\'s own narrow names, distinct in Arabic', () => {
+        // The row is hidden from screen readers (each day button says its whole date), so query it as such.
+        const HIDDEN = { includeHiddenElements: true };
+        const en = render(<PlanCalendar today={TODAY} selected={END} maxDays={60} language="en" onPick={jest.fn()} />);
+        expect(en.getAllByText('M', HIDDEN)).toHaveLength(1);
+        expect(en.getAllByText('T', HIDDEN)).toHaveLength(2);
+        expect(en.getAllByText('S', HIDDEN)).toHaveLength(2);
+        const ar = render(<PlanCalendar today={TODAY} selected={END} maxDays={60} language="ar" onPick={jest.fn()} />);
+        const initials = ['ن', 'ث', 'ر', 'خ', 'ج', 'س', 'ح'];
+        for (const initial of initials) expect(ar.getAllByText(initial, HIDDEN)).toHaveLength(1);
+        expect(ar.queryByText('ا', HIDDEN)).toBeNull();
+    });
 });
