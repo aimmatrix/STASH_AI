@@ -45,7 +45,7 @@ Re-check every row immediately before acting; these are dated observations.
 | R9 | Decide `eligible_after` (the policy start instant) and an initial `max_members` cap | Owner | enrollment |
 | R10 | Done 25 Oct: integrated with onboarding vNext; the start is automatic on the first Home visit (D15) and the journey was run end to end on a local stack (`docs/verification/stash-journey-2026-10-25/E2E.md`) | — | — |
 | R11 | Release-device test of the candidate binary/OTA (ota-safety.md) | Owner + tester | any client release |
-| R12 | Schedule `prune_access_pilot_evidence()` (daily is plenty) with the project's existing cron mechanism, so the 400-day email-hash retention stated in the privacy draft is actually met | Operator | enrollment |
+| R12 | Prepared 26 Oct: `20261026120000_schedule_access_pilot_prune.sql` schedules `prune_access_pilot_evidence()` daily (`50 3 * * *`, job `prune-access-pilot-evidence`) so the 400-day email-hash retention stated in the privacy draft is met. Done once that migration is applied (section 4 step 1) and the job shows in `cron.job` | Operator (apply) | enrollment |
 | R13 | Resolved by D15: there is no "Not now"; the start is automatic, and a failed start is retried | — | — |
 | R14 | Decide whether to switch the free weekly allowance of manual expenses on (D26), and its size (default 5, 1–20). The allowance paragraph in `LEGAL-DRAFTS.md` must be reviewed and on the Terms page, and a client build that reads `access_state().expired_allowance` must be live, before `expired_allowance_enabled` is set | Owner / counsel | switching the allowance on (it ships off) |
 
@@ -60,11 +60,12 @@ Each step is independently reversible and leaves everyone on today's behaviour u
    allowance of D26: two config columns, a ledger table, helper functions, two guards on `transactions`
    (`trg_access_allowance_row_guard`, `trg_access_allowance_undo`), and replacements of
    `enforce_core_access_transactions`, `access_state_for` and `access_pilot_report`; inert while
-   `expired_allowance_enabled` is false). (Onboarding vNext's optional
+   `expired_allowance_enabled` is false) → `20261026120000_schedule_access_pilot_prune.sql` (R12: daily pg_cron
+   job `prune-access-pilot-evidence` at 03:50 UTC; needs only `20261023120000`). (Onboarding vNext's optional
    `20261023130000_weekly_plans_vnext_fields.sql` is independent of these.)
    To shorten the free period later: one config update setting `grant_hours` (whole days, 3–30) AND a new
    `policy_version` together; grants already running keep their end.
-   Before: confirm none of the four names exists in `supabase_migrations.schema_migrations`.
+   Before: confirm none of the five names exists in `supabase_migrations.schema_migrations`.
    After: `access_pilot_config` has one row with enrollment, enforcement, experiment and the allowance off; `access_pilot_members`
    and `access_grants` are empty; a legacy account's insert into `transactions` still succeeds; `access_state()` for
    any account answers `enrollment_closed` and carries `expired_allowance` with `enabled: false`. The migrations add triggers to `profiles`, `transactions` and ~20 core
