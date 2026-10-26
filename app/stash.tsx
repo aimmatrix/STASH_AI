@@ -28,6 +28,7 @@ import { Text } from '../components/Text';
 import { canShowStash3D, StashScene, type StashSceneHandle, type StashSceneEvent } from '../components/stashPet/StashScene';
 import { useStashBot, type BotSay } from '../hooks/useStashBot';
 import { useStashPet } from '../hooks/useStashPet';
+import { useWideLayout } from '../hooks/useWideLayout';
 import { useProStatus } from '../context/ProStatusContext';
 import { canUseStashBot } from '../lib/stashBot/access';
 import { STASH_PET_DEMO } from '../lib/stashPet/demoServer';
@@ -157,6 +158,8 @@ function StashScreenContent() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { width, height } = useWindowDimensions();
+    // An unfolded foldable or an iPad: Stash Bot gets the left half, the tabs the right half.
+    const wide = useWideLayout();
     const { state, previous, loading, error, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf, refresh, goals, claimGoal, refreshGoals } = useStashPet();
     const { viewerIsPro, openPaywall } = useProStatus();
     const isPro = viewerIsPro || STASH_PET_DEMO;
@@ -533,9 +536,12 @@ function StashScreenContent() {
     const topHabit = lines[0];
     const ml = asleep ? { tag: t('Asleep'), text: t('Shh… Stash Bot is asleep. Tap it to wake it up.'), tone: 'ok' as const } : battLine;
     const grow = state ? nextStage(state.lifetime) : null;
+    // Wide: the left half (the fold on a foldable) holds Stash Bot, the right half the tabs.
+    const stageW = Math.floor(width / 2);
+    const listW = wide ? width - stageW - insets.right : width;
     // Tiles fill the row edge to edge: n columns share the width less the (n - 1) gaps of styles.grid.
     const gutter = 20;
-    const colW = (n: number) => Math.floor((width - gutter * 2 - GRID_GAP * (n - 1)) / n);
+    const colW = (n: number) => Math.floor((listW - gutter * 2 - GRID_GAP * (n - 1)) / n);
     const wearW = colW(2);
     const faceW = colW(3);
     const swatchW = colW(4);
@@ -697,9 +703,48 @@ function StashScreenContent() {
     const gymNote = workingOut ? t('Workout in progress…') : gymBlock === 'limit' || gymBlock === 'done' ? t('Done for today. Come back tomorrow.') : gymBlock === 'baby' ? t('Stash Bot needs arms first. They grow at 300 Stash Bucks.') : gymBlock === 'charge' ? t('Log today’s spending') : newWorkoutRules ? t('Daily consistency counts more than extra sessions.') : body.round > 0 ? t('Works off some of the eating out') : t('Keeps Stash Bot strong');
     const gymOff = busy || workingOut || !!sizeReveal || !!gymBlock;
 
+    // The name and growth line, and Stash Bot's speech bubble: under the tabs on a phone,
+    // under Stash Bot on a wide screen.
+    const growthLine = state ? (
+        <View style={styles.growth}>
+            {/* Messages take this line's place for a moment: it never scrolls, so a message
+                can't land on Stash Bot or on a button. It keeps the line's height, so nothing jumps. */}
+            {note ? (
+                <View style={[styles.growthToast, { minHeight: growthH }]} accessibilityLiveRegion="polite">
+                    <Text style={styles.growthToastText} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{note}</Text>
+                </View>
+            ) : (
+                <View style={styles.growthInner} onLayout={(e) => setGrowthH(e.nativeEvent.layout.height)}>
+                    <View style={styles.growthTop}>
+                        <View style={styles.nameRow}>
+                            <Text style={styles.petName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>Stash Bot</Text>
+                            <Text style={styles.stageName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{t(STAGE_NAMES[stage])}</Text>
+                        </View>
+                        <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{n} Stash Bucks to {stage}'), { '{n}': pts(Math.max(0, grow.at - state.lifetime)), '{stage}': t(STAGE_NAMES[grow.stage]) }) : t('Fully grown')}</Text>
+                    </View>
+                    <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round((grow?.progress ?? 1) * 100) }}>
+                        <View style={[styles.trackFill, { width: `${(grow?.progress ?? 1) * 100}%` }]} />
+                    </View>
+                </View>
+            )}
+        </View>
+    ) : null;
+    const bubble = bot.soul ? (
+        <View style={styles.bubble} accessible accessibilityLabel={`${t('Stash Bot says')}: ${sayText ?? ''}. ${bot.feelings ? moodName(bot.feelings.mood) : ''}`}>
+            <Text style={[styles.bubbleText, !sayText && { color: C.muted }]} translate={false}>{sayText ?? '…'}</Text>
+            <View style={styles.bubbleMeta}>
+                <Text style={styles.bubbleWho} numberOfLines={1} translate={false}>{bot.thinking ? t('Thinking…') : `${personalityName(bot.soul)}${bot.feelings && bot.soul.voice !== 'forming' ? ` · ${moodName(bot.feelings.mood)}` : ''}`}</Text>
+                <View style={styles.hearts}>
+                    {[0, 1, 2, 3, 4].map((i) => <Heart key={i} size={13} color={C.red} fill={i < Math.round((bot.feelings?.love ?? 50) / 20) ? C.red : 'transparent'} strokeWidth={2} />)}
+                </View>
+            </View>
+        </View>
+    ) : null;
+
     return (
-        <View style={styles.screen}>
-            <View style={{ height: sceneH + insets.top }}>
+        <View style={[styles.screen, wide && styles.screenWide]}>
+            <View style={wide ? { width: stageW } : { height: sceneH + insets.top }} testID="stash-stage">
+              <View style={wide ? styles.sceneWide : StyleSheet.absoluteFill}>
                 <StashScene
                     ref={scene}
                     body={body}
@@ -715,7 +760,7 @@ function StashScreenContent() {
                     style={StyleSheet.absoluteFill}
                     accessibilityLabel={fillTokens(t('Stash Bot, your pet. {stage}.'), { '{stage}': t(dead ? 'Shut down' : STAGE_NAMES[stage]) })}
                 />
-                <View style={[styles.hud, { top: insets.top + 4 }]} pointerEvents="box-none">
+                <View style={[styles.hud, { top: insets.top + 4 }, wide && { left: 12 + insets.left }]} pointerEvents="box-none">
                     <Pressable onPress={() => router.back()} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={t('Back')} hitSlop={6}>
                         <ChevronLeft size={24} color={C.text} />
                     </Pressable>
@@ -730,9 +775,16 @@ function StashScreenContent() {
                     </View>
                 </View>
                 {/* Nothing else sits on the scene: Stash walks, jumps and runs all over it. */}
+              </View>
+              {wide && state && !dead ? (
+                  <View style={[styles.stageFoot, { paddingLeft: insets.left, paddingBottom: Math.max(insets.bottom, 16) }]}>
+                      {tab === 'today' && bubble ? <View style={styles.stageBubble}>{bubble}</View> : null}
+                      {growthLine}
+                  </View>
+              ) : null}
             </View>
 
-            <View style={styles.panel}>
+            <View style={[styles.panel, wide && [styles.panelWide, { paddingTop: insets.top, paddingRight: insets.right }]]} testID="stash-panel">
                 {!state && loading ? (
                     <View style={styles.center}><ActivityIndicator color={C.mint} /></View>
                 ) : !state ? (
@@ -776,28 +828,7 @@ function StashScreenContent() {
                     </ScrollView>
                 ) : (
                     <>
-                        <View style={styles.growth}>
-                            {/* Messages take this line's place for a moment: it never scrolls, so a message
-                                can't land on Stash Bot or on a button. It keeps the line's height, so nothing jumps. */}
-                            {note ? (
-                                <View style={[styles.growthToast, { minHeight: growthH }]} accessibilityLiveRegion="polite">
-                                    <Text style={styles.growthToastText} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{note}</Text>
-                                </View>
-                            ) : (
-                                <View style={styles.growthInner} onLayout={(e) => setGrowthH(e.nativeEvent.layout.height)}>
-                                    <View style={styles.growthTop}>
-                                        <View style={styles.nameRow}>
-                                            <Text style={styles.petName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>Stash Bot</Text>
-                                            <Text style={styles.stageName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{t(STAGE_NAMES[stage])}</Text>
-                                        </View>
-                                        <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{n} Stash Bucks to {stage}'), { '{n}': pts(Math.max(0, grow.at - state.lifetime)), '{stage}': t(STAGE_NAMES[grow.stage]) }) : t('Fully grown')}</Text>
-                                    </View>
-                                    <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round((grow?.progress ?? 1) * 100) }}>
-                                        <View style={[styles.trackFill, { width: `${(grow?.progress ?? 1) * 100}%` }]} />
-                                    </View>
-                                </View>
-                            )}
-                        </View>
+                        {wide ? null : growthLine}
                         <View style={styles.segment} accessibilityRole="tablist">
                             {TABS.map((tb) => (
                                 <Pressable key={tb.id} onPress={() => openTab(tb.id)} style={[styles.segmentBtn, tab === tb.id && styles.segmentOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === tb.id }} ph-label={`stash.tab.${tb.id}`}>
@@ -819,17 +850,7 @@ function StashScreenContent() {
                         <ScrollView key={tab === 'dress' ? cat : 'today'} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
                             {tab === 'today' ? (
                                 <>
-                                    {bot.soul ? (
-                                        <View style={styles.bubble} accessible accessibilityLabel={`${t('Stash Bot says')}: ${sayText ?? ''}. ${bot.feelings ? moodName(bot.feelings.mood) : ''}`}>
-                                            <Text style={[styles.bubbleText, !sayText && { color: C.muted }]} translate={false}>{sayText ?? '…'}</Text>
-                                            <View style={styles.bubbleMeta}>
-                                                <Text style={styles.bubbleWho} numberOfLines={1} translate={false}>{bot.thinking ? t('Thinking…') : `${personalityName(bot.soul)}${bot.feelings && bot.soul.voice !== 'forming' ? ` · ${moodName(bot.feelings.mood)}` : ''}`}</Text>
-                                                <View style={styles.hearts}>
-                                                    {[0, 1, 2, 3, 4].map((i) => <Heart key={i} size={13} color={C.red} fill={i < Math.round((bot.feelings?.love ?? 50) / 20) ? C.red : 'transparent'} strokeWidth={2} />)}
-                                                </View>
-                                            </View>
-                                        </View>
-                                    ) : null}
+                                    {wide ? null : bubble}
                                     {ml ? (
                                         <View style={styles.statusRow} accessible accessibilityLabel={`${fillTokens(t('Battery: {state}'), { '{state}': batteryLabel(life, state.daysSinceLog) })}. ${ml.text}`}>
                                             <Battery level={batteryLevel(life, state.daysSinceLog)} />
@@ -993,6 +1014,11 @@ function StashScreenContent() {
 
 const styles = StyleSheet.create({
     screen: { flex: 1, backgroundColor: C.bg },
+    screenWide: { flexDirection: 'row' },
+    sceneWide: { flex: 1 },
+    stageFoot: { gap: 12, paddingTop: 8 },
+    stageBubble: { paddingHorizontal: 20 },
+    panelWide: { borderLeftWidth: 1, borderLeftColor: C.line },
     hud: { position: 'absolute', left: 12, right: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     hudRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     iconBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,18,32,0.6)', borderWidth: 1, borderColor: C.line },
