@@ -11,15 +11,16 @@
  */
 
 export type PlanScreen =
-    'welcome' | 'money' | 'date' | 'spend' | 'payments' | 'budget' | 'reveal' | 'save' | 'swipe' | 'extras' | 'currency';
+    'welcome' | 'money' | 'date' | 'spend' | 'payments' | 'budget' | 'reveal' | 'save' | 'swipe' | 'extras' | 'currency' | 'statement';
 
 /**
  * Canonical order: analytics `index` and the draft whitelist. payments/budget
  * are optional detours reached from reveal. 'swipe' and 'extras' (the dormant
- * swipe variant) are APPENDED so every existing index stays where it was.
+ * swipe variant) and 'statement' (vNext's optional upload step) are APPENDED
+ * so every existing index stays where it was.
  */
 export const PLAN_SCREEN_ORDER: readonly PlanScreen[] =
-    ['welcome', 'money', 'date', 'spend', 'reveal', 'payments', 'budget', 'save', 'swipe', 'extras', 'currency'];
+    ['welcome', 'money', 'date', 'spend', 'reveal', 'payments', 'budget', 'save', 'swipe', 'extras', 'currency', 'statement'];
 
 export type PlanSpendSource = 'scan' | 'typed';
 

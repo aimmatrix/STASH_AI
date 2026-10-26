@@ -19,6 +19,8 @@ const OWNERS = [
     'components/access/AccessPriceBlock.tsx',
     'app/access/recap.tsx',
     'components/ExpenseEntry.tsx',
+    'components/onboarding/plan/screens/VNextStatementScreen.tsx',
+    'components/onboarding/plan/PlanOnboardingFlow.tsx',
 ];
 const rendered = OWNERS.map((f) => readFileSync(join(__dirname, '..', f), 'utf8')).join('\n');
 const literal = (s: string) => rendered.includes(`'${s}'`) || rendered.includes(`"${s}"`) || rendered.includes(`>${s}<`);

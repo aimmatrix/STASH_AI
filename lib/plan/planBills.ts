@@ -513,7 +513,7 @@ export function isBillsAnswer(value: unknown): value is BillsAnswer {
 }
 
 /** The screens a vNext draft can be on. */
-export const VNEXT_SCREENS = ['welcome', 'money', 'date', 'payments', 'reveal', 'save'] as const;
+export const VNEXT_SCREENS = ['welcome', 'money', 'date', 'statement', 'payments', 'reveal', 'save'] as const;
 
 /**
  * Where Back goes from each vNext screen. The header's Back and Android's
@@ -524,7 +524,8 @@ export function vnextBackScreen(screen: PlanScreen): PlanScreen | null {
     switch (screen) {
         case 'money': return 'welcome';
         case 'date': return 'money';
-        case 'payments': return 'date';
+        case 'statement': return 'date';
+        case 'payments': return 'statement';
         case 'reveal': return 'payments';
         case 'save': return 'reveal';
         default: return null;

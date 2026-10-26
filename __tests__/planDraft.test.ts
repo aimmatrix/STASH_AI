@@ -322,7 +322,7 @@ describe('swipe variant fields', () => {
 
     it('the variant screens come after every live screen in the analytics order', () => {
         expect(PLAN_SCREEN_ORDER.slice(0, 8)).toEqual(['welcome', 'money', 'date', 'spend', 'reveal', 'payments', 'budget', 'save']);
-        expect(PLAN_SCREEN_ORDER.slice(8)).toEqual(['swipe', 'extras', 'currency']);
+        expect(PLAN_SCREEN_ORDER.slice(8)).toEqual(['swipe', 'extras', 'currency', 'statement']);
     });
 
     it('resumes at the date step when the variant is not (or no longer) on', async () => {

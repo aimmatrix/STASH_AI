@@ -91,3 +91,21 @@ export function StashBotFace({ size = 76, body = false }: { size?: number; body?
         </Svg>
     );
 }
+
+/**
+ * The tab-dock mark: just the bot's face, flat, at tab-icon size (owner, 26 Oct: the
+ * standing bot with its ring and glow was too much). Helmet, dark screen, two green
+ * eyes and the antenna light — no body, ears, cheeks, gloss or glow.
+ */
+export function StashBotMark({ size = 28 }: { size?: number }) {
+    return (
+        <Svg width={size} height={size} viewBox="0 0 32 32" accessible={false} importantForAccessibility="no-hide-descendants">
+            <Line x1="16" y1="8" x2="16" y2="4.6" stroke="#CBD5E1" strokeWidth={1.8} strokeLinecap="round" />
+            <Circle cx="16" cy="3.6" r="1.9" fill={LED} />
+            <Rect x="4" y="8" width="24" height="20" rx="7.5" fill="#E2E8F0" />
+            <Rect x="7.5" y="12" width="17" height="12.5" rx="5" fill="#0B1220" />
+            <Circle cx="12.6" cy="17.6" r="2.1" fill={LED} />
+            <Circle cx="19.4" cy="17.6" r="2.1" fill={LED} />
+        </Svg>
+    );
+}

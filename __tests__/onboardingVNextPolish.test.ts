@@ -89,7 +89,8 @@ describe('vnextBackScreen', () => {
     it('walks the journey backwards and leaves Welcome to the system', () => {
         expect(vnextBackScreen('save')).toBe('reveal');
         expect(vnextBackScreen('reveal')).toBe('payments');
-        expect(vnextBackScreen('payments')).toBe('date');
+        expect(vnextBackScreen('payments')).toBe('statement');
+        expect(vnextBackScreen('statement')).toBe('date');
         expect(vnextBackScreen('date')).toBe('money');
         expect(vnextBackScreen('money')).toBe('welcome');
         expect(vnextBackScreen('welcome')).toBeNull();

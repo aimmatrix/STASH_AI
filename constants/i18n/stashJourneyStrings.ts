@@ -2,11 +2,13 @@
 //
 // Copy for the 25 Oct 2026 journey design pass (the "Stash 14-day journey" canvas): the
 // weekly number on the onboarding reveal, the one-line ending-soon strip on Home, the
-// recap's comparison with the person's own plan, and the expense form's one locked link.
+// recap's comparison with the person's own plan, and the expense form's one locked link;
+// and (26 Oct) the optional "Got a bank statement?" onboarding step.
 //
 // Owning surfaces: components/onboarding/plan/screens/VNextScreens.tsx,
 // components/access/AccessStatusBanner.tsx, components/access/AccessPriceBlock.tsx,
-// app/access/recap.tsx and components/ExpenseEntry.tsx.
+// app/access/recap.tsx, components/ExpenseEntry.tsx and
+// components/onboarding/plan/screens/VNextStatementScreen.tsx (+ its message in PlanOnboardingFlow.tsx).
 //
 // English-source-keyed like every other module (see autoStrings.ts for the merge
 // order); only NEW sources, never a generic one. {placeholders} stay verbatim and
@@ -28,6 +30,13 @@ export const STASH_JOURNEY_UI_STRINGS = [
     'Days you logged spending',
     '{count} of {total}',
     'Scan or speak it with Pro',
+    'Upload one and we’ll find your rent, bills and subscriptions. You check them before anything counts.',
+    'PDF or CSV from your banking app',
+    'Your first one is free',
+    'No bank login needed',
+    'Upload a statement',
+    'Later, I’ll add bills myself',
+    'We couldn’t use that statement. You can add your bills yourself next.',
 ] as const;
 
 export const STASH_JOURNEY_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
@@ -42,6 +51,13 @@ export const STASH_JOURNEY_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         'Days you logged spending': 'أيام سجّلت فيها مصاريف',
         '{count} of {total}': '{count} من {total}',
         'Scan or speak it with Pro': 'امسحها ضوئيًا أو قلها بصوتك مع Pro',
+        'Upload one and we’ll find your rent, bills and subscriptions. You check them before anything counts.': 'ارفعه وسنجد إيجارك وفواتيرك واشتراكاتك. أنت تراجعها قبل أن يُحتسب أي شيء.',
+        'PDF or CSV from your banking app': 'PDF أو CSV من تطبيق بنكك',
+        'Your first one is free': 'الأول مجاني',
+        'No bank login needed': 'لا حاجة لتسجيل الدخول إلى البنك',
+        'Upload a statement': 'ارفع كشف حساب',
+        'Later, I’ll add bills myself': 'لاحقًا، سأضيف الفواتير بنفسي',
+        'We couldn’t use that statement. You can add your bills yourself next.': 'لم نتمكن من استخدام هذا الكشف. يمكنك إضافة فواتيرك بنفسك في الخطوة التالية.',
     },
     de: {
         'Estimated weekly spending': 'Geschätzte Ausgaben pro Woche',
@@ -54,6 +70,13 @@ export const STASH_JOURNEY_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         'Days you logged spending': 'Tage mit erfassten Ausgaben',
         '{count} of {total}': '{count} von {total}',
         'Scan or speak it with Pro': 'Mit Pro scannen oder einsprechen',
+        'Upload one and we’ll find your rent, bills and subscriptions. You check them before anything counts.': 'Lade ihn hoch und wir finden deine Miete, Rechnungen und Abos. Du prüfst alles, bevor etwas zählt.',
+        'PDF or CSV from your banking app': 'PDF oder CSV aus deiner Banking-App',
+        'Your first one is free': 'Der erste ist kostenlos',
+        'No bank login needed': 'Kein Bank-Login nötig',
+        'Upload a statement': 'Kontoauszug hochladen',
+        'Later, I’ll add bills myself': 'Später, ich trage Rechnungen selbst ein',
+        'We couldn’t use that statement. You can add your bills yourself next.': 'Wir konnten diesen Kontoauszug nicht verwenden. Du kannst deine Rechnungen im nächsten Schritt selbst eintragen.',
     },
     es: {
         'Estimated weekly spending': 'Gasto semanal estimado',
@@ -66,6 +89,13 @@ export const STASH_JOURNEY_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         'Days you logged spending': 'Días con gastos registrados',
         '{count} of {total}': '{count} de {total}',
         'Scan or speak it with Pro': 'Escanéalo o díctalo con Pro',
+        'Upload one and we’ll find your rent, bills and subscriptions. You check them before anything counts.': 'Súbelo y encontraremos tu alquiler, facturas y suscripciones. Tú los revisas antes de que cuente nada.',
+        'PDF or CSV from your banking app': 'PDF o CSV de tu app del banco',
+        'Your first one is free': 'El primero es gratis',
+        'No bank login needed': 'Sin iniciar sesión en tu banco',
+        'Upload a statement': 'Subir un extracto',
+        'Later, I’ll add bills myself': 'Más tarde, añadiré las facturas yo',
+        'We couldn’t use that statement. You can add your bills yourself next.': 'No pudimos usar ese extracto. Puedes añadir tus facturas tú en el siguiente paso.',
     },
     fr: {
         'Estimated weekly spending': 'Dépenses hebdomadaires estimées',
@@ -78,6 +108,13 @@ export const STASH_JOURNEY_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         'Days you logged spending': 'Jours avec des dépenses enregistrées',
         '{count} of {total}': '{count} sur {total}',
         'Scan or speak it with Pro': 'Scanne-la ou dicte-la avec Pro',
+        'Upload one and we’ll find your rent, bills and subscriptions. You check them before anything counts.': 'Importe-le et on trouvera ton loyer, tes factures et tes abonnements. Tu vérifies tout avant que ça compte.',
+        'PDF or CSV from your banking app': 'PDF ou CSV depuis ton appli bancaire',
+        'Your first one is free': 'Le premier est gratuit',
+        'No bank login needed': 'Pas besoin de te connecter à ta banque',
+        'Upload a statement': 'Importer un relevé',
+        'Later, I’ll add bills myself': 'Plus tard, j’ajouterai mes factures',
+        'We couldn’t use that statement. You can add your bills yourself next.': 'Impossible d’utiliser ce relevé. Tu pourras ajouter tes factures toi-même à l’étape suivante.',
     },
     it: {
         'Estimated weekly spending': 'Spesa settimanale stimata',
@@ -90,6 +127,13 @@ export const STASH_JOURNEY_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         'Days you logged spending': 'Giorni con spese registrate',
         '{count} of {total}': '{count} su {total}',
         'Scan or speak it with Pro': 'Scansionala o dettala con Pro',
+        'Upload one and we’ll find your rent, bills and subscriptions. You check them before anything counts.': 'Caricalo e troveremo affitto, bollette e abbonamenti. Li controlli tu prima che contino.',
+        'PDF or CSV from your banking app': 'PDF o CSV dalla tua app bancaria',
+        'Your first one is free': 'Il primo è gratis',
+        'No bank login needed': 'Nessun accesso alla banca',
+        'Upload a statement': 'Carica un estratto conto',
+        'Later, I’ll add bills myself': 'Più tardi, aggiungo io le bollette',
+        'We couldn’t use that statement. You can add your bills yourself next.': 'Non siamo riusciti a usare quell’estratto conto. Puoi aggiungere tu le bollette al prossimo passo.',
     },
     nl: {
         'Estimated weekly spending': 'Geschatte uitgaven per week',
@@ -102,6 +146,13 @@ export const STASH_JOURNEY_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         'Days you logged spending': 'Dagen met vastgelegde uitgaven',
         '{count} of {total}': '{count} van {total}',
         'Scan or speak it with Pro': 'Scan of spreek het in met Pro',
+        'Upload one and we’ll find your rent, bills and subscriptions. You check them before anything counts.': 'Upload het en we vinden je huur, rekeningen en abonnementen. Jij controleert ze voordat er iets meetelt.',
+        'PDF or CSV from your banking app': 'PDF of CSV uit je bankapp',
+        'Your first one is free': 'De eerste is gratis',
+        'No bank login needed': 'Geen bank-login nodig',
+        'Upload a statement': 'Afschrift uploaden',
+        'Later, I’ll add bills myself': 'Later, ik voeg rekeningen zelf toe',
+        'We couldn’t use that statement. You can add your bills yourself next.': 'We konden dat afschrift niet gebruiken. Je kunt je rekeningen in de volgende stap zelf toevoegen.',
     },
     tr: {
         'Estimated weekly spending': 'Tahmini haftalık harcama',
@@ -114,5 +165,12 @@ export const STASH_JOURNEY_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
         'Days you logged spending': 'Harcama kaydettiğin günler',
         '{count} of {total}': '{count} / {total}',
         'Scan or speak it with Pro': 'Pro ile tara veya sesle söyle',
+        'Upload one and we’ll find your rent, bills and subscriptions. You check them before anything counts.': 'Yükle, kiranı, faturalarını ve aboneliklerini bulalım. Bir şey sayılmadan önce sen kontrol edersin.',
+        'PDF or CSV from your banking app': 'Banka uygulamandan PDF veya CSV',
+        'Your first one is free': 'İlki ücretsiz',
+        'No bank login needed': 'Banka girişi gerekmez',
+        'Upload a statement': 'Ekstre yükle',
+        'Later, I’ll add bills myself': 'Sonra, faturaları kendim eklerim',
+        'We couldn’t use that statement. You can add your bills yourself next.': 'Bu ekstreyi kullanamadık. Faturalarını bir sonraki adımda kendin ekleyebilirsin.',
     },
 };

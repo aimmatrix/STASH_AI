@@ -58,6 +58,7 @@ import { markExistingAccountNotice } from '../../../lib/plan/existingAccountNoti
 import { updateFirstUse } from '../../../lib/plan/firstUse';
 import { SUPPORTED_CURRENCIES } from '../../../constants/Currencies';
 import { HABIT_CARDS, HABIT_SCREEN_ORDER, habitCount, habitRows, isHabitDraft, retuneHabits, syncHabitPayments } from '../../../lib/plan/swipeV3';
+import { VNextStatementScreen } from './screens/VNextStatementScreen';
 import { HabitCardsScreen, SwipeIntroScreen, SwipeCurrencyScreen, SwipeBalanceScreen, SwipePaydayScreen, SwipePlanScreen } from './screens/SwipeV3Screens';
 import { detectDefaultCurrency } from '../../../lib/regionDetector';
 import { isSupportedLanguage } from '../../../constants/i18n/languages';
@@ -777,6 +778,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 bills,
                 billsAnswer: bills.length ? 'listed' : draft.billsAnswer ?? null,
                 statement: { fileName: scanResult.fileName, fileCount: scanFileCount, addedCount: found.length },
+                // From the statement step, land on the bills list so the person sees what was added.
+                ...(draft.screen === 'statement' ? { screen: 'payments' as const } : {}),
                 ...(useClosingBalance && scanResult.closingBalance ? {
                     balanceText: String(scanResult.closingBalance.amount),
                     // As of the statement's last day (local noon), when the statement says.
@@ -1357,7 +1360,17 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     onPick={(iso) => patch({ endDate: iso, dateMode: 'date', dateAnswered: true })}
                     onPlanPeriod={() => patch({ endDate: targetEndDate(today), dateMode: 'target', dateAnswered: true })}
                     onBack={stepBack}
-                    onNext={() => goTo('payments')}
+                    onNext={() => goTo('statement')}
+                />
+            ) : null}
+            {vnext && vOutcome && draft.screen === 'statement' ? (
+                <VNextStatementScreen
+                    onUpload={() => void runScan()}
+                    onLater={() => goTo('payments')}
+                    message={scanBusyMessage || statementState === 'empty' || statementState === 'failed'
+                        ? t('We couldn’t use that statement. You can add your bills yourself next.')
+                        : null}
+                    onBack={stepBack}
                 />
             ) : null}
             {vnext && vOutcome && draft.screen === 'payments' ? (

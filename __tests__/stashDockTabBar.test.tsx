@@ -13,7 +13,7 @@ jest.mock('../lib/stashPet/demoServer', () => ({ STASH_PET_DEMO: false }));
 jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (s: string) => s }));
 jest.mock('../components/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('../components/Pressable', () => ({ Pressable: require('react-native').Pressable }));
-jest.mock('../components/stashBot/StashBotFace', () => ({ StashBotFace: () => null }));
+jest.mock('../components/stashBot/StashBotFace', () => ({ StashBotFace: () => null, StashBotMark: () => null }));
 
 const NAMES = ['index', 'goals', 'calendar', 'chat', 'spending', 'profile', 'audit'];
 const TITLES: Record<string, string> = { index: 'Dashboard', goals: 'Goals', chat: 'Chat', profile: 'Profile' };

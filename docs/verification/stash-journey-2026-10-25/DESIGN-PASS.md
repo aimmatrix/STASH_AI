@@ -55,3 +55,17 @@ Checks: `tsc` clean; ESLint 0 errors on the changed files; full Jest 1,108 suite
 - A plan saved mid-week on an account that already logged spend that week counts that spend in its first week.
 - Local QA: new local-only account `qa+e2e4@stash.test` (login in `~/.stash-qa/sbl-1025/test-user-e2e4.json`),
   signed in on `STASH-vnext SE`; the e2e2/e2e3 grants were moved to ending soon and back.
+
+## 26 Oct follow-up: calmer Stash Bot, optional statement step
+
+Canvas: claude.ai/artifact/6pBPKPsogSnSc82FUN5TbW (now vs three dock options, Home, the statement step, bills after an upload).
+
+- **Dock bot (option A):** the standing bot (body, arms, glowing ring, cheeks, 70pt, rising over Home) is replaced by
+  `StashBotMark` — just the face, flat, 28pt, inside the dock with a "Stash" label like every tab.
+  Screenshot: `screenshots/bot-01-dock-face.png` (dev `EXPO_PUBLIC_STASH_PET_DEMO=1`, since the bot is Pro-only).
+- **"Got a bank statement?" (vNext, after the date):** one filled button "Upload a statement" (the same pre-account
+  statement scan as the bills list's row; its review sheet adds the bills and lands on the bills list) and a quiet
+  "Later, I'll add bills myself" that goes straight to the bills list, where "Find bills from a statement" stays.
+  Screenshots: `statement-01-step.png`, `statement-02-later-bills.png`. Picker opens; cancelling shows no error.
+- 7 new strings in `constants/i18n/stashJourneyStrings.ts` (first-pass translations; "Got a bank statement?" already
+  existed in onboardingStatementStrings). vNext screen indices shift by one from `payments` on (vNext is unshipped).

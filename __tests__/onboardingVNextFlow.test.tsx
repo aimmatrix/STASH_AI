@@ -199,6 +199,9 @@ describe('(b) the journey', () => {
         // One number, once: no "before bills" preview before the plan.
         expect(ui.queryByText(/Before bills: about/)).toBeNull();
         fireEvent.press(ui.getByText('Add upcoming bills'));
+        // The optional statement step: "Later" goes straight to the bills list.
+        await waitFor(() => expect(ui.getByText('Got a bank statement?')).toBeTruthy());
+        fireEvent.press(ui.getByText('Later, I’ll add bills myself'));
 
         // Bills: "Nothing due" is a choice in the list, and "See my plan" is always live.
         const end = formatDayMonth(addDaysIso(TODAY, 28), 'en');
@@ -420,7 +423,7 @@ describe('(e) Android hardware Back', () => {
         await seedVNext('reveal');
         const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
         await waitFor(() => expect(ui.getByText('You can spend')).toBeTruthy());
-        for (const expected of ['payments', 'date', 'money', 'welcome'] as const) {
+        for (const expected of ['payments', 'statement', 'date', 'money', 'welcome'] as const) {
             let handled: boolean | null | undefined;
             await act(async () => { handled = press(); await new Promise((r) => setTimeout(r, 30)); });
             expect(handled).toBe(true);
@@ -471,6 +474,9 @@ describe('time to plan', () => {
         fireEvent.press(ui.getByTestId('vnext-date-unknown'));
         await flush();
         fireEvent.press(ui.getByText('Add upcoming bills'));
+        // The optional statement step: "Later" goes straight to the bills list.
+        await waitFor(() => expect(ui.getByText('Got a bank statement?')).toBeTruthy());
+        fireEvent.press(ui.getByText('Later, I’ll add bills myself'));
         await waitFor(() => expect(ui.getByTestId('vnext-nothing-due')).toBeTruthy());
         fireEvent.press(ui.getByTestId('vnext-nothing-due'));
         await flush();
@@ -492,6 +498,28 @@ describe('time to plan', () => {
 describe('statement bills', () => {
     const due = addDaysIso(TODAY, 4);
     const row = (id: string, name: string, amount: number) => ({ id, name, merchant: name, amount, due, kind: 'other', selected: true });
+
+    it('the statement step uploads one and lands on the bills it found, or skips to the bills list', async () => {
+        await seedVNext('statement', { bills: [], billsAnswer: null });
+        mockPickStatements.mockResolvedValue([{ name: 'statement.csv', uri: 'file:///s.csv' }]);
+        mockScanStatements.mockResolvedValue({ fileName: 'statement.csv', bankName: null, closingBalance: null, found: [row('scan-0-netflix', 'Netflix', 11)] });
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Got a bank statement?')).toBeTruthy());
+        fireEvent.press(ui.getByText('Upload a statement'));
+        fireEvent.press(await waitFor(() => ui.getByText(/^Add \d+ (payments?|bills?)$/)));
+        await waitFor(() => expect(ui.getByText('1 regular payments added · statement.csv')).toBeTruthy());
+        expect(await stored()).toMatchObject({ screen: 'payments', billsAnswer: 'listed' });
+        expect((await stored()).bills).toEqual([expect.objectContaining({ id: 'bill-stmt-scan-0-netflix', amountBasis: 'statement' })]);
+
+        // "Later" skips straight to the bills list, where the same option stays.
+        ui.unmount();
+        await seedVNext('statement', { bills: [], billsAnswer: null });
+        const later = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(later.getByText('Got a bank statement?')).toBeTruthy());
+        fireEvent.press(later.getByText('Later, I’ll add bills myself'));
+        await waitFor(() => expect(later.getByLabelText('Find bills from a statement')).toBeTruthy());
+        expect(await stored()).toMatchObject({ screen: 'payments', bills: [] });
+    });
 
     it('a rescan never adds a second copy of a bill the person edited, and long names keep a valid id', async () => {
         const longName = 'A very long merchant name that goes on and on past any sensible limit Ltd';
