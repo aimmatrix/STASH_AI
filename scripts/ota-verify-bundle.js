@@ -41,6 +41,10 @@ const OPTIONAL_NAMES = new Set([
   // Dev-only Stash Bot demo switches, read behind __DEV__; production must NOT set them.
   'EXPO_PUBLIC_STASH_PET_DEMO',
   'EXPO_PUBLIC_STASH_PET_DEMO_CLOCK',
+  // Dev-only free-Pro pilot fixtures, read behind __DEV__; production must NOT set them.
+  'EXPO_PUBLIC_ACCESS_PILOT_DEV_STOREFRONT',
+  'EXPO_PUBLIC_ACCESS_PILOT_FIXTURE',
+  'EXPO_PUBLIC_ACCESS_PILOT_FIXTURE_TERMS',
 ]);
 
 /**

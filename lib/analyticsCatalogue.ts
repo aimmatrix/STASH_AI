@@ -813,6 +813,15 @@ export const CANONICAL_EVENTS = {
     fires_on: 'Stash was tapped in the 3D scene.',
     props: { part: { t: 'enum', values: ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'], req: true } },
   },
+  stash_scene_error: {
+    status: 'canonical',
+    since: 2,
+    evidence: 'observed',
+    questions: ['Q5'],
+    decision: 'How often the 3D scene cannot start, so the flat Stash Bot fallback is worth keeping',
+    fires_on: 'The Stash Bot 3D scene reported it could not start (e.g. no WebGL) and the flat bot was shown.',
+    props: { reason: { t: 'code', re: /^[a-z0-9_]{1,40}$/, maxLen: 40, req: true } },
+  },
   stash_battery_state: {
     status: 'canonical',
     since: 2,
