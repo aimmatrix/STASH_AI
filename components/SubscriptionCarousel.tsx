@@ -35,6 +35,7 @@ import { bnplProgress, bnplCountLabel, formatBnplBadge, resolveBnplTotal, bnplEx
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
 import { cancelSubscriptionReminder } from '../lib/subscriptionNotifications';
 import { supabase } from '../lib/supabase';
+import { useAuth } from '../context/AuthContext';
 import { Analytics } from '../lib/analytics';
 import { safeEmit } from '../lib/analyticsPolicy';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
@@ -194,6 +195,7 @@ const SubRow = React.memo(function SubRow({
 });
 
 function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, compact = false, refetchToken, focused = false }: SubscriptionCarouselProps) {
+    const { user: authUser } = useAuth();
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalVisible, setModalVisible] = useState(false);
@@ -404,7 +406,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                 sourceBankAccountId: editSourceAccountId,
                 previous: { merchant: selectedSub.merchant, name: selectedSub.name },
             },
-            { currencySymbol, accountLabel: editAccountName },
+            { currencySymbol, accountLabel: editAccountName, userId: authUser?.id },
         );
 
         if (!result.ok) {

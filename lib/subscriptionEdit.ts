@@ -17,6 +17,7 @@
 
 import * as Haptics from 'expo-haptics';
 import { supabase } from './supabase';
+import { noteReturnAction } from './access/accessNotes';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
 import { emitDashboardInvalidate } from './offlineEvents';
 import { nameColumnForRename } from './storeBilledSubscription';
@@ -85,7 +86,7 @@ export function validateSubscriptionEdit(patch: SubscriptionEditPatch): Subscrip
 export async function saveSubscriptionEdit(
     subscriptionId: string,
     patch: SubscriptionEditPatch,
-    opts: { currencySymbol: string; accountLabel?: string | null },
+    opts: { currencySymbol: string; accountLabel?: string | null; userId?: string | null },
 ): Promise<SubscriptionEditResult> {
     const validation = validateSubscriptionEdit(patch);
     if (!validation.ok) return validation;
@@ -148,6 +149,8 @@ export async function saveSubscriptionEdit(
     notifySubscriptionsChanged();
     // Amount / date / cycle set the bill reserve, so today's figure moves.
     emitDashboardInvalidate('subscription-edited');
+    // A bill reviewed and saved is a completed money action (meaningful return, EXPERIMENT.md).
+    noteReturnAction(opts.userId, 'bill_reviewed');
     return { ok: true };
 }
 

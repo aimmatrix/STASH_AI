@@ -8,6 +8,7 @@ import { Disclosure } from './ui/Disclosure';
 import { CATEGORIES } from '../constants/Categories';
 import { formatMoney, roundMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
+import { noteReturnAction } from '../lib/access/accessNotes';
 import { useNetwork } from '../context/NetworkContext';
 import { supabase } from '../lib/supabase';
 import { loadCommittedMonthly } from '../lib/budgetCommitments';
@@ -542,6 +543,8 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
             if (result.status === 'saved') {
                 setLegacyCategoryNames([]);
                 setSavedLimits(draftLimits);
+                // A saved budget change is a plan update (meaningful return, EXPERIMENT.md).
+                noteReturnAction(user.id, 'plan_updated');
                 // Refetch the dashboard so the new per-category limits show
                 // immediately (onUpdateBudget only writes profiles.monthly_budget).
                 onSaved?.();

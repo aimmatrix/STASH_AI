@@ -25,19 +25,27 @@ function milestones(): typeof import('./accessMilestones') {
  * call is always first value, never also a return.
  */
 export function noteSavedWork(userId: string | null | undefined, args: { path: FirstValuePath; action: ReturnAction }): void {
-    const status = accessStatus();
-    if (!userId || !status) return;
-    const phase = status.phase as AccessPhase;
-    const { noteFirstValue, noteMeaningfulAction } = milestones();
-    void (async () => {
-        await noteFirstValue(userId, { path: args.path, phase, grantStartedAt: status.grantStartedAt });
-        await noteMeaningfulAction(userId, { action: args.action, phase, grantStartedAt: status.grantStartedAt });
-    })();
+    try {
+        const status = accessStatus();
+        if (!userId || !status) return;
+        const phase = status.phase as AccessPhase;
+        const { noteFirstValue, noteMeaningfulAction } = milestones();
+        void (async () => {
+            await noteFirstValue(userId, { path: args.path, phase, grantStartedAt: status.grantStartedAt });
+            await noteMeaningfulAction(userId, { action: args.action, phase, grantStartedAt: status.grantStartedAt });
+        })().catch(() => {});
+    } catch {
+        // Analytics never breaks or delays the save that called it.
+    }
 }
 
 /** A meaningful return that is not new saved data (a bill reviewed, a plan updated, an action approved). */
 export function noteReturnAction(userId: string | null | undefined, action: ReturnAction): void {
-    const status = accessStatus();
-    if (!userId || !status) return;
-    void milestones().noteMeaningfulAction(userId, { action, phase: status.phase as AccessPhase, grantStartedAt: status.grantStartedAt });
+    try {
+        const status = accessStatus();
+        if (!userId || !status) return;
+        void milestones().noteMeaningfulAction(userId, { action, phase: status.phase as AccessPhase, grantStartedAt: status.grantStartedAt }).catch(() => {});
+    } catch {
+        // Analytics never breaks or delays the save that called it.
+    }
 }

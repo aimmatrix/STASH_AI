@@ -23,6 +23,7 @@ import { MAIN_ACCOUNT_ID, batchImportAccountId, batchPickMap, effectiveFileAccou
 import { MAX_STATEMENT_FILES, addableSources } from '../lib/statementBatch';
 import { supabase } from '../lib/supabase';
 import { emitDashboardInvalidate } from '../lib/offlineEvents';
+import { noteReturnAction, noteSavedWork } from '../lib/access/accessNotes';
 import { currencyCodeField, resolveWalletCurrency } from '../lib/walletCurrency';
 import { uint8ArrayToBase64 } from '../lib/base64';
 import { deletePickerCacheCopies, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, readCapturedScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
@@ -1465,6 +1466,8 @@ export function BankImportScreen({ acceptWebAudit = false, onScanTransactions }:
 
             setBackfillResult({ inserted, skipped });
             setBackfillStatus('done');
+            // Statement history really saved: first value / a meaningful return for the free-Pro pilot (EXPERIMENT.md).
+            if (inserted > 0) noteSavedWork(user.id, { path: 'statement', action: 'scan_saved' });
             safeEmit(() => track('statement_backfill_accepted', {
                 inserted, skipped, ...(journey?.id ? { journey_id: journey.id } : {}),
             }));
@@ -1729,6 +1732,11 @@ export function BankImportScreen({ acceptWebAudit = false, onScanTransactions }:
                     }
                 }
             }
+
+            // Bills and a budget the person reviewed and applied: a completed money action (EXPERIMENT.md).
+            // One note per apply; the milestone itself allows one return a day.
+            if (selectedSubs.length > 0) noteReturnAction(user.id, 'bill_reviewed');
+            else if (suggestedBudget) noteReturnAction(user.id, 'plan_updated');
 
             Alert.alert('Success', 'Profile updated with your imported data!');
             reviewSheetRef.current?.close();

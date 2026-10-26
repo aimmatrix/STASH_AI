@@ -23,6 +23,7 @@ import { Text } from './Text';
 import { TextInput } from './TextInput';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { useAuth } from '../context/AuthContext';
 import {
     removeSubscription,
     saveSubscriptionEdit,
@@ -83,6 +84,7 @@ export function SubscriptionEditSheet({
     onClose,
     onChanged,
 }: SubscriptionEditSheetProps) {
+    const { user } = useAuth();
     const [merchant, setMerchant] = useState('');
     const [amount, setAmount] = useState('');
     const [cycle, setCycle] = useState<SubscriptionCycle>('monthly');
@@ -121,7 +123,7 @@ export function SubscriptionEditSheet({
                 nextBillingDate: nextDate,
                 previous: { merchant: subscription.merchant, name: subscription.name },
             },
-            { currencySymbol, accountLabel: subscription.source_account_name ?? null },
+            { currencySymbol, accountLabel: subscription.source_account_name ?? null, userId: user?.id },
         );
         setSaving(false);
         if (!result.ok) {

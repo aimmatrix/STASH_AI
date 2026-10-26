@@ -54,6 +54,8 @@ jest.mock('../lib/spendingAudit', () => {
     };
 });
 jest.mock('../lib/splitBillConversion', () => ({ convertMajorDebt: jest.fn() }));
+const mockNoteReturn = jest.fn();
+jest.mock('../lib/access/accessNotes', () => ({ noteReturnAction: (...a: unknown[]) => mockNoteReturn(...a) }));
 
 const SAVED = [
     { category_name: 'Food', monthly_limit: 200 },
@@ -112,6 +114,9 @@ test('£200 → £250 shows the £50 change and the weekly consequence, keeps sp
     expect(rows.find((r) => r.category_name === 'Food')?.monthly_limit).toBe(250);
     expect(props.onUpdateBudget).toHaveBeenCalledWith(1150);
     expect(props.onSaved).toHaveBeenCalled();
+    // A saved budget change is the pilot's plan_updated return, noted once, after the write.
+    expect(mockNoteReturn).toHaveBeenCalledTimes(1);
+    expect(mockNoteReturn).toHaveBeenCalledWith('u1', 'plan_updated');
 });
 
 test('a half-typed decimal stays in the field', async () => {
@@ -166,6 +171,7 @@ test('a failed save keeps the draft and says so', async () => {
     expect(foodField().props.value).toBe('250');
     expect(props.onClose).not.toHaveBeenCalled();
     expect(props.onUpdateBudget).not.toHaveBeenCalled();
+    expect(mockNoteReturn).not.toHaveBeenCalled();
 });
 
 test('limits saved but the total failing is not reported as success', async () => {
