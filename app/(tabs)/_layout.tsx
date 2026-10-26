@@ -8,6 +8,7 @@ import { useTranslation } from '../../context/LanguageContext';
 import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
 import { useUnreadChatGroupCount } from '../../hooks/useUnreadChatGroupCount';
 import { useStashProDaily } from '../../hooks/useStashProDaily';
+import { HOME_WIDE_MIN_WIDTH, useWideLayout } from '../../hooks/useWideLayout';
 
 const renderHeader = () => <Header />;
 // Floating dock with Stash Bot in the middle (components/StashDockTabBar.tsx).
@@ -27,6 +28,8 @@ export default function TabLayout() {
   const { count: unreadChatGroups } = useUnreadChatGroupCount();
   useStashProDaily(); // Pro: Stash Bot's +5 for opening the app today
   const { t } = useTranslation();
+  // Unfolded foldable or iPad: the dock becomes a rail down the right edge, beside the screen rather than over it.
+  const wide = useWideLayout(HOME_WIDE_MIN_WIDTH);
   return (
     <Tabs
       screenListeners={screenListeners}
@@ -34,6 +37,7 @@ export default function TabLayout() {
       screenOptions={{
         header: renderHeader,
         headerShown: true,
+        tabBarPosition: wide ? 'right' : 'bottom',
       }}>
       <Tabs.Screen
         name="index"

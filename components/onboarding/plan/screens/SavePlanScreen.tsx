@@ -63,7 +63,7 @@ import { StepHeader } from '../ui/StepHeader';
 import { t, tf } from '../ui/format';
 import { FIELD_ICON, planStyles as p } from '../ui/planStyles';
 import { useIsRtl } from '../ui/useIsRtl';
-import { useWideLayout } from '../ui/useWideLayout';
+import { useWideLayout } from '../../../../hooks/useWideLayout';
 
 import { capturePendingReferralCode, getPendingReferralCode } from '../../../../lib/referral';
 import { isWebAuditCode, setPendingWebAuditCode } from '../../../../lib/webAudit';

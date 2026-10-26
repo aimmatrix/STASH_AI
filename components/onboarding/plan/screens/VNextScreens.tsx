@@ -66,7 +66,7 @@ import { StashBrand } from '../ui/StashBrand';
 import { formatMoney, groupMoneyInput, t, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 import { useIsRtl } from '../ui/useIsRtl';
-import { useWideLayout } from '../ui/useWideLayout';
+import { useWideLayout } from '../../../../hooks/useWideLayout';
 
 /** Lead paragraphs stop growing here, so the heading is never pushed off a screen at the largest text size. */
 export const LEAD_MAX_FONT_MULTIPLIER = 1.5;

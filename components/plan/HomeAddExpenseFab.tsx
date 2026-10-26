@@ -27,15 +27,17 @@ export interface HomeAddExpenseFabProps {
     onPress: () => void;
     /** PostHog autocapture label; the offline fallback screen uses its own. */
     phLabel?: string;
+    /** Wide Home: a full-width button under the number in the fixed left column, not floating over the feed. */
+    docked?: boolean;
 }
 
-export function HomeAddExpenseFab({ editMode = false, firstUseCardMode = null, onPress, phLabel = 'home.add-expense' }: HomeAddExpenseFabProps) {
+export function HomeAddExpenseFab({ editMode = false, firstUseCardMode = null, onPress, phLabel = 'home.add-expense', docked = false }: HomeAddExpenseFabProps) {
     if (!floatingAddExpenseRenders({ editMode, firstUseCardMode })) return null;
     return (
         <Pressable
             ph-label={phLabel}
             testID="home-add-expense-fab"
-            style={styles.fab}
+            style={[styles.fab, docked && styles.docked]}
             onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                 onPress();
@@ -71,6 +73,7 @@ const styles = StyleSheet.create({
         shadowOpacity: 0.3,
         shadowRadius: 8,
     },
+    docked: { position: 'relative', bottom: 0, right: 0, maxWidth: '100%', alignSelf: 'stretch', borderRadius: 16, elevation: 0, shadowOpacity: 0 },
     fabLabel: { color: '#04140E', fontSize: 16, fontWeight: '700', flexShrink: 1 },
 });
 
