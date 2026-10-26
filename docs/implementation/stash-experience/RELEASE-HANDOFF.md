@@ -10,9 +10,9 @@ authorization from the owner. Conditional and rollback operations are written in
 |---|---|
 | Implemented | Server pilot (3 migrations, plus the optional weekly-allowance migration of D26, OFF by default), edge gate, client screens S01/S07/S08, Home banner + first finding, reminders, widget state, CSV export, offline/scan admissions, price-arm resolver, analytics events, reporting function, translations (7 languages), draft terms/privacy/FAQ |
 | Tested | Isolated PostgreSQL 17.6 (52 checks, 21 of them for the allowance), jest (access suites + full suite), simulator in `__DEV__` fixture mode (screenshots). See VERIFICATION.md |
-| Committed | Local branch `feat/stash-experience-7day` in worktree `stash-wt-experience`, base `3edfb2c4` (= `origin/main`, re-fetched 23 Oct ~11:23 BST, unchanged). **Not pushed.** |
-| Deployed | **No** |
-| Live | **No** |
+| Committed | On `main` (PR #164, 26 Oct); release follow-ups on `release/2.3.5-journey` (R7 events, R12 prune, via-store label) |
+| Deployed | **26 Oct 2026 ~19:45-19:52 UTC.** Database steps 1 done: the six migrations applied by name (seven_day_access_pilot, seven_day_access_enforcement, seven_day_access_reporting, weekly_plans_vnext_fields, access_expired_allowance, schedule_access_pilot_prune); all 34 function bodies verified identical to the files; a legacy account's authenticated insert/update/delete verified in a rolled-back probe. Step 2 done: atlas-checkin v23, splitbill-create v59, whisper-stt v54, tts-stream v57, analyze-bank-statement v81, gemini-proxy v197, each = the live source (v22/58/53/56/80/196) plus only the gate. App 2.3.5 (iOS 152 / Android 25) built with `accessPilot` OFF (setting the EAS variable `STASH_ACCESS_PILOT=1` needs the owner) |
+| Live | Server objects live and inert: enrollment, enforcement, experiment and allowance all OFF, 0 members. Nobody enrolled |
 | Not verified anywhere | store-sandbox purchases (both arms), release-device run, push/notification delivery, delivered Solon responses, edge functions under Deno, old-binary compatibility, onboarding (S02–S04) integration |
 
 ## 2. Production facts recorded for this handoff (read-only, 23 Oct 2026 10:24 UTC)
