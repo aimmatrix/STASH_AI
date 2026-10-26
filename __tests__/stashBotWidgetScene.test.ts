@@ -150,6 +150,8 @@ describe('Stash Bot widget mode, app side', () => {
             const ref = React.createRef<StashSceneHandle>(), onEvent = jest.fn();
             render(React.createElement(StashScene, { ...props, ref, onEvent }));
             act(() => ref.current!.react('wave', 'queued-1')); // before the page has booted: queued
+            receive({ type: 'error', reason: 'no_webgl' }); // one fresh try first
+            expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'reactionDone' }));
             receive({ type: 'error', reason: 'no_webgl' }); // the flat Stash takes over
             expect(onEvent).toHaveBeenCalledWith({ type: 'reactionDone', id: 'queued-1', name: 'wave' });
             act(() => { ref.current!.react('nudge', 'flat-1'); jest.runAllTimers(); });

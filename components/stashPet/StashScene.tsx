@@ -123,6 +123,8 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     const queue = useRef<Record<string, unknown>[]>([]);
     const [ready, setReady] = useState(false);
     const [failed, setFailed] = useState(false);
+    // A failed start gets one fresh WebView before the flat Stash takes over for good.
+    const [attempt, setAttempt] = useState(0);
     const [widgetOn, setWidgetOn] = useState(false);
     const focused = useIsFocused();
     const flat = useRef(false);
@@ -132,6 +134,8 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     // Why drawing is paused: another screen on top, the app in the background, or the card off screen.
     const hidden = useRef({ screen: !focused, app: false, card: false });
     const pausedSent = useRef<boolean | null>(null);
+    // The last widget() call, so a reloaded page is put back into card mode.
+    const widgetMsg = useRef<Record<string, unknown> | null>(null);
     const latest = useRef({ look, status, sound, body, wokeAt, tomb });
     latest.current = { look, status, sound, body: body && sizeReveal ? { ...body, round: sizeReveal.from } : body, wokeAt, tomb };
 
@@ -155,7 +159,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         tuckIn: () => send({ type: 'bedtime', asleep: true, tuck: true }),
         requestFaceThumbs: (led) => send({ type: 'faceThumbs', led }),
         requestItemThumbs: (ids) => send({ type: 'itemThumbs', ids }),
-        widget: (on, rtl) => { setWidgetOn(on); send({ type: 'widget', on, rtl: !!rtl }); },
+        widget: (on, rtl) => { widgetMsg.current = { type: 'widget', on, rtl: !!rtl }; setWidgetOn(on); send(widgetMsg.current); },
         react: (name, id) => {
             if (flat.current) { setTimeout(() => onEventRef.current?.({ type: 'reactionDone', id, name }), 0); return; } // the flat Stash has nothing to play
             send({ type: 'react', name, id });
@@ -233,12 +237,21 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
             booted.current = true;
             const { look: l, status: s, sound: so, body: b, wokeAt: w, tomb: tb } = latest.current;
             web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'init', look: l, status: s, sound: so, body: b, wokeAt: w, tomb: tb })});true;`);
-            const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status' && m.type !== 'body' && m.type !== 'tomb');
+            const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status' && m.type !== 'body' && m.type !== 'tomb' && m.type !== 'widget' && m.type !== 'pause');
+            if (widgetMsg.current) pending.unshift(widgetMsg.current);
             pending.forEach((m) => web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify(m)});true;`));
+            pausedSent.current = null;
+            syncPause();
             return;
         }
         if (msg.type === 'ready') { setReady(true); onEvent?.({ type: 'ready' }); return; }
         if (msg.type === 'error') {
+            if (attempt === 0) {
+                booted.current = false;
+                setReady(false);
+                setAttempt(1);
+                return;
+            }
             setFailed(true);
             onEvent?.({ type: 'error', reason: String(msg.reason ?? '') });
             queue.current.filter((m) => m.type === 'react').forEach((m) => onEvent?.({ type: 'reactionDone', id: String(m.id), name: m.name as StashBotReaction }));
@@ -259,12 +272,19 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         if (msg.type === 'itemThumbs' && msg.thumbs && typeof msg.thumbs === 'object') {
             onEvent?.({ type: 'itemThumbs', thumbs: msg.thumbs as Record<string, string> });
         }
-    }, [onEvent]);
+    }, [onEvent, attempt, syncPause]);
+
+    // iOS can kill the page's process when memory runs low, which leaves an empty WebView: load it again.
+    const onTerminated = useCallback(() => {
+        booted.current = false;
+        setReady(false);
+        web.current?.reload();
+    }, []);
 
     if (!WebView || failed) {
         return (
-            <View style={[styles.wrap, widgetOn && styles.clear, style]} accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
-                <StashFlat look={look} status={status} />
+            <View style={[styles.wrap, widgetOn ? styles.clear : styles.flat, style]} accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
+                <StashFlat look={look} status={status} size={widgetOn ? undefined : 260} />
             </View>
         );
     }
@@ -272,6 +292,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     return (
         <View style={[styles.wrap, widgetOn && styles.clear, style]} accessible={false}>
             <WebView
+                key={attempt}
                 ref={web}
                 source={{ html: STASH_SCENE_HTML }}
                 originWhitelist={['about:*', 'data:*']}
@@ -281,6 +302,8 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
                 javaScriptCanOpenWindowsAutomatically={false}
                 allowsLinkPreview={false}
                 onMessage={onMessage}
+                onContentProcessDidTerminate={onTerminated}
+                onRenderProcessGone={onTerminated}
                 javaScriptEnabled
                 domStorageEnabled={false}
                 scrollEnabled={false}
@@ -310,6 +333,7 @@ const styles = StyleSheet.create({
     web: { flex: 1, backgroundColor: '#0b1220' },
     loading: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0b1220', gap: 10 },
     loadingText: { color: '#94a3b8', fontSize: 14 },
+    flat: { alignItems: 'center', justifyContent: 'center' },
     clear: { backgroundColor: 'transparent' },
     hidden: { opacity: 0 },
 });
