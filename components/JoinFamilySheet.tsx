@@ -7,6 +7,7 @@ import { ActivityIndicator, Image, Keyboard, StyleSheet, View } from 'react-nati
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { getFamilyInvitePreview, joinFamily, notifyFamilyJoined, type FamilyRole } from '../lib/family';
+import { ResetOnResize } from './ResetOnResize';
 
 export interface JoinFamilySheetRef {
     /** Pass a pre-filled code (e.g. from a deep link) to skip manual entry. */
@@ -211,6 +212,7 @@ export const JoinFamilySheet = forwardRef<JoinFamilySheetRef, JoinFamilySheetPro
 
         return (
             <>
+            <ResetOnResize>
             <BottomSheet
                 ref={bottomSheetRef}
                 index={-1}
@@ -371,6 +373,7 @@ export const JoinFamilySheet = forwardRef<JoinFamilySheetRef, JoinFamilySheetPro
                     )}
                 </BottomSheetScrollView>
             </BottomSheet>
+            </ResetOnResize>
             </>
         );
     }

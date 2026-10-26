@@ -10,6 +10,7 @@ import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import type { PersonalGoalContribution } from '../hooks/useGoalWithdrawals';
 import { MathWithdrawChallenge } from './MathWithdrawChallenge';
+import { ResetOnResize } from './ResetOnResize';
 
 /**
  * Goal withdraw modal — implements spec section Q2 ("both modes"):
@@ -232,6 +233,7 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
 
         return (
             <>
+                <ResetOnResize>
                 <BottomSheet
                     ref={sheetRef}
                     index={-1}
@@ -478,6 +480,7 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
                         )}
                     </BottomSheetScrollView>
                 </BottomSheet>
+                </ResetOnResize>
             </>
         );
     },

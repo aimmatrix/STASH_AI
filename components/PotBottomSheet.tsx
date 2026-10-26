@@ -19,6 +19,7 @@ import { getManualWalletBalance, moveMoneyToPot } from '../lib/wallet';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics } from '../lib/analytics';
 import { ProPaywallModal } from './ProPaywallModal';
+import { ResetOnResize } from './ResetOnResize';
 
 interface PotBottomSheetProps {
     onPotAdded: () => void;
@@ -154,6 +155,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
 
         return (
             <>
+            <ResetOnResize>
             <BottomSheet
                 ref={ref}
                 index={-1}
@@ -235,6 +237,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
 
                 </BottomSheetScrollView>
             </BottomSheet>
+            </ResetOnResize>
 
             <ProPaywallModal
                 visible={paywallVisible}

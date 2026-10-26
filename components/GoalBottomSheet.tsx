@@ -28,6 +28,7 @@ import {
     templatesForCategory,
 } from '../lib/goalTemplates';
 import { trackFriendsUsed } from '../lib/friendsTracking';
+import { ResetOnResize } from './ResetOnResize';
 
 interface GoalBottomSheetProps {
     onGoalAdded: () => void;
@@ -492,6 +493,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
         );
 
         return (
+            <ResetOnResize>
             <BottomSheet
                 ref={ref}
                 index={-1}
@@ -546,6 +548,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                     ) : step === 'picker' ? renderPicker() : renderForm()}
                 </BottomSheetScrollView>
             </BottomSheet>
+            </ResetOnResize>
         );
     }
 );

@@ -23,6 +23,7 @@ import { translateUiString } from '../lib/i18n/translationStore';
 import { supabase } from '../lib/supabase';
 import { FriendPicker } from './FriendPicker';
 import { trackFriendsUsed } from '../lib/friendsTracking';
+import { ResetOnResize } from './ResetOnResize';
 
 export interface InviteFriendsToGoalSheetRef {
     open: () => void;
@@ -143,6 +144,7 @@ export const InviteFriendsToGoalSheet = forwardRef<InviteFriendsToGoalSheetRef, 
             : translateUiString('Send {n} invites').replace('{n}', String(selected.length));
 
         return (
+            <ResetOnResize>
             <BottomSheet
                 ref={sheetRef}
                 index={-1}
@@ -238,6 +240,7 @@ export const InviteFriendsToGoalSheet = forwardRef<InviteFriendsToGoalSheetRef, 
                     </Pressable>
                 </View>
             </BottomSheet>
+            </ResetOnResize>
         );
     },
 );

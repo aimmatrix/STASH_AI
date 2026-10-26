@@ -13,7 +13,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
@@ -2737,10 +2737,6 @@ export default function DashboardScreen() {
   const focusedHome = useMemo(() => isFocusedHomeEnabled(), []);
   const wideScreen = useWideLayout(HOME_WIDE_MIN_WIDTH);
   const wideHome = focusedHome && wideScreen;
-  // A closed bottom sheet keeps the closed position it worked out for the old window, so after a rotation
-  // or a fold/unfold it sat half open over Home. Rebuilding it for each window size keeps it shut.
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const sheetKey = `${Math.round(windowWidth)}x${Math.round(windowHeight)}`;
   // Where the ScrollView is, for cards that only wake while seen (Stash Bot). Never re-renders.
   const scrollViewport = useScrollViewport();
   // The unavailable state: the number could not be worked out (offline / failed).
@@ -2975,7 +2971,7 @@ export default function DashboardScreen() {
             )}
           </ScrollView>
           <HomeAddExpenseFab phLabel="home.add-expense-offline" onPress={() => openLogSheet('offline')} />
-          <DebtBottomSheet key={sheetKey} ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
+          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
           <SolonImpulseModal
             visible={solonImpulseVisible}
             onClose={() => setSolonImpulseVisible(false)}
@@ -3602,6 +3598,33 @@ export default function DashboardScreen() {
     </View>
   );
 
+  // Pull to refresh. On a wide screen both columns have it, so the fixed number can be pulled too.
+  const homeRefreshControl = (
+    <RefreshControl
+      refreshing={refreshing}
+      onRefresh={() => {
+        // Trigger a bank sync FIRST so newly-cleared bank transactions
+        // (e.g. a Locked→Nafil App pot move that hasn't hit the
+        // hourly cron yet) actually land before the dashboard
+        // refetches. Fire-and-forget — the realtime listener on
+        // `transactions` will refetch the dashboard automatically
+        // when new rows arrive, so we don't need to await.
+        void syncAllBankProviders().catch(() => {});
+        refetch();
+        void plan.refresh();
+        // These two are single-flighted (see their definitions), so a
+        // burst of pulls can't stack duplicate edge-function calls.
+        void fetchCashflowSummary(true).catch(() => {});
+        void fetchNetWorth(true).catch(() => {});
+        // Pull-to-refresh also regenerates the AI Whisper for Pro
+        // users; a free user keeps today's insight, never a paywall.
+        void aiWhisperRef.current?.fetchAIWhisper(true);
+      }}
+      tintColor="#10B981"
+      colors={['#10B981']}
+    />
+  );
+
   const dashboardTree = (
     <BottomSheetModalProvider>
       <View style={[styles.container, wideHome && styles.wideContainer]}>
@@ -3610,7 +3633,7 @@ export default function DashboardScreen() {
         {wideHome ? (
           // Unfolded foldable or iPad: the number, the wallet and Add expense stay put on the left while
           // everything else scrolls on the right. It only scrolls itself when the first-use card makes it taller.
-          <ScrollView style={styles.wideLeft} contentContainerStyle={styles.wideLeftContent} alwaysBounceVertical={false} showsVerticalScrollIndicator={false} testID="home-wide-left">
+          <ScrollView style={styles.wideLeft} contentContainerStyle={styles.wideLeftContent} refreshControl={homeRefreshControl} showsVerticalScrollIndicator={false} testID="home-wide-left">
             {heroBlock}
             <View style={styles.wideLeftSpacer} />
             <HomeAddExpenseFab docked editMode={editMode} firstUseCardMode={firstUseCardMode} onPress={handleOpenBottomSheet} />
@@ -3623,31 +3646,7 @@ export default function DashboardScreen() {
             // Suspend scrolling while a widget is being dragged so the pan owns
             // the vertical axis (belt to activateAfterLongPress's suspenders).
             scrollEnabled={draggingIdJS === null}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={() => {
-                  // Trigger a bank sync FIRST so newly-cleared bank transactions
-                  // (e.g. a Locked→Nafil App pot move that hasn't hit the
-                  // hourly cron yet) actually land before the dashboard
-                  // refetches. Fire-and-forget — the realtime listener on
-                  // `transactions` will refetch the dashboard automatically
-                  // when new rows arrive, so we don't need to await.
-                  void syncAllBankProviders().catch(() => {});
-                  refetch();
-                  void plan.refresh();
-                  // These two are single-flighted (see their definitions), so a
-                  // burst of pulls can't stack duplicate edge-function calls.
-                  void fetchCashflowSummary(true).catch(() => {});
-                  void fetchNetWorth(true).catch(() => {});
-                  // Pull-to-refresh also regenerates the AI Whisper for Pro
-                  // users; a free user keeps today's insight, never a paywall.
-                  void aiWhisperRef.current?.fetchAIWhisper(true);
-                }}
-                tintColor="#10B981"
-                colors={['#10B981']}
-              />
-            }
+            refreshControl={homeRefreshControl}
           >
             {/* First on the dashboard: we want everyone on the latest build. OTA
                 can't reach a device already behind the store (runtimeVersion
@@ -4324,7 +4323,7 @@ export default function DashboardScreen() {
             </View>
           )}
           {/* Debt Bottom Sheet — parallel to Add Transaction. */}
-          <DebtBottomSheet key={sheetKey} ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
+          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
           <SolonImpulseModal
             visible={solonImpulseVisible}
             onClose={() => setSolonImpulseVisible(false)}
