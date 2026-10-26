@@ -186,11 +186,6 @@ const BLOCKS: Record<string, Block> = {
             "See what you'd save every month",
         ],
     },
-    challengeSlots: {
-        id: 'challengeSlots',
-        headline: 'Running more than one challenge is part of Pro.',
-        benefits: ['Keep several group challenges going at once', "Joining friends' challenges stays free"],
-    },
     aiWhisper: {
         id: 'aiWhisper',
         headline: 'A fresh money read is part of Pro.',
@@ -213,24 +208,6 @@ const BLOCKS: Record<string, Block> = {
         id: 'bankLinking',
         headline: 'Linking a bank is part of Pro.',
         benefits: ['Link a bank account to bring in its transactions', 'Link more than one account'],
-    },
-    complaintAssistant: {
-        id: 'complaintAssistant',
-        headline: "You've used your free complaint letter.",
-        benefits: [
-            'Draft a formal complaint letter for any charge',
-            'You send it yourself, Stash never emails for you',
-            'Get a checklist to follow before you send it',
-        ],
-    },
-    tax: {
-        id: 'tax',
-        headline: 'The AI tax assistant is part of Pro.',
-        benefits: [
-            'Ask any tax question, answered from published guidance',
-            'Ask follow-up questions as you go',
-            'The tax calculator stays free',
-        ],
     },
     debtPlanner: {
         id: 'debtPlanner',
@@ -296,14 +273,11 @@ const TRIGGER_BLOCK: Record<string, keyof typeof BLOCKS> = {
     insights: 'insights',
     nearbyRecommendations: 'nearbyRecommendations',
     atlas_checkin: 'atlasCheckin',
-    challengeSlots: 'challengeSlots',
     ai_whisper: 'aiWhisper',
     weeklyPlan: 'weeklyPlan',
     manual_bank: 'manualBank',
     bank_linking: 'bankLinking',
     banking: 'bankLinking',
-    complaint_assistant: 'complaintAssistant',
-    tax: 'tax',
     debtPlanner: 'debtPlanner',
     familyChores: 'familyChores',
     familyMonitoring: 'familyMonitoring',

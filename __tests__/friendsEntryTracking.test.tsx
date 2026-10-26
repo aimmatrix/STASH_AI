@@ -232,8 +232,6 @@ describe('where friends get used', () => {
             ['components/GoalBottomSheet.tsx', "trackFriendsUsed('goal_create'"],
             ['components/InviteFriendsToGoalSheet.tsx', "trackFriendsUsed('goal_invite'"],
             ['components/friends/ShareGoalSheet.tsx', "trackFriendsUsed('goal_share'"],
-            ['app/challenges/new.tsx', "trackFriendsUsed('challenge_create'"],
-            ['components/InviteFriendsToChallengeSheet.tsx', "trackFriendsUsed('challenge_invite'"],
             ['components/friends/AddFamilySheet.tsx', "trackFriendsUsed('family_add'"],
         ];
         for (const [file, call] of commits) {

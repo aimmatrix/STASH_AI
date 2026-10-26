@@ -8,7 +8,6 @@ import * as Haptics from 'expo-haptics';
 import {
     ChevronRight,
     Gauge,
-    Landmark,
     MessagesSquare,
     NotebookPen,
     PhoneCall,
@@ -36,7 +35,6 @@ import { ART_H, ART_W, IconScene, TourArt, type TourArtId, type TourHero } from 
 import { Pressable } from './Pressable';
 import { ScreenOverlay } from './ScreenOverlay';
 import type { FeatureTourMode } from '../lib/featureTour';
-import { isFeatureAvailable } from '../lib/featureGates';
 import { Text } from './Text';
 import { friendsRoute } from '../lib/friendsTracking';
 
@@ -69,12 +67,6 @@ interface Props {
     /** Used only to build the default tour deck; ignored when `slides` is passed. */
     mode?: FeatureTourMode;
     /**
-     * '/uk-tax' for UK-region users, '/region-tax' otherwise (parent knows the
-     * region). Used only to build the default tour deck; ignored when `slides`
-     * is passed.
-     */
-    taxRoute?: string;
-    /**
      * Explicit deck to render. When provided (e.g. the evergreen "What Stash
      * does" deck from lib/whatsStashDoesSlides), it replaces the built-in
      * welcome/whatsnew deck entirely — the carousel chrome (dots, swipe, CTA,
@@ -95,7 +87,7 @@ interface Props {
     onClose: (reason: FeatureTourCloseReason, meta?: { slideId?: string; route?: string }) => void;
 }
 
-export function buildTourSlides(mode: FeatureTourMode, taxRoute: string): TourSlide[] {
+export function buildTourSlides(mode: FeatureTourMode): TourSlide[] {
     const intro: TourSlide = mode === 'welcome'
         ? {
             id: 'intro_welcome',
@@ -157,18 +149,6 @@ export function buildTourSlides(mode: FeatureTourMode, taxRoute: string): TourSl
             route: '/(tabs)/goals',
             ctaLabel: 'Go to Goals',
         },
-        // Cut-to-the-spine: the tax step disappears from the deck entirely
-        // when the tax feature is gated off, so the CTA can't land nowhere.
-        ...(isFeatureAvailable('tax') ? [{
-            id: 'tax',
-            Icon: Landmark,
-            tint: '#FBBF24',
-            kicker: 'Get smarter',
-            title: 'Know your real take-home',
-            body: 'See what tax and contributions really cost you in your country, then ask the tax assistant — every answer cites an official source.',
-            route: taxRoute,
-            ctaLabel: 'Open the Tax Helper',
-        }] : []),
         {
             id: 'solon',
             Icon: PhoneCall,
@@ -255,7 +235,6 @@ function SlideArt({ slide, index, active, scrollX, width, scale, symbol, hero }:
 export function FeatureTourModal({
     visible,
     mode = 'whatsnew',
-    taxRoute = '/region-tax',
     slides: slidesProp,
     currencySymbol = '£',
     hero,
@@ -275,8 +254,8 @@ export function FeatureTourModal({
     const scrollX = useSharedValue(0);
 
     const slides = useMemo(
-        () => slidesProp ?? buildTourSlides(mode, taxRoute),
-        [slidesProp, mode, taxRoute],
+        () => slidesProp ?? buildTourSlides(mode),
+        [slidesProp, mode],
     );
     const isLast = index === slides.length - 1;
     const current = slides[index];

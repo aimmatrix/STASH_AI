@@ -19,7 +19,6 @@ import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionMana
 import { useSharedValue } from 'react-native-reanimated';
 import { Text } from '../../components/Text';
 import { Pressable, Pressable as StashPressable } from '../../components/Pressable';
-import { ScreenOverlay } from '../../components/ScreenOverlay';
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
 import { HeroColorRow } from '../../components/HeroColorRow';
 import { NudgeBanner } from '../../components/NudgeBanner';
@@ -30,8 +29,6 @@ import { AccessFindingCard } from '../../components/access/AccessFindingCard';
 import { useAccess } from '../../context/accessValue';
 import { isAccessRecapOpen, isPilotPhase } from '../../lib/access/accessPolicy';
 import { UpdateAvailableBanner } from '../../components/UpdateAvailableBanner';
-import { GiveawayEntryCard } from '../../components/giveaway/GiveawayEntryCard';
-import { GiveawayHomeCard } from '../../components/giveaway/GiveawayHomeCard';
 import { FamilyHubCard } from '../../components/FamilyHubCard';
 import { AddCashModal } from '../../components/AddCashModal';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
@@ -71,14 +68,11 @@ import { monthlyFromWeekly } from '../../lib/budgetPeriod';
 import { AtlasCheckinCard } from '../../components/AtlasCheckinCard';
 import { FriendsHomeCard, FriendsHomeSection } from '../../components/dashboard/FriendsHomeSection';
 import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
-import { UkTaxCard } from '../../components/UkTaxCard';
-import { RegionTaxCard } from '../../components/RegionTaxCard';
 import { SubscriptionConfirmModal } from '../../components/SubscriptionConfirmModal';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModal';
 import { SubscriptionToast } from '../../components/SubscriptionToast';
 import { dashboardTutorialSeenKey } from '../../lib/dashboardFirstVisit';
-import { PENDING_CHALLENGE_INVITE_KEY } from '../join-challenge/[code]';
 import { guardWebAuditOpen, runDashboardHandoff } from '../../lib/dashboardHandoff';
 import { consumePendingWebAudit } from '../../lib/webAudit';
 import { openWebAuditInMoneyScan } from '../../lib/webAuditNavigation';
@@ -214,9 +208,7 @@ import {
 } from '../../lib/overDays';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { getWalletDisplayName, useWalletDisplayName, markWalletNamePromptSeen, shouldPromptForWalletName } from '../../lib/walletName';
-import { isBillsLineShownFor, isGiveawayEnabled } from '../../lib/featureFlags';
-import { fetchGiveawayStatus, type GiveawayStatus } from '../../lib/giveaway';
-import { shareGiveawayInvite } from '../../lib/referral';
+import { isBillsLineShownFor } from '../../lib/featureFlags';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { buildWeeklyStsIntroSlides, hasSeenWeeklyStsIntro, isWeeklyStsIntroAudience, markWeeklyStsIntroSeen } from '../../lib/weeklyStsIntro';
@@ -351,10 +343,6 @@ const cashflowSummaryCache = new Map<string, CashflowSummary>();
 // below, which still refetch in the background every time.
 const TILE_HYDRATE_TTL_MS = 24 * 60 * 60 * 1000;
 
-// Back-to-school giveaway entry card: 24h snooze, keyed per user.
-const GIVEAWAY_SNOOZE_PREFIX = 'giveaway.entry_snooze_until.';
-const GIVEAWAY_SNOOZE_MS = 24 * 60 * 60 * 1000;
-
 /** Calendar-day delta from today (local midnight) to due date ISO (date portion). */
 function daysUntilDue(iso: string): number {
   const part = iso.slice(0, 10);
@@ -465,7 +453,7 @@ export default function DashboardScreen() {
   const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
   const { t } = useTranslation();
   const { incomeMode } = useIncomeMode();
-  const { isUk, regionResolved } = useUserRegion();
+  const { isUk } = useUserRegion();
   const reviewCurrencyCode = getReviewCurrencyCode(currencyCode, isUk);
   const reviewCurrencySymbol = SUPPORTED_CURRENCIES[reviewCurrencyCode]?.symbol ?? currencySymbol;
   const { isOnline } = useNetwork();
@@ -519,16 +507,6 @@ export default function DashboardScreen() {
   // The account whose notification ask was queued this mount (see the
   // eligibility effect), so a re-run can never queue it a second time.
   const notifAskQueuedForRef = useRef<string | null>(null);
-  // Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). Deliberately
-  // NOT wired into `refreshing`: a background fetch sharing that flag wedges the
-  // pull-to-refresh spinner. Failures are silent — the giveaway is never the
-  // reason the dashboard shows an error.
-  const [giveawayStatus, setGiveawayStatus] = useState<GiveawayStatus | null>(null);
-  const [giveawayCardVisible, setGiveawayCardVisible] = useState(false);
-  // Mirrors the state so getCurrentDashboardModalState() reads the live value
-  // inside setTimeout callbacks, same as the recap/tour/roast/bank flags above.
-  const giveawayCardVisibleRef = useRef(false);
-  const giveawayEntryShownRef = useRef(false);
   // Feature tour (welcome / what's-new) — once per tour version (lib/featureTour.ts).
   const [tourMode, setTourMode] = useState<FeatureTourMode | null>(null);
   const [tourSlides, setTourSlides] = useState<TourSlide[] | null>(null);
@@ -563,7 +541,7 @@ export default function DashboardScreen() {
   useEffect(() => { planDateOpenRef.current = false; setPlanDateOpen(false); }, [user?.id]);
   const { level: coachLevel, saving: coachSaving, setLevel: setCoachLevel } = useCoachIntensity(user?.id);
   // Quiet first days (D5): accounts under 72h get no tours, roast, coach-style,
-  // auto weekly recap, bank-name sheet, shake prompt, giveaway or dashboard
+  // auto weekly recap, bank-name sheet, shake prompt or dashboard
   // hints, and the notification ask waits for their first logged spend. Each
   // guard below sits BEFORE its latch or seen-stamp, so the prompt is deferred
   // to day 3, not burned. The one thing a new account is asked to do is log
@@ -867,8 +845,8 @@ export default function DashboardScreen() {
   }, [user?.id]);
 
   // Open what was handed to this account while it was signed out, ONE thing at a
-  // time (lib/dashboardHandoff.ts): a split invite, then a challenge invite (both
-  // stashed by app/_layout.tsx), then a website money check (stashai.co.uk: the
+  // time (lib/dashboardHandoff.ts): a split invite (stashed by
+  // app/_layout.tsx), then a website money check (stashai.co.uk: the
   // link was tapped signed out, the code was typed at sign-up, or a login/
   // onboarding has just finished). Three effects racing used to push Money Scan
   // over a join screen after the invite key was already erased. Now an invite
@@ -898,10 +876,9 @@ export default function DashboardScreen() {
     handoffLiveAccountRef.current = realUserId;
     void runDashboardHandoff({
       userId: realUserId,
-      keys: { split: PENDING_SPLIT_INVITE_KEY, challenge: PENDING_CHALLENGE_INVITE_KEY },
+      keys: { split: PENDING_SPLIT_INVITE_KEY },
       open: {
         split: (code) => router.push(`/join-split/${code}` as Href),
-        challenge: (code) => router.push(`/join-challenge/${code}` as Href),
         webAudit: () => consumePendingWebAudit({
           open: guardWebAuditOpen(
             () => handoffLiveAccountRef.current === realUserId,
@@ -980,23 +957,6 @@ export default function DashboardScreen() {
     return () => { cancelled = true; };
   }, [user?.id, activities]);
 
-  useEffect(() => {
-    if (!regionResolved || isUk) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const seen = await AsyncStorage.getItem('@stashai:uk_tax_card_seen');
-        if (cancelled || seen !== '1') return;
-        Analytics.ukTaxCardHidden();
-      } catch {
-        /* ignore */
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [regionResolved, isUk]);
-
   const dashboardModalState = useMemo<DashboardModalBlockingState>(() => ({
     tourVisible: tourMode !== null,
     whatsNewVisible: whatsNewSlides !== null,
@@ -1009,7 +969,6 @@ export default function DashboardScreen() {
     billedModalVisible,
     firstRunHeroVisible: firstRunHeroBlocking,
     roastPromptVisible,
-    giveawayCardVisible,
     coachPromptVisible,
     notifPromptPending,
     planDateSheetVisible: planDateOpen,
@@ -1029,7 +988,6 @@ export default function DashboardScreen() {
     weeklyRecapVisible,
     pmfVisible,
     roastPromptVisible,
-    giveawayCardVisible,
     coachPromptVisible,
     scanGiftVisible,
     softUpdateVisible,
@@ -1045,7 +1003,6 @@ export default function DashboardScreen() {
       pmfVisible: pmfVisibleRef.current,
       roastPromptVisible: roastPromptVisibleRef.current,
       bankNamePromptVisible: bankNamePromptVisibleRef.current,
-      giveawayCardVisible: giveawayCardVisibleRef.current,
       coachPromptVisible: coachPromptVisibleRef.current,
       scanGiftVisible: scanGiftVisibleRef.current,
       softUpdateVisible: softUpdateVisibleRef.current,
@@ -1231,83 +1188,6 @@ export default function DashboardScreen() {
       if (openTimer) clearTimeout(openTimer);
     };
   }, [user?.id, isFocused, loading, data, deferSecondaryPrompts, inQuietDays]);
-
-  // ── Back-to-school giveaway ──────────────────────────────────────────────
-  // Status is read on mount and on every focus, outside the pull-to-refresh
-  // path. The server's giveaway_config.active is the real gate; the client flag
-  // only decides whether we ask at all.
-  const loadGiveaway = useCallback(async () => {
-    if (!isGiveawayEnabled()) return;
-    try {
-      const next = await fetchGiveawayStatus();
-      setGiveawayStatus(next);
-    } catch {
-      // Silent: a giveaway that can't be read simply isn't shown.
-    }
-  }, []);
-
-  useFocusEffect(useCallback(() => { void loadGiveaway(); }, [loadGiveaway]));
-
-  const handleGiveawayDismiss = useCallback(() => {
-    giveawayCardVisibleRef.current = false;
-    setGiveawayCardVisible(false);
-    Analytics.giveawayEntryDismissed();
-    if (user?.id) {
-      void AsyncStorage.setItem(
-        `${GIVEAWAY_SNOOZE_PREFIX}${user.id}`,
-        String(Date.now() + GIVEAWAY_SNOOZE_MS),
-      ).catch(() => {});
-    }
-  }, [user?.id]);
-
-  const handleGiveawayEntered = useCallback((next: GiveawayStatus) => {
-    setGiveawayStatus(next);
-    giveawayCardVisibleRef.current = false;
-    setGiveawayCardVisible(false);
-  }, []);
-
-  const handleGiveawayInvite = useCallback(() => {
-    Analytics.giveawayInviteTapped({ source: 'home_card' });
-    void shareGiveawayInvite();
-  }, []);
-
-  const handleGiveawayOpenHub = useCallback(() => {
-    Analytics.giveawayHubOpened({ source: 'home_card' });
-    router.push('/giveaway' as Href);
-  }, [router]);
-
-  // Auto-present the entry card — same shape as every other secondary prompt:
-  // a delay, then a re-check of deferSecondaryPrompts() + focus + AppState at
-  // open time, so it can never stack over the tour / what's-new / paywall. A
-  // 24h snooze is written on dismiss so it is a nudge, not a nag.
-  useEffect(() => {
-    if (!user?.id || !isFocused || inQuietDays) return;
-    if (!isGiveawayEnabled()) return;
-    if (giveawayEntryShownRef.current) return;
-    const status = giveawayStatus;
-    if (!status?.active || status.entered || !status.age_eligible) return;
-    let cancelled = false;
-    let openTimer: ReturnType<typeof setTimeout> | null = null;
-    const userId = user.id;
-    (async () => {
-      const snoozedUntil = await AsyncStorage.getItem(`${GIVEAWAY_SNOOZE_PREFIX}${userId}`).catch(() => null);
-      if (cancelled) return;
-      if (snoozedUntil && Date.now() < Number(snoozedUntil)) return;
-      if (deferSecondaryPrompts()) return;
-      openTimer = setTimeout(() => {
-        if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
-        if (deferSecondaryPrompts()) return;
-        giveawayEntryShownRef.current = true;
-        giveawayCardVisibleRef.current = true;
-        setGiveawayCardVisible(true);
-        Analytics.giveawayEntryShown();
-      }, 2800);
-    })();
-    return () => {
-      cancelled = true;
-      if (openTimer) clearTimeout(openTimer);
-    };
-  }, [user?.id, isFocused, giveawayStatus, deferSecondaryPrompts, inQuietDays]);
 
   // Sean-Ellis PMF survey resolver — show ONCE to the activated cohort (activated
   // ≥3 days ago). Ordered to defer to every other dashboard modal so the survey
@@ -3341,21 +3221,6 @@ export default function DashboardScreen() {
       case 'atlasCheckins':
         return <AtlasCheckinCard />;
 
-      case 'taxCard':
-        if (!regionResolved) return null;
-        if (isUk && d.monthlyIncome > 0) {
-          return (
-            <UkTaxCard
-              gross={d.monthlyIncome * 12}
-              employmentType="employed"
-            />
-          );
-        }
-        if (!isUk && d.monthlyIncome > 0) {
-          return <RegionTaxCard gross={d.monthlyIncome * 12} />;
-        }
-        return null;
-
       case 'categoryBudgets':
         return (
           <CategoryBudgetProgress
@@ -4257,19 +4122,6 @@ export default function DashboardScreen() {
               ) : null}
             </View>
 
-            {isGiveawayEnabled() && giveawayStatus?.active ? (
-              <GiveawayHomeCard
-                ph-label="home.giveaway"
-                status={giveawayStatus}
-                onPress={handleGiveawayOpenHub}
-                onPickColour={() => {
-                  giveawayCardVisibleRef.current = true;
-                  setGiveawayCardVisible(true);
-                }}
-                onInvite={handleGiveawayInvite}
-              />
-            ) : null}
-
             {focusedHome ? null : <StudentDiscountBanner />}
               </>
             )}
@@ -4467,24 +4319,6 @@ export default function DashboardScreen() {
           />
 
 
-          {/* Back-to-school giveaway entry card */}
-          {/* In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class). */}
-          <ScreenOverlay
-            visible={giveawayCardVisible}
-            animationType="fade"
-            onRequestClose={handleGiveawayDismiss}
-          >
-            <GiveawayEntryCard
-              visible={giveawayCardVisible}
-              status={giveawayStatus}
-              onEntered={handleGiveawayEntered}
-              onDismiss={handleGiveawayDismiss}
-              // In-tree overlay, so a push mounts ABOVE it and the card is
-              // still there when the reader comes back.
-              onTerms={() => router.push('/giveaway/terms' as Href)}
-            />
-          </ScreenOverlay>
-
           {/* Notification permission pre-prompt */}
           <NotificationPrePrompt
             visible={notifPromptVisible}
@@ -4498,7 +4332,6 @@ export default function DashboardScreen() {
               visible
               mode={tourMode}
               slides={tourSlides ?? undefined}
-              taxRoute={regionResolved && isUk ? '/uk-tax' : '/region-tax'}
               currencySymbol={currencySymbol}
               hero={tourHero}
               onLogSpend={handleTourLogSpend}

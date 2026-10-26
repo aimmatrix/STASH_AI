@@ -25,7 +25,6 @@ jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({}) }));
 jest.mock('../context/LanguageContext', () => ({ useLanguage: () => ({ language: 'en', t: (s: string) => s }) }));
 jest.mock('../hooks/useAchievements', () => ({ useAchievements: () => ({ achievements: [] }) }));
 jest.mock('../hooks/useUserRegion', () => ({ useUserRegion: () => ({ isUk: true, regionResolved: true }) }));
-jest.mock('../hooks/useRegionTax', () => ({ useRegionTax: () => ({ jurisdiction: { kind: 'none' } }) }));
 jest.mock('../hooks/useCoachIntensity', () => ({ useCoachIntensity: () => ({ level: 'balanced', loaded: true }) }));
 jest.mock('../hooks/useSolonCharacter', () => ({ useSolonCharacter: () => ({ character: 'solon' }) }));
 jest.mock('../hooks/usePendingFriendRequestCount', () => ({ usePendingFriendRequestCount: () => ({ count: 0 }) }));

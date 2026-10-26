@@ -11,7 +11,7 @@
  */
 
 import type BottomSheet from '@gorhom/bottom-sheet';
-import { Stack, router } from 'expo-router';
+import { Stack } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import React, { useCallback, useRef } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
@@ -23,8 +23,6 @@ import { Text } from '../components/Text';
 import { useCurrency } from '../context/CurrencyContext';
 import { useDebtSummary } from '../hooks/useDebtSummary';
 import { notifyDebtsChanged } from '../lib/debtEvents';
-import { Analytics } from '../lib/analytics';
-import { isFeatureAvailable } from '../lib/featureGates';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 
@@ -96,18 +94,6 @@ export default function DebtsScreen() {
                     </Text>
                 </Pressable>
 
-                {isFeatureAvailable('debtHelp') ? (
-                    <Pressable
-                        onPress={() => { Analytics.debtAdviceOpened(); router.push('/debt-help'); }}
-                        style={styles.secondaryLink}
-                        accessibilityRole="button"
-                        accessibilityLabel="Free money support"
-                    >
-                        <Text style={styles.secondaryLinkText}>
-                            {translateUiString('Free money support')}
-                        </Text>
-                    </Pressable>
-                ) : null}
             </View>
 
             {/* Mounted last, like app/assistant/[id].tsx and the dashboard: the
@@ -168,16 +154,6 @@ const styles = StyleSheet.create({
     primaryBtnText: {
         color: '#000000',
         fontSize: 16,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    secondaryLink: {
-        alignItems: 'center',
-        paddingVertical: 10,
-    },
-    secondaryLinkText: {
-        color: '#9CA3AF',
-        fontSize: 13,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },

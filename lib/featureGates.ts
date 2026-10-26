@@ -12,9 +12,10 @@
 //                             dashboard defaults only; the route still works so
 //                             users who set something up keep it.
 //
-// Nothing is deleted in this pass. Bring a feature back by flipping the flag
-// in app.config.js (OTA). Delete only after ≥300 MAU / 8 weeks of
-// feature-stamped PostHog events show it is genuinely unused.
+// Bring a feature back by flipping the flag in app.config.js (OTA). On 26 Oct
+// 2026 the owner had the off-thesis features with no real use deleted rather
+// than kept dark; a hidden feature that holds live user money or records is
+// still wound down server-side before its client code goes.
 //
 // 'openBanking' (PLAN Decision 3, 22 Sep 2026) sits in the off-thesis set but
 // answers to its own flag, featureFlags.openBanking, not offThesisFeatures:
@@ -23,12 +24,9 @@
 // their list, sync and disconnect on Your accounts (D10).
 import { areOffThesisFeaturesEnabled, isOpenBankingEnabled, isUnprovenNavEnabled } from './featureFlags';
 
+// Tax, complaints, credit health, the summer challenge and debt help were in
+// this set until 26 Oct 2026, when they were deleted (no real use while hidden).
 export const OFF_THESIS_FEATURES = [
-    'tax',
-    'complaints',
-    'creditHealth',
-    'summerChallenge',
-    'debtHelp',
     'openBanking',
 ] as const;
 export type OffThesisFeature = (typeof OFF_THESIS_FEATURES)[number];

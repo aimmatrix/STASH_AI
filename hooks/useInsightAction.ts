@@ -7,7 +7,6 @@
  * Added 2026-06-23 (Feature F: Aggregation-to-Action).
  *
  * Route mapping (verified via grep of existing router.push calls in app/):
- *  draft_complaint         → /complaints/new       (app/complaints/index.tsx)
  *  open_auto_save          → /auto-save            (app/(tabs)/profile.tsx)
  *  open_subscriptions      → /obligations          (NO /subscriptions route exists;
  *                                                   /obligations is the recurring-
@@ -20,7 +19,6 @@
  *  ask_atlas               → /assistant/atlas?ask= (app/(tabs)/index.tsx + onboarding.tsx)
  */
 
-import { isFeatureAvailable } from '../lib/featureGates';
 import { useCallback } from 'react';
 import { useRouter } from 'expo-router';
 import { Analytics } from '../lib/analytics';
@@ -47,11 +45,6 @@ export function useInsightAction(): (action: InsightAction, source?: string) => 
       }
 
       switch (action.type) {
-        case 'draft_complaint':
-          // Off-thesis gate (lib/featureGates): never route into the placeholder.
-          if (isFeatureAvailable('complaints')) router.push('/complaints/new' as any);
-          break;
-
         case 'open_auto_save':
           router.push('/auto-save' as any);
           break;

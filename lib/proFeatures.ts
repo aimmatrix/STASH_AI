@@ -28,7 +28,7 @@ export type ProCategory = 'ai' | 'banking' | 'planning' | 'social' | 'core';
  * advertise something the user cannot reach after tapping Subscribe:
  * - 'bankLinking'  — no UK bank provider is live in production; shown only
  *                    once the bankLinking flag is on.
- * - 'offThesis'    — hidden by the cut-to-the-spine pass (tax, debt planner)
+ * - 'offThesis'    — hidden by the cut-to-the-spine pass (debt planner)
  *                    while offThesisFeatures is false.
  * - 'unprovenNav'  — nav-hidden second tier (family, money profile) while
  *                    unprovenNav is false. Split bills are force-live in
@@ -112,7 +112,6 @@ export const PRO_FEATURES: ProFeature[] = [
   { key: 'unlimited', title: 'Unlimited pots & goals', blurb: 'No 3-pot / 3-goal limit, plus CSV/PDF export.', icon: 'Infinity', category: 'core' },
   // Not reachable today — listed only when their flag is on (see ProVisibility).
   { key: 'banking', title: 'Bank sync & multiple accounts', blurb: 'Auto-import transactions and link multiple bank accounts.', icon: 'Landmark', category: 'banking', visibleWhen: 'bankLinking' },
-  { key: 'tax', title: 'AI tax assistant', blurb: 'Multi-region + UK tax chat, follow-ups and scenarios (the calculator stays free).', icon: 'Receipt', category: 'planning', visibleWhen: 'offThesis' },
   { key: 'debtPlanner', title: 'AI debt planner', blurb: 'Snowball / avalanche payoff strategy and projected debt-free date.', icon: 'TrendingDown', category: 'planning', visibleWhen: 'offThesis' },
   // 'obligations' intentionally removed — adding bills is now FREE (Feature I).
   // The AI subscription audit (audit tab) stays Pro.
@@ -141,8 +140,6 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string; visibleWhe
   { label: 'Voice (speech ↔ text)', free: '—', pro: '✓' },
   { label: 'Solon voice calls', free: '1 free call', pro: 'Unlimited' },
   { label: 'Bank sync & multiple accounts', free: '—', pro: '✓', visibleWhen: 'bankLinking' },
-  { label: 'Tax calculator', free: '✓', pro: '✓', visibleWhen: 'offThesis' },
-  { label: 'AI tax assistant + scenarios', free: '—', pro: '✓', visibleWhen: 'offThesis' },
   { label: 'Net worth & cashflow', free: '—', pro: '✓' },
   { label: 'Money Profile engine', free: '—', pro: '✓', visibleWhen: 'unprovenNav' },
   { label: 'Time-travel simulator', free: '—', pro: '✓' },
@@ -155,7 +152,6 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string; visibleWhe
   { label: 'CSV / PDF export', free: '—', pro: '✓' },
   { label: 'Screenshot transaction scan', free: '3 free scans', pro: '✓' },
   { label: 'Nearby food finder (real prices)', free: '1 free try', pro: '✓' },
-  { label: 'Group challenges', free: 'Join any · run 1', pro: 'Run unlimited' },
   { label: 'Family chores & rewards', free: 'Join a family', pro: 'Create chores, approve & send money', visibleWhen: 'unprovenNav' },
 ];
 
@@ -170,7 +166,6 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   simulator: { title: 'Time-Travel Simulator', description: 'Model any "what if?" on your money — with Stash Pro.' },
   splitBills: { title: 'Pro splits the receipt for you', description: 'Splitting and settling bills is free. Go Pro to snap a receipt and let the AI itemise it — who had what, with tax and service shared fairly.' },
   scanReceipt: { title: 'Scan the receipt', description: 'Snap a receipt and let the AI split it line-by-line — who had what, tax and service shared fairly — with Stash Pro. Creating and settling a split bill is free.' },
-  tax: { title: 'AI Tax Assistant', description: 'Ask follow-up tax questions and run scenarios — with Stash Pro. The tax calculator stays free.' },
   // 'obligations' gate removed — bills & subscriptions are now free (Feature I).
   debtPlanner: { title: 'AI Debt Planner', description: 'Optimize payoff with snowball / avalanche strategy and a projected debt-free date — with Stash Pro.' },
   subGoals: { title: 'Sub-goals', description: 'Break a goal into milestones — with Stash Pro.' },
@@ -193,14 +188,8 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   // insight. Only the cheaper-swap research (a live product lookup per item)
   // is Pro, which is also where the cost sits.
   atlas_checkin: { title: 'Cheaper swaps for your regular shop', description: 'Tell Atlas what you pick up at the shop you keep going back to, and it finds cheaper alternatives for each item — with what you would save every month. With Stash Pro.' },
-  // Challenges are a GROWTH feature and stay free: joining is unlimited for
-  // everyone forever, because the invited-friend → signup loop is the point.
-  // Only RUNNING several of your own at once is Pro. Deliberately absent from
-  // PRO_FEATURES — putting it on the paywall's headline list would imply the
-  // feature itself is gated, which it is not.
-  challengeSlots: { title: 'Run more than one challenge', description: 'Keep several group challenges going at once — with Stash Pro. Joining your friends’ challenges is free and always unlimited.' },
   // Being IN a family and doing chores is free — only running one (creating
-  // chores, approving them, sending the reward) is Pro, mirroring challenges.
+  // chores, approving them, sending the reward) is Pro.
   familyChores: { title: 'Family chores is a Pro feature', description: 'Set paid chores for your family, approve them when they are done, and send the reward straight from your balance — with Stash Pro. Joining a family and doing chores stays free.' },
   // Same shape as familyChores: the MEMBER side (agreeing, seeing the limits
   // set on them) is free forever — only the parent's summary + limit tools are

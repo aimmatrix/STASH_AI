@@ -18,8 +18,8 @@
  * Challenges).
  */
 
-import { Flame, PenLine, PhoneCall, Shield, ShoppingBag, Sparkles, Timer, Users } from 'lucide-react-native';
-import { isFeatureAvailable, isFeatureInNav } from './featureGates';
+import { Flame, PenLine, PhoneCall, ShoppingBag, Sparkles, Timer, Users } from 'lucide-react-native';
+import { isFeatureInNav } from './featureGates';
 import { isPromoWindowActive } from './promo';
 import type { WhatsNewSlide } from './whatsNew208Slides';
 
@@ -99,22 +99,11 @@ export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }):
             route: '/runway',
             ctaLabel: 'Start a stretch',
         },
-        {
-            id: 'wsd_credit_health',
-            Icon: Shield,
-            tint: '#34D399',
-            kicker: 'Look after the file',
-            title: 'A plain plan for your credit score',
-            body: 'Stash never invents a score. It uses your cards to show what to do first — pay on time, keep utilisation down — and sends you to the official checkers for the real number.',
-            route: '/credit-health',
-            ctaLabel: 'See my plan',
-        },
     ];
 
     // Cut-to-the-spine gates: never advertise a feature the CTA can't reach.
     return slides.filter((s) => {
         if (s.id === 'wsd_family_chores') return isFeatureInNav('family');
-        if (s.id === 'wsd_credit_health') return isFeatureAvailable('creditHealth');
         return true;
     });
 }

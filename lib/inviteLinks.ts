@@ -11,10 +11,13 @@
 //                                                KNOWN_WEB_HOSTS below)
 //   - stashai://join-split/<code>              (legacy custom scheme — kept so
 //                                                older clients still work; same
-//                                                for join-goal / join-challenge)
-//   - stashai://join/<code>[?k=goal|challenge] (scheme form the older landing
+//                                                for join-goal)
+//   - stashai://join/<code>[?k=goal]           (scheme form the older landing
 //                                                pages emitted; kind from ?k=,
 //                                                default split)
+//
+// Group challenges were removed on 26 Oct 2026. A challenge link (?k=challenge
+// or the old stashai://join-challenge/<code>) no longer parses as an invite.
 //
 // Every scheme form also parses with a third slash (stashai:///join-split/…),
 // which app/_layout.tsx builds for its own push-tap fallback URL.
@@ -22,17 +25,19 @@
 // Producers (the share sheet) should prefer the HTTPS form; consumers (the
 // deep-link handler) accept all of them.
 
-export type InviteKind = 'split' | 'goal' | 'challenge';
+export type InviteKind = 'split' | 'goal';
 
 /**
  * Map a `?k=` value to an invite kind. Anything unknown is 'split' — the route
- * file resolves whether the code is real. Shared by the URL parser and
+ * file resolves whether the code is real. A retired kind ('challenge') is null:
+ * the link is no longer an invite. Shared by the URL parser and
  * app/join/[code].tsx so the two can never route the same link differently.
  */
-export function inviteKindFromParam(k: string | null | undefined): InviteKind {
+export function inviteKindFromParam(k: string | null | undefined): InviteKind | null {
     // String() because expo-router hands a repeated ?k= over as an array.
     const v = String(k ?? '').toLowerCase();
-    return v === 'goal' ? 'goal' : v === 'challenge' ? 'challenge' : 'split';
+    if (v === 'challenge') return null;
+    return v === 'goal' ? 'goal' : 'split';
 }
 
 const WEB_HOST = 'https://stashai.co.uk';
@@ -68,13 +73,11 @@ export function buildInviteUrl(kind: InviteKind, code: string): string {
 const SCHEME_PATH: Record<InviteKind, string> = {
     split: 'join-split',
     goal: 'join-goal',
-    challenge: 'join-challenge',
 };
 
 const KIND_LABEL: Record<InviteKind, string> = {
     split: 'split bill',
     goal: 'savings goal',
-    challenge: 'challenge',
 };
 
 /**
@@ -119,16 +122,18 @@ export function parseInviteUrl(rawUrl: string): ParsedInvite | null {
     if (httpsMatch) {
         // Unknown kinds default to 'split' — we'll route split codes to the
         // split route and the route file itself resolves whether the code is valid.
-        return { kind: inviteKindFromParam(kindParam), code: httpsMatch[1].toUpperCase() };
+        const kind = inviteKindFromParam(kindParam);
+        return kind ? { kind, code: httpsMatch[1].toUpperCase() } : null;
     }
 
-    // stashai://join/<CODE>[?k=goal|challenge]  (scheme form the older landing
+    // stashai://join/<CODE>[?k=goal]  (scheme form the older landing
     // pages emitted). The code must end at / ? # or the end of the string, so
     // trailing junk (`AB12CD!!`) is rejected rather than half-read. The `join/`
     // slash also keeps join-split/… and joinx/… out of this branch.
     const joinMatch = url.match(/^stashai:\/\/\/?join\/([A-Z0-9]{1,10})(?:[/?#]|$)/i);
     if (joinMatch) {
-        return { kind: inviteKindFromParam(kindParam), code: joinMatch[1].toUpperCase() };
+        const kind = inviteKindFromParam(kindParam);
+        return kind ? { kind, code: joinMatch[1].toUpperCase() } : null;
     }
 
     // Legacy per-kind schemes. Like the branch above, they take an optional
@@ -142,10 +147,6 @@ export function parseInviteUrl(rawUrl: string): ParsedInvite | null {
     //                                but parsed here for completeness)
     const goalMatch = url.match(/^stashai:\/\/\/?join-goal\/([A-Z0-9]{1,10})/i);
     if (goalMatch) return { kind: 'goal', code: goalMatch[1].toUpperCase() };
-
-    // stashai://join-challenge/<CODE>
-    const challengeMatch = url.match(/^stashai:\/\/\/?join-challenge\/([A-Z0-9]{1,10})/i);
-    if (challengeMatch) return { kind: 'challenge', code: challengeMatch[1].toUpperCase() };
 
     return null;
 }

@@ -61,20 +61,10 @@ interface FeatureFlags {
      *  false via OTA (app.json extra.featureFlags) to instantly restore the old
      *  end-of-onboarding paywall if conversion regresses. */
     deferOnboardingPaywall: boolean;
-    /** Summer Challenge (docs/SUMMER_CHALLENGE_SPEC.md). Ships false and stays
-     *  false until the season launches — the server has its own independent
-     *  kill switch (summer_config.active), so turning the season ON takes both
-     *  this flag (OTA) and the config row (SQL). `isSummerChallengeEnabled()`
-     *  forces it on in __DEV__ so the flow is buildable in the simulator. */
-    summerChallenge: boolean;
-    /** Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). Ships
-     *  false until greenlit — the server has its own kill switch
-     *  (giveaway_config.active), so launch takes this flag AND the config row.
-     *  `isGiveawayEnabled()` forces it on in __DEV__ for the simulator. */
-    giveaway: boolean;
     /** "Cut to the spine" (2026-09-05, memory project_focus_cut_to_spine).
-     *  Off-thesis surfaces — tax, complaints, credit health, family,
-     *  summer challenge, debt help — are HIDDEN everywhere (nav, dashboard,
+     *  Off-thesis surfaces (only Open Banking's provider routes remain; tax,
+     *  complaints, credit health, summer challenge and debt help were deleted
+     *  on 26 Oct 2026) are HIDDEN everywhere (nav, dashboard,
      *  profile, and their own routes render FeatureUnavailable) while this is
      *  false. Deliberately NOT forced on in __DEV__: the simulator must show
      *  what users see. Flip here to bring the set back. See lib/featureGates.ts. */
@@ -125,8 +115,6 @@ const DEFAULT_FLAGS: FeatureFlags = {
     saltEdge: false,
     plaid: false,
     deferOnboardingPaywall: true,
-    summerChallenge: false,
-    giveaway: false,
     offThesisFeatures: false,
     unprovenNav: false,
     swipeOnboarding: true,
@@ -154,9 +142,6 @@ function resolve(): FeatureFlags {
             typeof raw.deferOnboardingPaywall === 'boolean'
                 ? raw.deferOnboardingPaywall
                 : DEFAULT_FLAGS.deferOnboardingPaywall,
-        summerChallenge:
-            typeof raw.summerChallenge === 'boolean' ? raw.summerChallenge : DEFAULT_FLAGS.summerChallenge,
-        giveaway: typeof raw.giveaway === 'boolean' ? raw.giveaway : DEFAULT_FLAGS.giveaway,
         offThesisFeatures:
             typeof raw.offThesisFeatures === 'boolean' ? raw.offThesisFeatures : DEFAULT_FLAGS.offThesisFeatures,
         unprovenNav: typeof raw.unprovenNav === 'boolean' ? raw.unprovenNav : DEFAULT_FLAGS.unprovenNav,
@@ -177,8 +162,7 @@ function resolve(): FeatureFlags {
 const FLAGS: FeatureFlags = resolve();
 
 // Open Banking master switch (PLAN Decision 3, 22 Sep 2026). Deliberately NOT
-// forced on in __DEV__ (same reasoning as isSummerChallengeEnabled): the
-// simulator must show what users see. Every provider getter below ANDs it in.
+// forced on in __DEV__: the simulator must show what users see. Every provider getter below ANDs it in.
 export function isOpenBankingEnabled(): boolean {
     return FLAGS.openBanking;
 }
@@ -210,20 +194,6 @@ export function isSaltEdgeEnabled(): boolean {
 // The Open Banking master switch wins over the dev force-on.
 export function isPlaidEnabled(): boolean {
     return FLAGS.openBanking && (FLAGS.plaid || __DEV__);
-}
-
-// Forced on in dev so the challenge flow is reachable in the simulator without
-// an OTA flag flip; honours the OTA flag in production.
-export function isSummerChallengeEnabled(): boolean {
-    // Off-thesis gate wins even in dev (cut-to-the-spine pass, 2026-09-05).
-    if (!FLAGS.offThesisFeatures) return false;
-    return FLAGS.summerChallenge || __DEV__;
-}
-
-// Back-to-school giveaway — same shape: dev builds always see it, production
-// honours the baked flag. The server's giveaway_config.active is the real gate.
-export function isGiveawayEnabled(): boolean {
-    return FLAGS.giveaway || __DEV__;
 }
 
 export function getAllFlags(): Readonly<FeatureFlags> {

@@ -53,22 +53,24 @@ describe('safeGoBack', () => {
     });
 });
 
-// Regression: app/challenges/new.tsx is a modal nested in the challenges stack.
+// Regression (originally app/challenges/new.tsx, a modal nested in the challenges
+// stack; group challenges have since been removed, so the routes below use the
+// split-bill hub as the stand-in anchor):
 // push/replace issued from inside it mounted the target BEHIND the modal, so the
 // back arrow, the runway CTA and the create button all read as dead buttons —
 // while the create actually ran and sent its invite pushes.
 describe('dismissModal', () => {
     it('pops exactly one screen so the user returns where they opened it from', () => {
         canDismiss.mockReturnValue(true);
-        dismissModal('/challenges');
+        dismissModal('/split-bill');
         expect(dismiss).toHaveBeenCalledTimes(1);
         expect(replace).not.toHaveBeenCalled();
     });
 
     it('replaces with the fallback when there is nothing to dismiss', () => {
         canDismiss.mockReturnValue(false);
-        dismissModal('/challenges');
-        expect(replace).toHaveBeenCalledWith('/challenges');
+        dismissModal('/split-bill');
+        expect(replace).toHaveBeenCalledWith('/split-bill');
         expect(dismiss).not.toHaveBeenCalled();
     });
 
@@ -86,29 +88,29 @@ describe('leaveModalTo', () => {
         dismissTo.mockImplementation(() => order.push('dismissTo'));
         push.mockImplementation(() => order.push('push'));
 
-        leaveModalTo('/challenges', () => router.push('/challenges/abc'));
+        leaveModalTo('/split-bill', () => router.push('/split-bill/abc'));
 
         // Order is the whole fix: navigating first leaves the target behind the
         // still-open modal.
         expect(order).toEqual(['dismissTo', 'push']);
-        expect(dismissTo).toHaveBeenCalledWith('/challenges');
-        expect(push).toHaveBeenCalledWith('/challenges/abc');
+        expect(dismissTo).toHaveBeenCalledWith('/split-bill');
+        expect(push).toHaveBeenCalledWith('/split-bill/abc');
     });
 
     it('still runs the onward navigation when there is nothing to dismiss', () => {
         canDismiss.mockReturnValue(false);
         const go = jest.fn();
-        leaveModalTo('/challenges', go);
-        expect(replace).toHaveBeenCalledWith('/challenges');
+        leaveModalTo('/split-bill', go);
+        expect(replace).toHaveBeenCalledWith('/split-bill');
         expect(go).toHaveBeenCalledTimes(1);
     });
 
     it('anchors on the hub rather than popping one screen', () => {
-        // Reached via "run it back" (hub -> old challenge -> new), the onward
-        // push must land on the hub, not on the old challenge.
+        // Reached via hub -> old item -> new, the onward push must land on the
+        // hub, not on the old item.
         canDismiss.mockReturnValue(true);
-        leaveModalTo('/challenges', () => {});
-        expect(dismissTo).toHaveBeenCalledWith('/challenges');
+        leaveModalTo('/split-bill', () => {});
+        expect(dismissTo).toHaveBeenCalledWith('/split-bill');
         expect(dismiss).not.toHaveBeenCalled();
     });
 });

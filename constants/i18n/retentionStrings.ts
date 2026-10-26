@@ -45,8 +45,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
       "يحرّك Auto-Save بهدوء الفكة الزائدة نحو أهدافك — إنها الميزة التي يقول الناس إنها جعلت Stash منطقيًا بالنسبة لهم. نقرتان فقط لتفعيلها.",
     "Try Auto-Save": "جرّب Auto-Save",
     "It might already be here": "ربما تكون موجودة هنا بالفعل",
-    "Statement scanning, split bills and the Solon voice assistant are easy to miss. See everything Pro includes before you go.":
-      "مسح كشوف الحساب وتقسيم الفواتير ومساعد Solon الصوتي أمور يسهل تفويتها. اطّلع على كل ما يشمله Pro قبل أن تذهب.",
+    "Statement scanning, split bills and the Solon voice assistant are easy to miss.":
+      "مسح كشوف الحساب وتقسيم الفواتير ومساعد Solon الصوتي أمور يسهل تفويتها.",
     "See all features": "عرض كل الميزات",
     "Let us fix it": "دعنا نصلحها",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
@@ -107,8 +107,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
       "Auto-Save schiebt dein Kleingeld ganz nebenbei zu deinen Zielen — das ist die Funktion, bei der Leute sagen, dass Stash für sie „Klick“ gemacht hat. Zwei Taps zum Einschalten.",
     "Try Auto-Save": "Auto-Save ausprobieren",
     "It might already be here": "Es könnte schon da sein",
-    "Statement scanning, split bills and the Solon voice assistant are easy to miss. See everything Pro includes before you go.":
-      "Kontoauszug-Scan, geteilte Rechnungen und der Sprachassistent Solon gehen leicht unter. Sieh dir alles an, was Pro bietet, bevor du gehst.",
+    "Statement scanning, split bills and the Solon voice assistant are easy to miss.":
+      "Kontoauszug-Scan, geteilte Rechnungen und der Sprachassistent Solon gehen leicht unter.",
     "See all features": "Alle Funktionen ansehen",
     "Let us fix it": "Lass uns das reparieren",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
@@ -169,8 +169,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
       "Auto-Save déplace discrètement ta petite monnaie vers tes objectifs — c'est la fonctionnalité dont les gens disent qu'elle a fait « cliquer » Stash pour eux. Deux appuis pour l'activer.",
     "Try Auto-Save": "Essayer Auto-Save",
     "It might already be here": "C'est peut-être déjà là",
-    "Statement scanning, split bills and the Solon voice assistant are easy to miss. See everything Pro includes before you go.":
-      "La numérisation de relevés, le partage de factures et l'assistant vocal Solon sont faciles à manquer. Découvre tout ce que Pro inclut avant de partir.",
+    "Statement scanning, split bills and the Solon voice assistant are easy to miss.":
+      "La numérisation de relevés, le partage de factures et l'assistant vocal Solon sont faciles à manquer.",
     "See all features": "Voir toutes les fonctionnalités",
     "Let us fix it": "Laisse-nous le réparer",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
@@ -231,8 +231,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
       "Auto-Save mueve discretamente el cambio suelto hacia tus metas — es la función que la gente dice que hizo que Stash encajara. Dos toques para activarla.",
     "Try Auto-Save": "Probar Auto-Save",
     "It might already be here": "Puede que ya esté aquí",
-    "Statement scanning, split bills and the Solon voice assistant are easy to miss. See everything Pro includes before you go.":
-      "El escaneo de extractos, dividir cuentas y el asistente de voz Solon son fáciles de pasar por alto. Mira todo lo que incluye Pro antes de irte.",
+    "Statement scanning, split bills and the Solon voice assistant are easy to miss.":
+      "El escaneo de extractos, dividir cuentas y el asistente de voz Solon son fáciles de pasar por alto.",
     "See all features": "Ver todas las funciones",
     "Let us fix it": "Déjanos arreglarlo",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
@@ -293,8 +293,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
       "Auto-Save sposta silenziosamente gli spiccioli verso i tuoi obiettivi — è la funzione che, secondo le persone, ha fatto scattare la scintilla con Stash. Due tocchi per attivarla.",
     "Try Auto-Save": "Prova Auto-Save",
     "It might already be here": "Potrebbe già essere qui",
-    "Statement scanning, split bills and the Solon voice assistant are easy to miss. See everything Pro includes before you go.":
-      "La scansione degli estratti conto, la divisione dei conti e l'assistente vocale Solon sono facili da perdere. Scopri tutto ciò che include Pro prima di andare.",
+    "Statement scanning, split bills and the Solon voice assistant are easy to miss.":
+      "La scansione degli estratti conto, la divisione dei conti e l'assistente vocale Solon sono facili da perdere.",
     "See all features": "Vedi tutte le funzioni",
     "Let us fix it": "Lascia che lo sistemiamo",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
@@ -355,8 +355,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
       "Auto-Save verplaatst je wisselgeld stilletjes naar je doelen — het is de functie waarvan mensen zeggen dat die Stash voor hen liet klikken. Twee tikjes om aan te zetten.",
     "Try Auto-Save": "Probeer Auto-Save",
     "It might already be here": "Het staat er misschien al",
-    "Statement scanning, split bills and the Solon voice assistant are easy to miss. See everything Pro includes before you go.":
-      "Afschriften scannen, rekeningen splitsen en de spraakassistent Solon zijn makkelijk over het hoofd te zien. Bekijk alles wat Pro biedt voordat je gaat.",
+    "Statement scanning, split bills and the Solon voice assistant are easy to miss.":
+      "Afschriften scannen, rekeningen splitsen en de spraakassistent Solon zijn makkelijk over het hoofd te zien.",
     "See all features": "Bekijk alle functies",
     "Let us fix it": "Laat ons het oplossen",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":
@@ -417,8 +417,8 @@ export const RETENTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<string,
       "Auto-Save, bozuk paranı sessizce hedeflerine taşır — insanların Stash'i anlamlı kıldığını söylediği özellik bu. Açmak için sadece iki dokunuş yeter.",
     "Try Auto-Save": "Auto-Save'i dene",
     "It might already be here": "Belki de zaten burada",
-    "Statement scanning, split bills and the Solon voice assistant are easy to miss. See everything Pro includes before you go.":
-      "Ekstre tarama, hesap bölüşme ve sesli asistan Solon kolayca gözden kaçabilir. Gitmeden önce Pro'nun sunduğu her şeye göz at.",
+    "Statement scanning, split bills and the Solon voice assistant are easy to miss.":
+      "Ekstre tarama, hesap bölüşme ve sesli asistan Solon kolayca gözden kaçabilir.",
     "See all features": "Tüm özellikleri gör",
     "Let us fix it": "Düzeltmemize izin ver",
     "Bugs are on us. Email support and a human will look at it — and your next 30 days of Pro are free as an apology.":

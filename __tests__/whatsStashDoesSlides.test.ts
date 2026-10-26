@@ -61,12 +61,10 @@ describe('buildWhatsStashDoesSlides', () => {
         expect(nearby?.pro).toBe(true);
     });
 
-    it('includes a free credit-health slide', () => {
+    it('has no credit-health slide (the credit-health screen was removed)', () => {
         const slides = buildWhatsStashDoesSlides();
-        const slide = slides.find((s) => s.id === 'wsd_credit_health');
-        expect(slide?.route).toBe('/credit-health');
-        expect(slide?.ctaLabel).toBe('See my plan');
-        expect(slide?.pro).toBeUndefined();
+        expect(slides.find((s) => s.id === 'wsd_credit_health')).toBeUndefined();
+        expect(slides.some((s) => s.route === '/credit-health')).toBe(false);
     });
 });
 

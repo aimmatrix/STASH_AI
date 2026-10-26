@@ -127,8 +127,8 @@ export function resolveCancelSaveStep(
       return {
         id: 'cancel_missing_feature_compare',
         headline: 'It might already be here',
-        body: ['Statement scanning, split bills and the Solon voice assistant are easy to miss. See everything Pro includes before you go.'],
-        fix: { label: 'See all features', route: '/compare' },
+        body: ['Statement scanning, split bills and the Solon voice assistant are easy to miss.'],
+        fix: null,
         offer: null,
         proceedLabel: CANCEL_PROCEED,
       };

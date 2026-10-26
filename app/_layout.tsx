@@ -18,7 +18,6 @@ import { InvitesBanner } from '../components/InvitesBanner';
 import { GoalInviteCard } from '../components/GoalInviteCard';
 import { presentGoalInviteCard } from '../lib/goalInviteStore';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
-import { PENDING_CHALLENGE_INVITE_KEY } from './join-challenge/[code]';
 import { PENDING_SPLIT_INVITE_KEY } from './join-split/[code]';
 import { parseInviteUrl } from '../lib/inviteLinks';
 import { getPendingWebAuditCode, parseWebAuditUrl, setPendingWebAuditCode } from '../lib/webAudit';
@@ -1055,20 +1054,13 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="join-goal/[code]" />
-      <Stack.Screen name="join-challenge/[code]" />
       <Stack.Screen name="credit-card/[id]" />
       <Stack.Screen name="cashflow" />
       <Stack.Screen name="net-worth" />
       <Stack.Screen name="money-personality" />
       <Stack.Screen name="runway" />
-      <Stack.Screen name="challenges" options={{ headerShown: false }} />
-      <Stack.Screen name="summer" options={{ headerShown: false }} />
       <Stack.Screen name="family" options={{ headerShown: false }} />
-      <Stack.Screen name="challenge-chat/[id]" options={{ headerShown: false }} />
-      <Stack.Screen name="compare" />
-      <Stack.Screen name="debt-help" />
       <Stack.Screen name="debts" />
-      <Stack.Screen name="credit-health" />
       <Stack.Screen name="quick-expense" />
       <Stack.Screen name="log-today" options={{ headerShown: false }} />
       <Stack.Screen name="quick-subscription" />
@@ -1080,10 +1072,6 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="goal-chat/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="goal-journal/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="assistant/[id]" options={{ headerShown: false }} />
-      <Stack.Screen name="uk-tax" options={{ headerShown: false }} />
-      <Stack.Screen name="region-tax" options={{ headerShown: false }} />
-      <Stack.Screen name="region-tax-chat" options={{ headerShown: false }} />
-      <Stack.Screen name="solon-bench" options={{ headerShown: false }} />
       <Stack.Screen name="solon-call" options={{ headerShown: false, presentation: 'modal', animation: 'slide_from_bottom' }} />
       <Stack.Screen name="promo-offer" options={{ headerShown: false, presentation: 'modal', animation: 'slide_from_bottom' }} />
       <Stack.Screen name="access/start" options={{ headerShown: false, presentation: 'modal', animation: 'slide_from_bottom' }} />
@@ -1292,11 +1280,7 @@ export default function RootLayout() {
       // matching route after auth.
       const invite = parseInviteUrl(url);
       if (invite) {
-        const key = invite.kind === 'split'
-          ? PENDING_SPLIT_INVITE_KEY
-          : invite.kind === 'challenge'
-            ? PENDING_CHALLENGE_INVITE_KEY
-            : PENDING_INVITE_KEY;
+        const key = invite.kind === 'split' ? PENDING_SPLIT_INVITE_KEY : PENDING_INVITE_KEY;
         AsyncStorage.setItem(key, invite.code).catch(() => {});
         return;
       }

@@ -34,7 +34,6 @@ import { EN_STRINGS, STRINGS } from './strings';
 import { BULK_TRANSLATIONS } from './bulkStrings';
 import { SUPPLEMENTAL_TRANSLATIONS } from './supplementalStrings';
 import { DIALOG_TRANSLATIONS } from './dialogStrings';
-import { SUMMER_TRANSLATIONS } from './summerStrings';
 import { CHECKIN_TRANSLATIONS } from './checkinStrings';
 import { FAMILY_TRANSLATIONS } from './familyStrings';
 import { STATEMENT_TRANSLATIONS } from './statementStrings';
@@ -54,8 +53,6 @@ import { SIMULATOR_TRANSLATIONS } from './simulatorStrings';
 import { ONBOARDING_REWARD_TRANSLATIONS } from './onboardingRewardStrings';
 import { ONBOARDING_CLARITY_TRANSLATIONS } from './onboardingClarityStrings';
 import { ONBOARDING_STATEMENT_TRANSLATIONS } from './onboardingStatementStrings';
-import { GIVEAWAY_TRANSLATIONS } from './giveawayStrings';
-import { CREDIT_HEALTH_TRANSLATIONS } from './creditHealthStrings';
 import { PROFILE_SCREENS_TRANSLATIONS } from './profileScreensStrings';
 import { SPLIT_PAY_TRANSLATIONS } from './splitPayStrings';
 import { SPLIT_PROOF_TRANSLATIONS } from './splitProofStrings';
@@ -161,13 +158,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     const dialog = DIALOG_TRANSLATIONS[code];
     if (dialog) Object.assign(table, dialog);
 
-    // 5. Summer Challenge strings (M1–M7 feature sweep, 2026-08) — kept in
-    // their own module so the seasonal feature's copy stays greppable.
-    const summer = SUMMER_TRANSLATIONS[code];
-    if (summer) Object.assign(table, summer);
-
     // 6. Atlas check-ins card copy (components/AtlasCheckinCard.tsx) — kept in
-    // its own module for the same reason as Summer Challenge above.
+    // its own module so its copy stays greppable.
     const checkin = CHECKIN_TRANSLATIONS[code];
     if (checkin) Object.assign(table, checkin);
 
@@ -253,15 +245,6 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // step, shrunken standing step, "~"-free subscriptions meta line.
     const onboardingStatement = ONBOARDING_STATEMENT_TRANSLATIONS[code];
     if (onboardingStatement) Object.assign(table, onboardingStatement);
-
-    // 20. Back-to-school MacBook Neo giveaway copy (2026-09-02) — own module,
-    // same reason as the modules above.
-    const giveaway = GIVEAWAY_TRANSLATIONS[code];
-    if (giveaway) Object.assign(table, giveaway);
-
-    // 21. Credit Health coach copy (2026-09-03).
-    const creditHealth = CREDIT_HEALTH_TRANSLATIONS[code];
-    if (creditHealth) Object.assign(table, creditHealth);
 
     // 22. Profile redesign gap-fill (2026-09-07): the flat-ledger Profile tab
     // plus the four screens it now pushes to (income, notifications,

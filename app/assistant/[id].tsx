@@ -5,7 +5,6 @@ import { buildSpendingReview, type SpendingReview } from '../../lib/spendingRevi
 import { loadActiveRunwayState } from '../../lib/runwayStore';
 import { runwayAiContextLine } from '../../lib/runway';
 import { localShoppingAtlasSnapshot } from '../../lib/shoppingAtlasContext';
-import { isFeatureAvailable } from '../../lib/featureGates';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
@@ -34,7 +33,6 @@ import { BubbleEnter } from '../../components/chat/BubbleEnter';
 import { C, RADIUS, GROUP_WINDOW_MS } from '../../components/chat/chatTokens';
 import { accent as accentTok, border as borderTok, control, radius as radiusTok, surface, text as textTok, type as typeTok, spacing } from '../../constants/designTokens';
 import { CascadeCard } from '../../components/CascadeCard';
-import { ComplaintCard } from '../../components/ComplaintCard';
 import ConversationDrawer, { Conversation } from '../../components/ConversationDrawer';
 import { GoalBottomSheet } from '../../components/GoalBottomSheet';
 import { SimulationCard } from '../../components/SimulationCard';
@@ -4915,40 +4913,16 @@ export default function Chat() {
         // fall through to the plain text bubble below.
 
         // ── Complaint card ────────────────────────────────────────────
+        // Complaint replies (the complaint assistant was removed 26 Oct 2026)
+        // show as one plain reply bubble.
         if (parsed?.type === 'complaint') {
-            const cdata = parsed.complaint_data ?? null;
             return (
                 <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
-                    {parsed.text_reply ? (
-                        <View style={[styles.bubble, styles.atlasBubble, { marginBottom: 8 }]}>
-                            <Text style={styles.atlasText} translate={false}>
-                                {scrubAtlasReply(parsed.text_reply)}
-                            </Text>
-                        </View>
-                    ) : null}
-                    {cdata && isFeatureAvailable('complaints') ? (
-                        <ComplaintCard
-                            data={cdata}
-                            currencySymbol={context?.currencySymbol ?? '£'}
-                            onStartDraft={() =>
-                                router.push({
-                                    pathname: '/complaints/new' as any,
-                                    params: {
-                                        issueType: cdata.issue_type ?? '',
-                                        merchant: cdata.merchant ?? '',
-                                        amount: cdata.amount != null ? String(cdata.amount) : '',
-                                        description: cdata.suggested_description ?? '',
-                                    },
-                                })
-                            }
-                        />
-                    ) : (
-                        <View style={[styles.bubble, styles.atlasBubble]}>
-                            <Text style={styles.atlasText} translate={false}>
-                                {scrubAtlasReply(parsed.text_reply || item.content)}
-                            </Text>
-                        </View>
-                    )}
+                    <View style={[styles.bubble, styles.atlasBubble]}>
+                        <Text style={styles.atlasText} translate={false}>
+                            {scrubAtlasReply(parsed.text_reply || item.content)}
+                        </Text>
+                    </View>
                 </View>
             );
         }

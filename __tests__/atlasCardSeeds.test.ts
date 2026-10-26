@@ -141,11 +141,9 @@ describe('the cards use the translating builders', () => {
 });
 
 describe('Compare card', () => {
-    it('does not build any Atlas question (nothing to translate)', () => {
+    it('is gone (the compare screen and card were removed)', () => {
         for (const rel of ['components/CompareCard.tsx', 'app/compare.tsx']) {
-            const src = read(rel);
-            expect(src).not.toMatch(/\/assistant\//);
-            expect(src).not.toMatch(/\bask[:=]/);
+            expect(fs.existsSync(path.join(ROOT, rel))).toBe(false);
         }
     });
 });

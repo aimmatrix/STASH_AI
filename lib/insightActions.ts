@@ -20,7 +20,6 @@ import { formatPlainAmount } from './atlasHandoffSeeds';
 
 export type InsightActionType =
   | 'ask_atlas'
-  | 'draft_complaint'
   | 'open_auto_save'
   | 'open_subscriptions'
   | 'open_audit_subscriptions'
@@ -142,7 +141,6 @@ export function buildMerchantNudgeAskSeed(summary: string, translate: (en: strin
 
 export const DEFAULT_ACTION_LABEL: Record<InsightActionType, string> = {
   ask_atlas: 'Ask Atlas about this',
-  draft_complaint: 'Draft a complaint',
   open_subscriptions: 'Review subscriptions',
   open_audit_subscriptions: 'See subscription audit',
   open_auto_save: 'Set up auto-save',
@@ -224,8 +222,6 @@ export function renderInsightAskSeed(
 
 // ── Keyword patterns (checked in priority order) ──────────────────────────────
 
-const COMPLAINT_RE =
-  /refund|charged|charge twice|double charge|complain|dispute|unfair fee|unauthor|cancel.*(sub|charge)/i;
 // Subscription audit (more specific) — must come BEFORE the broad SUBSCRIPTION_RE.
 // Matches explicit audit-of-subscriptions phrasing only. "review.*sub" is intentionally
 // excluded because "Review your streaming subscriptions" should route to open_subscriptions.
@@ -245,7 +241,6 @@ const AUTO_SAVE_RE = /\bround[- ]?ups?\b|\bauto[- ]?sav\w*|\bpay ?days?\b|\bpots
 /** Match routing keywords against one piece of text (priority order). */
 function classify(text: string): InsightActionType | null {
   if (!text) return null;
-  if (COMPLAINT_RE.test(text)) return 'draft_complaint';
   if (SUB_AUDIT_RE.test(text)) return 'open_audit_subscriptions';
   if (SUBSCRIPTION_RE.test(text)) return 'open_subscriptions';
   if (AUTO_SAVE_RE.test(text)) return 'open_auto_save';
