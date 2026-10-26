@@ -7,7 +7,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Plus } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../../lib/supabase';
-import { Alert, DeviceEventEmitter, FlatList, InteractionManager, RefreshControl, StyleSheet, View } from 'react-native';
+import { Alert, DeviceEventEmitter, FlatList, InteractionManager, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
 import { GoalListTabs } from '../../../components/GoalListTabs';
@@ -17,6 +17,7 @@ import { ReachedGoalRow } from '../../../components/ReachedGoalRow';
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../../components/AddSavingsBottomSheet';
 import { C } from '../../../components/chat/chatTokens';
 import { GoalProgressCard } from '../../../components/GoalProgressCard';
+import { GoalHeroPane } from '../../../components/GoalHeroPane';
 import { JoinGoalSheet, JoinGoalSheetRef } from '../../../components/JoinGoalSheet';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import GoalsListSkeleton from '../../../components/skeletons/GoalsListSkeleton';
@@ -32,6 +33,7 @@ import { useAuth } from '../../../context/AuthContext';
 import { translateUiString } from '../../../lib/i18n/translationStore';
 import { FeatureNudgeCard } from '../../../components/FeatureNudgeCard';
 import { useFeatureNudge } from '../../../hooks/useFeatureNudge';
+import { HOME_WIDE_MIN_WIDTH, useWideLayout } from '../../../hooks/useWideLayout';
 import { NUDGE_KEYS } from '../../../lib/featureNudges';
 import { fetchGoalPlans } from '../../../lib/goalPlans';
 import { GOALS_CHANGED_EVENT } from '../../../lib/goals';
@@ -313,6 +315,20 @@ export default function GoalsScreen() {
         return list.sort(compareGoalsForDisplay);
     }, [goalsByTab, currentTab]);
 
+    // Wide screens (an unfolded foldable, an iPad; hooks/useWideLayout, the
+    // width Home splits at) hold the goal at the top of the Active list still in
+    // a left column, the same goal Home's top-goal tile shows, and list the rest
+    // on the right beside the tab rail. Phones keep the one list.
+    const wide = useWideLayout(HOME_WIDE_MIN_WIDTH);
+    const heroGoal = useMemo(
+        () => (wide ? [...goalsByTab.active].sort(compareGoalsForDisplay)[0] ?? null : null),
+        [wide, goalsByTab.active],
+    );
+    const listGoals = useMemo(
+        () => (heroGoal && currentTab === 'active' ? orderedGoals.filter((g) => g.id !== heroGoal.id) : orderedGoals),
+        [heroGoal, currentTab, orderedGoals],
+    );
+
     const handleNewDate = useCallback((goal: Goal) => setNewDateGoal(goal), []);
     const closeNewDate = useCallback(() => {
         setNewDateGoal(null);
@@ -352,28 +368,87 @@ export default function GoalsScreen() {
         return <GoalsListSkeleton />;
     }
 
+    const goalsRefreshControl = (
+        <RefreshControl
+            refreshing={refreshing}
+            onRefresh={refetch}
+            tintColor="#10B981"
+            colors={['#10B981']}
+        />
+    );
+
+    const emptyCopy = allGoalsReached ? (
+        <>
+            <Text style={styles.emptyTitle}>Every goal reached</Text>
+            <Text style={styles.emptySubtitle}>Set your next one.</Text>
+        </>
+    ) : goals.length > 0 ? (
+        <>
+            <Text style={styles.emptyTitle}>Nothing in progress</Text>
+            <Text style={styles.emptySubtitle}>Set your next one.</Text>
+        </>
+    ) : (
+        <>
+            <Text style={styles.emptyTitle}>No goals yet</Text>
+            <Text style={styles.emptySubtitle}>
+                Set your first savings goal and watch every top-up move the needle.
+            </Text>
+        </>
+    );
+
     return (
         <BottomSheetModalProvider>
-            <View style={styles.container}>
+            <View style={[styles.container, wide && styles.wideContainer]}>
+                    {wide ? (
+                        // The goal stays put on the left, with its one action at the
+                        // foot of the column; it only scrolls on a short window, and
+                        // shares the list's pull-to-refresh as Home's column does.
+                        <ScrollView style={styles.wideLeft} contentContainerStyle={styles.wideLeftContent} showsVerticalScrollIndicator={false} refreshControl={goalsRefreshControl} testID="goals-wide-left">
+                            {heroGoal ? (
+                                <GoalHeroPane
+                                    goal={heroGoal}
+                                    plan={goalPlans.get(heroGoal.id) ?? null}
+                                    currencyCode={currencyCode}
+                                    isOwner={heroGoal.user_id === user?.id}
+                                    onPress={() => handleGoalPress(heroGoal)}
+                                    onAdd={() => handleAdd(heroGoal)}
+                                    onSetTopGoal={() => handleSetTopGoal(heroGoal)}
+                                />
+                            ) : (
+                                <>
+                                    <View style={styles.wideEmpty}>
+                                        <View style={styles.emptyOrb}>
+                                            <Text style={styles.emptyEmoji} translate={false}>🎯</Text>
+                                        </View>
+                                        {emptyCopy}
+                                    </View>
+                                    <Pressable
+                                        ph-label="goals.create"
+                                        style={({ pressed }) => [styles.createButton, styles.wideCreateButton, pressed && styles.createButtonPressed]}
+                                        onPress={handleCreateGoal}
+                                        accessible={true}
+                                        accessibilityRole="button"
+                                        accessibilityLabel="Create a goal"
+                                    >
+                                        <Plus color="#04140D" size={20} strokeWidth={2.4} />
+                                        <Text style={styles.createButtonText}>Create a goal</Text>
+                                    </Pressable>
+                                </>
+                            )}
+                        </ScrollView>
+                    ) : null}
                     <FlatList
-                        data={orderedGoals}
+                        data={listGoals}
                         keyExtractor={(g) => g.id}
                         renderItem={renderGoal}
                         style={styles.scrollView}
-                        contentContainerStyle={styles.content}
+                        contentContainerStyle={[styles.content, wide && styles.wideContent]}
                         ItemSeparatorComponent={currentTab === 'reached' ? NoSeparator : GoalSeparator}
                         removeClippedSubviews
                         initialNumToRender={6}
                         maxToRenderPerBatch={6}
                         windowSize={11}
-                        refreshControl={
-                            <RefreshControl
-                                refreshing={refreshing}
-                                onRefresh={refetch}
-                                tintColor="#10B981"
-                                colors={['#10B981']}
-                            />
-                        }
+                        refreshControl={goalsRefreshControl}
                         ListHeaderComponent={
                             <>
                                 {/* Header */}
@@ -469,29 +544,19 @@ export default function GoalsScreen() {
                                 </>)}
                             </>
                         }
-                        ListEmptyComponent={
+                        ListEmptyComponent={wide ? (
+                            // The left column carries the empty state and Create a goal.
+                            heroGoal ? (
+                                <Text style={styles.wideEmptyLine}>No other goals yet. Tap New goal to start one.</Text>
+                            ) : goals.length === 0 ? (
+                                <Text style={styles.wideEmptyLine}>Saving with friends? Tap Join to add a shared goal.</Text>
+                            ) : null
+                        ) : (
                             <View style={styles.emptyState}>
                                 <View style={styles.emptyOrb}>
                                     <Text style={styles.emptyEmoji} translate={false}>🎯</Text>
                                 </View>
-                                {allGoalsReached ? (
-                                    <>
-                                        <Text style={styles.emptyTitle}>Every goal reached</Text>
-                                        <Text style={styles.emptySubtitle}>Set your next one.</Text>
-                                    </>
-                                ) : goals.length > 0 ? (
-                                    <>
-                                        <Text style={styles.emptyTitle}>Nothing in progress</Text>
-                                        <Text style={styles.emptySubtitle}>Set your next one.</Text>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Text style={styles.emptyTitle}>No goals yet</Text>
-                                        <Text style={styles.emptySubtitle}>
-                                            Set your first savings goal and watch every top-up move the needle.
-                                        </Text>
-                                    </>
-                                )}
+                                {emptyCopy}
                                 <Pressable
                                     ph-label="goals.create"
                                     style={({ pressed }) => [styles.createButton, pressed && styles.createButtonPressed]}
@@ -514,20 +579,37 @@ export default function GoalsScreen() {
                                     <Text style={styles.emptyJoinButtonText}>Join a shared goal</Text>
                                 </Pressable>
                             </View>
-                        }
+                        )}
+                        ListFooterComponent={wide && heroGoal && currentTab === 'active' ? (
+                            // Wide: the create door is a quiet row under the list, so
+                            // Add money stays the screen's one green button.
+                            <Pressable
+                                ph-label="goals.create"
+                                style={({ pressed }) => [styles.newGoalRow, pressed && styles.newGoalRowPressed]}
+                                onPress={handleCreateGoal}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel="Create a goal"
+                            >
+                                <Plus color="#34D399" size={18} strokeWidth={2.2} />
+                                <Text style={styles.newGoalText}>New goal</Text>
+                            </Pressable>
+                        ) : null}
                     />
 
-                    {/* FAB to add/join goal */}
-                    <Pressable
-                        ph-label="goals.create"
-                        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
-                        onPress={handleCreateGoal}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Create a goal"
-                    >
-                        <Plus color="#04140D" size={26} strokeWidth={2.6} />
-                    </Pressable>
+                    {/* FAB to add/join goal (phones; wide screens use the New goal row) */}
+                    {!wide && (
+                        <Pressable
+                            ph-label="goals.create"
+                            style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+                            onPress={handleCreateGoal}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Create a goal"
+                        >
+                            <Plus color="#04140D" size={26} strokeWidth={2.6} />
+                        </Pressable>
+                    )}
 
                     {/* Add Savings Bottom Sheet */}
                     <AddSavingsBottomSheet
@@ -731,5 +813,66 @@ const styles = StyleSheet.create({
     fabPressed: {
         backgroundColor: '#0E9E70',
         transform: [{ scale: 0.93 }],
+    },
+
+    // Wide screens (unfolded foldable, iPad): the same 380pt fixed column Home uses.
+    wideContainer: {
+        flexDirection: 'row',
+    },
+    wideLeft: {
+        width: 380,
+        flexGrow: 0,
+        borderRightWidth: StyleSheet.hairlineWidth,
+        borderRightColor: 'rgba(148,163,184,0.18)',
+    },
+    wideLeftContent: {
+        flexGrow: 1,
+        padding: 20,
+        gap: 12,
+    },
+    // No floating button to clear on the right.
+    wideContent: {
+        paddingHorizontal: 20,
+        paddingBottom: 32,
+    },
+    wideEmpty: {
+        flexGrow: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 12,
+    },
+    wideCreateButton: {
+        maxWidth: '100%',
+        alignSelf: 'stretch',
+        height: 56,
+        borderRadius: 16,
+        marginTop: 0,
+    },
+    wideEmptyLine: {
+        fontSize: 15,
+        lineHeight: 21,
+        color: C.muted,
+        fontFamily: 'Inter_500Medium',
+        marginHorizontal: 4,
+    },
+    newGoalRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        minHeight: 52,
+        marginTop: 14,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderStyle: 'dashed',
+        borderColor: 'rgba(148,163,184,0.28)',
+    },
+    newGoalRowPressed: {
+        backgroundColor: 'rgba(16,185,129,0.06)',
+    },
+    newGoalText: {
+        fontSize: 15,
+        color: C.mintDim,
+        fontFamily: 'Inter_600SemiBold',
     },
 });

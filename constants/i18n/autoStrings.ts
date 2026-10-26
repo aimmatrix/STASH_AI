@@ -115,6 +115,7 @@ import { ACCESS_PILOT_TRANSLATIONS } from './accessPilotStrings';
 import { STASH_JOURNEY_TRANSLATIONS } from './stashJourneyStrings';
 import { PAYWALL_COMPARE_TRANSLATIONS } from './paywallCompareStrings';
 import { BILLS_LINE_TRANSLATIONS } from './billsLineStrings';
+import { WIDE_GOALS_TRANSLATIONS } from './wideGoalsStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -446,6 +447,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // The bills line under the daily ring and its bill list in "Why this number"
     // (2026-10-26, docs/design/bills-reserve-buffer/BUILD-PLAN.md). Only new sources.
     Object.assign(table, BILLS_LINE_TRANSLATIONS[code]);
+    // Goals on a wide screen (2026-10-26): the large goal's "to go", the New goal row and the list's empty lines.
+    Object.assign(table, WIDE_GOALS_TRANSLATIONS[code]);
     return table;
 }
 
