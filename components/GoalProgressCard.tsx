@@ -70,17 +70,13 @@ function formatCountdown(daysLeft: number): string {
     return count === null ? translateUiString(text) : `${count} ${translateUiString(text)}`;
 }
 
-export function GoalProgressCard({
-    goal,
-    currencyCode,
-    isOwner = true,
-    onPress,
-    onAdd,
-    onSetTopGoal,
-    onNewDate,
-    accessibilityLabel,
-    plan,
-}: GoalProgressCardProps) {
+/**
+ * What a goal's card works out before drawing anything: its state, the weekly
+ * pace, Atlas's one line and where tapping it goes, the accepted plan's
+ * summary and the countdown. Shared by this card and the wide screen's large
+ * goal (components/GoalHeroPane), so the two never disagree by a penny.
+ */
+export function useGoalCardFacts(goal: Goal, currencyCode: string, plan?: GoalPlan | null) {
     const pct = Math.max(0, Math.min(100, Math.round(goal.percentage)));
     const completed = goal.target_amount > 0 && goal.current_amount >= goal.target_amount;
     const passed = !completed && isGoalPastDue(goal);
@@ -200,6 +196,23 @@ export function GoalProgressCard({
         ? formatCountdown(eventPace.daysLeft)
         : null;
     const canAdd = !completed && !passed && !eventPace?.passed;
+
+    return { pct, completed, passed, endedOn, isTop, goalCurrency, isDated, eventPace, perWeek, atlasLine, openAtlas, planLine, shared, countdown, canAdd };
+}
+
+export function GoalProgressCard({
+    goal,
+    currencyCode,
+    isOwner = true,
+    onPress,
+    onAdd,
+    onSetTopGoal,
+    onNewDate,
+    accessibilityLabel,
+    plan,
+}: GoalProgressCardProps) {
+    const { pct, completed, passed, endedOn, isTop, goalCurrency, atlasLine, openAtlas, planLine, shared, countdown, canAdd } =
+        useGoalCardFacts(goal, currencyCode, plan);
 
     const barWidth = useSharedValue(pct);
     useEffect(() => {
