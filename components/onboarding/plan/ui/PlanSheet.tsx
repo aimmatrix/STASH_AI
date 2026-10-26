@@ -35,6 +35,9 @@ export interface PlanSheetProps {
     footer?: React.ReactNode;
 }
 
+/** Same cap as the onboarding screen headings: at the largest sizes an uncapped title fills the sheet. */
+const TITLE_MAX_FONT_MULTIPLIER = 1.8;
+
 export function PlanSheet({ visible, onClose, title, children, footer }: PlanSheetProps) {
     return (
         <ScreenOverlay
@@ -88,7 +91,7 @@ function PlanSheetBody({ onClose, title, children, footer }: Omit<PlanSheetProps
                         keyboardShouldPersistTaps="handled"
                         showsVerticalScrollIndicator={false}
                     >
-                        {title ? <Text style={styles.title}>{title}</Text> : null}
+                        {title ? <Text style={styles.title} maxFontSizeMultiplier={TITLE_MAX_FONT_MULTIPLIER}>{title}</Text> : null}
                         {children}
                     </ScrollView>
                     {footer ? <View style={styles.footer}>{footer}</View> : null}
@@ -128,7 +131,8 @@ const styles = StyleSheet.create({
     },
     scrollWithFooter: { flex: 1 },
     footer: { paddingHorizontal: 24, paddingTop: 16, gap: 12, flexShrink: 0 },
-    title: { fontSize: 20, lineHeight: 26, fontWeight: '700', color: textToken.primary },
+    // No fixed lineHeight: it keeps scaling past the capped font.
+    title: { fontSize: 20, fontWeight: '700', color: textToken.primary },
 });
 
 export default PlanSheet;

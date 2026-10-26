@@ -67,6 +67,9 @@ import { useIsRtl } from '../ui/useIsRtl';
 import { capturePendingReferralCode, getPendingReferralCode } from '../../../../lib/referral';
 import { isWebAuditCode, setPendingWebAuditCode } from '../../../../lib/webAudit';
 
+/** Same cap as the vNext screens' captions (VNextScreens.tsx): readable, but never crowding out the buttons. */
+const CAPTION_MAX_FONT_MULTIPLIER = 1.4;
+
 /** Long enough for the keyboard's frame change to resize the body first. */
 const KEYBOARD_SETTLE_MS = Platform.OS === 'ios' ? 280 : 120;
 
@@ -540,7 +543,8 @@ export function SavePlanScreen({
                 >
                     {/* Summary — stays "not saved yet" until the server confirms. */}
                     <View style={[vnext ? p.flowCard : p.panel, styles.summary, vnext && styles.summaryVNext, compact && styles.summaryVNextCompact]} testID="save-summary-card">
-                        <Text style={p.label}>Not saved yet</Text>
+                        {/* Captions cap at 1.4×: at the largest sizes the card and footer otherwise push the sign-in buttons off screen. */}
+                        <Text style={p.label} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>Not saved yet</Text>
                         {summary ?? (
                             <>
                                 <View style={p.rowBaseline}>
@@ -876,8 +880,8 @@ export function SavePlanScreen({
                     {vnext ? (
                         // A real 44pt target: the one door back for anyone who already has an account.
                         <Pressable style={styles.loginRow} onPress={() => { if (!busyOrSaving) onLogIn(); }} accessibilityRole="link" accessibilityLabel="Log in">
-                            <Text style={p.label}>Already have an account?</Text>
-                            <Text style={p.quietLink}>Log in</Text>
+                            <Text style={p.label} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>Already have an account?</Text>
+                            <Text style={p.quietLink} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>Log in</Text>
                         </Pressable>
                     ) : (
                         <Text style={[p.label, p.center]} onPress={() => { if (!busyOrSaving) onLogIn(); }} accessibilityRole="link">

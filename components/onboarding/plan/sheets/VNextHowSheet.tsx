@@ -6,7 +6,7 @@
 // amount comes from the one PlanOutcome the reveal rendered.
 
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { border, moneyFont, text as textToken } from '../../../../constants/designTokens';
 import type { PlanOutcome } from '../../../../lib/plan/planBills';
 import { addDaysIso, formatDayMonth } from '../../../../lib/plan/planMath';
@@ -28,6 +28,8 @@ export function VNextHowSheet({ visible, onClose, outcome, endDate, language, cu
     onEditBills: () => void;
 }) {
     const money = (n: number) => formatMoney(n, currencySymbol, language);
+    // At the largest text sizes a label beside its amount is squeezed to a word per line: stack them.
+    const stacked = useWindowDimensions().fontScale > 1.5;
     const end = formatDayMonth(endDate, language);
     const lastDay = formatDayMonth(addDaysIso(endDate, -1), language);
     const rows: [string, string][] = [
@@ -46,8 +48,8 @@ export function VNextHowSheet({ visible, onClose, outcome, endDate, language, cu
             {outcome.kind !== 'missing' ? (
                 <View style={[p.card, s.card]}>
                     {rows.map(([label, value], i) => (
-                        <View key={label} style={[s.row, i === 0 && s.first]}>
-                            <Text style={[p.label, p.rowFill]} translate={false}>{label}</Text>
+                        <View key={label} style={[s.row, stacked && s.rowStacked, i === 0 && s.first]}>
+                            <Text style={[p.label, !stacked && p.rowFill]} translate={false}>{label}</Text>
                             <Text style={s.value} translate={false}>{value}</Text>
                         </View>
                     ))}
@@ -74,6 +76,7 @@ export function VNextHowSheet({ visible, onClose, outcome, endDate, language, cu
 const s = StyleSheet.create({
     card: { paddingHorizontal: 16, paddingVertical: 4 },
     row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderTopWidth: 1, borderTopColor: border.divider },
+    rowStacked: { flexDirection: 'column', alignItems: 'flex-start', gap: 4 },
     first: { borderTopWidth: 0 },
     value: { fontFamily: moneyFont, fontSize: 16, color: textToken.bright },
 });
