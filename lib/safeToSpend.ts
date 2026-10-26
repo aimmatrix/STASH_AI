@@ -266,6 +266,15 @@ export interface SafeToSpendTxn {
  * foreign-currency rows, inactive rows) happens here so every surface applies
  * identical rules.
  */
+/** One reserved bill occurrence. `due` is the local calendar day, 'YYYY-MM-DD'
+ *  (plain JSON: the breakdown that carries it is cached). */
+export interface UpcomingBillItem {
+    /** The tracked bill's merchant; '' when it has none. */
+    name: string;
+    amount: number;
+    due: string;
+}
+
 export interface SafeToSpendSubscription {
     amount: number | string | null | undefined;
     /** Used to match a posted charge back to this tracked bill on charge day
@@ -446,6 +455,10 @@ export interface SafeToSpendResult {
      *  payday, or the stretch horizon) that were reserved off the top. 0 when
      *  no `subscriptions` input was provided. */
     upcomingBillsReserve: number;
+    /** The occurrences that make up upcomingBillsReserve, in subscription order
+     *  (sum = upcomingBillsReserve). Optional: absent on results cached before
+     *  26 Oct 2026. */
+    upcomingBills?: UpcomingBillItem[];
     /**
      * Priority-weighted target reservation actually held back (0 when no `goals`
      * input was provided, or when `reserveForTargets` is false: nothing is held
@@ -609,7 +622,7 @@ const KNOWN_CYCLES: ReadonlySet<string> = new Set(['weekly', 'biweekly', 'monthl
  *     leaves a stale next_billing_date, which conservatively UNDERSTATES
  *     safe-to-spend until billing/reconcile advances the row.
  */
-function sumUpcomingBills(
+function listUpcomingBills(
     subscriptions: SafeToSpendSubscription[] | null | undefined,
     from: Date,
     untilExclusive: Date,
@@ -624,10 +637,10 @@ function sumUpcomingBills(
      * as billingDateMatches) is skipped, and only once.
      */
     settledToday?: ReadonlySet<SafeToSpendSubscription>,
-): number {
-    if (!subscriptions?.length || untilExclusive <= from) return 0;
+): UpcomingBillItem[] {
+    if (!subscriptions?.length || untilExclusive <= from) return [];
 
-    let total = 0;
+    const items: UpcomingBillItem[] = [];
     for (const sub of subscriptions) {
         if (sub.is_active === false || sub.is_sample === true) continue;
         if (homeCurrency && sub.currency_code
@@ -662,7 +675,7 @@ function sumUpcomingBills(
                     // Paid today, row not advanced yet: this occurrence is already spend.
                     counted++;
                 } else {
-                    total += amount;
+                    items.push({ name: String(sub.merchant ?? '').trim(), amount, due: localDateISO(due) });
                     counted++;
                 }
                 settledSkipAvailable = false;
@@ -670,6 +683,14 @@ function sumUpcomingBills(
             due = startOfLocalDay(getNextCycleDate(due, cycle, billingDay));
         }
     }
+    return items;
+}
+
+/** The reserve itself: the occurrences listUpcomingBills returns, added in the
+ *  same order, so the total and the hero's bill list can never disagree. */
+function sumUpcomingBills(items: readonly UpcomingBillItem[]): number {
+    let total = 0;
+    for (const item of items) total += item.amount;
     return total;
 }
 
@@ -1127,6 +1148,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     let safeToSpend: number;
     let dailyAllowance: number;
     let upcomingBillsReserve: number;
+    let upcomingBills: UpcomingBillItem[];
     let limitingConstraint: SafeToSpendResult['limitingConstraint'];
     // Goal reserve for the result. BUDGET mode: the per-cycle hold (already
     // inside dailyAllowance below). STRETCH mode: the legacy per-day haircut,
@@ -1163,7 +1185,8 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     if (isStretchMode) {
         const horizonEnd = new Date(todayStart);
         horizonEnd.setDate(horizonEnd.getDate() + Math.max(1, stretchHorizonDays));
-        upcomingBillsReserve = sumUpcomingBills(inputs.subscriptions, todayStart, horizonEnd, inputs.homeCurrency, settledToday);
+        upcomingBills = listUpcomingBills(inputs.subscriptions, todayStart, horizonEnd, inputs.homeCurrency, settledToday);
+        upcomingBillsReserve = sumUpcomingBills(upcomingBills);
 
         // The wallet is already NET of pot/goal money (transfer_to_pot removes
         // it at transfer time), so nothing else is subtracted here — deducting
@@ -1234,7 +1257,8 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             projectedBase = Math.max(0, projectedBase - projectedReserve.appliedPerDay);
         }
     } else {
-        upcomingBillsReserve = sumUpcomingBills(inputs.subscriptions, todayStart, payCycle.nextPayday, inputs.homeCurrency, settledToday);
+        upcomingBills = listUpcomingBills(inputs.subscriptions, todayStart, payCycle.nextPayday, inputs.homeCurrency, settledToday);
+        upcomingBillsReserve = sumUpcomingBills(upcomingBills);
 
         const cashKnown = inputs.liquidCash != null && Number.isFinite(Number(inputs.liquidCash));
         const startOfDayLiquid = cashKnown ? Number(inputs.liquidCash) + todayManualSpending : null;
@@ -1539,6 +1563,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         cycleBudget,
         payCycle,
         upcomingBillsReserve,
+        upcomingBills,
         goalReservePerDay: reserveApplies ? goalReserve.appliedPerDay : 0,
         goalHoldToday: Math.max(0, allowanceBeforeGoalHold - dailyAllowance),
         pacingMode,

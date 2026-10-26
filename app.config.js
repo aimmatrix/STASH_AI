@@ -124,6 +124,12 @@ module.exports = {
       // is a member (access_pilot_config); this only lets a bundle show the
       // start notice, banner, recap and expiry screens to them.
       accessPilot: process.env['STASH_ACCESS_PILOT'] === '1',
+      // "£700 for bills ›" under the daily safe-to-spend ring
+      // (docs/design/bills-reserve-buffer/BUILD-PLAN.md). New accounts only:
+      // shown when billsLine is true AND the account was created on or after
+      // billsLineFrom ('YYYY-MM-DD', from midnight UTC). No date = shown to nobody.
+      billsLine: false,
+      billsLineFrom: null,
     },
   },
 };

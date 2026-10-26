@@ -114,6 +114,7 @@ import { ONBOARDING_VNEXT_TRANSLATIONS } from './onboardingVNextStrings';
 import { ACCESS_PILOT_TRANSLATIONS } from './accessPilotStrings';
 import { STASH_JOURNEY_TRANSLATIONS } from './stashJourneyStrings';
 import { PAYWALL_COMPARE_TRANSLATIONS } from './paywallCompareStrings';
+import { BILLS_LINE_TRANSLATIONS } from './billsLineStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -442,6 +443,9 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, STASH_JOURNEY_TRANSLATIONS[code]);
     // The paywall's Free / Pro switch (2026-10-25): headlines, tile labels and free limits. Only new sources.
     Object.assign(table, PAYWALL_COMPARE_TRANSLATIONS[code]);
+    // The bills line under the daily ring and its bill list in "Why this number"
+    // (2026-10-26, docs/design/bills-reserve-buffer/BUILD-PLAN.md). Only new sources.
+    Object.assign(table, BILLS_LINE_TRANSLATIONS[code]);
     return table;
 }
 
