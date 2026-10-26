@@ -1,10 +1,10 @@
-// Guards the redesigned home page preview (marketing-site/redesign/), a static page
-// that nothing else in the repo reads:
+// Guards the home page (marketing-site/index.html, with its scripts and assets in
+// marketing-site/redesign/), a static page that nothing else in the repo reads:
 //
 //   1. Every asset path the page names exists on disk, and every shipped asset is used.
 //      The page builds most paths in app.js, so a typo is a silent broken image or voice.
 //   2. The vendored Preact is the pinned 10.24.3 build, byte for byte.
-//   3. The preview stays out of search: a robots meta tag and a vercel.json header.
+//   3. The page can be indexed, and the old /redesign preview address redirects to it.
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -13,7 +13,7 @@ const SITE = path.join(__dirname, '..', 'marketing-site');
 const PAGE = path.join(SITE, 'redesign');
 
 const read = (name: string) => fs.readFileSync(path.join(PAGE, name), 'utf8');
-const html = read('index.html');
+const html = fs.readFileSync(path.join(SITE, 'index.html'), 'utf8');
 const app = read('app.js');
 
 // Site-absolute paths into the page's own folder and the shared site files it reuses.
@@ -21,7 +21,7 @@ const referenced = new Set(
   [html, app].flatMap((text) => text.match(/\/(?:redesign|img|pet)\/[\w./-]+\.(?:svg|jpg|png|mp3|js)/g) ?? []),
 );
 
-describe('site redesign preview', () => {
+describe('site home page', () => {
   it('finds the asset paths it is meant to check', () => {
     // A vacuous pass (wrong folder, regex that matches nothing) would hide every broken path.
     expect(referenced.size).toBeGreaterThan(250);
@@ -48,10 +48,16 @@ describe('site redesign preview', () => {
     );
   });
 
-  it('stays out of search engines', () => {
-    expect(html).toContain('<meta name="robots" content="noindex, nofollow">');
+  it('can be indexed and replaces the /redesign preview', () => {
+    expect(html).not.toContain('name="robots"');
+    expect(html).toContain('<link rel="canonical" href="https://stashai.co.uk/">');
+    expect(fs.existsSync(path.join(PAGE, 'index.html'))).toBe(false);
     const vercel = JSON.parse(fs.readFileSync(path.join(SITE, 'vercel.json'), 'utf8'));
-    const rule = vercel.headers.find((h: { source: string }) => h.source === '/redesign(.*)');
-    expect(rule?.headers).toContainEqual({ key: 'X-Robots-Tag', value: 'noindex, nofollow' });
+    const sources = (list: { source: string }[] = []) => list.map((r) => r.source);
+    expect(sources(vercel.headers)).not.toContain('/redesign(.*)');
+    expect(sources(vercel.rewrites)).not.toContain('/redesign');
+    for (const source of ['/redesign', '/redesign/', '/redesign/index.html']) {
+      expect(vercel.redirects).toContainEqual({ source, destination: '/', permanent: true });
+    }
   });
 });
