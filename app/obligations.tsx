@@ -46,7 +46,7 @@ import {
 import { useCurrency } from '../context/CurrencyContext';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { hydrateSubscriptionSource, Subscription, subscriptionDisplayName } from '../lib/subscriptionDetector';
-import { storeBillerToName } from '../lib/storeBilledSubscription';
+import { billedVia, storeBillerToName } from '../lib/storeBilledSubscription';
 import { monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
 import { requestQuickSubscriptionOpen } from '../lib/quickSubscriptionEvents';
 import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
@@ -388,6 +388,7 @@ export default function ObligationsScreen() {
         const src = item.source;
         const sub = src.type === 'subscription' ? src.sub : null;
         const asksApp = !!sub && !!storeBillerToName(sub);
+        const via = sub ? billedVia(sub) : null;
         const soon = item.days <= 6;
         const dateStr = item.date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
         let secondary: string;
@@ -428,6 +429,7 @@ export default function ObligationsScreen() {
                         <Text style={styles.tlName} numberOfLines={1}>{item.name}</Text>
                         <Text style={[styles.tlMeta, soon && styles.tlMetaSoon]} numberOfLines={1}>
                             {dateStr} · {secondary}
+                            {via ? ` · ${translateUiString('via {store}').replace('{store}', via)}` : ''}
                         </Text>
                         {asksApp ? (
                             <View style={styles.tlAsk}>
