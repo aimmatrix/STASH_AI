@@ -1,4 +1,5 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
+import { useChatPane, usePaneParams } from '../../context/ChatPaneContext';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ArrowUp, CornerUpLeft, Crown, Lock, MapPin, Plus, X } from 'lucide-react-native';
@@ -164,7 +165,9 @@ export default function GoalChatScreen() {
     // the group until the member taps "Send to group" (or the send button).
     // `ask` is the pre-2026-10-09 name for the same param and is treated the
     // same way, so an old link can never auto-post either.
-    const params = useLocalSearchParams<{ id: string; ask?: string; draft?: string }>();
+    // Embedded beside the list on a wide Chat tab, the params come from the pane.
+    const pane = useChatPane();
+    const params = usePaneParams<{ id: string; ask?: string; draft?: string }>();
     const goalId = (params?.id as string) || '';
     const router = useRouter();
     const { user, nickname: authNickname, username: authUsername } = useAuth();
@@ -1682,7 +1685,7 @@ export default function GoalChatScreen() {
     const canSend = input.trim().length > 0 || pendingAttachments.length > 0;
 
     return (
-        <SafeAreaView style={styles.safe} edges={['top']}>
+        <SafeAreaView style={styles.safe} edges={pane.embedded ? [] : ['top']}>
             <ChatHeader
                 emoji={goalMeta?.emoji}
                 title={goalName || 'Goal'}
@@ -1690,7 +1693,7 @@ export default function GoalChatScreen() {
                 progress={headerProgress}
                 members={headerMembers}
                 memberCount={contributors.length || undefined}
-                onBack={() => {
+                onBack={pane.embedded ? undefined : () => {
                     // Opened from a push notification / deep link on cold start,
                     // the chat can be the only routed screen — router.back() then
                     // fires an unhandled GO_BACK. Fall back to the goal detail.

@@ -39,7 +39,8 @@ export function ChatHeader({
     progress?: HeaderProgress | null;
     members?: HeaderMember[];
     memberCount?: number;
-    onBack: () => void;
+    /** Omitted when the chat sits beside the list (wide Chat tab): no back button. */
+    onBack?: () => void;
     onOpenJournal?: () => void;
     onPressMembers?: () => void;
 }) {
@@ -50,15 +51,17 @@ export function ChatHeader({
 
     return (
         <View style={styles.header}>
-            <Pressable
-                onPress={onBack}
-                style={styles.iconBtn}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Back"
-            >
-                <ChevronLeft size={26} color={C.mint} />
-            </Pressable>
+            {onBack ? (
+                <Pressable
+                    onPress={onBack}
+                    style={styles.iconBtn}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back"
+                >
+                    <ChevronLeft size={26} color={C.mint} />
+                </Pressable>
+            ) : null}
 
             <View style={styles.emojiAvatar}>
                 <Text style={styles.emoji}>{emoji || '🎯'}</Text>
