@@ -35,7 +35,7 @@
 // amount, and every printed line adds up (displayBreakdown rounds the plan row as
 // the difference of the two printed per-day figures).
 
-import type { SafeToSpendResult } from './safeToSpend';
+import type { SafeToSpendResult, UpcomingBillItem } from './safeToSpend';
 
 /** The slice of SafeToSpendResult these helpers read. */
 export type BreakdownInput = Pick<SafeToSpendResult,
@@ -45,7 +45,7 @@ export type BreakdownInput = Pick<SafeToSpendResult,
     | 'startOfDayLiquid' | 'cashGoalHold'>
     & Partial<Pick<SafeToSpendResult,
         'pacingMode' | 'cycleDaysTotal' | 'assumedUnloggedSpend' | 'cashAssumedUnlogged' | 'billsThisCycle'
-        | 'allowanceWithoutPlans' | 'plannedToday' | 'plansAhead' | 'planAdjustment'>>;
+        | 'allowanceWithoutPlans' | 'plannedToday' | 'plansAhead' | 'planAdjustment' | 'upcomingBills'>>;
 
 export type BreakdownRowKey = 'budgetLeft' | 'assumed' | 'cash' | 'bills' | 'goals';
 
@@ -115,6 +115,9 @@ export interface SafeToSpendBreakdown {
     perDayBeforePlan?: number;
     /** The reconciling plan row, or null when no plan moves today's number. */
     plan?: BreakdownPlanRow | null;
+    /** The bills behind the 'bills' row, soonest first (sum = that row's amount).
+     *  Absent when there is no bills row, and on snapshots cached before 26 Oct 2026. */
+    bills?: UpcomingBillItem[];
 }
 
 /** The row label for the unlogged-day assumption (a source string; translated). */
@@ -266,6 +269,9 @@ export function buildSafeToSpendBreakdown(result: BreakdownInput): SafeToSpendBr
             tomorrow,
             perDayBeforePlan: result.allowanceWithoutPlans ?? result.dailyAllowance - (result.planAdjustment ?? 0),
             plan: null,
+            ...(bills > 0 && result.upcomingBills?.length
+                ? { bills: [...result.upcomingBills].sort((a, b) => a.due.localeCompare(b.due)) }
+                : {}),
             ...extra,
         };
     };

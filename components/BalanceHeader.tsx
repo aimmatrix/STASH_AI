@@ -273,6 +273,14 @@ interface BalanceHeaderProps {
      *  figure (the sts breakdown would contradict it) — the caption is then
      *  plain text, no info glyph. */
     onExplainAllowance?: () => void;
+    /** Bills reserved before payday (major units, home currency): the quiet
+     *  "£700 for bills ›" line under the ring. Pass it only for accounts in the
+     *  bills-line cohort (lib/featureFlags.ts isBillsLineShownFor); omitted = the
+     *  hero as before. Shown only with onOpenBills. */
+    billsLine?: number | null;
+    /** Opens the bills sheet (components/BillsSheet.tsx). Omit when the hero shows a
+     *  runway or plan figure, whose own explanations the reserve would contradict. */
+    onOpenBills?: () => void;
     /** Opens the budget-setting flow (the no-budget zero state). */
     onSetBudget?: () => void;
     /** Rendered between the ring block and the wallet card — the dashboard's
@@ -392,6 +400,8 @@ const BalanceHeaderImpl = ({
     zeroState,
     beforeBills = false,
     onExplainAllowance,
+    billsLine,
+    onOpenBills,
     onSetBudget,
     belowRing,
     planLine,
@@ -952,20 +962,50 @@ const BalanceHeaderImpl = ({
         );
     };
 
+    // "£700 for bills ›": what the bills already take, on the budget page only, opening
+    // the bills sheet. Translated as a whole template,
+    // then split at {amount} so the figure is set heavier, like the weekly pill.
+    let billsPill: { head: string; amount: string; tail: string } | null = null;
+    if (billsLine != null && billsLine > 0 && onOpenBills && !allowanceUnavailable
+        && !isBalanceHidden && onEnvelopePage && !currentAccountWeek) {
+        const cc = currencyCode as CurrencyCode;
+        const money = formatMoney(billsLine, cc);
+        // Never "£0.00 for bills" from a fraction of a penny.
+        if (money !== formatMoney(0, cc)) {
+            const template = translateUiString('{amount} for bills');
+            const at = template.indexOf('{amount}');
+            if (at >= 0) {
+                billsPill = {
+                    head: template.slice(0, at),
+                    amount: formatIsolatedAmount('', money),
+                    tail: template.slice(at + '{amount}'.length),
+                };
+            }
+        }
+    }
+
     // ── Focused: the ONE line under the ring ─────────────────────────────────────────────
     // A plan / comeback line or a zero reason (the hero's honest explanations of an odd
-    // figure) wins; then the "from tomorrow" note, the weekly daily-average pill, and last the
-    // runway's "Why this number". The "Improve your plan" row (belowRing) is the new-user /
+    // figure) wins; then the "from tomorrow" note, the bills line (new accounts only), the
+    // weekly daily-average pill, and last the runway's "Why this number". The "Improve your plan" row (belowRing) is the new-user /
     // plan line and only ever renders with a plan, which excludes every other line.
     const runwayWhy = onExplainRunway ?? onExplainAllowance;
-    const focusedLine: 'plan' | 'zero' | 'adjusted' | 'pill' | 'runway' | null = !focused ? null
+    const focusedLine: 'plan' | 'zero' | 'adjusted' | 'pill' | 'bills' | 'runway' | null = !focused ? null
         : showPlanLine && planLine ? 'plan'
         : zeroReasonText ? 'zero'
         : adjustedNoteText ? 'adjusted'
+        : billsPill ? 'bills'
         : weeklyPill ? 'pill'
         : runwayActive && !allowanceUnavailable && !isBalanceHidden && onEnvelopePage && runwayWhy ? 'runway'
         : null;
     const lineShown = (kind: 'plan' | 'zero' | 'adjusted' | 'pill'): boolean => !focused || focusedLine === kind;
+    // The bills line stands aside for a plan line and a zero reason, which already say
+    // what is holding the figure. It takes the weekly daily-average pill's place in both
+    // heroes (one quiet line, not two); the average is still in "Why this number",
+    // behind the ring's own caption.
+    const billsShown = !!billsPill && (focused
+        ? focusedLine === 'bills'
+        : !zeroReasonText && !(showPlanLine && planLine));
     const streakDays = loggingStreak != null && loggingStreak >= 1 ? loggingStreak : 0;
     const streakText = streakDays === 1
         ? translateUiString('1 day')
@@ -1291,7 +1331,27 @@ const BalanceHeaderImpl = ({
                 </SafeToSpendRing>
             )}
 
-            {lineShown('pill') ? renderWeeklyPill() : null}
+            {lineShown('pill') && !billsShown ? renderWeeklyPill() : null}
+
+            {billsShown && billsPill ? (
+                <Pressable
+                    ph-label="home.hero-bills-line"
+                    onPress={onOpenBills}
+                    hitSlop={8}
+                    style={styles.weeklyPill}
+                    accessibilityRole="button"
+                    accessibilityLabel={stripIsolates(`${billsPill.head}${billsPill.amount}${billsPill.tail}`)}
+                    accessibilityHint={translateUiString('Reserved for bills')}
+                    testID="hero-bills-line"
+                >
+                    <Text translate={false} style={styles.weeklyPillText} numberOfLines={2}>
+                        {billsPill.head}
+                        <Text translate={false} style={styles.weeklyPillStrong}>{billsPill.amount}</Text>
+                        {billsPill.tail}
+                    </Text>
+                    <ChevronRight size={14} color="#6B7280" strokeWidth={2} />
+                </Pressable>
+            ) : null}
 
             {focusedLine === 'runway' ? (
                 <Pressable

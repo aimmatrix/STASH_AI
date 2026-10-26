@@ -101,6 +101,14 @@ interface FeatureFlags {
      *  shows what the bundle's users would see. Server switches are separate
      *  (access_pilot_config) and are the authority. */
     accessPilot: boolean;
+    /** "£700 for bills ›" under the daily safe-to-spend ring. Off by default and
+     *  not forced on in __DEV__: the simulator shows what users see. Accounts
+     *  created before `billsLineFrom` keep the layout they know. */
+    billsLine: boolean;
+    /** First day ('YYYY-MM-DD', from midnight UTC) whose new accounts see the bills
+     *  line. null or malformed = nobody sees it, even with `billsLine` on, so a
+     *  missing date can never put it in front of every existing user. */
+    billsLineFrom: string | null;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -117,6 +125,8 @@ const DEFAULT_FLAGS: FeatureFlags = {
     swipeOnboarding: true,
     onboardingVNext: true,
     accessPilot: false,
+    billsLine: false,
+    billsLineFrom: null,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -147,6 +157,8 @@ function resolve(): FeatureFlags {
         onboardingVNext:
             typeof raw.onboardingVNext === 'boolean' ? raw.onboardingVNext : DEFAULT_FLAGS.onboardingVNext,
         accessPilot: typeof raw.accessPilot === 'boolean' ? raw.accessPilot : DEFAULT_FLAGS.accessPilot,
+        billsLine: typeof raw.billsLine === 'boolean' ? raw.billsLine : DEFAULT_FLAGS.billsLine,
+        billsLineFrom: typeof raw.billsLineFrom === 'string' ? raw.billsLineFrom : DEFAULT_FLAGS.billsLineFrom,
     };
 }
 
@@ -237,4 +249,28 @@ export function isOnboardingVNextEnabled(): boolean {
 // Seven-day access pilot surfaces. Off by default; see the flag's comment.
 export function isAccessPilotEnabled(): boolean {
     return FLAGS.accessPilot;
+}
+
+/**
+ * Whether an account created at `createdAt` (auth user.created_at) is in the
+ * bills-line cohort. Pure, so the rule is tested without the bundle's flags:
+ * off, no valid start day or no creation time all mean "not shown".
+ */
+export function inBillsLineCohort(
+    createdAt: string | null | undefined,
+    enabled: boolean,
+    from: string | null,
+): boolean {
+    if (!enabled || !from || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !createdAt) return false;
+    // Midnight UTC of the start day: no Intl time-zone data needed, and in
+    // British Summer Time the cutoff is 1am UK time rather than midnight.
+    const start = Date.parse(`${from}T00:00:00Z`);
+    const created = Date.parse(createdAt);
+    if (Number.isNaN(start) || Number.isNaN(created)) return false;
+    return created >= start;
+}
+
+// The bills line for this account, from this bundle's flags.
+export function isBillsLineShownFor(createdAt: string | null | undefined): boolean {
+    return inBillsLineCohort(createdAt, FLAGS.billsLine, FLAGS.billsLineFrom);
 }
