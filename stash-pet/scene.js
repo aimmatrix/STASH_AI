@@ -116,12 +116,20 @@ const shellDef = () => SHELLS.find((s) => s.id === state.colour) || SHELLS[0];
    ===================================================================== */
 const canvas = $('#c');
 const stageEl = $('#stage');
+// Some phones refuse the first ask (Low Power Mode, a busy GPU): try again with lighter settings
+// before giving up, so the host only falls back to the flat Stash when WebGL is really not there.
 let renderer;
-try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-} catch (e) {
+for (const opts of [{ antialias: true, powerPreference: 'high-performance' }, { antialias: false, powerPreference: 'default' }, { antialias: false, powerPreference: 'low-power' }]) {
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, alpha: true, ...opts });
+    break;
+  } catch (e) {
+    renderer = null;
+  }
+}
+if (!renderer) {
   emitHost('error', { reason: 'no_webgl' });
-  throw e;
+  throw new Error('no_webgl');
 }
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;

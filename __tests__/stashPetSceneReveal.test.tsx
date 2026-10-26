@@ -50,6 +50,7 @@ it('still completes the textual reveal when the WebView fails', async () => {
     render(<StashScene {...props} onEvent={onEvent} />);
     await act(async () => {});
     receive({ type: 'error', reason: 'test unavailable renderer' });
+    receive({ type: 'error', reason: 'test unavailable renderer' }); // the retry fails too
     act(() => jest.advanceTimersByTime(4200));
     expect(onEvent).toHaveBeenCalledWith({ type: 'sizeComplete', id: props.sizeReveal.id });
 });
@@ -61,9 +62,28 @@ it('leaves a fallback reveal pending while the section is off screen', async () 
     const view = render(<StashScene {...props} onEvent={onEvent} />);
     await act(async () => {});
     receive({ type: 'error', reason: 'test unavailable renderer' });
+    receive({ type: 'error', reason: 'test unavailable renderer' }); // the retry fails too
     act(() => jest.advanceTimersByTime(10000));
     expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'sizeComplete' }));
     mockFocused = true; view.rerender(<StashScene {...props} onEvent={onEvent} />);
     act(() => jest.advanceTimersByTime(4200));
     expect(onEvent).toHaveBeenCalledWith({ type: 'sizeComplete', id: props.sizeReveal.id });
+});
+
+it('gives the 3D scene one fresh try before falling back to the flat Stash', async () => {
+    const onEvent = jest.fn();
+    const ref = React.createRef<any>();
+    render(<StashScene {...props} sizeReveal={undefined} ref={ref} onEvent={onEvent} />);
+    await act(async () => {});
+    receive({ type: 'booted' });
+    act(() => ref.current.widget(true, true));
+    receive({ type: 'error', reason: 'no_webgl' });
+    expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+    mockInject.mockClear();
+    receive({ type: 'booted' });
+    const sent = mockInject.mock.calls.map(([s]) => s);
+    expect(sent[0]).toContain('"type":"init"');
+    expect(sent.some((s) => s.includes('"type":"widget","on":true,"rtl":true'))).toBe(true);
+    receive({ type: 'error', reason: 'no_webgl' });
+    expect(onEvent).toHaveBeenCalledWith({ type: 'error', reason: 'no_webgl' });
 });

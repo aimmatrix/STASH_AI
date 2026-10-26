@@ -99,10 +99,14 @@ Grant starts are never revenue and never a store trial; the readout reads revenu
 - **Meaningful return** (`meaningful_return`, at most once per local calendar day, only on a day after the first-value
   day): a completed money action — expense saved, scan saved, bill reviewed, recap decision, plan updated, approved
   action. Opens and views never count.
-- **Wired today:** `expense_saved` (expense sheet) and `recap_decision` (free-Pro recap). `scan_saved`,
-  `bill_reviewed`, `plan_updated` and `action_approved` are defined but not yet emitted, so returns are **undercounted**
-  until they are wired (RELEASE-HANDOFF prerequisite R7). Wire them before enrollment so the definition is frozen with
-  its full input.
+- **Wired today (all six actions, R7):** every emission goes through `lib/access/accessNotes` (fire-and-forget, never
+  throws) after the write succeeded, and `lib/access/accessMilestones` applies the once-a-day / after-first-value rule.
+  `expense_saved` (expense sheet); `scan_saved` (screenshot scan rows saved, and statement history added to Recent
+  Activity); `bill_reviewed` (a bill created, edited or marked paid: obligations, the subscription editors, the quick
+  subscription sheet, a BNPL instalment, and bills applied from a statement import); `recap_decision` (free-Pro
+  recap); `plan_updated` (a renewed plan end date, a saved budget edit, a statement budget applied to the plan; never
+  the first onboarding save, which is first value); `action_approved` (a confirmed Atlas action card). Not counted
+  on purpose: opening or dismissing a Home finding (it only navigates), and any write that failed or was refused.
 - Markers are kept per account on the device; a reinstall can at worst repeat a marker, never invent a grant or a
   purchase, because analysis joins events to the server ledger.
 

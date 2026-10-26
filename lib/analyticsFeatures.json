@@ -400,6 +400,7 @@
     "stash_shut_down": "stash_pet",
     "stash_rebooted": "stash_pet",
     "stash_gym": "stash_pet",
+    "stash_scene_error": "stash_pet",
     "stash_bot_nudge_shown": "stash_pet",
     "stash_bot_nudge_tapped": "stash_pet",
     "access_offer_viewed": "access_pilot",

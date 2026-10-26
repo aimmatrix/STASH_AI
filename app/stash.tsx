@@ -456,7 +456,7 @@ function StashScreenContent() {
             if (!asleep && !dead && (e.part === 'pat' || e.part === 'head')) void claimGoal('pat');
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
             track('stash_tapped', { part: ['head', 'body', 'arm', 'antenna', 'slot', 'item', 'plant', 'leg'].includes(e.part) ? e.part : 'body' });
-        } else if (e.type === 'error') { void finishWorkout(false);
+        } else if (e.type === 'error') { track('stash_scene_error', { reason: e.reason || 'unknown' }); void finishWorkout(false);
         } else if (e.type === 'sizeComplete') {
             if (e.id === sizeReveal?.id) acknowledgeSize(bodySize);
         } else if (e.type === 'workoutComplete') { void finishWorkout(e.completed);

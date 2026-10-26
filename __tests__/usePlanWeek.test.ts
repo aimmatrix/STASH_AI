@@ -12,6 +12,8 @@ import { resolveHeroFigure } from '../lib/heroFigure';
 const mockProfile: { row: Record<string, unknown> | null } = { row: null };
 const mockRecurring: { rows: Record<string, unknown>[]; error: Error | null } = { rows: [], error: null };
 const mockPlanned = { rows: [] as Record<string, unknown>[] };
+const mockNoteReturn = jest.fn();
+jest.mock('../lib/access/accessNotes', () => ({ noteReturnAction: (...a: unknown[]) => mockNoteReturn(...a) }));
 jest.mock('../lib/plannedCashflowStore', () => ({ fetchPlannedCashflows: jest.fn(async () => mockPlanned.rows) }));
 
 jest.mock('../lib/supabase', () => ({
@@ -62,6 +64,7 @@ beforeEach(() => {
     mockRecurring.rows = [];
     mockRecurring.error = null;
     mockPlanned.rows = [];
+    mockNoteReturn.mockClear();
 });
 
 async function load() {
@@ -269,6 +272,16 @@ test('an expired plan can be renewed to an explicit date', async () => {
     expect(r.current.endDate).toBe(newDate);
     expect(r.current.weekly).toBe(600);
     expect(mockMarker.value).toMatchObject({ endDate: newDate, dateMode: 'target' });
+    // A saved plan update is the pilot's plan_updated return (after the writes, not on a refused date).
+    expect(mockNoteReturn).toHaveBeenCalledTimes(1);
+    expect(mockNoteReturn).toHaveBeenCalledWith('user-1', 'plan_updated');
+});
+
+test('a refused plan date writes nothing and is not a meaningful return', async () => {
+    mockProfile.row = profile({ next_payday: addDaysIso(todayIso(), -1) });
+    const r = await load();
+    await act(async () => { await r.current.setEndDate?.(addDaysIso(todayIso(), -3)).catch(() => {}); });
+    expect(mockNoteReturn).not.toHaveBeenCalled();
 });
 
 test('keeps the reserve out of Home and reduces the allowance after spending', async () => {

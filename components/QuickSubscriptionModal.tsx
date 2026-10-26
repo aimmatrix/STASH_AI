@@ -42,6 +42,7 @@ import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { CATEGORY_NAMES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
+import { noteReturnAction } from '../lib/access/accessNotes';
 import { useCurrency } from '../context/CurrencyContext';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../lib/featureNudges';
@@ -208,6 +209,8 @@ export function QuickSubscriptionModal({ visible, onClose, suspended = false }: 
             }
             // Re-emit so any listeners that mounted after handleClose still get it.
             notifySubscriptionsChanged();
+            // A bill set up is a completed money action (meaningful return, EXPERIMENT.md).
+            noteReturnAction(user.id, 'bill_reviewed');
 
             // Write BNPL flag to recurring_payments (billing tracker).
             if (isBnpl) {

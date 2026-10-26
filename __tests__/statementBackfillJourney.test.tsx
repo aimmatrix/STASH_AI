@@ -74,6 +74,12 @@ jest.mock('../lib/scanTransactions', () => ({
     deletePickerCacheCopies: jest.fn(async () => undefined),
 }));
 jest.mock('../lib/functionAuth', () => ({ invokeAuthedFunction: jest.fn() }));
+const mockNoteSaved = jest.fn();
+const mockNoteReturn = jest.fn();
+jest.mock('../lib/access/accessNotes', () => ({
+    noteSavedWork: (...a: unknown[]) => mockNoteSaved(...a),
+    noteReturnAction: (...a: unknown[]) => mockNoteReturn(...a),
+}));
 
 // transactions: the dedupe read (rows already there) and the chunked insert are the test's to answer.
 const mockExisting = jest.fn();
@@ -249,6 +255,9 @@ describe('the backfill offer is an expense journey', () => {
         });
         expect(last('expense_journey_ended')).not.toHaveProperty('exit_via');
         noLeak();
+        // Statement history really saved: the pilot's scan_saved (path statement), noted once.
+        expect(mockNoteSaved).toHaveBeenCalledTimes(1);
+        expect(mockNoteSaved).toHaveBeenCalledWith(USER, { path: 'statement', action: 'scan_saved' });
     });
 
     it('every line already there: duplicates_only (nothing inserted, the same done card)', async () => {
@@ -263,6 +272,8 @@ describe('the backfill offer is an expense journey', () => {
         expect(accepted()).toEqual([expect.objectContaining({ inserted: 0, skipped: 5 })]);
         expect(last('expense_save_result')).toMatchObject({ outcome: 'duplicates_only', items_saved_band: '0', items_duplicate_band: '2-5' });
         expect(last('expense_journey_ended')).toMatchObject({ outcome: 'duplicates_only', persistence: 'none' });
+        // Nothing was saved, so nothing is a meaningful return.
+        expect(mockNoteSaved).not.toHaveBeenCalled();
     });
 
     it('a failed insert: the same alert, the offer back, the journey open; the retry ends it saved', async () => {
@@ -275,11 +286,13 @@ describe('the backfill offer is an expense journey', () => {
         expect(last('expense_save_result')).toMatchObject({ save_try: 1, outcome: 'failed', error_code: 'permission' });
         expect(all('expense_journey_ended')).toEqual([]);
         expect(JSON.stringify(events())).not.toContain('permission denied');
+        expect(mockNoteSaved).not.toHaveBeenCalled();
 
         await act(async () => { fireEvent.press(ui.getByText('Add to Recent Activity')); });
         await waitFor(() => expect(ui.queryByText('Added to Recent Activity')).toBeTruthy());
         expect(all('expense_journey_started')).toHaveLength(1);
         expect(last('expense_journey_ended')).toMatchObject({ outcome: 'saved', save_try_count: 2, error_count: 1 });
+        expect(mockNoteSaved).toHaveBeenCalledTimes(1);
     });
 
     it('"Not now": abandoned, not_now', async () => {
@@ -419,5 +432,15 @@ describe('the backfill offer is an expense journey', () => {
         expect(ui.queryByText('Add to Recent Activity')).toBeNull();
         expect(last('expense_journey_ended')).toMatchObject({ outcome: 'abandoned', exit_via: 'unmount' });
         expect(all('expense_journey_ended')).toHaveLength(1);
+    });
+});
+
+describe('applying an import to the plan is a meaningful return for the free-Pro pilot', () => {
+    it('a saved budget with no bills is plan_updated, noted after the writes', async () => {
+        const ui = await mountWithOffer();
+        await act(async () => { fireEvent.press(ui.getByText('Add this to my plan')); });
+        await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Success', 'Profile updated with your imported data!'));
+        expect(mockNoteReturn).toHaveBeenCalledTimes(1);
+        expect(mockNoteReturn).toHaveBeenCalledWith(USER, 'plan_updated');
     });
 });

@@ -53,6 +53,8 @@ jest.mock('../lib/cache/persistentCache', () => ({
 }));
 
 const mockConfirmSubscription = jest.fn();
+const mockNoteReturn = jest.fn();
+jest.mock('../lib/access/accessNotes', () => ({ noteReturnAction: (...a: unknown[]) => mockNoteReturn(...a) }));
 jest.mock('../lib/subscriptionDetector', () => ({
     confirmSubscription: (...args: unknown[]) => mockConfirmSubscription(...args),
 }));
@@ -134,6 +136,18 @@ describe('QuickSubscriptionModal', () => {
         expect(cycle).toBe('yearly');
         // Optimistic: the sheet closes before the write resolves.
         expect(onClose).toHaveBeenCalled();
+        // A bill set up is the pilot's bill_reviewed return, noted after the write landed.
+        expect(mockNoteReturn).toHaveBeenCalledWith('u1', 'bill_reviewed');
+    });
+
+    it('a bill that failed to save is not a meaningful return', async () => {
+        mockConfirmSubscription.mockResolvedValue(false);
+        renderSheet();
+        fireEvent.changeText(nameInput(), 'Netflix');
+        fireEvent.changeText(amountInput(), '9.99');
+        await pressSave();
+        expect(mockConfirmSubscription).toHaveBeenCalledTimes(1);
+        expect(mockNoteReturn).not.toHaveBeenCalled();
     });
 
     it('refuses a BNPL plan with no installment count', async () => {

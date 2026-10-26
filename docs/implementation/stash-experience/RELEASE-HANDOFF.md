@@ -10,9 +10,9 @@ authorization from the owner. Conditional and rollback operations are written in
 |---|---|
 | Implemented | Server pilot (3 migrations, plus the optional weekly-allowance migration of D26, OFF by default), edge gate, client screens S01/S07/S08, Home banner + first finding, reminders, widget state, CSV export, offline/scan admissions, price-arm resolver, analytics events, reporting function, translations (7 languages), draft terms/privacy/FAQ |
 | Tested | Isolated PostgreSQL 17.6 (52 checks, 21 of them for the allowance), jest (access suites + full suite), simulator in `__DEV__` fixture mode (screenshots). See VERIFICATION.md |
-| Committed | Local branch `feat/stash-experience-7day` in worktree `stash-wt-experience`, base `3edfb2c4` (= `origin/main`, re-fetched 23 Oct ~11:23 BST, unchanged). **Not pushed.** |
-| Deployed | **No** |
-| Live | **No** |
+| Committed | On `main` (PR #164, 26 Oct); release follow-ups on `release/2.3.5-journey` (R7 events, R12 prune, via-store label) |
+| Deployed | **26 Oct 2026 ~19:45-19:52 UTC.** Database steps 1 done: the six migrations applied by name (seven_day_access_pilot, seven_day_access_enforcement, seven_day_access_reporting, weekly_plans_vnext_fields, access_expired_allowance, schedule_access_pilot_prune); all 34 function bodies verified identical to the files; a legacy account's authenticated insert/update/delete verified in a rolled-back probe. Step 2 done: atlas-checkin v23, splitbill-create v59, whisper-stt v54, tts-stream v57, analyze-bank-statement v81, gemini-proxy v197, each = the live source (v22/58/53/56/80/196) plus only the gate. App 2.3.5 (iOS 152 / Android 25) built with `accessPilot` OFF (setting the EAS variable `STASH_ACCESS_PILOT=1` needs the owner) |
+| Live | Server objects live and inert: enrollment, enforcement, experiment and allowance all OFF, 0 members. Nobody enrolled |
 | Not verified anywhere | store-sandbox purchases (both arms), release-device run, push/notification delivery, delivered Solon responses, edge functions under Deno, old-binary compatibility, onboarding (S02–S04) integration |
 
 ## 2. Production facts recorded for this handoff (read-only, 23 Oct 2026 10:24 UTC)
@@ -45,7 +45,7 @@ Re-check every row immediately before acting; these are dated observations.
 | R9 | Decide `eligible_after` (the policy start instant) and an initial `max_members` cap | Owner | enrollment |
 | R10 | Done 25 Oct: integrated with onboarding vNext; the start is automatic on the first Home visit (D15) and the journey was run end to end on a local stack (`docs/verification/stash-journey-2026-10-25/E2E.md`) | — | — |
 | R11 | Release-device test of the candidate binary/OTA (ota-safety.md) | Owner + tester | any client release |
-| R12 | Schedule `prune_access_pilot_evidence()` (daily is plenty) with the project's existing cron mechanism, so the 400-day email-hash retention stated in the privacy draft is actually met | Operator | enrollment |
+| R12 | Prepared 26 Oct: `20261026120000_schedule_access_pilot_prune.sql` schedules `prune_access_pilot_evidence()` daily (`50 3 * * *`, job `prune-access-pilot-evidence`) so the 400-day email-hash retention stated in the privacy draft is met. Done once that migration is applied (section 4 step 1) and the job shows in `cron.job` | Operator (apply) | enrollment |
 | R13 | Resolved by D15: there is no "Not now"; the start is automatic, and a failed start is retried | — | — |
 | R14 | Decide whether to switch the free weekly allowance of manual expenses on (D26), and its size (default 5, 1–20). The allowance paragraph in `LEGAL-DRAFTS.md` must be reviewed and on the Terms page, and a client build that reads `access_state().expired_allowance` must be live, before `expired_allowance_enabled` is set | Owner / counsel | switching the allowance on (it ships off) |
 
@@ -60,11 +60,12 @@ Each step is independently reversible and leaves everyone on today's behaviour u
    allowance of D26: two config columns, a ledger table, helper functions, two guards on `transactions`
    (`trg_access_allowance_row_guard`, `trg_access_allowance_undo`), and replacements of
    `enforce_core_access_transactions`, `access_state_for` and `access_pilot_report`; inert while
-   `expired_allowance_enabled` is false). (Onboarding vNext's optional
+   `expired_allowance_enabled` is false) → `20261026120000_schedule_access_pilot_prune.sql` (R12: daily pg_cron
+   job `prune-access-pilot-evidence` at 03:50 UTC; needs only `20261023120000`). (Onboarding vNext's optional
    `20261023130000_weekly_plans_vnext_fields.sql` is independent of these.)
    To shorten the free period later: one config update setting `grant_hours` (whole days, 3–30) AND a new
    `policy_version` together; grants already running keep their end.
-   Before: confirm none of the four names exists in `supabase_migrations.schema_migrations`.
+   Before: confirm none of the five names exists in `supabase_migrations.schema_migrations`.
    After: `access_pilot_config` has one row with enrollment, enforcement, experiment and the allowance off; `access_pilot_members`
    and `access_grants` are empty; a legacy account's insert into `transactions` still succeeds; `access_state()` for
    any account answers `enrollment_closed` and carries `expired_allowance` with `enabled: false`. The migrations add triggers to `profiles`, `transactions` and ~20 core

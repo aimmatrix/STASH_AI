@@ -86,6 +86,22 @@ describe('P11 plain modules note milestones through the live access state', () =
         expect(events).toEqual([]);
     });
 
+    test('analytics never breaks the save that called it: a failing registry or storage is swallowed', async () => {
+        setAccessGateRegistry({
+            door: () => 'allow', redirectsPaywall: () => false, openFor: () => {},
+            status: () => { throw new Error('registry boom'); },
+        });
+        expect(() => noteSavedWork('u1', { path: 'scan', action: 'scan_saved' })).not.toThrow();
+        expect(() => noteReturnAction('u1', 'bill_reviewed')).not.toThrow();
+        register('active');
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const AsyncStorage = require('@react-native-async-storage/async-storage').default;
+        AsyncStorage.getItem.mockImplementationOnce(() => Promise.reject(new Error('storage boom')));
+        expect(() => noteReturnAction('u1', 'plan_updated')).not.toThrow();
+        await settle();
+        expect(events).toEqual([]);
+    });
+
     test('a later-day action after first value is a meaningful return of the right kind', async () => {
         register('ending_soon');
         await noteFirstValue('u1', { path: 'plan', phase: 'active', now: new Date('2020-01-01T10:00:00') });

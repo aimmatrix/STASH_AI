@@ -40,6 +40,9 @@ jest.mock('../lib/subscriptionNotifications', () => ({
 
 jest.mock('../lib/subscriptionEvents', () => ({ notifySubscriptionsChanged: jest.fn() }));
 
+const mockNoteReturn = jest.fn();
+jest.mock('../lib/access/accessNotes', () => ({ noteReturnAction: (...a: unknown[]) => mockNoteReturn(...a) }));
+
 import {
     removeSubscription,
     saveSubscriptionEdit,
@@ -88,6 +91,19 @@ describe('validateSubscriptionEdit', () => {
 });
 
 describe('saveSubscriptionEdit', () => {
+    it('a saved edit is a bill_reviewed return for the signed-in account, noted after the write', async () => {
+        await saveSubscriptionEdit('s1', patch(), { currencySymbol: '£', userId: 'u1' });
+        expect(mockNoteReturn).toHaveBeenCalledTimes(1);
+        expect(mockNoteReturn).toHaveBeenCalledWith('u1', 'bill_reviewed');
+    });
+
+    it('a refused or failed edit is not a meaningful return', async () => {
+        await saveSubscriptionEdit('s1', patch({ merchant: ' ' }), { currencySymbol: '£', userId: 'u1' });
+        mockDbError.value = { message: 'boom' };
+        await saveSubscriptionEdit('s1', patch(), { currencySymbol: '£', userId: 'u1' });
+        expect(mockNoteReturn).not.toHaveBeenCalled();
+    });
+
     it('never writes a column the caller did not supply', async () => {
         const result = await saveSubscriptionEdit('s1', patch(), { currencySymbol: '£' });
         expect(result).toEqual({ ok: true });

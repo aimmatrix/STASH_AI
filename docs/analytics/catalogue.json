@@ -2660,6 +2660,25 @@
       "since": 2,
       "status": "canonical"
     },
+    "stash_scene_error": {
+      "decision": "How often the 3D scene cannot start, so the flat Stash Bot fallback is worth keeping",
+      "evidence": "observed",
+      "fires_on": "The Stash Bot 3D scene reported it could not start (e.g. no WebGL) and the flat bot was shown.",
+      "props": {
+        "reason": {
+          "flags": "",
+          "maxLen": 40,
+          "re": "^[a-z0-9_]{1,40}$",
+          "req": true,
+          "t": "code"
+        }
+      },
+      "questions": [
+        "Q5"
+      ],
+      "since": 2,
+      "status": "canonical"
+    },
     "stash_shared": {
       "decision": "Does the Propeller cap invite reward get people sharing Stash Bot",
       "evidence": "observed",
@@ -3419,6 +3438,16 @@
       ],
       "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
       "event": "stash_tapped",
+      "kind": "added",
+      "removed_props": [],
+      "schema": 2
+    },
+    {
+      "added_props": [
+        "reason"
+      ],
+      "detail": "canonical since schema 2 (final_design.md §A.2/§A.3)",
+      "event": "stash_scene_error",
       "kind": "added",
       "removed_props": [],
       "schema": 2

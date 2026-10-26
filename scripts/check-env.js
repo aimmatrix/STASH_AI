@@ -92,6 +92,13 @@ const OPTIONAL_NAMES = new Set([
   // Both are read behind `__DEV__`, so a release bundle ignores them; production must NOT set them.
   'EXPO_PUBLIC_STASH_PET_DEMO',
   'EXPO_PUBLIC_STASH_PET_DEMO_CLOCK',
+
+  // Dev-only free-Pro pilot fixtures (lib/access/devFixture.ts, lib/access/storefront.ts).
+  // All three are read behind `__DEV__`, so a release bundle always asks the server;
+  // production must NOT set them.
+  'EXPO_PUBLIC_ACCESS_PILOT_DEV_STOREFRONT',
+  'EXPO_PUBLIC_ACCESS_PILOT_FIXTURE',
+  'EXPO_PUBLIC_ACCESS_PILOT_FIXTURE_TERMS',
 ]);
 
 const colour = process.stdout.isTTY;

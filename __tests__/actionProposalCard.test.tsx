@@ -38,6 +38,8 @@ const mockTrackTransactionLogged = jest.fn();
 const mockDashboardInvalidate = jest.fn();
 const mockCanCreateGoal = jest.fn();
 jest.mock('../lib/goals', () => ({ emitGoalsChanged: jest.fn() }));
+const mockNoteReturn = jest.fn();
+jest.mock('../lib/access/accessNotes', () => ({ noteReturnAction: (...a: unknown[]) => mockNoteReturn(...a) }));
 const mockPotsInsert = jest.fn();
 const mockPotsDelete = jest.fn();
 const mockCanCreatePot = jest.fn();
@@ -276,6 +278,9 @@ describe('ActionProposalCard — log_transaction', () => {
             { journey_id: expect.any(String), direction: 'income', currency_iso: 'GBP', persistence: 'server_confirmed' },
         );
         expect(onCompleted).toHaveBeenCalled();
+        // An approved action is the pilot's action_approved return, noted once, after the write.
+        expect(mockNoteReturn).toHaveBeenCalledTimes(1);
+        expect(mockNoteReturn).toHaveBeenCalledWith('user-1', 'action_approved');
         // Analytics: the confirm tap is one journey, saved; its id is the one on transaction_logged.
         expect(journeyNames()).toEqual(['expense_journey_started', 'expense_journey_ended']);
         const started = lastJourneyEvent('expense_journey_started')!;
@@ -322,6 +327,8 @@ describe('ActionProposalCard — log_transaction', () => {
 
         await waitFor(() => expect(getByText("That didn't work. Try again.")).toBeTruthy());
         expect(onCompleted).not.toHaveBeenCalled();
+        // A write that failed is not an approved action.
+        expect(mockNoteReturn).not.toHaveBeenCalled();
     });
 
     it('a failed log keeps its journey open for "Try again"; leaving the card ends it failed', async () => {
