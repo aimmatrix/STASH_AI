@@ -538,7 +538,8 @@ function StashScreenContent() {
     const grow = state ? nextStage(state.lifetime) : null;
     // Wide: the left half (the fold on a foldable) holds Stash Bot, the right half the tabs.
     const stageW = Math.floor(width / 2);
-    const listW = wide ? width - stageW - insets.right : width;
+    // The right half less its safe-area padding and its 1pt divider (styles.panelWide), so a row of tiles never wraps.
+    const listW = wide ? width - stageW - insets.right - 1 : width;
     // Tiles fill the row edge to edge: n columns share the width less the (n - 1) gaps of styles.grid.
     const gutter = 20;
     const colW = (n: number) => Math.floor((listW - gutter * 2 - GRID_GAP * (n - 1)) / n);
