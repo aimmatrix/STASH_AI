@@ -113,6 +113,7 @@ import { EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS } from './editTransactionAccountS
 import { ONBOARDING_VNEXT_TRANSLATIONS } from './onboardingVNextStrings';
 import { ACCESS_PILOT_TRANSLATIONS } from './accessPilotStrings';
 import { STASH_JOURNEY_TRANSLATIONS } from './stashJourneyStrings';
+import { PAYWALL_COMPARE_TRANSLATIONS } from './paywallCompareStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -439,6 +440,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // The 25 Oct journey design pass: the weekly reveal, Home's ending-soon strip, the recap's plan comparison
     // and the expense form's locked link. Only new sources.
     Object.assign(table, STASH_JOURNEY_TRANSLATIONS[code]);
+    // The paywall's Free / Pro switch (2026-10-25): headlines, tile labels and free limits. Only new sources.
+    Object.assign(table, PAYWALL_COMPARE_TRANSLATIONS[code]);
     return table;
 }
 

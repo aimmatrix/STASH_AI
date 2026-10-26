@@ -61,7 +61,8 @@ const monthly = {
     packageType: 'MONTHLY',
     product: { identifier: 'm', price: 6.99, priceString: '£6.99', currencyCode: 'GBP', subscriptionPeriod: 'P1M', introPrice: null },
 };
-const PAYWALL_TEXT = 'Know how many days your money lasts.';
+// The legacy paywall's generic headline since the Free / Pro switch (#163).
+const PAYWALL_TEXT = 'No caps. Just Stash.';
 
 const deferred = <T,>() => {
     let resolve!: (v: T) => void;
