@@ -135,3 +135,12 @@ Features / Atlas / Pricing / Trust / Support / About standalone pages. `404.html
 ## Legal pages (privacy / terms)
 
 Self-hosted at `/privacy` and `/terms`, on the same tokens: floating nav (Privacy / Terms / Support + Download), eyebrow + display h1 with serif accent, a `doc-meta` strip (last updated, company no.), a sticky "On this page" sidebar (≥901px) that highlights the section in view, the article column, and the funnel-page footer. Headings are sentence-cased with `id`s; the in-document Table of Contents is a grid of anchor cards. **The legal wording was byte-identical to the previous versions** (verified by diffing the extracted paragraph text) — only headings were re-cased and `<hr>` separators replaced by section spacing. The one addition is §13 "Website money check" on `/privacy` (section, sidebar link, TOC item), finalised by the owner on 1 Oct 2026 with its legal basis stated in the section. To update the legal text, edit the `<article>` content only and keep the h2 `id`s in step with the sidebar links.
+
+## Exception: `/redesign` preview (2026-10-26)
+
+`redesign/` is the next home page, ported from its Design canvas and served at `/redesign` (noindex, nothing links to it). It deliberately breaks two rules above, pending the owner's sign-off before it replaces `index.html`:
+
+- **One small JS library.** The page is interactive throughout (dashboard demo, plan builder, spend game, Roast me, the 3D Stash Bot from `/pet/scene.js`), so it renders with **Preact 10.24.3** (MIT, ~11 KB), vendored at `redesign/vendor/preact.module.js` from the npm tarball. `__tests__/siteRedesignAssets.test.ts` pins its sha256. `redesign/runtime.js` renders the canvas template format (`{{ holes }}`, `<sc-for>`, `<sc-if>`); `redesign/app.js` holds the page logic. No build step, no other dependencies, no analytics.
+- **Its own look.** Bricolage Grotesque replaces Clash Display for headlines; Geist and Instrument Serif stay. Tokens live on `.site` in the page's `<style>`.
+
+Before it replaces the home page: server-render or prerender the copy (search engines and no-JS visitors currently get the `<noscript>` summary only), and carry over the live page's canonical, Open Graph tags, JSON-LD and App Store reviews.

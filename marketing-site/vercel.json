@@ -95,5 +95,10 @@
         { "key": "Cache-Control", "value": "public, max-age=3600" }
       ]
     }
+  ],
+  "redirects": [
+    { "source": "/redesign", "destination": "/", "permanent": true },
+    { "source": "/redesign/", "destination": "/", "permanent": true },
+    { "source": "/redesign/index.html", "destination": "/", "permanent": true }
   ]
 }
