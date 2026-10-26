@@ -35,7 +35,7 @@
         "NSCameraUsageDescription": "Stash AI uses your camera to take a profile picture, snap documents, and capture Summer Challenge photo proofs. Challenge proofs must be shot live — gallery uploads are not part of challenges."
       },
       "bundleIdentifier": "com.ammadd04.stashai",
-      "buildNumber": "152",
+      "buildNumber": "153",
       "associatedDomains": [
         "applinks:stash.astraai.co.uk",
         "applinks:stashai.co.uk"
@@ -168,7 +168,7 @@
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "pan",
       "package": "com.ammadd04.stashai",
-      "versionCode": 25,
+      "versionCode": 26,
       "permissions": [
         "android.permission.READ_CALENDAR"
       ],
