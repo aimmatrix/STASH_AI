@@ -1,6 +1,6 @@
 // The main tab bar: a floating dock with Stash Bot's face in the middle, between
-// Goals and Chat, the same size as the other tabs (owner, 26 Oct: the standing bot
-// with its glowing ring rose over Home and was too much). Tapping the bot opens /stash. Stash Bot is Pro-only
+// Goals and Chat, drawn as a line icon like the other tabs (owner, 26 Oct: the
+// standing bot with its glowing ring rose over Home and was too much). Tapping the bot opens /stash. Stash Bot is Pro-only
 // (lib/stashBot/access.ts), so for everyone else the same dock shows just the four tabs,
 // the same way Profile and the dashboard hide their Stash Bot entries.
 //
@@ -91,9 +91,8 @@ export function StashDockTabBar({ state, descriptors, navigation, insets }: TabB
                                     onPress={openBot}
                                     style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
                                 >
-                                    <View style={styles.botMark}>
-                                        <StashBotMark size={28} />
-                                    </View>
+                                    {/* 24, not 22: the face fills less of its box than the other icons, and this lines its label up with theirs. */}
+                                    <StashBotMark size={24} color={INACTIVE} />
                                     <Text translate={false} numberOfLines={1} style={[styles.label, { color: INACTIVE }]}>
                                         Stash
                                     </Text>
@@ -154,7 +153,4 @@ const styles = StyleSheet.create({
     // After the caller's style, so its translate/size tweaks for the stock bar don't move it.
     badgeAnchor: { position: 'absolute', top: -4, right: -10, transform: [] },
     badgeText: { fontSize: 10, fontWeight: '700', color: '#FFFFFF', lineHeight: 14 },
-    // The face is drawn at 28 but laid out in a 23pt row (its art fits inside it: the empty
-    // top of the antenna light overflows), so its label lines up with the other tabs' labels.
-    botMark: { height: 23, justifyContent: 'center', alignItems: 'center', overflow: 'visible' },
 });

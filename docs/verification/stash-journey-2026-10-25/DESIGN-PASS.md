@@ -60,9 +60,10 @@ Checks: `tsc` clean; ESLint 0 errors on the changed files; full Jest 1,108 suite
 
 Canvas: claude.ai/artifact/6pBPKPsogSnSc82FUN5TbW (now vs three dock options, Home, the statement step, bills after an upload).
 
-- **Dock bot (option A):** the standing bot (body, arms, glowing ring, cheeks, 70pt, rising over Home) is replaced by
-  `StashBotMark` — just the face, flat, 28pt, inside the dock with a "Stash" label like every tab.
-  Screenshot: `screenshots/bot-01-dock-face.png` (dev `EXPO_PUBLIC_STASH_PET_DEMO=1`, since the bot is Pro-only).
+- **Dock bot (option C, owner's pick):** the standing bot (body, arms, glowing ring, cheeks, 70pt, rising over Home)
+  is replaced by `StashBotMark` — the face as a line icon (helmet, antenna, two eyes) in the tab colour, 24pt, with a
+  "Stash" label like every tab. Screenshot: `screenshots/bot-01-dock-face.png` (dev `EXPO_PUBLIC_STASH_PET_DEMO=1`,
+  since the bot is Pro-only).
 - **"Got a bank statement?" (vNext, after the date):** one filled button "Upload a statement" (the same pre-account
   statement scan as the bills list's row; its review sheet adds the bills and lands on the bills list) and a quiet
   "Later, I'll add bills myself" that goes straight to the bills list, where "Find bills from a statement" stays.

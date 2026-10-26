@@ -93,19 +93,18 @@ export function StashBotFace({ size = 76, body = false }: { size?: number; body?
 }
 
 /**
- * The tab-dock mark: just the bot's face, flat, at tab-icon size (owner, 26 Oct: the
- * standing bot with its ring and glow was too much). Helmet, dark screen, two green
- * eyes and the antenna light — no body, ears, cheeks, gloss or glow.
+ * The tab-dock mark: the bot's face drawn as a line icon, like the dock's other tab
+ * icons (owner, 26 Oct: the standing bot with its ring and glow was too much; of the
+ * calmer options, the line icon). Rounded helmet, antenna, two eyes; `color` is the
+ * tab's colour, so it sits in the dock the same way the other icons do.
  */
-export function StashBotMark({ size = 28 }: { size?: number }) {
+export function StashBotMark({ size = 22, color }: { size?: number; color: string }) {
     return (
-        <Svg width={size} height={size} viewBox="0 0 32 32" accessible={false} importantForAccessibility="no-hide-descendants">
-            <Line x1="16" y1="8" x2="16" y2="4.6" stroke="#CBD5E1" strokeWidth={1.8} strokeLinecap="round" />
-            <Circle cx="16" cy="3.6" r="1.9" fill={LED} />
-            <Rect x="4" y="8" width="24" height="20" rx="7.5" fill="#E2E8F0" />
-            <Rect x="7.5" y="12" width="17" height="12.5" rx="5" fill="#0B1220" />
-            <Circle cx="12.6" cy="17.6" r="2.1" fill={LED} />
-            <Circle cx="19.4" cy="17.6" r="2.1" fill={LED} />
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false} importantForAccessibility="no-hide-descendants">
+            <Line x1="12" y1="6" x2="12" y2="3.5" stroke={color} strokeWidth={2} strokeLinecap="round" />
+            <Rect x="3.5" y="6" width="17" height="14" rx="5" stroke={color} strokeWidth={2} />
+            <Circle cx="9" cy="13" r="1.2" fill={color} />
+            <Circle cx="15" cy="13" r="1.2" fill={color} />
         </Svg>
     );
 }
