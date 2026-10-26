@@ -13,7 +13,7 @@ import { useRouter, type Href } from 'expo-router';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, DeviceEventEmitter, InteractionManager, Linking, Modal, Platform, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View, useWindowDimensions } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx.
 import { useSharedValue } from 'react-native-reanimated';
@@ -97,6 +97,7 @@ import { effectiveIncomeMode } from '../../lib/incomeMode';
 import { FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
 import { BankNameSheet } from '../../components/BankNameSheet';
 import { SafeToSpendWhySheet } from '../../components/SafeToSpendWhySheet';
+import { BillsSheet } from '../../components/BillsSheet';
 import { planPagerPages, resolveHeroFigure, runwayZeroState } from '../../lib/heroFigure';
 import { resolveGoalHoldTotal } from '../../lib/heroGoalHold';
 import { planWeekFigure, weeklyAiFigures } from '../../lib/weeklySafeToSpend';
@@ -213,7 +214,7 @@ import {
 } from '../../lib/overDays';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { getWalletDisplayName, useWalletDisplayName, markWalletNamePromptSeen, shouldPromptForWalletName } from '../../lib/walletName';
-import { isGiveawayEnabled } from '../../lib/featureFlags';
+import { isBillsLineShownFor, isGiveawayEnabled } from '../../lib/featureFlags';
 import { fetchGiveawayStatus, type GiveawayStatus } from '../../lib/giveaway';
 import { shareGiveawayInvite } from '../../lib/referral';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
@@ -2583,6 +2584,16 @@ export default function DashboardScreen() {
   useEffect(() => {
     if (!whyBreakdownPresent) setWhySheetOpen(false);
   }, [whyBreakdownPresent]);
+  // The bills sheet ("£700 for bills ›", new accounts only) reads the same breakdown,
+  // so it closes with it for the same reason.
+  const [billsSheetOpen, setBillsSheetOpen] = useState(false);
+  useEffect(() => {
+    if (!whyBreakdownPresent) setBillsSheetOpen(false);
+  }, [whyBreakdownPresent]);
+  const handleOpenBills = useCallback(() => {
+    Haptics.selectionAsync().catch(() => {});
+    setBillsSheetOpen(true);
+  }, []);
   const handleExplainAllowance = useCallback(() => {
     Haptics.selectionAsync().catch(() => {});
     setWhySheetOpen(true);
@@ -2726,6 +2737,10 @@ export default function DashboardScreen() {
   const focusedHome = useMemo(() => isFocusedHomeEnabled(), []);
   const wideScreen = useWideLayout(HOME_WIDE_MIN_WIDTH);
   const wideHome = focusedHome && wideScreen;
+  // A closed bottom sheet keeps the closed position it worked out for the old window, so after a rotation
+  // or a fold/unfold it sat half open over Home. Rebuilding it for each window size keeps it shut.
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const sheetKey = `${Math.round(windowWidth)}x${Math.round(windowHeight)}`;
   // Where the ScrollView is, for cards that only wake while seen (Stash Bot). Never re-renders.
   const scrollViewport = useScrollViewport();
   // The unavailable state: the number could not be worked out (offline / failed).
@@ -2960,7 +2975,7 @@ export default function DashboardScreen() {
             )}
           </ScrollView>
           <HomeAddExpenseFab phLabel="home.add-expense-offline" onPress={() => openLogSheet('offline')} />
-          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
+          <DebtBottomSheet key={sheetKey} ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
           <SolonImpulseModal
             visible={solonImpulseVisible}
             onClose={() => setSolonImpulseVisible(false)}
@@ -3517,6 +3532,11 @@ export default function DashboardScreen() {
         zeroState={allowanceUnavailable ? null : planFigure ? heroFigure.zeroState : activeRunwayState ? runwayZeroState(activeRunwayState) : data.allowanceDetail?.zero ?? null}
         beforeBills={!!planFigure && plan.status === 'ready' && plan.beforeBills}
         onExplainAllowance={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleExplainAllowance}
+        /* New accounts only (lib/featureFlags.ts), and never over a runway or plan figure. */
+        billsLine={isBillsLineShownFor(user?.created_at)
+          ? Math.abs(data.allowanceDetail?.breakdown.rows.find(r => r.key === 'bills')?.amount ?? 0)
+          : null}
+        onOpenBills={activeRunwayState || planFigure || allowanceUnavailable || !data.allowanceDetail ? undefined : handleOpenBills}
         onSetBudget={handleOpenBudgetModal}
         focused={focusedHome}
         focusedUntil={activeRunwayState ? activeRunwayState.runway.end_date : planFigure ? (plan.endDate || null) : null}
@@ -4304,7 +4324,7 @@ export default function DashboardScreen() {
             </View>
           )}
           {/* Debt Bottom Sheet — parallel to Add Transaction. */}
-          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
+          <DebtBottomSheet key={sheetKey} ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} currencyCode={currencyCode} />
           <SolonImpulseModal
             visible={solonImpulseVisible}
             onClose={() => setSolonImpulseVisible(false)}
@@ -4563,6 +4583,15 @@ export default function DashboardScreen() {
               : null}
             upcomingBill={focusedUpcomingBill}
             hint={focusedWhyHint}
+          />
+
+          {/* "£700 for bills ›" opens this: the bills the figure counts, nothing else. */}
+          <BillsSheet
+            visible={billsSheetOpen}
+            onClose={() => setBillsSheetOpen(false)}
+            breakdown={data?.allowanceDetail?.breakdown ?? null}
+            currencyCode={currencyCode}
+            onExplainAllowance={handleExplainAllowance}
           />
 
           {/* One-time "name your bank" sheet — the chosen name replaces "Wallet" */}
