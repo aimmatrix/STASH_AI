@@ -48,6 +48,8 @@ Re-check every row immediately before acting; these are dated observations.
 | R12 | Prepared 26 Oct: `20261026120000_schedule_access_pilot_prune.sql` schedules `prune_access_pilot_evidence()` daily (`50 3 * * *`, job `prune-access-pilot-evidence`) so the 400-day email-hash retention stated in the privacy draft is met. Done once that migration is applied (section 4 step 1) and the job shows in `cron.job` | Operator (apply) | enrollment |
 | R13 | Resolved by D15: there is no "Not now"; the start is automatic, and a failed start is retried | — | — |
 | R14 | Decide whether to switch the free weekly allowance of manual expenses on (D26), and its size (default 5, 1–20). The allowance paragraph in `LEGAL-DRAFTS.md` must be reviewed and on the Terms page, and a client build that reads `access_state().expired_allowance` must be live, before `expired_allowance_enabled` is set | Owner / counsel | switching the allowance on (it ships off) |
+| R15 | Existing accounts (D27, `EXISTING-ACCOUNTS.md`): legal review of the "Existing accounts" paragraph in `LEGAL-DRAFTS.md` (the Terms say the app "offers a free tier"), the notice period, and whether the owner's email is a service notice or marketing under PECR | Owner / counsel | switching `include_existing_accounts` on |
+| R16 | Existing accounts: mark staff, review and demo accounts `is_internal` first (they are old accounts, so they are exactly who the switch enrols), and register the sending domain with Apple's private email relay before the email (63 of 262 are relay addresses) | Operator | switching `include_existing_accounts` on; the email |
 
 ## 4. Release order (dependency-aware)
 
@@ -120,6 +122,7 @@ Each step is independently reversible and leaves everyone on today's behaviour u
 | `arm_products`, `offer_config_version` | `{}`, `unconfigured` | 4 | Store products per arm |
 | `expired_allowance_enabled` | false | 8 | Free weekly allowance of manual expenses after the free grant has ended (D26). Off = the strict lock. Only matters while `enforcement_enabled` is on |
 | `expired_allowance_per_week` | 5 | 8 | Manual expenses per London calendar week (CHECK 1–20); read live, so a change applies at once to the current week |
+| `include_existing_accounts` | false | 5b | Accounts created before `eligible_after` join by the same rules as new ones (D27). Needs `eligible_after`. Existing accounts are never put in the price experiment. See `EXISTING-ACCOUNTS.md` for the release order |
 
 Operator statements (described, not scripted): to open enrollment, update the single config row setting
 `eligible_after` to the chosen instant, `max_members` to the cap and `enrollment_enabled` to true, with `updated_by`

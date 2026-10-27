@@ -82,6 +82,12 @@ export interface AccessServerState {
     serverNow: number;
     policyVersion: string | null;
     member: boolean;
+    /**
+     * The account is older than the pilot's cutoff (access_pilot_config.eligible_after): someone who has been using Stash
+     * free, not a new sign-up. The start notice words itself for them ("You've been using Stash free"), and the
+     * rest of the pilot treats them exactly like a new account. false when the server does not say (an older server).
+     */
+    existingAccount: boolean;
     eligibility: AccessEligibility;
     startsEnabled: boolean;
     enforcementEnabled: boolean;
@@ -151,6 +157,7 @@ export function parseAccessState(raw: unknown): AccessServerState | null {
         serverNow,
         policyVersion: typeof raw.policy_version === 'string' ? raw.policy_version : null,
         member: raw.member === true,
+        existingAccount: raw.existing_account === true,
         eligibility: eligibility as AccessEligibility,
         startsEnabled: raw.starts_enabled !== false,
         enforcementEnabled: raw.enforcement_enabled === true,

@@ -1,5 +1,5 @@
 -- Structural rollback for the seven-day access pilot migrations
--- (20261023120000 / 120100 / 120200 and 20261025120000, the expired allowance).
+-- (20261023120000 / 120100 / 120200, 20261025120000 the expired allowance, 20261028120000 existing accounts).
 -- NOT the first response to an incident: the operator switches in
 -- public.access_pilot_config are (RELEASE-HANDOFF.md) -- including
 -- expired_allowance_enabled, which alone takes the allowance away again.
@@ -53,6 +53,17 @@ drop function if exists public.enforce_free_quota_profile();
 drop function if exists public.access_raise_required();
 drop function if exists public.access_raise_allowance_used();
 drop function if exists public.export_my_transactions(timestamptz, timestamptz);
+-- Existing accounts (20261028120000): the switch goes off, so only accounts after eligible_after can join again;
+-- members who already joined keep their grants. Dynamic for the same reason as above.
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'public' and table_name = 'access_pilot_config'
+                and column_name = 'include_existing_accounts') then
+    execute 'update public.access_pilot_config set include_existing_accounts = false where id = 1';
+  end if;
+end $$;
+drop function if exists public.access_existing_accounts_report(timestamptz);
 drop function if exists public.access_pilot_report(timestamptz, integer, numeric, jsonb);
 commit;
 
@@ -96,6 +107,7 @@ drop function if exists public.request_access_admission(text, integer);
 drop function if exists public.register_admitted_writes(uuid, text[]);
 drop function if exists public.admin_adjust_access_grant(uuid, timestamptz, text, text, boolean);
 drop function if exists public.prune_access_pilot_evidence(integer);
+drop function if exists public.access_existing_accounts_report(timestamptz);
 drop function if exists public.access_eligibility(uuid, text, text, public.access_pilot_config);
 drop function if exists public.access_arm_for(uuid, text);
 drop function if exists public.access_enforced_users(uuid[]);

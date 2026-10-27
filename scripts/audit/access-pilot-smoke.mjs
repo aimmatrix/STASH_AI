@@ -352,10 +352,14 @@ try {
     const { runReporting } = await import('./access-pilot-reporting-cases.mjs');
     passed = await runReporting({ owner, service, user, rpc, one, denied, makeUser, setConfig, prepare, start, uid, check, as, passed });
   }
+  if (has('_existing_accounts')) {
+    const { runExistingAccounts } = await import('./access-pilot-existing-accounts-cases.mjs');
+    passed = await runExistingAccounts({ owner, service, user, rpc, one, denied, makeUser, setConfig, prepare, start, uid, check, as, passed });
+  }
   if (migrations.length === PILOT_MIGRATIONS.length) {
     // ── O02 re-apply: idempotent, data and switches preserved ─────────────
     const snap = async () => ({
-      cfg: await one(owner('select enrollment_enabled, enforcement_enabled, experiment_enabled, experiment_key, eligible_after, expired_allowance_enabled, expired_allowance_per_week from public.access_pilot_config')),
+      cfg: await one(owner('select enrollment_enabled, enforcement_enabled, experiment_enabled, experiment_key, eligible_after, expired_allowance_enabled, expired_allowance_per_week, include_existing_accounts from public.access_pilot_config')),
       members: (await one(owner('select count(*)::int n from public.access_pilot_members'))).n,
       grants: (await one(owner('select count(*)::int n from public.access_grants'))).n,
       ledger: (await one(owner('select count(*)::int n from public.access_allowance_uses'))).n,
@@ -366,7 +370,8 @@ try {
     try { for (const name of PILOT_MIGRATIONS) await c.query(await readMigration(name)); } finally { c.release(); }
     assert.deepEqual(await snap(), before);
     assert.equal(before.cfg.expired_allowance_enabled, true); assert.ok(before.ledger > 0);
-    check('O02 all four migrations re-applied on a populated database: no error; switches (incl. the allowance), members, grants, arms and the allowance ledger unchanged');
+    assert.equal(before.cfg.include_existing_accounts, true);
+    check('O02 all five migrations re-applied on a populated database: no error; switches (incl. the allowance and existing accounts), members, grants, arms and the allowance ledger unchanged');
 
     // ── O08 structural rollback ───────────────────────────────────────────
     const text = await readRepoFile(ROLLBACK);
@@ -384,6 +389,8 @@ try {
     assert.deepEqual(await one(owner(`select to_regprocedure('public.guard_allowance_row_update()') is null as guard_gone,
         to_regprocedure('public.release_allowance_slot_on_delete()') is null as undo_gone`)), { guard_gone: true, undo_gone: true });
     assert.equal((await one(owner('select expired_allowance_enabled as e from public.access_pilot_config'))).e, false);
+    assert.equal((await one(owner('select include_existing_accounts as e from public.access_pilot_config'))).e, false);
+    assert.equal((await one(owner("select to_regprocedure('public.access_existing_accounts_report(timestamptz)') is null as gone"))).gone, true);
     await user(901, "insert into public.goals(user_id, name) values (auth.uid(), 'x')");
     assert.equal(await entitledAt(900, new Date()), true);
     assert.equal((await rpc(900, 'access_state', [null, null])).grant !== null, true);

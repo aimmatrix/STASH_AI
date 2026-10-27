@@ -327,3 +327,30 @@ Format: question → evidence → chosen behaviour → rejected alternative → 
   can change after it is scheduled); only live screens that read the server promise it.
 - **Entry points.** Every place a person types a plain expense without AI uses the same allowance; voice, receipt
   and screenshot scans stay Pro.
+
+## D27 — Existing accounts get the same 14 days and the same lock (owner decision, 27 Oct 2026)
+
+- **Question.** The pilot (D2, D15) is for new accounts only: anyone created before `eligible_after` is `not_new`, and
+  an account that never joined can never be locked. Should current free users get the 14-day clock too, and what
+  happens on day 15?
+- **Chosen (owner).** Yes: current free users get 14 days of full Pro, started automatically at their first Home visit in
+  an updated build, then the **same lock as a new account** (new records need Pro; viewing, editing, deleting, export,
+  billing and deletion stay free, D3). The owner emails them; the app shows one notice. Option "back to today's free
+  tier at day 15" was offered and not chosen.
+- **Mechanics.** One new off-by-default switch, `access_pilot_config.include_existing_accounts`
+  (migration `20261028120000_access_existing_accounts.sql`). With it on, an account older than `eligible_after` is
+  eligible by the same rules as a new one; it joins at its first offer view (so nobody is enrolled by the switch
+  alone, and nobody is locked who has not seen the notice), is recorded as existing, and is never put in the price
+  experiment. `access_state` carries `existing_account` so the start notice can say "You've been using Stash free" and
+  state the lock on that screen.
+- **Rejected.** Moving `eligible_after` back to the epoch (it would make every account "new", lose the new/existing
+  split in the readout and the notice wording, and pull existing accounts into the price experiment); locking
+  accounts that have never opened the app (they were never shown the promise: A08); a server-sent countdown for
+  accounts that never open the app (nothing in the pilot sends anything server-side).
+- **Why.** Conversion target [Q4 goal]: the 262 current free accounts are the only users who can convert this
+  quarter without new installs; the 14 days show them Pro, the lock is the same rule new accounts meet.
+- **Risks the owner accepted.** The lock takes away what they had free (Terms section 4 says Stash "offers a free tier":
+  legal review R15); about a quarter of the emails are Apple relay addresses; only 4 accounts opened the app in the
+  last 14 days, so the email does the work.
+- **Verification.** DB suite E01 to E09 (61 checks in all), `__tests__/accessExistingAccount.test.tsx`.
+  See `EXISTING-ACCOUNTS.md`.

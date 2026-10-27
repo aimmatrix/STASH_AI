@@ -1,7 +1,7 @@
 // Minimal Supabase-shaped schema for the seven-day access pilot suites
 // (docs/implementation/stash-experience/VERIFICATION.md).
 //
-// The pilot migrations (the three of 23 Oct and the 25 Oct expired-allowance one)
+// The pilot migrations (the three of 23 Oct, the 25 Oct expired-allowance one and the 28 Oct existing-accounts one)
 // are loaded UNMODIFIED from supabase/migrations. The
 // profile guard/protect triggers they compose with are the LIVE production
 // bodies, pulled read-only on 2026-10-23 (guard_profile_entitlement_columns,
@@ -17,6 +17,7 @@ export const PILOT_MIGRATIONS = [
   '20261023120100_seven_day_access_enforcement',
   '20261023120200_seven_day_access_reporting',
   '20261025120000_access_expired_allowance',
+  '20261028120000_access_existing_accounts',
 ];
 export const ROLLBACK = 'docs/implementation/stash-experience/rollback-seven-day-access.sql';
 

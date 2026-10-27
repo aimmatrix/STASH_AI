@@ -80,7 +80,7 @@ const allowance = (over: Partial<ExpiredAllowance> = {}): ExpiredAllowance => ({
     enabled: true, perWeek: 5, applies: true, usedThisWeek: 2, remaining: 3, resetsAt: MONDAY, ...over,
 });
 const state = (over: Partial<AccessServerState> = {}): AccessServerState => ({
-    serverNow: NOW, policyVersion: 'fourteen_day_v1', member: true, eligibility: 'member', startsEnabled: true, enforcementEnabled: true,
+    serverNow: NOW, policyVersion: 'fourteen_day_v1', member: true, existingAccount: false, eligibility: 'member', startsEnabled: true, enforcementEnabled: true,
     grantHours: 336, grant: { id: 'g1', startedAt: NOW - 15 * 86_400_000, endsAt: NOW - 20 * H }, experiment: null,
     entitled: false, independentEntitlement: false, coreEnforced: true, expiredAllowance: allowance(), ...over,
 });
