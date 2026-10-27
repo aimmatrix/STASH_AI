@@ -66,7 +66,7 @@ import { ScrollLockContext } from '../ui/scrollLock';
 import type { BotLine } from '../../../../lib/stashBot/onboardingLines';
 import { StashBrand } from '../ui/StashBrand';
 import { formatMoney, groupMoneyInput, t, tf } from '../ui/format';
-import { planStyles as p } from '../ui/planStyles';
+import { SAVE_COMPACT_HEIGHT, planStyles as p } from '../ui/planStyles';
 import { useIsRtl } from '../ui/useIsRtl';
 // The pad owns the bottom while it is up, so the footer drops its home-indicator inset.
 import { useKeyboardUp } from '../ui/useKeyboardUp';
@@ -830,6 +830,9 @@ export function VNextSaveSummary({ outcome, endDate, today, language, currencySy
     let amount: number | null = null;
     let unit: string;
     const week = revealWeek(outcome);
+    // Tiles need room: a short screen (the SE's sign-in page is measured to the point) and large text keep the one line.
+    const { height: windowHeight, fontScale } = useWindowDimensions();
+    const tiles = windowHeight >= SAVE_COMPACT_HEIGHT && fontScale <= 1.3;
     switch (outcome.kind) {
         case 'positive':
             if (week) {
@@ -861,7 +864,22 @@ export function VNextSaveSummary({ outcome, endDate, today, language, currencySy
             ) : (
                 <Text style={p.label} translate={false}>{unit}</Text>
             )}
-            {week && outcome.kind === 'positive' ? (
+            {week && outcome.kind === 'positive' && tiles ? (
+                // The plan in three facts, each its own small tile: what a day is, how long it runs, when money
+                // comes in. Same facts as the one-line form below, laid out so the card reads at a glance.
+                <View style={s.saveTiles} testID="vnext-save-tiles">
+                    {([
+                        [formatMoney(week.perDay, currencySymbol, language), t('a day')],
+                        [String(outcome.days), t(outcome.days === 1 ? 'day to go' : 'days to go')],
+                        [end, t('money in')],
+                    ] as const).map(([value, caption]) => (
+                        <View key={caption} style={s.saveTile}>
+                            <Text style={s.saveTileValue} translate={false} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+                            <Text style={s.saveTileCaption} translate={false} numberOfLines={2}>{caption}</Text>
+                        </View>
+                    ))}
+                </View>
+            ) : week && outcome.kind === 'positive' ? (
                 <Text style={p.label} translate={false} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER} testID="vnext-save-daily">
                     {`${tf('About {amount} a day', { '{amount}': formatMoney(week.perDay, currencySymbol, language) })} · ${tf('until {date}', { '{date}': end })}`}
                 </Text>
@@ -897,6 +915,10 @@ export const vnextStyles = StyleSheet.create({
 });
 
 const s = StyleSheet.create({
+    saveTiles: { flexDirection: 'row', gap: 8, marginTop: 6 },
+    saveTile: { flex: 1, minWidth: 0, gap: 2, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, backgroundColor: surface.subtle },
+    saveTileValue: { fontSize: 17, lineHeight: 22, fontWeight: '700', color: textToken.primary },
+    saveTileCaption: { fontSize: 12, lineHeight: 16, color: textToken.secondary },
     // One flat navy for the whole journey (surface.flow), no ambient glow: the
     // screens stay quiet so the one number and one button lead.
     frame: { width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: surface.flow },
