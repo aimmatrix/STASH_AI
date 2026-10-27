@@ -53,7 +53,12 @@ export function VNextHowSheet({ visible, onClose, outcome, endDate, language, cu
     const Forward = isRtl ? ChevronLeft : ChevronRight;
     const end = formatDayMonth(endDate, language);
     const lastDay = formatDayMonth(addDaysIso(endDate, -1), language);
-    const rows: Row[] = [
+    // No number yet ('missing'): no sum to show, but every input must still be one tap from here.
+    const rows: Row[] = outcome.kind === 'missing' ? [
+        { label: t('Edit balance'), value: '', onEdit: onEditMoney, editLabel: t('Edit balance') },
+        { label: t('Edit bills'), value: '', onEdit: onEditBills, editLabel: t('Edit bills') },
+        { label: t('Edit date'), value: '', onEdit: onEditDate, editLabel: t('Edit date') },
+    ] : [
         { label: t('Available now'), value: money(outcome.balance ?? 0), onEdit: onEditMoney, editLabel: t('Edit balance') },
         ...(outcome.reserve > 0 ? [{ label: t('Kept outside your plan'), value: money(-outcome.reserve) }] : []),
         { label: tf('Bills before {date}', { '{date}': end }), value: money(-outcome.billsCounted), onEdit: onEditBills, editLabel: t('Edit bills') },
@@ -69,9 +74,11 @@ export function VNextHowSheet({ visible, onClose, outcome, endDate, language, cu
         });
     }
     // The date has no row of its own in the sum: the days line carries it (or, with no daily figure, the last row).
-    const dateRow = rows.find((row) => row.result) ?? rows[rows.length - 1];
-    dateRow.onEdit = onEditDate;
-    dateRow.editLabel = t('Edit date');
+    if (outcome.kind !== 'missing') {
+        const dateRow = rows.find((row) => row.result) ?? rows[rows.length - 1];
+        dateRow.onEdit = onEditDate;
+        dateRow.editLabel = t('Edit date');
+    }
 
     const notes: [typeof CalendarDays, string][] = [
         [CalendarDays, tf('Spending days run from today to {last}. Your money arrives on {date}.', { '{last}': lastDay, '{date}': end })],
@@ -81,13 +88,13 @@ export function VNextHowSheet({ visible, onClose, outcome, endDate, language, cu
 
     return (
         <PlanSheet visible={visible} onClose={onClose} title="How it's worked out">
-            {outcome.kind !== 'missing' ? (
+            {(
                 <View style={[p.flowCard, s.card]} testID="vnext-how-sum">
                     {rows.map((row, i) => {
                         const content = (
                             <>
                                 <Text style={[row.result ? s.resultLabel : s.label, !stacked && p.rowFill]} translate={false}>{row.label}</Text>
-                                <Text style={row.result ? s.resultValue : s.value} translate={false}>{row.value}</Text>
+                                {row.value ? <Text style={row.result ? s.resultValue : s.value} translate={false}>{row.value}</Text> : null}
                                 {row.onEdit ? <Forward size={18} color={textToken.muted} strokeWidth={2.4} /> : null}
                             </>
                         );
@@ -98,7 +105,7 @@ export function VNextHowSheet({ visible, onClose, outcome, endDate, language, cu
                                 style={style}
                                 onPress={row.onEdit}
                                 accessibilityRole="button"
-                                accessibilityLabel={`${row.editLabel}: ${row.label}, ${row.value}`}
+                                accessibilityLabel={row.value ? `${row.editLabel}: ${row.label}, ${row.value}` : row.editLabel}
                             >
                                 {content}
                             </Pressable>
@@ -107,7 +114,7 @@ export function VNextHowSheet({ visible, onClose, outcome, endDate, language, cu
                         );
                     })}
                 </View>
-            ) : null}
+            )}
             <View style={s.notes}>
                 {notes.map(([Icon, line]) => (
                     <View key={line} style={[s.note, isRtl && s.noteRtl]}>
