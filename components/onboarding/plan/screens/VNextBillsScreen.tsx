@@ -4,6 +4,8 @@
 //
 // Four kinds (Rent, Bills, Subscriptions, Other payment) choose CONTEXT; they
 // are not four primary buttons. Choosing one adds a bill and opens its editor.
+// Subscriptions and other payments can be added more than once, each with its
+// own name ("Netflix", "Spotify"); rent and bills are one row each.
 // One list, one row shape: [icon tile] [name + a quiet line] [amount or "Add"].
 // What we know about each bill is shown, never smoothed over:
 //  · no amount yet → "No amount yet" (not a zero-cost bill), and the plan says
@@ -49,6 +51,12 @@ import { useIsRtl } from '../ui/useIsRtl';
 import { Lead, VFrame, vnextStyles } from './VNextScreens';
 
 const KIND_ICON: Record<BillKind, typeof Home> = { rent: Home, bills: Zap, subscriptions: Repeat, other: Receipt };
+/** Kinds a person can have several of, each named; the others are one row each. */
+const MULTI_KINDS: ReadonlySet<BillKind> = new Set<BillKind>(['subscriptions', 'other']);
+/** The Add row's label once a kind already has one. */
+const ANOTHER_LABEL: Readonly<Record<BillKind, string>> = {
+    rent: 'Rent', bills: 'Bills', subscriptions: 'Add another subscription', other: 'Add another payment',
+};
 /** Past this text scale a row's amount drops under its name instead of squeezing beside it. */
 const STACK_ROWS_ABOVE = 1.3;
 
@@ -112,20 +120,28 @@ export function VNextBillsScreen({
     const anyInvalid = bills.some((b) => invalid[b.id]);
     const nothingDue = billsAnswer === 'none';
 
+    // Edits build on the latest list, not the one this render saw: two quick edits (an amount,
+    // then the name) can land before the screen re-renders, and the second would undo the first.
+    const latest = React.useRef(bills);
+    latest.current = bills;
+    const commit = (next: PlanBill[], answer: BillsAnswer | null) => {
+        latest.current = next;
+        onChange(next, answer);
+    };
     const update = (id: string, change: Partial<PlanBill>) => {
-        onChange(bills.map((b) => (b.id === id ? { ...b, ...change } : b)), 'listed');
+        commit(latest.current.map((b) => (b.id === id ? { ...b, ...change } : b)), 'listed');
     };
     const addKind = (kind: BillKind) => {
-        const existing = kind === 'other' ? undefined : bills.find((b) => b.kind === kind);
+        const existing = MULTI_KINDS.has(kind) ? undefined : bills.find((b) => b.kind === kind);
         if (existing) { setOpen(existing.id); return; }
         const bill = emptyBill(kind);
-        onChange([...bills, bill], 'listed');
+        commit([...latest.current, bill], 'listed');
         setOpen(bill.id);
         setJustAdded(bill.id);
     };
     const remove = (id: string) => {
-        const next = bills.filter((b) => b.id !== id);
-        onChange(next, next.length ? 'listed' : null);
+        const next = latest.current.filter((b) => b.id !== id);
+        commit(next, next.length ? 'listed' : null);
         setOpen(null);
     };
     const setAmountText = (bill: PlanBill, raw: string) => {
@@ -201,7 +217,7 @@ export function VNextBillsScreen({
                     <View style={s.listInner}>
                         {BILL_KINDS.map((kind) => {
                             const ofKind = lines.filter((line) => line.bill.kind === kind);
-                            const canAdd = kind === 'other' || ofKind.length === 0;
+                            const canAdd = MULTI_KINDS.has(kind) || ofKind.length === 0;
                             return (
                                 <React.Fragment key={kind}>
                                     {ofKind.map((line) => (
@@ -238,7 +254,7 @@ export function VNextBillsScreen({
                                     {canAdd ? (
                                         <AddRow
                                             kind={kind}
-                                            label={kind === 'other' && ofKind.length > 0 ? 'Add another payment' : BILL_KIND_LABEL[kind]}
+                                            label={ofKind.length > 0 ? ANOTHER_LABEL[kind] : BILL_KIND_LABEL[kind]}
                                             stacked={stacked}
                                             isRtl={isRtl}
                                             onPress={() => addKind(kind)}
@@ -403,15 +419,15 @@ function BillEditor({
 
             {expanded ? (
                 <View style={[p.stack12, s.editor]}>
-                    {bill.kind === 'other' ? (
+                    {MULTI_KINDS.has(bill.kind) ? (
                         <View style={p.field}>
                             <TextInput
                                 style={[p.fieldInput, p.fieldText]}
                                 value={bill.name}
                                 onChangeText={onName}
-                                placeholder={t('What is it? (optional)')}
+                                placeholder={t(bill.kind === 'subscriptions' ? 'Which one? Like Netflix (optional)' : 'What is it? (optional)')}
                                 placeholderTextColor={textToken.muted}
-                                accessibilityLabel="Payment name"
+                                accessibilityLabel={t(bill.kind === 'subscriptions' ? 'Subscription name' : 'Payment name')}
                                 maxLength={120}
                                 doneAccessory={false}
                             />

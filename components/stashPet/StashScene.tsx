@@ -25,6 +25,8 @@ export type StashSceneEvent =
     | { type: 'sizeComplete'; id: string }
     | { type: 'workoutComplete'; completed: boolean }
     | { type: 'tap'; part: string }
+    /** A finger went down on the stage (on: true) or lifted (false), so a scrolling host can hold still. */
+    | { type: 'drag'; on: boolean }
     /** Late at night Stash goes to bed (stash-pet/scene.js Bedtime); a tap wakes it. */
     | { type: 'bedtime'; asleep: boolean; wokeAt: number | null }
     /** Bedtime hours started or ended on the scene's clock (23:00–06:00), so the host can offer "put to bed". */
@@ -270,6 +272,7 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         if (msg.type === 'reactionDone') { onEvent?.({ type: 'reactionDone', id: String(msg.id ?? ''), name: String(msg.name ?? '') as StashBotReaction }); return; }
         if (msg.type === 'sizeComplete') { onEvent?.({ type: 'sizeComplete', id: String(msg.id) }); return; }
         if (msg.type === 'workoutComplete') { onEvent?.({ type: 'workoutComplete', completed: msg.completed === true }); return; }
+        if (msg.type === 'drag') { onEvent?.({ type: 'drag', on: msg.on === true }); return; }
         if (msg.type === 'tap') { onEvent?.({ type: 'tap', part: String(msg.part ?? 'body') }); return; }
         if (msg.type === 'bedtime') { onEvent?.({ type: 'bedtime', asleep: msg.asleep === true, wokeAt: typeof msg.wokeAt === 'number' ? msg.wokeAt : null }); return; }
         if (msg.type === 'night') { onEvent?.({ type: 'night', on: msg.on === true }); return; }

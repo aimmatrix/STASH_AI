@@ -774,6 +774,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 console.warn('[Auth] signUp failed:', error.message);
             } else {
                 if (__DEV__) console.log('SignUp Success:', data);
+                // An address that already has an account (email, Google or Apple)
+                // comes back as a "success" with no identities, and Supabase sends
+                // no email, so the person would wait for a code that never comes.
+                if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+                    return { error: new Error('User already registered') };
+                }
             }
             return { error: error as Error | null };
         } catch (err) {

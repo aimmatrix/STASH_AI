@@ -9,7 +9,7 @@
 // saying "a target you chose".
 
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Keyboard, StyleSheet, View } from 'react-native';
 import { Text } from '../../../Text';
 import { MonthGrid } from '../ui/MonthGrid';
 import { PlanButton } from '../ui/PlanFooter';
@@ -63,6 +63,9 @@ export function DateSheet({
     // cancel and a reopen never shows last time's abandoned pick.
     useEffect(() => {
         if (!visible) return;
+        // A keyboard left up by the screen behind (a bill amount's number pad)
+        // would otherwise cover the grid and the Save button.
+        Keyboard.dismiss();
         setPicked(endDate);
         setCursor(monthOf(endDate));
     }, [visible, endDate]);

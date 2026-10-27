@@ -37,13 +37,13 @@ let reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: red
    ===================================================================== */
 const SHELLS = [
   { id: 'cloud', name: 'Cloud', shell: '#eef2f7', shade: '#c3ccd9', price: 0 },
-  { id: 'mint', name: 'Mint', shell: '#c6f6dd', shade: '#7fd6ad', price: 0 },
-  { id: 'peach', name: 'Peach', shell: '#fed7aa', shade: '#f0a46a', price: 0 },
-  { id: 'blush', name: 'Blush', shell: '#fbcfe8', shade: '#e79cc4', price: 0 },
-  { id: 'lilac', name: 'Lilac', shell: '#ddd6fe', shade: '#a99bf0', price: 0 },
-  { id: 'sky', name: 'Sky', shell: '#bae6fd', shade: '#7cc4ec', price: 0 },
-  { id: 'lemon', name: 'Lemon', shell: '#fef08a', shade: '#dcc548', price: 0 },
-  { id: 'coral', name: 'Coral', shell: '#fecaca', shade: '#ee8f8f', price: 0 },
+  { id: 'mint', name: 'Mint', shell: '#34d399', shade: '#059669', price: 0 },
+  { id: 'peach', name: 'Peach', shell: '#fb923c', shade: '#ea580c', price: 0 },
+  { id: 'blush', name: 'Blush', shell: '#f472b6', shade: '#db2777', price: 0 },
+  { id: 'lilac', name: 'Lilac', shell: '#a78bfa', shade: '#7c3aed', price: 0 },
+  { id: 'sky', name: 'Sky', shell: '#38bdf8', shade: '#0284c7', price: 0 },
+  { id: 'lemon', name: 'Lemon', shell: '#facc15', shade: '#ca8a04', price: 0 },
+  { id: 'coral', name: 'Coral', shell: '#f9806b', shade: '#d9533d', price: 0 },
   { id: 'graphite', name: 'Graphite', shell: '#64748b', shade: '#3f4b5e', price: 120 },
   { id: 'cherry', name: 'Cherry', shell: '#fb7185', shade: '#be123c', price: 150 },
   { id: 'ocean', name: 'Ocean', shell: '#60a5fa', shade: '#1d4ed8', price: 150 },
@@ -3742,7 +3742,7 @@ let last = performance.now(), firstFrame = true;
 let rafId = 0;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; anim.t += dt;
-  update(dt); updateCam(dt); controls.update(); draw();
+  update(dt); updateCam(dt); coastSpin(dt); controls.update(); trackSpin(dt); draw();
   if (!perf.checked && anim.t > 1) { perf.frames++; perf.time += dt; if (perf.time > 2.5) { perf.checked = true; if (perf.time / perf.frames > 0.024) { composer = null; bloomComposer = null; renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5)); resize(); } } }
   if (firstFrame) { firstFrame = false; emitHost('ready', { ms: Math.round(performance.now()) }); }
   rafId = anim.paused ? 0 : requestAnimationFrame(frame);
@@ -3886,6 +3886,7 @@ function update(dt) {
   const dead = L === 'dead';
   const tgtShell = dead ? tmpCol.set(DEAD_SHELL.shell) : lookTargets.shell;
   M.shell.color.lerp(tgtShell, 1 - Math.exp(-4 * dt));
+  M.shell.sheenColor.copy(M.shell.color); // a white sheen washed every light shell out to white
   M.shade.color.lerp(dead ? tmpCol2.set(DEAD_SHELL.shade) : lookTargets.shade, 1 - Math.exp(-4 * dt));
   M.sleeve.color.lerp(dead && !shirt.visible ? tmpCol3.set(DEAD_SHELL.shell) : lookTargets.sleeve, 1 - Math.exp(-6 * dt));
   M.fore.color.lerp(dead && !(shirt.visible && lookTargets.longSleeve) ? tmpCol7.set(DEAD_SHELL.shell) : lookTargets.fore, 1 - Math.exp(-6 * dt));
@@ -4033,6 +4034,36 @@ function updateCam(dt) {
 let lastFocus = 'all', returnAt = 0;
 canvas.addEventListener('pointerdown', () => { camMove.on = false; returnAt = 0; });
 canvas.addEventListener('pointerup', () => { returnAt = anim.t + 5; });
+
+// A flick keeps Stash turning and slows it to a stop, like a spinning top. OrbitControls' own damping
+// stops a spin within a fraction of a second, which read as the drag catching. The host is told while
+// a finger is down, so a scrolling screen round the stage can hold still instead of taking the drag.
+const SPIN_AXIS = new THREE.Vector3(0, 1, 0), spinOff = new THREE.Vector3();
+const flick = { v: 0, last: 0, down: false };
+canvas.addEventListener('pointerdown', () => { flick.down = true; flick.v = 0; flick.last = controls.getAzimuthalAngle(); emitHost('drag', { on: true }); });
+const endFlick = () => {
+  if (!flick.down) return;
+  flick.down = false; emitHost('drag', { on: false });
+  if (Math.abs(flick.v) < 0.8 || reduceMotion) flick.v = 0; // a slow drag places Stash; only a flick coasts
+  flick.v = clamp(flick.v, -9, 9);
+};
+canvas.addEventListener('pointerup', endFlick); canvas.addEventListener('pointercancel', endFlick);
+function coastSpin(dt) {
+  if (flick.down || !flick.v) return;
+  if (camMove.on || !controls.enabled) { flick.v = 0; return; }
+  spinOff.copy(camera.position).sub(controls.target).applyAxisAngle(SPIN_AXIS, flick.v * dt);
+  camera.position.copy(controls.target).add(spinOff);
+  flick.v *= Math.exp(-1.3 * dt);
+  if (Math.abs(flick.v) < 0.05) flick.v = 0;
+}
+function trackSpin(dt) {
+  const a = controls.getAzimuthalAngle();
+  if (flick.down && dt > 0) {
+    let d = a - flick.last; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
+    flick.v = lerp(flick.v, d / dt, 0.4);
+  }
+  flick.last = a;
+}
 
 /* =====================================================================
    Keeping clear. Stash changes shape and moves (a round body, a head that

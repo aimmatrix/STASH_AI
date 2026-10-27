@@ -34,7 +34,7 @@ import { TextInput } from '../../components/TextInput';
 import { LEGAL_URLS } from '../../constants/Legal';
 import { spacing } from '../../constants/designTokens';
 import { useAuth } from '../../context/AuthContext';
-import { classifyEmailAddress, describePassword, isValidEmail, isValidPassword } from '../../lib/authValidation';
+import { classifyEmailAddress, describePassword, friendlySignUpError, isValidEmail, isValidPassword } from '../../lib/authValidation';
 import { markSignUpOnce } from '../../lib/analytics';
 
 export default function SignupScreen() {
@@ -75,7 +75,7 @@ export default function SignupScreen() {
         try {
             const { error: signUpError } = await signUp(email.trim(), password);
             if (signUpError) {
-                setError(signUpError.message);
+                setError(friendlySignUpError(signUpError.message));
                 return;
             }
             // Fire-and-forget; the once-per-install guard dedupes against the

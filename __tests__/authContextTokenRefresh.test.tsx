@@ -77,6 +77,10 @@ const mockOnboarded: Record<string, boolean> = {};
 /** While `on`, profile reads stay pending until the test answers them. */
 const mockHold: { on: boolean; waiting: (() => void)[] } = { on: false, waiting: [] };
 const mockRouter = { replace: jest.fn() };
+/** What supabase.auth.signUp answers. */
+const mockSignUp: { reply: { data: { user: { identities?: unknown[] } | null }; error: { message: string } | null } } = {
+    reply: { data: { user: { identities: [{}] } }, error: null },
+};
 
 function mockReadProfile(userId: string): Promise<ProfileReply> {
     mockProfileReads.push(userId);
@@ -99,6 +103,7 @@ jest.mock('../lib/supabase', () => ({
                 return { data: { subscription: { unsubscribe: jest.fn() } } };
             }),
             signOut: jest.fn(async () => ({ error: null })),
+            signUp: jest.fn(async () => mockSignUp.reply),
         },
         from: jest.fn(() => {
             let userId = '';
@@ -875,5 +880,23 @@ describe('AuthContext analytics identity (one reset per person boundary)', () =>
         expect(Analytics.identityReset).toHaveBeenCalledTimes(1);
         expect(Analytics.identityReset).toHaveBeenCalledWith('server_or_expired');
         expect(posthog.reset).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('AuthContext signUp', () => {
+    it('reports an address that already has an account, which Supabase answers with no identities and no email', async () => {
+        mockSignUp.reply = { data: { user: { identities: [] } }, error: null };
+        const { result } = await renderSignedIn('user-a');
+        let outcome: { error: Error | null } = { error: null };
+        await act(async () => { outcome = await result.current.signUp('taken@example.com', 'Plum-Kettle-82!'); });
+        expect(outcome.error?.message).toBe('User already registered');
+    });
+
+    it('lets a genuinely new address through to the confirmation email', async () => {
+        mockSignUp.reply = { data: { user: { identities: [{ provider: 'email' }] } }, error: null };
+        const { result } = await renderSignedIn('user-a');
+        let outcome: { error: Error | null } = { error: new Error('unset') };
+        await act(async () => { outcome = await result.current.signUp('new@example.com', 'Plum-Kettle-82!'); });
+        expect(outcome.error).toBeNull();
     });
 });
