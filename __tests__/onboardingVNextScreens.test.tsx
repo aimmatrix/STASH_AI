@@ -12,6 +12,7 @@ import { fireEvent, render, within } from '@testing-library/react-native';
 import { accent, border, radius, spacing, surface, text as textToken } from '../constants/designTokens';
 import { SAVE_CODE_LINK_SLOP, SAVE_COMPACT_HEIGHT, SavePlanScreen, type SavePlanScreenProps } from '../components/onboarding/plan/screens/SavePlanScreen';
 import { VNextBillsScreen } from '../components/onboarding/plan/screens/VNextBillsScreen';
+import { VNextHowSheet } from '../components/onboarding/plan/sheets/VNextHowSheet';
 import { VNextDate, VNextMoney, VNextReveal, VNextSaveSummary, VNextWelcome, WideAsideContext } from '../components/onboarding/plan/screens/VNextScreens';
 import { PlanSoFar } from '../components/onboarding/plan/ui/PlanSoFar';
 import { AMBER_TEXT, DANGER_TEXT } from '../components/onboarding/plan/ui/Alert';
@@ -615,6 +616,33 @@ describe('Your plan', () => {
 });
 
 describe('Save summary', () => {
+    const onWindow = (height: number, fontScale = 1) => jest.spyOn(jest.requireActual('react-native'), 'useWindowDimensions').mockReturnValue({ width: 402, height, scale: 3, fontScale });
+
+    it('on a roomy phone, lays the plan out as three tiles: a day, days to go, when money comes in', () => {
+        const window = onWindow(874);
+        try {
+            const outcome = vnextOutcome(draftOf([], { billsAnswer: 'none', endDate: addDaysIso(TODAY, 28) }), TODAY);
+            const ui = render(<VNextSaveSummary outcome={outcome} endDate="2026-11-06" today={TODAY} language="en" currencySymbol="£" />);
+            const tiles = ui.getByTestId('vnext-save-tiles');
+            expect(within(tiles).getByText('a day')).toBeTruthy();
+            expect(within(tiles).getByText('28')).toBeTruthy();
+            expect(within(tiles).getByText('days to go')).toBeTruthy();
+            expect(within(tiles).getByText('6 Nov')).toBeTruthy();
+            expect(within(tiles).getByText('money in')).toBeTruthy();
+            expect(ui.queryByTestId('vnext-save-daily')).toBeNull();
+        } finally { window.mockRestore(); }
+    });
+
+    it.each([['a short screen', 667, 1], ['large text', 874, 1.5]])('keeps the one line on %s', (_name, height, fontScale) => {
+        const window = onWindow(height, fontScale);
+        try {
+            const outcome = vnextOutcome(draftOf([], { billsAnswer: 'none', endDate: addDaysIso(TODAY, 28) }), TODAY);
+            const ui = render(<VNextSaveSummary outcome={outcome} endDate="2026-11-06" today={TODAY} language="en" currencySymbol="£" />);
+            expect(ui.queryByTestId('vnext-save-tiles')).toBeNull();
+            expect(ui.getByTestId('vnext-save-daily')).toBeTruthy();
+        } finally { window.mockRestore(); }
+    });
+
     it('draws the week the same way as the plan (big pounds, small pence), with the daily average under it', () => {
         const outcome = vnextOutcome(draftOf([], { billsAnswer: 'none', endDate: addDaysIso(TODAY, 28) }), TODAY);
         const ui = render(<VNextSaveSummary outcome={outcome} endDate={addDaysIso(TODAY, 28)} today={TODAY} language="en" currencySymbol="£" />);
@@ -722,29 +750,38 @@ describe('Save (vNext layout)', () => {
         expect(ui.queryByText(/days of Stash Pro, free/)).toBeNull();
     });
 
-    it('provider mode: the perk sits 16pt under the title and the free space falls below it, above the pinned providers', () => {
+    it('provider mode: the perk sits 16pt under the title and the providers follow it, with no hole in between', () => {
         const ui = render(<SavePlanScreen {...props({ signupAccessDays: 14 })} />);
         const content = flat(ui.UNSAFE_getByType(ScrollView).props.contentContainerStyle);
         const perk = flat(ui.getByTestId('save-signup-access').props.style);
         // The perk is never what takes the free space (no marginTop: 'auto'); it sits content gap 12 + 4 under the title.
         expect(perk.marginTop).toBe(4);
         expect((content.gap as number) + (perk.marginTop as number)).toBe(16);
-        // The one thing pinned low is the provider group: it holds Apple/Google/email and not the perk.
+        // The one thing pinned low is the legal line: the free space falls under the code link, never
+        // between the title and the ways in (that gap read as a broken, empty page on a tall phone).
         const pinned = ui.UNSAFE_getAllByType(View).filter((node) => (flat(node.props.style) ?? {}).marginTop === 'auto');
         expect(pinned).toHaveLength(1);
-        expect(within(pinned[0]).getByLabelText('Continue with Google')).toBeTruthy();
-        expect(within(pinned[0]).queryByTestId('save-signup-access')).toBeNull();
-        // Order down the page: title, perk, providers.
+        expect(within(pinned[0]).getByText(/By continuing you confirm/)).toBeTruthy();
+        expect(within(pinned[0]).queryByLabelText('Continue with Google')).toBeNull();
+        // Order down the page: title, perk, providers, legal line.
         const json = texts(ui);
         expect(json.indexOf('Keep your plan.')).toBeLessThan(json.indexOf('New accounts get 14 days'));
         expect(json.indexOf('New accounts get 14 days')).toBeLessThan(json.indexOf('Continue with Google'));
+        expect(json.indexOf('Continue with Google')).toBeLessThan(json.indexOf('By continuing'));
     });
 
-    it('provider mode without the offer: the providers are still the pinned group', () => {
+    it('provider mode without the offer: the legal line is still the pinned group', () => {
         const ui = render(<SavePlanScreen {...props({ signupAccessDays: null })} />);
         const pinned = ui.UNSAFE_getAllByType(View).filter((node) => (flat(node.props.style) ?? {}).marginTop === 'auto');
         expect(pinned).toHaveLength(1);
-        expect(within(pinned[0]).getByLabelText('Continue with Google')).toBeTruthy();
+        expect(within(pinned[0]).getByText(/By continuing you confirm/)).toBeTruthy();
+    });
+
+    it('names the plan and shows "Not saved yet" as a badge on the summary card', () => {
+        const ui = render(<SavePlanScreen {...props()} />);
+        const card = ui.getByTestId('save-summary-card');
+        expect(within(card).getByText('Your plan')).toBeTruthy();
+        expect(within(ui.getByTestId('save-unsaved-pill')).getByText('Not saved yet')).toBeTruthy();
     });
 
     describe('email mode', () => {
@@ -872,6 +909,8 @@ describe('Save (vNext layout)', () => {
             expect(stack.perkGap).toBe(12);
             expect(stack.perkBox).toBe(66);
             expect(stack.summary).toBe(92);
+            // The summary's head (name + "Not saved yet" badge) is still one 18pt line here: no pill padding, no gap.
+            expect(flat(ui.getByTestId('save-unsaved-pill').props.style).paddingVertical).toBe(0);
             expect(stack.providers).toBe(180);
             expect(stack.emailBottom).toBe(4 + 92 + 8 + 36 + 12 + 66 + 8 + 180);
             // Apple, Google and email end at 406; the legal line ends at 502 of 513.
@@ -1302,3 +1341,35 @@ describe('Wide screens: the plan beside each step', () => {
 });
 
 const money0 = () => formatMoney(0, '£', 'en');
+
+describe('How it\'s worked out (vNext sheet)', () => {
+    const open = (bills: PlanBill[] = [rent()]) => {
+        const handlers = { onClose: jest.fn(), onEditMoney: jest.fn(), onEditDate: jest.fn(), onEditBills: jest.fn() };
+        const outcome = vnextOutcome(draftOf(bills), TODAY);
+        const ui = render(<VNextHowSheet visible outcome={outcome} endDate={END} language="en" currencySymbol="£" {...handlers} />);
+        return { ui, handlers };
+    };
+
+    it('edits from the sum itself: balance, bills and date rows are buttons; no separate Edit buttons', () => {
+        const { ui, handlers } = open();
+        fireEvent.press(ui.getByLabelText(/^Edit balance: Available now/));
+        fireEvent.press(ui.getByLabelText(/^Edit bills: Bills before/));
+        fireEvent.press(ui.getByLabelText(/^Edit date: ÷ \d+ days/));
+        expect(handlers.onEditMoney).toHaveBeenCalledTimes(1);
+        expect(handlers.onEditBills).toHaveBeenCalledTimes(1);
+        expect(handlers.onEditDate).toHaveBeenCalledTimes(1);
+        expect(ui.queryByText('Edit balance')).toBeNull();
+        expect(ui.queryByText('Edit date')).toBeNull();
+        expect(ui.queryByText('Edit bills')).toBeNull();
+    });
+
+    it('says the rules in three short notes and closes with one "Got it"', () => {
+        const { ui, handlers } = open();
+        expect(ui.getByText(/^Spending days run from today/)).toBeTruthy();
+        expect(ui.getByText(/^The daily amount is rounded down.*A bill without a date/)).toBeTruthy();
+        expect(ui.getByText(/^Nothing moves in your bank.*isn’t a guarantee\.$/)).toBeTruthy();
+        expect(ui.queryByText(/come out of the money you have now/)).toBeNull();
+        fireEvent.press(ui.getByRole('button', { name: 'Got it' }));
+        expect(handlers.onClose).toHaveBeenCalled();
+    });
+});

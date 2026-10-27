@@ -56,12 +56,12 @@ import {
     AuthInlineLink,
     AuthSocialButtons,
 } from '../../../auth/AuthUI';
-import { AlertText, alertTextStyles, Alert as PlanAlert } from '../ui/Alert';
+import { AlertText, alertTextStyles, AMBER_TEXT, Alert as PlanAlert } from '../ui/Alert';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { PlanField } from '../ui/PlanField';
 import { StepHeader } from '../ui/StepHeader';
 import { t, tf } from '../ui/format';
-import { FIELD_ICON, planStyles as p } from '../ui/planStyles';
+import { FIELD_ICON, SAVE_COMPACT_HEIGHT, planStyles as p } from '../ui/planStyles';
 import { useIsRtl } from '../ui/useIsRtl';
 import { useKeyboardUp } from '../ui/useKeyboardUp';
 import { useWideLayout } from '../../../../hooks/useWideLayout';
@@ -79,8 +79,9 @@ const KEYBOARD_SETTLE_MS = Platform.OS === 'ios' ? 280 : 120;
  * Window heights under this are compact: the iPhone SE and 8 (667pt) and any
  * Android phone that short. Taller phones (iPhone 12 mini's 812 upward) keep the
  * roomy layout. See `contentVNextCompact` for what compact trades away and why.
+ * Defined in planStyles so the plan screens share it without the auth stack.
  */
-export const SAVE_COMPACT_HEIGHT = 700;
+export { SAVE_COMPACT_HEIGHT };
 /** The compact "Have a code?" link is 32pt tall; this slop restores its 44pt touch target. */
 export const SAVE_CODE_LINK_SLOP = { top: 6, bottom: 6 } as const;
 
@@ -543,7 +544,18 @@ export function SavePlanScreen({
     const summaryCard = (
         <View style={[vnext ? p.flowCard : p.panel, styles.summary, vnext && styles.summaryVNext, compact && styles.summaryVNextCompact]} testID="save-summary-card">
             {/* Captions cap at 1.4×: at the largest sizes the card and footer otherwise push the sign-in buttons off screen. */}
-            <Text style={p.label} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>Not saved yet</Text>
+            {vnext ? (
+                // vNext: the plan is named, and its unsaved state is a badge rather than a grey caption.
+                <View style={[styles.summaryHead, isRtl && styles.perkRtl, compact && styles.summaryHeadCompact]}>
+                    <Text style={styles.summaryName} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>Your plan</Text>
+                    <View style={[styles.unsavedPill, compact && styles.unsavedPillCompact]} testID="save-unsaved-pill">
+                        <View style={styles.unsavedDot} />
+                        <Text style={styles.unsavedText} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>Not saved yet</Text>
+                    </View>
+                </View>
+            ) : (
+                <Text style={p.label} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>Not saved yet</Text>
+            )}
             {summary ?? (
                 <>
                     <View style={p.rowBaseline}>
@@ -792,12 +804,14 @@ export function SavePlanScreen({
                         </View>
                     </View>
                 ) : null}
-                <View style={[p.stack12, styles.pushDown]}>
+                {/* The ways in follow the title directly; the free space, if any, falls below the code
+                    link, above the legal line, so it never opens a hole in the middle of the page. */}
+                <View style={p.stack12}>
                     {signInChoices}
                     {errorNode}
                 </View>
                 {codeBlock}
-                {consentLine}
+                <View style={styles.pushDown}>{consentLine}</View>
             </>
         ) : (
             <>
@@ -968,6 +982,14 @@ const styles = StyleSheet.create({
     summary: { gap: 2, paddingVertical: 14, paddingHorizontal: 16 },
     summaryVNext: { paddingVertical: 12 },
     summaryVNextCompact: { paddingVertical: 10 },
+    summaryHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 },
+    // Compact (the SE, measured to the point): the head is exactly the 18pt caption it replaced, pill padding and all.
+    summaryHeadCompact: { marginBottom: 0 },
+    summaryName: { fontSize: 14, lineHeight: 18, fontWeight: '600', color: textToken.secondary },
+    unsavedPill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 3, paddingHorizontal: 10, borderRadius: 999, backgroundColor: 'rgba(251,191,36,0.12)' },
+    unsavedPillCompact: { paddingVertical: 0 },
+    unsavedDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: AMBER_TEXT },
+    unsavedText: { fontSize: 13, lineHeight: 18, fontWeight: '600', color: AMBER_TEXT },
     // The Free-Pro perk: one contained object, not a line of green text. The icon and padding are
     // as small as still reads as a badge, so the promise fits two lines in most languages on a 375pt screen.
     perk: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 12, paddingHorizontal: 14 },
