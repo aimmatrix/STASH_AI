@@ -57,9 +57,10 @@ jest.mock('../lib/safeSignOut', () => ({}));
 
 jest.mock('../hooks/useWideLayout', () => ({ WIDE_MIN_WIDTH: 700, useWideLayout: () => mockWide }));
 
-// The profile card (2026-10-26): you on the left, your plan, payday, friends and
-// Stash Bot on the right. Those facts moved up from the sections below, so each
-// must appear once, on the card, and open what its old row opened.
+// The profile card (2026-10-26) is for wide screens only (owner, 27 Oct): an unfolded
+// foldable or an iPad gets you plus your plan, payday, friends and Stash Bot in a column
+// beside the settings. A phone keeps the original list: the identity row at the top,
+// "Your pet", Next payday and Friends in Money, and the full Stash Pro card.
 
 beforeEach(() => {
     mockPro = { viewerIsPro: false, proStatusLoading: false };
@@ -68,7 +69,42 @@ beforeEach(() => {
     mockPush.mockClear();
 });
 
-describe('profile card', () => {
+describe('profile on a phone', () => {
+    it('has no profile card, and the identity row opens personal details', () => {
+        const view = render(<Profile />);
+        expect(view.queryByTestId('profile-card')).toBeNull();
+        expect(view.queryByText('Edit profile')).toBeNull();
+        fireEvent.press(view.getByLabelText('Personal details'));
+        expect(mockPush).toHaveBeenCalledWith('/personal-details');
+    });
+
+    it('keeps Pay day, Next payday and Friends in Money, each once', () => {
+        const view = render(<Profile />);
+        expect(view.getByText('Pay day')).toBeTruthy();
+        expect(view.getAllByText('Next payday')).toHaveLength(1);
+        expect(view.getAllByTestId('profile-row-friends')).toHaveLength(1);
+        fireEvent.press(view.getByTestId('profile-row-friends'));
+        expect(mockPush).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the Stash Pro card with the plan for a free member', () => {
+        const view = render(<Profile />);
+        expect(view.getByText('Stash Pro')).toBeTruthy();
+        expect(view.getAllByText('Plan')).toHaveLength(1);
+        expect(view.getByText('Free')).toBeTruthy();
+    });
+
+    it('shows the plan and Manage subscription for Pro', () => {
+        mockPro = { viewerIsPro: true, proStatusLoading: false };
+        const view = render(<Profile />);
+        expect(view.getByText('Manage subscription')).toBeTruthy();
+        expect(view.getAllByText('Plan')).toHaveLength(1);
+    });
+});
+
+describe('profile card on a wide screen', () => {
+    beforeEach(() => { mockWide = true; });
+
     it('holds name, plan, payday and friends, each once', () => {
         const view = render(<Profile />);
         const card = within(view.getByTestId('profile-card'));
@@ -78,12 +114,7 @@ describe('profile card', () => {
         expect(card.queryByText('Pay day')).toBeNull(); // the schedule stays a row in Money; the card has the next date
         expect(view.getAllByTestId('profile-row-friends')).toHaveLength(1); // moved up from Money, not copied
         expect(view.getAllByText('Plan')).toHaveLength(1);
-    });
-
-    it('opens personal details from the left half', () => {
-        const view = render(<Profile />);
-        fireEvent.press(view.getByLabelText('Personal details'));
-        expect(mockPush).toHaveBeenCalledWith('/personal-details');
+        expect(view.queryByText('Your pet')).toBeNull();
     });
 
     it('opens income and friends from their facts', () => {
@@ -105,13 +136,6 @@ describe('profile card', () => {
         const view = render(<Profile />);
         expect(view.getByText('Manage subscription')).toBeTruthy();
         expect(within(view.getByTestId('profile-fact-plan')).getByText('Stash Pro')).toBeTruthy();
-    });
-
-    it('renders the same card on a wide screen', () => {
-        mockWide = true;
-        const view = render(<Profile />);
-        expect(view.getAllByTestId('profile-card')).toHaveLength(1);
-        expect(within(view.getByTestId('profile-card')).getByText('Edit profile')).toBeTruthy();
     });
 });
 
