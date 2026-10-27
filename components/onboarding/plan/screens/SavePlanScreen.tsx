@@ -37,7 +37,7 @@
 
 import { Check, ChevronDown, ChevronUp, Gift, Lock, Mail, Sparkles, User } from 'lucide-react-native';
 import React, { useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accent, border, surface, text as textToken, type as typeToken } from '../../../../constants/designTokens';
 import { LEGAL_URLS } from '../../../../constants/Legal';
@@ -63,6 +63,7 @@ import { StepHeader } from '../ui/StepHeader';
 import { t, tf } from '../ui/format';
 import { FIELD_ICON, planStyles as p } from '../ui/planStyles';
 import { useIsRtl } from '../ui/useIsRtl';
+import { useKeyboardUp } from '../ui/useKeyboardUp';
 import { useWideLayout } from '../../../../hooks/useWideLayout';
 
 import { capturePendingReferralCode, getPendingReferralCode } from '../../../../lib/referral';
@@ -194,6 +195,7 @@ export function SavePlanScreen({
 }: SavePlanScreenProps) {
     const insets = useSafeAreaInsets();
     const isRtl = useIsRtl();
+    const keyboardUp = useKeyboardUp();
     const { signUp, signInWithApple, signInWithGoogle } = useAuth();
     // vNext on a short screen: the legal line must be on screen with the sign-in choices (see styles).
     const windowHeight = useWindowDimensions().height;
@@ -236,6 +238,15 @@ export function SavePlanScreen({
         requestAnimationFrame(go);
         setTimeout(go, KEYBOARD_SETTLE_MS);
     };
+    // A keyboard that arrives late (or changes height for a password suggestion) shrinks the body after
+    // those timers: bring the email form back up so the password field is not left behind the button.
+    const emailFormOpen = useRef(false);
+    React.useEffect(() => {
+        const sub = Keyboard.addListener('keyboardDidShow', () => {
+            if (emailFormOpen.current) scrollRef.current?.scrollTo({ y: Math.max(0, fieldsY.current - 12), animated: true });
+        });
+        return () => sub.remove();
+    }, []);
 
     /**
      * One field, three kinds of code. None can be checked while signed out, so
@@ -396,6 +407,7 @@ export function SavePlanScreen({
     // Signed out and not waiting on an email link: the sign-in choices show.
     const choosing = !signedIn && !awaitingConfirm && !underAge;
     const emailForm = choosing && showEmailForm;
+    emailFormOpen.current = emailForm;
 
     // AuthError renders untranslated; the known messages are translated here
     // and a raw provider message passes through unchanged.
@@ -551,6 +563,7 @@ export function SavePlanScreen({
         style={p.scroll}
         contentContainerStyle={[p.scrollContent, styles.content, vnext && styles.contentVNext, compact && styles.contentVNextCompact]}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
         showsVerticalScrollIndicator={false}
     >
         {/* Summary — stays "not saved yet" until the server confirms. */}
@@ -832,7 +845,9 @@ export function SavePlanScreen({
     </ScrollView>
     );
     const footer = (
-    <PlanFooter>
+    // Keyboard up: the email and password keyboards have their own return keys, so no Done row,
+    // and the footer drops the home-indicator padding the keyboard now covers.
+    <PlanFooter compact={keyboardUp} keyboardDone={false}>
         {signedIn ? (
             <PlanButton
                 ph-label="onboarding.save-plan"

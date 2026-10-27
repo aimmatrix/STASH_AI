@@ -62,6 +62,7 @@ import { Rise, riseDelay } from '../ui/Rise';
 import { Settle } from '../ui/Settle';
 import { StageHeader, useFocusOnMount, type PlanStage } from '../ui/StageHeader';
 import { BotMeetControls, BotMeetStage } from '../ui/BotMeet';
+import { ScrollLockContext } from '../ui/scrollLock';
 import type { BotLine } from '../../../../lib/stashBot/onboardingLines';
 import { StashBrand } from '../ui/StashBrand';
 import { formatMoney, groupMoneyInput, t, tf } from '../ui/format';
@@ -103,6 +104,8 @@ export function VFrame({ header, children, footer, stickyFooter = false, aside }
     const flowAside = React.useContext(WideAsideContext);
     const side = useWideLayout() ? aside ?? flowAside : null;
     const inScroll = fontScale > 1.5 && !stickyFooter;
+    // The bot stage holds the page still while it is being spun (ui/scrollLock).
+    const [scrollLocked, setScrollLocked] = React.useState(false);
     if (side) {
         // An unfolded foldable or an iPad: the plan on one side, the step and its one button on the
         // other. The step column is the phone screen, so unfolding mid-flow keeps the person's place.
@@ -113,8 +116,8 @@ export function VFrame({ header, children, footer, stickyFooter = false, aside }
                 <View style={s.wideSplit} testID="vnext-wide-split">
                     <View style={s.wideAside}>{side}</View>
                     <View style={s.wideMain}>
-                        <ScrollView style={p.scroll} contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-                            {children}
+                        <ScrollView style={p.scroll} contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} scrollEnabled={!scrollLocked}>
+                            <ScrollLockContext.Provider value={setScrollLocked}>{children}</ScrollLockContext.Provider>
                         </ScrollView>
                         {footer ? <PlanFooter compact={keyboardUp}>{footer}</PlanFooter> : null}
                     </View>
@@ -127,8 +130,8 @@ export function VFrame({ header, children, footer, stickyFooter = false, aside }
         <KeyboardAvoidingView key={fontScale} style={[p.screen, s.frame]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
             <View style={{ height: Math.max(insets.top, 20) }} />
             {header}
-            <ScrollView style={p.scroll} contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-                {children}
+            <ScrollView style={p.scroll} contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} scrollEnabled={!scrollLocked}>
+                <ScrollLockContext.Provider value={setScrollLocked}>{children}</ScrollLockContext.Provider>
                 {inScroll && footer ? <PlanFooter>{footer}</PlanFooter> : null}
             </ScrollView>
             {!inScroll && footer ? <PlanFooter compact={keyboardUp}>{footer}</PlanFooter> : null}

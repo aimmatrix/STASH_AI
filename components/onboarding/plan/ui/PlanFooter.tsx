@@ -32,12 +32,18 @@ export interface PlanFooterProps {
     children: React.ReactNode;
     /** Collapse to 12px when the keyboard is up and the pad owns the bottom. */
     compact?: boolean;
+    /**
+     * The "Done" row over the buttons while a keyboard is up. Screens whose keyboards all have
+     * their own return key (email and password) turn it off: there it is a stray word between
+     * the fields and the button.
+     */
+    keyboardDone?: boolean;
 }
 
-export function PlanFooter({ children, compact = false }: PlanFooterProps) {
+export function PlanFooter({ children, compact = false, keyboardDone = true }: PlanFooterProps) {
     const insets = useSafeAreaInsets();
     const bottom = compact ? 12 : Math.max(insets.bottom, FOOTER_BOTTOM);
-    return <View style={[styles.footer, { paddingBottom: bottom }]}><KeyboardDone />{children}</View>;
+    return <View style={[styles.footer, { paddingBottom: bottom }]}>{keyboardDone ? <KeyboardDone /> : null}{children}</View>;
 }
 
 /* ------------------------------------------------------------------ button */

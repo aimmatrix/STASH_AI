@@ -21,6 +21,7 @@ import { Text } from '../../../Text';
 import { TextInput } from '../../../TextInput';
 import { lookFor } from './BotHost';
 import { planStyles as p } from './planStyles';
+import { ScrollLockContext } from './scrollLock';
 
 const NEW_BOT = { stage: 'baby', life: 'ok', mood: 'happy' } as const;
 
@@ -28,6 +29,9 @@ export function BotMeetStage({ colour, name, line, compact }: { colour: string; 
     const scene = React.useRef<StashSceneHandle>(null);
     const look = React.useMemo(() => lookFor(colour), [colour]);
     const said = React.useRef<string | null>(null);
+    const lockScroll = React.useContext(ScrollLockContext);
+    // Unlock if the stage goes away mid-drag.
+    React.useEffect(() => () => lockScroll(false), [lockScroll]);
     React.useEffect(() => {
         if (said.current === line.line) return;
         const first = said.current === null;
@@ -42,6 +46,7 @@ export function BotMeetStage({ colour, name, line, compact }: { colour: string; 
                 look={look}
                 status={NEW_BOT}
                 sound={false} awake
+                onEvent={(e) => { if (e.type === 'drag') lockScroll(e.on); }}
                 style={StyleSheet.absoluteFill}
                 accessibilityLabel={botA11yLabel(name)}
             />
