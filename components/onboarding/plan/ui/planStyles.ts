@@ -28,6 +28,12 @@ export const FIELD_INSET = 16;
 export const FIELD_GAP = 12;
 /** A field's leading icon. */
 export const FIELD_ICON = 20;
+/**
+ * Window heights under this are compact for the Save screen (the iPhone SE and 8 at 667pt): it drops
+ * anything optional so the sign-in choices and the legal line fit. Lives here, not in SavePlanScreen,
+ * so the plan screens can read it without importing the auth stack.
+ */
+export const SAVE_COMPACT_HEIGHT = 700;
 
 export const planStyles = StyleSheet.create({
     /* ---------------------------------------------------------- structure */
