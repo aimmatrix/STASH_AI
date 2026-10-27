@@ -13,7 +13,7 @@ import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { Check, ChevronRight } from 'lucide-react-native';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, DeviceEventEmitter, FlatList, InteractionManager, Linking, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, DeviceEventEmitter, FlatList, InteractionManager, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { ScreenOverlay } from '../../components/ScreenOverlay';
 import { useFocusEffect } from '@react-navigation/native';
 import { Pressable } from '../../components/Pressable';
@@ -21,6 +21,7 @@ import { Text } from '../../components/Text';
 import { ExportModal } from '../../components/ExportModal';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import AvatarPicker from '../../components/AvatarPicker';
+import { ProBadge } from '../../components/ProBadge';
 import { VerifiedBadge } from '../../components/VerifiedBadge';
 import { ExitSurveyModal, type ExitSurveyResult, type ExitSurveySaveAction } from '../../components/ExitSurveyModal';
 import { ReferralGrantedHost } from '../../components/referral/ReferralGrantedHost';
@@ -210,9 +211,9 @@ function Fact({ label, value, right, accent, onPress, last, accessibilityLabel, 
 export default function Profile() {
     const memoLanguage = useUiLanguage();
     const { user, username, nickname, avatarUrl, isVerified, signOut } = useAuth();
-    // Unfolded foldable: the profile card gets its own column beside the list.
+    // Unfolded foldable or iPad: the profile card gets its own column beside the list.
+    // A phone keeps the list it always had (owner, 27 Oct 2026).
     const wide = useWideLayout(WIDE_MIN_WIDTH);
-    const { fontScale } = useWindowDimensions();
     const { viewerIsPro, proStatusLoading } = useProStatus();
     // Free Pro (the 14-day pilot): a member sees "Free Pro until <date>" here instead of a
     // plan they never bought, and a free way to take their records with them (P9).
@@ -710,11 +711,10 @@ export default function Profile() {
     const showTax = isFeatureAvailable('tax') && regionResolved;
     const showForeignTax = showTax && !isUk && (taxJurisdiction.kind === 'single' || taxJurisdiction.kind === 'europe');
 
-    // ── Profile card: you on the left, your key facts on the right ──────────
-    // Phone: one split card at the top of the list. Large text stacks the two
-    // halves so neither squeezes. Wide (an unfolded foldable): its own column,
-    // the photo centred over the name, the facts underneath.
-    const stacked = !wide && fontScale > 1.3;
+    // ── Profile card (wide screens only): you, then your key facts ──────────
+    // An unfolded foldable or an iPad gives the card its own column, the photo
+    // centred over the name and the facts underneath. A phone keeps the original
+    // list: the identity row at the top, the facts in their own sections.
     const plan = proStatusLoading ? (
         <Fact label="Plan" right={<ActivityIndicator color={C.label} />} />
     ) : freeProGrant ? (
@@ -742,27 +742,27 @@ export default function Profile() {
     const showStashBot = canUseStashBot({ isPro: viewerIsPro, proStatusLoading, isDemo: STASH_PET_DEMO });
     const handle = username && headerName !== `@${username}` ? `@${username}` : null;
     const profileCard = (
-        <View style={[styles.profileCard, (stacked || wide) && styles.profileCardColumn]} testID="profile-card">
+        <View style={[styles.profileCard, styles.profileCardColumn]} testID="profile-card">
             {/* Tap anywhere on this half to edit name / username / email / password; the photo picks a photo. */}
             <Pressable
                 ph-label="profile.personal-details"
-                style={({ pressed }) => [styles.me, stacked && styles.meStacked, wide && styles.meWide, pressed && { opacity: 0.8 }]}
+                style={({ pressed }) => [styles.me, styles.meWide, pressed && { opacity: 0.8 }]}
                 onPress={() => router.push('/personal-details' as any)}
                 accessible={true}
                 accessibilityRole="button"
                 accessibilityLabel="Personal details"
                 accessibilityHint="Name, username, email, password"
             >
-                <AvatarPicker size={wide ? 96 : 64} currentUrl={avatarUrl} displayName={headerName?.replace(/^@/, '') ?? ''} />
+                <AvatarPicker size={96} currentUrl={avatarUrl} displayName={headerName?.replace(/^@/, '') ?? ''} />
                 <View style={styles.meNameRow}>
-                    <Text style={[styles.meName, wide && styles.meNameWide]} numberOfLines={2} translate={false}>{displayName}</Text>
+                    <Text style={[styles.meName, styles.meNameWide]} numberOfLines={2} translate={false}>{displayName}</Text>
                     <VerifiedBadge isVerified={isVerified} size="md" />
                 </View>
                 {handle ? <Text style={styles.meMeta} numberOfLines={1} translate={false}>{handle}</Text> : null}
-                {(wide || !handle) && user?.email ? <Text style={styles.meMeta} numberOfLines={1} ellipsizeMode="middle" translate={false}>{user.email}</Text> : null}
+                {user?.email ? <Text style={styles.meMeta} numberOfLines={1} ellipsizeMode="middle" translate={false}>{user.email}</Text> : null}
                 <Text style={styles.meEdit}>Edit profile</Text>
             </Pressable>
-            <View style={[styles.facts, wide && styles.factsWide]}>
+            <View style={[styles.facts, styles.factsWide]}>
                 {plan}
                 {/* Only when there's a date to count to; the pay-day schedule itself stays a row in Money. */}
                 {nextPaydayLabel ? (
@@ -803,8 +803,32 @@ export default function Profile() {
             {wide ? <View style={styles.wideCardColumn}>{profileCard}</View> : null}
             <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, wide && styles.wideContent]} showsVerticalScrollIndicator={false}>
 
-                {/* You and your key facts (phone). On a wide screen the card has its own column, beside this one. */}
-                {!wide ? profileCard : null}
+                {/* Identity (phone) — tap anywhere to edit name / username / email / password.
+                    On a wide screen the profile card has its own column, beside this one. */}
+                {!wide ? (
+                    <Pressable
+                        ph-label="profile.personal-details"
+                        style={({ pressed }) => [styles.identity, pressed && { opacity: 0.8 }]}
+                        onPress={() => router.push('/personal-details' as any)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Personal details"
+                        accessibilityHint="Name, username, email, password"
+                    >
+                        <AvatarPicker size={60} currentUrl={avatarUrl} displayName={headerName?.replace(/^@/, '') ?? ''} />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                            <View style={styles.identityNameRow}>
+                                <Text style={styles.identityName} numberOfLines={1} translate={false}>{displayName}</Text>
+                                <VerifiedBadge isVerified={isVerified} size="md" />
+                                <ProBadge isPro={viewerIsPro} size="md" interactive={false} />
+                            </View>
+                            <Text style={styles.identityMeta} numberOfLines={1} translate={false}>
+                                {[handle, user?.email ?? null].filter(Boolean).join(' · ')}
+                            </Text>
+                        </View>
+                        <ChevronRight size={18} color={C.faint} strokeWidth={2.5} />
+                    </Pressable>
+                ) : null}
 
                 {parkedCount > 0 ? (
                     <>
@@ -822,6 +846,15 @@ export default function Profile() {
                     </>
                 ) : null}
 
+                {!wide && showStashBot ? (
+                    <>
+                        <Section title="Your pet" />
+                        <Card>
+                            <Row ph-label="profile.stash-pet" label="Stash Bot" value={translateUiString('Points and dress-up')} onPress={() => router.push('/stash' as never)} testID="profile-row-stash-pet" last />
+                        </Card>
+                    </>
+                ) : null}
+
                 {/* Money */}
                 <Section title="Money" />
                 <Card>
@@ -833,13 +866,91 @@ export default function Profile() {
                         onPress={() => router.push('/profile/income' as any)}
                         testID="profile-row-income"
                     />
-                    <Row ph-label="profile.pay-day" label="Pay day" value={payDayValue} onPress={() => router.push('/profile/income' as any)} last />
+                    <Row ph-label="profile.pay-day" label="Pay day" value={payDayValue} onPress={() => router.push('/profile/income' as any)} last={wide} />
+                    {/* Phone only: on a wide screen Next payday and Friends sit on the profile card. */}
+                    {!wide && nextPaydayLabel ? <Row label="Next payday" value={nextPaydayLabel} /> : null}
+                    {/* Friends sit with money on purpose: shared goals and split
+                        bills are the reason to add one, and the tab is easy to miss.
+                        A waiting request takes the value's place as a red count,
+                        the same red as the Profile tab badge that led here. */}
+                    {!wide ? (
+                        <Row
+                            label="Friends"
+                            value={pendingFriendRequests > 0 ? null : translateUiString('Split bills & share goals')}
+                            right={pendingFriendRequests > 0 ? (
+                                <View style={styles.requestPill} testID="profile-row-friends-pending">
+                                    <Text style={styles.requestPillText} translate={false}>{String(pendingFriendRequests)}</Text>
+                                </View>
+                            ) : null}
+                            onPress={() => router.push(friendsRoute('profile') as any)}
+                            accessibilityLabel={pendingFriendRequests > 0
+                                ? friendsRequestsCopy().toggleAccessibilityLabel(false, pendingFriendRequests)
+                                : 'Friends: split bills and share goals'}
+                            testID="profile-row-friends"
+                            last
+                        />
+                    ) : null}
                 </Card>
 
-                {/* Stash Pro — the plan itself is on the card up top; this holds what
+                {/* Stash Pro (phone) — one card whichever side of the paywall you're on.
+                    Held blank while entitlement loads: viewerIsPro reads false in
+                    that window and a Pro member must not be pitched a plan. */}
+                {!wide ? (
+                    <>
+                        <Section title="Stash Pro" />
+                        <Card>
+                            {proStatusLoading ? (
+                                <Row label="Plan" right={<ActivityIndicator color={C.label} />} last />
+                            ) : freeProGrant ? (
+                                <Row
+                                    ph-label="profile.free-pro"
+                                    label="Plan"
+                                    value={fillTokens(translateUiString('Free Pro until {date}'), {
+                                        '{date}': formatAccessDay(freeProGrant.endsAt, getActiveTranslationLanguage() === 'en' ? 'en-GB' : getActiveTranslationLanguage()),
+                                    })}
+                                    onPress={() => router.push('/access?source=profile' as any)}
+                                    accessibilityLabel="Free Pro details"
+                                    testID="profile-row-free-pro"
+                                    last={!pilotMember}
+                                />
+                            ) : viewerIsPro ? (
+                                <>
+                                    <Row label="Plan" value={translateUiString('Stash Pro')} />
+                                    <Row
+                                        ph-label="profile.manage-subscription"
+                                        label="Manage subscription"
+                                        onPress={() => router.push('/customer-center')}
+                                        accessibilityLabel="Manage your Stash Pro subscription"
+                                        last={!pilotMember}
+                                    />
+                                </>
+                            ) : (
+                                <Row
+                                    ph-label="profile.plan-upgrade"
+                                    label="Plan"
+                                    value={translateUiString('Free')}
+                                    onPress={() => { setProPaywallTrigger('profile_plan'); setProPaywallVisible(true); }}
+                                    accessibilityLabel="Subscribe to Stash Pro"
+                                    last={!pilotMember}
+                                />
+                            )}
+                            {pilotMember && !proStatusLoading ? (
+                                <Row
+                                    ph-label="profile.export-records"
+                                    label="Export my records"
+                                    onPress={() => void handleExportRecords()}
+                                    testID="profile-row-export-records"
+                                    last
+                                />
+                            ) : null}
+                        </Card>
+                    </>
+                ) : null}
+
+                {/* Stash Pro (wide) — the plan itself is on the card; this holds what
                     you can do with it. Hidden while entitlement loads (viewerIsPro reads
                     false in that window) and when there's nothing to do. */}
-                {!proStatusLoading && (viewerIsPro && !freeProGrant || pilotMember) ? (
+                {wide && !proStatusLoading && (viewerIsPro && !freeProGrant || pilotMember) ? (
                     <>
                         <Section title="Stash Pro" />
                         <Card>
@@ -1200,6 +1311,11 @@ const styles = StyleSheet.create({
     scroll: { flex: 1 },
     content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 40 },
 
+    identity: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 4 },
+    identityNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    identityName: { flexShrink: 1, fontSize: 20, color: C.text, fontFamily: 'Inter_700Bold', letterSpacing: -0.2 },
+    identityMeta: { fontSize: 13.5, color: C.label, fontFamily: 'Inter_400Regular', marginTop: 3 },
+
     wideRow: { flex: 1, flexDirection: 'row' },
     wideCardColumn: { flex: 1, paddingLeft: 20, paddingRight: 10, paddingTop: 28, paddingBottom: 20 },
     wideContent: { paddingLeft: 10, paddingTop: 0 },
@@ -1215,7 +1331,6 @@ const styles = StyleSheet.create({
         borderRightWidth: StyleSheet.hairlineWidth,
         borderRightColor: C.divider,
     },
-    meStacked: { width: undefined, borderRightWidth: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.divider },
     meWide: { width: undefined, borderRightWidth: 0, paddingTop: 28, paddingBottom: 20 },
     meNameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, marginTop: 10, maxWidth: '100%' },
     meName: { flexShrink: 1, fontSize: 17, lineHeight: 21, color: C.text, fontFamily: 'Inter_700Bold', letterSpacing: -0.2, textAlign: 'center' },
