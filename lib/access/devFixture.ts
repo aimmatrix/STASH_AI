@@ -36,6 +36,8 @@ function fromEnv<T extends string>(raw: string | undefined, allowed: readonly T[
 
 let phase: FixturePhase | null = isDev() ? fromEnv(process.env.EXPO_PUBLIC_ACCESS_PILOT_FIXTURE, FIXTURE_PHASES) : null;
 let terms: FixtureTerms | null = isDev() ? fromEnv(process.env.EXPO_PUBLIC_ACCESS_PILOT_FIXTURE_TERMS, FIXTURE_TERMS) : null;
+// An account that has been using Stash free (the existing-account wording). Set from /access/dev only.
+let existing = false;
 const listeners = new Set<() => void>();
 
 export function devFixturePhase(): FixturePhase | null {
@@ -46,10 +48,15 @@ export function devFixtureTerms(): FixtureTerms | null {
     return isDev() && phase ? terms : null;
 }
 
-export function setDevFixture(next: { phase?: FixturePhase | null; terms?: FixtureTerms | null }): void {
+export function devFixtureExisting(): boolean {
+    return isDev() && phase !== null && existing;
+}
+
+export function setDevFixture(next: { phase?: FixturePhase | null; terms?: FixtureTerms | null; existing?: boolean }): void {
     if (!isDev()) return;
     if (next.phase !== undefined) phase = next.phase;
     if (next.terms !== undefined) terms = next.terms;
+    if (next.existing !== undefined) existing = next.existing;
     listeners.forEach(l => l());
 }
 
@@ -64,6 +71,7 @@ export function fixtureState(p: FixturePhase, now: number): AccessServerState {
         serverNow: now,
         policyVersion: 'fourteen_day_v1',
         member: true,
+        existingAccount: devFixtureExisting(),
         eligibility: 'member',
         startsEnabled: true,
         enforcementEnabled: true,

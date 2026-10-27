@@ -85,7 +85,7 @@ import {
 
 const NOW = Date.parse('2026-10-24T09:00:00Z');
 const state = (over: Partial<AccessServerState> = {}): AccessServerState => ({
-    serverNow: NOW, policyVersion: 'fourteen_day_v1', member: false, eligibility: 'eligible', startsEnabled: true, enforcementEnabled: true,
+    serverNow: NOW, policyVersion: 'fourteen_day_v1', member: false, existingAccount: false, eligibility: 'eligible', startsEnabled: true, enforcementEnabled: true,
     grantHours: 336, grant: null, experiment: null, entitled: false, independentEntitlement: false, coreEnforced: false, expiredAllowance: null, ...over,
 });
 const ok = (s: AccessServerState) => ({ ok: true as const, state: s, fetchedAtMono: 0, fromCache: false as const });

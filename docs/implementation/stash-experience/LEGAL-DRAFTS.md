@@ -50,3 +50,25 @@ Insert at the end of section **6. How long do we keep your information?**, direc
 Points for the reviewer: the hash is keyed with a server-side secret (DECISIONS D9), and the 400-day erasure depends
 on scheduling `prune_access_pilot_evidence()` (RELEASE-HANDOFF R12). The existing sentence "we will delete or
 anonymise your data within 30 days" sits right above this paragraph and needs to read consistently with it.
+
+## Existing accounts (D27; held back, needs review R15)
+
+**Status: DRAFT, not on any page.** For accounts that already exist and are on the free tier (`access_pilot_config.include_existing_accounts`,
+off by default; `EXISTING-ACCOUNTS.md`). Publish only together with that switch, and give each page a new "Last updated" date.
+
+### Terms — `marketing-site/terms/index.html`
+
+Insert at the end of section **5. Free trial**, after the "Free access (selected new accounts)" paragraph above:
+
+```html
+<p><strong>Free access (existing accounts):</strong> If you already have a Stash account on the free tier, you may receive 14 days of Stash Pro at no cost. This is not a store free trial. It starts automatically the first time you open a version of the App that offers it, and the App shows you the day it ends. When it ends, you can still see, correct, delete and export everything you have recorded, and manage billing and delete your account. Adding or scanning new spending, using Atlas and Solon, and creating new plans, bills and goals will need a Stash Pro subscription. We tell you by email and in the App before this applies to you. Nothing is charged unless you choose to subscribe.</p>
+```
+
+If the free weekly allowance is switched on (D26), end the paragraph's fourth sentence with the same allowance wording as the new-accounts paragraph, using the configured number.
+
+Points for the reviewer:
+
+- Section 4 says "Stash AI offers a free tier" and the page has no clause allowing the free tier to change. This paragraph narrows what an existing account gets free; check it is permitted under the Terms as they stand, and under UK consumer law on changes to a service and the fairness of terms, and decide the notice period (the owner's email, then the in-app notice, then 14 days of full Pro before anything is refused: the earliest an existing account can be locked is 14 days after it opened an updated build).
+- Whether the owner's email is a service notice or marketing under PECR (free-tier users are not purchasers, so the soft opt-in may not apply), and what the email must carry (sender identity, unsubscribe).
+- The in-app notice says "You've been using Stash free. Now every Pro feature is yours too. No card, nothing to pay." and, on its last timeline row, "Pro ends. Nothing is charged. Your records stay. Adding new things needs Pro." Check the wording is enough notice on the screen that opens, before the person uses anything.
+- Privacy: no new category of personal data. `access_pilot_members.eligibility` records, as for new accounts, the account's creation time, reported store, platform and app version, plus whether the account was an existing one; the one-way email hash and 400-day retention in the Privacy paragraph above apply unchanged.

@@ -349,6 +349,9 @@ export default function StartAccessScreen() {
                 : permission === 'denied' ? "We'll show a reminder on Home on {date}."
                     : checkInPromised ? "Tap Let's go to get a reminder on {date} and a daily check-in at {time}."
                         : "Tap Let's go to get a reminder on {date}.";
+        // Someone who has been using Stash free is told so, and told on this screen (not later) what changes when the
+        // days end: for them the lock takes away what they had, so the last row says it plainly.
+        const existing = access.state?.existingAccount === true;
         const rows: AccessTimelineRow[] = [
             { key: 'today', date: t('Today'), text: t('Every Pro feature is on'), tone: 'today' },
             ...(showPriceStep
@@ -359,7 +362,14 @@ export default function StartAccessScreen() {
                     tone: 'price' as const,
                 }]
                 : []),
-            { key: 'end', date: formatAccessDay(grant.endsAt, lang), text: t('Pro ends. Nothing is charged. Your records stay.'), tone: 'end' },
+            {
+                key: 'end',
+                date: formatAccessDay(grant.endsAt, lang),
+                text: existing
+                    ? t('Pro ends. Nothing is charged. Your records stay. Adding new things needs Pro.')
+                    : t('Pro ends. Nothing is charged. Your records stay.'),
+                tone: 'end',
+            },
         ];
         // The free weekly allowance (D26): promised only when the server says its switch is on and it is enforcing.
         const afterPerWeek = allowancePromise(access.state?.expiredAllowance, access.state?.enforcementEnabled);
@@ -376,7 +386,11 @@ export default function StartAccessScreen() {
                     <Text style={[styles.heading, local.heading, rtlText]} accessibilityRole="header" maxFontSizeMultiplier={1.6} translate={false}>
                         {fillTokens(t('{days} days of Stash Pro, free'), { '{days}': String(days) })}
                     </Text>
-                    <Text style={[styles.subtitle, rtlText]} maxFontSizeMultiplier={1.6}>{t('Every Pro feature is yours. No card, nothing to pay.')}</Text>
+                    <Text style={[styles.subtitle, rtlText]} maxFontSizeMultiplier={1.6}>
+                        {existing
+                            ? t("You've been using Stash free. Now every Pro feature is yours too. No card, nothing to pay.")
+                            : t('Every Pro feature is yours. No card, nothing to pay.')}
+                    </Text>
 
                     <View style={[flowCardStyle, local.dateCard]} testID="access-start-date-card">
                         <View

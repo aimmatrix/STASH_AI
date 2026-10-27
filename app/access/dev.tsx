@@ -15,6 +15,7 @@ import { AccessStatusBanner } from '../../components/access/AccessStatusBanner';
 import { AccessContext, useAccess, type AccessValue } from '../../context/accessValue';
 import { capabilitiesFor, resolveAccessPhase } from '../../lib/access/accessPolicy';
 import {
+    devFixtureExisting,
     devFixturePhase,
     devFixtureTerms,
     FIXTURE_PHASES,
@@ -48,6 +49,11 @@ export default function AccessDevScreen() {
             <View style={styles.row}>
                 {FIXTURE_PHASES.map(p => <Chip key={p} label={p} on={phase === p} onPress={() => setDevFixture({ phase: p })} />)}
                 <Chip label="off" on={phase === null} onPress={() => setDevFixture({ phase: null })} />
+            </View>
+            <Text style={styles.label}>Account</Text>
+            <View style={styles.row}>
+                <Chip label="new" on={!devFixtureExisting()} onPress={() => setDevFixture({ existing: false })} />
+                <Chip label="existing" on={devFixtureExisting()} onPress={() => setDevFixture({ existing: true })} />
             </View>
             <Text style={styles.label}>Store terms</Text>
             <View style={styles.row}>
