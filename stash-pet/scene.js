@@ -35,15 +35,17 @@ let reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: red
 /* =====================================================================
    Catalogue (names, colours and prices from the Stash pet spec)
    ===================================================================== */
+// The free shells are 500/600-level colours on purpose: the stage's key light and ACES tone mapping
+// drain light colours to cream, so pastels (and even 400s) all read as the same pale bot on a phone.
 const SHELLS = [
   { id: 'cloud', name: 'Cloud', shell: '#eef2f7', shade: '#c3ccd9', price: 0 },
-  { id: 'mint', name: 'Mint', shell: '#34d399', shade: '#059669', price: 0 },
-  { id: 'peach', name: 'Peach', shell: '#fb923c', shade: '#ea580c', price: 0 },
-  { id: 'blush', name: 'Blush', shell: '#f472b6', shade: '#db2777', price: 0 },
-  { id: 'lilac', name: 'Lilac', shell: '#a78bfa', shade: '#7c3aed', price: 0 },
-  { id: 'sky', name: 'Sky', shell: '#38bdf8', shade: '#0284c7', price: 0 },
-  { id: 'lemon', name: 'Lemon', shell: '#facc15', shade: '#ca8a04', price: 0 },
-  { id: 'coral', name: 'Coral', shell: '#f9806b', shade: '#d9533d', price: 0 },
+  { id: 'mint', name: 'Mint', shell: '#10b981', shade: '#047857', price: 0 },
+  { id: 'peach', name: 'Peach', shell: '#f97316', shade: '#c2410c', price: 0 },
+  { id: 'blush', name: 'Blush', shell: '#ec4899', shade: '#be185d', price: 0 },
+  { id: 'lilac', name: 'Lilac', shell: '#8b5cf6', shade: '#6d28d9', price: 0 },
+  { id: 'sky', name: 'Sky', shell: '#0284c7', shade: '#075985', price: 0 },
+  { id: 'lemon', name: 'Lemon', shell: '#eab308', shade: '#a16207', price: 0 },
+  { id: 'coral', name: 'Coral', shell: '#ef4444', shade: '#b91c1c', price: 0 },
   { id: 'graphite', name: 'Graphite', shell: '#64748b', shade: '#3f4b5e', price: 120 },
   { id: 'cherry', name: 'Cherry', shell: '#fb7185', shade: '#be123c', price: 150 },
   { id: 'ocean', name: 'Ocean', shell: '#60a5fa', shade: '#1d4ed8', price: 150 },
