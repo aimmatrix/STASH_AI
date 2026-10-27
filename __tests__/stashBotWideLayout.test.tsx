@@ -30,6 +30,7 @@ const mockBot = {
     soul: { voice: 'sunshine' }, feelings: { mood: 'happy', love: 80 }, say: { text: 'Psst. Log a coffee.', at: 1 },
     memories: [], thinking: false, tomb: null, record: jest.fn(),
 };
+jest.mock('../hooks/useBotName', () => ({ useBotName: (name?: string | null) => name ?? null }));
 jest.mock('../hooks/useStashBot', () => ({ useStashBot: () => mockBot }));
 jest.mock('../components/stashPet/StashScene', () => ({
     canShowStash3D: () => false,

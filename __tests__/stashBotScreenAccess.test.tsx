@@ -15,6 +15,7 @@ jest.mock('expo-router', () => ({ useRouter: () => mockRouter }));
 jest.mock('../context/ProStatusContext', () => ({ useProStatus: () => mockPro }));
 jest.mock('../lib/stashPet/demoServer', () => ({ get STASH_PET_DEMO() { return mockDemo; } }));
 jest.mock('../hooks/useStashPet', () => ({ useStashPet: () => mockPet() }));
+jest.mock('../hooks/useBotName', () => ({ useBotName: (name?: string | null) => name ?? null }));
 jest.mock('../hooks/useStashBot', () => ({ useStashBot: () => mockBot() }));
 jest.mock('../components/stashPet/StashScene', () => ({
     canShowStash3D: () => false,

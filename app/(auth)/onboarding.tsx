@@ -11,6 +11,10 @@ import { surface } from '../../constants/designTokens';
 import { useAuth } from '../../context/AuthContext';
 import { redeemPendingReferral } from '../../lib/referral';
 import { markWhatsNewSeen } from '../../lib/whatsNew';
+import { BotHost } from '../../components/onboarding/plan/ui/BotHost';
+import { isBotOnboardingEnabled } from '../../lib/featureFlags';
+import { persistBotIdentity, readPendingBotIdentity, type BotIdentity } from '../../lib/stashBot/botIdentity';
+import { usernameLine } from '../../lib/stashBot/onboardingLines';
 
 const OnboardingScreen = () => {
     const router = useRouter();
@@ -29,7 +33,16 @@ const OnboardingScreen = () => {
     const [step, setStep] = useState<'plan' | 'username' | 'offer' | 'bank' | 'remind'>('plan');
     const [planSaved, setPlanSaved] = useState(false);
     const [trial, setTrial] = useState<{ days: number | null; endsAt: string | null } | null>(null);
-    const { setHasCompletedOnboarding } = useAuth();
+    const { setHasCompletedOnboarding, user } = useAuth();
+    // botOnboarding: the bot chosen at sign-up goes to the new account as soon as its plan
+    // saves (pet created, shell painted, name kept), and keeps hosting the steps after it.
+    const [bot, setBot] = useState<BotIdentity | null>(null);
+    const adoptBot = async (userId: string) => {
+        const chosen = await readPendingBotIdentity();
+        if (!chosen) return;
+        setBot(chosen);
+        void persistBotIdentity(userId);
+    };
 
     const handleComplete = () => {
         // No welcome tour after the weekly-plan onboarding: the design lands the
@@ -57,7 +70,7 @@ const OnboardingScreen = () => {
                 // setup in between (docs/verification/onboarding-vnext). It still
                 // finishes through handleComplete, so What's New, the onboarding
                 // flag and the pending referral are handled exactly as below.
-                ? <PlanOnboardingFlow onComplete={(saved, next) => { if (next === 'home') { handleComplete(); return; } setPlanSaved(saved); setStep('username'); }} />
+                ? <PlanOnboardingFlow onComplete={(saved, next) => { if (next === 'home') { handleComplete(); return; } setPlanSaved(saved); setStep('username'); if (saved && user?.id && isBotOnboardingEnabled()) void adoptBot(user.id); }} />
                 // Top edge only: the step's PlanFooter pads the bottom itself
                 // (Math.max(insets.bottom, 34)). BUILD_SPEC §6 W4.6 wrote all
                 // edges, which would pad the home indicator twice; a single
@@ -66,7 +79,8 @@ const OnboardingScreen = () => {
                     {step === 'username'
                         // Optional and public: only a NEW account without a username is
                         // asked; everyone else passes straight through to the offer.
-                        ? <UsernameStep planSaved={planSaved} onFinish={() => setStep('offer')} />
+                        ? <UsernameStep planSaved={planSaved} onFinish={() => setStep('offer')}
+                            host={bot ? <BotHost colour={bot.colour} name={bot.name} line={usernameLine()} testID="username-bot" /> : undefined} />
                         : step === 'offer'
                         ? <OfferStep planSaved={planSaved} onFinish={(result: OfferResult | null) => {
                             setTrial(result && result.trialDays ? { days: result.trialDays, endsAt: result.endsAt } : null);
@@ -74,7 +88,7 @@ const OnboardingScreen = () => {
                         }} />
                         : step === 'bank'
                         ? <BankLinkStep planSaved={planSaved} onFinish={() => setStep('remind')} />
-                        : <ReminderStep planSaved={planSaved} trial={trial} onFinish={handleComplete} />}
+                        : <ReminderStep planSaved={planSaved} trial={trial} onFinish={handleComplete} botName={bot?.name ?? null} />}
                 </SafeAreaView>}
         </View>
     );

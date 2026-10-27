@@ -520,12 +520,13 @@ export const VNEXT_SCREENS = ['welcome', 'money', 'date', 'statement', 'payments
  * hardware Back both use this, so they can never disagree. Welcome has nowhere
  * to go (null): Back there leaves onboarding the way the system would.
  */
-export function vnextBackScreen(screen: PlanScreen): PlanScreen | null {
+export function vnextBackScreen(screen: PlanScreen, skipStatement = false): PlanScreen | null {
     switch (screen) {
         case 'money': return 'welcome';
         case 'date': return 'money';
         case 'statement': return 'date';
-        case 'payments': return 'statement';
+        // botOnboarding: the statement upload lives on Bills, so there is no statement step to go back to.
+        case 'payments': return skipStatement ? 'date' : 'statement';
         case 'reveal': return 'payments';
         case 'save': return 'reveal';
         default: return null;

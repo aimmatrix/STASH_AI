@@ -38,7 +38,8 @@ jest.mock('react-native-gesture-handler', () => {
 });
 jest.mock('../components/onboarding/plan/ui/useReducedMotion', () => ({ __esModule: true, useReducedMotion: () => true, default: () => true }));
 let mockVNextFlag = false;
-jest.mock('../lib/featureFlags', () => ({ isSwipeOnboardingEnabled: () => true, isOnboardingVNextEnabled: () => mockVNextFlag, isAccessPilotEnabled: () => false }));
+let mockBotFlag = false;
+jest.mock('../lib/featureFlags', () => ({ isSwipeOnboardingEnabled: () => true, isOnboardingVNextEnabled: () => mockVNextFlag, isAccessPilotEnabled: () => false, isBotOnboardingEnabled: () => mockBotFlag }));
 jest.mock('../lib/supabase', () => ({
     supabase: {
         rpc: jest.fn(),
@@ -61,6 +62,16 @@ jest.mock('../context/AuthContext', () => ({
 jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: true }) }));
 jest.mock('../context/ProStatusContext', () => ({ openGlobalPaywall: jest.fn() }));
 jest.mock('../components/CreatorPromoCard', () => ({ CreatorPromoCard: () => null }));
+// The bot's 3D scene needs a navigator (useIsFocused) and a WebView; the flow only drives its handle.
+jest.mock('../components/stashPet/StashScene', () => {
+    const React = jest.requireActual<typeof import('react')>('react');
+    const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+    const StashScene = React.forwardRef((_props: unknown, ref: React.Ref<unknown>) => {
+        React.useImperativeHandle(ref, () => ({ fx: jest.fn(), widget: jest.fn(), react: jest.fn(), pause: jest.fn(), focus: jest.fn() }));
+        return React.createElement(View, { testID: 'stash-scene' });
+    });
+    return { StashScene, canShowStash3D: () => false };
+});
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn(async () => undefined) }));
 const mockSavePlan = jest.fn(async (..._args: unknown[]) => true);
 jest.mock('../lib/plan/planPersist', () => ({ savePlan: (...args: unknown[]) => mockSavePlan(...args) }));
@@ -116,6 +127,7 @@ beforeEach(async () => {
     await AsyncStorage.clear();
     mockSession = null;
     mockVNextFlag = false;
+    mockBotFlag = false;
     mockSavePlan.mockImplementation(async () => true);
 });
 
@@ -165,6 +177,72 @@ describe('(a) selection', () => {
         const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
         await waitFor(() => expect(ui.getByText('Let’s learn how you spend.')).toBeTruthy());
         expect(ui.queryByText('Know what you can spend.')).toBeNull();
+    });
+});
+
+/* ------------------------------------------------- Stash Bot leads sign-up */
+
+describe('Stash Bot leads sign-up (botOnboarding)', () => {
+    it('meets the bot first, keeps its colour and name, hosts each step and folds the statement into Bills', async () => {
+        mockBotFlag = true;
+        await AsyncStorage.setItem(DEV_FLOW_OVERRIDE_KEY, 'vnext');
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Meet your Stash Bot')).toBeTruthy());
+        expect(ui.queryByText('Know what you can spend.')).toBeNull();
+        expect(ui.getByText('Build my plan with Bix')).toBeTruthy();
+        // Two choices, both already made; each one gets a reaction line.
+        fireEvent.press(ui.getByTestId('vnext-meet-colour-sky'));
+        expect(ui.getByTestId('vnext-meet-line').props.children).toBe('Sky? Ooh, very me.');
+        fireEvent.press(ui.getByTestId('vnext-meet-shuffle'));
+        expect(ui.getByTestId('vnext-meet-line').props.children).toBe('Pip. Yes. That’s my name now.');
+        await flush();
+        expect(await stored()).toMatchObject({ botName: 'Pip', botColour: 'sky' });
+        expect(JSON.parse((await AsyncStorage.getItem('stash_bot_pending_identity_v1')) ?? 'null')).toEqual({ name: 'Pip', colour: 'sky' });
+        fireEvent.press(ui.getByText('Build my plan with Pip'));
+
+        // Money: the line answers the kind of number, not each keystroke.
+        await waitFor(() => expect(ui.getByText('How much do you have available now?')).toBeTruthy());
+        expect(ui.getByTestId('vnext-money-bot-line').props.children).toBe('Right, let’s do this. A rough number’s fine. I won’t judge.');
+        fireEvent.changeText(ui.getByTestId('vnext-balance'), '500');
+        await flush();
+        expect(ui.getByTestId('vnext-money-bot-line').props.children).toBe(`${money(500)}. I’ll guard it with my life.`);
+        fireEvent.press(ui.getByText('Choose my date'));
+
+        // Date, then straight to Bills: no separate statement step.
+        await waitFor(() => expect(ui.getByText('When do you next get money?')).toBeTruthy());
+        fireEvent.press(ui.getByTestId('vnext-date-unknown'));
+        await flush();
+        expect(ui.getByTestId('vnext-date-bot-line').props.children).toBe('28 days. A marathon. I’ve stretched.');
+        fireEvent.press(ui.getByText('Add upcoming bills'));
+        const end = formatDayMonth(addDaysIso(TODAY, 28), 'en');
+        await waitFor(() => expect(ui.getByText(`What needs paying before ${end}?`)).toBeTruthy());
+        expect(ui.queryByText('Got a bank statement?')).toBeNull();
+        expect(ui.getByTestId('vnext-statement-card')).toBeTruthy();
+        expect(ui.getByText('Let Pip find them from a bank statement')).toBeTruthy();
+        // One way to the statement while the list is empty: the card, not the row as well.
+        expect(ui.queryByLabelText('Find bills from a statement')).toBeNull();
+        // Back from Bills goes to the date, not the step that is no longer there.
+        fireEvent.press(ui.getByLabelText('Back'));
+        await waitFor(() => expect(ui.getByText('When do you next get money?')).toBeTruthy());
+        fireEvent.press(ui.getByText('Add upcoming bills'));
+        await waitFor(() => expect(ui.getByTestId('vnext-nothing-due')).toBeTruthy());
+        fireEvent.press(ui.getByTestId('vnext-nothing-due'));
+        await flush();
+        expect(ui.getByTestId('vnext-bills-bot-line').props.children).toBe('Nothing due? Lucky us.');
+        expect(ui.queryByTestId('vnext-statement-card')).toBeNull();
+        fireEvent.press(ui.getByText('See my plan'));
+
+        await waitFor(() => expect(ui.getByText('You can spend')).toBeTruthy());
+        expect(ui.getByTestId('vnext-reveal-bot-line').props.children).toMatch(/ a day! We can work with that\.$/);
+    });
+
+    it('with the flag off, nothing about the bot shows', async () => {
+        await AsyncStorage.setItem(DEV_FLOW_OVERRIDE_KEY, 'vnext');
+        const ui = render(<PlanOnboardingFlow onComplete={jest.fn()} />);
+        await waitFor(() => expect(ui.getByText('Know what you can spend.')).toBeTruthy());
+        expect(ui.queryByText('Meet your Stash Bot')).toBeNull();
+        await flush();
+        expect(await AsyncStorage.getItem('stash_bot_pending_identity_v1')).toBeNull();
     });
 });
 

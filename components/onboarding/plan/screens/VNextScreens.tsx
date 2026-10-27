@@ -62,6 +62,8 @@ import { PlanShape } from '../ui/PlanShape';
 import { Rise, riseDelay } from '../ui/Rise';
 import { Settle } from '../ui/Settle';
 import { StageHeader, useFocusOnMount, type PlanStage } from '../ui/StageHeader';
+import { BotMeetControls, BotMeetStage } from '../ui/BotMeet';
+import type { BotLine } from '../../../../lib/stashBot/onboardingLines';
 import { StashBrand } from '../ui/StashBrand';
 import { formatMoney, groupMoneyInput, t, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
@@ -162,7 +164,7 @@ export function Lead({ children, raw = false, center = false }: { children: stri
 /* -------------------------------------------------------------- welcome */
 
 export function VNextWelcome({
-    localeLabel, onOpenLocale, onStart, onLogIn, devPicker, currencySymbol = '£', currencyCode = 'GBP', language = 'en', signupAccessDays = null,
+    localeLabel, onOpenLocale, onStart, onLogIn, devPicker, currencySymbol = '£', currencyCode = 'GBP', language = 'en', signupAccessDays = null, bot,
 }: {
     localeLabel: string;
     onOpenLocale: () => void;
@@ -180,6 +182,19 @@ export function VNextWelcome({
      * decided later, per account, so the line says "new accounts", never "you".
      */
     signupAccessDays?: number | null;
+    /**
+     * botOnboarding: the screen becomes "Meet your Stash Bot". The bot on its stage takes
+     * the example card's place, and its colour and name sit under the words. Undefined =
+     * today's Welcome, unchanged.
+     */
+    bot?: {
+        colour: string;
+        name: string;
+        line: BotLine;
+        onColour: (id: string, colourName: string) => void;
+        onName: (raw: string) => void;
+        onShuffle: () => void;
+    };
 }) {
     const example = welcomeExample(currencyCode);
     // The app says the week (lib/weeklySafeToSpend.ts), so the example does too: a week of the daily example.
@@ -205,7 +220,11 @@ export function VNextWelcome({
     );
     // A labelled example, not a picture of nothing: the promise is a number. It sits in a card,
     // centred in the room above the heading, so the screen reads as a preview of the product.
-    const card = (
+    const card = bot ? (
+        <Settle style={wide ? s.wideCol : undefined}>
+            <BotMeetStage colour={bot.colour} name={bot.name} line={bot.line} compact={compact || fontScale > 1.3} />
+        </Settle>
+    ) : (
         <Settle style={wide ? s.wideCol : [s.welcomeArt, compact && s.welcomeArtCompact]}>
             <View style={[p.flowCard, s.exampleCard, wide && s.wideCard, compact && s.exampleCardCompact]} testID="vnext-welcome-card">
                 <Text style={s.exampleCaption} maxFontSizeMultiplier={CAPTION_MAX_FONT_MULTIPLIER}>An example</Text>
@@ -226,7 +245,17 @@ export function VNextWelcome({
             </View>
         </Settle>
     );
-    const words = (
+    const words = bot ? (
+        <View style={p.stack16}>
+            <View style={p.stack10}>
+                <Rise delay={riseDelay(1)}><Heading>Meet your Stash Bot</Heading></Rise>
+                <Rise delay={riseDelay(2)}><Lead>It builds your plan with you, then cheers you on every day you log.</Lead></Rise>
+            </View>
+            <Rise delay={riseDelay(2)}>
+                <BotMeetControls colour={bot.colour} name={bot.name} onColour={bot.onColour} onName={bot.onName} onShuffle={bot.onShuffle} />
+            </Rise>
+        </View>
+    ) : (
         <View style={p.stack12}>
             <Rise delay={riseDelay(1)}><Heading>Know what you can spend.</Heading></Rise>
             <Rise delay={riseDelay(2)}><Lead>A simple plan for your pay, loan or allowance.</Lead></Rise>
@@ -236,7 +265,16 @@ export function VNextWelcome({
         <>
             {devPicker}
             <Rise delay={riseDelay(3)} style={s.footerStack}>
-                <PlanButton title="Build my plan" onPress={onStart} trailing={<Forward size={19} color={accent.onAccent} />} />
+                {bot ? (
+                    <PlanButton
+                        title={tf('Build my plan with {name}', { '{name}': bot.name.trim() || 'Bix' })}
+                        rawTitle
+                        onPress={onStart}
+                        trailing={<Forward size={19} color={accent.onAccent} />}
+                    />
+                ) : (
+                    <PlanButton title="Build my plan" onPress={onStart} trailing={<Forward size={19} color={accent.onAccent} />} />
+                )}
                 <View style={[s.reassureStack, wide && s.wideStart]}>
                     <View style={s.reassureRow}>
                         <Check size={16} color={accent.light} strokeWidth={2.6} />
@@ -288,6 +326,8 @@ export function VNextWelcome({
 /* ---------------------------------------------------------------- money */
 
 export interface VNextMoneyProps {
+    /** botOnboarding: Stash Bot and its line for this step, above the question. Undefined = no bot. */
+    host?: React.ReactNode;
     currencySymbol: string;
     currencyCode: string;
     language: string;
@@ -303,7 +343,7 @@ export interface VNextMoneyProps {
 
 export function VNextMoney({
     currencySymbol, currencyCode, language, balanceText, reserveText,
-    onChangeBalance, onChangeReserve, onOpenLocale, onOpenAddUp, onBack, onNext,
+    onChangeBalance, onChangeReserve, onOpenLocale, onOpenAddUp, onBack, onNext, host,
 }: VNextMoneyProps) {
     const [attempted, setAttempted] = React.useState(false);
     const [focused, setFocused] = React.useState(false);
@@ -363,6 +403,11 @@ export function VNextMoney({
             stickyFooter
             header={<Header stage="money" step={1} onBack={onBack} />}
             footer={(
+                <>
+                {/* In the footer, just above the button: the keyboard is up on arrival, and the
+                    only room that stays in sight above it is the footer (checked on the simulator:
+                    at the top of the screen or under the field, the bot was cut off). */}
+                {host}
                 <PlanButton
                     title="Choose my date"
                     off={problem !== null || reserve.problem !== null}
@@ -378,6 +423,7 @@ export function VNextMoney({
                     }}
                     labelMaxFontSizeMultiplier={2}
                 />
+                </>
             )}
         >
             <View style={p.stack10}>
@@ -487,6 +533,8 @@ export function VNextMoney({
 /* ----------------------------------------------------------------- date */
 
 export interface VNextDateProps {
+    /** botOnboarding: Stash Bot and its line for this step, above the question. Undefined = no bot. */
+    host?: React.ReactNode;
     today: string;
     endDate: string;
     dateMode: 'date' | 'target';
@@ -504,7 +552,7 @@ export interface VNextDateProps {
 
 export function VNextDate({
     today, endDate, dateMode, answered, language,
-    onPick, onPlanPeriod, onBack, onNext,
+    onPick, onPlanPeriod, onBack, onNext, host,
 }: VNextDateProps) {
     // No "before bills" daily preview here: one number, once, on the plan screen.
     const [attempted, setAttempted] = React.useState(false);
@@ -549,6 +597,7 @@ export function VNextDate({
                 </>
             )}
         >
+            {host}
             <View style={p.stack10}>
                 <Heading>When do you next get money?</Heading>
                 <Lead>Your pay, loan or allowance.</Lead>
@@ -562,6 +611,8 @@ export function VNextDate({
 /* --------------------------------------------------------------- reveal */
 
 export interface VNextRevealProps {
+    /** botOnboarding: Stash Bot and its line for this step, above the question. Undefined = no bot. */
+    host?: React.ReactNode;
     outcome: PlanOutcome;
     today: string;
     endDate: string;
@@ -609,7 +660,7 @@ export function revealHeading(outcome: PlanOutcome, money: (n: number) => string
 
 export function VNextReveal({
     outcome, today, endDate, language, currencySymbol, play,
-    onSave, onEditMoney, onEditDate, onEditBills, onHow, onBack,
+    onSave, onEditMoney, onEditDate, onEditBills, onHow, onBack, host,
 }: VNextRevealProps) {
     const isRtl = useIsRtl();
     const wide = useWideLayout();
@@ -732,6 +783,7 @@ export function VNextReveal({
                 </>
             )}
         >
+            {host}
             {outcome.kind === 'missing' ? (
                 <View style={[p.stack10, s.grow]}>
                     <Heading raw focusKey={heading}>{heading}</Heading>

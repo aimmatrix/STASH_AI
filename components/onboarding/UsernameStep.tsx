@@ -53,6 +53,8 @@ export interface UsernameStepProps {
     /** savePlan's answer: false = the account was already onboarded. */
     planSaved: boolean;
     onFinish(): void;
+    /** botOnboarding: Stash Bot and its line, above the heading. Undefined = no bot. */
+    host?: React.ReactNode;
 }
 
 type Status =
@@ -83,7 +85,7 @@ function announce(message: string) {
 /** The same key the availability cache uses, so "latest" compares like with like. */
 const keyOf = (input: string) => input.trim().toLowerCase();
 
-export function UsernameStep({ planSaved, onFinish }: UsernameStepProps) {
+export function UsernameStep({ planSaved, onFinish, host }: UsernameStepProps) {
     const { username, refreshProfile, user } = useAuth();
     const insets = useSafeAreaInsets();
     const userId = user?.id ?? 'anon';
@@ -243,6 +245,7 @@ export function UsernameStep({ planSaved, onFinish }: UsernameStepProps) {
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
             >
+                {host}
                 <View style={p.stack10}>
                     <Text style={p.h1}>Pick a username</Text>
                     <Text style={p.body16}>Friends find and add you with it. Everyone can see it.</Text>

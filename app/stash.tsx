@@ -28,6 +28,7 @@ import { Text } from '../components/Text';
 import { canShowStash3D, StashScene, type StashSceneHandle, type StashSceneEvent } from '../components/stashPet/StashScene';
 import { useStashBot, type BotSay } from '../hooks/useStashBot';
 import { useStashPet } from '../hooks/useStashPet';
+import { useBotName } from '../hooks/useBotName';
 import { useWideLayout } from '../hooks/useWideLayout';
 import { useProStatus } from '../context/ProStatusContext';
 import { canUseStashBot } from '../lib/stashBot/access';
@@ -163,6 +164,8 @@ function StashScreenContent() {
     const { state, previous, loading, error, buy, saveLook, reboot, gym, acknowledgeSize, priceOf, minStageOf, refresh, goals, claimGoal, refreshGoals } = useStashPet();
     const { viewerIsPro, openPaywall } = useProStatus();
     const isPro = viewerIsPro || STASH_PET_DEMO;
+    // The name given at sign-up (botOnboarding); "Stash Bot" for a bot never named.
+    const botName = useBotName(state?.name);
     const scene = useRef<StashSceneHandle>(null);
     const [tab, setTab] = useState<Tab>('today');
     const [cat, setCat] = useState<Cat>('hat');
@@ -718,7 +721,7 @@ function StashScreenContent() {
                 <View style={styles.growthInner} onLayout={(e) => setGrowthH(e.nativeEvent.layout.height)}>
                     <View style={styles.growthTop}>
                         <View style={styles.nameRow}>
-                            <Text style={styles.petName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>Stash Bot</Text>
+                            <Text style={styles.petName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE} numberOfLines={1}>{botName ?? 'Stash Bot'}</Text>
                             <Text style={styles.stageName} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{t(STAGE_NAMES[stage])}</Text>
                         </View>
                         <Text style={styles.growthLabel} translate={false} maxFontSizeMultiplier={FIXED_MAX_SCALE}>{grow ? fillTokens(t('{n} Stash Bucks to {stage}'), { '{n}': pts(Math.max(0, grow.at - state.lifetime)), '{stage}': t(STAGE_NAMES[grow.stage]) }) : t('Fully grown')}</Text>

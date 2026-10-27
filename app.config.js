@@ -130,6 +130,10 @@ module.exports = {
       // billsLineFrom ('YYYY-MM-DD', from midnight UTC). No date = shown to nobody.
       billsLine: false,
       billsLineFrom: null,
+      // Stash Bot leads sign-up (colour + name first, then it hosts each step)
+      // and sleeps on Today once Pro ends. OFF unless a build sets
+      // STASH_BOT_ONBOARDING=1; pair it with the free-Pro pilot (accessPilot).
+      botOnboarding: process.env['STASH_BOT_ONBOARDING'] === '1',
     },
   },
 };
