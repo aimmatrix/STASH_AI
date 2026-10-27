@@ -67,7 +67,7 @@ import {
   type SolonContactMethod,
 } from '../../lib/solonContactPreference';
 import { canonicalizeBudgetCategory } from '../../lib/budgetCategories';
-import { WEEKS_PER_MONTH } from '../../lib/budgetPeriod';
+import { monthlyFromWeekly } from '../../lib/budgetPeriod';
 import { AtlasCheckinCard } from '../../components/AtlasCheckinCard';
 import { FriendsHomeCard, FriendsHomeSection } from '../../components/dashboard/FriendsHomeSection';
 import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
@@ -2405,12 +2405,13 @@ export default function DashboardScreen() {
   /**
    * Cap one category. The report proposes a WEEKLY figure (it reports a week);
    * category_budgets stores monthly limits, so it is multiplied back up by the
-   * same WEEKS_PER_MONTH the whole app divides by — the editor then shows the
-   * monthly field with "≈ {weekly}/wk" under it, matching the button's promise.
+   * same WEEKS_PER_MONTH the whole app divides by (rounded to pennies) — the
+   * editor then shows the monthly field with "≈ {weekly}/wk" under it,
+   * matching the button's promise.
    */
   const handleRecapSetCap = useCallback((category: string, weeklyCap: number) => {
     const canon = canonicalizeBudgetCategory(category);
-    const limits = { ...(data?.categoryLimitsRaw ?? {}), [canon]: weeklyCap * WEEKS_PER_MONTH };
+    const limits = { ...(data?.categoryLimitsRaw ?? {}), [canon]: monthlyFromWeekly(weeklyCap) };
     handleBudgetRebalanceApply(
       limits,
       `A ${canon.toLowerCase()} cap, from your weekly report.`,

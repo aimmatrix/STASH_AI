@@ -18,6 +18,17 @@ test.each([{ frequency: 'once' }, { frequency: undefined }, { is_bnpl: true }])(
     expect(planRecurringPayments([{ ...bill, ...override }], '2026-10-05', 'GBP')).toHaveLength(1);
 });
 
-test.each([{ amount: -10 }, { amount: NaN }, { next_due_date: '2026-02-31' }, { currency_code: 'USD' }])('cannot offer an estimate with an unquantified commitment: %o', override => {
+test.each([{ amount: NaN }, { next_due_date: '2026-02-31' }, { currency_code: 'USD' }])('cannot offer an estimate with an unquantified commitment: %o', override => {
     expect(() => planRecurringPayments([{ ...bill, ...override }], '2026-10-05', 'GBP')).toThrow();
+});
+
+test('a signed (negative) amount reserves the same bill', () => {
+    const payments = planRecurringPayments([{ ...bill, amount: -10, frequency: 'once' }], '2026-10-05', 'GBP');
+    expect(payments.map(p => p.amount)).toEqual([10]);
+});
+
+test('a foreign-currency bill is converted with a known rate instead of failing the plan', () => {
+    const rates = new Map([['EUR', 0.85]]);
+    const payments = planRecurringPayments([{ ...bill, currency_code: 'eur', amount: 9.99, frequency: 'once' }], '2026-10-05', 'GBP', rates);
+    expect(payments.map(p => p.amount)).toEqual([8.49]);
 });

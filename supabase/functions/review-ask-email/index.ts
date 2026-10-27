@@ -42,6 +42,8 @@ const IOS_REVIEW_URL = 'https://apps.apple.com/app/id6760971684?action=write-rev
 // with a fixed delay make the request rate a hard ceiling by construction
 // instead of a probabilistic one.
 const SEND_DELAY_MS = 550; // ≈1.8 req/s, under Resend's live 2/s cap
+// Well inside the 150s edge-function wall clock (free plan), with room for the log write.
+const SEND_BUDGET_MS = 110_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function buildCopy(firstName: string | null) {
@@ -145,9 +147,20 @@ Deno.serve(async (req) => {
     // ── Send, sequentially, paced under Resend's rate limit ─────────────────
     const results: Partial<Record<SendResult, number>> = {};
     const tally = (r: SendResult) => { results[r] = (results[r] ?? 0) + 1; };
+    // Paced at ~0.55s each, a few hundred recipients would outrun the edge
+    // function's wall clock and be cut off mid-list with no log. Stop inside a
+    // budget instead and report what is left: re-invoking resumes, because
+    // `once` dedupe answers 'already_sent' for everyone already reached.
+    const startedAt = Date.now();
+    let remaining = 0;
 
     for (let i = 0; i < recipients.length; i++) {
+        if (Date.now() - startedAt > SEND_BUDGET_MS) {
+            remaining = recipients.length - i;
+            break;
+        }
         const r = recipients[i];
+        let reachedResend = false;
         if (!r.email) {
             tally('unsendable');
         } else {
@@ -167,8 +180,19 @@ Deno.serve(async (req) => {
                 once: true,
             });
             tally(outcome);
+            reachedResend = outcome === 'sent' || outcome === 'send_failed';
         }
-        if (i < recipients.length - 1) await sleep(SEND_DELAY_MS);
+        // Only a real Resend call needs pacing, so a resumed run skips past the
+        // already-sent prefix instead of sleeping through it again.
+        if (reachedResend && i < recipients.length - 1) await sleep(SEND_DELAY_MS);
+    }
+
+    if (remaining > 0) {
+        // Not logged as sent, so the already_sent guard does not block the resume.
+        return new Response(
+            JSON.stringify({ results, total: recipients.length, partial: true, remaining, preview: !!payload.only_user_id }),
+            { headers: { 'Content-Type': 'application/json' } },
+        );
     }
 
     if (!payload.only_user_id) {

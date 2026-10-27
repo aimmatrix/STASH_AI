@@ -18,6 +18,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 import { noteReturnAction } from '../lib/access/accessNotes';
 import { supabase } from '../lib/supabase';
 import { withDeadline } from '../lib/withDeadline';
+import { getExchangeRate } from '../lib/exchangeRates';
 import { fetchPlannedCashflows } from '../lib/plannedCashflowStore';
 import { isEstimatedCashflow, pendingCashflows, planDate } from '../lib/plannedCashflows';
 import { readPlanHome } from '../lib/plan/planHome';
@@ -245,8 +246,23 @@ export function usePlanWeek(
                 return;
             }
 
+            // A bill billed in another currency (an App Store price from a
+            // foreign storefront, a USD subscription) is converted, not a reason
+            // to withhold the whole allowance. Only a missing rate still fails.
+            const homeCurrency = (row.currency_code ?? 'GBP').toUpperCase();
+            const recurringRows = (recurring ?? []) as PlanRecurringPayment[];
+            const foreign = [...new Set(recurringRows
+                .map((r) => r.currency_code?.toUpperCase())
+                .filter((c): c is string => !!c && c !== homeCurrency))];
+            const rates = new Map<string, number>();
+            if (foreign.length > 0) {
+                const fetched = await withDeadline(Promise.all(
+                    foreign.map(async (c) => [c, await getExchangeRate(c, homeCurrency)] as const)), 10_000);
+                for (const [c, rate] of fetched) if (rate != null) rates.set(c, rate);
+                if (gen !== genRef.current) return;
+            }
             const payments: PlanPayment[] = planRecurringPayments(
-                (recurring ?? []) as PlanRecurringPayment[], endDate, row.currency_code ?? 'GBP');
+                recurringRows, endDate, row.currency_code ?? 'GBP', rates);
 
             payments.push(...pendingCashflows(planned, row.currency_code ?? 'GBP')
                 .filter(p => p.direction === 'expense')

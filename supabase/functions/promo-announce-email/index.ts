@@ -44,6 +44,8 @@ const FOUNDER_INSTAGRAM_URL = 'https://www.instagram.com/ammad.mt/';
 
 const BATCH_SIZE = 2; // Resend's live cap is 2 req/s, account-wide
 const BATCH_PAUSE_MS = 1100; // gap between batches keeps us under 2/s
+// Well inside the 150s edge-function wall clock (free plan), with room for the log write.
+const SEND_BUDGET_MS = 110_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function buildCopy() {
@@ -147,9 +149,19 @@ Deno.serve(async (req) => {
     // ── Send, in small concurrent batches ────────────────────────────────────
     const results: Partial<Record<SendResult, number>> = {};
     const tally = (r: SendResult) => { results[r] = (results[r] ?? 0) + 1; };
+    // Stop inside the wall clock rather than be cut off mid-list; re-invoking
+    // resumes because `once` dedupe answers 'already_sent' for those reached.
+    const startedAt = Date.now();
+    let remaining = 0;
+    let lastBatchReachedResend = false;
 
     for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
-        if (i > 0) await sleep(BATCH_PAUSE_MS);
+        if (Date.now() - startedAt > SEND_BUDGET_MS) {
+            remaining = recipients.length - i;
+            break;
+        }
+        // Only real Resend calls need pacing, so a resume skips the sent prefix fast.
+        if (lastBatchReachedResend) await sleep(BATCH_PAUSE_MS);
         const batch = recipients.slice(i, i + BATCH_SIZE);
         const outcomes = await Promise.all(batch.map((r): Promise<SendResult> => {
             if (!r.email) return Promise.resolve('unsendable');
@@ -169,6 +181,15 @@ Deno.serve(async (req) => {
             });
         }));
         for (const outcome of outcomes) tally(outcome);
+        lastBatchReachedResend = outcomes.some((o) => o === 'sent' || o === 'send_failed');
+    }
+
+    if (remaining > 0) {
+        // Not logged as sent, so the already_sent guard does not block the resume.
+        return new Response(
+            JSON.stringify({ results, total: recipients.length, partial: true, remaining, preview: !!payload.only_user_id }),
+            { headers: { 'Content-Type': 'application/json' } },
+        );
     }
 
     if (!payload.only_user_id) {

@@ -15,6 +15,8 @@ const mockPlanned = { rows: [] as Record<string, unknown>[] };
 const mockNoteReturn = jest.fn();
 jest.mock('../lib/access/accessNotes', () => ({ noteReturnAction: (...a: unknown[]) => mockNoteReturn(...a) }));
 jest.mock('../lib/plannedCashflowStore', () => ({ fetchPlannedCashflows: jest.fn(async () => mockPlanned.rows) }));
+const mockRate: { value: number | null } = { value: null };
+jest.mock('../lib/exchangeRates', () => ({ getExchangeRate: jest.fn(async () => mockRate.value) }));
 
 jest.mock('../lib/supabase', () => ({
     supabase: {
@@ -416,6 +418,21 @@ test('recurring bills are reserved for every occurrence, not just the next one',
     const r = await load();
     expect(r.current.weekly).toBe(280); // (1200 - 4 × 20) / 4
     expect(r.current.ticks).toHaveLength(4);
+});
+
+test('a bill in another currency is converted, not a reason to withhold the allowance', async () => {
+    mockRate.value = 0.5;
+    mockRecurring.rows = [{ name: 'Stash AI Pro', amount: 80, currency_code: 'EUR', next_due_date: addDaysIso(todayIso(), 3) }];
+    const r = await load();
+    expect(r.current.status).toBe('ready');
+    expect(r.current.weekly).toBe(290); // (1200 - 80 × 0.5) / 4
+});
+
+test('a foreign bill with no known rate still shows the unavailable state', async () => {
+    mockRate.value = null;
+    mockRecurring.rows = [{ name: 'Stash AI Pro', amount: 80, currency_code: 'EUR', next_due_date: addDaysIso(todayIso(), 3) }];
+    const r = await load();
+    expect(r.current.status).toBe('error');
 });
 
 test('the final two days never offer more than the cash remaining', async () => {

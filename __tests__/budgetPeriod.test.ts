@@ -1,5 +1,5 @@
 // __tests__/budgetPeriod.test.ts
-import { WEEKS_PER_MONTH, weeklyFromMonthly, getWeekWindow, budgetPace } from '../lib/budgetPeriod';
+import { WEEKS_PER_MONTH, weeklyFromMonthly, monthlyFromWeekly, getWeekWindow, budgetPace } from '../lib/budgetPeriod';
 
 describe('weeklyFromMonthly', () => {
     it('splits a monthly limit into the weekly allowance', () => {
@@ -69,4 +69,11 @@ describe('budgetPace', () => {
 
 test('52 weekly allowances use exactly twelve monthly budgets', () => {
     expect(weeklyFromMonthly(400) * 52).toBeCloseTo(4800, 8);
+});
+
+test('a weekly cap saves as a penny-rounded monthly limit that reads back as the same week', () => {
+    expect(monthlyFromWeekly(25)).toBe(108.33);
+    expect(weeklyFromMonthly(monthlyFromWeekly(25)).toFixed(2)).toBe('25.00');
+    expect(monthlyFromWeekly(0)).toBe(0);
+    expect(monthlyFromWeekly(NaN)).toBe(0);
 });

@@ -18,6 +18,16 @@ export function weeklyFromMonthly(monthly: number): number {
     return monthly / WEEKS_PER_MONTH;
 }
 
+/**
+ * Inverse of weeklyFromMonthly for saving a weekly figure as a monthly limit,
+ * rounded to pennies: 52/12 is not an integer, so the raw product would store
+ * 108.33333333333333 for a £25/wk cap.
+ */
+export function monthlyFromWeekly(weekly: number): number {
+    if (!Number.isFinite(weekly) || weekly <= 0) return 0;
+    return Math.round(weekly * WEEKS_PER_MONTH * 100) / 100;
+}
+
 export interface WeekWindow {
     /** Local midnight at the start of the week. */
     start: Date;
