@@ -3,7 +3,8 @@
  * and the weekly_plans adapter it writes through (lib/plan/planRecovery.ts).
  *
  * What must hold: the ledger nets to the typed balance (overdrawn included);
- * money kept outside the plan is the saved reserve, never a budget; confirmed
+ * money kept outside the plan is the saved reserve, never a budget; the budget
+ * step's split becomes category limits only while it fits what is left; confirmed
  * bills are dated commitments and estimates/assumed dates are estimate rows;
  * an existing account is never touched; the optional vNext columns are written
  * only for vNext and dropped (not the save) when the table does not have them.
@@ -98,6 +99,28 @@ describe('savePlan for vNext', () => {
         expect(mockDb.weeklyUpserts[0]).toMatchObject({ protected_amount: 100, payments_mode: 'added', date_mode: 'date', end_date: END });
         const profile = mockDb.profileUpdates[mockDb.profileUpdates.length - 1];
         expect(profile).toMatchObject({ manual_wallet_balance: 500, monthly_budget: 0, next_payday: END, has_completed_onboarding: true, income_mode: 'irregular' });
+    });
+
+    // The budget step (VNextBudgetScreen, owner 27 Oct): £500 − £100 kept aside − £200 rent = £200 to split.
+    it('writes the budget step\'s split as category limits and a monthly budget, with the rent under Housing', async () => {
+        const split = { Food: 90, Transport: 40, Entertainment: 40, Other: 30 };
+        expect(await savePlan('u1', draft({ categoryBudget: split }), { today: TODAY })).toBe(true);
+        const limit = (name: string) => Number(mockDb.categoryUpserts.find((r) => r.category_name === name)?.monthly_limit);
+        for (const name of ['Food', 'Transport', 'Entertainment', 'Other', 'Housing']) expect(limit(name)).toBeGreaterThan(0);
+        expect(limit('Food')).toBeGreaterThan(limit('Transport'));
+        const profile = mockDb.profileUpdates[mockDb.profileUpdates.length - 1];
+        expect(Number(profile.monthly_budget)).toBeGreaterThan(0);
+    });
+
+    it('accepts a split that plans less than is left', async () => {
+        expect(await savePlan('u1', draft({ categoryBudget: { Food: 50, Transport: 0, Entertainment: 0, Other: 0 } }), { today: TODAY })).toBe(true);
+        expect(Number(mockDb.profileUpdates[mockDb.profileUpdates.length - 1].monthly_budget)).toBeGreaterThan(0);
+    });
+
+    it('drops a split that no longer fits the plan instead of failing the save', async () => {
+        expect(await savePlan('u1', draft({ categoryBudget: { Food: 150, Transport: 50, Entertainment: 50, Other: 0 } }), { today: TODAY })).toBe(true);
+        expect(mockDb.categoryUpserts.every((r) => Number(r.monthly_limit) === 0)).toBe(true);
+        expect(mockDb.profileUpdates[mockDb.profileUpdates.length - 1]).toMatchObject({ monthly_budget: 0 });
     });
 
     it('saves estimates and undated bills as estimate rows, keeping a known date', async () => {

@@ -61,12 +61,14 @@ export async function savePlan(
         }
         // vNext (lib/plan/planBills.ts): its bills are the answer; the dated rows
         // are rebuilt here from them, at the one place that writes them, and the
-        // money kept outside the plan is its own field (never a budget).
+        // money kept outside the plan is its own field (never a budget). Its
+        // category split comes from the budget step (VNextBudgetScreen) and is
+        // checked against the plan below.
         const vnext = isVNextDraft(draft);
         let vnextBillsUnknown = false;
         if (vnext) {
             if (vnextSaveProblem(draft, today) !== null) throw new Error('plan_save_failed');
-            draft = { ...draft, ...syncBillPayments(draft, today), budgetText: undefined, categoryBudget: undefined, buildBudget: false };
+            draft = { ...draft, ...syncBillPayments(draft, today), budgetText: undefined, buildBudget: false };
             const state = billsState(draft.billsAnswer, draft.bills ?? [], today, draft.endDate, draft.currencyCode);
             vnextBillsUnknown = state === 'partial' || state === 'unknown';
         }
@@ -113,12 +115,17 @@ export async function savePlan(
         // plans to spend OUT of it; the hero is untouched). A shortfall has no
         // per-category plan, as in the live flow.
         const swipe = draft.variant === 'swipe';
+        // vNext: a split may plan less than is left, never more (VNextBudgetScreen). One that no
+        // longer fits (the plan changed after it) is dropped rather than fail the save.
+        const vnextBudget = vnext && plan.kind === 'estimate' && draft.categoryBudget && isStarterAmounts(draft.categoryBudget) &&
+            Math.round(categoryBudgetTotal(draft.categoryBudget) * 100) <= Math.round((plan.left ?? 0) * 100)
+            ? draft.categoryBudget : undefined;
         const categoryBudget = swipe
             ? (plan.kind === 'estimate' ? isHabitDraft(draft) ? habitCategoryBudget(draft, today) : swipeCategoryBudget(draft) : undefined)
-            : draft.categoryBudget;
+            : vnext ? vnextBudget : draft.categoryBudget;
         if (draft.buildBudget && plan.kind === 'estimate' && !categoryBudget) throw new Error('budget_review_required');
         if (categoryBudget && (!isStarterAmounts(categoryBudget) || plan.kind !== 'estimate' ||
-            (!swipe && Math.round(categoryBudgetTotal(categoryBudget) * 100) !== Math.round((plan.left ?? 0) * 100)))) {
+            (!swipe && !vnext && Math.round(categoryBudgetTotal(categoryBudget) * 100) !== Math.round((plan.left ?? 0) * 100)))) {
             throw new Error('budget_review_required');
         }
         const categoryLimits = categoryTrackingLimits(categoryBudget ?? suggestCategoryBudget(0),

@@ -98,7 +98,13 @@ describe('vnextBackScreen', () => {
 
     it('is the exact reverse of the vNext screen order', () => {
         const order = [...VNEXT_SCREENS];
-        for (let i = 1; i < order.length; i++) expect(vnextBackScreen(order[i])).toBe(order[i - 1]);
+        for (let i = 1; i < order.length; i++) expect(vnextBackScreen(order[i], false, true)).toBe(order[i - 1]);
+    });
+
+    it('skips the budget step on the way back when there was no money to split', () => {
+        expect(vnextBackScreen('save', false, false)).toBe('reveal');
+        expect(vnextBackScreen('save', false, true)).toBe('budget');
+        expect(vnextBackScreen('budget')).toBe('reveal');
     });
 });
 

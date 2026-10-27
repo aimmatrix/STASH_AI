@@ -60,8 +60,20 @@ export function revealLine(perDay: string | null): BotLine {
         : { line: tr('It’s tight. We’ll sort it together.'), reaction: null };
 }
 
-export function usernameLine(): BotLine {
-    return { line: tr('Plan saved! You named me, so now you pick a name. Friends use it to find you.'), reaction: 'wave' };
+export function budgetLine(): BotLine {
+    return { line: tr('Split it how you like. I’ll keep an eye on each one.'), reaction: 'point' };
+}
+
+/** Right after the plan saves: the bot asks what to call the person. */
+export function nameLine(): BotLine {
+    return { line: tr('Plan saved! You named me. What should I call you?'), reaction: 'wave' };
+}
+
+/** personName: what the person asked to be called on the step before, or null if they skipped it. */
+export function usernameLine(personName: string | null = null): BotLine {
+    return personName?.trim()
+        ? { line: tr('Nice to meet you, {name}! Now pick a username so friends can find you.', { '{name}': personName.trim() }), reaction: 'celebrate' }
+        : { line: tr('Now pick a username so friends can find you.'), reaction: 'wave' };
 }
 
 /** "Bix, your Stash Bot": what a screen reader says for the bot. */

@@ -45,6 +45,7 @@ import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { FOOTER_BOTTOM, PlanButton } from './plan/ui/PlanFooter';
 import { planStyles as p } from './plan/ui/planStyles';
+import { useKeyboardUp } from './plan/ui/useKeyboardUp';
 
 /** How long the field must rest before availability is asked. */
 export const USERNAME_CHECK_DEBOUNCE_MS = 400;
@@ -88,6 +89,9 @@ const keyOf = (input: string) => input.trim().toLowerCase();
 export function UsernameStep({ planSaved, onFinish, host }: UsernameStepProps) {
     const { username, refreshProfile, user } = useAuth();
     const insets = useSafeAreaInsets();
+    // Stash Bot steps aside while the keyboard is up, so the field and the line under it
+    // stay above the buttons (sim check, 27 Oct 2026).
+    const keyboardUp = useKeyboardUp();
     const userId = user?.id ?? 'anon';
 
     const onFinishRef = useRef(onFinish);
@@ -245,7 +249,7 @@ export function UsernameStep({ planSaved, onFinish, host }: UsernameStepProps) {
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
             >
-                {host}
+                {keyboardUp ? null : host}
                 <View style={p.stack10}>
                     <Text style={p.h1}>Pick a username</Text>
                     <Text style={p.body16}>Friends find and add you with it. Everyone can see it.</Text>

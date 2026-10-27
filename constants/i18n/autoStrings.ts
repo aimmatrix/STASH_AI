@@ -113,6 +113,7 @@ import { EDIT_TRANSACTION_ACCOUNT_TRANSLATIONS } from './editTransactionAccountS
 import { ONBOARDING_VNEXT_TRANSLATIONS } from './onboardingVNextStrings';
 import { ACCESS_PILOT_TRANSLATIONS } from './accessPilotStrings';
 import { STASH_BOT_ONBOARDING_TRANSLATIONS } from './stashBotOnboardingStrings';
+import { SIGNUP_BASICS_TRANSLATIONS } from './signupBasicsStrings';
 import { STASH_JOURNEY_TRANSLATIONS } from './stashJourneyStrings';
 import { PAYWALL_COMPARE_TRANSLATIONS } from './paywallCompareStrings';
 import { BILLS_LINE_TRANSLATIONS } from './billsLineStrings';
@@ -455,6 +456,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     Object.assign(table, PROFILE_CARD_TRANSLATIONS[code]);
     // Stash Bot leads sign-up (botOnboarding, 2026-10-27): meet, its lines, the reminder in its name, Today's asleep card. Only new sources.
     Object.assign(table, STASH_BOT_ONBOARDING_TRANSLATIONS[code]);
+    // Sign-up basics (2026-10-27): the vNext budget step and the name step. Only new sources.
+    Object.assign(table, SIGNUP_BASICS_TRANSLATIONS[code]);
     return table;
 }
 

@@ -5,6 +5,7 @@ import { StyleSheet, View } from 'react-native';
 import { BankLinkStep } from '../../components/onboarding/BankLinkStep';
 import { OfferStep, type OfferResult } from '../../components/onboarding/OfferStep';
 import { ReminderStep } from '../../components/onboarding/ReminderStep';
+import { NameStep } from '../../components/onboarding/NameStep';
 import { UsernameStep } from '../../components/onboarding/UsernameStep';
 import { PlanOnboardingFlow } from '../../components/onboarding/plan/PlanOnboardingFlow';
 import { surface } from '../../constants/designTokens';
@@ -14,7 +15,7 @@ import { markWhatsNewSeen } from '../../lib/whatsNew';
 import { BotHost } from '../../components/onboarding/plan/ui/BotHost';
 import { isBotOnboardingEnabled } from '../../lib/featureFlags';
 import { persistBotIdentity, readPendingBotIdentity, type BotIdentity } from '../../lib/stashBot/botIdentity';
-import { usernameLine } from '../../lib/stashBot/onboardingLines';
+import { nameLine, usernameLine } from '../../lib/stashBot/onboardingLines';
 
 const OnboardingScreen = () => {
     const router = useRouter();
@@ -30,7 +31,11 @@ const OnboardingScreen = () => {
     // when there is no catalogue to sell from. After the offer comes the
     // optional bank-link invitation (BankLinkStep), which also finishes at once
     // unless bank linking is on and this Pro, online account has no bank yet.
-    const [step, setStep] = useState<'plan' | 'username' | 'offer' | 'bank' | 'remind'>('plan');
+    // vNext (flow 'home') skips the offer, bank and reminder steps, but a new account is
+    // still asked its name and a username before Home (owner's sim check, 27 Oct 2026).
+    const [step, setStep] = useState<'plan' | 'name' | 'username' | 'offer' | 'bank' | 'remind'>('plan');
+    const [homeAfterUsername, setHomeAfterUsername] = useState(false);
+    const [personName, setPersonName] = useState<string | null>(null);
     const [planSaved, setPlanSaved] = useState(false);
     const [trial, setTrial] = useState<{ days: number | null; endsAt: string | null } | null>(null);
     const { setHasCompletedOnboarding, user } = useAuth();
@@ -70,17 +75,35 @@ const OnboardingScreen = () => {
                 // setup in between (docs/verification/onboarding-vnext). It still
                 // finishes through handleComplete, so What's New, the onboarding
                 // flag and the pending referral are handled exactly as below.
-                ? <PlanOnboardingFlow onComplete={(saved, next) => { if (next === 'home') { handleComplete(); return; } setPlanSaved(saved); setStep('username'); if (saved && user?.id && isBotOnboardingEnabled()) void adoptBot(user.id); }} />
+                ? <PlanOnboardingFlow onComplete={(saved, next) => {
+                    setPlanSaved(saved);
+                    if (next === 'home') {
+                        // The flow already gave the bot to the account; only its look is needed here.
+                        if (!saved) { handleComplete(); return; }
+                        setHomeAfterUsername(true);
+                        setStep('name');
+                        if (isBotOnboardingEnabled()) void readPendingBotIdentity().then((chosen) => { if (chosen) setBot(chosen); });
+                        return;
+                    }
+                    setStep('username');
+                    if (saved && user?.id && isBotOnboardingEnabled()) void adoptBot(user.id);
+                }} />
                 // Top edge only: the step's PlanFooter pads the bottom itself
                 // (Math.max(insets.bottom, 34)). BUILD_SPEC §6 W4.6 wrote all
                 // edges, which would pad the home indicator twice; a single
                 // bottom inset here is intended, not a regression.
                 : <SafeAreaView style={{ flex: 1 }} edges={['top']}>
-                    {step === 'username'
+                    {step === 'name'
+                        // Optional and private: what Stash calls them. Finishes at once for an
+                        // account that already has a name. The bot is compact on both steps: full
+                        // size pushed the line under each field behind the keyboard (sim check).
+                        ? <NameStep planSaved={planSaved} onFinish={(name) => { setPersonName(name); setStep('username'); }}
+                            host={bot ? <BotHost colour={bot.colour} name={bot.name} line={nameLine()} testID="name-bot" size="compact" /> : undefined} />
+                        : step === 'username'
                         // Optional and public: only a NEW account without a username is
                         // asked; everyone else passes straight through to the offer.
-                        ? <UsernameStep planSaved={planSaved} onFinish={() => setStep('offer')}
-                            host={bot ? <BotHost colour={bot.colour} name={bot.name} line={usernameLine()} testID="username-bot" /> : undefined} />
+                        ? <UsernameStep planSaved={planSaved} onFinish={() => { if (homeAfterUsername) handleComplete(); else setStep('offer'); }}
+                            host={bot ? <BotHost colour={bot.colour} name={bot.name} line={usernameLine(personName)} testID="username-bot" size="compact" /> : undefined} />
                         : step === 'offer'
                         ? <OfferStep planSaved={planSaved} onFinish={(result: OfferResult | null) => {
                             setTrial(result && result.trialDays ? { days: result.trialDays, endsAt: result.endsAt } : null);

@@ -24,7 +24,6 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, I
 import React from 'react';
 import {
     AccessibilityInfo,
-    Keyboard,
     KeyboardAvoidingView,
     type LayoutChangeEvent,
     Platform,
@@ -68,6 +67,8 @@ import { StashBrand } from '../ui/StashBrand';
 import { formatMoney, groupMoneyInput, t, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 import { useIsRtl } from '../ui/useIsRtl';
+// The pad owns the bottom while it is up, so the footer drops its home-indicator inset.
+import { useKeyboardUp } from '../ui/useKeyboardUp';
 import { useWideLayout } from '../../../../hooks/useWideLayout';
 
 /** Lead paragraphs stop growing here, so the heading is never pushed off a screen at the largest text size. */
@@ -135,16 +136,6 @@ export function VFrame({ header, children, footer, stickyFooter = false, aside }
     );
 }
 
-/** The pad owns the bottom while it is up, so the footer drops its home-indicator inset. */
-function useKeyboardUp(): boolean {
-    const [up, setUp] = React.useState(() => Keyboard.isVisible());
-    React.useEffect(() => {
-        const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setUp(true));
-        const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setUp(false));
-        return () => { show.remove(); hide.remove(); };
-    }, []);
-    return up;
-}
 
 function Header({ stage, step, onBack }: { stage: PlanStage; step?: 1 | 2 | 3; onBack: () => void }) {
     return <StageHeader stage={stage} step={step} onBack={onBack} />;
