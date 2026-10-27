@@ -163,6 +163,14 @@ export interface PlanDraft {
      * account's plan has saved. Never prefilled.
      */
     preferredName?: string;
+    /**
+     * botOnboarding: the Stash Bot chosen on the first screen, its name as typed and its
+     * free shell colour (lib/stashBot/botIdentity.ts). Missing = not chosen yet (Bix, Mint).
+     * Held with the plan so it survives back/forward and an app kill; the account gets it
+     * after the plan saves (persistBotIdentity).
+     */
+    botName?: string;
+    botColour?: string;
     /** Reviewed or typed expenses from the spend step. Missing = []. Never holds images. */
     spends?: PlanSpend[];
     /** True once the server has consumed (or refused) this draft's onboarding scan; hides the scan button for good. */

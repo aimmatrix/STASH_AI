@@ -237,14 +237,25 @@ describe('onboarding route', () => {
     const route = readFileSync(join(__dirname, '../app/(auth)/onboarding.tsx'), 'utf8');
 
     it('runs plan -> username -> offer -> bank -> remind', () => {
-        expect(route).toMatch(/'plan' \| 'username' \| 'offer' \| 'bank' \| 'remind'/);
-        expect(route).toMatch(/setPlanSaved\(saved\); setStep\('username'\)/);
-        expect(route).toMatch(/<UsernameStep planSaved=\{planSaved\} onFinish=\{\(\) => setStep\('offer'\)\}/);
+        expect(route).toMatch(/'plan' \| 'name' \| 'username' \| 'offer' \| 'bank' \| 'remind'/);
+        expect(route).toMatch(/setPlanSaved\(saved\);/);
+        expect(route).toMatch(/setStep\('username'\);\n\s+if \(saved && user\?\.id/);
+        expect(route).toMatch(/<UsernameStep planSaved=\{planSaved\} onFinish=\{\(\) => \{ if \(homeAfterUsername\) handleComplete\(\); else setStep\('offer'\); \}\}/);
         expect(route).toMatch(/setStep\('bank'\)/);
         expect(route).toMatch(/setStep\('remind'\)/);
         expect(route.indexOf('<UsernameStep')).toBeLessThan(route.indexOf('<OfferStep'));
         expect(route.indexOf('<OfferStep')).toBeLessThan(route.indexOf('<BankLinkStep'));
         expect(route.indexOf('<BankLinkStep')).toBeLessThan(route.indexOf('<ReminderStep'));
+    });
+
+    // vNext ('home'): a new account is asked its name, then a username, then lands on Home
+    // with no offer, bank or reminder step (owner's sim check, 27 Oct 2026).
+    it('runs vNext plan -> name -> username -> Home', () => {
+        const home = route.slice(route.indexOf("if (next === 'home')"), route.indexOf("setStep('username');\n"));
+        expect(home).toMatch(/if \(!saved\) \{ handleComplete\(\); return; \}/);
+        expect(home).toMatch(/setHomeAfterUsername\(true\);\s+setStep\('name'\);/);
+        expect(route).toMatch(/<NameStep planSaved=\{planSaved\} onFinish=\{\(name\) => \{ setPersonName\(name\); setStep\('username'\); \}\}/);
+        expect(route.indexOf('<NameStep')).toBeLessThan(route.indexOf('<UsernameStep'));
     });
 
     it('leaves the legacy gate untouched', () => {

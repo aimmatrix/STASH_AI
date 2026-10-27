@@ -109,6 +109,13 @@ interface FeatureFlags {
      *  line. null or malformed = nobody sees it, even with `billsLine` on, so a
      *  missing date can never put it in front of every existing user. */
     billsLineFrom: string | null;
+    /** Stash Bot leads sign-up: you choose its colour and name on the first
+     *  screen, then it reacts on every step; the statement upload moves into
+     *  Bills; a lapsed account's named bot sleeps on Today. Off by default and
+     *  not forced on in __DEV__. A bundle built with STASH_BOT_ONBOARDING=1
+     *  turns it on; ship it only with the free-Pro pilot on, or a new account
+     *  meets a bot it can't open. */
+    botOnboarding: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -127,6 +134,7 @@ const DEFAULT_FLAGS: FeatureFlags = {
     accessPilot: false,
     billsLine: false,
     billsLineFrom: null,
+    botOnboarding: false,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -159,6 +167,7 @@ function resolve(): FeatureFlags {
         accessPilot: typeof raw.accessPilot === 'boolean' ? raw.accessPilot : DEFAULT_FLAGS.accessPilot,
         billsLine: typeof raw.billsLine === 'boolean' ? raw.billsLine : DEFAULT_FLAGS.billsLine,
         billsLineFrom: typeof raw.billsLineFrom === 'string' ? raw.billsLineFrom : DEFAULT_FLAGS.billsLineFrom,
+        botOnboarding: typeof raw.botOnboarding === 'boolean' ? raw.botOnboarding : DEFAULT_FLAGS.botOnboarding,
     };
 }
 
@@ -273,4 +282,9 @@ export function inBillsLineCohort(
 // The bills line for this account, from this bundle's flags.
 export function isBillsLineShownFor(createdAt: string | null | undefined): boolean {
     return inBillsLineCohort(createdAt, FLAGS.billsLine, FLAGS.billsLineFrom);
+}
+
+// Stash Bot leads sign-up and sleeps on Today after Pro ends. Off by default; see the flag's comment.
+export function isBotOnboardingEnabled(): boolean {
+    return FLAGS.botOnboarding;
 }

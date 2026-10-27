@@ -44,6 +44,10 @@ export interface StashPetState {
     created: boolean;
     /** Today's Pro +5 is in (Pro only; false until stash_pet_pro_daily answers). */
     proToday?: boolean;
+    /** What the person called it at sign-up ("Bix"); null = "Stash Bot". Null until stash_bot_name_and_sleep is live. */
+    name?: string | null;
+    /** Not Pro: asleep, and its 7-day clock is stopped (stash_bot_name_and_sleep). */
+    asleep?: boolean;
 }
 
 export type StashPetError = 'unavailable' | 'offline' | 'signed_out' | 'unknown';
@@ -94,6 +98,8 @@ export function parseState(raw: unknown): StashPetState | null {
         events,
         created: r.created === true,
         proToday: r.pro_today === true,
+        name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : null,
+        asleep: r.asleep === true,
     };
 }
 
@@ -138,6 +144,31 @@ export async function saveStashLook(look: StashLook): Promise<Result<StashPetSta
     if (r.value.ok !== true) return { ok: false, error: 'unknown', detail: String(r.value.error ?? '') };
     const s = parseState(r.value);
     return s ? { ok: true, value: s } : { ok: false, error: 'unknown' };
+}
+
+export type NameFailure = 'too_long' | 'bad_name' | 'no_pet' | StashPetError;
+
+/** Save the bot's name (blank = back to "Stash Bot"). The pet must exist: call syncStashPet first. */
+export async function setStashBotName(name: string): Promise<{ ok: true; state: StashPetState } | { ok: false; reason: NameFailure }> {
+    const r = await call('stash_pet_set_name', { p_name: name });
+    if (!r.ok) return { ok: false, reason: r.error };
+    if (r.value.ok !== true) {
+        const reason = (['too_long', 'bad_name', 'no_pet'] as const).find((x) => x === r.value.error);
+        return { ok: false, reason: reason ?? 'unknown' };
+    }
+    const s = parseState(r.value);
+    return s ? { ok: true, state: s } : { ok: false, reason: 'unknown' };
+}
+
+/**
+ * Today's asleep card (botOnboarding): mark a not-Pro account's bot asleep and read it, with
+ * no battery clock and no payouts. null = no bot, offline, or a server without
+ * stash_bot_name_and_sleep (then nothing is shown, and the old clock is never run).
+ */
+export async function sleepStashPet(): Promise<StashPetState | null> {
+    const r = await call('stash_pet_sleep');
+    if (!r.ok || r.value.none === true) return null;
+    return parseState(r.value);
 }
 
 export async function rebootStashPet(): Promise<Result<{ state: StashPetState; pointsLost: number }>> {

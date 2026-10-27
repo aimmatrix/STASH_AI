@@ -50,6 +50,7 @@ import {
     retuneBills,
     syncBillPayments,
     vnextBackScreen,
+    vnextHasBudgetStep,
     vnextOutcome,
     type BillKind,
     type PlanBill,
@@ -144,6 +145,7 @@ import {
 import { DateToReachScreen } from './screens/DateToReachScreen';
 import { ExtrasScreen } from './screens/ExtrasScreen';
 import { BuildBudgetScreen } from './screens/BuildBudgetScreen';
+import { VNextBudgetScreen } from './screens/VNextBudgetScreen';
 import { categoryBudgetTotal } from '../../../lib/plan/planBudgetBuilder';
 import { MoneyTodayScreen } from './screens/MoneyTodayScreen';
 import { PaymentsScreen, type StatementPanelState } from './screens/PaymentsScreen';
@@ -152,7 +154,7 @@ import { SavePlanScreen } from './screens/SavePlanScreen';
 import { SwipeCardsScreen } from './screens/SwipeCardsScreen';
 import { SpendTodayScreen } from './screens/SpendTodayScreen';
 import { WelcomeScreen } from './screens/WelcomeScreen';
-import { VNextDate, VNextMoney, VNextReveal, VNextSaveSummary, VNextWelcome, WideAsideContext } from './screens/VNextScreens';
+import { VNextDate, VNextMoney, VNextReveal, VNextSaveSummary, VNextWelcome, WideAsideContext, revealWeek } from './screens/VNextScreens';
 import { PlanSoFar } from './ui/PlanSoFar';
 import { VNextBillsScreen } from './screens/VNextBillsScreen';
 import { VNextHowSheet } from './sheets/VNextHowSheet';
@@ -171,6 +173,12 @@ import { NO_VALUE, formatMoney, formatNegativeMoney, t, tf } from './ui/format';
 import { planStyles as p } from './ui/planStyles';
 import { CreatorPromoCard } from '../../CreatorPromoCard';
 import { useSignupAccessDays } from '../../../hooks/useSignupAccessDays';
+import { isBotOnboardingEnabled } from '../../../lib/featureFlags';
+import { welcomeExample } from '../../../lib/plan/welcomeExample';
+import { persistBotIdentity, savePendingBotIdentity } from '../../../lib/stashBot/botIdentity';
+import { DEFAULT_BOT, cleanBotName, nextBotName } from '../../../lib/stashBot/botNames';
+import { billsLine as botBillsLineFor, budgetLine, dateLine, meetLine, moneyLine, revealLine, type BotLine } from '../../../lib/stashBot/onboardingLines';
+import { BotHost } from './ui/BotHost';
 
 const DRAFT_WRITE_DEBOUNCE_MS = 400;
 
@@ -342,6 +350,9 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const swipe = draft?.variant === 'swipe';
     const swipeV3 = !!draft && isHabitDraft(draft);
     const vnext = !!draft && isVNextDraft(draft);
+    // botOnboarding: Stash Bot leads sign-up. Its colour and name are chosen on the first
+    // screen; it hosts every step after, and the statement upload moves into Bills.
+    const botOn = vnext && isBotOnboardingEnabled();
     const hasDraft = draft !== null;
     // Free-access pilot: days of Pro a NEW account gets, when the server says the offer is
     // open for this device's region (vNext only; D21). The region only decides whether the line
@@ -634,13 +645,23 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     // on every other screen, where the whole flow is one route.
     const stepBack = useCallback(() => {
         const current = draftRef.current;
-        const back = current && isVNextDraft(current) ? vnextBackScreen(current.screen) : null;
+        const back = current && isVNextDraft(current)
+            ? vnextBackScreen(current.screen, botOn, vnextHasBudgetStep(vnextOutcome(current, today))) : null;
         if (back) goTo(back);
-    }, [goTo]);
+    }, [goTo, botOn, today]);
+    // The bot chosen on the first screen waits on this phone until the plan saves to an
+    // account (lib/stashBot/botIdentity.ts persistBotIdentity, run by the onboarding route).
+    const botName = draft?.botName ?? DEFAULT_BOT.name;
+    const botColour = draft?.botColour ?? DEFAULT_BOT.colour;
+    const [meetSaid, setMeetSaid] = useState<BotLine>(() => meetLine({ kind: 'start' }));
+    useEffect(() => {
+        if (!botOn) return;
+        void savePendingBotIdentity({ name: cleanBotName(botName).trim() || DEFAULT_BOT.name, colour: botColour });
+    }, [botOn, botName, botColour]);
     const hardwareBack = useRef<() => boolean>(() => false);
     hardwareBack.current = () => {
         const current = draftRef.current;
-        if (!current || !isVNextDraft(current) || !vnextBackScreen(current.screen)) return false;
+        if (!current || !isVNextDraft(current) || !vnextBackScreen(current.screen, botOn)) return false;
         // A save that has started cannot be backed out of; swallow the press rather than leave mid-write.
         if (!saveInFlight.current) stepBack();
         return true;
@@ -649,6 +670,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         const sub = BackHandler.addEventListener('hardwareBackPress', () => hardwareBack.current());
         return () => sub.remove();
     }, []);
+    // A draft resumed on the budget step after its money changed to nothing left to split.
+    useEffect(() => {
+        if (draft?.screen === 'budget' && isVNextDraft(draft) && !vnextHasBudgetStep(vOutcome)) goTo('reveal');
+    }, [draft, vOutcome, goTo]);
 
     /** Development only: start a NEW draft on the chosen flow (ui/DevFlowPicker). */
     const restartWithFlow = useCallback(async (choice: OnboardingFlowChoice) => {
@@ -1161,6 +1186,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     await markExistingAccountNotice(userId);
                 }
                 try { Analytics.onboardingCompleted({ outcome: saved ? 'plan_saved' : 'already_onboarded' }); } catch { /* best-effort */ }
+                // botOnboarding: the bot chosen on the first screen goes to the account the plan was
+                // just saved to (pet, shell, name). Here, not in the route: vNext never reaches the
+                // route's later steps. Not awaited; a failure keeps the choice for Today to retry.
+                if (saved && botOn) void persistBotIdentity(userId);
                 // vNext goes straight to Home: no username, offer, bank or reminder queue.
                 onComplete(saved, 'home');
                 return;
@@ -1175,7 +1204,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             saveInFlight.current = false;
             setSaving(false);
         }
-    }, [draft, goTo, patch, onComplete, refreshProfile, creatorOfferBusy, creatorOfferConfirmedFor]);
+    }, [draft, goTo, patch, onComplete, refreshProfile, creatorOfferBusy, creatorOfferConfirmedFor, botOn]);
 
     // A session landing on the save screen — from a social sign-in or from the
     // confirm-email deep link routing back here — is the trigger to save.
@@ -1236,6 +1265,25 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
     // The first paint before the draft loads is already the flow's own navy, so the first screen does not change colour under the person.
     if (!draft || !result) return <View style={[p.screen, { backgroundColor: surface.flow }]} />;
+
+    // botOnboarding: the bot and its line for each step; undefined keeps today's screens exactly.
+    const shownBotName = cleanBotName(botName).trim() || DEFAULT_BOT.name;
+    const hostFor = (line: BotLine, testID: string, size: 'small' | 'compact' = 'small') => (botOn
+        ? <BotHost colour={botColour} name={shownBotName} line={line} testID={testID} size={size} />
+        : undefined);
+    const typedBalance = draft.balanceText.trim() ? parseMoneyInput(draft.balanceText, draft.currencyCode) : NaN;
+    const hasTypedBalance = Number.isFinite(typedBalance) && typedBalance > 0;
+    const botMoneyLine = moneyLine(
+        hasTypedBalance ? formatMoney(typedBalance, draft.currencySymbol, draft.languageCode) : null,
+        // Under two days of the Welcome example's spending: "tight".
+        hasTypedBalance && typedBalance < welcomeExample(draft.currencyCode).amount * 2,
+    );
+    const botDateLine = dateLine(draft.dateAnswered === true ? Math.max(0, daysBetweenIso(today, draft.endDate)) : null);
+    const botBillsLine = botBillsLineFor(draft.statement ? 'from_statement'
+        : draft.billsAnswer === 'none' ? 'nothing_due'
+            : (draft.bills ?? []).length > 0 ? 'listed' : 'empty');
+    const botPerDay = vOutcome ? revealWeek(vOutcome)?.perDay ?? null : null;
+    const botRevealLine = revealLine(botPerDay !== null ? formatMoney(botPerDay, draft.currencySymbol, draft.languageCode) : null);
 
     const ticks = result.paymentsInPeriod.map((payment) =>
         result.days > 0 ? Math.max(0, daysBetweenIso(today, payment.due)) / result.days : 0);
@@ -1342,6 +1390,14 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     currencyCode={draft.currencyCode}
                     language={draft.languageCode}
                     signupAccessDays={signupAccessDays}
+                    bot={botOn ? {
+                        colour: botColour,
+                        name: botName,
+                        line: meetSaid,
+                        onColour: (botColour, colourName) => { patch({ botColour }); setMeetSaid(meetLine({ kind: 'colour', colourName })); },
+                        onName: (raw) => { const name = cleanBotName(raw); patch({ botName: name }); setMeetSaid(meetLine({ kind: 'name', name })); },
+                        onShuffle: () => { const name = nextBotName(botName); patch({ botName: name }); setMeetSaid(meetLine({ kind: 'name', name })); },
+                    } : undefined}
                 />
             ) : null}
             {vnext && vOutcome && draft.screen === 'money' ? (
@@ -1357,6 +1413,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     onOpenAddUp={() => setSheet('addup')}
                     onBack={stepBack}
                     onNext={() => goTo('date')}
+                    host={hostFor(botMoneyLine, 'vnext-money-bot', 'compact')}
                 />
             ) : null}
             {vnext && vOutcome && draft.screen === 'date' ? (
@@ -1373,7 +1430,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     onPick={(iso) => patch({ endDate: iso, dateMode: 'date', dateAnswered: true })}
                     onPlanPeriod={() => patch({ endDate: targetEndDate(today), dateMode: 'target', dateAnswered: true })}
                     onBack={stepBack}
-                    onNext={() => goTo('statement')}
+                    onNext={() => goTo(botOn ? 'payments' : 'statement')}
+                    host={hostFor(botDateLine, 'vnext-date-bot')}
                 />
             ) : null}
             {vnext && vOutcome && draft.screen === 'statement' ? (
@@ -1409,6 +1467,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                         : null}
                     onBack={stepBack}
                     onNext={() => goTo('reveal')}
+                    host={hostFor(botBillsLine, 'vnext-bills-bot')}
+                    statementCardTitle={botOn ? tf('Let {name} find them from a bank statement', { '{name}': shownBotName }) : null}
                 />
             ) : null}
             {vnext && vOutcome && draft.screen === 'reveal' ? (
@@ -1419,12 +1479,27 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     language={draft.languageCode}
                     currencySymbol={draft.currencySymbol}
                     play={revealEntry.current.play}
-                    onSave={() => { if (vOutcome.kind !== 'missing') goTo('save'); }}
+                    // Money left to split goes through the budget step first (owner, 27 Oct).
+                    onSave={() => { if (vOutcome.kind !== 'missing') goTo(vnextHasBudgetStep(vOutcome) ? 'budget' : 'save'); }}
                     onEditMoney={() => goTo('money')}
                     onEditDate={() => goTo('date')}
                     onEditBills={() => goTo('payments')}
                     onHow={() => setSheet('how')}
                     onBack={stepBack}
+                    host={hostFor(botRevealLine, 'vnext-reveal-bot')}
+                />
+            ) : null}
+            {vnext && vOutcome && draft.screen === 'budget' && vnextHasBudgetStep(vOutcome) ? (
+                <VNextBudgetScreen
+                    left={vOutcome.left ?? 0}
+                    endShort={endShort}
+                    currencySymbol={draft.currencySymbol}
+                    currencyCode={draft.currencyCode}
+                    language={draft.languageCode}
+                    initialAmounts={draft.categoryBudget}
+                    onBack={stepBack}
+                    onAccept={(amounts) => patch({ categoryBudget: amounts, screen: 'save' })}
+                    host={hostFor(budgetLine(), 'vnext-budget-bot')}
                 />
             ) : null}
 
@@ -1696,7 +1771,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     onRetrySave={() => { if (userId && !isAnonymous) void runSave(userId); }}
                     onSaveDirect={() => { if (userId && !isAnonymous) void runSave(userId); }}
                     onBeforeAuth={handleBeforeAuth}
-                    onBack={() => goTo('reveal')}
+                    onBack={() => goTo(vnext && vnextHasBudgetStep(vOutcome) ? 'budget' : 'reveal')}
                     onViewPlan={() => goTo('reveal')}
                     // Same path as every other Log in: a pushed login with a
                     // live un-onboarded session was bounced straight back here.

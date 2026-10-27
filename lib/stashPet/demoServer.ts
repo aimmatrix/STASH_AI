@@ -26,6 +26,7 @@ const pet = {
     reboots: 0,
     created: scenario === 'new',
     loggedToday: days === 0 && scenario !== 'new',
+    name: null as string | null,
 };
 const price = (key: string) => ALL_ITEMS.find((i) => itemKey(i) === key)?.price;
 const minStage = (key: string) => ALL_ITEMS.find((i) => itemKey(i) === key)?.minStage ?? 'baby';
@@ -35,7 +36,7 @@ function state(extra: Row = {}): Row {
     return {
         balance: pet.balance, lifetime: pet.lifetime, stage: stageForLifetime(pet.lifetime), look: pet.look,
         dead: pet.dead, days_since_log: pet.days, reboots: pet.reboots, owned: [...pet.owned],
-        today: bodySizeDay(), logged_today: pet.loggedToday, goal_today: false, habits: { ...habits, ...fitness() }, ...extra,
+        today: bodySizeDay(), logged_today: pet.loggedToday, goal_today: false, habits: { ...habits, ...fitness() }, name: pet.name, asleep: false, ...extra,
     };
 }
 
@@ -84,6 +85,8 @@ export async function demoRpc(fn: string, args?: Row): Promise<Row> {
         pet.balance -= p; pet.owned.push(key);
         return { ok: true, price: p, ...state() };
     }
+    if (fn === 'stash_pet_sleep') return state({ asleep: true });
+    if (fn === 'stash_pet_set_name') { pet.name = String(args?.p_name ?? '').trim().slice(0, 16) || null; return { ok: true, ...state() }; }
     if (fn === 'stash_pet_set_look') { pet.look = (args?.p_look as Row) ?? pet.look; return { ok: true, ...state() }; }
     if (fn === 'stash_pet_gym' || fn === 'stash_pet_workout') {
         if (pet.dead) return { ok: false, error: 'shut_down' };

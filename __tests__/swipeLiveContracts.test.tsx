@@ -360,10 +360,11 @@ describe('(b) referral and creator codes in the swipe flow', () => {
         // One completion path: no variant is named, so swipe cannot skip what Questions does.
         expect(route).not.toMatch(/variant|swipe/i);
         expect(route).toMatch(/void redeemPendingReferral\(\)/);
-        // The only way past the post-save steps is the flow's explicit 'home' handoff
-        // (sent for vNext drafts alone), and it still finishes through handleComplete,
-        // which redeems the referral and stamps What's New.
-        expect(route).toMatch(/if \(next === 'home'\) \{ handleComplete\(\); return; \}/);
+        // The only way past the offer, bank and reminder steps is the flow's explicit 'home'
+        // handoff (sent for vNext drafts alone): name and username, then handleComplete,
+        // which redeems the referral and stamps What's New (owner's sim check, 27 Oct 2026).
+        expect(route).toMatch(/if \(next === 'home'\) \{[\s\S]{0,200}if \(!saved\) \{ handleComplete\(\); return; \}[\s\S]{0,120}setHomeAfterUsername\(true\)/);
+        expect(route).toMatch(/if \(homeAfterUsername\) handleComplete\(\); else setStep\('offer'\);/);
         expect(route.indexOf('<PlanOnboardingFlow')).toBeLessThan(route.indexOf('<OfferStep'));
         expect(route.indexOf('<OfferStep')).toBeLessThan(route.indexOf('<ReminderStep'));
         // The app root redeems it as soon as a real (non-anonymous) account exists, for any variant.

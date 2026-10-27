@@ -230,6 +230,7 @@ import { NEXT_STEP_PRIORITY, isQuietDayCandidate, pickNextStep, type NextStepId 
 import { calendarDaysBetween } from '../../utils/calendarDays';
 import { formatDayMonth } from '../../lib/plan/planMath';
 import { WidgetBotArtist } from '../../components/stashBot/WidgetBotArtist';
+import { StashBotAsleepCard } from '../../components/stashBot/StashBotAsleepCard';
 import { useScrollViewport } from '../../hooks/useInViewport';
 
 interface CardAlert {
@@ -3674,6 +3675,8 @@ export default function DashboardScreen() {
                 {user ? <RemindersOffBanner userId={user.id} hidden={notifPromptVisible || inFirstDays} /> : null}
               </>
             )}
+            {/* botOnboarding: the bot named at sign-up, asleep once Pro has ended. Renders nothing otherwise. */}
+            <StashBotAsleepCard />
             {/* No plan Pro ask while the free-Pro answer is loading, being asked again, or about to open: a card that appears then vanishes is a second Pro message (P-G14). */}
             {user && !holdUpsells && (!focusedHome || (proBannerMeasured && !proBannerShown)) ? <PlanHomeSection key={user.id} planStatus={plan.status} /> : null}
               </>

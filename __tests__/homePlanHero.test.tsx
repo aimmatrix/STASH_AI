@@ -94,6 +94,14 @@ describe('the weekly plan uses the permanent Home circle', () => {
         }
     });
 
+    // vNext's budget step splits the plan itself, so the budget it writes must not replace the reveal's number.
+    it('keeps a vNext plan as the hero when its sign-up budget is set', () => {
+        const data = { ...cashData, monthlyBudget: 500, safeToSpend: 0, dailyAllowance: 12 };
+        expect(resolveHeroFigure({ runway: null, data, plan: { ...plan, flow: 'vnext' } }))
+            .toEqual(resolveHeroFigure({ runway: null, data: cashData, plan }));
+        expect(resolveHeroFigure({ runway: { todaySafeToSpend: 4, dailyAllowance: 8, tomorrowAllowance: 9 }, data, plan: { ...plan, flow: 'vnext' } }).source).toBe('runway');
+    });
+
     it('an active runway wins over both a budget and a plan', () => {
         const runway = { todaySafeToSpend: 4, dailyAllowance: 8, tomorrowAllowance: 9 };
         expect(resolveHeroFigure({ runway, data: cashData, plan })).toMatchObject({ source: 'runway', safeToSpend: 4 });

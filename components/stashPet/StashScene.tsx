@@ -77,6 +77,12 @@ interface Props {
     wokeAt?: number | null;
     /** After Stash Bot dies: what its gravestone says (stash-pet/scene.js, Gravestone). */
     tomb?: { name: string; dates: string; epitaph: string } | null;
+    /**
+     * Keep it out of bed: the scene's clock is held at midday, so it never goes to bed at night
+     * (stash-pet/scene.js Bedtime, 23:00–06:00). Sign-up uses it: someone meeting their bot at
+     * half past midnight meets it awake.
+     */
+    awake?: boolean;
     onEvent?: (e: StashSceneEvent) => void;
     style?: StyleProp<ViewStyle>;
     accessibilityLabel?: string;
@@ -114,7 +120,7 @@ export function canShowStash3D(): boolean {
 }
 
 export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScene(
-    { look, status, body, sizeReveal, lastSlot, lastKind, sound = true, wokeAt = null, tomb = null, onEvent, style, accessibilityLabel },
+    { look, status, body, sizeReveal, lastSlot, lastKind, sound = true, wokeAt = null, tomb = null, awake = false, onEvent, style, accessibilityLabel },
     ref,
 ) {
     const WebView = loadWebView();
@@ -136,8 +142,8 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
     const pausedSent = useRef<boolean | null>(null);
     // The last widget() call, so a reloaded page is put back into card mode.
     const widgetMsg = useRef<Record<string, unknown> | null>(null);
-    const latest = useRef({ look, status, sound, body, wokeAt, tomb });
-    latest.current = { look, status, sound, body: body && sizeReveal ? { ...body, round: sizeReveal.from } : body, wokeAt, tomb };
+    const latest = useRef({ look, status, sound, body, wokeAt, tomb, awake });
+    latest.current = { look, status, sound, body: body && sizeReveal ? { ...body, round: sizeReveal.from } : body, wokeAt, tomb, awake };
 
     const send = useCallback((msg: Record<string, unknown>) => {
         if (!booted.current || !web.current) { queue.current.push(msg); return; }
@@ -235,7 +241,9 @@ export const StashScene = forwardRef<StashSceneHandle, Props>(function StashScen
         try { msg = JSON.parse(e.nativeEvent.data); } catch { return; }
         if (msg.type === 'booted') {
             booted.current = true;
-            const { look: l, status: s, sound: so, body: b, wokeAt: w, tomb: tb } = latest.current;
+            const { look: l, status: s, sound: so, body: b, wokeAt: w, tomb: tb, awake: aw } = latest.current;
+            // Before init, so the first bedtime check already reads midday.
+            if (aw) web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'clock', hour: 13 })});true;`);
             web.current?.injectJavaScript(`window.StashScene&&window.StashScene.handle(${JSON.stringify({ type: 'init', look: l, status: s, sound: so, body: b, wokeAt: w, tomb: tb })});true;`);
             const pending = queue.current.splice(0).filter((m) => m.type !== 'look' && m.type !== 'status' && m.type !== 'body' && m.type !== 'tomb' && m.type !== 'widget' && m.type !== 'pause');
             if (widgetMsg.current) pending.unshift(widgetMsg.current);

@@ -72,6 +72,8 @@ export interface ReminderStepProps {
      * permission, which this step is the first to ask for).
      */
     trial?: { days: number | null; endsAt: string | null } | null;
+    /** botOnboarding: the bot's name from sign-up, so the question is the bot's ("Want Bix to remind you…"). Copy only. */
+    botName?: string | null;
     onFinish(): void;
 }
 
@@ -85,7 +87,7 @@ function trackStep(action: Action, state: NotificationPermissionState) {
     }
 }
 
-export function ReminderStep({ planSaved, trial = null, onFinish }: ReminderStepProps) {
+export function ReminderStep({ planSaved, trial = null, onFinish, botName = null }: ReminderStepProps) {
     const { user } = useAuth();
     // An anonymous session never owns a reminder or a push token.
     const userId = user && user.is_anonymous !== true ? user.id : undefined;
@@ -209,9 +211,13 @@ export function ReminderStep({ planSaved, trial = null, onFinish }: ReminderStep
                     <Text style={p.h1} translate={false}>
                         {state === 'quiet'
                             // Quiet permission: the reminder is already scheduled.
-                            ? tf('We’ll remind you at {time} to log today.', { '{time}': time })
+                            ? (botName
+                                ? tf('{name} will remind you at {time} to log today.', { '{name}': botName, '{time}': time })
+                                : tf('We’ll remind you at {time} to log today.', { '{time}': time }))
                             // Nothing can be delivered yet, so nothing is scheduled.
-                            : tf('Want a reminder at {time} to log today?', { '{time}': time })}
+                            : (botName
+                                ? tf('Want {name} to remind you at {time} to log today?', { '{name}': botName, '{time}': time })
+                                : tf('Want a reminder at {time} to log today?', { '{time}': time }))}
                     </Text>
                     <Text style={p.body16}>
                         {state === 'quiet'

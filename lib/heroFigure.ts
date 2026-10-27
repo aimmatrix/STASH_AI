@@ -46,6 +46,8 @@ export interface HeroFigurePlan {
     endDate?: string;
     /** Counted bills contribute to the gap, or only protected money does. */
     shortfallCause?: 'bills' | 'protected_money' | null;
+    /** 'vnext': the plan's own figure stays the hero even once a budget is set (its budget step). */
+    flow?: 'vnext' | null;
 }
 
 export function resolveHeroFigure(opts: {
@@ -76,7 +78,9 @@ export function resolveHeroFigure(opts: {
     }
     // A cash/stretch figure with no monthly budget is not a budget envelope.
     // Keep runway > real budget > weekly plan, including a budget spent to zero.
-    if (opts.plan && opts.plan.isPlanAccount !== false && !(Number(data?.monthlyBudget) > 0)) {
+    // A vNext plan is the exception: its budget is a split OF the plan (the budget
+    // step at sign-up), so Home keeps the number the reveal promised.
+    if (opts.plan && opts.plan.isPlanAccount !== false && (opts.plan.flow === 'vnext' || !(Number(data?.monthlyBudget) > 0))) {
         const plan = opts.plan;
         if (plan.status === 'error' || plan.status === 'loading') {
             return { safeToSpend: 0, dailyAllowance: 0, projectedTomorrowAllowance: null, source: 'unavailable' };

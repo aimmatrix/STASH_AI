@@ -20,6 +20,7 @@ import { sanitizeSwipeAnswers } from './swipeCards';
 import { HABIT_CARDS, habitCount } from './swipeV3';
 import { VNEXT_SCREENS, isBillsAnswer, sanitizeBills } from './planBills';
 import { normalizePreferredName, PREFERRED_NAME_MAX } from '../preferredName';
+import { cleanBotName, isFreeShell } from '../stashBot/botNames';
 import { TXN_EXTERNAL_ID_PREFIX } from '../txnIdempotency';
 import type { ScannedTransaction } from '../scanParsing';
 
@@ -111,6 +112,9 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
         parsed.creatorCode = safeCreatorCode(parsed.creatorCode);
         // Optional and cosmetic like the code: clamp or drop, never null the draft.
         parsed.preferredName = safePreferredName(parsed.preferredName);
+        // The sign-up bot (botOnboarding): cosmetic too. A bad value falls back to Bix / Mint.
+        if (parsed.botName !== undefined) parsed.botName = typeof parsed.botName === 'string' ? cleanBotName(parsed.botName) : undefined;
+        if (parsed.botColour !== undefined && !(typeof parsed.botColour === 'string' && isFreeShell(parsed.botColour))) parsed.botColour = undefined;
         if (parsed.buildBudget !== undefined && typeof parsed.buildBudget !== 'boolean') return null;
         if (parsed.categoryBudget !== undefined && !isStarterAmounts(parsed.categoryBudget)) return null;
         if (parsed.budgetText !== undefined && typeof parsed.budgetText !== 'string') return null;

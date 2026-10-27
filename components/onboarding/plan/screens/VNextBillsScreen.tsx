@@ -77,11 +77,23 @@ export interface VNextBillsProps {
     statementAddedLine?: string | null;
     onBack: () => void;
     onNext: () => void;
+    /** botOnboarding: Stash Bot and its line for this step, above the question. */
+    host?: React.ReactNode;
+    /**
+     * botOnboarding: the statement upload leads the screen, as a card titled with the bot's
+     * name ("Let Bix find them from a bank statement"), while nothing is listed yet. It
+     * replaces the separate "Got a bank statement?" step. Already translated.
+     */
+    statementCardTitle?: string | null;
 }
+
+/** The statement step's three promises (VNextStatementScreen), true for the pre-account scan. */
+const STATEMENT_POINTS = ['PDF or CSV from your banking app', 'Your first one is free', 'No bank login needed'] as const;
 
 export function VNextBillsScreen({
     today, endDate, language, currencySymbol, currencyCode, bills, billsAnswer, outcome,
     onChange, onNothingDue, onLater, onPickDue, onFindFromStatement, statementMessage, statementAddedLine, onBack, onNext,
+    host, statementCardTitle,
 }: VNextBillsProps) {
     const money = (n: number) => formatMoney(n, currencySymbol, language);
     const endShort = formatDayMonth(endDate, language);
@@ -138,6 +150,9 @@ export function VNextBillsScreen({
     };
 
     const nothingLabel = tf('Nothing due before {date}', { '{date}': endShort });
+    // The upload card leads only while there is nothing to check yet; after that the
+    // ordinary "Find bills from a statement" row (in the list) does the job.
+    const statementFirst = !!statementCardTitle && !!onFindFromStatement && bills.length === 0 && !nothingDue && !statementAddedLine;
 
     return (
         <VFrame
@@ -151,12 +166,34 @@ export function VNextBillsScreen({
                 </>
             )}
         >
+            {host}
             <View style={p.stack10}>
                 <Text ref={headingRef} accessibilityRole="header" style={vnextStyles.title} translate={false} maxFontSizeMultiplier={1.8}>
                     {tf('What needs paying before {date}?', { '{date}': endShort })}
                 </Text>
                 <Lead>Only what’s still to pay. Anything already gone out is in your balance.</Lead>
             </View>
+
+            {statementFirst ? (
+                <View style={s.statementCard} testID="vnext-statement-card">
+                    <View style={s.statementHead}>
+                        <View style={s.statementTile}>
+                            <FileText size={22} color={accent.light} />
+                        </View>
+                        <Text style={[s.statementTitle, p.rowFill]} translate={false} maxFontSizeMultiplier={1.8}>{statementCardTitle}</Text>
+                    </View>
+                    <View style={s.statementPoints}>
+                        {STATEMENT_POINTS.map((point) => (
+                            <View key={point} style={s.statementPoint}>
+                                <Check size={16} color={accent.light} strokeWidth={2.6} />
+                                <Text style={[s.subtitle, p.rowFill]} maxFontSizeMultiplier={1.8}>{point}</Text>
+                            </View>
+                        ))}
+                    </View>
+                    {statementMessage ? <Text style={s.subtitleAmber} translate={false}>{statementMessage}</Text> : null}
+                    <PlanButton title="Upload a statement" onPress={onFindFromStatement} variant="secondary" labelMaxFontSizeMultiplier={2} />
+                </View>
+            ) : null}
 
             <View style={p.stack12}>
                 {/* One list: each kind is either its bill (tap to edit) or an "Add" row. */}
@@ -233,7 +270,7 @@ export function VNextBillsScreen({
                         ) : null}
 
                         {/* A fifth row, not a loose link: it looks like the rest because it is one. */}
-                        {onFindFromStatement ? (
+                        {onFindFromStatement && !statementFirst ? (
                             <Pressable
                                 style={rowStyleFor(stacked, isRtl)}
                                 onPress={onFindFromStatement}
@@ -470,6 +507,12 @@ function BillEditor({
 }
 
 const s = StyleSheet.create({
+    statementCard: { borderRadius: 22, borderWidth: 1, borderColor: border.accent, backgroundColor: surface.panel, padding: 16, gap: 12 },
+    statementHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+    statementTile: { width: 44, height: 44, borderRadius: 12, backgroundColor: accent.wash, alignItems: 'center', justifyContent: 'center' },
+    statementTitle: { fontSize: 17, lineHeight: 23, fontWeight: '700', color: textToken.primary },
+    statementPoints: { gap: 6 },
+    statementPoint: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     list: { overflow: 'hidden' },
     // Every row carries a top divider; pulling the list up by 1 hides the first one.
     listInner: { marginTop: -1 },

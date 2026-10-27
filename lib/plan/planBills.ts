@@ -513,26 +513,33 @@ export function isBillsAnswer(value: unknown): value is BillsAnswer {
 }
 
 /** The screens a vNext draft can be on. */
-export const VNEXT_SCREENS = ['welcome', 'money', 'date', 'statement', 'payments', 'reveal', 'save'] as const;
+export const VNEXT_SCREENS = ['welcome', 'money', 'date', 'statement', 'payments', 'reveal', 'budget', 'save'] as const;
 
 /**
  * Where Back goes from each vNext screen. The header's Back and Android's
  * hardware Back both use this, so they can never disagree. Welcome has nowhere
  * to go (null): Back there leaves onboarding the way the system would.
  */
-export function vnextBackScreen(screen: PlanScreen): PlanScreen | null {
+export function vnextBackScreen(screen: PlanScreen, skipStatement = false, hasBudget = false): PlanScreen | null {
     switch (screen) {
         case 'money': return 'welcome';
         case 'date': return 'money';
         case 'statement': return 'date';
-        case 'payments': return 'statement';
+        // botOnboarding: the statement upload lives on Bills, so there is no statement step to go back to.
+        case 'payments': return skipStatement ? 'date' : 'statement';
         case 'reveal': return 'payments';
-        case 'save': return 'reveal';
+        case 'budget': return 'reveal';
+        // The budget step only shows when there is money left to split (vnextHasBudgetStep).
+        case 'save': return hasBudget ? 'budget' : 'reveal';
         default: return null;
     }
 }
 
 export const isVNextDraft = (draft: Pick<PlanDraft, 'variant'>) => draft.variant === 'vnext';
+
+/** The budget step sits between the plan and Save only when there is money left to split. */
+export const vnextHasBudgetStep = (outcome: Pick<PlanOutcome, 'kind' | 'left'> | null) =>
+    !!outcome && (outcome.kind === 'positive' || outcome.kind === 'thin') && (outcome.left ?? 0) > 0;
 
 /**
  * Why a vNext draft cannot be saved as it stands, or null. savePlan refuses
