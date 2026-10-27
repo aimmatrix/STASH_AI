@@ -1363,6 +1363,19 @@ describe('How it\'s worked out (vNext sheet)', () => {
         expect(ui.queryByText('Edit bills')).toBeNull();
     });
 
+    it('with no number yet, still offers every edit (balance, bills, date) as a row', () => {
+        const handlers = { onClose: jest.fn(), onEditMoney: jest.fn(), onEditDate: jest.fn(), onEditBills: jest.fn() };
+        const outcome = vnextOutcome(draftOf([rent()], { balanceText: '' }), TODAY);
+        expect(outcome.kind).toBe('missing');
+        const ui = render(<VNextHowSheet visible outcome={outcome} endDate={END} language="en" currencySymbol="£" {...handlers} />);
+        fireEvent.press(ui.getByLabelText('Edit balance'));
+        fireEvent.press(ui.getByLabelText('Edit bills'));
+        fireEvent.press(ui.getByLabelText('Edit date'));
+        expect(handlers.onEditMoney).toHaveBeenCalledTimes(1);
+        expect(handlers.onEditBills).toHaveBeenCalledTimes(1);
+        expect(handlers.onEditDate).toHaveBeenCalledTimes(1);
+    });
+
     it('says the rules in three short notes and closes with one "Got it"', () => {
         const { ui, handlers } = open();
         expect(ui.getByText(/^Spending days run from today/)).toBeTruthy();
