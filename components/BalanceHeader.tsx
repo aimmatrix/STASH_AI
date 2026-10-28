@@ -904,7 +904,9 @@ const BalanceHeaderImpl = ({
             : formatMoney(v, currencyCode as CurrencyCode));
         let template: string;
         let figure: string | null = null;
-        if (lastWeek && !currentAccountWeek && weekly.left > 0) {
+        // Only on the week's first day: a snapshot carried into a later day must not repeat it.
+        const weekFirstDay = weekly.weekDays != null && weekly.weekDays === weekly.daysLeft;
+        if (lastWeek && weekFirstDay && !currentAccountWeek && weekly.left > 0) {
             // Monday: how last week ended, once. Money kept stays in the pool for the weeks ahead.
             template = lastWeek.status === 'kept'
                 ? translateUiString('You kept {amount} last week')

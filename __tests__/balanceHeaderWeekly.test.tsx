@@ -101,6 +101,12 @@ describe('weekly hero', () => {
         expect(over.getByTestId('weekly-daily-average').props.accessibilityLabel).toBe('Last week went £12.50 over');
     });
 
+    it('a Monday line carried into a later day of the week is not shown', () => {
+        // Thursday's week (3 days gone) with a stale lastWeek from Monday.
+        const ui = render(<BalanceHeader {...base} weekly={week(20)} lastWeek={{ status: 'kept', amount: 18 }} />);
+        expect(ui.getByTestId('weekly-daily-average').props.accessibilityLabel).toBe('About £40.00 a day until Sunday');
+    });
+
     it('Monday but already over this week: the over line wins', () => {
         const ui = render(<BalanceHeader {...base} safeToSpend={0} weekly={week(250)} lastWeek={{ status: 'kept', amount: 18 }} />);
         expect(ui.getByTestId('weekly-daily-average').props.accessibilityLabel).toMatch(/^Next week starts at/);
