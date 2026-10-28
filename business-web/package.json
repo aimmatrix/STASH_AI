@@ -7,7 +7,8 @@
     "dev": "vite --port 5317 --strictPort",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 5318 --strictPort",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:isolation": "node --test scripts/isolation.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.93.2",

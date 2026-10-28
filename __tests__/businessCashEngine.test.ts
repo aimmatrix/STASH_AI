@@ -352,5 +352,19 @@ describe('business cash engine', () => {
             const changed = { ...a, obligations: a.obligations.map((o, i) => (i === 0 ? { ...o, amountPence: o.amountPence + 1 } : o)) };
             expect(inputsFingerprint(changed)).not.toBe(inputsFingerprint(a));
         });
+
+        it('reads the same after a database round trip (absent = null = empty) and ignores labels and snapshot ids', () => {
+            const a = barber();
+            const roundTrip = {
+                ...a,
+                balance: { ...a.balance!, id: 'server-generated' },
+                obligations: a.obligations.map((o) => ({ ...o, reserveId: o.reserveId ?? null, duplicateOf: null, distinctFrom: [] as string[] })),
+            };
+            expect(inputsFingerprint(roundTrip)).toBe(inputsFingerprint(a));
+            const relabelled = { ...a, obligations: a.obligations.map((o) => ({ ...o, label: o.label.toUpperCase() })) };
+            expect(inputsFingerprint(relabelled)).toBe(inputsFingerprint(a));
+            const newDate = { ...a, balance: { ...a.balance!, asOf: '2026-10-27' } };
+            expect(inputsFingerprint(newDate)).not.toBe(inputsFingerprint(a));
+        });
     });
 });

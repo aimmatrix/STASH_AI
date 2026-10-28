@@ -29,14 +29,29 @@ function fnv1a(text: string): string {
 export function inputsFingerprint(inputs: BusinessInputs): string {
     // Row order is presentation, not input: sort by id so reordering is not a change.
     const byId = <T extends { id: string }>(rows: T[]) => [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    // Only fields that change a figure, with absent and empty written one way, so a
+    // record read back from the database fingerprints the same as the one saved.
     return fnv1a(
         stableStringify({
             currency: inputs.currency,
-            balance: inputs.balance,
+            balance: inputs.balance ? { amountPence: inputs.balance.amountPence, currency: inputs.balance.currency, asOf: inputs.balance.asOf } : null,
             billsState: inputs.billsState,
-            obligations: byId(inputs.obligations),
+            obligations: byId(inputs.obligations).map((o) => ({
+                id: o.id,
+                direction: o.direction,
+                amountPence: o.amountPence,
+                currency: o.currency,
+                dueDate: o.dueDate,
+                repeat: o.repeat,
+                nature: o.nature,
+                confirmed: o.confirmed,
+                status: o.status,
+                duplicateOf: o.duplicateOf ?? null,
+                distinctFrom: [...(o.distinctFrom ?? [])].sort(),
+                reserveId: o.reserveId ?? null,
+            })),
             reservesState: inputs.reservesState,
-            reserves: byId(inputs.reserves),
+            reserves: byId(inputs.reserves).map((r) => ({ id: r.id, amountPence: r.amountPence, currency: r.currency })),
             bufferPence: inputs.bufferPence,
         }),
     );
