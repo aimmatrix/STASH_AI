@@ -1,6 +1,6 @@
 # Legal wording drafts — free-access pilot, 14 days (held back)
 
-**Status: DRAFT, not on any page.** These paragraphs were written on 23 Oct 2026 for the pilot cohort (updated the same day for 14 days, started automatically on the first Home visit — DECISIONS D15) and are kept
+**Status: new-accounts Terms paragraphs and the Privacy "Free access" paragraph PUBLISHED on stashai.co.uk 27 Oct 2026 (Vercel dpl_HcEKkpVjzUbY3hCtsCJxG9odmCPk), owner-approved, not yet counsel-reviewed; Terms §4 also gained one sentence saying these accounts have no free tier after free access ends. The allowance variant and the "Price tests" paragraph are NOT published (both switches off).** Original status: DRAFT. These paragraphs were written on 23 Oct 2026 for the pilot cohort (updated the same day for 14 days, started automatically on the first Home visit — DECISIONS D15) and are kept
 here, out of `marketing-site/`, so that merging this branch cannot publish them. Before use they need legal review
 (RELEASE-HANDOFF R2). Publish them only together with pilot enrollment, and give each page a new "Last updated" date.
 The legacy "Free trial" and subscription wording on both pages stays as it is.
