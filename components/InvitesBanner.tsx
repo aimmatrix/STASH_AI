@@ -7,7 +7,7 @@
 //      via presentGoalInviteCard() — it never marks them seen itself (that's
 //      the card's job, once it has actually shown/responded to them; see
 //      lib/goalInviteStore.ts's header comment for why the ordering matters).
-//   2. Split bills//   3. Split bills where I'm a participant and the row is < 60 s old (taken
+//   2. Split bills where I'm a participant and the row is < 60 s old (taken
 //      as a proxy for "just invited"; the push notification covers the
 //      real-time case, this banner covers users who missed the push).
 //
