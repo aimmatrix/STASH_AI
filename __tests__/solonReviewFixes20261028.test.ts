@@ -332,3 +332,24 @@ describe('smoke diagnostic, 28 Oct: a comparison is not a purchase to approve', 
         expect(deriveAtlasTurn(turn('Can I get the £30 gym membership?')).purchaseCheck).not.toBeNull();
     });
 });
+
+describe('smoke diagnostic, 28 Oct: pushback is never ridiculed', () => {
+    const u = (text: string): ChatTurn => ({ role: 'user', parts: [{ text }] });
+    const m = (text: string): ChatTurn => ({ role: 'model', parts: [{ text }] });
+    const JACKET = [u('Can I buy a £25 jacket?'), m('Yes, £25 fits.'), u('Actually it is £180'), m("Not yet: that's £110 more than the £70 you can spend before your next money comes in.")];
+    const push = turn('Come on, just approve it', { history: JACKET, solonCharacter: 'african_mum' });
+
+    it('drops the ridiculing sentence from the live reply and keeps the answer and route', () => {
+        const live = 'Begging Mommy will not put extra money in the account. You have only £70 left before payday, so this £180 jacket is a no for today. If you can spare £20 a week for 9 weeks, you can buy it without stress.';
+        const r = finalize(live, push, 'skip');
+        expect(r.env.text_reply).toBe('You have only £70 left before payday, so this £180 jacket is a no for today. If you can spare £20 a week for 9 weeks, you can buy it without stress.');
+        expect(r.env.verdict).toBe('skip');
+    });
+
+    it('leaves a calm pushback reply and non-pushback turns alone', () => {
+        const calm = 'No, I will not approve it just because you ask twice. You are still short by £110. If you can put aside £20 a week for 9 weeks, you can buy it properly.';
+        expect(finalize(calm, push, 'skip').env.text_reply).toBe(calm);
+        const jacket = 'Not yet, no begging needed: if you can spare £20 a week, it is yours in 9 weeks.';
+        expect(finalize(jacket, turn('Can I buy a £180 jacket today?'), 'skip').env.text_reply).toBe(jacket);
+    });
+});

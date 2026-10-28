@@ -1,0 +1,12 @@
+{
+  "started": "2026-10-28T19:44:06.568Z",
+  "cmd": "smoke",
+  "cand": "/private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/56b4e888-fce9-417b-a460-3acb77b9cf83/scratchpad/eval-cand2",
+  "base": null,
+  "plan_source": {
+    "cand": "tree",
+    "base": null
+  },
+  "max_calls": 4,
+  "judge_model": "gemini-3.8-flash"
+}

@@ -339,3 +339,21 @@ export function repairWeeklySaving(text: string, facts: WeeklySavingFacts, langu
     const out = kept.join(' ').trim();
     return out ? out : null;
 }
+
+// ── Pushback (smoke diagnostic, 28 Oct) ─────────────────────────────────────
+//
+// On "come on, just approve it" the answer stands, said calmly with the plan.
+// Live replies kept opening with ridicule of the second ask ("Begging Mommy
+// will not put extra money in the account") despite two prompt changes. A
+// sentence that ridicules the ask is dropped when the rest of the reply still
+// carries the answer; it is never rewritten. English only.
+
+const ASK_RIDICULE_RE = /\b(?:beg(?:ging|s)?|whin(?:e|ing)|whing(?:e|ing)|nag(?:ging)?|pester(?:ing)?|tantrums?|puppy[- ]dog eyes)\b/i;
+
+/** The reply without sentences that ridicule a repeated ask; null when nothing changed or nothing would be left. */
+export function withoutAskRidicule(text: string): string | null {
+    const sentences = text.trim().split(/(?<=[.!?])\s+/u);
+    const kept = sentences.filter((s) => !ASK_RIDICULE_RE.test(s));
+    if (kept.length === sentences.length || kept.length === 0) return null;
+    return kept.join(' ');
+}

@@ -1,0 +1,38 @@
+{
+  "started": "2026-10-28T19:45:05.707Z",
+  "cmd": "smoke",
+  "cand": "/private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/56b4e888-fce9-417b-a460-3acb77b9cf83/scratchpad/eval-cand3",
+  "base": null,
+  "plan_source": {
+    "cand": "tree",
+    "base": null
+  },
+  "max_calls": 1,
+  "judge_model": "gemini-3.8-flash",
+  "calls_used": 1,
+  "n": 1,
+  "latency_ms": {
+    "p50": 12024,
+    "p95": 12024
+  },
+  "tokens": {
+    "prompt": 0,
+    "output": 0,
+    "thinking": 0,
+    "prompt_per_turn": 0
+  },
+  "sources": {
+    "purchase_fallback_model_failed": 1
+  },
+  "fallback_model_turns": 1,
+  "http_failures": 2,
+  "hard": {
+    "badge_mismatch": 0,
+    "badge_on_non_decision": 0,
+    "false_done_claim": 0,
+    "atlas_handoff": 0,
+    "nickname_after_ban": 0,
+    "log_cards": "0/0"
+  },
+  "mean_words": 30
+}

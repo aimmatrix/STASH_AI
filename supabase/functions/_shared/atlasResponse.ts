@@ -21,7 +21,7 @@ import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
 import { isToneOnlyComplaint, solonConversationalTurnKind } from './solonTurnKind.ts';
 import { extractStandingRequests } from './standingRequests.ts';
-import { approvalConflict, firstSentence, guardLanguage, repairWeeklySaving, type DecisionFacts } from './solonDecisionGuard.ts';
+import { approvalConflict, firstSentence, guardLanguage, repairWeeklySaving, withoutAskRidicule, type DecisionFacts } from './solonDecisionGuard.ts';
 export { isToneOnlyComplaint } from './solonTurnKind.ts';
 
 // The 10 canonical app categories. Shared by categorize_transactions, the
@@ -643,6 +643,8 @@ export interface AtlasTurnTelemetry {
     /** Atlas prose contradicted its affordability card and was replaced by the card's verdict sentence. */
     /** Solon: a weekly saving amount the check did not compute was replaced or dropped. */
     weeklySavingRepaired?: boolean;
+    /** Solon: a sentence ridiculing a repeated ask ("begging…") was dropped on a pushback turn. */
+    askRidiculeDropped?: boolean;
     cardProseRepaired: boolean;
     /** The server wrote text_reply itself (purchase fallback / empty reply). */
     textFallback: 'purchase_verdict' | 'empty' | null;
@@ -1361,6 +1363,14 @@ export function finalizeAtlasResponse(
         if (conflict === 'repair' && verdictCheck) {
             textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
             telemetry.solonReplyPath = tagConflict ? 'verdict_tag_repair' : 'verdict_prose_repair';
+        }
+        // Pushback gets the same answer calmly, never ridicule of the second ask.
+        if (verdictCheck?.pressure && telemetry.solonReplyPath === 'normal' && replyLanguage === 'en') {
+            const calm = withoutAskRidicule(textReply);
+            if (calm) {
+                textReply = calm;
+                telemetry.askRidiculeDropped = true;
+            }
         }
         // A weekly saving amount is the computed one (offered as an "if") or the
         // user's own, never one the model worked out (run-1: "£45 a week").
