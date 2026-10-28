@@ -906,9 +906,14 @@ function askText(input: AtlasTurnInput): string {
 function isActionTurn(input: AtlasTurnInput, d: AtlasTurnDerived, rawProposal: unknown, outcome: ProposalOutcome): boolean {
     if (rawProposal != null || outcome.proposal != null || outcome.hintKind != null) return true;
     const ask = askText(input);
+    // "Should I change my food budget?" / "How do I add a goal?" ask for advice or
+    // directions, not a change: "your budget is now £200" there is a fact (review, 28 Oct).
+    if (ADVICE_QUESTION_RE.test(ask)) return false;
     if (ACTION_ASK_RE.test(ask)) return true;
     return d.persona === 'atlas' && SPEND_REPORT_RE.test(ask);
 }
+
+const ADVICE_QUESTION_RE = /^\s*(?:(?:so|ok(?:ay)?|hey|and|but)[,\s]+)?(?:should|shall|how|where|what|why|when|which|is|are|does|do|would|could)\b(?![^?]*\b(?:you|u)\s+(?:log|add|record|delete|remove|change|update|set|make|create)\b)/i;
 
 /**
  * The user asked for something this client has no card for and the reply
@@ -1248,6 +1253,9 @@ export function finalizeAtlasResponse(
     // after "Log £12 for lunch" (or with a card, or a proposal the server dropped)
     // "Done and done. Your lunch is in there." claims a change nothing made; after
     // "I already bought it" on Solon, "Done is done" is only an idiom.
+    // Both personas: a false "it's logged" is wrong from either. Advice and how-to
+    // questions are not action turns (isActionTurn), so "your food budget is now £200,
+    // so I'd leave it" stays (review, 28 Oct).
     const actionTurn = isActionTurn(input, d, rawProposal, outcome);
     const idiomOk = (sentence: string) => !actionTurn && CONVERSATIONAL_DONE_RE.test(sentence);
     telemetry.claimFlag = sentencesOf(rawText).some((s) => !idiomOk(s) && (COMPLETION_CLAIM_RE.test(s) || (actionTurn && STATE_CLAIM_RE.test(s))));
@@ -1258,13 +1266,13 @@ export function finalizeAtlasResponse(
             let changed = false;
             const parts = textReply.split(/(?<=[.!?])\s+/).map((sentence) => {
                 if (isMemoryClaimSentence(sentence)) return sentence;
-                const one = softenClaimWithCard(sentence, true);
+                const one = softenClaimWithCard(sentence, actionTurn);
                 if (one.changed) changed = true;
                 return one.text;
             });
             softened = { text: parts.join(' '), changed };
         } else {
-            softened = softenClaimWithCard(textReply, true);
+            softened = softenClaimWithCard(textReply, actionTurn);
         }
         if (softened.changed) {
             textReply = softened.text;
@@ -1323,9 +1331,12 @@ export function finalizeAtlasResponse(
         // signal of which decision its prose was written for.
         const modelTag = sanitizeSolonVerdict(env.verdict);
         env.verdict = forced ?? modelTag;
+        // Production sends an English-lock directive to English users, so "a directive
+        // is present" never meant "translated" (review, 28 Oct).
+        const englishReply = isEnglishReplyDirective(input.languageDirective);
         // No decision is made without a price: the tag stays null whatever the model wrote.
         if (verdictCheck?.verdict === 'no_price') env.verdict = null;
-        if (d.purchase?.price_uncertain && !input.languageDirective) {
+        if (d.purchase?.price_uncertain && englishReply) {
             textReply = 'How much would the new total be?';
             telemetry.solonReplyPath = 'purchase_total_clarification';
         }
@@ -1336,10 +1347,10 @@ export function finalizeAtlasResponse(
         // not-yet), or a plain "go" under a conditional "wait", means the prose was written
         // for another decision. English replies are judged on their words instead: a
         // mis-tagged "That one is fine" under a computed yes is a good reply, not a conflict.
-        const tagConflict = !!input.languageDirective && forced != null && modelTag != null && telemetry.solonReplyPath === 'normal' && (
+        const tagConflict = !englishReply && forced != null && modelTag != null && telemetry.solonReplyPath === 'normal' && (
             (modelTag === 'go' && forced !== 'go') || (modelTag === 'skip' && forced === 'go'));
         // English only: the opener guard reads English words.
-        const conflict = tagConflict ? 'repair' : forced && verdictCheck && !input.languageDirective && telemetry.solonReplyPath === 'normal' ? openerConflict(textReply, forced) : null;
+        const conflict = tagConflict ? 'repair' : forced && verdictCheck && englishReply && telemetry.solonReplyPath === 'normal' ? openerConflict(textReply, forced) : null;
         if (conflict === 'repair' && verdictCheck) {
             textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
             telemetry.solonReplyPath = tagConflict ? 'verdict_tag_repair' : 'verdict_prose_repair';
@@ -1410,7 +1421,7 @@ export function purchaseFallbackEnvelope(input: AtlasTurnInput): string | null {
     if (!check) return null;
     const env: Record<string, unknown> = {
         type: 'chat',
-        text_reply: d.persona === 'solon' && d.purchase?.price_uncertain
+        text_reply: d.persona === 'solon' && d.purchase?.price_uncertain && isEnglishReplyDirective(input.languageDirective)
             ? 'How much would the new total be?'
             : purchaseVerdictSentence(check, input.currencyCode ?? check.currency, { persona: d.persona, language: input.replyLanguage }),
         action_proposal: null,

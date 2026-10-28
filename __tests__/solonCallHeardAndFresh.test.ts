@@ -59,9 +59,10 @@ describe('call context freshness', () => {
     });
 
     it('a failed rebuild never replaces a complete snapshot', () => {
-        const good = { wallet_balance: 100 } as { wallet_balance: number; data_incomplete?: boolean };
-        const failed = { wallet_balance: 0, data_incomplete: true };
-        const fresh = { wallet_balance: 88 };
+        type Ctx = { wallet_balance: number; data_incomplete?: boolean };
+        const good: Ctx = { wallet_balance: 100 };
+        const failed: Ctx = { wallet_balance: 0, data_incomplete: true };
+        const fresh: Ctx = { wallet_balance: 88 };
         expect(pickCallContext(good, failed)).toBe(good);
         expect(pickCallContext(good, fresh)).toBe(fresh);
         expect(pickCallContext(failed, failed)).toBe(failed);
@@ -76,6 +77,13 @@ describe('call screen wiring', () => {
         const handler = src.slice(src.indexOf('const handleTapInterrupt'), src.indexOf('const handleAvatarPoked'));
         expect(handler.indexOf('markReplyInterrupted(')).toBeGreaterThan(-1);
         expect(handler.indexOf('markReplyInterrupted(')).toBeLessThan(handler.indexOf('stopVoicePlayback()'));
+    });
+
+    it('clears the heard record at playback end, not when the first chunk starts (the TTS promise resolves at chunk 0)', () => {
+        const speakTurn = src.slice(src.indexOf('const speakTurn = useCallback'), src.indexOf('const processTurn'));
+        expect(speakTurn).not.toMatch(/finally\s*\{[^}]*replyHeardRef\.current = null/);
+        const onEnd = src.slice(src.indexOf('const onEnd = () => {'), src.indexOf('playbackEndUnsubRef.current = subscribeVoicePlaybackEnd(onEnd)'));
+        expect(onEnd).toContain('if (opts.trackHeard) replyHeardRef.current = null;');
     });
 
     it('records heard chunks only for brain replies, and refreshes context without awaiting it', () => {

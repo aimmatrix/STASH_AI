@@ -744,6 +744,8 @@ export default function SolonCall() {
         const onEnd = () => {
             if (ended) return;
             ended = true;
+            // The reply finished, or a cut-in already recorded what was heard.
+            if (opts.trackHeard) replyHeardRef.current = null;
             if (!opts.checkingFinances) setCheckingFinances(false);
             clearPlaybackEndSub();
             void cancelListening()
@@ -878,10 +880,13 @@ export default function SolonCall() {
         if (feeling?.cue) cueAvatar(feeling.cue);
         replyHeardRef.current = isGreeting ? null : [];
         try {
+            // Resolves when the FIRST chunk starts, not at the end: the record is
+            // cleared by speakText's playback-end handler (natural end or cut-in).
             await speakText(turn.transcript_out, { replyLanguage: turn.reply_language, isGreeting, resumeListeningOnEnd: true, mood: feeling?.mood, trackHeard: !isGreeting });
-        } finally {
-            // Played to the end (or cut in, already recorded): nothing left to mark.
+        } catch (error) {
+            // Nothing played: no reply is being heard.
             replyHeardRef.current = null;
+            throw error;
         }
     }, [appendUserEntry, attachSolonReply, cueAvatar, speakText]);
 

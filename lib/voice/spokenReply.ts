@@ -71,7 +71,9 @@ function withoutWordRuns(text: string): string {
 /** A letter held past what a word needs: lower-case from three (not "www"), any other letter from four. */
 function withoutStretchedLetters(text: string): string {
     return text
-        .replace(/(\p{Ll})\1{2,}/gu, (m, letter: string) => (letter === 'w' ? m : letter + letter))
+        // A triple only at a word's end ("sooo", "yesss"): mid-word it is real spelling (Schifffahrt, Kaffeeersatz).
+        .replace(/(\p{Ll})\1{2,}(?!\p{L})/gu, (m, letter: string) => (letter === 'w' ? m : letter + letter))
+        .replace(/(\p{Ll})\1{3,}/gu, (m, letter: string) => (letter === 'w' ? m : letter + letter))
         .replace(/(\p{L})\1{3,}/gu, '$1$1');
 }
 

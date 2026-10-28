@@ -288,3 +288,57 @@ describe('one purchase policy, and help instead of repeated refusals (audit find
         expect(prompt({ solonCharacter: 'gen_z_bestie' })).toContain('HARDSHIP OVERRIDES THE ACT');
     });
 });
+
+// Independent review of this branch, 28 Oct: production always sends a language
+// directive (an English lock for English users), the TTS promise resolves at the
+// first chunk, Atlas's claim guards must stay main's, and a lifted nickname can be
+// banned again. Each case here failed before its fix.
+describe('review fixes', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { ENGLISH_ONLY_DIRECTIVE } = require('../supabase/functions/_shared/language');
+    const en = (extra: Partial<AtlasTurnInput> = {}): AtlasTurnInput => ({ ...base, languageDirective: ENGLISH_ONLY_DIRECTIVE, replyLanguage: 'en', ...extra });
+
+    it('an English user with the production English lock gets the English opener check, not the translated tag repair', () => {
+        const { env, telemetry } = finalize(en(), { text_reply: 'Yes, go for it.', verdict: 'skip' });
+        expect(env.verdict).toBe('skip');
+        expect(env.text_reply).toMatch(/^Not yet/);
+        expect(telemetry.solonReplyPath).toBe('verdict_prose_repair');
+    });
+
+    it('a qualified approval mis-tagged "go" under a computed wait is kept for an English user', () => {
+        const input = en({ userMessage: 'Can I buy a £15 lunch today?' });
+        expect(deriveAtlasTurn(input).purchaseCheck?.verdict).toBe('yes_if');
+        const text = "Yes, if you keep the next few days light: £15 is more than today's £10.";
+        const { env, telemetry } = finalize(input, { text_reply: text, verdict: 'go' });
+        expect(env.text_reply).toBe(text);
+        expect(telemetry.solonReplyPath).toBe('normal');
+    });
+
+    it('advice that states a budget is not rewritten on Atlas either (claim guards skip advice questions)', () => {
+        const atlas = en({ persona: 'atlas', userMessage: 'should I change my food budget?' });
+        const text = "Your food budget is now £200 and you've spent £180, so I'd leave it.";
+        const { env } = finalize(atlas, { text_reply: text, verdict: null });
+        // Kept whole; main's own manual-directions note may follow it.
+        expect(env.text_reply.startsWith(text)).toBe(true);
+    });
+
+    it('Solon treats a how-to or should-I question as advice, but "can you log" as an action', () => {
+        const advice = finalize(en({ userMessage: 'should I change my food budget?' }), { text_reply: "Your food budget is £200 and you've spent £180, so I'd leave it.", verdict: null });
+        expect(advice.env.text_reply).toContain('£200');
+        const action = finalize(en({ userMessage: 'Can you log £12 for lunch?' }), { text_reply: 'Your lunch is in there now.', verdict: null });
+        expect(action.env.text_reply).not.toMatch(/in there now/);
+    });
+
+    it('a nickname allowed by name can be banned again', () => {
+        const requests = extractStandingRequests([user('No nicknames.'), model('ok'), user('You can call me bestie again.'), model('ok'), user("Actually, don't call me bestie.")]);
+        expect(hasAddressBan(requests)).toBe(true);
+        expect(allowedAddressTerms(requests)).toEqual([]);
+        expect(stripAddressTermsFromReply('Bestie, that fits.', true, allowedAddressTerms(requests))).toBe('That fits.');
+    });
+
+    it('a lift retires a specific ban sitting beside a blanket one in the same sentence', () => {
+        const requests = extractStandingRequests([user("No nicknames and don't call me bestie."), model('ok'), user('You can call me bestie again.')]);
+        expect(requests.join(' ')).not.toMatch(/don't call me bestie/i);
+        expect(allowedAddressTerms(requests)).toEqual(['bestie']);
+    });
+});

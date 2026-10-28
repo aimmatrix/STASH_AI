@@ -297,13 +297,14 @@ function applyLift(found: StoredRequest[], lift: Lift): StoredRequest[] {
     for (const req of found) {
         if (lift.kind === 'address' && lift.term != null && req.clauses.some(excepts)) {
             const term = lift.term;
-            const clauses = req.clauses.map((c) => {
+            const clauses = req.clauses.filter((c) => !retires(c)).map((c) => {
                 if (!excepts(c) || c.allowed?.includes(term)) return c;
                 const allowed = [...(c.allowed ?? []), term];
                 const base = c.text.replace(EXCEPT_TAIL_RE, '').replace(/[.!?]+$/, '');
                 return { ...c, allowed, text: `${base} except ${allowed.join(' or ')}` };
             });
-            next.push({ text: remainingText(clauses), clauses });
+            // "No nicknames and don't call me bestie" + "call me bestie again": the bestie clause goes too.
+            if (clauses.length > 0) next.push({ text: remainingText(clauses), clauses });
             continue;
         }
         const kept = req.clauses.filter((c) => !retires(c));
@@ -392,8 +393,13 @@ function isAddressBan(request: string): boolean {
  * bestie"), normalised. The reply strip keeps these and removes the rest.
  */
 export function allowedAddressTerms(requests: string[]): string[] {
+    // Oldest first: a later "don't call me bestie" takes bestie back off the list (review, 28 Oct).
     const out = new Set<string>();
-    for (const r of requests) if (isAddressBan(r)) for (const t of allowedIn(r)) out.add(t);
+    for (const r of requests) {
+        if (!isAddressBan(r)) continue;
+        for (const t of allowedIn(r)) out.add(t);
+        for (const t of bannedTerms(r) ?? []) out.delete(t);
+    }
     return [...out];
 }
 
