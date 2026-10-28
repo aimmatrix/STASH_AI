@@ -37,7 +37,8 @@ await clickText('Save decision');
 (await text()).includes('Saved.') ? step('decision saved') : fail('save failed');
 await clickText('See saved decisions');
 let t = await text();
-t.includes('New chair') && !t.includes('Outdated') ? step('decision listed, not outdated') : fail('decision list wrong');
+// The demo starts with two saved decisions; "Shop sign repaint" was checked against older figures, so only it is outdated.
+t.includes('New chair') && t.includes('Shop sign repaint') && (t.match(/Outdated/g) ?? []).length === 1 ? step('decision listed, not outdated; only the older seeded one is') : fail('decision list wrong');
 if (OUT) await page.screenshot({ path: `${OUT}/decisions-${W}.png`, fullPage: true });
 
 await page.goto(`${BASE}/b/demo-barber/afford?label=Owner%20withdrawal&amount=2800&date=${plus(9)}`, { waitUntil: 'networkidle0' });
@@ -68,7 +69,7 @@ await new Promise((r) => setTimeout(r, 300));
 
 await page.goto(`${BASE}/b/demo-barber/decisions`, { waitUntil: 'networkidle0' });
 t = await text();
-(t.match(/Outdated/g) ?? []).length === 2 ? step('both saved decisions now marked outdated') : fail('outdated marking wrong: ' + (t.match(/Outdated/g) ?? []).length);
+(t.match(/Outdated/g) ?? []).length === 4 ? step('all four saved decisions (two seeded, two saved here) now marked outdated') : fail('outdated marking wrong: ' + (t.match(/Outdated/g) ?? []).length);
 if (OUT) await page.screenshot({ path: `${OUT}/decisions-outdated-${W}.png`, fullPage: true });
 await page.evaluate(() => document.querySelectorAll('a.navrow')[0].click());
 await new Promise((r) => setTimeout(r, 300));

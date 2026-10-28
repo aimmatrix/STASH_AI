@@ -1,9 +1,10 @@
 import { useMemo } from 'react';
-import { forecastCash, forecastToCsv, recordsToCsv } from '@business';
+import { forecastCash, forecastToCsv, moneyRecordsToCsv, recordsToCsv } from '@business';
 import { useWorkspace } from '../workspace';
 import { ErrorView, Loading } from '../components/States';
 import { TopBar } from '../components/TopBar';
 import { todayKey } from '../dates';
+import { Link } from '../router';
 import { NotFound } from './NotFound';
 
 /** Make the file in the browser and hand it to the viewer; nothing is sent anywhere. */
@@ -40,6 +41,7 @@ export function Export({ businessId }: { businessId: string }) {
             `${name}-records-${today}.csv`,
             recordsToCsv({ tradingName: business.tradingName, entityType: business.entityType, exportedOn: today, inputs: ws.inputs, decisions: ws.decisions, reviews: ws.reviews }),
         );
+    const money = () => download(`${name}-money-in-and-out-${today}.csv`, moneyRecordsToCsv(ws.records));
     const days = () => forecast?.status === 'complete' && download(`${name}-30-day-forecast-${today}.csv`, forecastToCsv(forecast));
 
     return (
@@ -50,13 +52,31 @@ export function Export({ businessId }: { businessId: string }) {
                     <h1>Export for your accountant</h1>
                     <p className="muted">Spreadsheet files (CSV) that open in Excel, Numbers or Google Sheets.</p>
                 </div>
+                <section className="card stack" aria-labelledby="pack-h">
+                    <h2 id="pack-h">Accountant pack</h2>
+                    <p className="muted">One page with your business details, cash position, the last three months, costs by category, invoices and upcoming bills. Print it or save it as a PDF.</p>
+                    <Link className="btn btn-primary" to={`${base}/pack`}>
+                        Open the accountant pack
+                    </Link>
+                </section>
+                <section className="card stack" aria-labelledby="money-h">
+                    <h2 id="money-h">Money in and out</h2>
+                    <p className="muted">Every money record: date, description, amount, category, and whether it was cash.</p>
+                    {ws.records.length > 0 ? (
+                        <button className="btn btn-outline" onClick={money}>
+                            Download money in and out
+                        </button>
+                    ) : (
+                        <p className="notice">No money records yet.</p>
+                    )}
+                </section>
                 <section className="card stack" aria-labelledby="rec-h">
                     <h2 id="rec-h">Your records</h2>
                     <p className="muted">
                         Your balance, bills, money coming in, money set aside and buffer, including items marked paid, plus saved decisions and weekly reviews. Each row
                         says whether Stash counted it.
                     </p>
-                    <button className="btn btn-primary" onClick={records}>
+                    <button className="btn btn-outline" onClick={records}>
                         Download records
                     </button>
                 </section>

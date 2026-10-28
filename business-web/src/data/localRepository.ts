@@ -1,20 +1,24 @@
-import type { BusinessInputs } from '@business';
+import type { BusinessInputs, MoneyRecord } from '@business';
 import { newId } from '../ids';
 import { todayKey } from '../dates';
-import { DEMO_BUSINESS_ID, demoBusiness, demoInputs } from './seed';
-import { emptyInputs, type Business, type BusinessRepository, type Decision, type EntityType, type WeeklyReview } from './types';
+import { DEMO_SEED_VERSION, demoStore, isDemoBusinessId } from './seed';
+import { emptyInputs, type Business, type BusinessPatch, type BusinessRepository, type Decision, type EntityType, type WeeklyReview } from './types';
 
 /**
  * Browser-storage adapter: the overnight default when no Supabase stack is
  * configured (brief, "Overnight run"). Everything is namespaced by user id so
  * two people on one browser never see each other's business.
  */
-interface Store {
+export interface Store {
     businesses: Business[];
     inputs: Record<string, BusinessInputs>;
     decisions: Record<string, Decision[]>;
     /** Added after the first slice; older stores in the browser have none. */
     reviews?: Record<string, WeeklyReview[]>;
+    records?: Record<string, MoneyRecord[]>;
+    /** Demo only: which seed built this store and on which day, so a newer seed or a new day replaces it. */
+    seedVersion?: number;
+    seededOn?: string;
 }
 
 const PREFIX = 'stash-business:v1:';
@@ -49,16 +53,17 @@ export class LocalRepository implements BusinessRepository {
     readonly mode = 'browser' as const;
     constructor(private readonly userId: string) {}
 
-    /** The demo user always has the seeded barber, re-dated to today. */
+    /**
+     * The demo user always has the seeded businesses, dated from today. Changes
+     * last for the day; a new day (or a newer seed) starts the demo again, so
+     * its balance is never stale.
+     */
     static demo(): LocalRepository {
         const repo = new LocalRepository('demo');
         const store = read('demo');
-        if (!store.businesses.some((b) => b.id === DEMO_BUSINESS_ID)) {
-            store.businesses = [demoBusiness(new Date().toISOString())];
-            store.inputs[DEMO_BUSINESS_ID] = demoInputs(todayKey());
-            store.decisions[DEMO_BUSINESS_ID] = [];
-            write('demo', store);
-        }
+        const today = todayKey();
+        const fresh = store.seedVersion === DEMO_SEED_VERSION && store.seededOn === today && store.businesses.some((b) => isDemoBusinessId(b.id));
+        if (!fresh) write('demo', demoStore(today, new Date()));
         return repo;
     }
 
@@ -121,5 +126,41 @@ export class LocalRepository implements BusinessRepository {
         store.reviews = { ...store.reviews, [review.businessId]: [...(store.reviews?.[review.businessId] ?? []), saved] };
         write(this.userId, store);
         return saved;
+    }
+
+    async updateBusiness(id: string, patch: BusinessPatch): Promise<Business> {
+        const store = read(this.userId);
+        const i = store.businesses.findIndex((b) => b.id === id);
+        if (i < 0) throw new Error('Business not found');
+        store.businesses[i] = { ...store.businesses[i], ...patch };
+        write(this.userId, store);
+        return store.businesses[i];
+    }
+
+    private records(store: Store, businessId: string): MoneyRecord[] {
+        if (!store.businesses.some((b) => b.id === businessId)) throw new Error('Business not found');
+        return store.records?.[businessId] ?? [];
+    }
+
+    async listRecords(businessId: string): Promise<MoneyRecord[]> {
+        return [...this.records(read(this.userId), businessId)].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    }
+
+    async addRecords(businessId: string, records: MoneyRecord[]): Promise<void> {
+        const store = read(this.userId);
+        store.records = { ...store.records, [businessId]: [...this.records(store, businessId), ...records] };
+        write(this.userId, store);
+    }
+
+    async updateRecord(businessId: string, record: MoneyRecord): Promise<void> {
+        const store = read(this.userId);
+        store.records = { ...store.records, [businessId]: this.records(store, businessId).map((r) => (r.id === record.id ? record : r)) };
+        write(this.userId, store);
+    }
+
+    async deleteRecord(businessId: string, recordId: string): Promise<void> {
+        const store = read(this.userId);
+        store.records = { ...store.records, [businessId]: this.records(store, businessId).filter((r) => r.id !== recordId) };
+        write(this.userId, store);
     }
 }

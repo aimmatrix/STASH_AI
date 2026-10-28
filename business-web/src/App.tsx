@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { createAuth, type AuthAdapter } from './auth';
 import { LocalRepository } from './data/localRepository';
-import { DEMO_BUSINESS_ID } from './data/seed';
+import { DEMO_BUSINESS_ID, DEMO_STUDIO_ID, isDemoBusinessId } from './data/seed';
 import type { Business, Session } from './data/types';
 import { matchPath, navigate, useLocation } from './router';
+import { AddRecords } from './screens/AddRecords';
 import { Afford } from './screens/Afford';
+import { Costs } from './screens/Costs';
+import { Details } from './screens/Details';
+import { InvoiceDetail, Invoices } from './screens/Invoices';
+import { Pack } from './screens/Pack';
+import { Records } from './screens/Records';
 import { DecisionDetail, Decisions } from './screens/Decisions';
 import { Explanation } from './screens/Explanation';
 import { Export } from './screens/Export';
@@ -27,6 +33,12 @@ export function BusinessRoutes({ pathname }: { pathname: string }) {
         ['/b/:id/explain', (id) => <Explanation businessId={id} />],
         ['/b/:id/decisions', (id) => <Decisions businessId={id} />],
         ['/b/:id/export', (id) => <Export businessId={id} />],
+        ['/b/:id/pack', (id) => <Pack businessId={id} />],
+        ['/b/:id/records', (id) => <Records businessId={id} />],
+        ['/b/:id/records/add', (id) => <AddRecords businessId={id} />],
+        ['/b/:id/costs', (id) => <Costs businessId={id} />],
+        ['/b/:id/invoices', (id) => <Invoices businessId={id} />],
+        ['/b/:id/details', (id) => <Details businessId={id} />],
     ];
     for (const [pattern, render] of routes) {
         const m = matchPath(pattern, pathname);
@@ -34,6 +46,8 @@ export function BusinessRoutes({ pathname }: { pathname: string }) {
     }
     const detail = matchPath('/b/:id/decisions/:decisionId', pathname);
     if (detail) return <DecisionDetail businessId={detail.id} decisionId={detail.decisionId} />;
+    const invoice = matchPath('/b/:id/invoices/:invoiceId', pathname);
+    if (invoice) return <InvoiceDetail businessId={invoice.id} invoiceId={invoice.invoiceId} />;
     return <NotFound />;
 }
 
@@ -42,7 +56,7 @@ function Redirect({ to }: { to: string }) {
     return null;
 }
 
-/** The seeded barber: no sign-in, browser storage only. */
+/** The seeded demo businesses: no sign-in, browser storage only. */
 function DemoShell({ pathname }: { pathname: string }) {
     const value = useMemo<AppContextValue>(
         () => ({
@@ -153,7 +167,8 @@ export function App() {
     const { pathname, search } = useLocation();
     useFocusHeadingOnNavigate(pathname);
     if (pathname === '/demo') return <Redirect to={`/b/${DEMO_BUSINESS_ID}`} />;
-    if (pathname.startsWith(`/b/${DEMO_BUSINESS_ID}`)) return <DemoShell pathname={pathname} />;
+    if (pathname === '/demo/studio') return <Redirect to={`/b/${DEMO_STUDIO_ID}`} />;
+    if (isDemoBusinessId(pathname.split('/')[2] ?? '')) return <DemoShell pathname={pathname} />;
     const qs = search.toString();
     return <AccountApp pathname={pathname} search={qs ? `?${qs}` : ''} />;
 }

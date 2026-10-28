@@ -26,6 +26,12 @@ import { NotFound } from './NotFound';
 
 const PLACE_PATH: Record<ActionPlace, string> = { setup: 'setup', decisions: 'decisions', afford: 'afford' };
 
+/** An overdue customer payment that has an invoice is chased from its invoice, where the reminder is. */
+function actionPath(b: { nextAction: { kind: string; place: ActionPlace } }, overdueInvoiceId: string | null): string {
+    if (b.nextAction.kind === 'chase_overdue' && overdueInvoiceId) return `invoices/${overdueInvoiceId}`;
+    return PLACE_PATH[b.nextAction.place];
+}
+
 function DayBlock({ d, id }: { d: DayRow; id?: string }) {
     return (
         <div className={`day ${d.headroomPence < 0 ? 'is-short' : ''}`} id={id}>
@@ -96,6 +102,8 @@ export function Plan({ businessId }: { businessId: string }) {
     const weekOut = week.reduce((s, d) => s + d.paymentsPence, 0);
     const weekIn = week.reduce((s, d) => s + d.receiptsPence, 0);
     const stepIsCheck = b.nextAction.kind === 'check_purchase';
+    const overdueIds = new Set(result.status === 'complete' ? result.overdueReceipts.map((i) => i.id) : []);
+    const overdueInvoiceId = ws.inputs.obligations.find((o) => o.invoice && overdueIds.has(o.id))?.id ?? null;
 
     const record = async (outcome: ReviewOutcome) => {
         setSaveState({ status: 'saving' });
@@ -152,8 +160,8 @@ export function Plan({ businessId }: { businessId: string }) {
                     <p className="meta">Your next step</p>
                     <h2 id="step-h">{step.title}</h2>
                     <p className="muted">{step.why}</p>
-                    <Link className={`btn ${b.reviewDue ? 'btn-outline' : 'btn-primary'}`} style={{ marginTop: 12 }} to={`${base}/${PLACE_PATH[b.nextAction.place]}`}>
-                        {step.go}
+                    <Link className={`btn ${b.reviewDue ? 'btn-outline' : 'btn-primary'}`} style={{ marginTop: 12 }} to={`${base}/${actionPath(b, overdueInvoiceId)}`}>
+                        {overdueInvoiceId && b.nextAction.kind === 'chase_overdue' ? 'Review payment reminder' : step.go}
                     </Link>
                 </section>
 

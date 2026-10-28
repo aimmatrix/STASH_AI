@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { formatDayKey, forecastCash, relativeDays } from '@business';
+import { formatDayKey, formatPence, forecastCash, invoiceSummary, recentActivity, relativeDays } from '@business';
 import { useApp, useWorkspace } from '../workspace';
 import { HeadroomChart } from '../components/HeadroomChart';
 import { Money } from '../components/Money';
@@ -63,6 +63,8 @@ export function Overview({ businessId }: { businessId: string }) {
     const short = f.firstShortfall;
     const unconfirmedTotal = f.unconfirmedReceipts.reduce((s, r) => s + r.amountPence, 0);
     const reserveLabel = ws.inputs.reserves.length === 1 ? ws.inputs.reserves[0].label : 'Reserves';
+    const invoices = invoiceSummary(ws.inputs.obligations, today);
+    const activity = recentActivity(ws.records, today);
     const outdated = ws.decisions.filter((d) => d.inputsFingerprint !== f.inputsFingerprint || d.calcVersion !== f.calcVersion).length;
 
     return (
@@ -107,7 +109,7 @@ export function Overview({ businessId }: { businessId: string }) {
                             {f.receiptsPence > 0 && (
                                 <div className="row"><span className="k">Confirmed money coming in</span><span className="v"><Money pence={f.receiptsPence} /></span></div>
                             )}
-                            <div className="row"><span className="k">Bills due in 30 days</span><span className="v"><Money pence={-f.commitmentsFromCashPence} /></span></div>
+                            <div className="row"><span className="k">{ws.inputs.obligations.some((o) => o.nature === 'owner_money' && o.direction === 'payment' && o.status === 'expected') ? 'Bills and owner pay, 30 days' : 'Bills due in 30 days'}</span><span className="v"><Money pence={-f.commitmentsFromCashPence} /></span></div>
                             <div className="row"><span className="k">{reserveLabel}</span><span className="v"><Money pence={-f.reservePence} /></span></div>
                             <div className="row"><span className="k">Buffer</span><span className="v"><Money pence={-f.bufferPence} /></span></div>
                             <div className="row total">
@@ -136,18 +138,11 @@ export function Overview({ businessId }: { businessId: string }) {
                     <Link className="btn btn-primary" to={short ? `${base}/plan#short` : `${base}/plan`}>
                         {short ? 'Review the shortfall' : "Review this week's plan"}
                     </Link>
-                    <nav className="navrows" aria-label="More">
+                    <nav className="navrows" aria-label="Decide">
                         <Link className="navrow" to={`${base}/afford`}>
                             <span className="t">
                                 Can the business afford this?
                                 <small>Check a purchase or withdrawal against every day</small>
-                            </span>
-                            <span className="chev" aria-hidden="true">›</span>
-                        </Link>
-                        <Link className="navrow" to={`${base}/setup`}>
-                            <span className="t">
-                                Money setup
-                                <small>Balance, bills, money coming in, reserve, buffer</small>
                             </span>
                             <span className="chev" aria-hidden="true">›</span>
                         </Link>
@@ -160,14 +155,49 @@ export function Overview({ businessId }: { businessId: string }) {
                             </span>
                             <span className="chev" aria-hidden="true">›</span>
                         </Link>
+                    </nav>
+                    <nav className="navrows" aria-label="Records">
+                        <Link className="navrow" to={`${base}/invoices`}>
+                            <span className="t">
+                                Invoices
+                                <small className={invoices.overdueCount ? 'bad' : undefined}>
+                                    {invoices.openCount === 0
+                                        ? 'Money customers owe you'
+                                        : `${formatPence(invoices.owedPence)} owed${invoices.overdueCount ? `, ${formatPence(invoices.overduePence)} overdue` : ''}`}
+                                </small>
+                            </span>
+                            <span className="chev" aria-hidden="true">›</span>
+                        </Link>
+                        <Link className="navrow" to={`${base}/records`}>
+                            <span className="t">
+                                Money in and out
+                                <small>
+                                    {activity.count === 0
+                                        ? 'Add a bank screenshot or statement'
+                                        : `Last 30 days: ${formatPence(activity.inPence)} in, ${formatPence(activity.outPence)} out`}
+                                </small>
+                            </span>
+                            <span className="chev" aria-hidden="true">›</span>
+                        </Link>
+                        <Link className="navrow" to={`${base}/setup`}>
+                            <span className="t">
+                                Money setup
+                                <small>Balance, bills, money coming in, reserve, buffer</small>
+                            </span>
+                            <span className="chev" aria-hidden="true">›</span>
+                        </Link>
                         <Link className="navrow" to={`${base}/export`}>
                             <span className="t">
                                 Export for your accountant
-                                <small>Your records and forecast as spreadsheets</small>
+                                <small>A printable pack and spreadsheets</small>
                             </span>
                             <span className="chev" aria-hidden="true">›</span>
                         </Link>
                     </nav>
+                    <p className="meta foot">
+                        <Link to={`${base}/details`}>Business details</Link>
+                        {business.access && <> · Founding access until {formatDayKey(business.access.includedUntil, { year: true })}</>}
+                    </p>
                 </div>
             </div>
         </div>

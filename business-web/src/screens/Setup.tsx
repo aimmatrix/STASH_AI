@@ -149,6 +149,16 @@ function AddItem({ direction, reserves, today, initial, onAdd, onCancel, onMarkP
                     </select>
                 </div>
             )}
+            {bill && (
+                <label className="check">
+                    <input type="checkbox" checked={nature === 'owner_money'} onChange={(e) => setNature(e.target.checked ? 'owner_money' : 'trading')} />
+                    <span>
+                        This is paying myself
+                        <br />
+                        <small className="meta">Owner pay, drawings or a dividend. Counted like a bill, shown as owner pay.</small>
+                    </span>
+                </label>
+            )}
             {!bill && (
                 <>
                     <label className="check">
@@ -204,6 +214,8 @@ function describeItem(o: Obligation, reserves: BusinessInputs['reserves']): stri
     const parts = [formatPence(o.amountPence), formatDayKey(o.dueDate)];
     if (o.repeat === 'monthly') parts.push('every month');
     if (o.reserveId) parts.push(`from ${reserves.find((r) => r.id === o.reserveId)?.label ?? 'reserve'}`);
+    if (o.direction === 'payment' && o.nature === 'owner_money') parts.push('owner pay');
+    if (o.invoice) parts.push(`invoice ${o.invoice.number}`);
     if (o.direction === 'receipt') {
         if (o.nature === 'internal_transfer') parts.push('between your accounts, not counted');
         else if (o.nature === 'owner_money') parts.push('owner money');
