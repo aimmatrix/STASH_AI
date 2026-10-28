@@ -4,6 +4,9 @@ import { LocalRepository } from './data/localRepository';
 import { DEMO_BUSINESS_ID } from './data/seed';
 import { matchPath, navigate, useLocation } from './router';
 import { Afford } from './screens/Afford';
+import { DecisionDetail, Decisions } from './screens/Decisions';
+import { Explanation } from './screens/Explanation';
+import { Setup } from './screens/Setup';
 import { NotFound } from './screens/NotFound';
 import { Overview } from './screens/Overview';
 import { Plan } from './screens/Plan';
@@ -14,11 +17,16 @@ export function BusinessRoutes({ pathname }: { pathname: string }) {
         ['/b/:id', (id) => <Overview businessId={id} />],
         ['/b/:id/plan', (id) => <Plan businessId={id} />],
         ['/b/:id/afford', (id) => <Afford businessId={id} />],
+        ['/b/:id/setup', (id) => <Setup businessId={id} />],
+        ['/b/:id/explain', (id) => <Explanation businessId={id} />],
+        ['/b/:id/decisions', (id) => <Decisions businessId={id} />],
     ];
     for (const [pattern, render] of routes) {
         const m = matchPath(pattern, pathname);
         if (m) return render(m.id);
     }
+    const detail = matchPath('/b/:id/decisions/:decisionId', pathname);
+    if (detail) return <DecisionDetail businessId={detail.id} decisionId={detail.decisionId} />;
     return <NotFound />;
 }
 
