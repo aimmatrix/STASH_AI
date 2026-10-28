@@ -169,8 +169,9 @@ today:
    candidate keeps #128 ("anyone with recap normalises to plain Solon on both
    client and server"), so a deploy moves those users to Solon. I did not
    count them (no database reads in scope). I recommend keeping #128.
-2. **`smallTalkFallbackEnvelope`** (live `atlasResponse.ts` lines 1417–1449
-   and the `?? smallTalkFallbackEnvelope(atlasTurn)` call in `index.ts`).
+2. **`smallTalkFallbackEnvelope`** (live `atlasResponse.ts` lines 1417–1449,
+   its import on line 14, and the `?? smallTalkFallbackEnvelope(atlasTurn)`
+   call on live `index.ts` line 2697).
    It never runs in production (see above), so it is not required behaviour
    and was not ported. Porting it as written would be dead code. Porting it
    with `isEnglishReplyDirective` would be a new behaviour: on a model
