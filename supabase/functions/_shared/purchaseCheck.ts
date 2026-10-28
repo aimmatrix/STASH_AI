@@ -2219,6 +2219,11 @@ function walletAmounts(text: string, wallet: string): Array<{ value: number; sta
         .map(c => ({ value: c.value, start: c.start, end: c.end, marked: c.marked }));
 }
 
+/** Every money amount in `text` read in the wallet currency, with where it sits, in order. */
+export function amountSpansInText(text: string, currencyCode: string): { value: number; start: number; end: number }[] {
+    return walletAmounts(String(text ?? ''), normalizeWallet(currencyCode)).map(({ value, start, end }) => ({ value, start, end }));
+}
+
 /** Every money amount in `text` read in the wallet currency, in order (no clause filters). */
 export function amountsInText(text: string, currencyCode: string): number[] {
     return walletAmounts(String(text ?? ''), normalizeWallet(currencyCode)).map(a => a.value);

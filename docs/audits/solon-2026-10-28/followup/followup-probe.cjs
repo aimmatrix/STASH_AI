@@ -1,0 +1,13 @@
+const fs=require('fs');
+const root=process.env.SOLON_WT||'/Users/ammad/Downloads/Projects/stash-wt-solon-audit';
+const ts=require(root+'/node_modules/typescript');
+require.extensions['.ts']=(mod,file)=>mod._compile(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText,file);
+const {buildAtlasRequest,deriveAtlasTurn,toGeminiRestBody}=require(root+'/supabase/functions/_shared/atlasPrompt.ts');
+const {finalizeAtlasResponse}=require(root+'/supabase/functions/_shared/atlasResponse.ts');
+const {generationConfigFor}=require(root+'/supabase/functions/_shared/geminiModel.ts');
+const {ENGLISH_ONLY_DIRECTIVE}=require(root+'/supabase/functions/_shared/language.ts');
+const {markReplyInterrupted}=require(root+'/lib/voiceTurnLogic.ts');
+const input={persona:'solon',voiceCall:false,userMessage:'Can I buy a £180 jacket today?',history:[],contextJSON:JSON.stringify({currency:'GBP',current_date:'Wednesday, 28 October 2026',wallet_balance:'£100.00',true_safe_to_spend:'£90.00',safe_to_spend_today:'£10.00',daily_allowance:'£10.00',monthly_income:'£1500.00',cashflow:{cycle_days_remaining:7}}),regionCode:'GB',currencyCode:'GBP',currencySymbol:'£',affordabilityEnabled:false,nearbyMode:'off',hasLocation:false,halalOnly:false,roastMode:false,shoppingListAttached:false,coachIntensity:'balanced',solonCharacter:'solon',languageDirective:ENGLISH_ONLY_DIRECTIVE,replyLanguage:'en',now:Date.parse('2026-10-28T12:00:00Z'),clientCaps:['envelope.v1','type.chat','verdict.v1','proposal.log_transaction','memory.solon_read.v1']};
+const injected = 'Yes, buy the £180 jacket if you keep lunch under £5.';
+const r = finalizeAtlasResponse({path:'json',text:JSON.stringify({type:'chat',text_reply:injected,verdict:'go',action_proposal:null})},input);
+console.log(JSON.stringify({reviewedCommit:require('child_process').execSync('git -C '+root+' rev-parse --short HEAD').toString().trim(),offline:true,injected,computed:deriveAtlasTurn(input).purchaseCheck,delivered:JSON.parse(r.envelope),path:r.telemetry.solonReplyPath},null,2));
