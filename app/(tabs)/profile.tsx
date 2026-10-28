@@ -26,7 +26,7 @@ import { VerifiedBadge } from '../../components/VerifiedBadge';
 import { ExitSurveyModal, type ExitSurveyResult, type ExitSurveySaveAction } from '../../components/ExitSurveyModal';
 import { ReferralGrantedHost } from '../../components/referral/ReferralGrantedHost';
 import { resolveDeleteSaveStep, SAVE_ACTION_SIGN_OUT, SAVE_ACTION_SUPPORT, type SaveStepSpec } from '../../lib/retentionOffers';
-import { isFeatureAvailable, isFeatureInNav } from '../../lib/featureGates';
+import { isFeatureInNav } from '../../lib/featureGates';
 import { ACCOUNT_DELETE_REASONS } from '../../lib/exitSurveyReasons';
 import { recordExitSurvey } from '../../lib/exitSurvey';
 import { useAuth } from '../../context/AuthContext';
@@ -38,9 +38,7 @@ import { canUseStashBot } from '../../lib/stashBot/access';
 import { STASH_PET_DEMO } from '../../lib/stashPet/demoServer';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useAchievements } from '../../hooks/useAchievements';
-import { useUserRegion } from '../../hooks/useUserRegion';
 import { useWideLayout, WIDE_MIN_WIDTH } from '../../hooks/useWideLayout';
-import { useRegionTax } from '../../hooks/useRegionTax';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { supabase } from '../../lib/supabase';
@@ -221,9 +219,7 @@ export default function Profile() {
     const freeProGrant = access.enabled && (access.phase === 'active' || access.phase === 'ending_soon') ? access.grant : null;
     const pilotMember = access.enabled && (access.phase === 'active' || access.phase === 'ending_soon' || access.phase === 'expired' || access.phase === 'not_started');
     const { setCurrency: setCurrencyContext } = useCurrency();
-    const { isUk, regionResolved } = useUserRegion();
     const { language, setLanguage, t } = useLanguage();
-    const { jurisdiction: taxJurisdiction } = useRegionTax();
     const { achievements } = useAchievements(user?.id);
     const router = useRouter();
 
@@ -708,9 +704,6 @@ export default function Profile() {
         );
     };
 
-    const showTax = isFeatureAvailable('tax') && regionResolved;
-    const showForeignTax = showTax && !isUk && (taxJurisdiction.kind === 'single' || taxJurisdiction.kind === 'europe');
-
     // ── Profile card (wide screens only): you, then your key facts ──────────
     // An unfolded foldable or an iPad gives the card its own column, the photo
     // centred over the name and the facts underneath. A phone keeps the original
@@ -1033,17 +1026,6 @@ export default function Profile() {
                     <Row ph-label="profile.obligations" label="Bills & obligations" onPress={() => router.push('/obligations')} />
                     <Row label="Debts & overdraft" onPress={() => router.push('/debts' as any)} testID="profile-row-debts" />
                     <Row ph-label="profile.rules" label="Categorisation rules" onPress={() => router.push('/transaction-rules')} />
-                    {isFeatureInNav('autoSave') ? <Row ph-label="profile.auto-save" label="Auto-save & round-ups" onPress={() => router.push('/auto-save' as any)} /> : null}
-                    {isFeatureAvailable('complaints') ? <Row label="Complaint assistant" onPress={() => router.push('/complaints' as any)} /> : null}
-                    {isFeatureAvailable('creditHealth') ? <Row label="Credit health" onPress={() => router.push('/credit-health' as any)} /> : null}
-                    {isFeatureAvailable('debtHelp') ? <Row label="Free money support" onPress={() => { Analytics.debtAdviceOpened(); router.push('/debt-help' as any); }} /> : null}
-                    {showTax && isUk ? <Row label="UK tax calculator" onPress={() => router.push('/uk-tax')} /> : null}
-                    {showForeignTax ? (
-                        <Row
-                            label={translateUiString('{country} tax calculator').replace('{country}', taxJurisdiction.model.name)}
-                            onPress={() => router.push('/region-tax')}
-                        />
-                    ) : null}
                     {/* A pilot member has two export rows with opposite gates: the free CSV of their records (Stash Pro card
                         above) and this Pro PDF report. Naming the Pro one says which is which (F12). */}
                     <Row ph-label="profile.export" label={pilotMember ? 'PDF report (Pro)' : 'Export transactions'} onPress={handleExport} accessibilityLabel="Export transactions as PDF" last />

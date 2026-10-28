@@ -30,12 +30,14 @@ describe('invite landing pages', () => {
     expect(map).not.toBeNull();
     expect(map![1]).toMatch(/split:\s*'join-split'/);
     expect(map![1]).toMatch(/goal:\s*'join-goal'/);
-    expect(map![1]).toMatch(/challenge:\s*'join-challenge'/);
     expect(joinPage).not.toContain("'stashai://join/'");
 
-    for (const kind of ['split', 'goal', 'challenge'] as const) {
+    for (const kind of ['split', 'goal'] as const) {
       expect(parseInviteUrl(`stashai://join-${kind}/AB12CD`)).toEqual({ kind, code: 'AB12CD' });
     }
+    // Group challenges were removed from the app: the challenge scheme path the
+    // page may still emit for an old link is no longer parsed as an invite.
+    expect(parseInviteUrl('stashai://join-challenge/AB12CD')).toBeNull();
   });
 
   it('join only asks for the split preview on split invites', () => {

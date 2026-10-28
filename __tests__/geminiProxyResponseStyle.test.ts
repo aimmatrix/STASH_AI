@@ -73,10 +73,6 @@ const whisperSource = fs.readFileSync(
     path.join(process.cwd(), 'lib/aiWhisperPrompt.ts'),
     'utf8',
 );
-const regionTaxChatSource = fs.readFileSync(
-    path.join(process.cwd(), 'app/region-tax-chat.tsx'),
-    'utf8',
-);
 
 describe('conversational AI response style', () => {
     it('gives normal Atlas chat an answer-first, adaptive brevity contract', () => {
@@ -286,9 +282,8 @@ describe('conversational AI response style', () => {
         expect(whisperSource).not.toContain('End with a motivating emoji');
         expect(whisperSource).not.toContain('exactly ONE witty sentence');
 
-        // app/region-tax-chat.tsx is the single tax chat screen for every region
-        // including the UK — the bespoke app/uk-tax-chat.tsx was deleted.
-        expect(regionTaxChatSource).toContain("I'll keep it plain and cite the official");
+        // The tax chat screen (app/region-tax-chat.tsx) was removed with the tax feature.
+        expect(fs.existsSync(path.join(process.cwd(), 'app/region-tax-chat.tsx'))).toBe(false);
     });
 
     it('gives a fresh Solon thread one-tap ways to run a spend past him', () => {

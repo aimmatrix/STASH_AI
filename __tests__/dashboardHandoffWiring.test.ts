@@ -10,7 +10,7 @@
  * pushed over a join screen), or the run going back to mount-only so a Back-ed
  * out invite starves the audit. The behaviour itself is in dashboardHandoff.test.ts.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 function read(file: string): string {
@@ -82,15 +82,17 @@ describe('the dashboard hands everything to lib/dashboardHandoff and erases no i
         expect(dash).not.toMatch(/AsyncStorage\.removeItem\(\s*PENDING_/);
         // Nor reads them itself any more: the module does, from the keys it is handed.
         expect(dash).not.toMatch(/AsyncStorage\.getItem\(\s*PENDING_(SPLIT|CHALLENGE)_INVITE_KEY/);
-        expect(effect).toContain('keys: { split: PENDING_SPLIT_INVITE_KEY, challenge: PENDING_CHALLENGE_INVITE_KEY }');
+        expect(effect).toContain('keys: { split: PENDING_SPLIT_INVITE_KEY }');
+        // Group challenges were removed: Home no longer reads or imports a challenge invite key.
+        expect(dash).not.toContain('PENDING_CHALLENGE_INVITE_KEY');
     });
 
     it('pushes a join screen from nowhere but that call', () => {
         // (The imports of the key constants also contain 'join-split/', hence the template.)
         expect(count(dash, '`/join-split/${')).toBe(1);
-        expect(count(dash, '`/join-challenge/${')).toBe(1);
         expect(effect).toContain('`/join-split/${');
-        expect(effect).toContain('`/join-challenge/${');
+        // Group challenges were removed: Home never pushes a challenge join screen.
+        expect(dash).not.toContain('/join-challenge/');
     });
 
     it('opens Money Scan only through the module: the claim is the webAudit opener, nothing else', () => {
@@ -125,8 +127,9 @@ describe('lib/dashboardHandoff.ts cannot erase a key, and stays free of the heav
         expect(imports).toEqual(["import AsyncStorage from '@react-native-async-storage/async-storage';"]);
     });
 
-    it('opens a split invite before a challenge invite, and the audit last', () => {
-        expect(lib).toContain("INVITE_PRIORITY: readonly HandoffInvite[] = ['split', 'challenge']");
+    it('opens a split invite (the only invite kind left) before the audit', () => {
+        expect(lib).toContain("INVITE_PRIORITY: readonly HandoffInvite[] = ['split']");
+        expect(lib).toContain("export type HandoffInvite = 'split';");
         const invite = code.indexOf('deps.open[next.invite](next.code)');
         const audit = code.indexOf('deps.open.webAudit()');
         expect(invite).toBeGreaterThan(-1);
@@ -171,13 +174,15 @@ describe('lib/dashboardHandoff.ts cannot erase a key, and stays free of the heav
     });
 });
 
-describe('the join screens clear their own key once the invite is handled', () => {
+describe('the join screen clears its own key once the invite is handled', () => {
     const split = read('app/join-split/[code].tsx');
-    const challenge = read('app/join-challenge/[code].tsx');
+
+    it('the challenge join screen is gone (group challenges were removed)', () => {
+        expect(existsSync(join(__dirname, '..', 'app/join-challenge/[code].tsx'))).toBe(false);
+    });
 
     it('compare-then-remove: a different invite stashed since must survive', () => {
         expect(block(split, 'function clearPendingSplitInvite', 'const C = {')).toContain('pending === upper');
-        expect(block(challenge, 'function clearPendingChallengeInvite', 'const COLORS = {')).toContain('pending === upper');
     });
 
     it('split: cleared when accepted, declined, claimed, already in, or the server has no such bill', () => {
@@ -188,15 +193,9 @@ describe('the join screens clear their own key once the invite is handled', () =
         expect(split).toContain('if (!previewRes.error) clearPendingSplitInvite(upper);');
     });
 
-    it('challenge: cleared when joined, "Not now", already in, or the server has no such challenge', () => {
-        expect(count(challenge, 'clearPendingChallengeInvite(String(code));')).toBe(4);
-        expect(challenge).toContain("if (result.code === 'challenge_not_found') clearPendingChallengeInvite(String(code));");
-    });
-
-    it('neither screen clears on mount just because it appeared', () => {
+    it('the split screen does not clear on mount just because it appeared', () => {
         // The comment on each helper: a half-onboarded account can mount a join
         // screen for a moment before the auth guard moves it on, keeping the invite.
         expect(split).not.toMatch(/useEffect\(\(\) => \{\s*clearPendingSplitInvite/);
-        expect(challenge).not.toMatch(/useEffect\(\(\) => \{\s*clearPendingChallengeInvite/);
     });
 });

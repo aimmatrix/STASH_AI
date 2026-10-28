@@ -7,7 +7,7 @@
 //
 //   friends_opened        { source }                    how they reached the Friends screen
 //   friend_request_sent   { source, result }            where a friend was added
-//   friends_used          { area, screen, friends }     a bill, goal, challenge or family
+//   friends_used          { area, screen, friends }     a bill, goal or challenge
 //                                                        link actually saved or sent with
 //                                                        friends in it (not picker taps)
 //
@@ -22,7 +22,7 @@
 
 export type FriendsOpenSource = 'home' | 'profile' | 'push' | 'tour' | 'shared_link' | 'email';
 export type FriendRequestSendSource = 'friends_search' | 'shared_link' | 'goal_chat';
-export type FriendsUseArea = 'split_bill' | 'goals' | 'challenges' | 'family';
+export type FriendsUseArea = 'split_bill' | 'goals' | 'challenges';
 export type FriendsUseScreen =
     | 'split_bill_create'
     | 'split_bill_edit'
@@ -32,8 +32,7 @@ export type FriendsUseScreen =
     | 'goal_invite'
     | 'goal_share'
     | 'challenge_create'
-    | 'challenge_invite'
-    | 'family_add';
+    | 'challenge_invite';
 
 const AREA_BY_SCREEN: Record<FriendsUseScreen, FriendsUseArea> = {
     split_bill_create: 'split_bill',
@@ -45,7 +44,6 @@ const AREA_BY_SCREEN: Record<FriendsUseScreen, FriendsUseArea> = {
     goal_share: 'goals',
     challenge_create: 'challenges',
     challenge_invite: 'challenges',
-    family_add: 'family',
 };
 
 export const FRIENDS_OPEN_SOURCES: readonly FriendsOpenSource[] = ['home', 'profile', 'push', 'tour', 'shared_link', 'email'];

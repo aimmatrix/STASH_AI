@@ -46,7 +46,7 @@ const PENDING_REFERRAL_SOURCE_KEY = 'pending:referral_source';
 export const UNSEEN_REFERRAL_GRANTED_KEY = 'unseen:referral_granted';
 const UNSEEN_REFERRAL_FAILED_PREFIX = 'unseen:referral_failed:';
 
-export type ReferralContext = 'profile' | 'share_card' | 'friends' | 'goal_completed' | 'summer_today' | 'giveaway' | 'stash_bot';
+export type ReferralContext = 'profile' | 'share_card' | 'friends' | 'goal_completed' | 'stash_bot';
 export type ReferralCaptureSource = 'deeplink' | 'typed';
 
 /**
@@ -531,52 +531,6 @@ export async function shareInvite(
 }
 
 /**
- * Share a Summer Challenge invite from the Today screen. Same link + code
- * mechanics as shareInvite, but the lead sells the challenge (and the points
- * the referrer earns) rather than the shared-goal loop. One profile read gets
- * username and code together.
- */
-export async function shareSummerInvite(): Promise<void> {
-  let username: string | null = null;
-  let code: string | null = null;
-  try {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const { data } = await supabase
-      .from('profiles')
-      .select('username, referral_code')
-      .eq('id', user.id)
-      .maybeSingle();
-    username = (data?.username as string | null) ?? null;
-    code = (data?.referral_code as string | null) ?? null;
-  } catch {
-    // fall through to the username guard
-  }
-
-  username = await usernameForShare(username);
-  if (!username) return;
-
-  const { webLink } = buildAddFriendLinks(username, code);
-  const lead = translateUiString(
-    "I'm doing the Stash AI Summer Challenge — daily challenges on a budget, real prizes. Join me. ☀️",
-  );
-  const title = translateUiString('Join the Stash AI Summer Challenge');
-  const codeLine = code
-    ? `\n${translateUiString('Your invite code (enter it when you sign up):')} ${code}`
-    : '';
-  const message = `${lead}\n${webLink}${codeLine}`;
-
-  try {
-    const res = await Share.share({ message, url: webLink, title }, { subject: title });
-    if (res.action === Share.sharedAction) {
-      Analytics.referralLinkShared({ context: 'summer_today', has_code: !!code });
-    }
-  } catch {
-    // user cancelled / share failed — silent
-  }
-}
-
-/**
  * Share Stash Bot with a friend. Same link + code mechanics as shareInvite; the
  * lead shows off the bot. When the friend signs up with the code, the server
  * gives the sharer the Propeller cap (20261019130000_stash_pet_invite_unlock.sql).
@@ -624,51 +578,6 @@ export async function shareStashBotInvite(): Promise<boolean> {
     return false;
   } finally {
     _shareInFlight = false;
-  }
-}
-
-/**
- * Share a back-to-school giveaway invite. Same link + code mechanics as
- * shareInvite; the lead sells the MacBook Neo draw and the points the
- * referrer earns for each of the friend's first logged days.
- */
-export async function shareGiveawayInvite(): Promise<void> {
-  let username: string | null = null;
-  let code: string | null = null;
-  try {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const { data } = await supabase
-      .from('profiles')
-      .select('username, referral_code')
-      .eq('id', user.id)
-      .maybeSingle();
-    username = (data?.username as string | null) ?? null;
-    code = (data?.referral_code as string | null) ?? null;
-  } catch {
-    // fall through to the username guard
-  }
-
-  username = await usernameForShare(username);
-  if (!username) return;
-
-  const { webLink } = buildAddFriendLinks(username, code);
-  const lead = translateUiString(
-    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link. 🎒",
-  );
-  const title = translateUiString('Join the Stash AI MacBook Neo giveaway');
-  const codeLine = code
-    ? `\n${translateUiString('Your invite code (enter it when you sign up):')} ${code}`
-    : '';
-  const message = `${lead}\n${webLink}${codeLine}`;
-
-  try {
-    const res = await Share.share({ message, url: webLink, title }, { subject: title });
-    if (res.action === Share.sharedAction) {
-      Analytics.referralLinkShared({ context: 'giveaway', has_code: !!code });
-    }
-  } catch {
-    // user cancelled / share failed — silent
   }
 }
 

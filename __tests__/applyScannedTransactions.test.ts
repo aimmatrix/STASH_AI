@@ -47,7 +47,6 @@ jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: jest.fn() }));
 jest.mock('../lib/cache/persistentCache', () => ({ buildKey: jest.fn(() => 'k'), invalidate: jest.fn() }));
 jest.mock('../lib/gemini_v2', () => ({ invokeGeminiProxy: jest.fn() }));
 jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundupBatch: jest.fn() }));
 const mockGetManualWalletBalance = jest.fn();
 jest.mock('../lib/wallet', () => ({ getManualWalletBalance: (...a: unknown[]) => mockGetManualWalletBalance(...a) }));
 

@@ -114,13 +114,9 @@ describe('Home quiet first days (D5): each guard sits before its stamp', () => {
         expect(HOME).toMatch(/<RemindersOffBanner userId=\{user\.id\} hidden=\{notifPromptVisible \|\| inFirstDays\} \/>/);
     });
 
-    it('giveaway entry card', () => {
-        const guard = 'if (!user?.id || !isFocused || inQuietDays) return;';
-        const bankName = effectFrom(guard);
-        const giveaway = effectFrom(guard, bankName.at + guard.length);
-        expect(giveaway.body).toContain('isGiveawayEnabled()');
-        expect(giveaway.body).toContain('setGiveawayCardVisible(true)');
-        expect(giveaway.deps).toContain('inQuietDays');
+    it('giveaway entry card is gone (the giveaway was removed)', () => {
+        expect(HOME).not.toContain('isGiveawayEnabled');
+        expect(HOME).not.toContain('setGiveawayCardVisible');
     });
 });
 

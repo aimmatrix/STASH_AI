@@ -27,7 +27,6 @@ jest.mock('@react-native-community/netinfo', () => ({
 }));
 // The queue's analytics (offline_record_resolved) reach PostHog through lib/analytics: never the network here.
 jest.mock('../lib/posthog', () => ({ posthog: { capture: jest.fn() } }));
-jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn() }));
 
 const USER = 'user-1';
 const QUEUE_KEY = '@stashai_offline_queue';

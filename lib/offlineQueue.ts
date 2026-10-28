@@ -23,7 +23,6 @@ import {
     syncStatusFromResult,
     type OfflineSyncResult,
 } from './offlineEvents';
-import { maybeSweepRoundup } from './roundupSweep';
 import type { TransactionSource } from './transactionSource';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from './txnIdempotency';
 import { knownWalletCurrency, normalizeCurrencyCode, resolveWalletCurrency } from './walletCurrency';
@@ -1008,13 +1007,6 @@ export async function flushQueue(
                 synced++;
                 if (txn.allowance_save) allowanceInserted++;
                 noteResolved(txn, 'synced', trigger, { attempts: txn.attempts ?? 0, resN: nextResN(txn) });
-                // Round-up the expense now that it has synced online (the offline
-                // log path can't move money into a pot, so it's applied here).
-                // Skip for audit-only rows (e.g. pot transfer trails) — they
-                // aren't a genuine user expense.
-                if (derivedType === 'expense' && !txn.skipWalletAdjust) {
-                    void maybeSweepRoundup(txn.user_id, Math.abs(Number(txn.amount)), txn.category);
-                }
             }
         } catch (err) {
             if (err instanceof FlushFenced) {

@@ -11,7 +11,6 @@ jest.mock('@react-native-community/netinfo', () => ({
     __esModule: true,
     default: { addEventListener: jest.fn(), fetch: jest.fn() },
 }));
-jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn() }));
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { cacheDashboardData, clearDashboardCache, getCachedDashboardData } from '../lib/dashboardCache';

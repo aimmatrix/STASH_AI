@@ -93,25 +93,12 @@ module.exports = {
       // plaid-exchange are deployed and Plaid production access is confirmed.
       // isPlaidEnabled() forces it on in __DEV__, same as enableBanking/saltEdge.
       plaid: false,
-      // Summer Challenge client (docs/SUMMER_CHALLENGE_SPEC.md). OFF until
-      // the season launches; flipping this ON is half the launch switch —
-      // the server's summer_config.active row is the other half. Dev builds
-      // force it on via isSummerChallengeEnabled().
-      summerChallenge: false,
-      // Cut-to-the-spine pass (2026-09-05). Off-thesis set (tax, complaints,
-      // credit health, family, summer challenge, debt help) hidden everywhere
+      // Cut-to-the-spine pass (2026-09-05). Off-thesis set hidden everywhere
       // while false — NOT forced on in dev. See lib/featureGates.ts.
       offThesisFeatures: false,
       // Second tier: split bill, pots, money personality, auto-save, get money
       // drop out of navigation only; deep links still work.
       unprovenNav: false,
-      // Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). OFF
-      // until greenlit; the server's giveaway_config.active row is the other
-      // half of the launch switch. Dev builds force it on via isGiveawayEnabled().
-      // 2026-09-04: pulled back from the 2.2.0 launch for a rethink — the whole
-      // feature stays in the tree, dark. Bringing it back = this flag true AND
-      // giveaway_config.active true (both halves), plus fresh starts_at/ends_at.
-      giveaway: false,
       // Default new-user flow. Set STASH_SWIPE_ONBOARDING=0 to roll back
       // fresh starts to Questions; existing drafts keep their recorded variant.
       swipeOnboarding: process.env['STASH_SWIPE_ONBOARDING'] !== '0',

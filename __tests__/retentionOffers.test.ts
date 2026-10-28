@@ -30,7 +30,6 @@ const result = (reasonId: string | null) => ({ reasonId, reasonLabel: reasonId }
 
 /** Every route a save card may point at. Additions must be real screens. */
 const ROUTE_ALLOWLIST = new Set<string>([
-  '/auto-save',
   '/compare',
   '/(tabs)/chat',
   '/customer-center',
@@ -62,8 +61,9 @@ describe('resolveCancelSaveStep', () => {
         expect(spec.body.length).toBeGreaterThan(0);
         expect(spec.proceedLabel).toBeTruthy();
       } else {
-        // Only the deliberate pass-throughs may be null.
-        expect(['found_alternative', 'other']).toContain(id);
+        // Only the deliberate pass-throughs may be null. 'not_using' joined
+        // them when Auto-save (its old suggestion) was retired on 28 Oct 2026.
+        expect(['not_using', 'found_alternative', 'other']).toContain(id);
       }
     },
   );
@@ -100,7 +100,7 @@ describe('resolveDeleteSaveStep', () => {
     (id) => {
       const spec = resolveDeleteSaveStep(result(id), { viewerIsPro: false });
       if (!spec) {
-        expect(['privacy', 'found_alternative', 'other']).toContain(id);
+        expect(['privacy', 'not_using', 'found_alternative', 'other']).toContain(id);
       }
     },
   );

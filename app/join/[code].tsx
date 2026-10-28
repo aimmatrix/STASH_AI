@@ -32,7 +32,8 @@ export default function UniversalJoinScreen() {
     useEffect(() => {
         if (!code) return;
         const kind = inviteKindFromParam(k);
-        const target = routeForInvite({ kind, code: String(code).toUpperCase() });
+        // A retired invite kind (group challenges) has nowhere to go: Home.
+        const target = kind ? routeForInvite({ kind, code: String(code).toUpperCase() }) : '/';
         // replace (not push) so the back button skips this loading screen.
         router.replace(target as any);
     }, [code, k, router]);

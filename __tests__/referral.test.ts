@@ -69,7 +69,6 @@ import {
   claimReferrerRewardOnce,
   redeemPendingReferral,
   shareInvite,
-  shareSummerInvite,
   getMyReferralCode,
   onReferralGranted,
   onReferralFailed,
@@ -446,77 +445,13 @@ describe('shareInvite with no username (D17: asked at the first share, not at si
     expect(Share.share).not.toHaveBeenCalled();
     expect(Alert.alert).not.toHaveBeenCalled();
   });
-
-  it('the summer invite asks the same way', async () => {
-    const host = jest.fn(async () => 'saved' as const);
-    unregister = registerUsernamePromptHost(host);
-    let reads = 0;
-    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
-    supabase.from.mockReturnValue({
-      select: () => ({
-        eq: () => ({
-          maybeSingle: () => Promise.resolve({
-            data: { username: reads++ === 0 ? null : 'newstudent', referral_code: 'CODE2345' }, error: null,
-          }),
-        }),
-      }),
-    });
-    Share.share.mockResolvedValue({ action: 'sharedAction' });
-
-    await shareSummerInvite();
-
-    expect(host).toHaveBeenCalledTimes(1);
-    expect(Share.share.mock.calls[0][0].url).toContain('/add-friend/newstudent');
-  });
 });
 
-describe('shareSummerInvite', () => {
-  /** shareSummerInvite reads username + referral_code in ONE profile query. */
-  function mockSummerProfile(username: string | null, code: string | null) {
-    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
-    supabase.from.mockReturnValue({
-      select: () => ({
-        eq: () => ({
-          maybeSingle: () => Promise.resolve({ data: { username, referral_code: code }, error: null }),
-        }),
-      }),
-    });
-  }
-
-  it('guards on a missing username (no share)', async () => {
-    mockSummerProfile(null, 'CODE2345');
-    await shareSummerInvite();
-    expect(Alert.alert).toHaveBeenCalled();
-    expect(Share.share).not.toHaveBeenCalled();
-  });
-
-  it('shares the ?ref link + code line and records the summer_today context', async () => {
-    mockSummerProfile('alex', 'CODE2345');
-    Share.share.mockResolvedValue({ action: 'sharedAction' });
-
-    await shareSummerInvite();
-
-    expect(Share.share).toHaveBeenCalledTimes(1);
-    const arg = Share.share.mock.calls[0][0];
-    expect(arg.url).toContain('?ref=CODE2345');
-    expect(arg.message).toContain('Summer Challenge');
-    expect(arg.message).toContain('CODE2345');
-    expect(Analytics.referralLinkShared).toHaveBeenCalledWith({ context: 'summer_today', has_code: true });
-  });
-
-  it('does not record a share when the user cancels', async () => {
-    mockSummerProfile('alex', 'CODE2345');
-    Share.share.mockResolvedValue({ action: 'dismissedAction' });
-
-    await shareSummerInvite();
-
-    expect(Analytics.referralLinkShared).not.toHaveBeenCalled();
-  });
-
-  it('stays silent when signed out (no alert, no share)', async () => {
-    supabase.auth.getUser.mockResolvedValue({ data: { user: null } });
-    await shareSummerInvite();
-    expect(Share.share).not.toHaveBeenCalled();
+describe('retired share helpers', () => {
+  it('no longer exports the summer-challenge or giveaway invite shares (features removed)', () => {
+    const referral = require('../lib/referral') as Record<string, unknown>;
+    expect(referral.shareSummerInvite).toBeUndefined();
+    expect(referral.shareGiveawayInvite).toBeUndefined();
   });
 });
 

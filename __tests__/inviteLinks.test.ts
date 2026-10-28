@@ -14,9 +14,9 @@ describe('invite link domain migration', () => {
         expect(buildInviteUrl('goal', 'ZX90')).toBe(
             'https://stashai.co.uk/join/ZX90?k=goal',
         );
-        expect(buildShareMessage({ kind: 'challenge', code: 'SUMMER1', title: 'Summer' }))
-            .toContain('https://stashai.co.uk/join/SUMMER1?k=challenge');
-        expect(buildShareMessage({ kind: 'challenge', code: 'SUMMER1', title: 'Summer' }))
+        expect(buildShareMessage({ kind: 'goal', code: 'SUMMER1', title: 'Summer' }))
+            .toContain('https://stashai.co.uk/join/SUMMER1?k=goal');
+        expect(buildShareMessage({ kind: 'goal', code: 'SUMMER1', title: 'Summer' }))
             .not.toContain('astraai.co.uk');
     });
 
@@ -25,10 +25,13 @@ describe('invite link domain migration', () => {
             kind: 'goal',
             code: 'AB12CD',
         });
-        expect(parseInviteUrl('https://www.stash.astraai.co.uk/join/SUMMER1?k=challenge')).toEqual({
-            kind: 'challenge',
+        expect(parseInviteUrl('https://www.stash.astraai.co.uk/join/SUMMER1?k=split')).toEqual({
+            kind: 'split',
             code: 'SUMMER1',
         });
+        // Group challenges were removed: an old challenge link is no longer an invite.
+        expect(parseInviteUrl('https://www.stash.astraai.co.uk/join/SUMMER1?k=challenge')).toBeNull();
+        expect(parseInviteUrl('https://stashai.co.uk/join/SUMMER1?k=challenge')).toBeNull();
     });
 
     it('does not accept unrelated Astra AI hosts', () => {
@@ -41,10 +44,9 @@ describe('stashai:// scheme forms', () => {
     it('parses stashai://join/<CODE> and reads the kind from ?k=', () => {
         expect(parseInviteUrl('stashai://join/AB12CD')).toEqual({ kind: 'split', code: 'AB12CD' });
         expect(parseInviteUrl('stashai://join/ab12cd?k=goal')).toEqual({ kind: 'goal', code: 'AB12CD' });
-        expect(parseInviteUrl('stashai://join/SUMMER1?k=challenge')).toEqual({
-            kind: 'challenge',
-            code: 'SUMMER1',
-        });
+        // A retired challenge kind is not an invite any more (not silently a split).
+        expect(parseInviteUrl('stashai://join/SUMMER1?k=challenge')).toBeNull();
+        expect(parseInviteUrl('stashai://join/SUMMER1?k=CHALLENGE')).toBeNull();
         expect(parseInviteUrl('stashai://join/AB12CD?utm_source=x&k=GOAL')).toEqual({
             kind: 'goal',
             code: 'AB12CD',
@@ -63,19 +65,16 @@ describe('stashai:// scheme forms', () => {
     it('still parses the legacy per-kind schemes', () => {
         expect(parseInviteUrl('stashai://join-split/AB12CD')).toEqual({ kind: 'split', code: 'AB12CD' });
         expect(parseInviteUrl('stashai://join-goal/AB12CD')).toEqual({ kind: 'goal', code: 'AB12CD' });
-        expect(parseInviteUrl('stashai://join-challenge/AB12CD')).toEqual({
-            kind: 'challenge',
-            code: 'AB12CD',
-        });
+    });
+
+    it('no longer parses the retired stashai://join-challenge/<CODE> scheme', () => {
+        expect(parseInviteUrl('stashai://join-challenge/AB12CD')).toBeNull();
+        expect(parseInviteUrl('stashai:///join-challenge/AB12CD')).toBeNull();
     });
 
     it('accepts the triple-slash form app/_layout.tsx builds for push taps', () => {
         expect(parseInviteUrl('stashai:///join-split/AB12CD')).toEqual({ kind: 'split', code: 'AB12CD' });
         expect(parseInviteUrl('stashai:///join-goal/AB12CD')).toEqual({ kind: 'goal', code: 'AB12CD' });
-        expect(parseInviteUrl('stashai:///join-challenge/AB12CD')).toEqual({
-            kind: 'challenge',
-            code: 'AB12CD',
-        });
         expect(parseInviteUrl('stashai:///join/AB12CD?k=goal')).toEqual({ kind: 'goal', code: 'AB12CD' });
     });
 
@@ -104,9 +103,13 @@ describe('inviteKindFromParam', () => {
         expect(inviteKindFromParam('x')).toBe('split');
     });
 
-    it('is case-insensitive for goal and challenge', () => {
+    it('is case-insensitive for goal', () => {
         expect(inviteKindFromParam('Goal')).toBe('goal');
-        expect(inviteKindFromParam('challenge')).toBe('challenge');
+    });
+
+    it('returns null for the retired challenge kind, in any case', () => {
+        expect(inviteKindFromParam('challenge')).toBeNull();
+        expect(inviteKindFromParam('Challenge')).toBeNull();
     });
 });
 

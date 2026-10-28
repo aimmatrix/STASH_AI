@@ -64,7 +64,7 @@ const SPEC: SaveStepSpec = {
   id: 'test_card',
   headline: 'Wait — try this',
   body: ['First paragraph.', 'Second paragraph.'],
-  fix: { label: 'Take the fix', route: '/auto-save' },
+  fix: { label: 'Take the fix', route: '/(tabs)/chat' },
   offer: { label: 'Take the offer', days: 30 },
   proceedLabel: 'Continue anyway',
 };

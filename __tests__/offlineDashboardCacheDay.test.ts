@@ -20,7 +20,6 @@ jest.mock('@react-native-community/netinfo', () => ({
     __esModule: true,
     default: { addEventListener: jest.fn(), fetch: jest.fn() },
 }));
-jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn() }));
 
 afterEach(() => jest.useRealTimers());
 

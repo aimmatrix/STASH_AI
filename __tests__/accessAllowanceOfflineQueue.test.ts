@@ -33,7 +33,6 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 jest.mock('@react-native-community/netinfo', () => ({ __esModule: true, default: { addEventListener: jest.fn(() => jest.fn()) } }));
 jest.mock('../lib/posthog', () => ({ posthog: { capture: jest.fn() } }));
-jest.mock('../lib/roundupSweep', () => ({ __esModule: true, maybeSweepRoundup: jest.fn(() => Promise.resolve(null)) }));
 
 const USER = 'user-1';
 const row = (localId: string, extra: Partial<OfflineTransaction> = {}): OfflineTransaction => ({

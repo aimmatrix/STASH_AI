@@ -16,7 +16,6 @@ jest.mock('../lib/merchantCategoryCache', () => ({ cacheCategory: jest.fn() }));
 jest.mock('../lib/notificationService', () => ({ cancelDailyCheckInReminder: jest.fn() }));
 jest.mock('../lib/recentMerchants', () => ({ rememberRecentMerchant: jest.fn() }));
 jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: jest.fn() }));
-jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn() }));
 jest.mock('../lib/solonTrigger', () => ({ evaluateTransactionForSolon: jest.fn() }));
 
 import { Analytics, type TransactionLogSurface } from '../lib/analytics';

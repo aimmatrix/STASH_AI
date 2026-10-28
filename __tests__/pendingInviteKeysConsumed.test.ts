@@ -3,9 +3,10 @@
 // This guards every pending-invite key: app/_layout.tsx must write it, and a
 // file other than the key's own route screen must redeem it. The route screens
 // also read it, only to clear it, which must not count as redeeming it. The goal
-// invite key is read directly; the split and challenge keys are handed by the
-// dashboard to lib/dashboardHandoff.ts, which reads them (and, by design, never
-// removes them: the join screens clear them once the invite is handled).
+// invite key is read directly; the split key is handed by the dashboard to
+// lib/dashboardHandoff.ts, which reads it (and, by design, never removes it: the
+// join screen clears it once the invite is handled). Group challenges were
+// removed, so no challenge invite key is written or read any more.
 //
 // Source-text only: the route modules pull in React Native, so they are read,
 // not imported.
@@ -18,12 +19,11 @@ const LAYOUT = path.join(APP_DIR, '_layout.tsx');
 
 const KEYS = [
     'PENDING_SPLIT_INVITE_KEY',
-    'PENDING_CHALLENGE_INVITE_KEY',
     'PENDING_INVITE_KEY',
 ] as const;
 
 // The keys the dashboard hands to lib/dashboardHandoff.ts instead of reading itself.
-const HANDED_TO_DASHBOARD_HANDOFF = ['PENDING_SPLIT_INVITE_KEY', 'PENDING_CHALLENGE_INVITE_KEY'] as const;
+const HANDED_TO_DASHBOARD_HANDOFF = ['PENDING_SPLIT_INVITE_KEY'] as const;
 const HANDOFF_LIB = path.resolve(__dirname, '..', 'lib', 'dashboardHandoff.ts');
 
 function sourceFiles(dir: string): string[] {
@@ -62,6 +62,13 @@ describe('pending invite keys', () => {
         expect(hits).not.toEqual([]);
     });
 
+    it('no challenge invite key is written or read anywhere in app/ (group challenges were removed)', () => {
+        expect(layoutText).not.toContain('PENDING_CHALLENGE_INVITE_KEY');
+        const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+        expect(readers.filter(({ text }) => code(text).includes('PENDING_CHALLENGE_INVITE_KEY')).map(({ file }) => file)).toEqual([]);
+        expect(fs.existsSync(path.join(APP_DIR, 'join-challenge'))).toBe(false);
+    });
+
     // Builds before the dashboard consumer existed wrote 'pending_split_invite_code'
     // on every split link and never cleared it; reusing that name would replay stale bills.
     it('the split key is not the legacy name that shipped builds left stale codes under', () => {
@@ -92,9 +99,10 @@ describe('the dashboard handoff effect', () => {
         expect(callAt).toBeGreaterThan(-1);
         expect(effectStart).toBeGreaterThan(-1);
         expect(effect).toContain('/join-split/');
-        expect(effect).toContain('/join-challenge/');
         expect(effect).toContain('PENDING_SPLIT_INVITE_KEY');
-        expect(effect).toContain('PENDING_CHALLENGE_INVITE_KEY');
+        // Group challenges were removed: the effect hands over no challenge invite.
+        expect(effect).not.toContain('/join-challenge/');
+        expect(effect).not.toContain('PENDING_CHALLENGE_INVITE_KEY');
     });
 
     it('returns before opening anything unless the account is a real, onboarded one', () => {

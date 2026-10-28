@@ -10,16 +10,14 @@
  *
  * Routes verified against the app/ directory at the time this was written:
  * '/assistant/atlas' is the dynamic app/assistant/[id].tsx screen, which reads
- * both `?roast=1` and `?ask=<question>` query params. '/family' is
- * app/family/index.tsx (the chores hub). '/runway' is app/runway.tsx on the
+ * both `?roast=1` and `?ask=<question>` query params. '/runway' is app/runway.tsx on the
  * ROOT stack — the "Make your money last" feature; the slide deliberately
  * mirrors the dashboard widget/pill title so the tour teaches users where to
  * find it (the social make_it_last challenge stays reachable from Friends →
  * Challenges).
  */
 
-import { Flame, PenLine, PhoneCall, Shield, ShoppingBag, Sparkles, Timer, Users } from 'lucide-react-native';
-import { isFeatureAvailable, isFeatureInNav } from './featureGates';
+import { Flame, PenLine, PhoneCall, ShoppingBag, Sparkles, Timer } from 'lucide-react-native';
 import { isPromoWindowActive } from './promo';
 import type { WhatsNewSlide } from './whatsNew208Slides';
 
@@ -77,19 +75,6 @@ export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }):
             art: 'afford',
         },
         {
-            id: 'wsd_family_chores',
-            Icon: Users,
-            tint: '#10B981',
-            kicker: 'For families',
-            title: 'Kids earn pocket money with chores',
-            body: 'Assign chores, kids submit a photo as proof, and pocket money moves the moment you approve it.',
-            route: '/family',
-            ctaLabel: 'Set up chores',
-            // Running a family (assign/approve) is Pro (proFeatures.familyChores);
-            // the body sells exactly that half, so badge it.
-            pro: true,
-        },
-        {
             id: 'wsd_make_it_last',
             Icon: Timer,
             tint: '#FBBF24',
@@ -99,24 +84,9 @@ export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }):
             route: '/runway',
             ctaLabel: 'Start a stretch',
         },
-        {
-            id: 'wsd_credit_health',
-            Icon: Shield,
-            tint: '#34D399',
-            kicker: 'Look after the file',
-            title: 'A plain plan for your credit score',
-            body: 'Stash never invents a score. It uses your cards to show what to do first — pay on time, keep utilisation down — and sends you to the official checkers for the real number.',
-            route: '/credit-health',
-            ctaLabel: 'See my plan',
-        },
     ];
 
-    // Cut-to-the-spine gates: never advertise a feature the CTA can't reach.
-    return slides.filter((s) => {
-        if (s.id === 'wsd_family_chores') return isFeatureInNav('family');
-        if (s.id === 'wsd_credit_health') return isFeatureAvailable('creditHealth');
-        return true;
-    });
+    return slides;
 }
 
 export function buildWhatsStashDoesDeck(opts?: { includeFreeCall?: boolean }): WhatsNewSlide[] {

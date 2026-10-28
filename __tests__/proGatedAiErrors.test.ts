@@ -20,10 +20,6 @@ jest.mock('../lib/languageService', () => ({
  *   - generateAIInsights: non-402 failures still console.error and return
  *     { ok:false, error:'failed' } with a user-safe message (never the old
  *     "Thinking…" card).
- *   - getRegionTaxChatResponse: 402 → Pro-specific reply, not the misleading
- *     "check your connection" fallback. This is now the ONLY tax chat client —
- *     the UK used to have a parallel getUkTaxChatResponse/uk_tax_chat path, and
- *     the GB case is covered here through GB_CHAT_MODEL.
  */
 
 jest.mock('../lib/functionAuth', () => ({
@@ -52,9 +48,6 @@ jest.mock('expo-calendar', () => ({
 
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { generateAIInsights, type GenerateAuditInput } from '../lib/gemini_v2';
-import { getRegionTaxChatResponse } from '../lib/tax/regions/chat';
-import { GB_CHAT_MODEL } from '../lib/tax/regions/data/gb';
-import type { RegionTaxModel } from '../lib/tax/regions/types';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 
 const invokeMock = invokeAuthedFunction as jest.Mock;
@@ -72,13 +65,6 @@ function httpError(status: number, body?: unknown) {
 
 const pro402 = () =>
     invokeMock.mockResolvedValue({ data: null, error: httpError(402, { error: 'Pro subscription required' }) });
-
-const regionModelStub = {
-    code: 'US',
-    name: 'United States',
-    taxYearLabel: '2026',
-    citations: [],
-} as unknown as RegionTaxModel;
 
 describe('PRO_REQUIRED classification across Pro-gated AI wrappers', () => {
     let errorSpy: jest.SpyInstance;
@@ -141,37 +127,6 @@ describe('PRO_REQUIRED classification across Pro-gated AI wrappers', () => {
             expect(result).toMatchObject({ ok: false, error: 'failed' });
             // Never the old "Thinking…" card, and never a raw server string.
             expect(JSON.stringify(result)).not.toMatch(/Thinking|kaboom|Atlas is analyzing/);
-        });
-    });
-
-    describe('tax chat wrappers', () => {
-        it('tax_chat (GB): 402 → Pro-specific reply, not the connection fallback', async () => {
-            pro402();
-
-            const result = await getRegionTaxChatResponse(
-                GB_CHAT_MODEL,
-                [],
-                'How much is my personal allowance?',
-            );
-
-            expect(result.reply).toContain('Stash Pro');
-            expect(result.reply).not.toMatch(/connection/i);
-            expect(result.refused).toBe(false);
-            expect(errorSpy).not.toHaveBeenCalled();
-            // Expected state — must not warn either (only genuine failures warn).
-            expect(warnSpy).not.toHaveBeenCalled();
-        });
-
-        it('tax_chat (regions): 402 → Pro-specific reply, not the connection fallback', async () => {
-            pro402();
-
-            const result = await getRegionTaxChatResponse(regionModelStub, [], 'What is my tax bracket?');
-
-            expect(result.reply).toContain('Stash Pro');
-            expect(result.reply).not.toMatch(/connection/i);
-            expect(result.refused).toBe(false);
-            expect(errorSpy).not.toHaveBeenCalled();
-            expect(warnSpy).not.toHaveBeenCalled();
         });
     });
 });

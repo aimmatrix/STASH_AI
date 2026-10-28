@@ -186,11 +186,6 @@ const BLOCKS: Record<string, Block> = {
             "See what you'd save every month",
         ],
     },
-    challengeSlots: {
-        id: 'challengeSlots',
-        headline: 'Running more than one challenge is part of Pro.',
-        benefits: ['Keep several group challenges going at once', "Joining friends' challenges stays free"],
-    },
     aiWhisper: {
         id: 'aiWhisper',
         headline: 'A fresh money read is part of Pro.',
@@ -214,24 +209,6 @@ const BLOCKS: Record<string, Block> = {
         headline: 'Linking a bank is part of Pro.',
         benefits: ['Link a bank account to bring in its transactions', 'Link more than one account'],
     },
-    complaintAssistant: {
-        id: 'complaintAssistant',
-        headline: "You've used your free complaint letter.",
-        benefits: [
-            'Draft a formal complaint letter for any charge',
-            'You send it yourself, Stash never emails for you',
-            'Get a checklist to follow before you send it',
-        ],
-    },
-    tax: {
-        id: 'tax',
-        headline: 'The AI tax assistant is part of Pro.',
-        benefits: [
-            'Ask any tax question, answered from published guidance',
-            'Ask follow-up questions as you go',
-            'The tax calculator stays free',
-        ],
-    },
     debtPlanner: {
         id: 'debtPlanner',
         headline: 'The AI debt planner is part of Pro.',
@@ -239,24 +216,6 @@ const BLOCKS: Record<string, Block> = {
             "See the date you'll be debt-free",
             'Choose snowball or avalanche payoff',
             'See which debt to pay off first',
-        ],
-    },
-    familyChores: {
-        id: 'familyChores',
-        headline: 'Running family chores is part of Pro.',
-        benefits: [
-            'Set paid chores for your family',
-            'Approve chores and send the reward',
-            'Joining a family and doing chores stays free',
-        ],
-    },
-    familyMonitoring: {
-        id: 'familyMonitoring',
-        headline: 'Family monitoring is part of Pro.',
-        benefits: [
-            "See a linked family member's spending totals and categories",
-            'Set spending limits with alerts',
-            'Only with their agreement, and never single transactions',
         ],
     },
     moneyPersonality: {
@@ -296,17 +255,12 @@ const TRIGGER_BLOCK: Record<string, keyof typeof BLOCKS> = {
     insights: 'insights',
     nearbyRecommendations: 'nearbyRecommendations',
     atlas_checkin: 'atlasCheckin',
-    challengeSlots: 'challengeSlots',
     ai_whisper: 'aiWhisper',
     weeklyPlan: 'weeklyPlan',
     manual_bank: 'manualBank',
     bank_linking: 'bankLinking',
     banking: 'bankLinking',
-    complaint_assistant: 'complaintAssistant',
-    tax: 'tax',
     debtPlanner: 'debtPlanner',
-    familyChores: 'familyChores',
-    familyMonitoring: 'familyMonitoring',
     moneyPersonality: 'moneyPersonality',
 };
 

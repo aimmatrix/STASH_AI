@@ -1,7 +1,7 @@
 // lib/dashboardHandoff.ts
 //
 // Which ONE thing Home opens for an account that was handed something while it
-// was signed out: a split invite, a challenge invite, or a website money check.
+// was signed out: a split invite or a website money check.
 //
 // They used to be three independent effects that all fired the moment onboarding
 // finished and Home mounted. Each invite effect erased its key before pushing the
@@ -13,7 +13,7 @@
 // that had to wait is opened as soon as the person is back on Home. Rules, all
 // pinned in __tests__/dashboardHandoff.test.ts:
 //
-//  * One destination per run, in this order: split invite, challenge invite, web
+//  * One destination per run, in this order: split invite, web
 //    audit. A split carries a share somebody is waiting to be paid (and an unknown
 //    invite kind already defaults to split, lib/inviteLinks.inviteKindFromParam);
 //    the audit opens Money Scan, a long task, so it goes last.
@@ -49,10 +49,10 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export type HandoffInvite = 'split' | 'challenge';
+export type HandoffInvite = 'split';
 
 /** The order destinations open in. */
-export const INVITE_PRIORITY: readonly HandoffInvite[] = ['split', 'challenge'];
+export const INVITE_PRIORITY: readonly HandoffInvite[] = ['split'];
 
 // Invite codes are 1-10 letters and digits (lib/inviteLinks.parseInviteUrl); the
 // bound is looser on purpose. The stored value is pushed into a route as-is, so
@@ -67,7 +67,6 @@ export interface DashboardHandoffDeps {
     open: {
         /** Push the join screen. Synchronous: the offer is remembered the moment it returns. */
         split: (code: string) => void;
-        challenge: (code: string) => void;
         /**
          * The existing web-audit claim and handoff. Reads its own pending code.
          * It hands back consumePendingWebAudit's outcome so the throttle can tell

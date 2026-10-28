@@ -21,22 +21,14 @@ import {
 describe('resolveInsightAction', () => {
   // ── Keyword family mapping ─────────────────────────────────────────────────
 
-  it('maps complaint keywords → draft_complaint', () => {
-    expect(
-      resolveInsightAction({ action: 'You were charged twice' }).type,
-    ).toBe('draft_complaint');
-  });
-
-  it('maps "refund" in summary → draft_complaint', () => {
+  // The complaints feature (and its draft_complaint action) was removed:
+  // complaint-style wording now falls through to the Atlas fallback.
+  it('complaint wording no longer maps to a complaint action → ask_atlas', () => {
+    expect(resolveInsightAction({ action: 'You were charged twice' }).type).toBe('ask_atlas');
     expect(
       resolveInsightAction({ summary: 'You may be owed a refund on this charge.' }).type,
-    ).toBe('draft_complaint');
-  });
-
-  it('maps "unauthorised" in title → draft_complaint', () => {
-    expect(
-      resolveInsightAction({ title: 'Unauthorised charge detected' }).type,
-    ).toBe('draft_complaint');
+    ).toBe('ask_atlas');
+    expect(resolveInsightAction({ title: 'Unauthorised charge detected' }).type).toBe('ask_atlas');
   });
 
   it('maps subscription audit keywords → open_audit_subscriptions', () => {
@@ -69,38 +61,16 @@ describe('resolveInsightAction', () => {
     ).toBe('open_subscriptions');
   });
 
-  it('maps round-up / auto-save keyword → open_auto_save', () => {
-    expect(
-      resolveInsightAction({ action: 'Turn on round-ups to save effortlessly' }).type,
-    ).toBe('open_auto_save');
-  });
-
-  // C9 (audit 2026-09-29): a bare `pot\b` matched "spot"/"hotspot" and sent a
-  // spending insight to Auto-save. Both sides of the word are bounded now.
+  // Auto-save was retired on 28 Oct 2026: round-up, pot and payday insights
+  // now hand off to Atlas like every other spending insight.
   it.each([
+    'Turn on round-ups to save effortlessly',
+    'Move it into a pot',
+    'Payday sweep opportunity',
     'Spot the pattern in your takeaway spending',
-    'Your biggest hotspot is Friday night',
-    'A sweet spot for eating out is twice a week',
-    'Potential to save on food',
-    'Depot fees are adding up',
-  ])('"%s" is not an auto-save insight', (text) => {
+  ])('"%s" hands off to Atlas', (text) => {
     expect(resolveInsightAction({ action: text }).type).toBe('ask_atlas');
     expect(resolveInsightAction({ title: text, summary: text }).type).toBe('ask_atlas');
-  });
-
-  it.each([
-    'Move it into a pot',
-    'Add money to your Holiday Pot',
-    'Set up pots for your bills',
-    'Round up to your pot',
-  ])('"%s" is an auto-save insight (a real pot)', (text) => {
-    expect(resolveInsightAction({ action: text }).type).toBe('open_auto_save');
-  });
-
-  it('maps "payday" auto-save pattern → open_auto_save', () => {
-    expect(
-      resolveInsightAction({ title: 'Payday sweep opportunity' }).type,
-    ).toBe('open_auto_save');
   });
 
   // 2026-06-24: goal insights no longer deep-link into /goals — they hand off to Atlas.
@@ -170,14 +140,14 @@ describe('resolveInsightAction', () => {
     expect(resolveInsightAction({}).type).toBe('ask_atlas');
   });
 
-  // ── Precedence: complaint beats subscription audit ─────────────────────────
+  // ── Complaint wording no longer outranks a subscription audit ───────────────
 
-  it('complaint keywords beat subscription audit (precedence order)', () => {
+  it('subscription audit wins even with complaint wording (no complaint action any more)', () => {
     expect(
       resolveInsightAction({
         action: 'Audit subscriptions — you were charged unfair fee',
       }).type,
-    ).toBe('draft_complaint');
+    ).toBe('open_audit_subscriptions');
   });
 
   // ── Precedence: sub audit beats subscription (via title when action is neutral) ─
@@ -242,8 +212,6 @@ describe('resolveInsightAction', () => {
   it('DEFAULT_ACTION_LABEL covers all InsightActionType values', () => {
     const types: InsightActionType[] = [
       'ask_atlas',
-      'draft_complaint',
-      'open_auto_save',
       'open_subscriptions',
       'open_audit_subscriptions',
       'open_goals',

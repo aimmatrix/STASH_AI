@@ -18,7 +18,6 @@ const mockCacheCategory = jest.fn();
 const mockCancelDailyCheckInReminder = jest.fn();
 const mockRememberRecentMerchant = jest.fn();
 const mockClaimReferrerRewardOnce = jest.fn();
-const mockMaybeSweepRoundup = jest.fn();
 const mockEvaluateTransactionForSolon = jest.fn();
 
 jest.mock('../lib/analytics', () => ({
@@ -34,7 +33,6 @@ jest.mock('../lib/notificationService', () => ({
 }));
 jest.mock('../lib/recentMerchants', () => ({ rememberRecentMerchant: (...a: unknown[]) => mockRememberRecentMerchant(...a) }));
 jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: (...a: unknown[]) => mockClaimReferrerRewardOnce(...a) }));
-jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: (...a: unknown[]) => mockMaybeSweepRoundup(...a) }));
 jest.mock('../lib/solonTrigger', () => ({
     evaluateTransactionForSolon: (...a: unknown[]) => mockEvaluateTransactionForSolon(...a),
 }));
@@ -48,7 +46,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     for (const m of [mockTrack, mockTransactionLogged, mockMarkActivatedOnce, mockBumpLoggingStreak, mockCacheCategory,
         mockCancelDailyCheckInReminder, mockRememberRecentMerchant, mockClaimReferrerRewardOnce,
-        mockMaybeSweepRoundup, mockEvaluateTransactionForSolon]) {
+        mockEvaluateTransactionForSolon]) {
         m.mockResolvedValue(undefined);
     }
 });
@@ -62,7 +60,6 @@ describe('afterExpenseLogged', () => {
         expect(mockMarkActivatedOnce).toHaveBeenCalledWith('transaction_logged');
         expect(mockBumpLoggingStreak).toHaveBeenCalledWith('user-1');
         expect(mockClaimReferrerRewardOnce).toHaveBeenCalled();
-        expect(mockMaybeSweepRoundup).toHaveBeenCalledWith('user-1', 12.5, 'Food');
         expect(mockEvaluateTransactionForSolon).toHaveBeenCalledWith('txn-1');
         expect(mockCancelDailyCheckInReminder).toHaveBeenCalled();
     });
@@ -89,7 +86,7 @@ describe('afterExpenseLogged', () => {
         mockTransactionLogged.mockImplementation(() => { throw new Error('analytics down'); });
         expect(() => afterExpenseLogged('user-1', EXPENSE, 'siri')).not.toThrow();
         expect(mockMarkActivatedOnce).toHaveBeenCalledWith('transaction_logged');
-        expect(mockMaybeSweepRoundup).toHaveBeenCalledWith('user-1', 12.5, 'Food');
+        expect(mockEvaluateTransactionForSolon).toHaveBeenCalledWith('txn-1');
     });
 
     it('keeps going when a step throws or rejects, and never throws itself', () => {
