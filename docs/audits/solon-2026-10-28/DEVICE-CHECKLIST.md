@@ -1,5 +1,11 @@
 # Solon device checklist (not yet run)
 
+Status 28 Oct late: still not run. Simulators reach production gemini-proxy
+v197 and the production database, so they cannot exercise this branch's server
+code. That needs a non-production deploy, or an authorized one. Card writes are
+now proven against the real SQL in a throwaway database
+(`__tests__/solonActionCardPersistence.db.test.tsx`), not on a device.
+
 Everything here was checked only offline (unit, integration and source tests).
 Run it on a compatible release device before any OTA, with the server changes
 deployed to a non-production function or after a deploy is authorized. Use the
@@ -46,8 +52,10 @@ is a "not yet").
     answer restates the decision and its condition; it never says "as I said".
 12. **Interrupt in a later sentence.** Same, tapping during the second
     sentence. The repeat covers the cut sentence, not the finished one.
-13. **Playback failure.** Throttle the network (Network Link Conditioner, Very
-    Bad Network) during a long reply. If audio stops early, the "cut short"
+13. **Playback failure.** (Known, 28 Oct late: if the FIRST sentence fails while
+    the second is still synthesizing, the call stays silent until that request
+    returns, up to 30 s, before the error and re-listen. Time it.) Throttle the
+    network (Network Link Conditioner, Very Bad Network) during a long reply. If audio stops early, the "cut short"
     notice appears and the next reply does not assume the rest was heard.
 14. **Stale context.** Stay on the call for over three minutes, log an expense
     in another app session meanwhile, then ask "how much is left today?". The

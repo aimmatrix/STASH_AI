@@ -48,3 +48,20 @@ Independent review of 5f7570c9 resolved: commits 7e9afbf4 → 0a3391b7 (see
 IMPLEMENTATION.md §Review pass and REVIEW.md §6). Final evaluation pre-registered
 (eval/FINAL-PLAN.md, a6a2acff) and not run: it needs a new budget. Smoke
 diagnostic records in eval/final-smoke*. Device checklist: DEVICE-CHECKLIST.md.
+
+## Follow-up (28 Oct late)
+
+The completion check of b005fd35 is resolved in commits ad342ca6 → d13ed1f1; see
+[followup/RESPONSE.md](followup/RESPONSE.md).
+
+- **Guard:** an unrelated amount no longer approves a purchase.
+- **Real-database card tests** and **real-playback interruption tests** added.
+- **Harness:** the data-loss crash is fixed.
+- **Baseline:** the pre-registered one is not production; deployed v197 is
+  uncommitted source.
+
+Remaining:
+- The paid evaluation (needs authorization and a baseline choice).
+- Human ratings.
+- The device checklist.
+- Reconciling v197 into the deploy folder before any deploy.

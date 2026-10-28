@@ -114,3 +114,27 @@ node scripts/bench/solon-final-eval.cjs human --run eval/final-run --out eval/fi
 
 A snapshot is `git archive <commit> | tar -x -C <dir>` with `node_modules`
 linked to the main checkout's.
+
+## Addendum (28 Oct late, before any run): baseline and harness
+
+Written after the follow-up review. No call of this evaluation has been made. The
+gates, cases, judge and rubric above are unchanged.
+
+- **The baseline does not match production.** Deployed `gemini-proxy` v197 was
+  built from an uncommitted tree that already holds much of the Solon
+  conversation work. It differs from `ad044b6e` by 1,656 lines across 10 files,
+  not "two unrelated files" as stated above
+  ([followup/production-source.md](../followup/production-source.md)). Proposed
+  baseline: the deployed v197 source (the `ad044b6e` tree with the downloaded
+  function source copied over it). It passes `parity`. The owner chooses
+  between this and `ad044b6e` when authorizing the run.
+- **Harness fixes (d13ed1f1)** found by an offline rehearsal of `run` and
+  `human`, with every request answered locally:
+  - The conversation stage crashed. Because `pairs.jsonl` was not yet flushed,
+    the crash lost every paid result. Results are now appended as each lands.
+  - A reused `--out` is refused.
+  - `calls_used` is exact. It had reported 468 for 378 requests.
+  - The rehearsal used 378 requests under a cap of 420, and stopped at exactly
+    50 under a cap of 50.
+- **Still needed: authorization for at most 420 calls.** Commands and a token
+  estimate are in [followup/RESPONSE.md](../followup/RESPONSE.md#proposed-paid-run-needs-your-authorization).

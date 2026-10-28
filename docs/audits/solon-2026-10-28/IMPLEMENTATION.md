@@ -366,3 +366,12 @@ UI on a device: [DEVICE-CHECKLIST.md](DEVICE-CHECKLIST.md).
 4. Update from origin/main before any PR. Main is at 6af811d1 (PR #187,
    safe-to-spend inputs); none of its commits since ad044b6e touch the Solon
    path, and `git merge-tree` shows a clean merge (checked 28 Oct evening).
+
+## Follow-up (28 Oct late)
+
+See [followup/RESPONSE.md](followup/RESPONSE.md).
+
+- **Status:** the remaining contradiction is closed and the validation that
+  needs no budget is done.
+- **Quality gates:** not met yet. The evaluation is unrun, human ratings are
+  missing and the device checklist is unrun.
