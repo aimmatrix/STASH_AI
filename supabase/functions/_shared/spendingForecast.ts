@@ -150,7 +150,12 @@ export function forecastMonthlySpending(observations: MonthlySpendingObservation
     // miss read as "medium"). Seasonal models are exempt, as in the client's
     // expectedAmount: outside the peak their average miss includes the spikes.
     const missesMoreThanItSays = method !== 'seasonal' && error !== null && error > expected;
-    const confidence: SpendingForecast['confidence'] = !fresh || contiguous.length < 3 || missesMoreThanItSays ? 'low'
+    // A falling line clamped to £0 while last month was still spent has
+    // extrapolated past the data. It stays the forecast (level overshoots a real
+    // decline) but is unproven, even before any held-out month can show a miss.
+    const trendRanOutOfData = method === 'trend' && expected <= 0 && points[points.length - 1].y > 0;
+    const confidence: SpendingForecast['confidence'] = !fresh || contiguous.length < 3 || missesMoreThanItSays
+        || trendRanOutOfData ? 'low'
         : errors.length >= 6 && (error ?? Infinity) <= Math.max(expected * 0.15, 0.001) ? 'high' : 'medium';
     if (!Number.isFinite(expected) || !Number.isFinite(width)) return null;
     const [expectedAmount, lowerAmount, upperAmount] = [expected, expected - width, expected + width].map(money);
