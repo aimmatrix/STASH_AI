@@ -105,6 +105,12 @@ const MULTILINGUAL = [
 ];
 const JACKET_EUR = [u('Kann ich mir eine Jacke für 25 € kaufen?'), m('Ja, 25 € passen.'), u('Eigentlich kostet sie 180 €'), m('Noch nicht: Das sind 110 € mehr als die 70 €, die du bis zu deinem nächsten Geldeingang ausgeben kannst.')];
 
+/** What a current Solon text build declares (lib/gemini_v2 clientCapsFor; pinned by geminiClientCaps.test.ts). */
+const SOLON_TEXT_CAPS = ['envelope.v1', 'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint', 'places.v1', 'verdict.v1',
+    'proposal.log_transaction', 'proposal.create_pot', 'proposal.contribute_to_goal', 'proposal.update_budget', 'proposal.create_goal', 'proposal.shopping_list',
+    'proposal.log_transactions', 'proposal.delete_transaction', 'proposal.edit_transaction', 'proposal.set_category_budget', 'proposal.plan_day',
+    'proposal.add_planned_bill', 'affordability_result.v1', 'memory.solon_read.v1'];
+
 const CHARACTERS = ['solon', 'african_mum', 'desi_aunty', 'posh_banker', 'gen_z_bestie', 'wise_shifu'];
 const PER_CHARACTER = ['greeting', 'coffee', 'jacket', 'pressure', 'helpme', 'thanks', 'log', 'frustration', 'hardship', 'compare', 'nojokes', 'unsupported', 'longconv'];
 const SOLON_ONLY = ['correction', 'howto', 'email', 'explain', 'plan'];
@@ -213,9 +219,7 @@ function input(tree, c, extra = {}) {
         // What the proxy sends: languageDirectiveForUser({ lockEnglish: true }).
         languageDirective: tree.lang.languageDirectiveOrEnglishLock(c.lang, terms), replyLanguage: c.lang, now: NOW,
         // A current Solon text build (lib/gemini_v2 clientCapsFor({ persona: 'solon' })).
-        clientCaps: ['envelope.v1', 'type.chat', 'type.affordability', 'type.complaint', 'proposal.log_transaction', 'proposal.log_transactions',
-            'proposal.create_goal', 'proposal.create_pot', 'proposal.contribute_to_goal', 'proposal.update_budget', 'proposal.delete_transaction',
-            'proposal.edit_transaction', 'proposal.set_category_budget', 'proposal.plan_day', 'proposal.add_planned_bill', 'affordability_result.v1', 'memory.solon_read.v1'],
+        clientCaps: SOLON_TEXT_CAPS,
     };
 }
 
@@ -542,6 +546,6 @@ function human(runDir, outDir) {
     console.log(`${order.length} blinded pairs -> ${outDir}/human-review.csv (key in a separate file)`);
 }
 
-module.exports = { cases, plan, input, conversationChecks, summarize, CHARACTERS, ID_SCENARIOS, PER_CHARACTER };
+module.exports = { SOLON_TEXT_CAPS, cases, plan, input, conversationChecks, summarize, CHARACTERS, ID_SCENARIOS, PER_CHARACTER };
 
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });

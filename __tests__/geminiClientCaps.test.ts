@@ -163,6 +163,12 @@ describe('atlas_chat request', () => {
         expect(atlasChatBody().client_caps).toEqual(clientCapsFor({ persona: 'solon' }));
     });
 
+    it('the final evaluation harness declares exactly what a Solon text build declares', () => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { SOLON_TEXT_CAPS } = require('../scripts/bench/solon-final-eval.cjs');
+        expect(SOLON_TEXT_CAPS).toEqual(clientCapsFor({ persona: 'solon' }));
+    });
+
     it('declares no caps on a voice turn', async () => {
         invokeMock.mockResolvedValue(reply({ type: 'chat', text_reply: 'Go for it.' }));
 
