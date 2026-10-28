@@ -1094,8 +1094,13 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     const payCycle = getPayCycle(profile ?? null, now);
     const todayStart = startOfLocalDay(now);
 
+    // A row dated after today (a scheduled or future-dated entry) has not been spent yet,
+    // so it must not drain today or this week. Cut at the END of today, not at `now`, so
+    // a row the server stamped a few seconds ahead of the device clock still counts.
+    const tomorrowStart = new Date(todayStart);
+    tomorrowStart.setDate(tomorrowStart.getDate() + 1);
     const realSpend = (transactions ?? []).filter(t =>
-        countsTowardHomeSpend(t, inputs.homeCurrency),
+        countsTowardHomeSpend(t, inputs.homeCurrency) && new Date(t.created_at) < tomorrowStart,
     );
     const cycleSpent = sumAbsSince(realSpend, payCycle.cycleStart);
     const todayTotalSpending = sumAbsSince(realSpend, todayStart);
@@ -1113,14 +1118,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     const todaySpending = Math.max(0, todayTotalSpending - todaySubCharges.total);
     // Bills whose charge posted TODAY (not a future-dated row) and matched them:
     // sumUpcomingBills must not reserve that occurrence a second time.
-    const settleTomorrow = new Date(todayStart);
-    settleTomorrow.setDate(settleTomorrow.getDate() + 1);
-    const settledToday = new Set(sumTrackedSubscriptionCharges(
-        realSpend.filter(t => { const at = new Date(t.created_at); return at >= todayStart && at < settleTomorrow; }),
-        inputs.subscriptions,
-        inputs.homeCurrency,
-        todayStart,
-    ).matchedSubs);
+    const settledToday = new Set(todaySubCharges.matchedSubs);
 
     const isStretchMode = shouldUseStretchMode({
         pay_frequency: profile?.pay_frequency ?? null,
@@ -1537,6 +1535,11 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             weekPlanDelta = planSum - allowanceWithoutPlans * weekWin.daysLeft;
         }
     }
+    // Planned days earlier this week: their spend is already counted, so the week keeps
+    // what they were allowed too (buildWeeklyFigure pastPlanned).
+    const weekPastPlanned = !isStretchMode && todayDayNum > weekStartNum
+        ? plannedDaysInWindow(inputs.plannedDays, weekStartNum, todayDayNum - weekStartNum).map(p => p.amount)
+        : [];
     const weekSpreadDays = isStretchMode ? Math.max(1, stretchHorizonDays) : Math.max(1, payCycle.daysRemaining);
     const weekly = buildWeeklyFigure({
         poolNow: allowanceWithoutPlans * weekSpreadDays,
@@ -1548,6 +1551,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         assumedBeforeToday: weekAssumedBeforeToday,
         window: weekWin,
         planDelta: weekPlanDelta,
+        pastPlanned: weekPastPlanned,
     });
 
     return {

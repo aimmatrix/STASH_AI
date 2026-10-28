@@ -20,7 +20,7 @@ import { getLoggingStreak } from './loggingStreak';
 import { getActiveTranslationLanguage, translateUiString } from './i18n/translationStore';
 import { clearWidgetReveal, getWidgetPrivateMode } from './widgetPrivacy';
 import { localDayKey } from './localDay';
-import { accountWeekFigure, type WeeklySafeToSpend } from './weeklySafeToSpend';
+import { accountWeekFigure, weekPaceBase, type WeeklySafeToSpend } from './weeklySafeToSpend';
 
 export const WIDGET_APP_GROUP = 'group.com.ammadd04.stashai';
 export const WIDGET_SNAPSHOT_KEY = 'widget_snapshot_v1';
@@ -350,6 +350,14 @@ export async function buildWidgetSnapshot(
         // spent-out day.
         ringFraction: wk
             ? (wk.noAllowance ? 1 : wk.progress)
+            : inputs.emptyRing ? 0 : dailyAllowance > 0
+                ? Math.min(1, Math.max(0, safeToSpend / dailyAllowance))
+                : 1,
+        // The ring's COLOUR, which a week judges by pace (lib/weeklySafeToSpend.ts
+        // weekPaceBase), so the widget's tone matches the hero's. The fill stays ringFraction.
+        // A widget built before this field reads its colour from ringFraction.
+        toneFraction: wk
+            ? (wk.noAllowance ? 1 : wk.left <= 0 ? 0 : Math.min(1, wk.left / Math.max(Number.EPSILON, weekPaceBase(wk))))
             : inputs.emptyRing ? 0 : dailyAllowance > 0
                 ? Math.min(1, Math.max(0, safeToSpend / dailyAllowance))
                 : 1,

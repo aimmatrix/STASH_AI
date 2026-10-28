@@ -3419,6 +3419,8 @@ export default function DashboardScreen() {
         numberPulseStyle={heroPulseStyle}
         safeToSpend={heroSafeToSpend}
         weekly={heroWeekly}
+        /* Monday only: how last week ended. The budget's week only (a plan or runway has its own). */
+        lastWeek={heroFigure.source === 'budget' ? data.lastWeek ?? null : null}
         walletBalance={data.walletBalance}
         walletName={walletDisplayName}
         dailyBudget={dailyBudget}

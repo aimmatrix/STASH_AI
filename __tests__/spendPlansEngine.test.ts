@@ -97,7 +97,6 @@ describe('no plans = identical output', () => {
 
     it('plans outside the window are ignored (a past day, payday itself, a later cycle, junk)', () => {
         const junk = [
-            plan(16, 99),                                     // yesterday: its spend is already in the cycle maths
             { date: '2026-10-01', amount: 99 },               // payday: belongs to the next cycle
             { date: '2026-10-20', amount: 99 },
             { date: 'not-a-date', amount: 99 },
@@ -106,6 +105,17 @@ describe('no plans = identical output', () => {
             { date: key(19), amount: Number.NaN },
         ] as PlannedDay[];
         expect(derive(17, { plannedDays: junk })).toEqual(noPlans);
+    });
+
+    it('a plan for a day already gone: the daily figures ignore it, the week keeps what it allowed', () => {
+        // Yesterday's spend is already in the cycle maths, so today's daily allowance is untouched.
+        // The week (Mon 14 – Sun 20 Sep) had that day at the planned £99 instead of an ordinary day
+        // (2026-10-28 audit: otherwise a user who spent exactly the plan reads "over").
+        const { weekly, ...daily } = derive(17, { plannedDays: [plan(16, 99)] });
+        const { weekly: plainWeek, ...plainDaily } = noPlans;
+        expect(daily).toEqual(plainDaily);
+        expect(weekly.left).toBeGreaterThan(plainWeek.left);
+        expect(weekly.left - plainWeek.left).toBeLessThan(99);
     });
 
     it('stretch mode ignores plans entirely', () => {

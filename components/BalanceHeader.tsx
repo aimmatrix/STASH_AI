@@ -18,7 +18,7 @@ import type { GoalReserveLine } from '../lib/goalReserve';
 import { allowanceTrend } from '../lib/allowanceTrend';
 import type { HeroZeroState } from '../lib/safeToSpendBreakdown';
 import type { HeroPlanLine } from '../lib/heroPlanLine';
-import { accountWeekFigure, type WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
+import { accountWeekFigure, weekPaceBase, type LastWeekResult, type WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
 import { C, MONO } from './chat/chatTokens';
 import { HeroPulseView, type HeroPulseStyle } from './plan/HeroPulse';
 import { FOCUSED_HERO_TITLE } from '../lib/homeFocused';
@@ -305,6 +305,9 @@ interface BalanceHeaderProps {
      *  hero, an unavailable allowance, or a snapshot cached before it existed: the
      *  hero then reads exactly as the daily one always did. */
     weekly?: WeeklySafeToSpend | null;
+    /** First day of a week only (lib/weeklySafeToSpend.ts lastWeekResult): the line under the
+     *  ring says how last week ended instead of the daily average, while this week has money left. */
+    lastWeek?: LastWeekResult | null;
     /** Focused Home (lib/homeFocused.ts gate). False/omitted = the hero exactly as it always
      *  was. True = the quiet hero: a slim top row, two-line ring captions, ONE line under
      *  the ring, a single wallet row, and a plain unavailable card. Presentation only. */
@@ -408,6 +411,7 @@ const BalanceHeaderImpl = ({
     onPlanLinePress,
     trendAllowance,
     weekly,
+    lastWeek,
     focused = false,
     focusedUntil,
     runwayActive = false,
@@ -556,7 +560,9 @@ const BalanceHeaderImpl = ({
         const amt = shownWeek ? shownWeek.left : current?.amount ?? safeToSpend;
         if (shownWeek && amt > 0) {
             ringProgress = shownWeek.progress;
-            ringTone = ringToneFor(ringProgress, false);
+            // Coloured by pace: what is left against what an even week would have left now.
+            const paceBase = weekPaceBase(shownWeek);
+            ringTone = ringToneFor(paceBase > 0 ? Math.min(1, amt / paceBase) : ringProgress, false);
         } else if (amt < 0) {
             ringProgress = 0;
             ringTone = 'low';
@@ -575,7 +581,7 @@ const BalanceHeaderImpl = ({
         if (p.kind === 'account') {
             if (p.isNegativeBalance) return RING_OVERDRAWN;
             const week = pageWeek(p);
-            if (week) return week.noAllowance ? RING_TONE_COLORS.zero.text : totalTextColor(week.left, week.total, okTone.text);
+            if (week) return week.noAllowance ? RING_TONE_COLORS.zero.text : totalTextColor(week.left, weekPaceBase(week), okTone.text);
             return p.amount === 0 ? '#9CA3AF' : '#E8EDF4';
         }
         return amountColorFor(weeklyMode && weekly ? weekly.left : p.amount);
@@ -812,7 +818,7 @@ const BalanceHeaderImpl = ({
     // a stated reason stays neutral grey either way.)
     const zeroNeutral = zeroReasonApplies && (weeklyOnPage && weekly ? weekly.left : current?.amount ?? safeToSpend) === 0;
     const amountColorFor = (amount: number): string =>
-        zeroNeutral ? RING_TONE_COLORS.zero.text : totalTextColor(amount, weeklyMode && weekly ? weekly.total : dailyBudget ?? 0, okTone.text);
+        zeroNeutral ? RING_TONE_COLORS.zero.text : totalTextColor(amount, weeklyMode && weekly ? weekPaceBase(weekly) : dailyBudget ?? 0, okTone.text);
 
     // The caption under the amount. A skipped-bills plan replaces "of £X/day"
     // (which restates the same number) with "Before rent and bills". Tappable
@@ -898,7 +904,13 @@ const BalanceHeaderImpl = ({
             : formatMoney(v, currencyCode as CurrencyCode));
         let template: string;
         let figure: string | null = null;
-        if (weekly.left < 0) {
+        if (lastWeek && !currentAccountWeek && weekly.left > 0) {
+            // Monday: how last week ended, once. Money kept stays in the pool for the weeks ahead.
+            template = lastWeek.status === 'kept'
+                ? translateUiString('You kept {amount} last week')
+                : translateUiString('Last week went {amount} over');
+            figure = money(lastWeek.amount);
+        } else if (weekly.left < 0) {
             if (weekly.nextWeek != null) {
                 template = translateUiString('Next week starts at {amount}');
                 figure = money(weekly.nextWeek);
