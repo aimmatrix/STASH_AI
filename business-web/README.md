@@ -32,20 +32,24 @@ Never `supabase db push` this schema to `inilmwnucqhxdnznlidt`.
 ## Code map
 
 - `../lib/business/` — the pure cash engine (`cashEngine.ts`), duplicates, fingerprint,
-  formatting and the template explainer. Tested by `../__tests__/businessCashEngine.test.ts`
-  and `../__tests__/businessExplain.test.ts` (root `npx jest`).
+  formatting, the template explainer, purchase-date comparison (`compareDates.ts`), the weekly
+  briefing (`briefing.ts`, `briefingText.ts`) and the CSV exports (`exportCsv.ts`). Tested by
+  `../__tests__/businessCashEngine.test.ts`, `businessExplain.test.ts` and
+  `businessBriefingExport.test.ts` (root `npx jest`).
 - `src/data/` — `BusinessRepository` with a browser-storage adapter and a Supabase adapter.
 - `src/auth.ts` — sign-in behind one interface (Supabase or local mode).
 - `src/screens/` — one file per screen.
 - `supabase/migrations/` — tables, row-level security, `create_business`,
-  `save_business_inputs`, `export_business`.
+  `save_business_inputs`, `export_business`, and `weekly_reviews` (second migration).
 
 ## Checks
 
 ```sh
 npx tsc --noEmit                 # web type-check
-npm run build                    # production bundle (~255 KB JS, 77 KB gzipped)
+npm run build                    # production bundle (~274 KB JS, 82 KB gzipped)
 npm run test:isolation           # needs the local stack running
 ```
 
-Browser checks (headless Chrome) live in `scripts/browser-checks/`; see the header of each file.
+Browser checks (headless Chrome) live in `scripts/browser-checks/`: `e2e-demo.mjs`, `e2e-accounts.mjs`,
+`e2e-finish.mjs` (briefing, edit, mark paid, compare dates, export, focus, 320px reflow) and `shoot.mjs`.
+See the header of each file.

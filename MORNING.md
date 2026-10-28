@@ -2,6 +2,8 @@
 
 Overnight run, 28 October 2026. Brief: [docs/strategy/2026-10-28-stash-business-web-slice-build-brief.md](docs/strategy/2026-10-28-stash-business-web-slice-build-brief.md).
 
+> **Finishing pass, 28 October (daytime).** Rebased onto origin/main `33de4f19`, then added the weekly briefing with a recorded review, editing and "mark as paid", "Compare purchase dates", and the CSV export for an accountant. Details in [Finishing pass](#finishing-pass-28-october) below. The overnight notes that follow are kept as written, with the "Not done" and "Branch" sections updated.
+
 **All four build steps are done, plus a polish pass.** The barber demo, Overview and "Can I afford this?" work, as do money setup, the explanation, saved decisions, sign-in, business creation and the isolation test. It runs locally only. Nothing was pushed, merged, deployed or emailed. The production Supabase project was not touched.
 
 ## See it
@@ -20,6 +22,37 @@ Try these:
 - Change the amount to £2,400: **£200 short**, with the first short day and the most you could spend.
 - **Save decision**. Then go to **Money setup**, add a bill and save. The saved decision is now marked **Outdated**.
 - Add "Shop rent £1,200" a second time. The Overview stops giving an answer until you pick **Same one, count it once** or **Both are real**.
+
+## Finishing pass (28 October)
+
+| Added | Where | Screenshots (375 / 1280) |
+|---|---|---|
+| **Weekly briefing** (plan §6.8): what changed since the last review, what needs attention, one next step, and **I've done this** / **Not this week**, saved as a weekly review. Due again 7 days later. | "This week's plan" (`/b/<id>/plan`); logic in `lib/business/briefing.ts`, wording in `briefingText.ts` | [due 375](morning-screenshots/plan-briefing-375.png) · [1280](morning-screenshots/plan-briefing-1280.png) · [reviewed 375](morning-screenshots/plan-reviewed-375.png) · [1280](morning-screenshots/plan-reviewed-1280.png) |
+| **Change a record in place**, and **Mark as paid / received**. A monthly item moves to next month's date instead. Paid items sit in "Paid or received" with **Undo**, and a reminder to update the balance appears. | Money setup | [change 375](morning-screenshots/setup-change-375.png) · [1280](morning-screenshots/setup-change-1280.png) · [paid 375](morning-screenshots/setup-paid-375.png) · [1280](morning-screenshots/setup-paid-1280.png) |
+| **Compare purchase dates** (plan §4): the earliest date it fits, then weekly steps, each with **Use this date**. It opens by itself when something doesn't fit, and says it can't see past day 30. | "Can I afford this?"; logic in `lib/business/compareDates.ts` | [375](morning-screenshots/afford-compare-375.png) · [1280](morning-screenshots/afford-compare-1280.png) |
+| **Export for your accountant** (plan §6.9): records CSV (every entry, including paid ones, saved decisions and weekly reviews, and whether Stash counted each) and a 30-day forecast CSV. Made in the browser. Text cells are protected against spreadsheet formulas. | Overview → Export (`/b/<id>/export`); logic in `lib/business/exportCsv.ts` | [375](morning-screenshots/export-375.png) · [1280](morning-screenshots/export-1280.png) |
+| **Accessibility:** after each in-app move, focus goes to the new screen's heading, so screen readers announce it. The ready Overview had no `<h1>`; it now has a hidden one. Every screen checked for sideways scroll at 320px (WCAG reflow). | `App.tsx`, `Overview.tsx` | — |
+| **Storage:** new `weekly_reviews` table with the same membership RLS. `export_business` now includes it. Applied to the **local** stack only. | `business-web/supabase/migrations/20261028010000_weekly_reviews.sql` | — |
+
+No engine figure changed, so `calcVersion` stays `business-cash/1.0.0`. Every compared date is a full `forecastCash` run. The briefing only reads engine output.
+
+### Finishing-pass checks (real exit codes, run unpiped)
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` (root) | **exit 0** |
+| `npx jest __tests__/businessCashEngine.test.ts __tests__/businessExplain.test.ts __tests__/businessBriefingExport.test.ts` | **exit 0**, 51/51 (17 new). New file also exit 0 under `TZ=Europe/London` and `TZ=America/Los_Angeles` |
+| `npx eslint lib/business __tests__/businessBriefingExport.test.ts` | **exit 0** |
+| `cd business-web && npx tsc --noEmit` / `npm run build` | **exit 0** / **exit 0**, 274.19 kB JS (82.02 kB gzip) |
+| `npm run test:isolation` (local stack, new migration applied) | **exit 0**, 5/5, now also covering `weekly_reviews`: read, write, export and signed-out access |
+| `e2e-finish.mjs` (new) at 375 and 1280 | **exit 0** at both: 19 checks covering briefing, recorded review surviving a refresh, change, mark paid, "what changed", compare dates, "Use this date", both CSV downloads with their contents checked, focus on headings, no sideways scroll at 320px, and no page errors |
+| `e2e-demo.mjs` at 375 and 1280 | **exit 0** at both (11 checks, unchanged) |
+| `e2e-accounts.mjs`, browser mode | **exit 0** |
+| `e2e-accounts.mjs`, local Supabase mode, 375 and 1280 | **exit 0** at both: 17 checks, including the new "weekly review saved to the account and read back" |
+
+The tests caught one bug during the pass: a fixed CSV note that contained a comma wasn't quoted. Every cell is now quoted when needed.
+
+**Not browser-tested in Supabase mode:** editing and mark-paid. They save through the same `save_business_inputs` upsert, which already writes `status` and every field, but no browser check drives them against the local stack.
 
 ## What was built
 
@@ -85,16 +118,18 @@ Also covered: the clock change on 25 October, monthly repeats and short-month cl
 
 ## Not done, and why
 
-- **CSV/PDF export button:** the `export_business` RPC exists and its isolation is tested, but there is no download button. Export was not in the brief's screen table.
-- **Editing a record:** you can remove and re-add. There is no in-place edit and no "mark as paid". The engine already supports `paid`, `cancelled` and `duplicate` statuses.
-- **"Compare purchase dates"** (plan §4): not built. When something doesn't fit, the screen shows the most you could spend on that date instead.
-- **Weekly briefing (plan §6.8):** **Review this week's plan** opens a simple 7-day list of what's due, with headroom. It is not the full briefing with a recorded action.
+- ~~CSV export, editing / mark paid, compare purchase dates, weekly briefing~~: **done in the finishing pass** (above).
+- **PDF export:** CSV only. There is no print-friendly page yet.
+- **Uploads (plan §6.2):** no bank-screenshot or statement/CSV import. This is the biggest gap between this slice and the plan's first release. It was out of scope for the slice.
+- **Business details (plan §6.1):** no reporting period, tax status or accountant contact. Trading name and entity type can't be edited after creation.
+- **Owner withdrawals** have no record type of their own. Enter one as a bill, or check it with "Can I afford this?".
+- **Founding access (plan §6.10), offline capture, installable app (PWA):** not built. Founding access needs your decisions first.
 - **Password reset:** wired to Supabase (`resetPasswordForEmail`, then the `/reset-password` page). It was not tested end to end; on the local stack the email lands in Mailpit at http://127.0.0.1:55624. In browser mode, reset says it isn't available.
-- **Accessibility:** semantic forms, labels, `aria-live` verdicts, visible focus, native `<details>` disclosures, a text table behind every chart, and the reduced-motion setting is respected. **No manual screen-reader, keyboard-only or 200% text pass was done.**
+- **Accessibility:** semantic forms, labels, `aria-live` verdicts, visible focus, native `<details>` disclosures, a text table behind every chart, and the reduced-motion setting is respected. The finishing pass added focus-on-heading after navigation and a 320px reflow check. **There has still been no manual screen-reader (VoiceOver) or keyboard-only walkthrough.**
 - **Browsers:** only headless Chrome was used. Safari, iOS Safari, Firefox and Edge were not checked.
 - **Translations:** English only. The personal app's i18n system is not wired into `business-web/`.
 - **Out of scope per the brief:** bank linking, imports, invoices, Xero, voice, offline, PWA, push, founding-membership entitlements, pricing and payments.
-- **Branch base:** branched from origin/main `4040394b`. Since then origin/main has moved to `33de4f19` (PR #182, removing unused features). Nothing here touches those files; a rebase should be clean but was not done.
+- **Branch base:** rebased onto origin/main `33de4f19` in the finishing pass, with no conflicts.
 
 ## Assumptions to confirm (overnight defaults)
 
@@ -121,13 +156,18 @@ Also covered: the clock change on 25 October, monthly repeats and short-month cl
 5. **Pilot entity types:** both sole traders and limited companies, or one first (plan §14 suggests restricting it until an accountant has checked synthetic cases)?
 6. **Which next slice:** export, weekly briefing, editing and "mark paid", or uploads?
 7. **Data retention and AI disclosure** (plan §8) need wording before any real customer records go in.
+8. **Briefing wording and order:** the next-step priority is missing records, then an overdue customer payment (often the cause of a shortfall), then the shortfall itself, unpaid bills past their date, an ageing balance (5+ days), outdated decisions, and unconfirmed money. Confirm the order and the draft copy ("I've done this" / "Not this week").
 
 ## Branch and commits
 
-Worktree `/Users/ammad/Downloads/Projects/stash-wt-business-slice`, branch **`feat/business-web-slice`**, from origin/main `4040394b`. **Not pushed.**
+Worktree `/Users/ammad/Downloads/Projects/stash-wt-business-slice`, branch **`feat/business-web-slice`**, rebased onto origin/main `33de4f19`. **Not pushed, not merged, nothing deployed.** (Hashes below the finishing-pass commits are from before the rebase; `git log origin/main..` shows the current ones.)
 
 ```
-(tip)     docs(business): overnight handoff for the web slice  (this file; latest commit on the branch)
+(tip)     docs(business): finishing-pass handoff
+137afdd2 chore(business-web): screenshots for the finishing pass
+7bb930ea feat(business-web): weekly briefing, edit and mark paid, compare dates, accountant export
+3fa19e0f feat(business): compare purchase dates, weekly briefing and CSV export in the pure core
+c7a40384 docs(business): overnight handoff for the web slice
 e7ce1b38 chore(business-web): polish chart label and phone form layout; add browser checks and screenshots
 1ff7f096 feat(business-web): sign-in, business creation and RLS isolation test
 d77142a7 feat(business-web): money setup, template explanation and saved decisions
@@ -142,6 +182,6 @@ The three docs commits were cherry-picked so the brief and plan travel with the 
 
 ## Left running and housekeeping
 
-- **Dev server on :5317** (browser mode) and **on :5319** (local Supabase mode). They may stop when this overnight session ends; restart with the command at the top.
+- **Dev servers:** the overnight servers on :5317 and :5319 started returning HTTP 500 after the rebase. They were left alone, not killed. Use the finishing-pass servers instead: **http://localhost:5327** (browser mode; demo at `/demo`) and **http://localhost:5329** (local Supabase mode). If those have stopped, stop the old ones first (`lsof -iTCP:5317 -sTCP:LISTEN`), then run `npm run dev` as at the top. `npm run dev` uses `--strictPort`, so it fails while the old :5317 process is still running.
 - **Local Supabase stack `stash-business-local`** (Docker, ports 55621–55629) is still running. Stop it with `cd business-web && supabase stop --workdir .`. The other session's `stash-qa-1025` stack was not touched.
 - `node_modules` in the worktree root is a symlink to the shared checkout's (`../STASH_AI-main/node_modules`). `business-web/node_modules` is its own install.
