@@ -128,8 +128,8 @@ module.exports = {
       // (docs/design/bills-reserve-buffer/BUILD-PLAN.md). New accounts only:
       // shown when billsLine is true AND the account was created on or after
       // billsLineFrom ('YYYY-MM-DD', from midnight UTC). No date = shown to nobody.
-      billsLine: false,
-      billsLineFrom: null,
+      billsLine: true,
+      billsLineFrom: '2026-10-28',
       // Stash Bot leads sign-up (colour + name first, then it hosts each step)
       // and sleeps on Today once Pro ends. OFF unless a build sets
       // STASH_BOT_ONBOARDING=1; pair it with the free-Pro pilot (accessPilot).
