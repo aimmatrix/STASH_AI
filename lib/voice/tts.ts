@@ -121,7 +121,20 @@ const VOICE_SYNTH_CANCELLED = 'Voice synthesis cancelled.';
 // download nobody will hear — and can never land a temp file in pendingPaths
 // after the stop that was meant to clear it. Read-aloud's single-blob path is
 // deliberately not registered (its behaviour is unchanged).
-const inflightChunkSynths = new Set<{ controller: AbortController; cancelled: boolean }>();
+// Each entry carries the chunked session that started it, so one utterance can
+// abandon its own requests (after a fatal chunk-0 failure) without touching
+// anything else.
+const inflightChunkSynths = new Set<{ controller: AbortController; cancelled: boolean; session: number }>();
+
+/** Abort the chunked synth requests one session still has in flight. */
+function abortChunkSynthsFor(session: number): void {
+  for (const inflight of inflightChunkSynths) {
+    if (inflight.session !== session) continue;
+    inflight.cancelled = true;
+    inflight.controller.abort();
+    inflightChunkSynths.delete(inflight);
+  }
+}
 
 // ── Chunked playback state (playVoiceTtsChunked) ────────────────────────────
 // A monotonic session token; bumping it aborts any in-flight chunked pipeline.
@@ -161,7 +174,7 @@ async function synthesizeToFile(
   model: string,
   voiceCall: boolean,
   character?: string,
-  opts: { abortOnStop?: boolean; language?: string } = {},
+  opts: { abortOnStop?: boolean; session?: number; language?: string } = {},
 ): Promise<string> {
   const requestLanguage = await captureLanguageRequest();
   // One deadline covering the request AND the body read. Without it a socket
@@ -170,7 +183,7 @@ async function synthesizeToFile(
   // 'speaking' with no audio and no error. 'timed out' in the message is what
   // classifyVoiceError reads to make this a RETRY rather than a hang-up.
   const controller = new AbortController();
-  const inflight = { controller, cancelled: false };
+  const inflight = { controller, cancelled: false, session: opts.session ?? 0 };
   if (opts.abortOnStop) inflightChunkSynths.add(inflight);
   const timer = setTimeout(() => controller.abort(), VOICE_HTTP_TIMEOUT_MS);
   let buf: ArrayBuffer;
@@ -563,20 +576,28 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
   // completion OR by stopVoicePlayback on interrupt, whichever comes first).
   chunkEndSession = session;
   const isCancelled = () => session !== chunkSession;
+  // Set when the pipeline gives up on a failure (player.abandon). From then on no
+  // preload of this utterance may register a sound or keep a temp file, even if
+  // its request had already returned — it must never be heard or counted as
+  // live audio. Kept apart from isCancelled so the failure itself still rejects.
+  let abandoned = false;
+  const isDead = () => abandoned || isCancelled();
 
   const player: ChunkPlayer<ChunkHandle> = {
     preload: async (_index, sentence) => {
       const budget = await checkVoiceTtsBudget(userId, sentence.length);
       if (!budget.allowed) throw new Error(budget.reason);
+      if (isDead()) throw new Error(VOICE_SYNTH_CANCELLED);
       const synthesize = () => synthesizeToFile(sentence, auth, voice, model, voiceCall, options.character, {
         abortOnStop: true,
+        session,
         language: options.language,
       });
       const path = options.cacheGreeting
         ? await cachedGreetingAudio({ text: sentence, voice, model, character: options.character ?? 'solon' }, synthesize)
         : await synthesize();
-      if (isCancelled()) {
-        // Stopped while this chunk was synthesizing (e.g. a cached greeting
+      if (isDead()) {
+        // Stopped (or abandoned after a failure) while this chunk was synthesizing (e.g. a cached greeting
         // copy): never register it, so a later stop can't mistake it for live
         // audio and fire a stray end-signal.
         pendingPaths.delete(path);
@@ -607,7 +628,7 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
           },
         );
         pendingPaths.delete(path); // the sound now owns the file
-        if (isCancelled()) {
+        if (isDead()) {
           try { await sound.unloadAsync(); } catch { /* ignore */ }
           await FileSystem.deleteAsync(path, { idempotent: true }).catch(() => {});
           throw new Error(VOICE_SYNTH_CANCELLED);
@@ -645,6 +666,12 @@ async function playVoiceTtsChunkedInternal(text: string, options: PlayVoiceTtsCh
       try { await h.sound.unloadAsync(); } catch { /* ignore */ }
       pendingPaths.delete(h.uri);
       try { await FileSystem.deleteAsync(h.uri, { idempotent: true }); } catch { /* ignore */ }
+    },
+    // A failure ended this utterance early: cut its remaining requests now so
+    // they settle at once and can never start audio after the error.
+    abandon: () => {
+      abandoned = true;
+      abortChunkSynthsFor(session);
     },
   };
 

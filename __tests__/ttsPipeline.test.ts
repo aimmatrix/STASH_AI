@@ -188,6 +188,66 @@ describe('runChunkedPlayback', () => {
     expect(calls.allEnd).toBe(1); // clean end, not a throw
   });
 
+  // DEVICE-CHECKLIST 13: a failure must not wait for later prefetches to settle.
+  it('rejects a chunk-0 failure at once while a later prefetch hangs, and abandons it', async () => {
+    const { player } = makeFakePlayer({ failPreload: new Set([0]) });
+    let releaseLate: (h: { i: number }) => void = () => {};
+    const basePreload = player.preload;
+    player.preload = (i, t) => (i === 1
+      ? new Promise((res) => { releaseLate = res; })
+      : basePreload(i, t));
+    const abandon = jest.fn();
+    const disposed: number[] = [];
+    player.abandon = abandon;
+    player.dispose = async (h) => { disposed.push(h.i); };
+    const { calls, hooks: h } = hooks();
+    let rejected: unknown = null;
+    void runChunkedPlayback(['A.', 'B.'], player, h).catch((e) => { rejected = e; });
+    await flush();
+    expect(String(rejected)).toContain('preload-fail-0'); // chunk 1 still pending
+    expect(abandon).toHaveBeenCalledTimes(1);
+    releaseLate({ i: 1 }); // lands late: disposed in the background, never played
+    await flush();
+    expect(disposed).toEqual([1]);
+    expect(calls.starts).toEqual([]);
+    expect(calls.allEnd).toBe(0);
+  });
+
+  it('reports a later-chunk truncation at once while a further prefetch hangs', async () => {
+    const { player, finish } = makeFakePlayer({ failPreload: new Set([1]) });
+    const basePreload = player.preload;
+    player.preload = (i, t) => (i === 2 ? new Promise(() => {}) : basePreload(i, t));
+    const abandon = jest.fn();
+    player.abandon = abandon;
+    const truncated = jest.fn();
+    const { calls, hooks: h } = hooks({ onTruncated: truncated });
+    const done = runChunkedPlayback(['A.', 'B.', 'C.'], player, h);
+    await flush();
+    finish(0);
+    await flush();
+    await done; // resolves although chunk 2 never settles
+    expect(truncated).toHaveBeenCalledWith(1, 3);
+    expect(abandon).toHaveBeenCalledTimes(1);
+    expect(calls.allEnd).toBe(1);
+  });
+
+  it('never abandons on normal completion or on cancellation', async () => {
+    const done1 = makeFakePlayer();
+    done1.player.abandon = jest.fn();
+    const run1 = runChunkedPlayback(['A.', 'B.'], done1.player, hooks().hooks);
+    await flush(); done1.finish(0); await flush(); done1.finish(1); await flush();
+    await run1;
+    expect(done1.player.abandon).not.toHaveBeenCalled();
+
+    let cancelled = false;
+    const c = makeFakePlayer();
+    c.player.abandon = jest.fn();
+    const run2 = runChunkedPlayback(['A.', 'B.'], c.player, hooks({}, () => cancelled).hooks);
+    await flush(); cancelled = true; c.finish(0); await flush();
+    await run2;
+    expect(c.player.abandon).not.toHaveBeenCalled();
+  });
+
   it('bills a chunk whose audio already started even if cancelled immediately after play()', async () => {
     let cancelled = false;
     const { player, events } = makeFakePlayer();

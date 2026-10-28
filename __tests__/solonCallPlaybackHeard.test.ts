@@ -9,7 +9,7 @@ jest.mock('../lib/languageService', () => ({
     assertLanguageRequestCurrent: jest.fn(),
 }));
 const mockFetchCalls: { body: any; signal: AbortSignal; release: () => void; fail: () => void }[] = [];
-const mockSounds: { finish: () => void; stopAsync: jest.Mock }[] = [];
+const mockSounds: { finish: () => void; stopAsync: jest.Mock; playAsync: jest.Mock; unloadAsync: jest.Mock }[] = [];
 
 jest.mock('expo-av', () => ({
     Audio: {
@@ -24,6 +24,8 @@ jest.mock('expo-av', () => ({
                 mockSounds.push({
                     finish: () => onStatus({ isLoaded: true, didJustFinish: true, durationMillis: 1000, positionMillis: 1000 }),
                     stopAsync: sound.stopAsync,
+                    playAsync: sound.playAsync,
+                    unloadAsync: sound.unloadAsync,
                 });
                 return { sound };
             }),
@@ -86,25 +88,32 @@ function callReply() {
     const tracker = createHeardReplyTracker(); // replyHeardRef
     let history = HISTORY;                      // historyRef
     const ended = jest.fn();
+    const chunkStarts: number[] = [];
+    const truncated = jest.fn();
     let errored: unknown = null;
+    let erroredAt: number | null = null;
     // speakText: one playback-end listener per utterance; it ends the heard record.
     const unsub = subscribeVoicePlaybackEnd(() => { tracker.end(); ended(); });
     tracker.begin(); // speakReply, before speakText
     const speaking = playVoiceTtsChunked(REPLY, {
         keepRecordingMode: true,
         persona: 'solon',
-        onChunkStart: (i, s) => tracker.onChunkStart(i, s),
+        onChunkStart: (i, s) => { chunkStarts.push(i); tracker.onChunkStart(i, s); },
         onChunkEnd: (i) => tracker.onChunkEnd(i),
-        onTruncated: () => { history = tracker.cutShort(history, 'audio_failed'); },
+        onTruncated: () => { truncated(); history = tracker.cutShort(history, 'audio_failed'); },
     }).catch((e) => {
         // speakText's catch: the first sentence never played.
         history = tracker.cutShort(history, 'audio_failed');
         errored = e;
+        erroredAt = Date.now();
     });
     return {
         speaking,
         ended,
         errored: () => errored,
+        erroredAt: () => erroredAt,
+        chunkStarts,
+        truncated,
         // handleTapInterrupt: mark the history BEFORE stopping playback.
         tap: async () => { history = tracker.cutShort(history, 'tap'); await stopVoicePlayback(); },
         kept: () => history[1]!.parts[0]!.text,
@@ -191,15 +200,152 @@ it('the first sentence fails to synthesize: nothing was heard and the screen get
     const c = callReply();
     await flush();
     mockFetchCalls[0]!.fail();
-    await flush();
-    // Found here: the error waits for the second sentence's synthesis to settle
-    // (runChunkedPlayback drains the prefetches before rethrowing), so the call
-    // stays silent until that request returns or times out.
-    expect(c.errored()).toBeNull();
-    mockFetchCalls[1]!.release();
     await c.speaking;
     await flush();
     expect(c.errored()).toBeTruthy();
     expect(c.kept()).toBe(AUDIO_FAILED_UNHEARD_NOTE);
     c.unsub();
+});
+
+// DEVICE-CHECKLIST item 13 / RESPONSE.md §2: the first sentence failed while the
+// second was still synthesizing, and the error waited for the second request to
+// return or time out (VOICE_HTTP_TIMEOUT_MS, 30 s) — a silent call. Fake timers
+// make the 30 s timeout a fake clock, so "prompt" is measured, not assumed.
+describe('a first-sentence failure while the second is still synthesizing', () => {
+    beforeEach(() => {
+        jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+    });
+    afterEach(async () => {
+        await stopVoicePlayback();
+        await flush();
+        jest.useRealTimers();
+    });
+
+    it('surfaces the error at once and aborts the second request', async () => {
+        const c = callReply();
+        await flush();
+        expect(mockFetchCalls).toHaveLength(2);
+        const failedAt = Date.now();
+        mockFetchCalls[0]!.fail(); // chunk 1 is left hanging
+        await flush();
+        // No fake time has passed: the error is out well inside a second.
+        expect(c.errored()).toBeTruthy();
+        expect(c.erroredAt()! - failedAt).toBeLessThan(1000);
+        expect(mockFetchCalls[1]!.signal.aborted).toBe(true);
+        expect(c.kept()).toBe(AUDIO_FAILED_UNHEARD_NOTE);
+        // The hung request can never start audio later, even past its timeout.
+        mockFetchCalls[1]!.release();
+        jest.advanceTimersByTime(60_000);
+        await flush();
+        expect(mockSounds).toHaveLength(0);
+        expect(c.chunkStarts).toEqual([]);
+        // A failed first sentence owes no end-signal; a later stop adds none.
+        await stopVoicePlayback();
+        await flush();
+        expect(c.ended).not.toHaveBeenCalled();
+        expect(c.truncated).not.toHaveBeenCalled();
+        c.unsub();
+    });
+
+    it('a second sentence that already loaded is unloaded, never played', async () => {
+        const c = callReply();
+        await flush();
+        mockFetchCalls[1]!.release(); // chunk 1 is ready first
+        await flush();
+        expect(mockSounds).toHaveLength(1);
+        mockFetchCalls[0]!.fail();
+        await flush();
+        expect(c.errored()).toBeTruthy();
+        expect(mockSounds[0]!.playAsync).not.toHaveBeenCalled();
+        expect(mockSounds[0]!.unloadAsync).toHaveBeenCalled();
+        mockSounds[0]!.finish(); // a stray late status callback changes nothing
+        await stopVoicePlayback();
+        await flush();
+        expect(c.chunkStarts).toEqual([]);
+        expect(c.ended).not.toHaveBeenCalled();
+        c.unsub();
+    });
+
+    it('the call recovers to listening, and the next turn plays normally with no stale chunk', async () => {
+        // speakText's catch → scheduleReListen(RETRY_BACKOFF_MS = 800) →
+        // beginListening, modelled here as the screen's state transitions.
+        let state: 'speaking' | 'error' | 'listening' = 'speaking';
+        const first = callReply();
+        const recovered = first.speaking.then(() => {
+            if (!first.errored()) return;
+            state = 'error';
+            setTimeout(() => { state = 'listening'; }, 800);
+        });
+        await flush();
+        mockFetchCalls[0]!.fail();
+        await flush();
+        await recovered;
+        expect(state).toBe('error');
+        jest.advanceTimersByTime(800);
+        expect(state).toBe('listening');
+        first.unsub(); // speakText's catch clears the reply's end listener
+
+        // Second turn: the user speaks again and Solon answers in full.
+        const staleFetch = mockFetchCalls[1]!;
+        mockFetchCalls.length = 0;
+        const second = callReply();
+        await flush();
+        expect(mockFetchCalls).toHaveLength(2);
+        staleFetch.release(); // the old request returning late must not play
+        mockFetchCalls[0]!.release();
+        await second.speaking;
+        await flush();
+        mockFetchCalls[1]!.release();
+        await flush();
+        expect(mockSounds).toHaveLength(2); // only this turn's two sentences
+        mockSounds[0]!.finish();
+        await flush();
+        mockSounds[1]!.finish();
+        await flush();
+        expect(second.errored()).toBeNull();
+        expect(second.chunkStarts).toEqual([0, 1]);
+        expect(second.ended).toHaveBeenCalledTimes(1);
+        expect(second.kept()).toBe(REPLY);
+        // The failed turn saw no callbacks from either turn.
+        expect(first.chunkStarts).toEqual([]);
+        expect(first.ended).not.toHaveBeenCalled();
+        expect(first.kept()).toBe(AUDIO_FAILED_UNHEARD_NOTE);
+        second.unsub();
+    });
+});
+
+// The same hold could hit a later sentence: chunk 2 fails while chunk 3 hangs.
+// The truncation must be reported as soon as chunk 1 ends, not when chunk 3
+// times out.
+it('a cut-short reply is reported when the last good sentence ends, not after a hanging later request', async () => {
+    // Long enough that the chunker (600-char chunks) gives a third chunk.
+    const S3 = Array.from({ length: 25 }, () => 'That keeps your rent safe.').join(' ');
+    const tracker = createHeardReplyTracker();
+    let history: ChatTurn[] = [HISTORY[0]!, { role: 'model', parts: [{ text: `${REPLY} ${S3}` }] }];
+    const ended = jest.fn();
+    const unsub = subscribeVoicePlaybackEnd(() => { tracker.end(); ended(); });
+    tracker.begin();
+    const speaking = playVoiceTtsChunked(`${REPLY} ${S3}`, {
+        keepRecordingMode: true,
+        persona: 'solon',
+        onChunkStart: (i, s) => tracker.onChunkStart(i, s),
+        onChunkEnd: (i) => tracker.onChunkEnd(i),
+        onTruncated: () => { history = tracker.cutShort(history, 'audio_failed'); },
+    });
+    await flush();
+    expect(mockFetchCalls).toHaveLength(3);
+    mockFetchCalls[0]!.release();
+    await speaking;
+    await flush();
+    mockFetchCalls[1]!.fail(); // chunk 3 stays in flight
+    await flush();
+    mockSounds[0]!.finish();
+    await flush();
+    expect(history[1]!.parts[0]!.text).toBe(`${S1} ${AUDIO_FAILED_NOTE}`);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(mockFetchCalls[2]!.signal.aborted).toBe(true);
+    mockFetchCalls[2]!.release();
+    await flush();
+    expect(mockSounds).toHaveLength(1);
+    unsub();
 });
