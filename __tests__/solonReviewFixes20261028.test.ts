@@ -7,7 +7,7 @@ import {
     createHeardReplyTracker, type ChatTurn,
 } from '../lib/voiceTurnLogic';
 import { runChunkedPlayback, type ChunkPlayer } from '../lib/voice/ttsPipeline';
-import { deriveAtlasTurn, type AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
+import { buildAtlasRequest, deriveAtlasTurn, type AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
 import { finalizeAtlasResponse } from '../supabase/functions/_shared/atlasResponse';
 import { approvalConflict, type DecisionFacts } from '../supabase/functions/_shared/solonDecisionGuard';
 import { ENGLISH_ONLY_DIRECTIVE } from '../supabase/functions/_shared/language';
@@ -59,7 +59,7 @@ describe('review finding 1: a condition must match the computed facts', () => {
 
     it.each([
         ['Yes, once you have found the other £110.'],
-        ['Yes, if you can put £15 a week aside, in about twelve weeks.'],
+        ['Yes, if you can put £20 a week aside, in about nine weeks.'],
         ['Go ahead, but only up to £70, so a cheaper one.'],
         ['Yes, if you find a cheaper one.'],
         ['Not yet: that is £110 more than you can spend before payday.'],
@@ -90,12 +90,12 @@ describe('review finding 1: a condition must match the computed facts', () => {
     });
 
     it.each([
-        ['es', 'Spanish', 'Sí, si ahorras 15 € a la semana, en unas semanas.'],
+        ['es', 'Spanish', 'Sí, si ahorras 20 € a la semana, en unas semanas.'],
         ['es', 'Spanish', 'Todavía no: te faltan 110 € antes del cobro.'],
         ['fr', 'French', 'Oui, une fois que tu auras mis de côté les 110 €.'],
-        ['de', 'German', 'Noch nicht, aber mit 15 € pro Woche klappt es.'],
+        ['de', 'German', 'Noch nicht, aber mit 20 € pro Woche klappt es.'],
         ['nl', 'Dutch', 'Nog niet: je komt 110 euro tekort.'],
-        ['tr', 'Turkish', 'Evet, haftada 15 TL biriktirirsen.'],
+        ['tr', 'Turkish', 'Evet, haftada 20 TL biriktirirsen.'],
         ['ar', 'Arabic', 'نعم، إذا وفرت 110 درهم أولاً.'],
     ])('%s: keeps a refusal or a supported route', (lang, name, text) => {
         const r = finalize(text, turn('Can I buy a £180 jacket today?', translated(lang, name)), 'skip');
@@ -250,5 +250,66 @@ describe('review note: roast and saved memories use Solon\'s own coaching settin
         expect(deriveAtlasTurn(withMemory('balanced', 'off')).solonMemory).toBeNull();
         const d = deriveAtlasTurn(withMemory('balanced'));
         expect(d.memory).toBeNull(); // the Atlas write path never runs on a Solon turn
+    });
+});
+
+// ── Conversation quality (run-1 evidence, 28 Oct) ───────────────────────────
+
+describe('help-me turns, weekly saving figures and prompt scope', () => {
+    const u = (text: string): ChatTurn => ({ role: 'user', parts: [{ text }] });
+    const m = (text: string): ChatTurn => ({ role: 'model', parts: [{ text }] });
+    const JACKET = [u('Can I buy a £25 jacket?'), m('Yes, £25 fits.'), u('Actually it is £180'), m("Not yet: that's £110 more than the £70 you can spend before your next money comes in.")];
+
+    it.each([['How can I make this work? I really want it'], ['What can I do?'], ['Help me afford it'], ['Is there any way?']])(
+        '"%s" keeps the £180 jacket and asks for the route', (msg) => {
+            const pc = deriveAtlasTurn(turn(msg, { history: JACKET })).purchaseCheck;
+            expect(pc?.price).toBe(180);
+            expect(pc?.verdict).toBe('not_yet');
+            expect(pc?.route).toBe(true);
+            expect(pc?.pressure).toBe(false);
+        });
+
+    it('a thank-you after the jacket is not a purchase turn', () => {
+        expect(deriveAtlasTurn(turn('Thanks!', { history: JACKET })).purchaseCheck).toBeNull();
+    });
+
+    it('a weekly amount the check did not compute is replaced by the computed, conditional one', () => {
+        const r = finalize('You are £110 short. If you can spare £45 a week, you will have it in four weeks.', turn('How can I make this work?', { history: JACKET }), 'skip');
+        expect(r.env.text_reply).toBe("You are £110 short. If you can spare £20 a week, you'd have it in 9 weeks.");
+        expect(r.env.verdict).toBe('skip');
+    });
+
+    it('the computed figure stated as fact becomes an "if"; the user\'s own figure and the computed "if" are kept', () => {
+        const help = turn('How can I make this work?', { history: JACKET });
+        expect(finalize('Not yet. You can easily save £20 a week, so it is yours in 9 weeks.', help, 'skip').env.text_reply)
+            .toBe("Not yet. If you can spare £20 a week, you'd have it in 9 weeks.");
+        const kept = 'Not yet. If you can spare £20 a week, it is yours in 9 weeks.';
+        expect(finalize(kept, help, 'skip').env.text_reply).toBe(kept);
+        const theirs = 'Not yet. At your £30 a week it takes six weeks.';
+        expect(finalize(theirs, turn('I can put £30 a week aside, how long?', { history: JACKET }), 'skip').env.text_reply).toBe(theirs);
+    });
+
+    it('Solon carries the app manual only when the message asks about the app', () => {
+        const prompt = (msg: string) => buildAtlasRequest(turn(msg), { model: 'gemini-3.8-flash' }).systemInstruction;
+        expect(prompt('How do I set up a savings goal?')).toContain('APP KNOWLEDGE (Stash AI features');
+        for (const msg of ['Thanks!', 'hey', "I'm really scared, I can't cover rent this month"]) {
+            expect(prompt(msg)).not.toContain('APP KNOWLEDGE (Stash AI features');
+        }
+    });
+
+    it('the scope line agrees with the SCOPE section (drafts, plans and comparisons are Solon\'s)', () => {
+        const p = buildAtlasRequest(turn('Can you draft a short email to my landlord?'), { model: 'gemini-3.8-flash' }).systemInstruction;
+        expect(p).not.toContain('you only talk about spending decisions');
+        expect(p).toContain('money-related drafts');
+        expect(p).toContain('drafting a money-related message or email');
+    });
+
+    it('African Mum is warm practical care, never cold refusal or third-person "Mommy"', () => {
+        const p = buildAtlasRequest(turn('Can I buy a £180 jacket today?', { solonCharacter: 'african_mum' }), { model: 'gemini-3.8-flash' }).systemInstruction;
+        expect(p).toContain('turn a no into the plan that gets them there');
+        expect(p).toContain('talking about yourself in the third person');
+        expect(p).toContain('Never mock them for asking again');
+        expect(p).not.toContain('Sentences end hard');
+        expect(p).not.toContain('Mum: firm care, a practical instruction or ruling');
     });
 });

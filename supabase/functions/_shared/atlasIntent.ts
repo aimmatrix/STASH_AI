@@ -20,6 +20,8 @@ export interface AtlasIntent {
     primary: AtlasIntentName;
     /** APP KNOWLEDGE + TROUBLESHOOTING + the app-help rule. */
     appHelp: boolean;
+    /** The message itself asks about the app (the cue alone, without the greeting/other default above). */
+    appHelpAsked: boolean;
     complaint: boolean;
     shopping: boolean;
     /** Budget meals (cooking on a budget) or eating out: the food tools and rules. */
@@ -253,6 +255,7 @@ export function classifyAtlasIntent(input: AtlasIntentInput): AtlasIntent {
         // shopping, complaint or roast turn: greetings often become "how does
         // this work", and an unrecognised question is cheaper answered right.
         appHelp: appHelpCue || primary === 'greeting' || primary === 'other',
+        appHelpAsked: appHelpCue,
         complaint,
         shopping,
         food,

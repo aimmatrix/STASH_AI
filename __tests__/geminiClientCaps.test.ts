@@ -157,8 +157,9 @@ describe('atlas_chat request', () => {
 
         await getAtlasResponse([], CONTEXT, 'Should I buy it?', 'solon');
 
-        // Everything but memory.v1 / memory.v2: Solon never reads or writes Atlas memory.
-        expect(atlasChatBody().client_caps).toEqual(ATLAS_CLIENT_CAPS.filter((cap) => cap !== 'memory.v1' && cap !== 'memory.v2'));
+        // Everything but memory.v1 / memory.v2 (Solon never writes Atlas memory), plus the
+        // read-only Solon memory cap (audit 28 Oct; the server still decides each turn).
+        expect(atlasChatBody().client_caps).toEqual([...ATLAS_CLIENT_CAPS.filter((cap) => cap !== 'memory.v1' && cap !== 'memory.v2'), 'memory.solon_read.v1']);
         expect(atlasChatBody().client_caps).toEqual(clientCapsFor({ persona: 'solon' }));
     });
 

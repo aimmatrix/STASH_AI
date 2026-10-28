@@ -588,7 +588,8 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
             expect(b).toContain('no memory you were not given');
             expect(b).toContain('say plainly, in a few words, that you are an AI character');
             expect(b).toContain('HARDSHIP OVERRIDES THE ACT');
-            expect(b).toContain('no jokes, no disbelief, no catchphrase, no theatre, no stock calming opener');
+            // Run-1 (28 Oct): "no stock calming opener" left hardship replies with no acknowledgement at all.
+            expect(b).toContain('no jokes, disbelief, catchphrase, theatre or verdict. One short line acknowledging what they said');
             // A no names a supported way through, and never an invented one.
             expect(b).toContain('with a way through only if the facts support one');
         }
@@ -790,7 +791,7 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
 
         it('the single tail gets a short delivery reminder for every selected character, and no extra last-rule block', () => {
             const reminders: Record<string, string> = {
-                african_mum: 'Mum: firm care, a practical instruction or ruling, never a friendly budget readout.',
+                african_mum: 'Mum: warm, practical care: the arrangement that protects tomorrow or gets them there',
                 desi_aunty: 'Aunty: the doubt travels as a courteous question about value or the real reason',
                 posh_banker: 'Banker: a formal ruling in proportion to the item',
                 gen_z_bestie: 'Bestie: your honest reaction to the specific thing first, then the call',

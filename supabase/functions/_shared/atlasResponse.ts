@@ -15,13 +15,13 @@ import { MANUAL_ACTION_DIRECTIONS } from './personaCore.ts';
 import { MEMORY_WORDING_RE, forgetPendingSentence, isForgetClaimSentence, isMemoryClaimSentence, matchExistingRecord, recordsHeldForMemories, type SelectedMemory } from './atlasMemory.ts';
 import { isConfirmation } from './atlasIntent.ts';
 import { V2_KINDS } from './clientCaps.ts';
-import { amountsInText, parseSpendList, purchaseVerdictSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
+import { amountsInText, parseSpendList, purchaseVerdictSentence, savingPlanSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
 import { cardProseConflict, isEnglishReplyDirective } from './affordabilityProse.ts';
 import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
 import { isToneOnlyComplaint, solonConversationalTurnKind } from './solonTurnKind.ts';
 import { extractStandingRequests } from './standingRequests.ts';
-import { approvalConflict, firstSentence, guardLanguage, type DecisionFacts } from './solonDecisionGuard.ts';
+import { approvalConflict, firstSentence, guardLanguage, repairWeeklySaving, type DecisionFacts } from './solonDecisionGuard.ts';
 export { isToneOnlyComplaint } from './solonTurnKind.ts';
 
 // The 10 canonical app categories. Shared by categorize_transactions, the
@@ -641,6 +641,8 @@ export interface AtlasTurnTelemetry {
     /** An affordability_result was attached. */
     affordabilityResult: boolean;
     /** Atlas prose contradicted its affordability card and was replaced by the card's verdict sentence. */
+    /** Solon: a weekly saving amount the check did not compute was replaced or dropped. */
+    weeklySavingRepaired?: boolean;
     cardProseRepaired: boolean;
     /** The server wrote text_reply itself (purchase fallback / empty reply). */
     textFallback: 'purchase_verdict' | 'empty' | null;
@@ -1357,6 +1359,18 @@ export function finalizeAtlasResponse(
         if (conflict === 'repair' && verdictCheck) {
             textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
             telemetry.solonReplyPath = tagConflict ? 'verdict_tag_repair' : 'verdict_prose_repair';
+        }
+        // A weekly saving amount is the computed one (offered as an "if") or the
+        // user's own, never one the model worked out (run-1: "£45 a week").
+        if (verdictCheck && telemetry.solonReplyPath === 'normal') {
+            const weekly = repairWeeklySaving(textReply, {
+                weekly_save: verdictCheck.weekly_save,
+                planSentence: savingPlanSentence(verdictCheck, currency ?? undefined, input.replyLanguage),
+            }, replyLanguage, askText(input));
+            if (weekly) {
+                textReply = weekly;
+                telemetry.weeklySavingRepaired = true;
+            }
         }
     } else {
         delete env.verdict;

@@ -266,3 +266,76 @@ export function approvalConflict(text: string, tag: 'go' | 'wait' | 'skip', fact
     if (!lex.condition.test(first) && !lex.cap.test(first) && !lex.cheaper.test(first)) return 'repair';
     return conditionSupported(first, facts, lang) ? null : 'repair';
 }
+
+// ── Weekly saving figures (audit 28 Oct, live run-1) ────────────────────────
+//
+// The check offers one weekly figure (two days of allowance), always as an
+// "if" because spare money is not verified. The model also made up its own
+// ("£45 a week", both versions in run-1). A weekly saving amount in the reply
+// must be the computed one or one the user named; otherwise the sentence is
+// replaced by the computed conditional one, or dropped when there is none. An
+// English sentence that states the computed figure as fact ("You can easily
+// save £20 a week") gets the conditional sentence too.
+
+/** An amount right next to a per-week phrase, per language. */
+const WEEKLY_AMOUNT: Record<GuardLanguage, RegExp> = {
+    en: /(\d[\d.,\s]*)\s*(?:pounds?|quid|euros?|dollars?|naira|dirhams?)?\s*(?:a|per|each|every|\/)\s*week|(\d[\d.,]*)\s*(?:pounds?|quid)?\s*weekly/giu,
+    es: /(\d[\d.,\s]*)\s*(?:€|euros?|£|libras?)?\s*(?:a la|por|cada)\s*semana/giu,
+    fr: /(\d[\d.,\s]*)\s*(?:€|euros?|£)?\s*(?:par|chaque)\s*semaine/giu,
+    de: /(\d[\d.,\s]*)\s*(?:€|euro|£)?\s*(?:pro|die|jede|in der)\s*woche|(\d[\d.,]*)\s*(?:€|euro)?\s*wöchentlich/giu,
+    it: /(\d[\d.,\s]*)\s*(?:€|euro|£)?\s*(?:a|alla|ogni|per)\s*settimana/giu,
+    nl: /(\d[\d.,\s]*)\s*(?:€|euro|£)?\s*(?:per|elke)\s*week/giu,
+    tr: /haftada\s*(?:[₺£€$]\s*)?(\d[\d.,]*)|(\d[\d.,]*)\s*(?:TL|₺|lira)?\s*(?:haftada|haftalık)/giu,
+    ar: /(\d[\d.,]*)\s*(?:درهم|ريال|جنيه|يورو)?\s*(?:أسبوعيا|أسبوعياً|في الأسبوع|كل أسبوع)/gu,
+};
+const EN_ASSERTED_SAVING = /\byou(?:['’]ll| will| can| could easily| can easily| easily can)\s+(?:easily\s+)?(?:save|spare|put aside|set aside|afford to (?:save|put aside))\b/i;
+const EN_CONDITIONAL = /\b(?:if|could|might|would|try|aim|suppose|say)\b/i;
+
+function weeklyAmounts(sentence: string, lang: GuardLanguage): number[] {
+    const out: number[] = [];
+    // Currency symbols sit before the digits in most of the app's formats.
+    const s = sentence.replace(/[£$€₺₦]\s?/g, '');
+    for (const m of s.matchAll(WEEKLY_AMOUNT[lang])) {
+        const raw = (m[1] ?? m[2] ?? '').trim();
+        const v = digitAmounts(raw)[0];
+        if (v != null) out.push(v);
+    }
+    return out;
+}
+
+export interface WeeklySavingFacts {
+    weekly_save: number | null;
+    /** The computed conditional sentence (savingPlanSentence), or null when there is none. */
+    planSentence: string | null;
+}
+
+/**
+ * Replace or drop sentences that quote a weekly saving amount the check did not
+ * compute and the user did not give. Returns null when nothing changed.
+ */
+export function repairWeeklySaving(text: string, facts: WeeklySavingFacts, language: string | null | undefined, userText: string): string | null {
+    const lang = guardLanguage(language);
+    if (!lang) return null;
+    const userAmounts = digitAmounts(userText.replace(/[£$€₺₦]\s?/g, ''));
+    const sentences = text.trim().split(/(?<=[.!?؟])\s+/u);
+    let changed = false;
+    let planUsed = false;
+    const kept: string[] = [];
+    for (const sentence of sentences) {
+        const weekly = weeklyAmounts(sentence, lang);
+        const invented = weekly.some(a => !(facts.weekly_save != null && Math.abs(a - facts.weekly_save) < 0.5) && !userAmounts.some(u => Math.abs(u - a) < 0.5));
+        const asserted = lang === 'en' && weekly.length > 0 && !invented && EN_ASSERTED_SAVING.test(sentence) && !EN_CONDITIONAL.test(sentence);
+        if (!invented && !asserted) {
+            kept.push(sentence);
+            continue;
+        }
+        changed = true;
+        if (facts.planSentence && !planUsed) {
+            kept.push(facts.planSentence);
+            planUsed = true;
+        }
+    }
+    if (!changed) return null;
+    const out = kept.join(' ').trim();
+    return out ? out : null;
+}

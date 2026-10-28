@@ -16,11 +16,9 @@
 // solonEvalParity.test.ts drives this with a fake fetch and checks it against
 // the proxy source, so the harness cannot silently drift from production again.
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 export interface TreeModules {
     buildAtlasRequest: (input: any, cfg: { model: string }) => any;
-    finalizeAtlasResponse: (raw: { text: string; path?: string }, input: any, extra?: any) => { envelope: string; telemetry: any };
+    finalizeAtlasResponse: (raw: any, input: any, extra?: any) => { envelope: string; telemetry: any };
     purchaseFallbackEnvelope: (input: any) => string | null;
     generateWithModelFallback: (...args: any[]) => Promise<{ response: any }>;
     strictReplyWithSalvage: (o: any) => Promise<{ text: string; source: string }>;
@@ -30,7 +28,7 @@ export interface TreeModules {
         ATLAS_RETRY_HEADROOM_MS: number;
         ATLAS_STRICT_MIN_MS: number;
         atlasCallBudget: (o: { voiceCall: boolean; path: 'tools' | 'json' }) => { attemptMs: number; totalMs: number };
-        atlasCallPolicy: (budget: { attemptMs: number; totalMs: number }, startedAt: number) => Record<string, unknown>;
+        atlasCallPolicy: (budget: { attemptMs: number; totalMs: number }, startedAt: number) => object;
         atlasStrictModelOpts: (req: any) => Record<string, unknown>;
         parsesAsJsonObject: (text: string) => boolean;
     };

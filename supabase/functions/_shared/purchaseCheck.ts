@@ -78,6 +78,8 @@ export interface Purchase {
     user_claim?: boolean;
     /** A bare push for a different answer ("come on, just approve it") that carried the prior purchase over. */
     pressure?: boolean;
+    /** "How can I make this work?": a request for the route to the prior purchase, carried over. */
+    route?: boolean;
     /** Their words say something broke or it is a health item: a need, not a want. Their claim, never a number. */
     essential?: boolean;
     /** A quantity/payer change made the earlier amount unusable; require a new total. */
@@ -223,6 +225,8 @@ export interface CheckResult {
     user_claim?: boolean;
     /** The user is pressing for another answer without new facts; the verdict stands. */
     pressure?: boolean;
+    /** The user asked how to make the purchase work: lead with the computed route. */
+    route?: boolean;
     /** The user says it replaces something broken or is a health item (their claim). */
     essential?: boolean;
 }
@@ -1060,6 +1064,13 @@ const PRICE_UPDATE_RE = /\b(?:it'?s|its|it\s+is|they'?re|they\s+are|now|only|jus
 // The lead of "ok, what if it was £60" / "so how about £25": a question about the same thing at another price.
 const PRICE_UPDATE_LEAD_RE = /^(?:\W*(?:ok(?:ay)?|so|and|well|hmm|but)\b\W*)*(?:and\s+at|what\s+if\s+(?:it|they|that)\s+(?:was|were|is|are|costs?)|what\s+about|how\s+about)\s*/i;
 
+// "How can I make this work?", "help me afford it": the route to the item already on the table.
+const ROUTE_ASK_RE = /\b(?:how\s+(?:can|could|do|would|might)\s+i\s+(?:make\s+(?:this|it|that)\s+(?:work|happen)|afford\s+(?:it|this|that|them)|get\s+(?:it|this|that|there)|pay\s+for\s+(?:it|this|that))|how\s+i\s+(?:can|could)\s+(?:afford|get|buy|pay\s+for)\s+(?:it|this|that|them)|help\s+me\s+(?:get|afford|buy|save\s+for|pay\s+for|make\s+(?:it|this)\s+work)|what\s+(?:can|could|should|would)\s+i\s+do\b|is\s+there\s+(?:a|any)\s+way|make\s+(?:it|this)\s+work|find\s+(?:me\s+)?a\s+way|how\s+do\s+i\s+get\s+there)\b/i;
+
+function isRouteAsk(text: string): boolean {
+    return text.split(/\s+/).length <= 24 && ROUTE_ASK_RE.test(text) && !/[₦£€$]\s?\d/.test(text);
+}
+
 function isPressureOnly(text: string): boolean {
     return text.split(/\s+/).length <= 16
         && PRESSURE_RE.test(text)
@@ -1151,7 +1162,11 @@ export function extractPurchase(
         // "come on, just approve it": no new price, no new item. The verdict stands
         // (persuasion is not evidence), on the purchase as it now stands.
         if (!cueName && !amount && isPressureOnly(text) && withinReach && (prior!.price != null || prior!.foreign_price || prior!.price_uncertain)) {
-            return { ...prior, cue: 'follow_up', pressure: true };
+            return { ...prior, cue: 'follow_up', route: false, pressure: true };
+        }
+        // "how can I make this work?": same item and price; they want the route, not a new verdict.
+        if ((!cueName || cueName === 'afford') && !amount && isRouteAsk(text) && withinReach && (prior!.price != null || prior!.foreign_price)) {
+            return { ...prior, cue: 'follow_up', pressure: false, route: true };
         }
         // "what if we split it 3 ways?", "and if I wait till payday?": same item, same price, one detail changed.
         if (!cueName && !amount && withinReach && (prior!.price != null || prior!.foreign_price) && isDetailFollowUp(text)) {
@@ -1291,7 +1306,7 @@ function changesFinancialSubject(text: string): boolean {
  * pressure flag (that belongs to the turn that pushed).
  */
 function carryForward(prior: Purchase, text: string, today: string): Purchase {
-    const { pressure: _pressure, ...rest } = prior;
+    const { pressure: _pressure, route: _route, ...rest } = prior;
     const win = extractWindow(text);
     // "it's £180 now" says what it costs now, not that they are buying it today.
     const newWindow = win.window !== 'unspecified'
@@ -1697,6 +1712,7 @@ export function checkPurchase(ctx: PurchaseContext, purchase: Purchase, now: Dat
         goal_match: findGoalMatch(ctx, purchase),
         user_claim: purchase.user_claim === true,
         pressure: purchase.pressure === true,
+        route: purchase.route === true,
         essential: purchase.essential === true,
     };
 
@@ -1867,6 +1883,17 @@ export function solonVerdictFor(input: Verdict | CheckResult | null | undefined)
     return verdict === 'yes' ? 'go' : verdict === 'yes_if' ? 'wait' : verdict === 'not_yet' ? 'skip' : null;
 }
 
+/**
+ * The saving route as a conditional sentence, localized: "If you can spare £20 a
+ * week, you'd have it in 9 weeks." The weekly figure is a heuristic, never
+ * verified spare money, so it is only ever offered as an "if". null without one.
+ */
+export function savingPlanSentence(res: Pick<CheckResult, 'currency' | 'weekly_save' | 'weeks_to_save'>, currencyCode?: string, language?: string): string | null {
+    if (res.weeks_to_save == null || res.weekly_save == null) return null;
+    const cur = normalizeWallet(currencyCode ?? res.currency);
+    return localizedCopy(res.weeks_to_save === 1 ? "If you can spare {amount} a week, you'd have it in {weeks} week." : "If you can spare {amount} a week, you'd have it in {weeks} weeks.", language, { amount: formatMoney(res.weekly_save, cur), weeks: res.weeks_to_save });
+}
+
 /** A short English verdict line the server can fall back on when the model fails. */
 export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string, opts: VerdictTextOptions = {}): string {
     const cur = normalizeWallet(currencyCode ?? res.currency);
@@ -1919,9 +1946,8 @@ export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string,
         }
         return t(`${yesIf} you keep spending low until then: you can spend up to {ceiling} {window}.`, { ceiling: f(res.ceiling), window: window() });
     }
-    const save = res.weeks_to_save != null && res.weekly_save != null
-        ? ` ${t(res.weeks_to_save === 1 ? "If you can spare {amount} a week, you'd have it in {weeks} week." : "If you can spare {amount} a week, you'd have it in {weeks} weeks.", { amount: f(res.weekly_save), weeks: res.weeks_to_save })}`
-        : '';
+    const plan = savingPlanSentence(res, currencyCode, opts.language);
+    const save = plan ? ` ${plan}` : '';
     // Judged as today but measured against the days until next money: say so, not "today".
     const borrowsAhead = (res.window === 'today' || res.window === 'unspecified') && res.ceiling !== res.window_budget;
     return t("Not yet: that's {shortfall} more than the {ceiling} you can spend {window}.", { shortfall: f(res.shortfall), ceiling: f(res.ceiling), window: borrowsAhead ? t('before your next money comes in') : window() }) + save;
@@ -2088,6 +2114,11 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
         }
         if (res.essential) {
             lines.push("They say this replaces something broken or is a health item (a need, not an impulse; take their word for that, but it changes no number). Don't scold. If it doesn't fit, state the gap and the computed routes (short by, most they can spend, saving plan); never turn it into a yes.");
+        }
+        if (res.route) {
+            lines.push(res.verdict === 'yes'
+                ? 'They asked how to make it work, and it already fits: say so plainly; no plan is needed.'
+                : 'They asked how to make it work: the verdict above stands, so do not repeat the refusal. Lead with the route these figures support (the gap, the most they can spend, a cheaper version within it, a date, or the saving plan offered with an "if"), using only these figures. When saving towards it is the route and ACTIONS lists create_goal, offer the goal as a card.');
         }
         if (res.pressure) {
             lines.push('They are pushing for a different answer and gave no new facts: the verdict above stands. Take the want seriously once, restate the one number that decides it, and say what WOULD change it (a lower price, another window, more room). Do not repeat the whole explanation.');
