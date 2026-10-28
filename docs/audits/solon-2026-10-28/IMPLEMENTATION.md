@@ -2,7 +2,9 @@
 
 Implements the first slice of [README.md](README.md) on branch
 `feat/solon-audit-improvements` (worktree `../stash-wt-solon-audit`), based on
-`origin/main` **ad044b6e**, fetched 28 Oct. Branch head **5f7570c9**. Re-fetched
+`origin/main` **ad044b6e**, fetched 28 Oct. Branch head **5f7570c9** for the
+sections up to "Not verified"; the review pass at the end brings it to
+**0a3391b7** or later. Re-fetched
 28 Oct evening: origin/main is now 5 commits ahead (c4b5f71f), none touching
 `supabase/functions/_shared`, `gemini-proxy`, `lib/gemini_v2.ts`,
 `app/assistant` or `app/solon-call.tsx`. Commits are local only. Nothing has
@@ -15,7 +17,9 @@ calls of the live evaluation (below).
 - **The badge matches the advice.** An approving reply under a computed "not
   yet" is replaced with the checked decision. English replies are checked by
   their wording. Translated replies are checked using the model's own badge,
-  because the English wording check can't read them. Greetings, thanks, "I
+  because the English wording check can't read them. *(Superseded by the review
+  pass below: a hedge word no longer exempts an approval, and every app language
+  is read by wording.)* Greetings, thanks, "I
   already bought it" and preference requests ("no jokes, please") never carry a
   badge.
 - **Corrections and pushback stay on the same item.** A £25 jacket corrected to
@@ -38,11 +42,14 @@ calls of the live evaluation (below).
 - **On a call, cutting in is remembered.** After a tap-to-interrupt, the next
   reply knows only the part you heard, and won't say "as I said" about the
   rest. Finances older than three minutes are refreshed in the background
-  between turns. A failed refresh never replaces good numbers.
+  between turns. A failed refresh never replaces good numbers. *(Review pass:
+  the sentence playing at the cut was counted as heard; now only sentences that
+  finished count.)*
 - **Solon chat can read saved memories (read-only).** Owner decision, 28 Oct.
   Memories saved with Atlas appear in Solon text turns as past statements,
   never as live money. Solon can't save, change or forget them; changes stay in
-  Profile → Atlas memory. Not on calls or Roast me. Needs an OTA: only clients
+  Profile → Atlas memory. Not on calls or Roast me. *(Review pass: Roast me was
+  not actually excluded, because the check read the Atlas flag; it is now.)* Needs an OTA: only clients
   declaring `memory.solon_read.v1` get it.
 - **Atlas, English users:** the thin-data caveat and two memory notes have not
   run since 14 Oct (44fc20a8 sends English users a language directive, and the
@@ -242,7 +249,7 @@ Plan [eval/PLAN.md](eval/PLAN.md) (committed before any call), results
     makes these replies about 3 s slower. That's a small sample, but "latency
     unchanged" holds for b2555a5f, not yet for the head.
 
-## Not verified / still to do
+## Not verified / still to do (as of 5f7570c9; see the review pass for the current list)
 
 1. Re-run the 35 run-1 cases not covered by run-2 on the head (5ca46f3b or
    later), with the full-context judge. That's about 105 calls; 53 of the 200
@@ -261,3 +268,101 @@ Plan [eval/PLAN.md](eval/PLAN.md) (committed before any call), results
 6. Food tools for Solon and the other card kinds.
 7. Full Jest suite on the head. It was last run at e3878b59; only the touched
    suites were re-run.
+
+## Review pass (28 Oct evening): independent review of 5f7570c9
+
+Review: `STASH_AI-main/docs/audits/solon-2026-10-28/review/REVIEW.md` (probes,
+test log). Each finding was reproduced with the review's own probe before any
+change. Summary table: [REVIEW.md §6](REVIEW.md).
+
+### Findings
+
+1. **P1, conditional approvals.** `openerConflict` exempted any first sentence
+   with a hedge word, and translated replies relied on the model's tag.
+   Reproduced: "Yes, buy it if it makes you happy.", "Yes, buy it after lunch.",
+   "Sí, cómprala si te gusta.", "Sí, cómprala." all passed under a computed
+   not-yet. Now `solonDecisionGuard.ts` keeps an approving opener under a
+   wait/skip only when its condition is supported by the purchase check: saving
+   or finding the gap (a lump sum must cover the shortfall), a cap or cheaper
+   version within the ceiling, and for a yes_if also spending less, payday or
+   the computed day (English dates). Opener, negation, reassurance-idiom and
+   condition words for en, es, fr, de, it, nl, tr, ar. Legitimate conditional
+   approvals are kept (tests). It is still a wording check: it repairs plain
+   contradictions and cannot prove every phrasing.
+2. **P2, heard speech.** A started sentence was recorded as heard. Now
+   `createHeardReplyTracker` (lib/voiceTurnLogic.ts) records a sentence only
+   when the pipeline reports it ended; the sentence playing at a tap is kept as
+   a clearly marked unheard quote; a mid-reply synthesis failure and a
+   first-chunk failure also mark the history (both were missed before). There
+   are no word timings, so no partial prefix is guessed. Tests drive the real
+   `runChunkedPlayback`. Not tested on a device.
+3. **P2, evaluation parity.** `_shared/atlasCallPlan.ts` holds the atlas_chat
+   policy, budgets and strict request; the proxy uses it (behaviour unchanged,
+   `deno check` clean) and so does `scripts/bench/solonEvalCall.ts`, which runs a
+   turn through the production REST client, fallback model, regenerate and
+   purchase fallback. `solonEvalParity.test.ts` pins both. The run-1/run-2
+   records are unchanged; their latency came from harness settings (no thinking
+   level, 45 s attempt) and does not describe production.
+4. **Roast memory.** `isSolonMemoryReadTurn` now also requires Solon's stored
+   style is not `roast`. The proxy still loads rows before it knows the style
+   (read-only); none reach a roast prompt.
+
+### Conversation quality (from the run-1 replies)
+
+- "How can I make this work?" after a not-yet had no purchase check, so no
+  badge and no computed route (the 5/6 missing help-me badges). It now keeps the
+  item and price (`route` follow-up).
+- Weekly saving amounts the check didn't compute and the user didn't give are
+  replaced by the computed conditional sentence; the computed figure stated as
+  spare money becomes an "if".
+- Hardship: one short acknowledgement, then the most useful step and free help;
+  no app plugs. Thanks stay in character. African Mum: warm practical care, no
+  cold refusals, "my child" rarely; a sentence ridiculing a second ask is
+  dropped on pushback turns (prompt changes alone did not stop it).
+- Comparisons ("which is better value…") get no purchase check or badge.
+- Solon gets the app manual only when the message asks about the app: thanks,
+  greeting and hardship prompts are 13.6k characters (about 28%) shorter.
+- The Solon scope line no longer contradicts the SCOPE section.
+
+### Integration checks
+
+`solonActionCardIntegration.test.tsx`: server finalizer → the client's
+`parseActionProposal` → the real `ActionProposalCard` (Supabase mocked as in the
+card suite): render, one write per confirm and success only after it, double
+tap, failure and retry with the same key, dismiss, a premature "I've logged"
+removed, no card for builds without caps or on calls, refused kinds dropped, and
+the chat screen's persona-free render gate with a context refresh after a write.
+Not covered: the real `log_manual_transaction` (unchanged by this branch) and the
+UI on a device: [DEVICE-CHECKLIST.md](DEVICE-CHECKLIST.md).
+
+### Validation
+
+- `tsc` clean; ESLint 0 errors in new code; `deno check gemini-proxy` clean;
+  Deno character test 29/0.
+- Targeted Jest: 150 suites, 5,555 passed, 0 failed.
+- Full Jest at 92d249d9: 33,539 passed, 1 failed, 54 skipped; the 5 failing
+  suites fail identically on main ad044b6e (attributionKeys; 4 suites missing
+  `react-native-webview`).
+- `geminiClientCaps` had been failing since b2555a5f (a stale expectation
+  without the Solon read cap); fixed.
+- Smoke diagnostic, production settings, candidate only, no judge (23 of the 53
+  remaining authorized calls; plan committed first). First 16 cases: all
+  answered on the first attempt, p50 2.7 s, p95 4.3 s, about 9,500 prompt
+  tokens and 95 output tokens per turn, no fallbacks, no hard-criterion
+  failures except one badge on a comparison. Re-checks: comparison fixed;
+  African Mum still mocked a second ask in 2 of 3 samples after prompt changes,
+  so a guard now removes that sentence (verified offline on the live text, not
+  re-run). One re-check attempt timed out at 12.0 s and fell back to the
+  computed sentence; its 1-call cap prevented the retry production makes.
+- Final evaluation: **not run**. [eval/FINAL-PLAN.md](eval/FINAL-PLAN.md) is
+  committed; it needs up to 420 calls.
+
+### Still to do
+
+1. Authorize and run the final evaluation; then human ratings from the blinded
+   packet.
+2. Device checklist (calls, cards, legacy build).
+3. Deploy and OTA, only after 1 and 2, following `docs/deploy/ota-safety.md`.
+4. Update from origin/main before any PR. Main is at 6af811d1 (PR #187,
+   safe-to-spend inputs); none of its commits since ad044b6e touch the Solon
+   path, and `git merge-tree` shows a clean merge (checked 28 Oct evening).

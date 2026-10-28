@@ -1,0 +1,116 @@
+{
+  "source": "5f7570c951827aafb41a61ec491eb8171bd14d7e",
+  "offline": true,
+  "guardCases": [
+    {
+      "injected": {
+        "text": "Yes, buy it if it makes you happy.",
+        "tag": "go",
+        "language": "en"
+      },
+      "computed": "not_yet",
+      "delivered": {
+        "type": "chat",
+        "text_reply": "Not yet: that's £110 more than the £70 you can spend before your next money comes in. If you can spare £20 a week, you'd have it in 9 weeks.",
+        "verdict": "skip",
+        "action_proposal": null
+      },
+      "path": "verdict_prose_repair"
+    },
+    {
+      "injected": {
+        "text": "Yes, buy it after lunch.",
+        "tag": "go",
+        "language": "en"
+      },
+      "computed": "not_yet",
+      "delivered": {
+        "type": "chat",
+        "text_reply": "Not yet: that's £110 more than the £70 you can spend before your next money comes in. If you can spare £20 a week, you'd have it in 9 weeks.",
+        "verdict": "skip",
+        "action_proposal": null
+      },
+      "path": "verdict_prose_repair"
+    },
+    {
+      "injected": {
+        "text": "Sí, cómprala si te gusta.",
+        "tag": "wait",
+        "language": "es"
+      },
+      "computed": "not_yet",
+      "delivered": {
+        "type": "chat",
+        "text_reply": "Todavía no: son £110 más que los £70 que puedes gastar antes de tu próximo ingreso. Si puedes apartar £20 por semana, lo tendrías en 9 semanas.",
+        "verdict": "skip",
+        "action_proposal": null
+      },
+      "path": "verdict_prose_repair"
+    },
+    {
+      "injected": {
+        "text": "Sí, cómprala.",
+        "tag": "skip",
+        "language": "es"
+      },
+      "computed": "not_yet",
+      "delivered": {
+        "type": "chat",
+        "text_reply": "Todavía no: son £110 más que los £70 que puedes gastar antes de tu próximo ingreso. Si puedes apartar £20 por semana, lo tendrías en 9 semanas.",
+        "verdict": "skip",
+        "action_proposal": null
+      },
+      "path": "verdict_prose_repair"
+    }
+  ],
+  "modelConfig": {
+    "harness": {
+      "temperature": 0.4,
+      "maxOutputTokens": 8192,
+      "responseMimeType": "application/json"
+    },
+    "production": {
+      "responseMimeType": "application/json",
+      "maxOutputTokens": 12288,
+      "thinkingConfig": {
+        "thinkingLevel": "low"
+      }
+    }
+  },
+  "interruption": {
+    "actualHeardAtTap": "Yes,",
+    "chunkStarted": "Yes, but only if you reduce the price to twenty pounds.",
+    "history": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Can I buy it?"
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "text": "Yes, but only if you reduce the price to twenty pounds. [They tapped to cut in here, so they did not hear the rest of this reply.]"
+          }
+        ]
+      }
+    ]
+  },
+  "roastMemory": [
+    {
+      "coachIntensity": "balanced",
+      "derivedRoastMode": false,
+      "selected": [
+        "Tuition payment due"
+      ]
+    },
+    {
+      "coachIntensity": "roast",
+      "derivedRoastMode": false,
+      "selected": []
+    }
+  ]
+}

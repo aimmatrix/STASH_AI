@@ -41,3 +41,10 @@ Final status and verification: [IMPLEMENTATION.md](IMPLEMENTATION.md).
 - Solon memory (needs a product decision), Solon food tools, more card kinds.
 - Prompt length reduction, measured against an evaluation.
 - Deploy and OTA: not authorized by this work.
+
+## Review pass (28 Oct evening)
+
+Independent review of 5f7570c9 resolved: commits 7e9afbf4 → 0a3391b7 (see
+IMPLEMENTATION.md §Review pass and REVIEW.md §6). Final evaluation pre-registered
+(eval/FINAL-PLAN.md, a6a2acff) and not run: it needs a new budget. Smoke
+diagnostic records in eval/final-smoke*. Device checklist: DEVICE-CHECKLIST.md.
