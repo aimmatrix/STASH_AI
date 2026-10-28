@@ -389,9 +389,10 @@ describe('capability gate and downgrade', () => {
         expect(g3.action_proposal).toEqual({ kind: 'update_budget', monthly_budget: 900 });
     });
 
-    it('keeps voice, Solon text and roast turns card-free even for a v2 client', () => {
+    it('keeps voice and roast turns card-free even for a v2 client; Solon text keeps an everyday card (audit 28 Oct)', () => {
         const card = reply('Tap Confirm below.', { kind: 'log_transaction', amount: 12, description: 'Lunch' });
-        expect(finalEnv({ text: card }, v2({ persona: 'solon' })).action_proposal).toBeNull();
+        expect(finalEnv({ text: card }, v2({ persona: 'solon' })).action_proposal).toMatchObject({ kind: 'log_transaction', amount: 12 });
+        expect(finalEnv({ text: reply('Tap Confirm below.', { kind: 'update_budget', monthly_budget: 900 }) }, v2({ persona: 'solon' })).action_proposal).toBeNull();
         expect(finalEnv({ text: card }, v2({ persona: 'solon', voiceCall: true })).action_proposal).toBeNull();
         expect(finalEnv({ text: card }, v2({ roastMode: true })).action_proposal).toBeNull();
     });
@@ -1030,9 +1031,9 @@ describe('plan_day capability gate', () => {
         expect(env.text_reply).toContain('update Stash to the latest version');
     });
 
-    it('keeps voice, Solon text and roast turns card-free even for a client with the cap', () => {
+    it('keeps voice and roast turns card-free even for a client with the cap; Solon text may plan a day (audit 28 Oct)', () => {
         const card = reply('Tap Confirm below.', plan());
-        expect(finalEnv({ text: card }, planner({ persona: 'solon' })).action_proposal).toBeNull();
+        expect(finalEnv({ text: card }, planner({ persona: 'solon' })).action_proposal).toMatchObject({ kind: 'plan_day' });
         expect(finalEnv({ text: card }, planner({ persona: 'solon', voiceCall: true })).action_proposal).toBeNull();
         expect(finalEnv({ text: card }, planner({ roastMode: true })).action_proposal).toBeNull();
     });

@@ -177,3 +177,81 @@ describe('the reply contract holds for all six characters', () => {
         expect(env.verdict).toBe('skip');
     });
 });
+
+// Audit finding 4: Solon answered "Log £12 for lunch" with "ask Atlas". Solon text
+// chat now shares Atlas's validated cards on a build that declared it renders them.
+describe('Solon helps in the current conversation (audit finding 4)', () => {
+    // What a current build declares on a Solon text turn (lib/gemini_v2.ts clientCapsFor: no memory caps).
+    const SOLON_TEXT_CAPS = [
+        'envelope.v1', 'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint', 'places.v1', 'verdict.v1',
+        'proposal.log_transaction', 'proposal.create_pot', 'proposal.contribute_to_goal', 'proposal.update_budget', 'proposal.create_goal',
+        'proposal.shopping_list', 'proposal.log_transactions', 'proposal.delete_transaction', 'proposal.edit_transaction',
+        'proposal.set_category_budget', 'proposal.plan_day', 'proposal.add_planned_bill', 'affordability_result.v1',
+    ];
+    const text = (userMessage: string, extra: Partial<AtlasTurnInput> = {}): AtlasTurnInput => ({ ...base, userMessage, clientCaps: SOLON_TEXT_CAPS, ...extra });
+
+    it('offers the everyday cards on text chat, and only those', () => {
+        const d = deriveAtlasTurn(text('Log £12 for lunch'));
+        expect(d.allowedKinds).toEqual(expect.arrayContaining(['log_transaction', 'log_transactions', 'create_goal', 'create_pot', 'contribute_to_goal', 'plan_day']));
+        for (const kind of ['delete_transaction', 'edit_transaction', 'update_budget', 'set_category_budget', 'shopping_list', 'add_planned_bill']) {
+            expect(d.allowedKinds).not.toContain(kind);
+        }
+    });
+
+    it('no card on a voice call, and none for a build whose caps are only inferred', () => {
+        expect(deriveAtlasTurn(text('Log £12 for lunch', { voiceCall: true })).allowedKinds).toEqual([]);
+        expect(deriveAtlasTurn({ ...base, userMessage: 'Log £12 for lunch' }).allowedKinds).toEqual([]);
+    });
+
+    it('the prompt carries the card rules and schema, and no handoff to Atlas', () => {
+        const prompt = buildAtlasRequest(text('Log £12 for lunch'), { model: 'gemini-3.8-flash' }).systemInstruction;
+        expect(prompt).toContain('You CAN propose ONE action per reply by filling action_proposal');
+        expect(prompt).toContain('"kind":"log_transaction"');
+        expect(prompt).toContain('"action_proposal": null | { "kind": "<one kind from ACTIONS>"');
+        expect(prompt).not.toMatch(/That's an Atlas question|point them to Atlas in the Chat tab for the card|flip over and ask/);
+    });
+
+    it('keeps a valid log card, and never lets the reply say it is already done', () => {
+        const input = text('Log £12 for lunch');
+        const result = finalizeAtlasResponse({ path: 'json', text: JSON.stringify({ type: 'chat', text_reply: "Done, I've logged £12 for lunch.", verdict: null, action_proposal: { kind: 'log_transaction', amount: 12, type: 'expense', description: 'Lunch', category: 'Food' } }) } as never, input);
+        const env = JSON.parse(result.envelope);
+        expect(env.action_proposal).toMatchObject({ kind: 'log_transaction', amount: 12, type: 'expense', category: 'Food' });
+        expect(env.text_reply).not.toMatch(/I've logged|^Done/i);
+        expect(env.verdict).toBeNull();
+    });
+
+    it('drops a card kind Solon may not propose and says how to do it by hand', () => {
+        const input = text('Delete the cinema one');
+        const result = finalizeAtlasResponse({ path: 'json', text: JSON.stringify({ type: 'chat', text_reply: "I've deleted it.", verdict: null, action_proposal: { kind: 'delete_transaction', id: 'x', description: 'Cinema', amount: 12, date: '2026-10-27' } }) } as never, input);
+        const env = JSON.parse(result.envelope);
+        expect(env.action_proposal).toBeNull();
+        expect(env.text_reply).not.toMatch(/I've deleted/);
+    });
+
+    it('a voice request to log is answered honestly, with no claim and no card', () => {
+        const input = text('Log £12 for lunch', { voiceCall: true });
+        const prompt = buildAtlasRequest(input, { model: 'gemini-3.8-flash' }).systemInstruction;
+        expect(prompt).toContain('On a call there is no card');
+        const env = JSON.parse(finalizeAtlasResponse({ path: 'json', text: JSON.stringify({ type: 'chat', text_reply: "Done, I've logged it.", verdict: null, action_proposal: null }) } as never, input).envelope);
+        expect(env.text_reply).not.toMatch(/I've logged/);
+        expect(env.action_proposal ?? null).toBeNull();
+    });
+
+    it('answers app how-tos from the same app knowledge as Atlas', () => {
+        const prompt = buildAtlasRequest(text('How do I set up a savings goal?'), { model: 'gemini-3.8-flash' }).systemInstruction;
+        expect(prompt).toContain('APP KNOWLEDGE (Stash AI features');
+        expect(prompt).toContain('Goals tab → New goal');
+        expect(prompt).toContain('Never send them to Atlas for something you can answer');
+    });
+
+    it('food asks get the specific limit and the useful part, never invented venues', () => {
+        const prompt = buildAtlasRequest(text('Find cheap food near me'), { model: 'gemini-3.8-flash' }).systemInstruction;
+        expect(prompt).toContain('you have no meal-plan or nearby-places search in this chat');
+        expect(deriveAtlasTurn(text('Find cheap food near me')).toolPath).toBe(false);
+    });
+
+    it('ordinary useful requests are in scope', () => {
+        const prompt = buildAtlasRequest(text('Can you draft an email to my landlord asking to pay rent a week late?'), { model: 'gemini-3.8-flash' }).systemInstruction;
+        expect(prompt).toContain('drafting a money-related message or email');
+    });
+});

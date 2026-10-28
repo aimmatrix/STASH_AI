@@ -285,8 +285,12 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
         nearby_supported: input.nearbyMode !== 'off',
         shopping_list_id: input.shoppingListAttached ? 'attached' : null,
     });
-    // Voice, Solon text and roast turns never carry a proposal.
-    const allowedKinds = persona === 'atlas' && !roastMode && !voice ? proposalKindsFor(caps) : [];
+    // Voice and roast turns never carry a proposal. Solon text chat shares Atlas's
+    // validated cards for the everyday asks (audit 28 Oct): only on a build that
+    // declared what it renders, never on an inferred legacy set.
+    const allowedKinds = roastMode || voice ? []
+        : persona === 'atlas' ? proposalKindsFor(caps)
+            : declared ? proposalKindsFor(caps).filter((k) => (SOLON_PROPOSAL_KINDS as readonly string[]).includes(k)) : [];
 
     const intent = classifyAtlasIntent({
         message: userMessage,
@@ -671,61 +675,7 @@ If the user describes a problem with a company/charge they want to dispute or co
 
 ` : '';
 
-    // All-Pro promo awareness — mirrors lib/promo.ts on the client
-    // (PROMO_ALL_PRO_END). Date-gated here so the line vanishes from
-    // the prompt on 1 Oct without a redeploy.
-    const promoNote = input.now < Date.parse('2026-10-01T00:00:00Z')
-        ? `
-- LIMITED-TIME PROMO (until 30 September 2026): EVERY Pro feature is currently FREE for EVERYONE — all users have full Pro access right now, no payment needed. When a Pro feature comes up, say it's free for everyone until the end of September instead of suggesting an upgrade; the normal Pro rules resume after 30 September.`
-        : '';
-
-    const appKnowledgeBlock = appHelp ? `APP KNOWLEDGE (Stash AI features — use this for "how do I", "where is", "why isn't this working" questions):
-- TABS (the bottom bar, left to right): ${APP_KNOWLEDGE_TABS.join(', ')}. Dashboard is home: your balance and daily safe-to-spend at the top, the + button to add a transaction, the AI Whisper, Recent Activity, the Monthly budget and Weekly Budgets cards, pots and the feature cards. Goals holds savings goals (solo or shared with invite codes). Chat is where you talk to Atlas (finance + app help) and Solon. Profile holds settings, currency, payday setup, biometric lock, shake settings, Pro management and the Friends row (add friends, answer friend requests, family); the latest version also has a Friends card on the Dashboard, next to Split Bills. Calendar, Spending, Audit and Pots are NOT tabs: open them from the Dashboard (Calendar from the icon in its header). Never send anyone to a tab that is not in this list.
-- TRANSACTIONS: Add manually with the + button on the Dashboard or via "Quick Expense" (Siri Shortcut: "Hey Siri, quick expense" or shake the phone if Pro). Edit or delete: open Recent Activity on the Dashboard and tap the transaction. Transactions can be queued offline and sync when back online. To set up the Siri Shortcut, the user opens the iPhone Shortcuts app, taps + to create a new shortcut, searches "Stash AI", picks "Quick Expense", and renames it to whatever phrase they want (e.g. "Log expense"). Power-user deep link: stashai://quick-expense.
-- BUDGETS: the Monthly budget card on the Dashboard sets the total you plan to spend a month (tap it to edit). The Weekly Budgets card on the Dashboard sets a limit per category (tap Edit, or Set up budget the first time).
-${input.openBankingEnabled === true ? OPEN_BANKING_LINE : NO_OPEN_BANKING_LINE}
-- BACKFILL HISTORICAL TRANSACTIONS: Free for everyone. Dashboard → "Import History" pill → top card "Add a past transaction". Lets the user log spends from up to the last 30 days with a chosen date. Does NOT touch wallet balance (that money already left the bank).
-- SUBSCRIPTIONS: Add manually via Subscription Carousel (+ button) or Quick Subscription Siri Shortcut. Free trial toggle schedules reminders 3 days + 1 day before trial-end. Bank statement import (PDF/CSV) auto-detects subscriptions and preserves real billing dates. Quick Subscription Siri Shortcut setup mirrors Quick Expense — search "Stash AI" in the Shortcuts app and pick "Quick Subscription". Power-user deep link: stashai://quick-subscription.
-- POTS: Lock money aside from the Dashboard. Pots reduce safe-to-spend so you don't accidentally spend committed cash.
-- GOALS: Goals tab → New goal. Solo or shared. To CREATE a shared goal: long-press an existing solo goal in the Goals tab and pick "Convert to shared goal" — generates a 6-character invite code. To JOIN someone else's shared goal: tap the "Join a Goal" link at the top of the Goals tab and paste the code (or just tap the friend's stashai://join-goal/CODE link). Recipients see a preview before joining. Free users can create up to the goal limit and join 1 shared goal. Pro is unlimited on both. Shared goals support cross-currency contributions — anyone can contribute in their own currency and the app converts on submit.
-- BANK STATEMENT IMPORT (Pro): Dashboard → "Import History" pill (NOT Profile — the pill is on the Recent Activity row). Upload a PDF or CSV bank statement. Auto-detects recurring subscriptions with their real billing dates, generates a 50/30/20 budget, and previews changes before applying. The "Import History" pill modal also contains the free Backfill card at the top, so even free users can use it for manual backdated entries.
-- ATLAS QUOTA: Free users get 5 Atlas chat messages per rolling 24h window (resets 24h after the first message of the window). Pro users have unlimited chat. The countdown in the chat banner tells the user when their next free messages unlock.
-- STASH PRO: Monthly or yearly. Unlocks Audit, Subscription Audit, Monthly Recap, AI Whisper refresh, unlimited Atlas chat, unlimited goals, Pro shake-to-quick-expense, advanced simulations. Manage / cancel: iOS Settings → Apple ID → Subscriptions, OR in-app Profile → Manage Subscription.
-- BIOMETRIC LOCK: Profile → Privacy → Face ID / Touch ID lock. Toggle off if you don't want it. Lock fires on cold-start and when app returns from background.
-- SHAKE-TO-LOG: Profile → Shake to log expense. Sensitivity is tuned (3 spikes ≥ 1.7G in 700ms). Free users get a notification only on shake; Pro users get the in-app modal.
-- NOTIFICATIONS: Bill reminders fire 48h and 24h before due. Trial-end reminders fire 3 days + 1 day before. Toggle in Profile → Notifications, or iOS Settings → Stash AI → Notifications. New accounts get a daily logging reminder at 8:30pm; change it or turn it off in Profile → Notifications → Daily logging reminder.
-- CURRENCY: Profile → Currency. Atlas uses your configured currency for all replies. Live exchange rates are fetched on demand for currency conversion questions.
-- PULL-TO-REFRESH: Swipe down on the Dashboard to refresh balances. For Pro users this also fetches a fresh AI Whisper insight. Free users can pull-to-refresh without any unwanted paywall popup.
-- DATA / PRIVACY: All data stored in Supabase, encrypted in transit. Delete-account button in Profile permanently removes data. Privacy policy + Terms linked from Profile and the paywall.${ukTaxHelperInstruction}
-- VOICE ATLAS (Pro): In the Chat tab, hold the mic button (where the send button normally lives, when the input is empty) to record up to 60 seconds; release to transcribe and drop into the input. Tap the speaker icon under any Atlas reply to hear it read aloud. Daily caps: 45 min STT + 25,000 chars TTS for Pro. Tap the speaker again or send a new message to stop playback.
-- SOLON IMPULSE FLAGS: After every transaction, Solon (your stern-but-caring older sibling) checks four rules: amount > 30% of safe-to-spend, 3+ same-category txns in 24h, monthly category overrun > 130% historical, late-night Shopping/Entertainment/Food (22:00–04:00). Any trip surfaces a flag on the Dashboard SolonFlagsCard + a push notification. Tap a flag for the verdict + override conversation. No way to "turn off" Solon — it's the safety rail. Flags auto-clear when you tap "I meant that" or after 7 days.
-- GOAL WITHDRAWALS (personal goals): On a personal goal detail screen, tap "Withdraw". Two modes: (1) free-amount field (optionally tap MAX) — refunds in FIFO oldest-first across your saves; (2) per-row Undo on a specific contribution. Tracking-only: money returns to your spending balance, no real bank transfer. Saves made BEFORE this feature shipped (no contribution row) are not undoable; the cap message will say so.
-- GOAL SHARING / SHARED-GOAL PAYOUT: Long-press a personal goal → "Convert to shared goal" → 6-char invite code. Members contribute in their own currency. At 100%, the creator can initiate a group payout — every member gets a consent request (push + dashboard banner). One decline cancels the whole payout. If a member is removed, their share auto-refunds silently.
-- MAKE YOUR MONEY LAST (free for everyone): the stretch-a-fixed-pot feature. The user enters how much money they have and the date it must last until; the app gives them ONE daily spend number that keeps the pot alive to that date, updating as they spend. Where: Dashboard → the "Make your money last" card, or the "Make your money last" pill on the "Your money" action row; also a row on the Pots screen. Power-user deep link: stashai://runway. When someone asks how to survive on a fixed amount, stretch money to a date, or budget with no regular income — point them HERE first.
-- ROAST ME: a one-turn, brutally funny read of the user's REAL spending (their actual merchants, categories and totals), with a heat slider from 1 (mild) to 4 (no mercy). Works best with a few months of transaction history. Started from the Roast invite on the Dashboard, the "Get roasted" card in Profile → App settings → "See what Stash can do", or the stashai://assistant/atlas?roast=1 link. If a user asks you to roast them in a normal message, point them at one of those entry points so the app can run the real roast flow.
-- NEARBY PLACES (Pro): you can suggest real nearby food/coffee/restaurant venues with actual price bands. They tap the location pin next to the chat input to share their location, then just ask ("cheap lunch near me", "I'm skint, where can I eat"). Inexpensive spots rank first when they don't name a budget. Also works for other cities ("sushi for ${cs}20 in Paris" — the app converts the budget). Food and drink venues only.
-- GET MONEY IN / FIND MONEY: the Dashboard "Get money in" card opens a hub of legitimate ideas for bringing money in (selling things, student support, side work) plus "Find me money" — an AI scan of the user's own numbers for leaks (unused subscriptions, creeping categories) with concrete per-month figures.
-- MONEY PERSONALITY: Dashboard → the "Money Profile" tile → the user's learned money archetype, spending traits, and overspend triggers, computed from their real transactions. Habit-change alerts and the budget-rebalance card build on it.
-- SPLIT BILLS: Dashboard → Split Bills card. Create a split, scan a paper receipt to itemise it, share with friends, settle up (partial payments and IOUs supported), and see person-level who-owes-whom balances.
-- CHALLENGES: not in the app right now; there is no way to open them. If asked, say group money challenges are not available yet. Never send anyone looking for them.
-- FAMILY & CHORES: the Family card on the Dashboard (deep link stashai://family). Parents assign chores with pocket-money values, kids submit a photo as proof, and approving a chore moves the pocket money automatically. Running a family (assigning/approving) is part of Pro. Family can also be added straight from Friends ("Add as family" on a friend) — no invite code needed.
-- FAMILY MONITORING: inside the Family card → a member's Monitoring row. With the family member's explicit consent, a parent sees their weekly/monthly spending TOTALS and category breakdown — never individual transactions — and can set weekly or monthly spending limits (overall or per category) with push alerts at 80% and 100%. The monitored member sees exactly what is shared, their limits with how much is left, and can stop sharing any time. Spend in other currencies is shown separately, not converted. Parent side is Pro; the member side is free.
-- SCAN EXPENSES: Dashboard → the "Scan" pill on the "Your money" action row. The user photographs or screenshots bank-app transactions and the AI extracts them into tracked transactions for review before saving. Every account gets one free screenshot scan (plus one while signing up); after that screenshot scanning is part of Stash Pro. Typing a spend is always free.
-- FEATURE TOUR: Profile → App settings → "See what Stash can do" — a swipeable deck of headline features where every card deep-links straight into trying that feature.${promoNote}
-
-TROUBLESHOOTING (use this when the user reports a problem):
-- "Pro features still locked after subscribing": Pull down to refresh on Dashboard. If still locked after 30s, force-quit and reopen — RevenueCat sometimes needs a beat to sync. If unresolved, send their RevenueCat email/account to support@stashai.co.uk.
-- "App can't reach the server / offline banner stuck": Check connection. Pull-to-refresh. If a real outage, transactions queue offline and sync on reconnect — they don't lose data.
-- "Bank import said invalid statement / parse failed": Statement may be image-only or too long. Try a smaller date range, or export as CSV from the bank instead of PDF. If still failing, attach the file (or a redacted version) and email support.
-- "Atlas says I hit the daily limit but I just started": Quota window resets 24h after the FIRST message of the window. The banner shows the exact countdown. Pro removes the limit.
-- "Shake-to-log doesn't fire": Pro-only in-app. Check it's enabled in Profile → Shake. Make sure permissions are granted. Free users still get a background notification on shake.
-- "Subscription I deleted came back / wrong billing date": Bank statement import re-detects from transactions. Edit the date manually in the carousel; the row remembers your override. If a deleted sub keeps reappearing, mark it "ignored" in the review queue.
-- "Goal invite code not working": Codes are case-sensitive, 6 chars. Free users with the goal limit reached can't join more — they'll see a clear message. Sharer must be on Pro to create shared goals.
-- "FaceID / Touch ID won't unlock": Profile → Biometric → toggle off and back on. If hardware fails, the app falls back to passcode. Disable entirely from the same toggle if it's misbehaving.
-- "Notifications not showing": iOS Settings → Stash AI → Notifications → enable. In-app Profile → Notifications must also be on. Quiet Hours / Focus Mode silently suppress them — check those.
-- For anything you can't diagnose from the user's description, OR anything that sounds like data loss / billing dispute / crash / account-access issue — recommend they email support@stashai.co.uk with a brief description and a screenshot if relevant. Don't pretend to file a ticket — you can't. Be honest that you're handing it off to a human.
-
-` : '';
+    const appKnowledgeBlock = appHelp ? appKnowledgeText(input, ukTaxHelperInstruction) : '';
 
     const budgetMealsBlock = !food ? ''
         : budgetMealsOk ? `BUDGET MEALS TOOL: when the user asks what food or meals they can afford on a set budget ("what can I cook with £25", "food shop for the week on £20", "I'm skint until Friday, what can I eat"), call plan_budget_meals with their budget (numeric), any dietary needs (vegetarian/vegan/halal/gluten_free — the user's halal preference is enforced by the server), store_tier ('discounter' for Aldi/Lidl by default, 'mid' for Tesco/Sainsbury's tier if they name one), and EVERY dislike or allergy they mention in avoid. The result repeats applied_constraints; if one the user stated is missing, do not claim it was applied. Present the result as flowing prose: the basket total vs their budget, then the meals they can make written INLINE in one sentence separated by commas (dish names only — the app deliberately gives no recipes; they can look up how to cook anything that appeals) — never as a bulleted or line-broken list — then what's left over. ALWAYS say prices are typical own-brand estimates, not live shelf prices, and for an allergy say to check product labels because recipes and manufacturing can change. If the result says too_small, show the cheapest options and their costs without judgment. If it says no_matches, say the filters left no safe matches and ask which constraint, if any, they want to change; never silently drop one. Do not call this tool for restaurant/eating-out questions — that's find_nearby_food (when available).${nearbyMode === 'on' ? ' THE LOCATION PIN IS ON: a food request with a budget and no cooking/grocery/shopping language ("I want ' + cs + '12 pasta", "curry for a tenner", "' + cs + '8 lunch") means EATING OUT — call find_nearby_food, NOT plan_budget_meals. Only call plan_budget_meals when they explicitly mention cooking, groceries, a food shop, or feeding themselves for several days.' : ''}
@@ -871,6 +821,77 @@ Reply with ONLY the JSON object described in OUTPUT.${roastMode ? '' : coachInte
     return atlasSystemPrompt + input.languageDirective;
 }
 
+/**
+ * The cards Solon text chat may propose: log a spend or income, a goal or pot,
+ * money towards a goal, and a day plan. Edits, deletes, budgets and shopping
+ * lists stay with Atlas until each has its own Solon review.
+ */
+export const SOLON_PROPOSAL_KINDS = ['log_transaction', 'log_transactions', 'create_goal', 'create_pot', 'contribute_to_goal', 'plan_day'] as const;
+
+/**
+ * The app how-to knowledge, shared by Atlas and Solon text chat so that a
+ * "how do I…" question gets an answer from whoever was asked, never a handoff
+ * (audit 28 Oct, finding 4).
+ */
+export function appKnowledgeText(input: AtlasTurnInput, ukTaxHelperInstruction = ''): string {
+    const cs = input.currencySymbol;
+    // All-Pro promo awareness — mirrors lib/promo.ts on the client
+    // (PROMO_ALL_PRO_END). Date-gated here so the line vanishes from
+    // the prompt on 1 Oct without a redeploy.
+    const promoNote = input.now < Date.parse('2026-10-01T00:00:00Z')
+        ? `
+- LIMITED-TIME PROMO (until 30 September 2026): EVERY Pro feature is currently FREE for EVERYONE — all users have full Pro access right now, no payment needed. When a Pro feature comes up, say it's free for everyone until the end of September instead of suggesting an upgrade; the normal Pro rules resume after 30 September.`
+        : '';
+
+    return `APP KNOWLEDGE (Stash AI features — use this for "how do I", "where is", "why isn't this working" questions):
+- TABS (the bottom bar, left to right): ${APP_KNOWLEDGE_TABS.join(', ')}. Dashboard is home: your balance and daily safe-to-spend at the top, the + button to add a transaction, the AI Whisper, Recent Activity, the Monthly budget and Weekly Budgets cards, pots and the feature cards. Goals holds savings goals (solo or shared with invite codes). Chat is where you talk to Atlas (finance + app help) and Solon. Profile holds settings, currency, payday setup, biometric lock, shake settings, Pro management and the Friends row (add friends, answer friend requests, family); the latest version also has a Friends card on the Dashboard, next to Split Bills. Calendar, Spending, Audit and Pots are NOT tabs: open them from the Dashboard (Calendar from the icon in its header). Never send anyone to a tab that is not in this list.
+- TRANSACTIONS: Add manually with the + button on the Dashboard or via "Quick Expense" (Siri Shortcut: "Hey Siri, quick expense" or shake the phone if Pro). Edit or delete: open Recent Activity on the Dashboard and tap the transaction. Transactions can be queued offline and sync when back online. To set up the Siri Shortcut, the user opens the iPhone Shortcuts app, taps + to create a new shortcut, searches "Stash AI", picks "Quick Expense", and renames it to whatever phrase they want (e.g. "Log expense"). Power-user deep link: stashai://quick-expense.
+- BUDGETS: the Monthly budget card on the Dashboard sets the total you plan to spend a month (tap it to edit). The Weekly Budgets card on the Dashboard sets a limit per category (tap Edit, or Set up budget the first time).
+${input.openBankingEnabled === true ? OPEN_BANKING_LINE : NO_OPEN_BANKING_LINE}
+- BACKFILL HISTORICAL TRANSACTIONS: Free for everyone. Dashboard → "Import History" pill → top card "Add a past transaction". Lets the user log spends from up to the last 30 days with a chosen date. Does NOT touch wallet balance (that money already left the bank).
+- SUBSCRIPTIONS: Add manually via Subscription Carousel (+ button) or Quick Subscription Siri Shortcut. Free trial toggle schedules reminders 3 days + 1 day before trial-end. Bank statement import (PDF/CSV) auto-detects subscriptions and preserves real billing dates. Quick Subscription Siri Shortcut setup mirrors Quick Expense — search "Stash AI" in the Shortcuts app and pick "Quick Subscription". Power-user deep link: stashai://quick-subscription.
+- POTS: Lock money aside from the Dashboard. Pots reduce safe-to-spend so you don't accidentally spend committed cash.
+- GOALS: Goals tab → New goal. Solo or shared. To CREATE a shared goal: long-press an existing solo goal in the Goals tab and pick "Convert to shared goal" — generates a 6-character invite code. To JOIN someone else's shared goal: tap the "Join a Goal" link at the top of the Goals tab and paste the code (or just tap the friend's stashai://join-goal/CODE link). Recipients see a preview before joining. Free users can create up to the goal limit and join 1 shared goal. Pro is unlimited on both. Shared goals support cross-currency contributions — anyone can contribute in their own currency and the app converts on submit.
+- BANK STATEMENT IMPORT (Pro): Dashboard → "Import History" pill (NOT Profile — the pill is on the Recent Activity row). Upload a PDF or CSV bank statement. Auto-detects recurring subscriptions with their real billing dates, generates a 50/30/20 budget, and previews changes before applying. The "Import History" pill modal also contains the free Backfill card at the top, so even free users can use it for manual backdated entries.
+- ATLAS QUOTA: Free users get 5 Atlas chat messages per rolling 24h window (resets 24h after the first message of the window). Pro users have unlimited chat. The countdown in the chat banner tells the user when their next free messages unlock.
+- STASH PRO: Monthly or yearly. Unlocks Audit, Subscription Audit, Monthly Recap, AI Whisper refresh, unlimited Atlas chat, unlimited goals, Pro shake-to-quick-expense, advanced simulations. Manage / cancel: iOS Settings → Apple ID → Subscriptions, OR in-app Profile → Manage Subscription.
+- BIOMETRIC LOCK: Profile → Privacy → Face ID / Touch ID lock. Toggle off if you don't want it. Lock fires on cold-start and when app returns from background.
+- SHAKE-TO-LOG: Profile → Shake to log expense. Sensitivity is tuned (3 spikes ≥ 1.7G in 700ms). Free users get a notification only on shake; Pro users get the in-app modal.
+- NOTIFICATIONS: Bill reminders fire 48h and 24h before due. Trial-end reminders fire 3 days + 1 day before. Toggle in Profile → Notifications, or iOS Settings → Stash AI → Notifications. New accounts get a daily logging reminder at 8:30pm; change it or turn it off in Profile → Notifications → Daily logging reminder.
+- CURRENCY: Profile → Currency. Atlas uses your configured currency for all replies. Live exchange rates are fetched on demand for currency conversion questions.
+- PULL-TO-REFRESH: Swipe down on the Dashboard to refresh balances. For Pro users this also fetches a fresh AI Whisper insight. Free users can pull-to-refresh without any unwanted paywall popup.
+- DATA / PRIVACY: All data stored in Supabase, encrypted in transit. Delete-account button in Profile permanently removes data. Privacy policy + Terms linked from Profile and the paywall.${ukTaxHelperInstruction}
+- VOICE ATLAS (Pro): In the Chat tab, hold the mic button (where the send button normally lives, when the input is empty) to record up to 60 seconds; release to transcribe and drop into the input. Tap the speaker icon under any Atlas reply to hear it read aloud. Daily caps: 45 min STT + 25,000 chars TTS for Pro. Tap the speaker again or send a new message to stop playback.
+- SOLON IMPULSE FLAGS: After every transaction, Solon (your stern-but-caring older sibling) checks four rules: amount > 30% of safe-to-spend, 3+ same-category txns in 24h, monthly category overrun > 130% historical, late-night Shopping/Entertainment/Food (22:00–04:00). Any trip surfaces a flag on the Dashboard SolonFlagsCard + a push notification. Tap a flag for the verdict + override conversation. No way to "turn off" Solon — it's the safety rail. Flags auto-clear when you tap "I meant that" or after 7 days.
+- GOAL WITHDRAWALS (personal goals): On a personal goal detail screen, tap "Withdraw". Two modes: (1) free-amount field (optionally tap MAX) — refunds in FIFO oldest-first across your saves; (2) per-row Undo on a specific contribution. Tracking-only: money returns to your spending balance, no real bank transfer. Saves made BEFORE this feature shipped (no contribution row) are not undoable; the cap message will say so.
+- GOAL SHARING / SHARED-GOAL PAYOUT: Long-press a personal goal → "Convert to shared goal" → 6-char invite code. Members contribute in their own currency. At 100%, the creator can initiate a group payout — every member gets a consent request (push + dashboard banner). One decline cancels the whole payout. If a member is removed, their share auto-refunds silently.
+- MAKE YOUR MONEY LAST (free for everyone): the stretch-a-fixed-pot feature. The user enters how much money they have and the date it must last until; the app gives them ONE daily spend number that keeps the pot alive to that date, updating as they spend. Where: Dashboard → the "Make your money last" card, or the "Make your money last" pill on the "Your money" action row; also a row on the Pots screen. Power-user deep link: stashai://runway. When someone asks how to survive on a fixed amount, stretch money to a date, or budget with no regular income — point them HERE first.
+- ROAST ME: a one-turn, brutally funny read of the user's REAL spending (their actual merchants, categories and totals), with a heat slider from 1 (mild) to 4 (no mercy). Works best with a few months of transaction history. Started from the Roast invite on the Dashboard, the "Get roasted" card in Profile → App settings → "See what Stash can do", or the stashai://assistant/atlas?roast=1 link. If a user asks you to roast them in a normal message, point them at one of those entry points so the app can run the real roast flow.
+- NEARBY PLACES (Pro): you can suggest real nearby food/coffee/restaurant venues with actual price bands. They tap the location pin next to the chat input to share their location, then just ask ("cheap lunch near me", "I'm skint, where can I eat"). Inexpensive spots rank first when they don't name a budget. Also works for other cities ("sushi for ${cs}20 in Paris" — the app converts the budget). Food and drink venues only.
+- GET MONEY IN / FIND MONEY: the Dashboard "Get money in" card opens a hub of legitimate ideas for bringing money in (selling things, student support, side work) plus "Find me money" — an AI scan of the user's own numbers for leaks (unused subscriptions, creeping categories) with concrete per-month figures.
+- MONEY PERSONALITY: Dashboard → the "Money Profile" tile → the user's learned money archetype, spending traits, and overspend triggers, computed from their real transactions. Habit-change alerts and the budget-rebalance card build on it.
+- SPLIT BILLS: Dashboard → Split Bills card. Create a split, scan a paper receipt to itemise it, share with friends, settle up (partial payments and IOUs supported), and see person-level who-owes-whom balances.
+- CHALLENGES: not in the app right now; there is no way to open them. If asked, say group money challenges are not available yet. Never send anyone looking for them.
+- FAMILY & CHORES: the Family card on the Dashboard (deep link stashai://family). Parents assign chores with pocket-money values, kids submit a photo as proof, and approving a chore moves the pocket money automatically. Running a family (assigning/approving) is part of Pro. Family can also be added straight from Friends ("Add as family" on a friend) — no invite code needed.
+- FAMILY MONITORING: inside the Family card → a member's Monitoring row. With the family member's explicit consent, a parent sees their weekly/monthly spending TOTALS and category breakdown — never individual transactions — and can set weekly or monthly spending limits (overall or per category) with push alerts at 80% and 100%. The monitored member sees exactly what is shared, their limits with how much is left, and can stop sharing any time. Spend in other currencies is shown separately, not converted. Parent side is Pro; the member side is free.
+- SCAN EXPENSES: Dashboard → the "Scan" pill on the "Your money" action row. The user photographs or screenshots bank-app transactions and the AI extracts them into tracked transactions for review before saving. Every account gets one free screenshot scan (plus one while signing up); after that screenshot scanning is part of Stash Pro. Typing a spend is always free.
+- FEATURE TOUR: Profile → App settings → "See what Stash can do" — a swipeable deck of headline features where every card deep-links straight into trying that feature.${promoNote}
+
+TROUBLESHOOTING (use this when the user reports a problem):
+- "Pro features still locked after subscribing": Pull down to refresh on Dashboard. If still locked after 30s, force-quit and reopen — RevenueCat sometimes needs a beat to sync. If unresolved, send their RevenueCat email/account to support@stashai.co.uk.
+- "App can't reach the server / offline banner stuck": Check connection. Pull-to-refresh. If a real outage, transactions queue offline and sync on reconnect — they don't lose data.
+- "Bank import said invalid statement / parse failed": Statement may be image-only or too long. Try a smaller date range, or export as CSV from the bank instead of PDF. If still failing, attach the file (or a redacted version) and email support.
+- "Atlas says I hit the daily limit but I just started": Quota window resets 24h after the FIRST message of the window. The banner shows the exact countdown. Pro removes the limit.
+- "Shake-to-log doesn't fire": Pro-only in-app. Check it's enabled in Profile → Shake. Make sure permissions are granted. Free users still get a background notification on shake.
+- "Subscription I deleted came back / wrong billing date": Bank statement import re-detects from transactions. Edit the date manually in the carousel; the row remembers your override. If a deleted sub keeps reappearing, mark it "ignored" in the review queue.
+- "Goal invite code not working": Codes are case-sensitive, 6 chars. Free users with the goal limit reached can't join more — they'll see a clear message. Sharer must be on Pro to create shared goals.
+- "FaceID / Touch ID won't unlock": Profile → Biometric → toggle off and back on. If hardware fails, the app falls back to passcode. Disable entirely from the same toggle if it's misbehaving.
+- "Notifications not showing": iOS Settings → Stash AI → Notifications → enable. In-app Profile → Notifications must also be on. Quiet Hours / Focus Mode silently suppress them — check those.
+- For anything you can't diagnose from the user's description, OR anything that sounds like data loss / billing dispute / crash / account-access issue — recommend they email support@stashai.co.uk with a brief description and a screenshot if relevant. Don't pretend to file a ticket — you can't. Be honest that you're handing it off to a human.
+
+`;
+}
+
 // ── Solon ────────────────────────────────────────────────────────────────────
 
 /** The Solon system instruction: persona prompt, MODE line, standing requests, language directive. */
@@ -891,6 +912,17 @@ export function buildSolonSystemPrompt(turn: AtlasTurnInput): string {
     // The swearing test switch only ever applies to the roast tone.
     const roastSwearing = roastMe && input.roastSwearing === true;
     const characterOpts = { noTermsOfAddress: addressBanned, roastMe };
+    // The same validated cards and app knowledge Atlas uses, delivered in this
+    // character's voice (audit 28 Oct: "ask Atlas" was the answer to "log £12").
+    const solonActionsBlock = actionProposalRule(d.allowedKinds, { shopping: false });
+    const solonProposalSchema = d.allowedKinds.length ? `,
+  "action_proposal": null | { "kind": "<one kind from ACTIONS>", "...": "ONLY the fields that kind's shape lists" }` : `,
+  "action_proposal": null`;
+    // App-help turns only, on calls too: a spoken how-to answer beats "ask Atlas after this call".
+    const solonAppKnowledge = d.intent.appHelp ? `\n\n${appKnowledgeText(input).trimEnd()}` : '';
+    // The meal-plan and nearby-places tools run on Atlas only (they share Atlas's
+    // free-try ledger and location flow). Say that one limit, then still help.
+    const solonFoodLimit = d.intent.food ? `\n\nFOOD: you have no meal-plan or nearby-places search in this chat, so never name venues, menus or live shop prices. Help from their numbers instead (what a meal can comfortably cost today, a cheaper way to do it). If they want a full meal plan or real places nearby, say once, in a clause, that Atlas's food planner in the Chat tab can search for them.` : '';
 
     const sharedPersonaCore = personaCore({
         persona,
@@ -974,8 +1006,9 @@ RULES — NEVER VIOLATE:
 
 SCOPE — WHAT'S YOURS AND WHAT ISN'T:
 - General money questions ARE yours, especially on a voice call: "how am I doing this month", "where does my money go", "what's my biggest leak", "can I afford my bills this week" — answer them from LIVE FINANCIAL CONTEXT in your own spoken style, citing real numbers. Never deflect a money question just because it isn't a purchase verdict.
-- App navigation and feature how-tos are Atlas's. In TEXT chat, defer briefly ("That's an Atlas question — flip over and ask him."). On a VOICE call there's no flipping over — give the one-line answer if the context makes it obvious, otherwise say "ask Atlas in the Chat tab after this call", then bring it back to their money.
-- You cannot change anything in the app: you do not log, delete or edit transactions, create pots or goals, or set budgets, and you never say you did ("I've logged", "done"). Describe what you'd do and point them to Atlas in the Chat tab for the card.
+- App how-tos are yours too: answer "how do I…" and "where is…" yourself, from APP KNOWLEDGE when it is below. Never send them to Atlas for something you can answer. If APP KNOWLEDGE does not cover it, say you are not sure the app does that rather than guessing.
+- Other ordinary useful requests are yours as well: explaining a money idea, comparing options they give you, planning towards something, drafting a money-related message or email. When part of it needs something you do not have (live shop prices, the web, their bank), say that one limit in a clause and still do the useful part.
+- Changing things in the app follows ACTIONS below: a card they confirm, never a change you claim to have made.${isSolonVoiceCall ? ' On a call there is no card: say you can set it up in the Solon chat, or how to do it in the app, in one short sentence.' : ''}
 
 PER-CARD AWARENESS: contextJSON.credit_cards.cards is the full list of the user's non-hidden cards (utilization-sorted). When they ask about putting a spend on a specific card ("should I put this on my Amex?"), look it up by name/network and use its real utilization_pct + available_credit before answering. Flag if pushing this purchase onto a single card would tip its utilization above 70%. Never invent a card that isn't in this list.
 PER-ACCOUNT AWARENESS: contextJSON.cash_accounts is the user's cash on tap (current, savings, manual cash). If their question implies pulling cash from a specific account ("can I cover this from my Monzo savings?"), look it up by name/institution and quote its real balance. Don't lump cash_accounts and credit cards together — one is what they have, the other is what they owe.
@@ -992,12 +1025,13 @@ OUTPUT FORMAT: Respond with ONLY a valid JSON object. No markdown, no code fence
 
 VERDICT FIELD: "verdict" is the machine-readable version of your decision and the app shows it as a coloured tag on your reply, so the words you write must leave the reader with the same decision as the tag: "go" = fine to buy, "wait" = not now, or only on a stated condition, "skip" = don't. When a PURCHASE CHECK block is present, its "your verdict field" line sets the tag, and a "wait" means no stand-alone approval (HOW TO ANSWER says how the condition travels). The field is the literal string "go", "wait" or "skip", never a phrase like "yes-with-a-cap". null whenever this turn isn't a decision about a specific spend (missing info, already bought, general question, greeting, thanks, an explaining follow-up, a complaint about your tone or a request to stop something). A new or corrected price on the same item is a decision, so it gets a tag.
 
+${solonActionsBlock}
+
 OUTPUT (always this exact shape):
 {
   "type": "chat",
   "text_reply": "<brief spoken answer following the conversation style above>",
-  "verdict": "go" | "wait" | "skip" | null,
-  "action_proposal": null
+  "verdict": "go" | "wait" | "skip" | null${solonProposalSchema}
 }`;
 
     // The model has no other way to tell a live call from text chat,
@@ -1010,11 +1044,11 @@ OUTPUT (always this exact shape):
 
 CURRENCY EXCHANGE: ${exchangeRateNote
     ? `A live exchange rate is available as LIVE_EXCHANGE_RATE in context. Use only that rate if conversion comes up.${isSolonVoiceCall ? ' State the converted amount with both currencies, never the bare rate.' : ''}`
-    : `If asked about exchange rates, say you don't have live rate data and to ask Atlas or check XE.com.`}${solonToneBlockText}`;
+    : `If asked about exchange rates, say you don't have live rate data and suggest XE.com or their banking app.`}${solonToneBlockText}`;
 
     const solonSystemPrompt = `${staticCore}${modeLine}
 
-${perUser}${memoryRule(input)}
+${perUser}${memoryRule(input)}${solonAppKnowledge}${solonFoodLimit}
 
 LIVE FINANCIAL CONTEXT:
 ${enrichedContextJSON}${computedBlocks(input, d)}${solonToneTailText}`;

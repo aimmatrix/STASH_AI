@@ -21,6 +21,7 @@ import {
     deriveAtlasTurn,
     toGeminiRestBody,
     type AtlasTurnInput,
+    SOLON_PROPOSAL_KINDS,
 } from '../supabase/functions/_shared/atlasPrompt';
 import type { UserSignals } from '../supabase/functions/_shared/userSignals';
 import { readPlansContext, renderPlansBlock } from '../supabase/functions/_shared/purchaseCheck';
@@ -335,10 +336,13 @@ describe('capabilities in the prompt', () => {
         expect(prompt).not.toContain('WORDING FOR THIS APP VERSION');
     });
 
-    it('offers no proposal at all to Solon, voice or roast turns', () => {
+    it('offers no proposal to voice or roast turns, and Solon text only its everyday kinds (audit 28 Oct)', () => {
         expect(deriveAtlasTurn(turnFor(ng, 'text', { clientCaps: MAIN_V2_CAPS, roastMode: true })).allowedKinds).toEqual([]);
         expect(deriveAtlasTurn(turnFor(ng, 'voice', { clientCaps: MAIN_V2_CAPS })).allowedKinds).toEqual([]);
-        expect(deriveAtlasTurn(turnFor(ng, 'text', { persona: 'solon', clientCaps: MAIN_V2_CAPS })).allowedKinds).toEqual([]);
+        const solon = deriveAtlasTurn(turnFor(ng, 'text', { persona: 'solon', clientCaps: MAIN_V2_CAPS })).allowedKinds;
+        expect(solon.length).toBeGreaterThan(0);
+        expect(solon.every((k) => (SOLON_PROPOSAL_KINDS as readonly string[]).includes(k))).toBe(true);
+        expect(deriveAtlasTurn(turnFor(ng, 'text', { persona: 'solon' })).allowedKinds).toEqual([]);
     });
 });
 
@@ -940,9 +944,8 @@ describe('plan_day in the prompt', () => {
         expect(prompt).toContain('- Plans are NOT available for this user (no payday set): propose no plan_day and say in one line that plans need a payday set.');
     });
 
-    it('gives Solon and voice the facts without the instruction, and still no proposal', () => {
+    it('gives a voice call the facts without the instruction, and still no proposal', () => {
         for (const turn of [
-            turnFor({ ...ng, context: { ...ng.context, ...planFields, plans_supported: false } }, 'text', { persona: 'solon', clientCaps: PLAN_CAPS }),
             turnFor({ ...ng, context: { ...ng.context, ...planFields, plans_supported: false } }, 'voice', { clientCaps: PLAN_CAPS }),
         ]) {
             const prompt = buildSolonSystemPrompt(turn);

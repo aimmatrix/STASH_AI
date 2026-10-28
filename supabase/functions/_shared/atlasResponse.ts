@@ -915,7 +915,8 @@ function isActionTurn(input: AtlasTurnInput, d: AtlasTurnDerived, rawProposal: u
  * by hand what it cannot put on a card (DECISIONS: Option A).
  */
 function manualDirectionsNote(input: AtlasTurnInput, d: AtlasTurnDerived, text: string, proposal: Record<string, unknown> | null): string | null {
-    if (proposal || d.persona !== 'atlas' || d.roastMode || !d.allowActionProposal) return null;
+    // Solon text chat carries cards now too, so it says where to do the rest by hand as Atlas does.
+    if (proposal || d.roastMode || d.voice || !d.allowActionProposal) return null;
     const ask = askText(input);
     for (const m of MANUAL_ASKS) {
         if (d.allowedKinds.includes(m.kind as never) || !m.ask.test(ask) || m.said.test(text)) continue;
