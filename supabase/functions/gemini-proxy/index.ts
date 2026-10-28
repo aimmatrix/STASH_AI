@@ -68,7 +68,8 @@ import {
     modelFor,
     type CallBudget,
 } from '../_shared/geminiModel.ts';
-import { generateWithModelFallback, MIN_RETRY_MS, type AttemptRun, type GeminiCallResult, type GenAiClient, type ModelCallPolicy } from '../_shared/geminiCall.ts';
+import { ATLAS_RETRY_HEADROOM_MS, ATLAS_STRICT_MIN_MS, atlasCallBudget, atlasCallPolicy, atlasStrictModelOpts, parsesAsJsonObject } from '../_shared/atlasCallPlan.ts';
+import { generateWithModelFallback, type AttemptRun, type GeminiCallResult, type GenAiClient, type ModelCallPolicy } from '../_shared/geminiCall.ts';
 import { jsonTextReply, roastFloorDecision, shouldRetryBlockedRoast, strictReplyWithSalvage } from '../_shared/atlasReplyRetry.ts';
 import { GeminiRestClient } from '../_shared/geminiRest.ts';
 import { clientBuildMeta, geminiResponseText, mergeMeta, type AiCallOutcome } from '../_shared/aiTelemetry.ts';
@@ -128,12 +129,6 @@ const MAX_CHAT_HISTORY_ITEMS = 50;
 const MAX_USER_MESSAGE_CHARS = 8_000;
 
 /**
- * An Atlas tool turn runs up to three model calls plus Places searches inside
- * one attempt, so its first attempt gets longer than a plain text turn; the
- * total still ends inside the text client's 30 s race.
- */
-const ATLAS_TOOL_CALL_BUDGET = { attemptMs: 16_000, totalMs: 25_000 } as const;
-/**
  * simulate has no client race (the screen waits), so one attempt plus a retry
  * stays well inside iOS's 60 s inactivity cut-off.
  */
@@ -156,19 +151,6 @@ const FREE_AUDIT_ATTEMPTS_PER_DAY = 6;
 const FREE_AUDIT_MIN_MODEL_INSIGHTS = 2;
 /** ai_insights sends slim transactions, newest first; the audit never needs more than this many. */
 const AI_INSIGHTS_MAX_TRANSACTIONS = 400;
-/** A malformed Atlas reply is regenerated only when at least this much of the budget is left. */
-const ATLAS_RETRY_HEADROOM_MS = 6_000;
-/** With a tool reply in hand, the strict JSON turn starts only with this much of the budget left. */
-const ATLAS_STRICT_MIN_MS = 2 * MIN_RETRY_MS;
-
-function parsesAsJsonObject(text: string): boolean {
-    try {
-        const parsed = JSON.parse(text);
-        return !!parsed && typeof parsed === 'object' && !Array.isArray(parsed);
-    } catch {
-        return false;
-    }
-}
 
 /**
  * ai_calls quality flags for a non-Atlas reply. parse_ok: for a JSON
@@ -2218,9 +2200,8 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 const atlasAI = new GeminiRestClient(apiKey);
                 // Budgets fit the client races (voice 20 s, text 30 s) with one
                 // retry; a tool turn gets a longer first attempt for its rounds.
-                const atlasBudget: CallBudget = isSolonVoiceCall
-                    ? GEMINI_CALL_BUDGETS.voice
-                    : atlasRequest.path === 'tools' ? ATLAS_TOOL_CALL_BUDGET : GEMINI_CALL_BUDGETS.text;
+                // One plan for production and the evaluation harness (atlasCallPlan.ts).
+                const atlasBudget: CallBudget = atlasCallBudget({ voiceCall: isSolonVoiceCall, path: atlasRequest.path === 'tools' ? 'tools' : 'json' });
                 const purchaseVerdict = atlasDerived.purchaseCheck?.verdict ?? null;
                 const atlasMeta = mergeMeta(
                     clientBuildMeta(payload.client_build, req.headers.get('user-agent')),
@@ -2292,7 +2273,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         },
                     },
                     false,
-                    { thinking: 'minimal', retryTransient: true, budget: atlasBudget, startedAt: requestStartedAt },
+                    atlasCallPolicy(atlasBudget, requestStartedAt),
                 );
 
                 // The Solon tone of THIS turn, from the stored value it was
@@ -2309,10 +2290,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 const answerInBalancedVoice = async (extraMeta?: Record<string, unknown>): Promise<string> => {
                     const balancedRequest = buildAtlasRequest({ ...atlasTurn, coachIntensity: 'balanced' }, { model: atlasModel });
                     return (await runAtlasModel(
-                        {
-                            systemInstruction: balancedRequest.systemInstruction,
-                            generationConfig: balancedRequest.strictGenerationConfig,
-                        },
+                        atlasStrictModelOpts(balancedRequest),
                         (model) => model.startChat({ history }).sendMessage(userMessage),
                         'json',
                         extraMeta,
@@ -2591,10 +2569,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     }
 
                     const strictTurn = async () => (await runAtlasModel(
-                        {
-                            systemInstruction: systemPrompt,
-                            generationConfig: atlasRequest.strictGenerationConfig,
-                        },
+                        atlasStrictModelOpts(atlasRequest),
                         (model) => model.startChat({ history }).sendMessage(userMessage),
                         'json',
                     )).response.text();

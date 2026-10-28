@@ -305,7 +305,7 @@ describe('conversational AI response style', () => {
         );
         // The proxy sends those configs untouched.
         expect(proxySource).toContain('generationConfig: atlasRequest.generationConfig,');
-        expect(proxySource).toContain('generationConfig: atlasRequest.strictGenerationConfig,');
+        expect(proxySource).toContain('atlasStrictModelOpts(atlasRequest),');
         expect(atlasToolLoopConfig).toContain('maxOutputTokens: 8192,');
         expect(atlasToolLoopConfig).not.toContain('maxOutputTokens: 1024');
         expect(atlasStrictJsonConfig).toContain('maxOutputTokens: 8192,');

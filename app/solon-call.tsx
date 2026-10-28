@@ -245,7 +245,8 @@ export default function SolonCall() {
     const ctxRefreshInFlightRef = useRef(false);
     // The spoken chunks of the reply now playing, so a tap-to-interrupt can record what was heard.
     // What has been heard of the reply in flight (finished sentences vs the one playing).
-    const replyHeardRef = useRef(createHeardReplyTracker());
+    const [heardTracker] = useState(createHeardReplyTracker);
+    const replyHeardRef = useRef(heardTracker);
     // The in-flight finance-context build, kicked off at mount. Listening starts
     // IMMEDIATELY (no "connecting" wait); the first turn's brain phase awaits
     // this same promise, so it always gets the user's REAL context — never the
