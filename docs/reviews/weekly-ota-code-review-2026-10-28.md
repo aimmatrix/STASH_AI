@@ -28,7 +28,7 @@ Worktree: `/Users/ammad/Downloads/Projects/stash-wt-sts-findings`, base `1b63187
 - A non-estimate planned row dated 1 November in the same stretch fixture still reserves £0. In budget mode, an obligation and a dated planned row on payday still reserve £0. An estimate on that payday reserves £500.
 - Hook parity: a 28-day plan with the estimate at its end date gives Home £700 left and £25 a day. The standard loader over the same rows gives a £500 reserve and £25 a day.
 
-**Limitation.** The rule applies to every estimate row. A vNext estimate whose assumed date falls exactly on a window's exclusive end is reserved one window early. This is conservative and affects only that boundary day. The two paths use different spreading windows: the engine's stretch horizon rolls, while Home uses a fixed end date. Their daily figures therefore agree on creation day and drift afterwards, as they did before. Only the reserved bills are now identical.
+**Limitation.** The rule applies to every `weekly-plan:estimate:` row, including vNext `bill-est:` rows, which can carry a bill's own assumed date. Such a row dated exactly on a window's exclusive end (payday, or the stretch horizon end) is now held for that whole window rather than from the next one. Example: an estimated £800 rent dated on a 1 November payday is held from 20 to 31 October as well. This is conservative and matches weekly-plan Home, which includes its end date. It is a visible drop in the figure for those rows. The two paths use different spreading windows: the engine's stretch horizon rolls, while Home uses a fixed end date. Their daily figures therefore agree on creation day and drift afterwards, as they did before. Only the reserved bills are now identical.
 
 ### R2 — failed currency conversion
 
@@ -48,7 +48,13 @@ Worktree: `/Users/ammad/Downloads/Projects/stash-wt-sts-findings`, base `1b63187
 
 **Limitations.**
 
-- The failure is deliberately coarse. While a needed rate is unavailable and no same-day cache exists, the whole dashboard pass fails, not just the hero. Rates are cached by `lib/exchangeRates.ts`. A narrower "hero unavailable, rest of dashboard live" state would need UI work and is not part of this change.
+- The failure is deliberately coarse, and wider than one bill:
+  - `lib/exchangeRates.ts` caches a rate for only 15 minutes, in memory and on disk. Expired rates are dropped and not used as a fallback.
+  - `recurring_payments` is read without an active filter, so any foreign row counts, whatever its date.
+  - Fully offline, the dashboard's other reads already fail, so offline behaviour is unchanged.
+  - What is new: while the device is online but the rate service is down or failing for more than 15 minutes, a user with any foreign recurring row loses fresh dashboard figures. With no same-day snapshot they see the error message.
+  - Before this change, that bill was silently priced at £0.
+  - A last-known-rate fallback, or a narrower "hero unavailable, rest of dashboard live" state, is the follow-up.
 - A restored same-day cache is shown without a stale flag, as for any other failed read.
 - Any unconverted required bill fails the load, even one due after the current window.
 - **Separate, pre-existing gap, not changed here:** the standard engine skips foreign-currency *subscriptions* entirely (`listUpcomingBills`, documented). Weekly-plan Home converts them. This differs from R2's reproduction, which uses a recurring payment. Recorded as a follow-up.
@@ -109,7 +115,7 @@ The Home hook test covers the same rows: £1,100 left from £1,200.
 - After Convert, through AsyncStorage: the record reads $118.125 and the recap is **$30.625**, shown as **$30.63**. The same result comes through the real dashboard hook with a USD profile and converted transactions.
 - After a relabel-only switch, or with an untagged legacy record: no line. A GBP record is never subtracted from USD spending.
 
-**Limitation.** A recap is lost once for users whose last-week record predates this change and was not rewritten that week. If the device's record write fails during Convert, that week's line is withheld rather than converted.
+**Limitation.** A recap is lost once for users whose last-week record predates this change and was not rewritten that week. If the device's record write fails during Convert, that week's line is withheld rather than converted. A switch whose rate is exactly 1 converts nothing (the app skips the Convert offer), so the old entries stay unread. The dashboard re-reads the record just before writing today's total, so a Convert that runs mid-load is not undone, except in the few milliseconds between that read and the write. In every one of these cases the line is withheld; no wrong figure is shown.
 
 ### Tests
 

@@ -1271,7 +1271,11 @@ export function useDashboardData() {
                 windowStart: new Date(transactionStart), recordedTotal,
             });
             if (sts.weekly && !sts.weekly.noAllowance && currentUserIdRef.current === user.id && isCurrent()) {
-                void saveWeekTotals(user.id, rememberWeekTotal(weekTotals, weekStartDayOf(sts, now), sts.weekly.total, homeCurrency || 'GBP'));
+                // Re-read before writing: a currency Convert that ran during this pass has
+                // rescaled the saved weeks, and writing back the copy read above would undo it.
+                const weekTotal = sts.weekly.total;
+                void loadWeekTotals(user.id).then(latest => saveWeekTotals(user.id,
+                    rememberWeekTotal(latest, weekStartDayOf(sts, now), weekTotal, homeCurrency || 'GBP')));
             }
             // Today's side of the arrow, plan-neutral like yesterday's (2026-10-01).
             const trendAllowance = ordinaryDayAllowance(sts, now);
