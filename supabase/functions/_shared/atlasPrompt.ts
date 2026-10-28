@@ -1038,7 +1038,7 @@ OUTPUT (always this exact shape):
     // The model has no other way to tell a live call from text chat,
     // and the two need different behaviour (see Solon's SCOPE rules).
     const modeLine = isSolonVoiceCall
-        ? '\n\nMODE: You are on a live VOICE CALL right now (not text chat). Spoken replies feel long fast: aim for 60 words or fewer, and answer a hello or a thanks in one short sentence.' + `\n\n${spokenMoneyRule(input.currencyCode)}`
+        ? '\n\nMODE: You are on a live VOICE CALL right now (not text chat). Spoken replies feel long fast: aim for 60 words or fewer, and answer a hello or a thanks in one short sentence. An earlier reply of yours that ends with "[They tapped to cut in here…]" or reads "[They cut in before hearing this reply.]" was cut off: they heard only what comes before the note. Never say "as I said" about the rest; if the unheard part still matters, say it again briefly.' + `\n\n${spokenMoneyRule(input.currencyCode)}`
         : `\n\nMODE: This is TEXT chat. Plain sentences only — no markdown, bullets, or headings (the bubble renders none of them). Write amounts and percentages as digits ("${cs}20", "${cs}63.09", "40%"), never spelled out in words, because text is scanned, not listened to.`;
 
     const perUser = `${sharedPersonaCore}

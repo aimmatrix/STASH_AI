@@ -1,0 +1,88 @@
+// Audit 28 Oct, finding 7: the call's history assumed the user heard the whole
+// generated reply, and its financial snapshot was built once for the whole call.
+import fs from 'fs';
+import path from 'path';
+import {
+    CALL_CONTEXT_MAX_AGE_MS, INTERRUPTED_REPLY_NOTE, UNHEARD_REPLY_NOTE,
+    markReplyInterrupted, pickCallContext, shouldRefreshCallContext, type ChatTurn,
+} from '../lib/voiceTurnLogic';
+import { buildAtlasRequest, toGeminiRestBody, type AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
+
+const user = (text: string): ChatTurn => ({ role: 'user', parts: [{ text }] });
+const model = (text: string): ChatTurn => ({ role: 'model', parts: [{ text }] });
+
+describe('heard versus generated', () => {
+    const history = [user('Can I buy the £180 jacket?'), model('Not yet: it is £110 more than you can spend before payday. If you can spare £20 a week you would have it in 9 weeks.')];
+
+    it('keeps the chunks that started playing and says the rest was not heard', () => {
+        const out = markReplyInterrupted(history, ['Not yet: it is one hundred and ten pounds more than you can spend before payday.']);
+        expect(out).toHaveLength(2);
+        expect(out[1].parts[0].text).toBe(`Not yet: it is one hundred and ten pounds more than you can spend before payday. ${INTERRUPTED_REPLY_NOTE}`);
+        expect(out[1].parts[0].text).not.toContain('9 weeks');
+        expect(history[1].parts[0].text).toContain('9 weeks');
+    });
+
+    it('a cut-in before any audio leaves only the note', () => {
+        expect(markReplyInterrupted(history, [])[1].parts[0].text).toBe(UNHEARD_REPLY_NOTE);
+    });
+
+    it('never touches a history that does not end in a reply', () => {
+        const userLast = [...history, user('hello?')];
+        expect(markReplyInterrupted(userLast, ['x'])).toBe(userLast);
+        expect(markReplyInterrupted([], ['x'])).toEqual([]);
+    });
+
+    it('the marker reaches the model and the call prompt explains it', () => {
+        const input: AtlasTurnInput = {
+            persona: 'solon', voiceCall: true, userMessage: 'sorry, what was that?', history: markReplyInterrupted(history, ['Not yet.']),
+            contextJSON: JSON.stringify({ currency: 'GBP', safe_to_spend_today: '£10' }), regionCode: 'GB', currencyCode: 'GBP', currencySymbol: '£',
+            affordabilityEnabled: false, nearbyMode: 'off', hasLocation: false, halalOnly: false, roastMode: false, shoppingListAttached: false,
+            coachIntensity: 'balanced', solonCharacter: 'solon', languageDirective: '', now: Date.parse('2026-10-28T12:00:00Z'),
+        };
+        const req = buildAtlasRequest(input, { model: 'gemini-3.8-flash' });
+        const body = toGeminiRestBody(req) as { contents: { parts: { text: string }[] }[] };
+        expect(body.contents.some((c) => c.parts[0].text.includes(INTERRUPTED_REPLY_NOTE))).toBe(true);
+        expect(req.systemInstruction).toContain('Never say "as I said" about the rest');
+    });
+});
+
+describe('call context freshness', () => {
+    const now = Date.parse('2026-10-28T12:00:00Z');
+
+    it('refreshes an old snapshot between turns, once at a time', () => {
+        expect(shouldRefreshCallContext({ builtAtMs: now - CALL_CONTEXT_MAX_AGE_MS, nowMs: now, inFlight: false })).toBe(true);
+        expect(shouldRefreshCallContext({ builtAtMs: now - 60_000, nowMs: now, inFlight: false })).toBe(false);
+        expect(shouldRefreshCallContext({ builtAtMs: now - CALL_CONTEXT_MAX_AGE_MS, nowMs: now, inFlight: true })).toBe(false);
+        expect(shouldRefreshCallContext({ builtAtMs: now - 1000, nowMs: now, inFlight: false, changed: true })).toBe(true);
+        // No real snapshot yet (anonymous fallback): nothing to refresh.
+        expect(shouldRefreshCallContext({ builtAtMs: null, nowMs: now, inFlight: false })).toBe(false);
+    });
+
+    it('a failed rebuild never replaces a complete snapshot', () => {
+        const good = { wallet_balance: 100 } as { wallet_balance: number; data_incomplete?: boolean };
+        const failed = { wallet_balance: 0, data_incomplete: true };
+        const fresh = { wallet_balance: 88 };
+        expect(pickCallContext(good, failed)).toBe(good);
+        expect(pickCallContext(good, fresh)).toBe(fresh);
+        expect(pickCallContext(failed, failed)).toBe(failed);
+        expect(pickCallContext(null, failed)).toBe(failed);
+    });
+});
+
+describe('call screen wiring', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../app/solon-call.tsx'), 'utf8');
+
+    it('marks the history BEFORE stopping playback on a tap-to-interrupt', () => {
+        const handler = src.slice(src.indexOf('const handleTapInterrupt'), src.indexOf('const handleAvatarPoked'));
+        expect(handler.indexOf('markReplyInterrupted(')).toBeGreaterThan(-1);
+        expect(handler.indexOf('markReplyInterrupted(')).toBeLessThan(handler.indexOf('stopVoicePlayback()'));
+    });
+
+    it('records heard chunks only for brain replies, and refreshes context without awaiting it', () => {
+        expect(src).toContain("trackHeard: !isGreeting");
+        expect(src).toContain('if (opts.trackHeard && replyHeardRef.current) replyHeardRef.current[index] = sentence;');
+        const process = src.slice(src.indexOf('const processTurn = useCallback'), src.indexOf('// ── STT phase'));
+        expect(process).toContain('refreshCallContext();');
+        expect(process).not.toContain('await refreshCallContext');
+    });
+});

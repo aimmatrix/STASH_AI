@@ -1023,3 +1023,56 @@ export function buildVoiceAccessibilityAnnouncement(input: VoiceAccessibilityInp
     if (state === prevState) return null;
     return label;
 }
+
+// ── What the user actually heard (audit 28 Oct, finding 7) ──────────────────
+//
+// The full generated reply enters the call history before playback starts. When
+// the user taps to cut Solon off, the next turn used to assume they had heard all
+// of it ("as I said, …"). The history now keeps what was played and says plainly
+// that the rest was not heard, so the model can repeat or drop it.
+
+/** Marker the server reads as "the user cut this reply off here". */
+export const INTERRUPTED_REPLY_NOTE = '[They tapped to cut in here, so they did not hear the rest of this reply.]';
+export const UNHEARD_REPLY_NOTE = '[They cut in before hearing this reply.]';
+
+/**
+ * Replace the LAST model turn with the spoken chunks that actually started
+ * playing, plus a note. Chunks are the speakable text (amounts in words), which
+ * is exactly what they heard. Never mutates the input; returns it unchanged when
+ * the last turn is not a model turn.
+ */
+export function markReplyInterrupted(history: ChatTurn[], heardChunks: readonly string[]): ChatTurn[] {
+    const last = history[history.length - 1];
+    if (!last || last.role !== 'model') return history;
+    const heard = heardChunks.map((c) => c.trim()).filter(Boolean).join(' ');
+    const text = heard ? `${heard} ${INTERRUPTED_REPLY_NOTE}` : UNHEARD_REPLY_NOTE;
+    return [...history.slice(0, -1), { role: 'model', parts: [{ text }] }];
+}
+
+// ── Call context freshness ───────────────────────────────────────────────────
+
+/** A call's financial snapshot older than this is rebuilt between turns. */
+export const CALL_CONTEXT_MAX_AGE_MS = 3 * 60_000;
+
+/**
+ * The context was built once at call start and reused for the whole call, so a
+ * long call, or a spend logged mid-call, answered from stale numbers. True when a
+ * background rebuild should start: the snapshot is old enough (or the caller
+ * knows something changed) and no rebuild is already running.
+ */
+export function shouldRefreshCallContext(args: { builtAtMs: number | null; nowMs: number; inFlight: boolean; changed?: boolean; maxAgeMs?: number }): boolean {
+    if (args.inFlight || args.builtAtMs == null) return false;
+    if (args.changed === true) return true;
+    return args.nowMs - args.builtAtMs >= (args.maxAgeMs ?? CALL_CONTEXT_MAX_AGE_MS);
+}
+
+/**
+ * Which snapshot to keep after a background rebuild. The builder never throws:
+ * a failed read comes back as a context flagged data_incomplete, which must not
+ * replace a complete one mid-call. The previous snapshot stays until a complete
+ * rebuild arrives.
+ */
+export function pickCallContext<C extends { data_incomplete?: boolean }>(previous: C | null, fresh: C): C {
+    if (previous && previous.data_incomplete !== true && fresh.data_incomplete === true) return previous;
+    return fresh;
+}

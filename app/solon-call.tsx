@@ -78,11 +78,14 @@ import {
     buildVoiceAccessibilityAnnouncement,
     earlyContinuationWindowMs,
     mapStateToHaptic,
+    markReplyInterrupted,
     nextNoSpeechAction,
+    pickCallContext,
     normalizeVoiceErrorSubtitle,
     reconcileAuthClassification,
     revealSpokenText,
     shouldOfferVoiceValueMomentPaywall,
+    shouldRefreshCallContext,
     shouldResumeListeningOnUnmute,
     speakingEnvelope,
     type VoiceErrorKind,
@@ -236,6 +239,12 @@ export default function SolonCall() {
     const endReasonRef = useRef<'user' | 'fatal' | 'unmount'>('unmount');
     const historyRef = useRef<ChatTurn[]>([]);            // rolling conversation memory
     const ctxRef = useRef<AtlasFinancialContext | null>(null);
+    // When the snapshot was built, and for whom: a long call refreshes it between turns.
+    const ctxBuiltAtRef = useRef<number | null>(null);
+    const ctxUserIdRef = useRef<string | null>(null);
+    const ctxRefreshInFlightRef = useRef(false);
+    // The spoken chunks of the reply now playing, so a tap-to-interrupt can record what was heard.
+    const replyHeardRef = useRef<string[] | null>(null);
     // The in-flight finance-context build, kicked off at mount. Listening starts
     // IMMEDIATELY (no "connecting" wait); the first turn's brain phase awaits
     // this same promise, so it always gets the user's REAL context — never the
@@ -318,6 +327,8 @@ export default function SolonCall() {
         skipIf?: () => boolean;
         /** How the character feels saying it. Default: happy for the greeting, neutral otherwise. */
         mood?: AvatarMood;
+        /** A brain reply: record each chunk as it starts, so an interruption knows what was heard. */
+        trackHeard?: boolean;
     };
 
     // Tear down whatever playback-end subscription is currently armed.
@@ -770,6 +781,7 @@ export default function SolonCall() {
             if (index === 0 && characterForTurn !== 'solon') {
                 try { Analytics.characterVoicePlayed({ character: characterForTurn, surface: 'call' }); } catch { /* best-effort */ }
             }
+            if (opts.trackHeard && replyHeardRef.current) replyHeardRef.current[index] = sentence;
             onChunkStart?.(index, sentence);
         };
 
@@ -864,12 +876,45 @@ export default function SolonCall() {
         const feeling = isGreeting ? null : moodForReply({ text: turn.transcript_out, verdict: turn.verdict });
         if (!isGreeting) fingerGateRef.current.reply({ serverSwearing: turn.swearing, mood: feeling?.mood });
         if (feeling?.cue) cueAvatar(feeling.cue);
-        await speakText(turn.transcript_out, { replyLanguage: turn.reply_language, isGreeting, resumeListeningOnEnd: true, mood: feeling?.mood });
+        replyHeardRef.current = isGreeting ? null : [];
+        try {
+            await speakText(turn.transcript_out, { replyLanguage: turn.reply_language, isGreeting, resumeListeningOnEnd: true, mood: feeling?.mood, trackHeard: !isGreeting });
+        } finally {
+            // Played to the end (or cut in, already recorded): nothing left to mark.
+            replyHeardRef.current = null;
+        }
     }, [appendUserEntry, attachSolonReply, cueAvatar, speakText]);
 
     // Run one turn: STT (once) → context-aware Solon → reply, then speak it. A
     // transient BRAIN failure retries the brain with the SAME transcript (no
     // re-record, no second STT commit); an STT failure re-listens.
+    // Rebuild the call's financial snapshot for the same account and language. A
+    // failed or superseded rebuild keeps the current snapshot; the next turn retries.
+    const refreshCallContext = useCallback(() => {
+        const id = ctxUserIdRef.current;
+        if (!id || ctxRefreshInFlightRef.current) return;
+        ctxRefreshInFlightRef.current = true;
+        void withLanguageRequest(async request => {
+            assertLanguageRequestCurrent(request);
+            if (request.accountId !== id) {
+                const error = new Error('Call account changed');
+                error.name = 'AbortError';
+                throw error;
+            }
+            return buildAtlasContext(id);
+        }).then(context => {
+            if (!activeRef.current || ctxUserIdRef.current !== id) return;
+            const next = pickCallContext(ctxRef.current, context);
+            ctxRef.current = next;
+            // Only a snapshot actually installed resets the clock; a kept one is retried next turn.
+            if (next === context) ctxBuiltAtRef.current = Date.now();
+        }).catch(() => {
+            // Keep the snapshot already in use.
+        }).finally(() => {
+            ctxRefreshInFlightRef.current = false;
+        });
+    }, []);
+
     const processTurn = useCallback(async (uri: string, durationMs: number, transcribed?: WhisperTranscription) => {
         if (!activeRef.current) return;
         await cancelListening();
@@ -894,6 +939,11 @@ export default function SolonCall() {
         if (!ctxRef.current) {
             ctxRef.current = await buildAtlasContext('');
             if (!activeRef.current) return;
+        }
+        // A long call refreshes its numbers in the background: this turn answers from
+        // the current snapshot, the next from the rebuilt one (no added wait).
+        if (shouldRefreshCallContext({ builtAtMs: ctxBuiltAtRef.current, nowMs: Date.now(), inFlight: ctxRefreshInFlightRef.current })) {
+            refreshCallContext();
         }
 
         // ── STT phase ───────────────────────────────────────────────────────
@@ -989,7 +1039,7 @@ export default function SolonCall() {
             }
         };
         await runBrain();
-    }, [appendUserEntry, clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, cueAvatar, cutThinkingFiller, speakTurn, handleTurnError]);
+    }, [appendUserEntry, clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, cueAvatar, cutThinkingFiller, speakTurn, handleTurnError, refreshCallContext]);
 
     // Completion check: clip A ended after ENDPOINT_EARLY_CHECK_MS of silence.
     // Transcribe it while the mic reopens for the rest of the original hold
@@ -1133,9 +1183,13 @@ export default function SolonCall() {
                 throw error;
             }
             // Never install finances built for a previous language/auth session.
+            ctxUserIdRef.current = id ?? null;
             return buildAtlasContext(id ?? '');
         }).then(context => {
-            if (activeRef.current) ctxRef.current = context;
+            if (activeRef.current) {
+                ctxRef.current = context;
+                ctxBuiltAtRef.current = Date.now();
+            }
         }).catch(() => {
             // A superseded or failed context needs a fresh call. No stale or
             // anonymous context is sent under the new account's credentials.
@@ -1484,6 +1538,11 @@ export default function SolonCall() {
         // Cut off mid-sentence: the character freezes, then looks offended.
         setCheckingFinances(false);
         cueAvatar('interrupted');
+        // Before playback stops: the history keeps what they heard, not the whole generated reply.
+        if (replyHeardRef.current) {
+            historyRef.current = markReplyInterrupted(historyRef.current, replyHeardRef.current.filter((c): c is string => typeof c === 'string'));
+            replyHeardRef.current = null;
+        }
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         await cancelListening().catch(() => {});
         await stopVoicePlayback().catch(() => {});
