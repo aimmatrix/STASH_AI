@@ -1,6 +1,30 @@
-import type { BusinessInputs, DayKey, Pence, Repeat, ReviewSnapshot } from '@business';
+import type { BusinessInputs, DayKey, MoneyRecord, Pence, Repeat, ReviewSnapshot } from '@business';
 
 export type EntityType = 'sole_trader' | 'limited_company';
+
+export type VatStatus = 'registered' | 'not_registered' | 'unknown';
+
+/** Business details (plan §6.1). Every field is optional: unknown stays unknown. */
+export interface BusinessDetails {
+    /** Registered or legal name, when different from the trading name. */
+    legalName?: string;
+    /** The last day of the accounting year as 'MM-DD', e.g. '04-05' for 5 April. */
+    yearEnd?: string | null;
+    vatStatus?: VatStatus;
+    vatNumber?: string;
+    accountantName?: string;
+    accountantEmail?: string;
+}
+
+/**
+ * Founding access (plan §6.10). Shown, never edited, in the website. Only the
+ * demo carries one: how a paid founder gets access is still a founder decision.
+ */
+export interface BusinessAccess {
+    kind: 'founding';
+    startedOn: DayKey;
+    includedUntil: DayKey;
+}
 
 export interface Business {
     id: string;
@@ -8,9 +32,13 @@ export interface Business {
     entityType: EntityType;
     currency: 'GBP';
     createdAt: string;
+    details?: BusinessDetails;
+    access?: BusinessAccess | null;
     /** Seeded illustrative data, not a real business. */
     isDemo?: boolean;
 }
+
+export type BusinessPatch = Partial<Pick<Business, 'tradingName' | 'entityType' | 'details'>>;
 
 export interface Decision {
     id: string;
@@ -61,6 +89,13 @@ export interface BusinessRepository {
     /** Newest first. */
     listReviews(businessId: string): Promise<WeeklyReview[]>;
     saveReview(review: Omit<WeeklyReview, 'id' | 'createdAt'>): Promise<WeeklyReview>;
+    updateBusiness(id: string, patch: BusinessPatch): Promise<Business>;
+    /** Money records (history), newest first. */
+    listRecords(businessId: string): Promise<MoneyRecord[]>;
+    /** Saves reviewed records in one go; all or none. Ids are kept when given. */
+    addRecords(businessId: string, records: MoneyRecord[]): Promise<void>;
+    updateRecord(businessId: string, record: MoneyRecord): Promise<void>;
+    deleteRecord(businessId: string, recordId: string): Promise<void>;
 }
 
 export function emptyInputs(): BusinessInputs {

@@ -1,8 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { BusinessInputs, KnownState, NextActionKind, Obligation, ReviewOutcome } from '@business';
-import type { Business, BusinessRepository, Decision, EntityType, WeeklyReview } from './types';
+import type { BusinessInputs, InvoiceInfo, KnownState, MoneyRecord, NextActionKind, Obligation, RecordDirection, RecordKind, RecordSource, ReviewOutcome } from '@business';
+import type { Business, BusinessDetails, BusinessPatch, BusinessRepository, Decision, EntityType, VatStatus, WeeklyReview } from './types';
 
-/* Row shapes as stored (supabase/migrations/20261028000000_business_workspace.sql). */
+/* Row shapes as stored (supabase/migrations/20261028000000_business_workspace.sql,
+   20261028020000_records_invoices_details.sql). */
 interface BusinessRow {
     id: string;
     trading_name: string;
@@ -12,6 +13,48 @@ interface BusinessRow {
     reserves_state: KnownState;
     buffer_pence: number | null;
     created_at: string;
+    legal_name: string | null;
+    year_end: string | null;
+    vat_status: VatStatus | null;
+    vat_number: string | null;
+    accountant_name: string | null;
+    accountant_email: string | null;
+}
+
+interface ObligationRow {
+    id: string;
+    direction: Obligation['direction'];
+    label: string;
+    amount_pence: number;
+    currency: string;
+    due_date: string;
+    repeat: Obligation['repeat'];
+    nature: Obligation['nature'];
+    confirmed: boolean;
+    status: Obligation['status'];
+    duplicate_of: string | null;
+    distinct_from: string[];
+    reserve_id: string | null;
+    invoice_customer: string | null;
+    invoice_number: string | null;
+    invoice_issued_on: string | null;
+    invoice_due_on: string | null;
+    invoice_reminders_sent: string[] | null;
+    invoice_received_on: string | null;
+}
+
+interface MoneyRecordRow {
+    id: string;
+    business_id: string;
+    record_date: string;
+    label: string;
+    amount_pence: number;
+    currency: string;
+    direction: RecordDirection;
+    kind: RecordKind;
+    category: string;
+    source: RecordSource;
+    is_cash: boolean;
 }
 
 interface DecisionRow {
@@ -61,9 +104,100 @@ function toReview(r: ReviewRow): WeeklyReview {
     };
 }
 
-function toBusiness(r: BusinessRow): Business {
-    return { id: r.id, tradingName: r.trading_name, entityType: r.entity_type, currency: 'GBP', createdAt: r.created_at };
+function toDetails(r: BusinessRow): BusinessDetails {
+    const d: BusinessDetails = {};
+    if (r.legal_name !== null) d.legalName = r.legal_name;
+    if (r.year_end !== null) d.yearEnd = r.year_end;
+    if (r.vat_status !== null) d.vatStatus = r.vat_status;
+    if (r.vat_number !== null) d.vatNumber = r.vat_number;
+    if (r.accountant_name !== null) d.accountantName = r.accountant_name;
+    if (r.accountant_email !== null) d.accountantEmail = r.accountant_email;
+    return d;
 }
+
+/** Blank text is unknown, stored as null (the columns refuse empty strings). */
+const textOrNull = (v: string | null | undefined) => (v === undefined || v === null || v.trim() === '' ? null : v.trim());
+
+/** The whole details object replaces what was stored; a missing field is cleared. */
+function fromDetails(d: BusinessDetails): Partial<BusinessRow> {
+    return {
+        legal_name: textOrNull(d.legalName),
+        year_end: textOrNull(d.yearEnd),
+        vat_status: d.vatStatus ?? null,
+        vat_number: textOrNull(d.vatNumber),
+        accountant_name: textOrNull(d.accountantName),
+        accountant_email: textOrNull(d.accountantEmail),
+    };
+}
+
+/* Supabase never stores founding access (plan §6.10): only the demo carries one. */
+function toBusiness(r: BusinessRow): Business {
+    return { id: r.id, tradingName: r.trading_name, entityType: r.entity_type, currency: 'GBP', createdAt: r.created_at, details: toDetails(r) };
+}
+
+/* Customer, number and both dates are stored together or not at all (obligations_invoice_complete). */
+function toInvoice(o: ObligationRow): InvoiceInfo | null {
+    if (o.invoice_customer === null || o.invoice_number === null || o.invoice_issued_on === null || o.invoice_due_on === null) return null;
+    return {
+        customer: o.invoice_customer,
+        number: o.invoice_number,
+        issuedOn: o.invoice_issued_on,
+        dueOn: o.invoice_due_on,
+        remindersSent: o.invoice_reminders_sent ?? [],
+        receivedOn: o.invoice_received_on,
+    };
+}
+
+function toObligation(o: ObligationRow): Obligation {
+    return {
+        id: o.id,
+        direction: o.direction,
+        label: o.label,
+        amountPence: o.amount_pence,
+        currency: o.currency,
+        dueDate: o.due_date,
+        repeat: o.repeat,
+        nature: o.nature,
+        confirmed: o.confirmed,
+        status: o.status,
+        duplicateOf: o.duplicate_of,
+        distinctFrom: o.distinct_from,
+        reserveId: o.reserve_id,
+        invoice: toInvoice(o),
+    };
+}
+
+function toRecord(r: MoneyRecordRow): MoneyRecord {
+    return {
+        id: r.id,
+        date: r.record_date,
+        label: r.label,
+        amountPence: r.amount_pence,
+        currency: r.currency,
+        direction: r.direction,
+        kind: r.kind,
+        category: r.category,
+        source: r.source,
+        cash: r.is_cash,
+    };
+}
+
+/** The editable columns of a money record (business, creator and status are set elsewhere). */
+function fromRecord(r: MoneyRecord) {
+    return {
+        record_date: r.date,
+        label: r.label.trim(),
+        amount_pence: r.amountPence,
+        currency: r.currency,
+        direction: r.direction,
+        kind: r.kind,
+        category: r.category.trim(),
+        source: r.source,
+        is_cash: r.cash ?? false,
+    };
+}
+
+const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 function toDecision(r: DecisionRow): Decision {
     return {
@@ -132,23 +266,7 @@ export class SupabaseRepository implements BusinessRepository {
             reservesState: b.reserves_state,
             bufferPence: b.buffer_pence,
             reserves: (must(reserves) as { id: string; label: string; amount_pence: number; currency: string }[]).map((r) => ({ id: r.id, label: r.label, amountPence: r.amount_pence, currency: r.currency })),
-            obligations: (must(obligations) as Record<string, never>[]).map(
-                (o): Obligation => ({
-                    id: o.id,
-                    direction: o.direction,
-                    label: o.label,
-                    amountPence: o.amount_pence,
-                    currency: o.currency,
-                    dueDate: o.due_date,
-                    repeat: o.repeat,
-                    nature: o.nature,
-                    confirmed: o.confirmed,
-                    status: o.status,
-                    duplicateOf: o.duplicate_of,
-                    distinctFrom: o.distinct_from,
-                    reserveId: o.reserve_id,
-                }),
-            ),
+            obligations: (must(obligations) as ObligationRow[]).map(toObligation),
         };
     }
 
@@ -209,5 +327,68 @@ export class SupabaseRepository implements BusinessRepository {
                 .single(),
         );
         return toReview(row as unknown as ReviewRow);
+    }
+
+    async updateBusiness(id: string, patch: BusinessPatch): Promise<Business> {
+        const row: Partial<BusinessRow> & { updated_at?: string } = {};
+        if (patch.tradingName !== undefined) row.trading_name = patch.tradingName.trim();
+        if (patch.entityType !== undefined) row.entity_type = patch.entityType;
+        if (patch.details !== undefined) Object.assign(row, fromDetails(patch.details));
+        if (Object.keys(row).length === 0) {
+            const current = await this.getBusiness(id);
+            if (!current) throw new Error('Business not found');
+            return current;
+        }
+        row.updated_at = new Date().toISOString();
+        // RLS: a business you are not a member of matches no row, so nothing changes.
+        const updated = must(await this.db.from('businesses').update(row).eq('id', id).select('*').maybeSingle());
+        if (!updated) throw new Error('Business not found');
+        return toBusiness(updated as BusinessRow);
+    }
+
+    async listRecords(businessId: string): Promise<MoneyRecord[]> {
+        const rows = must(
+            await this.db
+                .from('money_records')
+                .select('*')
+                .eq('business_id', businessId)
+                .eq('status', 'active')
+                .order('record_date', { ascending: false })
+                .order('created_at', { ascending: false }),
+        );
+        return (rows as MoneyRecordRow[]).map(toRecord);
+    }
+
+    async addRecords(businessId: string, records: MoneyRecord[]): Promise<void> {
+        if (records.length === 0) return;
+        // One multi-row insert is one statement, so it is all or none. Every row
+        // carries the same keys: PostgREST nulls a key that only some rows have.
+        const rows = records.map((r) => ({ id: isUuid(r.id) ? r.id : crypto.randomUUID(), business_id: businessId, ...fromRecord(r) }));
+        must(await this.db.from('money_records').insert(rows));
+    }
+
+    async updateRecord(businessId: string, record: MoneyRecord): Promise<void> {
+        const rows = must(
+            await this.db
+                .from('money_records')
+                .update({ ...fromRecord(record), updated_at: new Date().toISOString() })
+                .eq('business_id', businessId)
+                .eq('id', record.id)
+                .eq('status', 'active')
+                .select('id'),
+        );
+        if ((rows as unknown[]).length === 0) throw new Error('Record not found');
+    }
+
+    /** Kept as a removed row for the audit trail (like bills); never listed or counted again. */
+    async deleteRecord(businessId: string, recordId: string): Promise<void> {
+        if (!isUuid(recordId)) return;
+        must(
+            await this.db
+                .from('money_records')
+                .update({ status: 'removed', updated_at: new Date().toISOString() })
+                .eq('business_id', businessId)
+                .eq('id', recordId),
+        );
     }
 }

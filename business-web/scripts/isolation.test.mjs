@@ -46,6 +46,8 @@ const balanceInputs = (id) => ({
     bufferPence: 100000,
 });
 const rentId = randomUUID();
+const recordIds = [randomUUID(), randomUUID()];
+const moneyRecord = (id, over = {}) => ({ id, business_id: businessId, record_date: '2026-10-20', label: 'Sally Beauty supplies', amount_pence: 4599, direction: 'out', kind: 'expense', category: 'Stock and supplies', source: 'statement', is_cash: false, ...over });
 
 before(async () => {
     Object.assign(a, await signUp('owner-a'));
@@ -59,6 +61,11 @@ before(async () => {
     assert.ifError(dec.error);
     const rev = await a.c.from('weekly_reviews').insert({ business_id: businessId, reviewed_on: '2026-10-28', uncommitted_pence: 220000, action_kind: 'confirm_receipts', action_title: 'Confirm money you might receive', outcome: 'done', calc_version: 'business-cash/1.0.0', inputs_fingerprint: 'x' });
     assert.ifError(rev.error);
+    const recs = await a.c.from('money_records').insert([moneyRecord(recordIds[0]), moneyRecord(recordIds[1], { label: 'Card takings', amount_pence: 64000, direction: 'in', kind: 'sale', category: 'Sales', is_cash: true })]);
+    assert.ifError(recs.error);
+    const details = await a.c.from('businesses').update({ legal_name: 'Fade and Co Ltd', year_end: '04-05', vat_status: 'registered', vat_number: 'GB123456789', accountant_name: 'Sam Patel', accountant_email: 'sam@example.test' }).eq('id', businessId).select('id');
+    assert.ifError(details.error);
+    assert.equal(details.data.length, 1, 'the owner can update their own business details');
 });
 
 test('the owner sees their own business and records', async () => {
@@ -73,14 +80,22 @@ test('the owner sees their own business and records', async () => {
     assert.ifError(exp.error);
     assert.equal(exp.data.obligations.length, 1);
     assert.equal(exp.data.weekly_reviews.length, 1);
+    assert.deepEqual(exp.data.money_records.map((r) => r.id).sort(), [...recordIds].sort());
+    assert.equal(exp.data.business.vat_number, 'GB123456789');
+    const recs = await a.c.from('money_records').select('id').eq('business_id', businessId);
+    assert.ifError(recs.error);
+    assert.equal(recs.data.length, 2, 'money_records visible to owner');
 });
 
 test('a second user cannot READ another business', async () => {
-    for (const table of ['businesses', 'business_members', 'balance_snapshots', 'reserves', 'obligations', 'decisions', 'weekly_reviews']) {
+    for (const table of ['businesses', 'business_members', 'balance_snapshots', 'reserves', 'obligations', 'decisions', 'weekly_reviews', 'money_records']) {
         const r = await b.c.from(table).select('*');
         assert.ifError(r.error);
         assert.equal(r.data.length, 0, `${table} leaked ${r.data.length} rows`);
     }
+    const byId = await b.c.from('money_records').select('*').in('id', recordIds);
+    assert.ifError(byId.error);
+    assert.equal(byId.data.length, 0, 'money_records readable by id');
 });
 
 test('a second user cannot WRITE to another business', async () => {
@@ -110,18 +125,99 @@ test('a second user cannot WRITE to another business', async () => {
     assert.equal(biz2.data.buffer_pence, 100000);
 });
 
+test('a second user cannot WRITE another business\'s money records or details', async () => {
+    const ins = await b.c.from('money_records').insert({ ...moneyRecord(randomUUID()), created_by: b.userId });
+    assert.ok(ins.error, 'money record insert into another business must fail');
+    const forged = await b.c.from('money_records').insert({ ...moneyRecord(randomUUID()), created_by: a.userId });
+    assert.ok(forged.error, 'money record insert posing as the owner must fail');
+    const upd = await b.c.from('money_records').update({ amount_pence: 1, category: 'Hacked' }).eq('id', recordIds[0]).select();
+    assert.equal(upd.data?.length ?? 0, 0, 'money record update must touch no rows');
+    const soft = await b.c.from('money_records').update({ status: 'removed' }).eq('business_id', businessId).select();
+    assert.equal(soft.data?.length ?? 0, 0, 'money record soft delete must touch no rows');
+    const del = await b.c.from('money_records').delete().in('id', recordIds).select();
+    assert.equal(del.data?.length ?? 0, 0, 'money record delete must touch no rows');
+    const details = await b.c.from('businesses').update({ legal_name: 'Intruder Ltd', vat_number: 'GB000000000', accountant_email: 'evil@example.test' }).eq('id', businessId).select();
+    assert.equal(details.data?.length ?? 0, 0, 'business details update must touch no rows');
+
+    // Nothing changed for the owner.
+    const recs = await a.c.from('money_records').select('id,amount_pence,category,status').in('id', recordIds).order('amount_pence');
+    assert.deepEqual(recs.data, [
+        { id: recordIds[0], amount_pence: 4599, category: 'Stock and supplies', status: 'active' },
+        { id: recordIds[1], amount_pence: 64000, category: 'Sales', status: 'active' },
+    ]);
+    const biz = await a.c.from('businesses').select('legal_name,vat_number,accountant_email').eq('id', businessId).single();
+    assert.deepEqual(biz.data, { legal_name: 'Fade and Co Ltd', vat_number: 'GB123456789', accountant_email: 'sam@example.test' });
+});
+
 test('a second user cannot EXPORT another business', async () => {
     const exp = await b.c.rpc('export_business', { p_business_id: businessId });
     assert.ok(exp.error, 'export of another business must fail');
     assert.equal(exp.data, null);
 });
 
+test('a second user\'s own export does not carry the first business\'s records', async () => {
+    const own = await b.c.rpc('create_business', { p_trading_name: 'Intruder Cuts', p_entity_type: 'limited_company' });
+    assert.ifError(own.error);
+    const exp = await b.c.rpc('export_business', { p_business_id: own.data });
+    assert.ifError(exp.error);
+    assert.equal(exp.data.business.id, own.data);
+    assert.equal(exp.data.business.legal_name, null);
+    for (const key of ['balance_snapshots', 'reserves', 'obligations', 'decisions', 'weekly_reviews', 'money_records']) {
+        assert.equal(exp.data[key].length, 0, `${key} leaked into another export`);
+    }
+    const mine = await b.c.from('businesses').select('id');
+    assert.deepEqual(mine.data.map((r) => r.id), [own.data], 'the intruder still sees only their own business');
+});
+
 test('signed-out visitors get nothing', async () => {
     const anon = client();
-    for (const table of ['businesses', 'obligations', 'decisions', 'weekly_reviews']) {
+    for (const table of ['businesses', 'obligations', 'decisions', 'weekly_reviews', 'money_records']) {
         const r = await anon.from(table).select('*');
         assert.ok(r.error || r.data.length === 0, `${table} visible to anon`);
     }
     const create = await anon.rpc('create_business', { p_trading_name: 'x', p_entity_type: 'sole_trader' });
     assert.ok(create.error);
+});
+
+test('money records save all or none', async () => {
+    const good = randomUUID();
+    const bad = await a.c.from('money_records').insert([moneyRecord(good, { label: 'Should not land' }), moneyRecord(randomUUID(), { amount_pence: 0 })]);
+    assert.ok(bad.error, 'a batch with one invalid row must fail');
+    const r = await a.c.from('money_records').select('id').eq('id', good);
+    assert.equal(r.data.length, 0, 'no row from a failed batch is saved');
+});
+
+test('details and invoices round-trip for the owner', async () => {
+    const biz = await a.c.from('businesses').select('legal_name,year_end,vat_status,vat_number,accountant_name,accountant_email').eq('id', businessId).single();
+    assert.deepEqual(biz.data, { legal_name: 'Fade and Co Ltd', year_end: '04-05', vat_status: 'registered', vat_number: 'GB123456789', accountant_name: 'Sam Patel', accountant_email: 'sam@example.test' });
+    const badYearEnd = await a.c.from('businesses').update({ year_end: '02-30' }).eq('id', businessId).select();
+    assert.ok(badYearEnd.error, 'an impossible year end is refused');
+
+    const invoiceId = randomUUID();
+    const inputs = balanceInputs(rentId);
+    inputs.obligations.push({
+        id: invoiceId, direction: 'receipt', label: 'Salon fit-out', amountPence: 90000, currency: 'GBP', dueDate: '2026-11-10', repeat: 'none', nature: 'trading', confirmed: true, status: 'expected', reserveId: null, duplicateOf: null, distinctFrom: [],
+        invoice: { customer: 'Bloom Salon', number: 'INV-1042', issuedOn: '2026-10-10', dueOn: '2026-11-09', remindersSent: ['2026-10-25'], receivedOn: null },
+    });
+    const saved = await a.c.rpc('save_business_inputs', { p_business_id: businessId, p_inputs: inputs });
+    assert.ifError(saved.error);
+    const cols = 'invoice_customer,invoice_number,invoice_issued_on,invoice_due_on,invoice_reminders_sent,invoice_received_on';
+    const read = await a.c.from('obligations').select(cols).eq('id', invoiceId).single();
+    assert.deepEqual(read.data, { invoice_customer: 'Bloom Salon', invoice_number: 'INV-1042', invoice_issued_on: '2026-10-10', invoice_due_on: '2026-11-09', invoice_reminders_sent: ['2026-10-25'], invoice_received_on: null });
+    const rent = await a.c.from('obligations').select('invoice_customer').eq('id', rentId).single();
+    assert.equal(rent.data.invoice_customer, null, 'a bill without an invoice stores none');
+
+    inputs.obligations[1].invoice = { ...inputs.obligations[1].invoice, remindersSent: ['2026-10-25', '2026-11-01'], receivedOn: '2026-11-03' };
+    assert.ifError((await a.c.rpc('save_business_inputs', { p_business_id: businessId, p_inputs: inputs })).error);
+    const marked = await a.c.from('obligations').select('invoice_reminders_sent,invoice_received_on').eq('id', invoiceId).single();
+    assert.deepEqual(marked.data, { invoice_reminders_sent: ['2026-10-25', '2026-11-01'], invoice_received_on: '2026-11-03' });
+
+    // The intruder cannot see the invoice either, directly or through the RPC.
+    const peek = await b.c.from('obligations').select('*').eq('id', invoiceId);
+    assert.equal(peek.data?.length ?? 0, 0, 'invoice leaked');
+
+    inputs.obligations[1].invoice = null;
+    assert.ifError((await a.c.rpc('save_business_inputs', { p_business_id: businessId, p_inputs: inputs })).error);
+    const cleared = await a.c.from('obligations').select(cols).eq('id', invoiceId).single();
+    assert.deepEqual(cleared.data, { invoice_customer: null, invoice_number: null, invoice_issued_on: null, invoice_due_on: null, invoice_reminders_sent: null, invoice_received_on: null });
 });
