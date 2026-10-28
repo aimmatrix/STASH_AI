@@ -53,7 +53,7 @@ anonymise your data within 30 days" sits right above this paragraph and needs to
 
 ## Existing accounts (D27; held back, needs review R15)
 
-**Status: DRAFT, not on any page.** For accounts that already exist and are on the free tier (`access_pilot_config.include_existing_accounts`,
+**Status: on the Terms page (section 5, "Last updated October 28, 2026") from 28 Oct 2026, with the switch on; the app shows a one-time "We've updated our Terms" notice (components/TermsUpdatedNotice.tsx).** For accounts that already exist and are on the free tier (`access_pilot_config.include_existing_accounts`,
 off by default; `EXISTING-ACCOUNTS.md`). Publish only together with that switch, and give each page a new "Last updated" date.
 
 ### Terms — `marketing-site/terms/index.html`
