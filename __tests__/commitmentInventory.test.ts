@@ -128,9 +128,9 @@ describe('double counting: a bill held in two tables is reserved once', () => {
         expect(part.occ).toEqual([expect.objectContaining({ amount: 100, funded: 300, due: '2026-11-15' })]);
         const full = planReserve(empty({ obligations: [ob], pots: [{ id: 'pot1', amount_locked: 500, currency_code: 'GBP' }] }), []);
         expect(full.total).toBe(0);
-        // A pot in another currency cannot be netted: the bill stays fully reserved.
-        const foreign = planReserve(empty({ obligations: [ob], pots: [{ id: 'pot1', amount_locked: 500, currency_code: 'EUR' }] }), []);
-        expect(foreign.total).toBe(400);
+        // Convert rescales pot amounts and leaves their tag: the tag is not evidence.
+        const staleTag = planReserve(empty({ obligations: [ob], pots: [{ id: 'pot1', amount_locked: 500, currency_code: 'EUR' }] }), []);
+        expect(staleTag.total).toBe(0);
     });
 
     it('one pot shared by two bills is spent once, on the earliest occurrences first', () => {
@@ -188,11 +188,20 @@ describe('omission: every table reaches the reserve', () => {
 });
 
 describe('cadence and walking', () => {
-    it('a stale recurring anchor never piles up the months it missed', () => {
+    it('an overdue bill stays held once on today (as the runway does), without piling up missed months', () => {
         const { occ } = planReserve(empty({
             obligations: [{ id: 'o1', name: 'Phone', total_amount: 20, currency_code: 'GBP', frequency: 'monthly', next_due_date: '2026-05-05', is_active: true }],
+            recurring: [{ id: 'r1', name: 'Deposit', amount: 70, frequency: null, next_due_date: '2026-10-01', source: 'manual' }],
         }), []);
-        expect(occ.map(o => o.due)).toEqual(['2026-11-05']);
+        expect(occ.map(o => `${o.name} ${o.due}`).sort()).toEqual(['Deposit 2026-10-22', 'Phone 2026-10-22', 'Phone 2026-11-05']);
+    });
+
+    it('a pot-funded overdue bill is netted on its held occurrence first', () => {
+        const { occ } = planReserve(empty({
+            obligations: [{ id: 'o1', name: 'Rent', total_amount: 500, currency_code: 'GBP', frequency: 'monthly', next_due_date: '2026-10-01', is_active: true, associated_pot_id: 'pot1' }],
+            pots: [{ id: 'pot1', amount_locked: 500 }],
+        }), []);
+        expect(occ).toEqual([expect.objectContaining({ due: '2026-11-01', amount: 500 })]);
     });
 
     it('quarterly and semi-annual bills step 3 and 6 months, keeping their day', () => {
@@ -212,12 +221,19 @@ describe('cadence and walking', () => {
         expect(normalizeCadence('every so often', 'once')).toBe('once');
     });
 
-    it('a foreign bill is converted with a known rate and flagged without one', () => {
-        const sources = empty({ obligations: [{ id: 'o1', name: 'Domain', total_amount: 10, currency_code: 'USD', frequency: 'yearly', next_due_date: '2026-11-01', is_active: true }] });
+    it('a tagged foreign legacy row is converted with a known rate and flagged without one', () => {
+        const sources = empty({ recurring: [{ id: 'r1', name: 'Domain', amount: 10, currency_code: 'USD', frequency: 'yearly', next_due_date: '2026-11-01', source: 'manual' }] });
         const withRate = reconcileCommitments(sources, [], { homeCurrency: 'GBP', rates: new Map([['USD', 0.8]]), now: NOW });
         expect(withRate.commitments[0].amount).toBe(8);
         const noRate = reconcileCommitments(sources, [], { homeCurrency: 'GBP', now: NOW });
-        expect(noRate.excluded).toEqual([{ id: 'obligation:o1', reason: 'needs_exchange_rate' }]);
+        expect(noRate.excluded).toEqual([{ id: 'recurring_payment:r1', reason: 'needs_exchange_rate' }]);
+    });
+
+    it('an obligation is read in the home currency whatever its tag (Convert rescales it and keeps the tag)', () => {
+        // GBP → NGN with Convert: £100 became 200,000 still tagged GBP. Converting again would reserve ~400M.
+        const inv = reconcileCommitments(empty({ obligations: [{ id: 'o1', name: 'Rent', total_amount: 200000, currency_code: 'GBP',
+            frequency: 'monthly', next_due_date: '2026-11-01', is_active: true }] }), [], { homeCurrency: 'NGN', rates: new Map([['GBP', 2000]]), now: NOW });
+        expect(inv.commitments[0].amount).toBe(200000);
     });
 });
 

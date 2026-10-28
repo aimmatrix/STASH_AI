@@ -35,9 +35,19 @@
 // name, same amount, same cadence or due within a few days) is dropped: the same
 // bill entered twice. A row that only shares a name is kept — not proven.
 //
-// Recurring rows have no "paid" signal (obligations and legacy rows never advance
-// on payment), so, like the engine's subscription walk, only occurrences from
-// today on are reserved; an old anchor never piles up missed months.
+// Overdue (matches lib/billReserves.ts, the runway): an obligation or standalone
+// legacy row whose next_due_date has passed is still outstanding — nothing
+// advances these rows on payment — so that one occurrence stays held on today
+// until the user moves the date; the cadence then reserves only occurrences from
+// today on, so an old anchor never piles up the months in between. Subscriptions
+// keep the engine's rule (the biller advances them). Unpaid planned one-offs are
+// held on today as before.
+//
+// Currency: the currency switch's Convert (context/CurrencyContext.tsx) rescales
+// EVERY obligation and pot amount and leaves their currency_code as it was, so
+// that tag is not evidence: their amounts are read in the home currency. Legacy
+// recurring rows keep an honest tag (Convert skips tagged rows), so a foreign one
+// is converted.
 
 import { pendingCashflows, type PlannedCashflow } from './plannedCashflows';
 import { getNextCycleDate, type SubscriptionCycle } from './subscriptionCycle';
@@ -61,7 +71,7 @@ export interface Commitment {
     billingDay: number;
     /** Occurrences still to pay from today on (Infinity = open-ended). */
     remaining: number;
-    /** A one-off still unpaid after its date stays reserved on today. */
+    /** An occurrence still outstanding after its date stays reserved on today, once. */
     holdOverdue: boolean;
     /** Sinking-fund pot that pays for this bill, if any. */
     fundingPotId: string | null;
@@ -155,7 +165,7 @@ const WALK_GUARD = 1200;
 
 export const RECURRING_PAYMENT_COLUMNS = 'id, name, amount, frequency, next_due_date, currency_code, source, is_bnpl';
 export const OBLIGATION_COLUMNS = 'id, name, total_amount, currency_code, frequency, next_due_date, is_active, associated_pot_id';
-export const POT_FUNDING_COLUMNS = 'id, amount_locked, currency_code';
+export const POT_FUNDING_COLUMNS = 'id, amount_locked';
 
 // ─── Dates ───────────────────────────────────────────────────────────────────
 
@@ -241,7 +251,6 @@ export function foreignCurrencies(
     const home = homeCurrency.toUpperCase();
     const codes = [
         ...sources.recurring.map(r => r.currency_code),
-        ...sources.obligations.map(o => o.currency_code),
         ...subscriptions.map(s => s.currency_code),
     ];
     return [...new Set(codes.map(c => c?.toUpperCase()).filter((c): c is string => !!c && c !== home))];
@@ -351,7 +360,7 @@ export function reconcileCommitments(
         candidates.push({
             id, source: 'recurring_payment', name: String(r.name ?? '').trim(), amount,
             cadence: normalizeCadence(r.frequency, 'once'), nextDue: isoDay(due), billingDay: due.getDate(),
-            remaining: Infinity, holdOverdue: false, fundingPotId: null,
+            remaining: Infinity, holdOverdue: true, fundingPotId: null,
         });
     }
 
@@ -361,12 +370,10 @@ export function reconcileCommitments(
         const raw = Number(o.total_amount);
         const due = parseDay(o.next_due_date);
         if (!Number.isFinite(raw) || raw <= 0 || !due) { excluded.push({ id, reason: 'invalid' }); continue; }
-        const amount = convert(raw, o.currency_code, home, rates);
-        if (amount == null) { excluded.push({ id, reason: 'needs_exchange_rate' }); continue; }
         candidates.push({
-            id, source: 'obligation', name: String(o.name ?? '').trim(), amount,
+            id, source: 'obligation', name: String(o.name ?? '').trim(), amount: raw,
             cadence: normalizeCadence(o.frequency, 'monthly'), nextDue: isoDay(due), billingDay: due.getDate(),
-            remaining: Infinity, holdOverdue: false, fundingPotId: o.associated_pot_id ?? null,
+            remaining: Infinity, holdOverdue: true, fundingPotId: o.associated_pot_id ?? null,
         });
     }
 
@@ -391,14 +398,11 @@ export function reconcileCommitments(
         else commitments.push(c);
     }
 
-    // A pot in another currency cannot be netted without a rate: no funding
-    // credit (the bill stays fully reserved — never the other way round).
+    // Pot balances follow the home currency like obligations (see the header).
     const funding: Record<string, number> = {};
     for (const pot of sources.pots) {
         const locked = Number(pot.amount_locked);
-        if (!Number.isFinite(locked) || locked <= 0) continue;
-        const value = convert(locked, pot.currency_code, home, rates);
-        if (value != null) funding[pot.id] = value;
+        if (Number.isFinite(locked) && locked > 0) funding[pot.id] = locked;
     }
 
     return { commitments, funding, excluded };
@@ -434,6 +438,10 @@ export function commitmentOccurrences(
             continue;
         }
         let counted = 0;
+        if (due < start && c.holdOverdue && c.remaining > 0) {
+            raw.push({ commitmentId: c.id, name: c.name, amount: c.amount, funded: 0, due: isoDay(start), potId: c.fundingPotId, order: order++ });
+            counted++;
+        }
         for (let guard = 0; due < untilExclusive && counted < c.remaining && guard < WALK_GUARD; guard++) {
             if (due >= start) {
                 raw.push({ commitmentId: c.id, name: c.name, amount: c.amount, funded: 0, due: isoDay(due), potId: c.fundingPotId, order: order++ });
