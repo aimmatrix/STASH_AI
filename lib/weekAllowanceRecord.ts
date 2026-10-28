@@ -12,6 +12,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
  *
  * Two slots: the week being recorded now, and the one before it, so the first write of a
  * new week does not overwrite the record Monday needs to read.
+ *
+ * Accepted gaps: the record is the LAST total seen, so money that arrived after the app was
+ * last opened that week is not in it. Unlogged days are still counted at today's assumed
+ * pace, which for manual-cash users follows the cash basis, so a balance edit can still move
+ * that assumed part (never the logged spending).
  */
 
 export interface WeekTotalEntry {
