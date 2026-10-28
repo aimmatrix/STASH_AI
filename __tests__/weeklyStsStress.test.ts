@@ -20,7 +20,7 @@ import {
     type SafeToSpendSubscription,
     type SafeToSpendTxn,
 } from '../lib/safeToSpend';
-import { deriveYesterday, deriveYesterdayAllowance, lastWeekFromYesterday } from '../lib/safeToSpendTrend';
+import { deriveLastWeekResult, deriveYesterday, deriveYesterdayAllowance, lastWeekFromYesterday } from '../lib/safeToSpendTrend';
 import {
     addWeeklySpend,
     buildWeeklyFigure,
@@ -300,11 +300,25 @@ describe('2. whole-week simulations', () => {
         expect(planned[6].w.left).toBeGreaterThan(0);
     });
 
-    it('planned big day: Monday line does not say "over" for a user who spent exactly the plan last Saturday', () => {
+    // The plan funds Saturday's £100 evenly from the cycle's 19 other days (12 Oct to 31 Oct),
+    // 6 of them in this week. Following the plan means spending those lower days.
+    const planShared = (daily * 20 - 100) / 19;
+
+    it('planned big day: Monday line does not say "over" for a user who followed the plan last week', () => {
+        const plan = [{ date: '2026-10-17', amount: 100 }];
+        const txns = [...history, ...Array.from({ length: 7 }, (_, j) => row(at(2026, 10, 12 + j, 13), j === 5 ? 100 : planShared))];
+        const m = mondayLine(monthly(), txns, at(2026, 10, 19, 9), { plannedDays: plan });
+        expect(m.result?.status).not.toBe('over');
+    });
+
+    // Review 2026-10-28 P1: the week keeps only the share of the big day that LATER weeks
+    // paid for. Spending the flat amount on the other six days ignores their part of it.
+    it('planned big day: a user who ignored the plan\'s lower days is over by just this week\'s share', () => {
         const plan = [{ date: '2026-10-17', amount: 100 }];
         const txns = [...history, ...Array.from({ length: 7 }, (_, j) => row(at(2026, 10, 12 + j, 13), j === 5 ? 100 : daily))];
         const m = mondayLine(monthly(), txns, at(2026, 10, 19, 9), { plannedDays: plan });
-        expect(m.result?.status).not.toBe('over');
+        expect(m.result?.status).toBe('over');
+        expect(m.result?.amount).toBeCloseTo((100 - daily) * 6 / 19, 0);
     });
 
     it('planned LOW day (Wed £0): week total is lower, still finite and not amber for an even-but-plan-respecting spender', () => {
@@ -759,5 +773,87 @@ describe('6. BalanceHeader Monday render cases', () => {
     it('Monday colour is unchanged by pace (first day: pace base = total)', () => {
         const w = monday();
         expect(weekPaceBase(w)).toBeCloseTo(w.total);
+    });
+});
+
+// ───────────────────── review 2026-10-28: the three new findings ─────────────────────
+describe('review 2026-10-28', () => {
+    // P1: £1 a day 1–26 Oct, a planned £100 on Tue 27 Oct, the cycle's last week before payday.
+    describe('P1: a past big day never raises the week above the money there is', () => {
+        const profile = monthly({ monthly_budget: 310, monthly_income: 2000 });
+        const plan = [{ date: '2026-10-27', amount: 100 }];
+        const spendOn = (d: number) => (d === 27 ? 100 : 1);
+        function weekOn(day: number, hour = 9) {
+            const txns = Array.from({ length: day - 1 }, (_, i) => row(at(2026, 10, 1 + i, 13), spendOn(1 + i)));
+            const cash = 310 - txns.reduce((sum, t) => sum - Number(t.amount), 0);
+            return derive(profile, txns, at(2026, 10, day, hour), { walletBalance: cash, liquidCash: cash, plannedDays: plan }).weekly;
+        }
+
+        it('the week total is stable across the planned day and `left` never exceeds the pool', () => {
+            const weeks = [26, 27, 28, 31].map(d => weekOn(d));
+            weeks.forEach(w => {
+                expect(allFinite(w)).toBe(true);
+                expect(w.left).toBeLessThanOrEqual(w.poolLeft + 0.005);
+            });
+            const totals = weeks.map(w => w.total);
+            expect(Math.max(...totals) - Math.min(...totals)).toBeLessThan(1);
+            // 28 Oct, after the £100: £184 of cash is all there is.
+            expect(weeks[2].left).toBeLessThanOrEqual(184 + 0.005);
+        });
+
+        it('buildWeeklyFigure: a past premium is kept only for the share later weeks paid', () => {
+            const win = { daysLeft: 4, endsAtPayday: true, cycleDaysAfter: 0 };
+            const w = buildWeeklyFigure({ poolNow: 184, spreadDays: 4, elapsed: 2, todaySpending: 0, spentBeforeToday: 101, window: win, pastPlanned: [100] });
+            expect(w.total).toBeCloseTo(285);
+            expect(w.left).toBeCloseTo(184);
+        });
+    });
+
+    // P2: a stretch user on Monday 2 Nov; the dashboard's read starts on 1 Nov.
+    describe('P2: no Monday line when last week is not fully loaded', () => {
+        const profile: SafeToSpendProfile = { monthly_budget: 0, monthly_income: 0, pay_frequency: 'irregular', stretch_horizon_days: 30 };
+        const txns = [
+            ...Array.from({ length: 6 }, (_, i) => row(at(2026, 10, 26 + i, 13), 50)),
+            row(at(2026, 11, 1, 13), 10),
+        ];
+        const now = at(2026, 11, 2, 9);
+        const inputsFrom = (from: Date): SafeToSpendInputs => ({
+            profile, transactions: txns.filter(t => new Date(t.created_at) >= from),
+            totalLocked: 0, walletBalance: 500, liquidCash: 500, homeCurrency: 'GBP', now,
+        });
+
+        it('says nothing when the read starts after last Monday', () => {
+            const from = at(2026, 11, 1, 0);
+            const inputs = inputsFrom(from);
+            const today = deriveSafeToSpend(inputs);
+            expect(deriveLastWeekResult(inputs, today, now, deriveYesterday(inputs, today, now), from)).toBeNull();
+        });
+
+        it('still speaks with the whole week loaded', () => {
+            const from = at(2026, 10, 1, 0);
+            const inputs = inputsFrom(from);
+            const today = deriveSafeToSpend(inputs);
+            expect(deriveLastWeekResult(inputs, today, now, deriveYesterday(inputs, today, now), from)?.status).toBe('over');
+        });
+    });
+
+    // P2: Monday's income must not change how last week ended.
+    it('P2: income that arrives on Monday does not rewrite last week', () => {
+        const profile = monthly({ monthly_budget: 0 });
+        const week = Array.from({ length: 7 }, (_, j) => row(at(2026, 10, 12 + j, 13), 10));
+        const now = at(2026, 10, 19, 12);
+        const result = (cash: number, extra: SafeToSpendTxn[]) => {
+            const inputs: SafeToSpendInputs = {
+                profile, transactions: [...week, ...extra], totalLocked: 0,
+                walletBalance: cash, liquidCash: cash, homeCurrency: 'GBP', now,
+            };
+            const today = deriveSafeToSpend(inputs);
+            return deriveLastWeekResult(inputs, today, now, deriveYesterday(inputs, today, now), at(2026, 10, 1, 0));
+        };
+        const before = result(200, []);
+        const after = result(400, [{ amount: 200, category: 'Income', merchant: 'Employer', created_at: at(2026, 10, 19, 10) }]);
+        expect(before?.status).toBe('kept');
+        expect(after?.status).toBe(before?.status);
+        expect(after?.amount).toBeCloseTo(before!.amount, 2);
     });
 });

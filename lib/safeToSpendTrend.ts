@@ -55,7 +55,8 @@
 // in (forceUnloggedDays), so both sides assume the same days.
 
 import { localDayNumber } from '../utils/calendarDays';
-import { lastWeekResult, type LastWeekResult } from './weeklySafeToSpend';
+import { isForeignLinkedTxn } from './transactionFilters';
+import { lastWeekResult, weekWindow, type LastWeekResult } from './weeklySafeToSpend';
 import {
     deriveSafeToSpend,
     plannedDaysInWindow,
@@ -154,6 +155,52 @@ export function lastWeekFromYesterday(
     const pace = unlogged.length > 0 ? (Number(today.assumedUnloggedSpend) || 0) / unlogged.length : 0;
     const assumedSunday = unlogged.includes(sundayNum) ? pace : 0;
     return lastWeekResult(today.weekly, { ...week, left: week.left - assumedSunday });
+}
+
+/** Money that came IN today (income, refunds, transfers in): positive home-currency rows. */
+function inflowToday(inputs: SafeToSpendInputs, now: Date): number {
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return (inputs.transactions ?? []).reduce((sum, t) => {
+        const amount = Number(t.amount);
+        const when = new Date(t.created_at);
+        if (!(amount > 0) || when < todayStart || when > now || isForeignLinkedTxn(t, inputs.homeCurrency)) return sum;
+        return sum + amount;
+    }, 0);
+}
+
+/**
+ * The Monday line, end to end (review 2026-10-28 P2s). `yesterday` is the dashboard's one
+ * deriveYesterday, reused when it can be. Two things it gets wrong as a statement of fact:
+ *
+ *   • It reads yesterday's cash as today's start of day, so money that arrived today
+ *     (Monday's income, a refund) would raise last week's allowance and what it "kept".
+ *     Yesterday is then derived again with that money taken back out. A balance typed in
+ *     by hand leaves no row, so it is not seen here (an accepted approximation).
+ *   • `historyFrom` is where the caller's transaction read starts. Last week (Monday, or
+ *     the cycle start if later, to Sunday) must lie inside it, or the spend that is
+ *     missing reads as money kept: say nothing rather than guess.
+ */
+export function deriveLastWeekResult(
+    inputs: SafeToSpendInputs,
+    today: TrendToday & Pick<SafeToSpendResult, 'weekly' | 'assumedUnloggedSpend' | 'unloggedDayNumbers'>,
+    now: Date,
+    yesterday: SafeToSpendResult | undefined,
+    historyFrom?: Date | null,
+): LastWeekResult | null {
+    if (!yesterday?.weekly) return null;
+    // Only the first day of a week says anything: skip the extra work on the others.
+    const week = today.weekly;
+    if (!week || week.weekDays == null || week.weekDays !== week.daysLeft) return null;
+    if (historyFrom) {
+        const yesterdayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, -1);
+        const lastWeekStart = weekWindow(yesterdayEnd, yesterday.isStretchMode ? null : yesterday.payCycle).weekStart;
+        if (localDayNumber(lastWeekStart) < localDayNumber(historyFrom)) return null;
+    }
+    const arrived = inflowToday(inputs, now);
+    const basis = arrived > 0 && today.startOfDayLiquid != null
+        ? deriveYesterday(inputs, { ...today, startOfDayLiquid: Math.max(0, today.startOfDayLiquid - arrived) }, now)
+        : yesterday;
+    return lastWeekFromYesterday(today, basis, now);
 }
 
 /**
