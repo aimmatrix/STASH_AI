@@ -8,6 +8,7 @@ import { subscribeToProfileChanges } from '../lib/profileEvents';
 import { resolveRegion } from '../lib/regionService';
 import { supabase } from '../lib/supabase';
 import { isWalletCurrencyTxn, rememberWalletCurrency } from '../lib/walletCurrency';
+import { convertSavedWeekTotals } from '../lib/weekAllowanceRecord';
 
 /** Shown with no account, and for an account whose profile has no usable currency. */
 const DEFAULT_CURRENCY: CurrencyCode = 'GBP';
@@ -363,6 +364,9 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                         try {
                             await convertAllBalances(user.id, oldCode, code, rate, profile);
                             converted = true;
+                            // Last week's saved allowance moves with the transactions it is
+                            // compared against on Monday (lib/weekAllowanceRecord.ts). Never throws.
+                            await convertSavedWeekTotals(user.id, oldCode, code, rate);
                             setConversionVersion(v => v + 1);
                         } catch (e) {
                             console.error('Currency conversion failed:', e);

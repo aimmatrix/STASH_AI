@@ -1257,19 +1257,21 @@ export function useDashboardData() {
             // Derived once: on a Monday the same yesterday also says how last week ended.
             const yesterdaySts = deriveYesterday(stsInputs, sts, now);
             const yesterdayAllowance = yesterdayAllowanceFrom(yesterdaySts, sts, now);
-            // The Monday line states a fact, so it also takes out money that arrived today and
-            // reads any of last week's days that fall before the transaction read, staying
-            // quiet if that read fails (review 2026-10-28).
-            // Its allowance is the one last shown during last week when this device saw it, so
-            // a balance edited today cannot rewrite it (lib/weekAllowanceRecord.ts).
+            // The Monday line states a fact, so it reads any of last week's days that fall
+            // before the transaction read, staying quiet if that read fails (review 2026-10-28).
+            // Its allowance is the one last shown during last week when this device saw it, in
+            // this currency, so nothing that changed today can rewrite it; with no such record
+            // there is no line (lib/weekAllowanceRecord.ts, review R4/R5).
             const weekTotals = await loadWeekTotals(user.id);
-            const recordedTotal = yesterdaySts ? recordedWeekTotal(weekTotals, lastWeekStartDay(yesterdaySts, now)) : null;
+            const recordedTotal = yesterdaySts
+                ? recordedWeekTotal(weekTotals, lastWeekStartDay(yesterdaySts, now), homeCurrency || 'GBP')
+                : null;
             const lastWeek = await loadLastWeekResult(supabase, user.id, {
                 inputs: stsInputs, today: sts, now, yesterday: yesterdaySts,
                 windowStart: new Date(transactionStart), recordedTotal,
             });
             if (sts.weekly && !sts.weekly.noAllowance && currentUserIdRef.current === user.id && isCurrent()) {
-                void saveWeekTotals(user.id, rememberWeekTotal(weekTotals, weekStartDayOf(sts, now), sts.weekly.total));
+                void saveWeekTotals(user.id, rememberWeekTotal(weekTotals, weekStartDayOf(sts, now), sts.weekly.total, homeCurrency || 'GBP'));
             }
             // Today's side of the arrow, plan-neutral like yesterday's (2026-10-01).
             const trendAllowance = ordinaryDayAllowance(sts, now);

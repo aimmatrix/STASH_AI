@@ -68,10 +68,15 @@ describe('loadLastWeekResult (review 2026-10-28 P2)', () => {
     const windowed = inputsOver(all.filter(t => new Date(t.created_at) >= windowStart));
     const today = deriveSafeToSpend(windowed);
     const yesterday = deriveYesterday(windowed, today, now);
+    // The week's allowance as this device showed it on Sunday, with the whole week read
+    // (lib/weekAllowanceRecord.ts); without one there is no line at all (review R4).
+    const whole0 = inputsOver(all);
+    const wholeToday0 = deriveSafeToSpend(whole0);
+    const recordedTotal = deriveYesterday(whole0, wholeToday0, now)!.weekly!.total;
 
     it('reads last Monday to the window start and says the week was over', async () => {
         const c = client(all);
-        const result = await loadLastWeekResult(c, 'u', { inputs: windowed, today, now, yesterday, windowStart });
+        const result = await loadLastWeekResult(c, 'u', { inputs: windowed, today, now, yesterday, windowStart, recordedTotal });
         expect(c.reads).toHaveLength(1);
         expect(c.reads[0]).toEqual({ gte: at(2026, 10, 26, 0).toISOString(), lt: windowStart.toISOString() });
         expect(result?.status).toBe('over');
@@ -80,13 +85,19 @@ describe('loadLastWeekResult (review 2026-10-28 P2)', () => {
         // Same answer as deriving over the whole history from the start.
         const whole = inputsOver(all);
         const wholeToday = deriveSafeToSpend(whole);
-        const expected = deriveLastWeekResult(whole, wholeToday, now, deriveYesterday(whole, wholeToday, now), at(2026, 10, 26, 0));
+        const expected = deriveLastWeekResult(whole, wholeToday, now, deriveYesterday(whole, wholeToday, now), at(2026, 10, 26, 0), recordedTotal);
         expect(result).toEqual(expected);
+    });
+
+    it('without the older days the recorded allowance alone would read money kept', async () => {
+        // Same record, spending from 1 Nov only: the guard that makes the read matter.
+        const short = deriveLastWeekResult(windowed, today, now, yesterday, null, recordedTotal);
+        expect(short?.status).toBe('kept');
     });
 
     it('stays quiet when that read fails, rather than calling it money kept', async () => {
         const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-        const result = await loadLastWeekResult(client(all, true), 'u', { inputs: windowed, today, now, yesterday, windowStart });
+        const result = await loadLastWeekResult(client(all, true), 'u', { inputs: windowed, today, now, yesterday, windowStart, recordedTotal });
         expect(result).toBeNull();
         warn.mockRestore();
     });
@@ -96,7 +107,7 @@ describe('loadLastWeekResult (review 2026-10-28 P2)', () => {
         const from = at(2026, 10, 1, 0);
         const inputs = inputsOver(all);
         const t = deriveSafeToSpend(inputs);
-        const result = await loadLastWeekResult(c, 'u', { inputs, today: t, now, yesterday: deriveYesterday(inputs, t, now), windowStart: from });
+        const result = await loadLastWeekResult(c, 'u', { inputs, today: t, now, yesterday: deriveYesterday(inputs, t, now), windowStart: from, recordedTotal });
         expect(c.reads).toHaveLength(0);
         expect(result?.status).toBe('over');
     });

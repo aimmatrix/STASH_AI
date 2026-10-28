@@ -20,12 +20,14 @@ import { supabase } from '../lib/supabase';
 import { withDeadline } from '../lib/withDeadline';
 import { getExchangeRate } from '../lib/exchangeRates';
 import {
+    assertCommitmentsResolved,
     commitmentOccurrences,
     fetchCommitmentRates,
     fetchCommitmentSources,
     foreignCurrencies,
     reconcileCommitments,
     subscriptionCommitments,
+    withSubscriptionFunding,
     type InventorySubscriptionRow,
 } from '../lib/commitmentInventory';
 import { isEstimatedCashflow, pendingCashflows, planDate } from '../lib/plannedCashflows';
@@ -275,16 +277,17 @@ export function usePlanWeek(
             if (gen !== genRef.current) return;
             const inventory = reconcileCommitments(sources, subscriptions, { homeCurrency, rates, now: new Date() });
             const subscriptionBills = subscriptionCommitments(subscriptions, homeCurrency, rates);
-            if (subscriptionBills.unconverted.length > 0
-                || inventory.excluded.some((e) => e.reason === 'needs_exchange_rate')) {
-                throw new Error('A recurring payment needs currency conversion');
-            }
+            // The shared incomplete-data policy (lib/commitmentInventory.ts): a bill with
+            // no rate is unknown, so the card fails like a failed read.
+            assertCommitmentsResolved(inventory, subscriptionBills.unconverted);
             const startDay = planDate(today);
             const endDay = planDate(endDate);
             if (!startDay || !endDay) throw new Error('Invalid plan end date');
             const afterEnd = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate() + 1);
+            // A subscription keeps the pot of an obligation that was the same bill.
             const payments: PlanPayment[] = commitmentOccurrences(
-                [...subscriptionBills.commitments, ...inventory.commitments], inventory.funding, startDay, afterEnd,
+                [...withSubscriptionFunding(subscriptionBills.commitments, inventory), ...inventory.commitments],
+                inventory.funding, startDay, afterEnd,
             ).map((o) => ({ id: `${o.commitmentId}:${o.due}`, name: o.name, amount: o.amount, due: o.due,
                 kind: 'other' as const, source: 'manual' as const }));
             if (payments.some(p => !Number.isFinite(p.amount))) throw new Error('Invalid payment amount');

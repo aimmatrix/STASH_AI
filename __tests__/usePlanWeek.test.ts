@@ -14,6 +14,8 @@ const mockRecurring: { rows: Record<string, unknown>[]; error: Error | null } = 
 const mockPlanned = { rows: [] as Record<string, unknown>[] };
 const mockNoteReturn = jest.fn();
 jest.mock('../lib/access/accessNotes', () => ({ noteReturnAction: (...a: unknown[]) => mockNoteReturn(...a) }));
+jest.mock('expo-calendar', () => ({ requestCalendarPermissionsAsync: jest.fn(), getCalendarsAsync: jest.fn(), getEventsAsync: jest.fn(), EntityTypes: { EVENT: 'event' } }));
+jest.mock('../lib/goalReserveLoader', () => ({ loadGoalReserveInputs: jest.fn(async () => ({ goals: [], prefs: new Map() })) }));
 jest.mock('../lib/plannedCashflowStore', () => ({ fetchPlannedCashflows: jest.fn(async () => mockPlanned.rows) }));
 const mockRate: { value: number | null } = { value: null };
 jest.mock('../lib/exchangeRates', () => ({ getExchangeRate: jest.fn(async () => mockRate.value) }));
@@ -504,4 +506,55 @@ test('a vNext plan says "before remaining bills" until the person adds a bill on
     mockPlanned.rows = [...mockPlanned.rows,
         { id: '2', label: 'Phone', amount: 20, due_date: addDaysIso(todayIso(), 5), source: 'bill', direction: 'expense', currency_code: 'GBP', status: 'planned', origin_key: null }];
     expect((await load()).current.billsUnknown).toBe(false);
+});
+
+// Weekly safe-to-spend review, remaining findings (lib/commitmentInventory.ts).
+describe('review R1/R3: Home and the standard engine reserve the same bills', () => {
+    /** The standard loader (the widget's / Atlas's path) over the same rows, at the same moment. */
+    async function standardDaily(row: Record<string, unknown>, tables: Record<string, unknown[]>) {
+        const { loadSafeToSpendInputs, computeSafeToSpend } = jest.requireActual('../lib/safeToSpendInputs');
+        const client = {
+            from: (table: string) => {
+                const chain: any = {};
+                for (const m of ['select', 'eq', 'gte', 'lt', 'order', 'neq', 'is', 'or', 'in', 'limit']) chain[m] = () => chain;
+                const res = () => (table === 'profiles' ? { data: row, error: null } : { data: tables[table] ?? [], error: null });
+                chain.single = () => Promise.resolve(res());
+                chain.maybeSingle = () => Promise.resolve(res());
+                chain.then = (ok: any, no: any) => Promise.resolve(res()).then(ok, no);
+                return chain;
+            },
+        };
+        const inputs = await loadSafeToSpendInputs(client, 'user-1', { now: new Date() });
+        return computeSafeToSpend(inputs, new Date());
+    }
+
+    it('R1: the onboarding rent estimate dated at the end date is held by both from day one', async () => {
+        const end = addDaysIso(todayIso(), 28);
+        mockPlanned.rows = [{ id: 'rent', label: 'Rent', amount: 500, due_date: end, source: 'rent', direction: 'expense',
+            currency_code: 'GBP', status: 'planned', origin_key: 'weekly-plan:estimate:rent' }];
+        const r = await load();
+        expect(r.current.status).toBe('ready');
+        expect(r.current.left).toBe(700);
+        expect(r.current.daily).toBe(25);
+        const engine = await standardDaily(
+            { ...profile(), pay_frequency: 'irregular', monthly_income: 0, monthly_budget: 0, wallet_balance: 1200 },
+            { planned_cashflows: mockPlanned.rows });
+        expect(engine.upcomingBillsReserve).toBe(500);
+        expect(engine.dailyAllowance).toBeCloseTo(25, 6); // (1200 − 500) ÷ 28, as Home
+    });
+
+    it('R3: a subscription and the obligation that is the same bill keep that bill\'s pot', async () => {
+        const due = addDaysIso(todayIso(), 6);
+        mockTables.subscriptions = [{ id: 's1', name: 'Rent', merchant: 'Rent', amount: 500, cycle: 'monthly', next_billing_date: due, is_active: true }];
+        mockTables.obligations = [{ id: 'o1', name: 'Rent', total_amount: 500, currency_code: 'GBP', frequency: 'monthly',
+            next_due_date: due, is_active: true, associated_pot_id: 'pot1' }];
+        mockTables.pots = [{ id: 'pot1', amount_locked: 400, currency_code: 'GBP' }];
+        const r = await load();
+        expect(r.current.status).toBe('ready');
+        expect(r.current.left).toBe(1100); // 1200 − (500 − 400)
+        const engine = await standardDaily(
+            { ...profile(), pay_frequency: 'irregular', monthly_income: 0, monthly_budget: 0, wallet_balance: 1200 },
+            { subscriptions: mockTables.subscriptions, obligations: mockTables.obligations, pots: mockTables.pots });
+        expect(engine.upcomingBillsReserve).toBe(100);
+    });
 });
