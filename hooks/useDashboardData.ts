@@ -31,7 +31,7 @@ import { getPayCycle } from '../utils/payCycle';
 import { fetchLastCreditedPayday, withLastCreditedPayday } from '../lib/lastCreditedPayday';
 import { deriveLiquidCash, deriveSafeToSpend, engineSubscriptionsFilter, hasLiveLinkedCash, type SafeToSpendInputs } from '../lib/safeToSpend';
 import { buildSafeToSpendBreakdown, heroZeroState, type HeroZeroState, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
-import { deriveYesterdayAllowance, ordinaryDayAllowance } from '../lib/safeToSpendTrend';
+import { deriveYesterday, lastWeekFromYesterday, ordinaryDayAllowance, yesterdayAllowanceFrom } from '../lib/safeToSpendTrend';
 import { isSameLocalDay, msUntilNextLocalMidnight } from '../lib/localDay';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { fetchPlanHistoryTransactions, resolveWalletKnown } from '../lib/safeToSpendInputs';
@@ -48,7 +48,7 @@ import { manualWalletFromProfile } from '../lib/wallet';
 import { accountPageFigure, accountPageStandsAlone, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, weekSpendByAccount, widgetAccountPages, withMainAccountPage } from '../lib/accountPagerPages';
 import { getWalletDisplayName, loadWalletName } from '../lib/walletName';
 import { useInstanceTopic } from '../lib/realtimeTopic';
-import { weekDaysElapsed, weekWindow, type WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
+import { weekDaysElapsed, weekWindow, type LastWeekResult, type WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -129,6 +129,9 @@ export interface DashboardData {
      *  (lib/weeklySafeToSpend.ts). Absent on snapshots cached before it existed:
      *  the hero then falls back to the daily figure. */
     weekly?: WeeklySafeToSpend;
+    /** First day of a week only: how last week ended (lib/weeklySafeToSpend.ts lastWeekResult).
+     *  null/absent every other day, and on snapshots cached before it existed. */
+    lastWeek?: LastWeekResult | null;
     /** The wallet's (no bank account) countable spend since Monday, before today and
      *  today. A plan account's week is built from it (lib/weeklySafeToSpend.planWeekFigure).
      *  Absent on snapshots cached before it existed: Home then keeps the plan's daily figure. */
@@ -1229,7 +1232,10 @@ export function useDashboardData() {
             // Yesterday's daily allowance for the hero's trend arrow (audit B7):
             // the SAME engine with the SAME inputs, clock set to the end of
             // yesterday — see lib/safeToSpendTrend.ts for what is approximated.
-            const yesterdayAllowance = deriveYesterdayAllowance(stsInputs, sts, now);
+            // Derived once: on a Monday the same yesterday also says how last week ended.
+            const yesterdaySts = deriveYesterday(stsInputs, sts, now);
+            const yesterdayAllowance = yesterdayAllowanceFrom(yesterdaySts, sts, now);
+            const lastWeek = lastWeekFromYesterday(sts, yesterdaySts, now);
             // Today's side of the arrow, plan-neutral like yesterday's (2026-10-01).
             const trendAllowance = ordinaryDayAllowance(sts, now);
 
@@ -1483,6 +1489,7 @@ export function useDashboardData() {
                 payCycleDaysRemaining: daysRemaining,
                 projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
                 weekly: sts.weekly,
+                lastWeek,
                 mainWeekSpend,
                 isStretchMode,
                 stretchHorizonDays,

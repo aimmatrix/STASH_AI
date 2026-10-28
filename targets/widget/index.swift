@@ -134,6 +134,7 @@ struct WidgetSnapshot {
     var safeRemainingCompact: String // "£38" — floored, Lock Screen only
     var safeSubline: String          // "of £43/day" | "From tomorrow: £39/day"
     var ringFraction: Double         // 0…1 of this week's allowance left
+    var toneFraction: Double         // 0…1 the ring's colour reads (a week: left against an even week's pace)
     var scoreValue: Int              // 0…100, -1 = unknown
     var streakDays: Int
     // Merchant and amount are SEPARATE fields (audit R1) — never a composed
@@ -205,6 +206,8 @@ struct WidgetSnapshot {
             safeRemainingCompact: s("safeRemainingCompact"),
             safeSubline: s("safeSubline"),
             ringFraction: min(1, max(0, n("ringFraction"))),
+            // A snapshot written before toneFraction existed colours by the fill, as before.
+            toneFraction: min(1, max(0, dict["toneFraction"] == nil ? n("ringFraction") : n("toneFraction"))),
             scoreValue: dict["scoreValue"] == nil ? -1 : Int(n("scoreValue")),
             streakDays: Int(n("streakDays")),
             nextBillMerchant: s("nextBillMerchant"),
@@ -381,7 +384,7 @@ struct StashProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> StashEntry {
         StashEntry(date: Date(), metric: .safeToSpend, snapshot: WidgetSnapshot(
             safeRemaining: "£26.71", safeRemainingCompact: "£26", safeSubline: "of £43.08/day",
-            ringFraction: 0.62, scoreValue: 72, streakDays: 14,
+            ringFraction: 0.62, toneFraction: 0.62, scoreValue: 72, streakDays: 14,
             nextBillMerchant: "Transfer to Savings", nextBillAmount: "£150.00",
             nextBillWhen: "Tue", updatedAt: Date().timeIntervalSince1970))
     }
@@ -609,7 +612,7 @@ struct StashWidgetView: View {
     private func moneyTone(_ snap: WidgetSnapshot, _ acc: WidgetAccount?) -> Tone {
         if moneyMasked(snap) { return .hidden }
         if let acc { return .account(acc) }
-        return .forProgress(snap.ringFraction, accent: snap.accent)
+        return .forProgress(snap.toneFraction, accent: snap.accent)
     }
 
     // MARK: Empty / stale

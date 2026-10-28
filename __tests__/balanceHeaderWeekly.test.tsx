@@ -56,13 +56,60 @@ describe('weekly hero', () => {
         expect(ui.queryByText(/of £30.00\/day/, hidden)).toBeNull();
     });
 
-    it('tight: the figure and ring turn amber under 40% left (the daily ring\'s own ramp)', () => {
-        const w = week(110); // 210 − 30 − 110 = £70 left of £210 → 33%
-        expect(w.left).toBeCloseTo(70);
+    it('tight: amber under 40% of what an even week would have left now (audit 2026-10-28)', () => {
+        // Thursday, 4 of 7 days left: an even week has £120 of its £210 left.
+        const w = week(140); // 210 − 30 − 140 = £40 left → 33% of pace
+        expect(w.left).toBeCloseTo(40);
         const ui = render(<BalanceHeader {...base} weekly={w} />);
-        const flat = JSON.stringify(ui.getByText('£70.00').props.style);
-        expect(flat).toContain('#FBBF24');
-        expect(totalTextColor(70, 210)).toBe('#FBBF24');
+        expect(JSON.stringify(ui.getByText('£40.00').props.style)).toContain('#FBBF24');
+        expect(totalTextColor(40, 120)).toBe('#FBBF24');
+    });
+
+    it('on pace late in the week stays calm: Saturday with two days\' share left is not amber', () => {
+        // Saturday of a £210 week, £150 spent Mon–Fri, nothing yet today: £60 left = 2 × £30.
+        const w = buildWeeklyFigure({
+            poolNow: 600, spreadDays: 20, elapsed: 5, todaySpending: 0, spentBeforeToday: 150,
+            window: { daysLeft: 2, endsAtPayday: false, cycleDaysAfter: 18 },
+        });
+        expect(w.total).toBeCloseTo(210);
+        expect(w.left).toBeCloseTo(60); // 29% of the week: the old rule read this amber
+        const ui = render(<BalanceHeader {...base} weekly={w} />);
+        const flat = JSON.stringify(ui.getByText('£60.00').props.style);
+        expect(flat).not.toContain('#FBBF24');
+        expect(flat).not.toContain('#EF4444');
+    });
+
+    it('a figure cached before weekDays existed keeps the whole-week colour rule', () => {
+        const { weekDays: _dropped, ...old } = week(110); // £70 of £210
+        const ui = render(<BalanceHeader {...base} weekly={old as WeeklySafeToSpend} />);
+        expect(JSON.stringify(ui.getByText('£70.00').props.style)).toContain('#FBBF24');
+    });
+
+    it('Monday: the line says how last week ended, and still opens "Why this number"', () => {
+        const monday = buildWeeklyFigure({
+            poolNow: 630, spreadDays: 21, elapsed: 0, todaySpending: 0, spentBeforeToday: 0,
+            window: { daysLeft: 7, endsAtPayday: false, cycleDaysAfter: 14 },
+        });
+        const onExplain = jest.fn();
+        const kept = render(<BalanceHeader {...base} weekly={monday} lastWeek={{ status: 'kept', amount: 18 }} onExplainAllowance={onExplain} />);
+        const pill = kept.getByTestId('weekly-daily-average');
+        expect(pill.props.accessibilityLabel).toBe('You kept £18.00 last week');
+        fireEvent.press(pill);
+        expect(onExplain).toHaveBeenCalled();
+        kept.unmount();
+        const over = render(<BalanceHeader {...base} weekly={monday} lastWeek={{ status: 'over', amount: 12.5 }} />);
+        expect(over.getByTestId('weekly-daily-average').props.accessibilityLabel).toBe('Last week went £12.50 over');
+    });
+
+    it('a Monday line carried into a later day of the week is not shown', () => {
+        // Thursday's week (3 days gone) with a stale lastWeek from Monday.
+        const ui = render(<BalanceHeader {...base} weekly={week(20)} lastWeek={{ status: 'kept', amount: 18 }} />);
+        expect(ui.getByTestId('weekly-daily-average').props.accessibilityLabel).toBe('About £40.00 a day until Sunday');
+    });
+
+    it('Monday but already over this week: the over line wins', () => {
+        const ui = render(<BalanceHeader {...base} safeToSpend={0} weekly={week(250)} lastWeek={{ status: 'kept', amount: 18 }} />);
+        expect(ui.getByTestId('weekly-daily-average').props.accessibilityLabel).toMatch(/^Next week starts at/);
     });
 
     it('over: negative amount in red, "Over this week", and what next week starts at', () => {

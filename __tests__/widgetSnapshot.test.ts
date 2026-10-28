@@ -706,6 +706,15 @@ describe('weekly widget (mirrors the weekly hero)', () => {
         expect(snap.labelOpenStashSub).toBe("to refresh this week's number");
     });
 
+    it('colours the ring by pace like the hero: toneFraction is left against an even week now', async () => {
+        // £70 of £210 on Thursday: the fill reads 33%, the colour reads 70 of an even £120.
+        const snap = await buildWidgetSnapshot({ ...baseInputs, weekly: week(110) }, NOW);
+        expect(snap.ringFraction).toBeCloseTo(70 / 210);
+        expect(snap.toneFraction).toBeCloseTo(70 / 120);
+        const over = await buildWidgetSnapshot({ ...baseInputs, safeToSpend: 0, weekly: week(250) }, NOW);
+        expect(over.toneFraction).toBe(0);
+    });
+
     it('over the week: a signed figure, "Over this week", an empty ring and what next week starts at', async () => {
         const snap = await buildWidgetSnapshot({ ...baseInputs, safeToSpend: 0, weekly: week(250) }, NOW);
         expect(plain(snap.safeRemaining)).toMatch(/^-£70\.00$/);
