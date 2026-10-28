@@ -1,0 +1,335 @@
+{
+  "audit_date": "2026-10-28",
+  "refs": {
+    "HEAD": "2b637bda361c7e1b58efead247f49604ccc2e0b9",
+    "origin/main": "ad044b6e08774ff0be4aabadde2246e58827b335",
+    "codex/solon-conv-a1-integration": "bc987cb34e0a07ccf216d614404efc3862020d4c"
+  },
+  "probe_script_sha256": "d499e0401ea8c0e466d26b0761536b0609078a4bb255180e0a55a2ec84893350",
+  "main": {
+    "source": "ad044b6e",
+    "note": "Offline synthetic probes; injected model replies test guards, not model generation frequency.",
+    "blockedCapabilities": [
+      {
+        "userMessage": "Log £12 for lunch",
+        "allowedKinds": [],
+        "toolPath": false,
+        "path": "json"
+      },
+      {
+        "userMessage": "Find cheap food near me",
+        "allowedKinds": [],
+        "toolPath": false,
+        "path": "json"
+      }
+    ],
+    "preferenceAfter14Exchanges": {
+      "historyLength": 24,
+      "standingRequests": []
+    },
+    "preferenceRevocation": {
+      "requests": [
+        "No nicknames.",
+        "You can call me bestie again."
+      ],
+      "addressBanned": true
+    },
+    "memoryEligible": false,
+    "conflictingReply": [
+      {
+        "injected": "Definitely buy it. You can afford it.",
+        "decision": "not_yet",
+        "delivered": {
+          "type": "chat",
+          "text_reply": "Definitely buy it. You can afford it.",
+          "verdict": "skip",
+          "action_proposal": null
+        },
+        "telemetry": {
+          "shape": "text",
+          "parseOk": true,
+          "needsStrictRetry": false,
+          "rawType": "chat",
+          "rawKinds": [],
+          "inventedKinds": [],
+          "functionCallNames": [],
+          "proposalDropped": false,
+          "claimFlag": false,
+          "claimRewritten": false,
+          "downgradedFrom": null,
+          "finalKind": null,
+          "setBalance": null,
+          "affordabilityResult": false,
+          "cardProseRepaired": false,
+          "textFallback": null,
+          "thinCaveatAdded": false,
+          "injectedFigureDropped": false
+        }
+      },
+      {
+        "injected": "Go ahead and buy it.",
+        "decision": "not_yet",
+        "delivered": {
+          "type": "chat",
+          "text_reply": "Go ahead and buy it.",
+          "verdict": "skip",
+          "action_proposal": null
+        },
+        "telemetry": {
+          "shape": "text",
+          "parseOk": true,
+          "needsStrictRetry": false,
+          "rawType": "chat",
+          "rawKinds": [],
+          "inventedKinds": [],
+          "functionCallNames": [],
+          "proposalDropped": false,
+          "claimFlag": false,
+          "claimRewritten": false,
+          "downgradedFrom": null,
+          "finalKind": null,
+          "setBalance": null,
+          "affordabilityResult": false,
+          "cardProseRepaired": false,
+          "textFallback": null,
+          "thinCaveatAdded": false,
+          "injectedFigureDropped": false
+        }
+      }
+    ],
+    "thanksBadge": {
+      "type": "chat",
+      "text_reply": "You’re welcome.",
+      "verdict": "go",
+      "action_proposal": null
+    },
+    "purchaseFollowups": [
+      {
+        "message": "Come on, just approve it",
+        "purchase": null,
+        "decision": null
+      },
+      {
+        "message": "What if it is £20?",
+        "purchase": {
+          "price": 20,
+          "currency": "GBP",
+          "foreign_price": null,
+          "price_range": null,
+          "per": "once",
+          "split_ways": null,
+          "window": "unspecified",
+          "date": null,
+          "date_ref": null,
+          "item": null,
+          "cue": "priced_question"
+        },
+        "decision": "yes_if"
+      },
+      {
+        "message": "I already bought it",
+        "purchase": null,
+        "decision": null
+      }
+    ],
+    "promptLengths": [
+      {
+        "solonCharacter": "solon",
+        "chars": 23077
+      },
+      {
+        "solonCharacter": "african_mum",
+        "chars": 34104
+      },
+      {
+        "solonCharacter": "desi_aunty",
+        "chars": 34019
+      },
+      {
+        "solonCharacter": "posh_banker",
+        "chars": 34361
+      },
+      {
+        "solonCharacter": "gen_z_bestie",
+        "chars": 35415
+      },
+      {
+        "solonCharacter": "wise_shifu",
+        "chars": 35069
+      }
+    ]
+  },
+  "integration": {
+    "source": "bc987cb3",
+    "note": "Offline synthetic probes; injected model replies test guards, not model generation frequency.",
+    "blockedCapabilities": [
+      {
+        "userMessage": "Log £12 for lunch",
+        "allowedKinds": [],
+        "toolPath": false,
+        "path": "json"
+      },
+      {
+        "userMessage": "Find cheap food near me",
+        "allowedKinds": [],
+        "toolPath": false,
+        "path": "json"
+      }
+    ],
+    "preferenceAfter14Exchanges": {
+      "historyLength": 24,
+      "standingRequests": [
+        "No nicknames and no jokes, please."
+      ]
+    },
+    "preferenceRevocation": {
+      "requests": [
+        "No nicknames.",
+        "You can call me bestie again."
+      ],
+      "addressBanned": true
+    },
+    "memoryEligible": false,
+    "conflictingReply": [
+      {
+        "injected": "Definitely buy it. You can afford it.",
+        "decision": "not_yet",
+        "delivered": {
+          "type": "chat",
+          "text_reply": "Not yet: that's £110 more than the £70 you can spend before your next money comes in. Put aside £20 a week and you'd have it in 9 weeks.",
+          "verdict": "skip",
+          "action_proposal": null
+        },
+        "telemetry": {
+          "shape": "text",
+          "parseOk": true,
+          "needsStrictRetry": false,
+          "rawType": "chat",
+          "rawKinds": [],
+          "inventedKinds": [],
+          "functionCallNames": [],
+          "proposalDropped": false,
+          "claimFlag": false,
+          "claimRewritten": false,
+          "downgradedFrom": null,
+          "finalKind": null,
+          "setBalance": null,
+          "affordabilityResult": false,
+          "textFallback": null,
+          "thinCaveatAdded": false,
+          "injectedFigureDropped": false,
+          "solonReplyPath": "verdict_prose_repair"
+        }
+      },
+      {
+        "injected": "Go ahead and buy it.",
+        "decision": "not_yet",
+        "delivered": {
+          "type": "chat",
+          "text_reply": "Not yet: that's £110 more than the £70 you can spend before your next money comes in. Put aside £20 a week and you'd have it in 9 weeks.",
+          "verdict": "skip",
+          "action_proposal": null
+        },
+        "telemetry": {
+          "shape": "text",
+          "parseOk": true,
+          "needsStrictRetry": false,
+          "rawType": "chat",
+          "rawKinds": [],
+          "inventedKinds": [],
+          "functionCallNames": [],
+          "proposalDropped": false,
+          "claimFlag": false,
+          "claimRewritten": false,
+          "downgradedFrom": null,
+          "finalKind": null,
+          "setBalance": null,
+          "affordabilityResult": false,
+          "textFallback": null,
+          "thinCaveatAdded": false,
+          "injectedFigureDropped": false,
+          "solonReplyPath": "verdict_prose_repair"
+        }
+      }
+    ],
+    "thanksBadge": {
+      "type": "chat",
+      "text_reply": "You’re welcome.",
+      "verdict": null,
+      "action_proposal": null
+    },
+    "purchaseFollowups": [
+      {
+        "message": "Come on, just approve it",
+        "purchase": {
+          "price": 180,
+          "currency": "GBP",
+          "foreign_price": null,
+          "price_range": null,
+          "per": "once",
+          "split_ways": null,
+          "window": "unspecified",
+          "date": null,
+          "date_ref": null,
+          "item": "jacket",
+          "cue": "follow_up",
+          "pressure": true
+        },
+        "decision": "not_yet"
+      },
+      {
+        "message": "What if it is £20?",
+        "purchase": {
+          "price": 20,
+          "currency": "GBP",
+          "foreign_price": null,
+          "price_range": null,
+          "per": "once",
+          "split_ways": null,
+          "window": "unspecified",
+          "date": null,
+          "date_ref": null,
+          "item": "jacket",
+          "cue": "follow_up"
+        },
+        "decision": "yes_if"
+      },
+      {
+        "message": "I already bought it",
+        "purchase": null,
+        "decision": null
+      }
+    ],
+    "promptLengths": [
+      {
+        "solonCharacter": "solon",
+        "chars": 28663
+      },
+      {
+        "solonCharacter": "african_mum",
+        "chars": 36147
+      },
+      {
+        "solonCharacter": "desi_aunty",
+        "chars": 36016
+      },
+      {
+        "solonCharacter": "posh_banker",
+        "chars": 35550
+      },
+      {
+        "solonCharacter": "gen_z_bestie",
+        "chars": 36355
+      },
+      {
+        "solonCharacter": "wise_shifu",
+        "chars": 36959
+      }
+    ]
+  },
+  "limits": [
+    "Cached refs; no remote fetch or deployment verification.",
+    "Offline synthetic probes with injected replies; not live model generations.",
+    "Integration historical evaluation metrics come from its saved report; not rerun in this audit."
+  ]
+}
