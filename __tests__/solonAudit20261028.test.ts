@@ -342,3 +342,12 @@ describe('review fixes', () => {
         expect(allowedAddressTerms(requests)).toEqual(['bestie']);
     });
 });
+
+// Live eval 28 Oct (eval/run-1): four of five characters answered the £180 jacket
+// with a bare no although the check had a route.
+describe('a not-yet with a computed route carries it', () => {
+    it('the check block asks for the saving plan, as an "if"', () => {
+        const check = deriveAtlasTurn(base).purchaseCheck!;
+        expect(renderPurchaseCheckBlock(check, 'GBP', { persona: 'solon' })).toMatch(/your verdict field: "skip" \(a no that comes with its way through: include the possible saving plan below, as an "if"/);
+    });
+});

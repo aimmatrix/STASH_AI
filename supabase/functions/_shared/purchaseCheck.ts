@@ -2017,9 +2017,13 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
             // No ready-made summary sentence: the reply is the model's own, built from the facts below.
             add('reason', solonReasonFact(res));
             const tag = solonVerdictFor(res);
+            // A no that has a computed route carries it (live eval 28 Oct: four of five
+            // characters said a bare no on a £180 jacket the check could route).
+            const route = res.verdict === 'not_yet' && res.weekly_save != null && res.weeks_to_save != null;
             const hint = tag === 'wait' ? ' (a conditional answer: no stand-alone yes before the condition; wording and order are yours)'
                 : tag === 'go' && res.small_overrun ? " (a yes that uses a little of tomorrow's allowance: say so briefly, without making it sound like a warning)"
-                    : '';
+                    : route ? ' (a no that comes with its way through: include the possible saving plan below, as an "if", in your own words)'
+                        : '';
             if (tag) add('your verdict field', `"${tag}"${hint}`);
             add('the trade (if they buy it)', solonTradeFact(res, f));
         } else {
