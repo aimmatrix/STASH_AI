@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { BusinessInputs, KnownState, Obligation } from '@business';
-import type { Business, BusinessRepository, Decision, EntityType } from './types';
+import type { BusinessInputs, KnownState, NextActionKind, Obligation, ReviewOutcome } from '@business';
+import type { Business, BusinessRepository, Decision, EntityType, WeeklyReview } from './types';
 
 /* Row shapes as stored (supabase/migrations/20261028000000_business_workspace.sql). */
 interface BusinessRow {
@@ -29,6 +29,36 @@ interface DecisionRow {
     calc_version: string;
     inputs_fingerprint: string;
     explanation: string[];
+}
+
+interface ReviewRow {
+    id: string;
+    business_id: string;
+    created_at: string;
+    reviewed_on: string;
+    uncommitted_pence: number | null;
+    first_shortfall_date: string | null;
+    action_kind: NextActionKind;
+    action_title: string;
+    outcome: ReviewOutcome;
+    calc_version: string;
+    inputs_fingerprint: string;
+}
+
+function toReview(r: ReviewRow): WeeklyReview {
+    return {
+        id: r.id,
+        businessId: r.business_id,
+        createdAt: r.created_at,
+        reviewedOn: r.reviewed_on,
+        uncommittedPence: r.uncommitted_pence,
+        firstShortfallDate: r.first_shortfall_date,
+        actionKind: r.action_kind,
+        actionTitle: r.action_title,
+        outcome: r.outcome,
+        calcVersion: r.calc_version,
+        inputsFingerprint: r.inputs_fingerprint,
+    };
 }
 
 function toBusiness(r: BusinessRow): Business {
@@ -153,5 +183,31 @@ export class SupabaseRepository implements BusinessRepository {
                 .single(),
         );
         return toDecision(row as unknown as DecisionRow);
+    }
+
+    async listReviews(businessId: string): Promise<WeeklyReview[]> {
+        const rows = must(await this.db.from('weekly_reviews').select('*').eq('business_id', businessId).eq('status', 'saved').order('created_at', { ascending: false }));
+        return (rows as ReviewRow[]).map(toReview);
+    }
+
+    async saveReview(r: Omit<WeeklyReview, 'id' | 'createdAt'>): Promise<WeeklyReview> {
+        const row = must(
+            await this.db
+                .from('weekly_reviews')
+                .insert({
+                    business_id: r.businessId,
+                    reviewed_on: r.reviewedOn,
+                    uncommitted_pence: r.uncommittedPence,
+                    first_shortfall_date: r.firstShortfallDate,
+                    action_kind: r.actionKind,
+                    action_title: r.actionTitle,
+                    outcome: r.outcome,
+                    calc_version: r.calcVersion,
+                    inputs_fingerprint: r.inputsFingerprint,
+                })
+                .select('*')
+                .single(),
+        );
+        return toReview(row as unknown as ReviewRow);
     }
 }

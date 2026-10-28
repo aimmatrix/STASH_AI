@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { createAuth, type AuthAdapter } from './auth';
 import { LocalRepository } from './data/localRepository';
 import { DEMO_BUSINESS_ID } from './data/seed';
@@ -7,6 +7,7 @@ import { matchPath, navigate, useLocation } from './router';
 import { Afford } from './screens/Afford';
 import { DecisionDetail, Decisions } from './screens/Decisions';
 import { Explanation } from './screens/Explanation';
+import { Export } from './screens/Export';
 import { NewBusiness } from './screens/NewBusiness';
 import { NotFound } from './screens/NotFound';
 import { Overview } from './screens/Overview';
@@ -25,6 +26,7 @@ export function BusinessRoutes({ pathname }: { pathname: string }) {
         ['/b/:id/setup', (id) => <Setup businessId={id} />],
         ['/b/:id/explain', (id) => <Explanation businessId={id} />],
         ['/b/:id/decisions', (id) => <Decisions businessId={id} />],
+        ['/b/:id/export', (id) => <Export businessId={id} />],
     ];
     for (const [pattern, render] of routes) {
         const m = matchPath(pattern, pathname);
@@ -122,8 +124,34 @@ function AccountApp({ pathname, search }: { pathname: string; search: string }) 
     return <SignedInApp auth={auth} session={session} pathname={pathname} />;
 }
 
+/**
+ * After an in-app navigation, move focus to the new screen's heading so a screen
+ * reader announces it. Not on first load. Waits out a loading screen (no h1) for up to a second.
+ */
+function useFocusHeadingOnNavigate(pathname: string) {
+    const first = useRef(true);
+    useEffect(() => {
+        if (first.current) {
+            first.current = false;
+            return;
+        }
+        let tries = 0;
+        let frame = 0;
+        const focus = () => {
+            const h = document.querySelector<HTMLElement>('h1');
+            if (h) {
+                if (!h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1');
+                h.focus({ preventScroll: true });
+            } else if (++tries < 60) frame = requestAnimationFrame(focus);
+        };
+        frame = requestAnimationFrame(focus);
+        return () => cancelAnimationFrame(frame);
+    }, [pathname]);
+}
+
 export function App() {
     const { pathname, search } = useLocation();
+    useFocusHeadingOnNavigate(pathname);
     if (pathname === '/demo') return <Redirect to={`/b/${DEMO_BUSINESS_ID}`} />;
     if (pathname.startsWith(`/b/${DEMO_BUSINESS_ID}`)) return <DemoShell pathname={pathname} />;
     const qs = search.toString();

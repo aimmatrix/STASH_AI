@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { assessAffordability, describeAssumption, formatDayKey, parsePoundsToPence, templateExplainer, type Repeat } from '@business';
+import { assessAffordability, comparePurchaseDates, describeAssumption, formatDayKey, parsePoundsToPence, shortlistDates, templateExplainer, type Repeat } from '@business';
 import { useApp, useWorkspace } from '../workspace';
 import { DayTable } from '../components/DayTable';
 import { HeadroomChart } from '../components/HeadroomChart';
@@ -56,6 +56,11 @@ export function Afford({ businessId }: { businessId: string }) {
         if (ws.status !== 'ready' || amountPence === null || amountPence <= 0) return null;
         return assessAffordability(ws.inputs, today, { label: draft.label.trim() || 'This purchase', amountPence, date: draft.date, repeat: draft.repeat });
     }, [ws, today, draft, amountPence]);
+    const comparison = useMemo(() => {
+        if (ws.status !== 'ready' || check?.status !== 'complete') return null;
+        const c = comparePurchaseDates(ws.inputs, today, check.proposal);
+        return c.status === 'complete' ? c : null;
+    }, [ws, today, check]);
 
     if (ws.status === 'loading') return <Loading what="your figures" />;
     if (ws.status === 'missing') return <NotFound />;
@@ -195,6 +200,50 @@ export function Afford({ businessId }: { businessId: string }) {
                                     </p>
                                 )}
                             </section>
+
+                            {comparison && (
+                                <details className="disclosure" open={!complete.fits}>
+                                    <summary>Compare purchase dates</summary>
+                                    <div className="body stack">
+                                        {comparison.earliestFit ? (
+                                            comparison.earliestFit.date !== draft.date && (
+                                                <p>
+                                                    The earliest it fits is <strong>{formatDayKey(comparison.earliestFit.date)}</strong>.
+                                                </p>
+                                            )
+                                        ) : (
+                                            <p>It doesn't fit on any date up to {formatDayKey(comparison.horizonEnd)}.</p>
+                                        )}
+                                        <div>
+                                            {shortlistDates(comparison, draft.date).map((o) => (
+                                                <div className="item" key={o.date}>
+                                                    <div className="t">
+                                                        <div>
+                                                            {formatDayKey(o.date)}
+                                                            {o.date === draft.date && <span className="meta"> (your date)</span>}
+                                                        </div>
+                                                        <small className={o.fits ? undefined : 'bad'}>
+                                                            {o.fits ? (
+                                                                <>Fits, <Money pence={o.lowestHeadroomPence} /> to spare</>
+                                                            ) : (
+                                                                <><Money pence={-o.lowestHeadroomPence} /> short</>
+                                                            )}
+                                                        </small>
+                                                    </div>
+                                                    {o.date !== draft.date && (
+                                                        <button type="button" className="icon-btn" aria-label={`Use ${formatDayKey(o.date)}`} onClick={() => update({ date: o.date })}>
+                                                            Use this date
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+                                        <p className="meta">
+                                            Stash can see up to {formatDayKey(comparison.horizonEnd)}. Bills after that aren't counted yet, so a later date can look better than it is.
+                                        </p>
+                                    </div>
+                                </details>
+                            )}
 
                             <section className="card">
                                 <h2>Headroom with this</h2>

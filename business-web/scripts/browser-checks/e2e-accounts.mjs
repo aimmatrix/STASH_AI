@@ -71,6 +71,12 @@ await clickText('Save decision'); await wait(1000);
 
 // Deep link while signed out, then sign back in to the same place.
 await clickText('See saved decisions'); await wait(800);
+
+// Weekly briefing: the review is stored with the account, not the browser.
+await page.goto(`${bizUrl}/plan`, { waitUntil: 'networkidle0' }); await wait(800);
+await clickText('Mark this week reviewed'); await wait(1000);
+await page.reload({ waitUntil: 'networkidle0' }); await wait(1000);
+(await text()).includes('Reviewed today') ? step('weekly review saved to the account and read back') : fail('weekly review not saved');
 await page.goto(bizUrl, { waitUntil: 'networkidle0' }); await wait(800);
 await clickText('Sign out'); await wait(800);
 page.url().includes('/sign-in') ? step('sign out returns to sign-in') : fail('sign out did not return to sign-in');

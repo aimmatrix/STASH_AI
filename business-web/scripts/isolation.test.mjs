@@ -57,12 +57,14 @@ before(async () => {
     assert.ifError(saved.error);
     const dec = await a.c.from('decisions').insert({ business_id: businessId, label: 'Chair', amount_pence: 180000, decision_date: '2026-11-04', repeat: 'none', fits: true, headroom_after_pence: 40000, calculated_on: '2026-10-28', calc_version: 'business-cash/1.0.0', inputs_fingerprint: 'x', explanation: [] });
     assert.ifError(dec.error);
+    const rev = await a.c.from('weekly_reviews').insert({ business_id: businessId, reviewed_on: '2026-10-28', uncommitted_pence: 220000, action_kind: 'confirm_receipts', action_title: 'Confirm money you might receive', outcome: 'done', calc_version: 'business-cash/1.0.0', inputs_fingerprint: 'x' });
+    assert.ifError(rev.error);
 });
 
 test('the owner sees their own business and records', async () => {
     const { data } = await a.c.from('businesses').select('id');
     assert.deepEqual(data.map((r) => r.id), [businessId]);
-    for (const table of ['balance_snapshots', 'reserves', 'obligations', 'decisions']) {
+    for (const table of ['balance_snapshots', 'reserves', 'obligations', 'decisions', 'weekly_reviews']) {
         const r = await a.c.from(table).select('id').eq('business_id', businessId);
         assert.ifError(r.error);
         assert.equal(r.data.length, 1, `${table} visible to owner`);
@@ -70,10 +72,11 @@ test('the owner sees their own business and records', async () => {
     const exp = await a.c.rpc('export_business', { p_business_id: businessId });
     assert.ifError(exp.error);
     assert.equal(exp.data.obligations.length, 1);
+    assert.equal(exp.data.weekly_reviews.length, 1);
 });
 
 test('a second user cannot READ another business', async () => {
-    for (const table of ['businesses', 'business_members', 'balance_snapshots', 'reserves', 'obligations', 'decisions']) {
+    for (const table of ['businesses', 'business_members', 'balance_snapshots', 'reserves', 'obligations', 'decisions', 'weekly_reviews']) {
         const r = await b.c.from(table).select('*');
         assert.ifError(r.error);
         assert.equal(r.data.length, 0, `${table} leaked ${r.data.length} rows`);
@@ -85,6 +88,8 @@ test('a second user cannot WRITE to another business', async () => {
     assert.ok(ins.error, 'insert into another business must fail');
     const dec = await b.c.from('decisions').insert({ business_id: businessId, label: 'x', amount_pence: 1, decision_date: '2026-11-02', repeat: 'none', fits: true, headroom_after_pence: 0, calculated_on: '2026-10-28', calc_version: 'v', inputs_fingerprint: 'x' });
     assert.ok(dec.error, 'decision insert into another business must fail');
+    const rev = await b.c.from('weekly_reviews').insert({ business_id: businessId, reviewed_on: '2026-10-28', action_kind: 'check_purchase', action_title: 'x', outcome: 'done', calc_version: 'v', inputs_fingerprint: 'x' });
+    assert.ok(rev.error, 'weekly review insert into another business must fail');
     const upd = await b.c.from('obligations').update({ amount_pence: 1 }).eq('id', rentId).select();
     assert.equal(upd.data?.length ?? 0, 0, 'update must touch no rows');
     const del = await b.c.from('obligations').delete().eq('id', rentId).select();
@@ -113,7 +118,7 @@ test('a second user cannot EXPORT another business', async () => {
 
 test('signed-out visitors get nothing', async () => {
     const anon = client();
-    for (const table of ['businesses', 'obligations', 'decisions']) {
+    for (const table of ['businesses', 'obligations', 'decisions', 'weekly_reviews']) {
         const r = await anon.from(table).select('*');
         assert.ok(r.error || r.data.length === 0, `${table} visible to anon`);
     }

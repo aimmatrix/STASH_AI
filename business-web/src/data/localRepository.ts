@@ -2,7 +2,7 @@ import type { BusinessInputs } from '@business';
 import { newId } from '../ids';
 import { todayKey } from '../dates';
 import { DEMO_BUSINESS_ID, demoBusiness, demoInputs } from './seed';
-import { emptyInputs, type Business, type BusinessRepository, type Decision, type EntityType } from './types';
+import { emptyInputs, type Business, type BusinessRepository, type Decision, type EntityType, type WeeklyReview } from './types';
 
 /**
  * Browser-storage adapter: the overnight default when no Supabase stack is
@@ -13,6 +13,8 @@ interface Store {
     businesses: Business[];
     inputs: Record<string, BusinessInputs>;
     decisions: Record<string, Decision[]>;
+    /** Added after the first slice; older stores in the browser have none. */
+    reviews?: Record<string, WeeklyReview[]>;
 }
 
 const PREFIX = 'stash-business:v1:';
@@ -104,6 +106,19 @@ export class LocalRepository implements BusinessRepository {
         if (!store.businesses.some((b) => b.id === decision.businessId)) throw new Error('Business not found');
         const saved: Decision = { ...decision, id: newId(), createdAt: new Date().toISOString() };
         store.decisions[decision.businessId] = [...(store.decisions[decision.businessId] ?? []), saved];
+        write(this.userId, store);
+        return saved;
+    }
+
+    async listReviews(businessId: string): Promise<WeeklyReview[]> {
+        return [...(read(this.userId).reviews?.[businessId] ?? [])].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+    }
+
+    async saveReview(review: Omit<WeeklyReview, 'id' | 'createdAt'>): Promise<WeeklyReview> {
+        const store = read(this.userId);
+        if (!store.businesses.some((b) => b.id === review.businessId)) throw new Error('Business not found');
+        const saved: WeeklyReview = { ...review, id: newId(), createdAt: new Date().toISOString() };
+        store.reviews = { ...store.reviews, [review.businessId]: [...(store.reviews?.[review.businessId] ?? []), saved] };
         write(this.userId, store);
         return saved;
     }

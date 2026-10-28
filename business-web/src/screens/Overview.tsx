@@ -68,6 +68,7 @@ export function Overview({ businessId }: { businessId: string }) {
     return (
         <div className="page">
             <TopBar business={business} right={signOutLink} />
+            <h1 className="visually-hidden">{business.tradingName}: where you stand</h1>
             {business.isDemo && (
                 <p className="notice demo" style={{ marginBottom: 16 }}>
                     Illustrative demo business with made-up figures. Changes stay in this browser.
@@ -156,6 +157,13 @@ export function Overview({ businessId }: { businessId: string }) {
                                 <small>
                                     {ws.decisions.length === 0 ? 'None yet' : `${ws.decisions.length} saved${outdated ? `, ${outdated} outdated` : ''}`}
                                 </small>
+                            </span>
+                            <span className="chev" aria-hidden="true">›</span>
+                        </Link>
+                        <Link className="navrow" to={`${base}/export`}>
+                            <span className="t">
+                                Export for your accountant
+                                <small>Your records and forecast as spreadsheets</small>
                             </span>
                             <span className="chev" aria-hidden="true">›</span>
                         </Link>

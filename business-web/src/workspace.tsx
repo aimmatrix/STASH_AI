@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { BusinessInputs } from '@business';
-import type { Business, BusinessRepository, Decision, Session } from './data/types';
+import type { Business, BusinessRepository, Decision, Session, WeeklyReview } from './data/types';
 
 export interface AppContextValue {
     repo: BusinessRepository;
@@ -20,7 +20,7 @@ export type WorkspaceState =
     | { status: 'loading' }
     | { status: 'missing' }
     | { status: 'error'; message: string }
-    | { status: 'ready'; business: Business; inputs: BusinessInputs; decisions: Decision[] };
+    | { status: 'ready'; business: Business; inputs: BusinessInputs; decisions: Decision[]; reviews: WeeklyReview[] };
 
 /** One business's records, loaded through the signed-in user's repository. */
 export function useWorkspace(businessId: string): WorkspaceState & { reload: () => void } {
@@ -37,8 +37,8 @@ export function useWorkspace(businessId: string): WorkspaceState & { reload: () 
                     if (live) setState({ status: 'missing' });
                     return;
                 }
-                const [inputs, decisions] = await Promise.all([repo.loadInputs(businessId), repo.listDecisions(businessId)]);
-                if (live) setState({ status: 'ready', business, inputs, decisions });
+                const [inputs, decisions, reviews] = await Promise.all([repo.loadInputs(businessId), repo.listDecisions(businessId), repo.listReviews(businessId)]);
+                if (live) setState({ status: 'ready', business, inputs, decisions, reviews });
             } catch (e) {
                 if (live) setState({ status: 'error', message: e instanceof Error ? e.message : 'Could not load this business.' });
             }

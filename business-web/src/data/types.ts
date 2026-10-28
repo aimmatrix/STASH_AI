@@ -1,4 +1,4 @@
-import type { BusinessInputs, DayKey, Pence, Repeat } from '@business';
+import type { BusinessInputs, DayKey, Pence, Repeat, ReviewSnapshot } from '@business';
 
 export type EntityType = 'sole_trader' | 'limited_company';
 
@@ -32,6 +32,13 @@ export interface Decision {
     explanation: string[];
 }
 
+/** The owner's response to one weekly briefing (plan §6.8). */
+export interface WeeklyReview extends ReviewSnapshot {
+    id: string;
+    businessId: string;
+    createdAt: string;
+}
+
 export interface Session {
     userId: string;
     email: string;
@@ -51,6 +58,9 @@ export interface BusinessRepository {
     saveInputs(businessId: string, inputs: BusinessInputs): Promise<void>;
     listDecisions(businessId: string): Promise<Decision[]>;
     saveDecision(decision: Omit<Decision, 'id' | 'createdAt'>): Promise<Decision>;
+    /** Newest first. */
+    listReviews(businessId: string): Promise<WeeklyReview[]>;
+    saveReview(review: Omit<WeeklyReview, 'id' | 'createdAt'>): Promise<WeeklyReview>;
 }
 
 export function emptyInputs(): BusinessInputs {

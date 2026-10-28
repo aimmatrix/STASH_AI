@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+    addMonthsToKey,
     findPossibleDuplicates,
     formatDayKey,
     formatPence,
@@ -67,15 +68,27 @@ function MoneyField({ id, label, hint, value, onChange, error }: { id: string; l
 
 const AMOUNT_ERROR = 'Enter the amount as a number, like 1200 or 1200.50.';
 
-/** Add one bill or one expected receipt. The draft stays in the parent while this is closed. */
-function AddItem({ direction, reserves, today, onAdd, onCancel }: { direction: 'payment' | 'receipt'; reserves: BusinessInputs['reserves']; today: string; onAdd: (o: Obligation) => void; onCancel: () => void }) {
-    const [label, setLabel] = useState('');
-    const [amount, setAmount] = useState('');
-    const [date, setDate] = useState(today);
-    const [monthly, setMonthly] = useState(false);
-    const [confirmed, setConfirmed] = useState(true);
-    const [reserveId, setReserveId] = useState('');
-    const [nature, setNature] = useState<ObligationNature>('trading');
+interface ItemFormProps {
+    direction: 'payment' | 'receipt';
+    reserves: BusinessInputs['reserves'];
+    today: string;
+    /** Set when changing an existing row: the form starts from it and keeps its id. */
+    initial?: Obligation;
+    onAdd: (o: Obligation) => void;
+    onCancel: () => void;
+    onMarkPaid?: () => void;
+    onRemove?: () => void;
+}
+
+/** Add, or change, one bill or one expected receipt. The draft stays in the parent while this is closed. */
+function AddItem({ direction, reserves, today, initial, onAdd, onCancel, onMarkPaid, onRemove }: ItemFormProps) {
+    const [label, setLabel] = useState(initial?.label ?? '');
+    const [amount, setAmount] = useState(penceToField(initial?.amountPence));
+    const [date, setDate] = useState(initial?.dueDate ?? today);
+    const [monthly, setMonthly] = useState(initial?.repeat === 'monthly');
+    const [confirmed, setConfirmed] = useState(initial?.confirmed ?? true);
+    const [reserveId, setReserveId] = useState(initial?.reserveId ?? '');
+    const [nature, setNature] = useState<ObligationNature>(initial?.nature ?? 'trading');
     const [errors, setErrors] = useState<Record<string, string>>({});
     const bill = direction === 'payment';
     const prefix = bill ? 'bill' : 'in';
@@ -89,7 +102,8 @@ function AddItem({ direction, reserves, today, onAdd, onCancel }: { direction: '
         setErrors(e);
         if (Object.keys(e).length) return;
         onAdd({
-            id: newId(),
+            ...initial,
+            id: initial?.id ?? newId(),
             direction,
             label: label.trim(),
             amountPence: pence!,
@@ -98,13 +112,13 @@ function AddItem({ direction, reserves, today, onAdd, onCancel }: { direction: '
             repeat: monthly ? 'monthly' : 'none',
             nature,
             confirmed: bill ? true : confirmed,
-            status: 'expected',
+            status: initial?.status ?? 'expected',
             reserveId: bill && reserveId ? reserveId : null,
         });
     };
 
     return (
-        <div className="subform" role="group" aria-label={bill ? 'New bill' : 'New money coming in'}>
+        <div className="subform" role="group" aria-label={initial ? `Change ${initial.label}` : bill ? 'New bill' : 'New money coming in'}>
             <div className="field">
                 <label htmlFor={`${prefix}-label`}>{bill ? 'What is the bill?' : 'What is it?'}</label>
                 <input id={`${prefix}-label`} className="input" value={label} placeholder={bill ? 'Rent' : 'Invoice 1042'} onChange={(e) => setLabel(e.target.value)} aria-invalid={errors.label ? 'true' : undefined} />
@@ -161,12 +175,27 @@ function AddItem({ direction, reserves, today, onAdd, onCancel }: { direction: '
             )}
             <div className="btn-row">
                 <button type="button" className="btn btn-outline" onClick={add}>
-                    {bill ? 'Add this bill' : 'Add this money'}
+                    {initial ? 'Keep these changes' : bill ? 'Add this bill' : 'Add this money'}
                 </button>
                 <button type="button" className="textlink" onClick={onCancel}>
                     Cancel
                 </button>
             </div>
+            {initial && (
+                <div className="btn-row" style={{ borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+                    {onMarkPaid && (
+                        <button type="button" className="textlink" onClick={onMarkPaid}>
+                            {bill ? 'Mark as paid' : 'Mark as received'}
+                            {initial.repeat === 'monthly' ? ' (this month)' : ''}
+                        </button>
+                    )}
+                    {onRemove && (
+                        <button type="button" className="textlink" onClick={onRemove}>
+                            Remove
+                        </button>
+                    )}
+                </div>
+            )}
         </div>
     );
 }
@@ -192,6 +221,9 @@ export function Setup({ businessId }: { businessId: string }) {
     const key = draftKey(session.userId, businessId);
     const [draft, setDraft] = useState<Draft | null>(null);
     const [adding, setAdding] = useState<'payment' | 'receipt' | null>(null);
+    const [editing, setEditing] = useState<string | null>(null);
+    /** Something was marked paid or received here, so the balance may need updating. */
+    const [markedPaid, setMarkedPaid] = useState(false);
     const [newReserve, setNewReserve] = useState<{ label: string; amount: string; error?: string } | null>(null);
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [saveState, setSaveState] = useState<{ status: 'idle' | 'saving' | 'error'; message?: string }>({ status: 'idle' });
@@ -231,6 +263,8 @@ export function Setup({ businessId }: { businessId: string }) {
     const live = (dir: 'payment' | 'receipt') => inputs.obligations.filter((o) => o.direction === dir && o.status === 'expected');
     const bills = live('payment');
     const incoming = live('receipt');
+    const settled = inputs.obligations.filter((o) => o.status === 'paid');
+    const busy = adding !== null || editing !== null || newReserve !== null;
     const byId = (id: string) => inputs.obligations.find((o) => o.id === id)!;
     const balanceDays = dayNumberFromKey(today)! - (dayNumberFromKey(d.balanceDate) ?? dayNumberFromKey(today)!);
 
@@ -239,12 +273,56 @@ export function Setup({ businessId }: { businessId: string }) {
         setDraft({ ...d, inputs: { ...inputs, obligations, billsState: o.direction === 'payment' ? 'entered' : inputs.billsState } });
         setAdding(null);
     };
+    const replaceObligation = (o: Obligation) => {
+        setInputs({ obligations: inputs.obligations.map((x) => (x.id === o.id ? o : x)) });
+        setEditing(null);
+    };
     const removeObligation = (id: string) => {
         const obligations = inputs.obligations.filter((o) => o.id !== id);
         const anyBills = obligations.some((o) => o.direction === 'payment' && o.status === 'expected');
         // Removing the last bill makes bills unknown again, never "none due".
         setInputs({ obligations, billsState: anyBills ? 'entered' : inputs.billsState === 'confirmed_none' ? 'confirmed_none' : 'unknown' });
+        setEditing(null);
     };
+    // A one-off is settled; a monthly one moves on to next month's date.
+    const markPaid = (id: string) => {
+        const obligations = inputs.obligations.map((o) => {
+            if (o.id !== id) return o;
+            if (o.repeat === 'monthly') return { ...o, dueDate: addMonthsToKey(o.dueDate, 1) ?? o.dueDate };
+            return { ...o, status: 'paid' as const };
+        });
+        setInputs({ obligations });
+        setEditing(null);
+        setMarkedPaid(true);
+    };
+    const undoPaid = (id: string) => {
+        const obligations = inputs.obligations.map((o) => (o.id === id ? { ...o, status: 'expected' as const } : o));
+        setInputs({ obligations, billsState: obligations.some((o) => o.direction === 'payment' && o.status === 'expected') ? 'entered' : inputs.billsState });
+    };
+    const row = (o: Obligation) =>
+        editing === o.id ? (
+            <AddItem
+                key={o.id}
+                direction={o.direction}
+                reserves={inputs.reserves}
+                today={today}
+                initial={o}
+                onAdd={replaceObligation}
+                onCancel={() => setEditing(null)}
+                onMarkPaid={() => markPaid(o.id)}
+                onRemove={() => removeObligation(o.id)}
+            />
+        ) : (
+            <div className="item" key={o.id}>
+                <div className="t">
+                    <div>{o.label}</div>
+                    <small>{describeItem(o, inputs.reserves)}</small>
+                </div>
+                <button type="button" className="icon-btn" aria-label={`Change ${o.label}`} disabled={busy} onClick={() => setEditing(o.id)}>
+                    Change
+                </button>
+            </div>
+        );
     const addReserve = () => {
         if (!newReserve) return;
         const pence = parsePoundsToPence(newReserve.amount);
@@ -319,6 +397,11 @@ export function Setup({ businessId }: { businessId: string }) {
                         {errors.balanceDate && <p className="error">{errors.balanceDate}</p>}
                         {!errors.balanceDate && balanceDays > STALE_AFTER_DAYS && <p className="error">This is {balanceDays} days old. Check your bank and update it, or answers will wait.</p>}
                     </div>
+                    {markedPaid && (
+                        <p className="notice" role="status">
+                            You marked something paid or received. Check that your balance includes it, and update the date you checked.
+                        </p>
+                    )}
                 </section>
 
                 <section className="card" aria-labelledby="bills-h">
@@ -349,21 +432,11 @@ export function Setup({ businessId }: { businessId: string }) {
                             <span>No bills are due in the next 30 days</span>
                         </label>
                     )}
-                    {bills.map((o) => (
-                        <div className="item" key={o.id}>
-                            <div className="t">
-                                <div>{o.label}</div>
-                                <small>{describeItem(o, inputs.reserves)}</small>
-                            </div>
-                            <button type="button" className="icon-btn" aria-label={`Remove ${o.label}`} onClick={() => removeObligation(o.id)}>
-                                Remove
-                            </button>
-                        </div>
-                    ))}
+                    {bills.map(row)}
                     {adding === 'payment' ? (
                         <AddItem direction="payment" reserves={inputs.reserves} today={today} onAdd={addObligation} onCancel={() => setAdding(null)} />
                     ) : (
-                        <button type="button" className="btn btn-outline" style={{ marginTop: 10 }} onClick={() => setAdding('payment')} disabled={inputs.billsState === 'confirmed_none'}>
+                        <button type="button" className="btn btn-outline" style={{ marginTop: 10 }} onClick={() => setAdding('payment')} disabled={inputs.billsState === 'confirmed_none' || busy}>
                             Add a bill
                         </button>
                     )}
@@ -372,25 +445,35 @@ export function Setup({ businessId }: { businessId: string }) {
                 <section className="card" aria-labelledby="in-h">
                     <h2 id="in-h">Money coming in</h2>
                     <p className="meta">Customer payments you expect in the next 30 days. Optional.</p>
-                    {incoming.map((o) => (
-                        <div className="item" key={o.id}>
-                            <div className="t">
-                                <div>{o.label}</div>
-                                <small>{describeItem(o, inputs.reserves)}</small>
-                            </div>
-                            <button type="button" className="icon-btn" aria-label={`Remove ${o.label}`} onClick={() => removeObligation(o.id)}>
-                                Remove
-                            </button>
-                        </div>
-                    ))}
+                    {incoming.map(row)}
                     {adding === 'receipt' ? (
                         <AddItem direction="receipt" reserves={inputs.reserves} today={today} onAdd={addObligation} onCancel={() => setAdding(null)} />
                     ) : (
-                        <button type="button" className="btn btn-outline" style={{ marginTop: 10 }} onClick={() => setAdding('receipt')}>
+                        <button type="button" className="btn btn-outline" style={{ marginTop: 10 }} onClick={() => setAdding('receipt')} disabled={busy}>
                             Add money coming in
                         </button>
                     )}
                 </section>
+
+                {settled.length > 0 && (
+                    <details className="disclosure">
+                        <summary>Paid or received ({settled.length})</summary>
+                        <div className="body">
+                            <p className="meta">Already in your balance, so not counted again.</p>
+                            {settled.map((o) => (
+                                <div className="item" key={o.id}>
+                                    <div className="t">
+                                        <div>{o.label}</div>
+                                        <small>{describeItem(o, inputs.reserves)}</small>
+                                    </div>
+                                    <button type="button" className="icon-btn" aria-label={`Undo ${o.label}`} disabled={busy} onClick={() => undoPaid(o.id)}>
+                                        Undo
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    </details>
+                )}
 
                 <section className="card" aria-labelledby="res-h">
                     <h2 id="res-h">Money set aside</h2>
@@ -442,8 +525,8 @@ export function Setup({ businessId }: { businessId: string }) {
                         Couldn't save: {saveState.message} Your entries are kept; try again.
                     </p>
                 )}
-                <button type="submit" className="btn btn-primary" disabled={saveState.status === 'saving' || adding !== null || newReserve !== null}>
-                    {saveState.status === 'saving' ? 'Saving…' : adding || newReserve ? 'Finish adding first' : 'Save money setup'}
+                <button type="submit" className="btn btn-primary" disabled={saveState.status === 'saving' || busy}>
+                    {saveState.status === 'saving' ? 'Saving…' : editing ? 'Finish changing first' : busy ? 'Finish adding first' : 'Save money setup'}
                 </button>
             </form>
         </div>
