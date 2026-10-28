@@ -158,6 +158,15 @@ eight-turn conversation plus provider failures), and
 - **No model or reasoning change.** That needs a fixed baseline evaluation with
   an authorized budget.
 
+## Live evaluation (28 Oct, authorized ≤200 calls)
+
+See [eval/RESULTS.md](eval/RESULTS.md).
+- **Calls:** 147 used.
+- **Hard criteria:** all six pass.
+- **Judge (automated, no human review):** candidate preferred in 26 of 42 cases (61.9%).
+- **Jacket route:** a fresh not-yet gave no route; fixed in 5ca46f3b, and the diagnostic re-run is 7/7.
+- **Cost and speed:** input tokens +48%, latency unchanged.
+
 ## Not verified / still to do
 
 1. Live model evaluation of this branch: helpfulness, naturalness, character

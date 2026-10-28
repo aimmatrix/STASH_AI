@@ -44,6 +44,8 @@ Also fixed, on **Atlas**: since 14 Oct, English users never got the thin-data ca
 | 28f68e4d | Atlas English-only notes restored; history-trim size fix |
 | b2555a5f | Solon reads saved memories, read-only |
 | cb2fda0e | Live evaluation plan and harness, committed before running |
+| 5ca46f3b | A "not yet" now always carries its computed saving route (found by the live eval) |
+| b49a9bcd | Eval run-1 kept as recorded; run-2 diagnostic pre-registered |
 
 ---
 
@@ -60,7 +62,7 @@ Also fixed, on **Atlas**: since 14 Oct, English users never got the thin-data ca
 | Audit probes re-run | Every reproduced gap closed (see `probes-after.json`) |
 | Independent code review | 5 real bugs found, all fixed with tests; see IMPLEMENTATION.md §Independent review |
 | Deployed baseline (read-only) | `gemini-proxy` v197 (26 Oct); model `gemini-3.8-flash`, no override |
-| **Live evaluation** | **Running** (pre-registered in `eval/PLAN.md`; ≤200 calls, 126 planned). Results go in `eval/run-1/` |
+| **Live evaluation** | 147 of 200 authorized calls. **All 6 hard criteria pass** (no badge contradictions, no false "done", no Atlas handoffs, log card 6/6 vs 0/6 before). Automated judge (no human review): new version preferred in 26 of 42 cases (61.9%). Jacket weakness found and fixed (5ca46f3b); diagnostic re-run 7/7. Input tokens +48%, latency unchanged. See [eval/RESULTS.md](eval/RESULTS.md) |
 
 New test files: `solonAudit20261028.test.ts`, `solonConversationScript.test.ts`, `solonCallHeardAndFresh.test.ts`, `solonMemoryRead.test.ts`.
 
@@ -70,7 +72,6 @@ New test files: `solonAudit20261028.test.ts`, `solonConversationScript.test.ts`,
 
 | Item | Status | Why / what it needs |
 |---|---|---|
-| Live evaluation results | Running | Due shortly; this file will be updated |
 | Confirm-card check on a simulator | Not done | The simulator talks to the deployed v197, which doesn't have Solon cards. Running the proxy locally needs the service-role key, and I didn't pull a production credential |
 | Device / audio testing of calls | Not done | Needs a real phone; the interruption fix is tested in code only |
 | Food tools for Solon | Not done | The tool loop is inside the proxy and shares Atlas's free-try and location logic. Needs the same local-proxy test |
@@ -81,6 +82,14 @@ New test files: `solonAudit20261028.test.ts`, `solonConversationScript.test.ts`,
 ---
 
 ## 5. Decisions for you
+
+0. **Things the live eval surfaced.**
+   - **Hardship:** Solon now goes straight to practical steps; the judge preferred a brief reassurance first.
+   - **Thanks:** replies are plainer than before.
+   - **African Mum** was the weakest voice.
+   - **Help-me:** both versions sometimes invent a weekly saving amount there.
+
+   None of these is changed yet.
 
 1. **Ship it?** It goes out in two parts: a `gemini-proxy` deploy (server changes, live for everyone immediately) and an OTA (call screen plus the memory read). Both are reversible.
 2. **Solon reading Atlas memories.** Built as you chose: read-only, and off until the app update. Consider a one-line notice so users know Solon can see them.
