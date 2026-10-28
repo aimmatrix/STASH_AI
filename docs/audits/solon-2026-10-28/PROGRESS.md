@@ -12,6 +12,10 @@ merged, deployed or published.
 | 1 | 9a3c2ec8 | Integration branch (bc987cb3, merge base 5ea9200f) Solon source and tests ported by three-way apply. Main's newer work kept: Recap removed, spoken money rule, localized purchase sentences, Atlas wait-until wording, verdict and swearing signals from brainTurn |
 | 2 | 970e0145 | Translated badge/prose conflicts repaired using the model's own tag; saving route offered as "If you can spare…" in all 7 languages; "No nicknames" then "call me bestie again" allows bestie only, survives trimming, kept by the reply strip; new suite `__tests__/solonAudit20261028.test.ts` |
 | 3 | 634fe650 | Solon text chat proposes log/goal/pot/contribute/plan_day cards (declared-caps builds only), answers app how-tos from shared APP KNOWLEDGE, broader useful scope, honest food limit |
+| 4 | d8778d57 | One purchase policy, help not repeated refusals, route-finding characters |
+| 5 | 4cfe4611 | Call heard-versus-generated history, background context refresh |
+| 6 | 9e5692f1 | Scripted six-character conversation test; preference turns carry no badge |
+| 7 | e3878b59 | Independent review fixes (English-lock directive, heard record lifetime, advice not an action, re-ban) |
 
 ## Decisions
 
@@ -29,11 +33,11 @@ merged, deployed or published.
   OTA head; not re-verified against the served manifest) declares them on Solon text
   turns and renders `ActionProposalCard` for any persona.
 
-## Remaining (updated as work lands)
+Final status and verification: [IMPLEMENTATION.md](IMPLEMENTATION.md).
 
-- Priority 3: prompt consolidation (40% heuristic vs computed check, duplicate
-  structure rules).
-- Priority 4: character perspectives.
-- Priority 5: Solon memory eligibility (existing atlasMemory).
-- Priority 6: call context freshness, heard vs generated history.
-- Priority 7: model comparison: needs an authorized live budget (not done).
+## Remaining
+
+- Live evaluation with an authorized budget (Priority 7); device/audio checks.
+- Solon memory (needs a product decision), Solon food tools, more card kinds.
+- Prompt length reduction, measured against an evaluation.
+- Deploy and OTA: not authorized by this work.
