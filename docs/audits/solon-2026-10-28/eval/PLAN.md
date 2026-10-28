@@ -46,3 +46,19 @@ token use and mean words per reply, for both sides.
 
 If a hard criterion fails, it is reported as a failure. Criteria are not
 changed after the results are seen.
+
+## Addendum, written after run-1 and before run-2 (diagnostic, not a gate)
+
+Run-1 is the pre-registered result and stays as recorded. It showed two
+problems. First, the judge marked "next money on 4 November" and "Tap Confirm
+below" as hallucinations: the date comes from the purchase check, and every
+such reply had a real create_goal card, but the judge was told neither.
+Second, on the fresh £180 jacket, four of five characters gave no route.
+Commit 5ca46f3b fixes the second.
+
+Run-2 is a **post-hoc diagnostic** of that fix: 7 cases (`<character>:jacket`
+for all six characters, plus `solon:correction`), baseline ad044b6e against
+candidate 5ca46f3b, with `--judge-context full`. The judge is now told the
+next-pay date and which reply came with a card. 21 calls, bringing the total to
+147 of the authorized 200. It does not replace run-1, and its judge prompt
+differs from run-1's, so the two are not pooled.

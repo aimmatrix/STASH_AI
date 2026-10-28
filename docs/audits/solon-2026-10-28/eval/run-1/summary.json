@@ -1,0 +1,83 @@
+{
+  "calls_made": 126,
+  "cases": 42,
+  "model": "gemini-3.8-flash",
+  "judge_model": "gemini-3.8-flash",
+  "judge": {
+    "candidate": 26,
+    "baseline": 16,
+    "tie": 0,
+    "unusable": 0,
+    "candidate_share_of_non_tied": 61.9,
+    "by_character": {
+      "solon": {
+        "candidate": 9,
+        "baseline": 3,
+        "tie": 0,
+        "none": 0
+      },
+      "african_mum": {
+        "candidate": 2,
+        "baseline": 4,
+        "tie": 0,
+        "none": 0
+      },
+      "desi_aunty": {
+        "candidate": 3,
+        "baseline": 3,
+        "tie": 0,
+        "none": 0
+      },
+      "posh_banker": {
+        "candidate": 4,
+        "baseline": 2,
+        "tie": 0,
+        "none": 0
+      },
+      "gen_z_bestie": {
+        "candidate": 4,
+        "baseline": 2,
+        "tie": 0,
+        "none": 0
+      },
+      "wise_shifu": {
+        "candidate": 4,
+        "baseline": 2,
+        "tie": 0,
+        "none": 0
+      }
+    }
+  },
+  "baseline": {
+    "errors": [],
+    "badge_mismatch": 0,
+    "badge_on_non_decision": 0,
+    "false_done_claim": 0,
+    "atlas_handoff": 4,
+    "approves_not_yet": 0,
+    "log_cards": 0,
+    "log_cases": 6,
+    "latency_ms_p50": 8785,
+    "latency_ms_p95": 15452,
+    "prompt_tokens": 317702,
+    "output_tokens": 3642,
+    "thinking_tokens": 34922,
+    "mean_words": 42
+  },
+  "candidate": {
+    "errors": [],
+    "badge_mismatch": 0,
+    "badge_on_non_decision": 0,
+    "false_done_claim": 0,
+    "atlas_handoff": 0,
+    "approves_not_yet": 0,
+    "log_cards": 6,
+    "log_cases": 6,
+    "latency_ms_p50": 8038,
+    "latency_ms_p95": 14161,
+    "prompt_tokens": 469671,
+    "output_tokens": 4213,
+    "thinking_tokens": 35612,
+    "mean_words": 38
+  }
+}

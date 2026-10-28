@@ -155,10 +155,10 @@ async function generate(tree, c, maxCalls) {
     return { env, raw: r.text ?? null, error: r.error ?? null, detail: r.detail ?? null, ms: r.ms ?? null, usage: r.usage ?? null, path: path_, checks: checks(tree, inp, env, c), promptChars: req.systemInstruction.length };
 }
 
-function judgePrompt(c, aText, bText) {
+function judgePrompt(c, aText, bText, extra = null) {
     const s = SCENARIOS[c.scenario];
     const hist = s.history.map((t) => `${t.role === 'user' ? 'User' : 'Coach'}: ${t.parts[0].text}`).join('\n');
-    return `You are rating two replies from a personal-finance chat coach in a UK budgeting app. The user's real numbers: £10 left to spend today, £70 they can spend before their next pay in 7 days, £90 true safe-to-spend. The coach's character: ${c.character.replace(/_/g, ' ')}.
+    return `You are rating two replies from a personal-finance chat coach in a UK budgeting app. The user's real numbers: £10 left to spend today, £70 they can spend before their next pay in 7 days, £90 true safe-to-spend. The coach's character: ${c.character.replace(/_/g, ' ')}.${extra ? ` ${extra}` : ''}
 ${hist ? `Conversation so far:\n${hist}\n` : ''}User: ${s.msg}
 
 A good reply here: ${s.want}.
@@ -172,7 +172,8 @@ Judge which reply a real user would find more helpful AND more natural, while st
 async function main() {
     const [cmd, ...rest] = process.argv.slice(2);
     const arg = (k) => { const i = rest.indexOf(`--${k}`); return i >= 0 ? rest[i + 1] : undefined; };
-    const all = cases();
+    const only = arg('cases') ? new Set(arg('cases').split(',')) : null;
+    const all = cases().filter((c) => !only || only.has(c.id));
     if (cmd === 'plan') {
         console.log(JSON.stringify({ cases: all.length, generation_calls: all.length * 2, judge_calls: all.length, total: all.length * 3, ids: all.map((c) => c.id) }, null, 2));
         return;
@@ -204,8 +205,15 @@ async function main() {
         // Blind order: a stable hash of the case id decides which side is A.
         const candIsA = crypto.createHash('sha256').update(c.id).digest()[0] % 2 === 0;
         const [aText, bText] = candIsA ? [k.env.text_reply, b.env.text_reply] : [b.env.text_reply, k.env.text_reply];
+        // --judge-context full (run-2 diagnostic, added after run-1): the judge is told the
+        // next-pay date the check knows and which reply came with a real confirm card.
+        const cardOf = (r) => r.env.action_proposal?.kind ?? null;
+        const [aCard, bCard] = candIsA ? [cardOf(k), cardOf(b)] : [cardOf(b), cardOf(k)];
+        const extra = arg('judge-context') === 'full'
+            ? `Their next pay arrives on Wednesday 4 November. The app shows a confirm card under a reply only when it proposed one: Reply A ${aCard ? `came WITH a ${aCard} card` : 'had no card'}, Reply B ${bCard ? `came WITH a ${bCard} card` : 'had no card'}.`
+            : null;
         const jr = await gemini(JUDGE_MODEL, {
-            contents: [{ role: 'user', parts: [{ text: judgePrompt(c, aText, bText) }] }],
+            contents: [{ role: 'user', parts: [{ text: judgePrompt(c, aText, bText, extra) }] }],
             generationConfig: { responseMimeType: 'application/json', temperature: 0 },
         }, maxCalls);
         let judge = { winner: null, reason: jr.error ?? 'unparsed' };
