@@ -2879,11 +2879,12 @@ export default function Chat() {
                         // A purchase already made (Solon flag) is never offered an
                         // affordability card; the reply suppressor below backs this up.
                         affordability: affordabilityAllowedForIntent(turnIntentId),
-                        memory: persona === 'atlas' && !roastTurn
+                        // Solon reads memory too (read-only on the server); focus is Atlas's.
+                        memory: !roastTurn
                             ? {
                                 turnRef: memoryTurnRefs.current.refFor(userMessage, convId),
                                 conversationId: convId,
-                                focusMemoryId: focusMemoryIdRef.current,
+                                focusMemoryId: persona === 'atlas' ? focusMemoryIdRef.current : null,
                             }
                             : undefined,
                     },

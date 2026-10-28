@@ -87,7 +87,7 @@ import { resolveGroundedLinks } from '../_shared/grounding.ts';
 import { parseGroupPlanFacts, SHARED_PLAN_RULES, validateGroupPlanReply } from '../_shared/groupPlanReply.ts';
 import { sanitizeCaps } from '../_shared/clientCaps.ts';
 import {
-    attachMemoryToEnvelope, emptyMemoryEnvelope, extractRawMemoryOps, isMemoryEligibleTurn, loadMemoryContext, localDateIso, memoryTelemetry,
+    attachMemoryToEnvelope, emptyMemoryEnvelope, extractRawMemoryOps, isMemoryEligibleTurn, isSolonMemoryReadTurn, loadMemoryContext, localDateIso, memoryTelemetry,
     parseMemoryPayload, runMemoryCapture, sanitizeMemoryOps, type MemoryContext, type MemoryDb, type SanitizedMemoryOps, type SelectedMemory,
 } from '../_shared/atlasMemory.ts';
 import { isMemoryV2Client } from '../_shared/atlasMemory.ts';
@@ -1885,13 +1885,18 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 // declares memory.v1 and sent a well-formed turn ref (the one place
                 // eligibility is decided is isMemoryEligibleTurn). The read starts
                 // now and settles alongside the profile reads below; it never throws.
-                const memoryPayload = isMemoryEligibleTurn({
+                // Solon text may also READ memory on a build that declares the read cap
+                // (isSolonMemoryReadTurn). The write path below runs only when
+                // atlasDerived.memory is set, which is Atlas-only, so a Solon turn never writes.
+                const memoryEligibility = {
                     action,
                     persona,
                     voiceCall: isSolonVoiceCall,
                     roastMode: rawRoastMode === true,
                     caps: declaredCaps,
-                }) ? parseMemoryPayload(payload) : null;
+                };
+                const memoryPayload = isMemoryEligibleTurn(memoryEligibility) || isSolonMemoryReadTurn(memoryEligibility)
+                    ? parseMemoryPayload(payload) : null;
                 // V2 first (docs/atlas-memory/DESIGN-V2.md); null = the V2 schema is not in
                 // the database yet, and the V1 read runs exactly as before.
                 const memoryTurnStartedAt = new Date().toISOString();

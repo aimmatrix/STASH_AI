@@ -54,6 +54,8 @@ describe('caps', () => {
             expect(clientCapsFor({ persona: 'simulator' })).not.toContain(cap);
         }
         expect(clientCapsFor({ persona: 'solon' })).toContain('proposal.add_planned_bill');
+        expect(clientCapsFor({ persona: 'solon' })).toContain('memory.solon_read.v1');
+        expect(clientCapsFor({ persona: 'atlas' })).not.toContain('memory.solon_read.v1');
     });
 });
 
@@ -81,12 +83,13 @@ describe('request payload', () => {
         for (const key of MEMORY_KEYS) expect(payload()).not.toHaveProperty(key);
     });
 
-    it('a Solon text turn sends no memory fields and no memory cap', async () => {
+    it('a Solon text turn sends the turn ref for a READ, with the read cap and never the write caps (28 Oct)', async () => {
         await getAtlasResponse([], CONTEXT, 'Should I buy it?', 'solon', { memory: MEMORY });
-        for (const key of MEMORY_KEYS) expect(payload()).not.toHaveProperty(key);
+        expect(payload().memory_turn_ref).toBe('turn-ref-12345678');
+        expect(payload().conversation_id).toBe(CONV);
+        expect(payload().client_caps).toContain('memory.solon_read.v1');
         expect(payload().client_caps).not.toContain('memory.v1');
         expect(payload().client_caps).not.toContain('memory.v2');
-        expect(JSON.stringify(payload())).not.toContain(CONV);
     });
 
     it('a voice turn sends no memory fields and no caps at all', async () => {

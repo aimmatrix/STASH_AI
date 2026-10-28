@@ -40,6 +40,13 @@ export const MEMORY_CAP = 'memory.v1';
  */
 export const MEMORY_V2_CAP = 'memory.v2';
 
+/**
+ * Solon text chat may READ the user's saved memories (never write, change or
+ * forget them). Declared only by a build that ships it, so it is off for every
+ * build released before it (owner decision, 28 Oct 2026).
+ */
+export const SOLON_MEMORY_READ_CAP = 'memory.solon_read.v1';
+
 export const PROPOSAL_KINDS = [...V1_FLOOR_KINDS, ...V1_G3_KINDS, ...V2_KINDS] as const;
 export type ProposalKind = typeof PROPOSAL_KINDS[number];
 
