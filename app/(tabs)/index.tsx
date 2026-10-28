@@ -120,6 +120,7 @@ import { RoastMeModal } from '../../components/RoastMeModal';
 import { CoachStylePrompt } from '../../components/CoachStylePrompt';
 import { ScanGiftPopup } from '../../components/ScanGiftPopup';
 import { SoftUpdatePrompt } from '../../components/SoftUpdatePrompt';
+import { TermsUpdatedNotice } from '../../components/TermsUpdatedNotice';
 import { useScanAccess } from '../../hooks/useScanAccess';
 import {
   ackScanAnnouncement,
@@ -130,6 +131,8 @@ import {
   type ScanAnnouncement,
 } from '../../lib/scanGiftPopup';
 import { getSoftUpdatePrompt, markSoftUpdatePrompted, type SoftUpdatePrompt as SoftUpdateTarget } from '../../lib/softUpdatePrompt';
+import { getTermsNoticeDue, markTermsNoticeSeen } from '../../lib/termsNotice';
+import { LEGAL_URLS } from '../../constants/Legal';
 import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
 import { PlanHomeRow, PlanHomeDateSheet } from '../../components/plan/PlanHomeRow';
 import { usePlanWeek } from '../../hooks/usePlanWeek';
@@ -499,6 +502,10 @@ export default function DashboardScreen() {
   // The ref mirrors the state for the same setTimeout reason as the flags above.
   const [softUpdateVisible, setSoftUpdateVisible] = useState(false);
   const softUpdateVisibleRef = useRef(false);
+  // One-time "We've updated our Terms" notice (components/TermsUpdatedNotice).
+  // The ref mirrors the state for the same setTimeout reason as the flags above.
+  const [termsNoticeVisible, setTermsNoticeVisible] = useState(false);
+  const termsNoticeVisibleRef = useRef(false);
   const scanAccess = useScanAccess();
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
   // Eligible-and-waiting: see `notifPromptPending` in dashboardModalSequence.ts.
@@ -973,6 +980,7 @@ export default function DashboardScreen() {
     planDateSheetVisible: planDateOpen,
     scanGiftVisible,
     softUpdateVisible,
+    termsNoticeVisible,
   }), [
     planDateOpen,
     paywallVisible,
@@ -990,6 +998,7 @@ export default function DashboardScreen() {
     coachPromptVisible,
     scanGiftVisible,
     softUpdateVisible,
+    termsNoticeVisible,
   ]);
 
   const getCurrentDashboardModalState = useCallback(
@@ -1005,6 +1014,7 @@ export default function DashboardScreen() {
       coachPromptVisible: coachPromptVisibleRef.current,
       scanGiftVisible: scanGiftVisibleRef.current,
       softUpdateVisible: softUpdateVisibleRef.current,
+      termsNoticeVisible: termsNoticeVisibleRef.current,
     }),
     [dashboardModalState],
   );
@@ -1733,6 +1743,49 @@ export default function DashboardScreen() {
     closeSoftUpdate();
     if (url) Linking.openURL(url).catch(() => {});
   }, [closeSoftUpdate]);
+
+  // One-time "We've updated our Terms" notice. Waits behind every blocking surface and
+  // behind the free-Pro start notice (holdUpsells), which is what the change is about.
+  // Stamped per account when it SHOWS; lib/termsNotice.ts decides who.
+  const termsNoticeAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (!user?.id || !data || !isFocused || termsNoticeAttemptedRef.current) return;
+    if (holdUpsells) return;
+    const userId = user.id;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    (async () => {
+      try {
+        if (deferSecondaryPrompts()) return; // retry on a later render
+        const due = await getTermsNoticeDue(userId, user?.created_at);
+        if (!due || cancelled) return;
+        timer = setTimeout(() => {
+          if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
+          if (deferSecondaryPrompts()) return;
+          termsNoticeAttemptedRef.current = true;
+          void markTermsNoticeSeen(userId);
+          termsNoticeVisibleRef.current = true;
+          setTermsNoticeVisible(true);
+        }, 1500);
+      } catch {
+        // ignore: a failure just means no notice this session
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [user?.id, user?.created_at, data, isFocused, holdUpsells, deferSecondaryPrompts]);
+
+  const closeTermsNotice = useCallback(() => {
+    termsNoticeVisibleRef.current = false;
+    setTermsNoticeVisible(false);
+  }, []);
+
+  const handleReadTerms = useCallback(() => {
+    closeTermsNotice();
+    Linking.openURL(LEGAL_URLS.terms).catch(() => {});
+  }, [closeTermsNotice]);
 
   const closeCoachPrompt = useCallback(() => {
     coachPromptVisibleRef.current = false;
@@ -4381,6 +4434,13 @@ export default function DashboardScreen() {
             visible={softUpdateVisible}
             onUpdate={handleSoftUpdateGo}
             onDismiss={closeSoftUpdate}
+          />
+
+          {/* Once per Terms change: "We've updated our Terms" */}
+          <TermsUpdatedNotice
+            visible={termsNoticeVisible}
+            onReadTerms={handleReadTerms}
+            onDismiss={closeTermsNotice}
           />
 
           {/* "Why this number" — in-tree overlay at the screen root (see

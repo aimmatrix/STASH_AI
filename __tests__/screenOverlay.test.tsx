@@ -91,6 +91,8 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         'components/ScanGiftPopup.tsx',
         // Added 2026-10-10: the once-per-release "new version is ready" prompt, auto-presented from Home.
         'components/SoftUpdatePrompt.tsx',
+        // Added 2026-10-28: the one-time "We've updated our Terms" notice, auto-presented from Home.
+        'components/TermsUpdatedNotice.tsx',
         // Added 2026-10-08: the one-time Atlas memory opt-in, auto-presented in the Atlas chat.
         'components/chat/AtlasMemoryPrompt.tsx',
         'components/FeatureTourModal.tsx',

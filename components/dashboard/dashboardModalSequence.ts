@@ -64,6 +64,11 @@ export interface DashboardModalBlockingState {
      * flags above. Last in line: it is scheduled only when nothing else is up.
      */
     softUpdateVisible?: boolean;
+    /**
+     * The one-time "We've updated our Terms" notice (components/TermsUpdatedNotice).
+     * OPTIONAL for the same back-compat reason as the flags above.
+     */
+    termsNoticeVisible?: boolean;
 }
 
 /** True when any blocking overlay can capture focus above the dashboard. */
@@ -85,7 +90,8 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
         state.coachPromptVisible === true ||
         state.planDateSheetVisible === true ||
         state.scanGiftVisible === true ||
-        state.softUpdateVisible === true
+        state.softUpdateVisible === true ||
+        state.termsNoticeVisible === true
     );
 }
 
