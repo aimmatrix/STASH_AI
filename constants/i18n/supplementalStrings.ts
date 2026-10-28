@@ -3370,6 +3370,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Try a different name or username.": "جرّب اسمًا آخر أو اسم مستخدم آخر.",
     "Wants to be friends": "يريد أن يكون صديقك",
     "You owe {amount}": "أنت مدين بمبلغ {amount}",
+    // Dashboard customise + weekly-left copy, moved from the deleted family module (28 Oct 2026).
+    "Fixed on the dashboard": "ثابت في لوحة المعلومات",
+    "These sit in their own spot and never move. Hide what you don’t use.": "هذه العناصر لها مكان ثابت ولا تتحرك. أخفِ ما لا تستخدمه.",
+    "{amount} left this week": "متبقٍ {amount} هذا الأسبوع",
   },
   "de": {
     // Shared sources that lived in the deleted summer, credit-health and giveaway modules
@@ -6738,6 +6742,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Try a different name or username.": "Versuche einen anderen Namen oder Nutzernamen.",
     "Wants to be friends": "Möchte befreundet sein",
     "You owe {amount}": "Du schuldest {amount}",
+    // Dashboard customise + weekly-left copy, moved from the deleted family module (28 Oct 2026).
+    "Fixed on the dashboard": "Fest im Dashboard",
+    "These sit in their own spot and never move. Hide what you don’t use.": "Diese haben einen festen Platz und wandern nie. Blende aus, was du nicht nutzt.",
+    "{amount} left this week": "{amount} übrig diese Woche",
   },
   "fr": {
     // Shared sources that lived in the deleted summer, credit-health and giveaway modules
@@ -10107,6 +10115,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Try a different name or username.": "Essaie un autre nom ou nom d'utilisateur.",
     "Wants to be friends": "Veut devenir ton ami",
     "You owe {amount}": "Tu dois {amount}",
+    // Dashboard customise + weekly-left copy, moved from the deleted family module (28 Oct 2026).
+    "Fixed on the dashboard": "Fixe sur le tableau de bord",
+    "These sit in their own spot and never move. Hide what you don’t use.": "Ces éléments ont une place fixe et ne bougent jamais. Masque ce que tu n'utilises pas.",
+    "{amount} left this week": "{amount} restant cette semaine",
   },
   "es": {
     // Shared sources that lived in the deleted summer, credit-health and giveaway modules
@@ -13476,6 +13488,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Try a different name or username.": "Prueba otro nombre o nombre de usuario.",
     "Wants to be friends": "Quiere ser tu amigo",
     "You owe {amount}": "Debes {amount}",
+    // Dashboard customise + weekly-left copy, moved from the deleted family module (28 Oct 2026).
+    "Fixed on the dashboard": "Fijo en el panel",
+    "These sit in their own spot and never move. Hide what you don’t use.": "Estos tienen un sitio fijo y nunca se mueven. Oculta lo que no uses.",
+    "{amount} left this week": "{amount} restante esta semana",
   },
   "it": {
     // Shared sources that lived in the deleted summer, credit-health and giveaway modules
@@ -16844,6 +16860,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Try a different name or username.": "Prova un altro nome o username.",
     "Wants to be friends": "Vuole essere tuo amico",
     "You owe {amount}": "Devi {amount}",
+    // Dashboard customise + weekly-left copy, moved from the deleted family module (28 Oct 2026).
+    "Fixed on the dashboard": "Fisso nella dashboard",
+    "These sit in their own spot and never move. Hide what you don’t use.": "Questi hanno un posto fisso e non si spostano mai. Nascondi ciò che non usi.",
+    "{amount} left this week": "{amount} rimasti questa settimana",
   },
   "nl": {
     // Shared sources that lived in the deleted summer, credit-health and giveaway modules
@@ -20213,6 +20233,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Try a different name or username.": "Probeer een andere naam of gebruikersnaam.",
     "Wants to be friends": "Wil met jou bevriend zijn",
     "You owe {amount}": "Je moet {amount} betalen",
+    // Dashboard customise + weekly-left copy, moved from the deleted family module (28 Oct 2026).
+    "Fixed on the dashboard": "Vast op het dashboard",
+    "These sit in their own spot and never move. Hide what you don’t use.": "Deze hebben een vaste plek en verschuiven nooit. Verberg wat je niet gebruikt.",
+    "{amount} left this week": "{amount} over deze week",
   },
   "tr": {
     // Shared sources that lived in the deleted summer, credit-health and giveaway modules
@@ -23582,5 +23606,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Try a different name or username.": "Farklı bir ad veya kullanıcı adı dene.",
     "Wants to be friends": "Arkadaş olmak istiyor",
     "You owe {amount}": "{amount} borcun var",
+    // Dashboard customise + weekly-left copy, moved from the deleted family module (28 Oct 2026).
+    "Fixed on the dashboard": "Panoda sabit",
+    "These sit in their own spot and never move. Hide what you don’t use.": "Bunlar sabit bir yerde durur, asla taşınmaz. Kullanmadıklarını gizle.",
+    "{amount} left this week": "Bu hafta {amount} kaldı",
   }
 };

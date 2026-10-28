@@ -7,7 +7,6 @@
  * Added 2026-06-23 (Feature F: Aggregation-to-Action).
  *
  * Route mapping (verified via grep of existing router.push calls in app/):
- *  open_auto_save          → /auto-save            (app/(tabs)/profile.tsx)
  *  open_subscriptions      → /obligations          (NO /subscriptions route exists;
  *                                                   /obligations is the recurring-
  *                                                   payment list confirmed in
@@ -45,10 +44,6 @@ export function useInsightAction(): (action: InsightAction, source?: string) => 
       }
 
       switch (action.type) {
-        case 'open_auto_save':
-          router.push('/auto-save' as any);
-          break;
-
         case 'open_subscriptions':
           // No /subscriptions route exists in this app.
           // /obligations is the verified recurring-payment list screen.

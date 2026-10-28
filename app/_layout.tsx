@@ -51,7 +51,6 @@ import { PlanDaySheet } from '../components/PlanDaySheet';
 import { ComebackSheet } from '../components/ComebackSheet';
 import { BalanceCheckInModal } from '../components/BalanceCheckInModal';
 import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
-import { RoundupToast } from '../components/RoundupToast';
 import { scheduleAppRatingNotification, scheduleWeeklySummaryNotification } from '../lib/notificationService';
 import { runEnvCheck } from '../lib/envCheck';
 import {
@@ -196,15 +195,9 @@ type NotificationData =
   | { type: 'promo_expiry'; phase: 't3' | 't1' }
   | { type: 'personality_drift'; drift_id: string; aspect: string }
   | { type: 'atlas_checkin'; checkin_id: string; target?: string }
-  // Family Monitoring: consent events from notify-chore (which also carry
-  // `event`) and spending-limit alerts from notify-family-limits.
-  | { type: 'family_monitor'; link_id?: string; event?: string }
-  // Family links from notify-chore: 'link_requested' (a friend asked to add
-  // you as family) and 'joined'. Both open the hub, which owns accept/decline.
-  | { type: 'family_link'; link_id?: string; event?: string }
-  // Family chores from notify-chore: assigned/submitted/approved/declined/
-  // requested/gift/cancelled, carrying the chore id.
-  | { type: 'family_chore'; chore_id?: string; event?: string };
+  // Family was retired on 28 Oct 2026. Pushes still queued by the server
+  // functions (until they are deleted) open Home instead of a dead route.
+  | { type: 'family_monitor' | 'family_link' | 'family_chore'; link_id?: string; chore_id?: string; event?: string };
 
 function isNotificationData(value: unknown): value is NotificationData {
   if (!value || typeof value !== 'object') return false;
@@ -490,41 +483,10 @@ function handleTypedNotificationTap(data: unknown): Promise<string> | void {
     }
     return;
   }
-  if (data.type === 'family_monitor') {
-    // Monitoring ask / accept / decline / stop, and the spending-limit alerts
-    // → the link's monitoring screen, which renders each side its own half.
-    // Without a link_id there is nothing to open, so fall back to the hub.
-    const linkId = typeof (data as { link_id?: unknown }).link_id === 'string'
-      ? (data as { link_id: string }).link_id
-      : '';
-    const target = linkId ? `/family/monitor/${linkId}` : '/family';
+  if (data.type === 'family_monitor' || data.type === 'family_link' || data.type === 'family_chore') {
     try {
-      router.push(target as Href);
-    } catch {
-      try { Linking.openURL(`stashai://${target}`).catch(() => {}); } catch {}
-    }
-    return;
-  }
-  if (data.type === 'family_link') {
-    // The request itself lives on the hub (both the accept/decline card and
-    // the "waiting for X" one), so there is nothing per-link to deep-link to.
-    try {
-      router.push('/family' as Href);
-    } catch {
-      try { Linking.openURL('stashai:///family').catch(() => {}); } catch {}
-    }
-    return;
-  }
-  if (data.type === 'family_chore') {
-    const choreId = typeof (data as { chore_id?: unknown }).chore_id === 'string'
-      ? (data as { chore_id: string }).chore_id
-      : '';
-    const target = choreId ? `/family/chore/${choreId}` : '/family';
-    try {
-      router.push(target as Href);
-    } catch {
-      try { Linking.openURL(`stashai://${target}`).catch(() => {}); } catch {}
-    }
+      router.push('/(tabs)' as Href);
+    } catch {}
     return;
   }
   if (data.type === 'atlas_checkin' && typeof (data as { checkin_id?: unknown }).checkin_id === 'string') {
@@ -1059,7 +1021,6 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="net-worth" />
       <Stack.Screen name="money-personality" />
       <Stack.Screen name="runway" />
-      <Stack.Screen name="family" options={{ headerShown: false }} />
       <Stack.Screen name="debts" />
       <Stack.Screen name="quick-expense" />
       <Stack.Screen name="log-today" options={{ headerShown: false }} />
@@ -1115,7 +1076,6 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         balanceCheckInSource={balanceCheckInSource}
         onCloseBalanceCheckIn={() => setBalanceCheckInSource(null)}
       />
-      <RoundupToast />
       <ExpenseLoggedToast />
       <FeedbackPromptHost />
       {/* An invite share with no username asks for one here (D17 moved the

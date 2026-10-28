@@ -34,7 +34,6 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 jest.mock('@react-native-community/netinfo', () => ({ __esModule: true, default: { addEventListener: jest.fn(() => jest.fn()) } }));
 jest.mock('../lib/posthog', () => ({ posthog: { capture: jest.fn() } }));
-jest.mock('../lib/roundupSweep', () => ({ __esModule: true, maybeSweepRoundup: jest.fn(() => Promise.resolve(null)) }));
 
 
 const stretch: SafeToSpendProfile = { pay_frequency: 'ondemand', monthly_income: 0, stretch_horizon_days: 10 };

@@ -29,7 +29,6 @@ import { AccessFindingCard } from '../../components/access/AccessFindingCard';
 import { useAccess } from '../../context/accessValue';
 import { isAccessRecapOpen, isPilotPhase } from '../../lib/access/accessPolicy';
 import { UpdateAvailableBanner } from '../../components/UpdateAvailableBanner';
-import { FamilyHubCard } from '../../components/FamilyHubCard';
 import { AddCashModal } from '../../components/AddCashModal';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
 import { useFeatureNudge } from '../../hooks/useFeatureNudge';
@@ -3897,21 +3896,6 @@ export default function DashboardScreen() {
                 </Pressable>
               </ScrollView>
             </View>
-
-            {/* Family — the single family entry (chores/requests + parent-side
-                monitoring), pinned directly under the section header. Family is
-                optional, so it is a real dashboard widget ('family', pinned in
-                lib/dashboardWidgets.ts): hidden from its own X, never reordered.
-                It also self-gates — users with no family links, and any client
-                that can't reach the family tables, get nothing. */}
-
-            {/* Family is UNPROVEN (nav-hidden, routes live — lib/featureGates) and retired from the
-                widget registry, so the card doesn't render while the flag is
-                off. Nothing is deleted: flip areOffThesisFeaturesEnabled() and
-                it comes back. */}
-            {!editMode && isFeatureInNav('family') && !dashboardLayout.isHidden('family') && (
-              <FamilyHubCard onHide={() => dashboardLayout.setHidden('family', true)} />
-            )}
 
             {/* Debt summary — auto-updates from useDashboardData. Renders
                 when the user tracks at least one debt OR is overdrawn (an

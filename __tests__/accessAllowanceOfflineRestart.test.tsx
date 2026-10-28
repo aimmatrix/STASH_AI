@@ -23,7 +23,6 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 jest.mock('uuid', () => ({ v4: () => 'uuid-1' }));
 jest.mock('@react-native-community/netinfo', () => ({ __esModule: true, default: { addEventListener: jest.fn(() => jest.fn()) } }));
 jest.mock('../lib/posthog', () => ({ posthog: { capture: jest.fn() } }));
-jest.mock('../lib/roundupSweep', () => ({ __esModule: true, maybeSweepRoundup: jest.fn(async () => null) }));
 const mockRpc = jest.fn();
 jest.mock('../lib/supabase', () => ({
     supabase: {

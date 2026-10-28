@@ -46,7 +46,6 @@ const mockCanCreatePot = jest.fn();
 const mockGetManualWalletBalance = jest.fn();
 const mockMoveMoneyToPot = jest.fn();
 const mockSaveToGoal = jest.fn();
-const mockMaybeSweepRoundup = jest.fn();
 const mockTransactionLogged = jest.fn();
 const mockPotCreated = jest.fn();
 
@@ -111,10 +110,6 @@ jest.mock('../lib/wallet', () => ({
 
 jest.mock('../hooks/useGoalWithdrawals', () => ({
     useGoalWithdrawals: () => ({ saveToGoal: (...a: unknown[]) => mockSaveToGoal(...a) }),
-}));
-
-jest.mock('../lib/roundupSweep', () => ({
-    maybeSweepRoundup: (...a: unknown[]) => mockMaybeSweepRoundup(...a),
 }));
 
 // `track`: where the expense journey's events land (lib/analytics is required lazily by the tracker).

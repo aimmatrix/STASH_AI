@@ -33,7 +33,6 @@ jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn() }));
 jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: jest.fn() }));
 jest.mock('../lib/cache/persistentCache', () => ({ buildKey: jest.fn(), invalidate: jest.fn() }));
 jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn() }));
-jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundupBatch: jest.fn() }));
 jest.mock('../lib/wallet', () => ({ getManualWalletBalance: jest.fn() }));
 
 import * as FileSystem from 'expo-file-system/legacy';

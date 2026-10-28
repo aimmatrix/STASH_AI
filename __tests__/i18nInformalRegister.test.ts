@@ -31,8 +31,6 @@ const FR_ALLOWED: Record<string, string> = {
     'Invite a friend, both get Pro': 'plural: "pour vous deux"',
     'Student? Invite friends and you each get STASH Pro free — built for getting money-smart early.': 'plural: the user and the friend each get Pro',
     'You are already friends.': 'plural: the two of you',
-    'You are already family.': 'plural: the two of you',
-    'There is already a pending family request between you.': 'plural: "entre vous", the two of you',
     'Profile > Invite friends shows your code and a share button. When a friend joins with it you each get free Pro time.': 'plural: the user and the friend each get Pro',
 };
 
@@ -51,12 +49,6 @@ const DE_ALLOWED: Record<string, string> = {
     "They'd see your weekly and monthly totals and which categories you spend in — never your individual transactions. You can stop any time.": '"Sie": they (the other person)',
     "They'll see this limit on their side.": '"Sie": they (the other person)',
     'You are already friends.': '"Ihr": the two of you (informal plural)',
-    'They can set spending limits for me': '"Sie": they (the other person)',
-    "They'd see weekly totals and categories — never individual transactions.": '"Sie": they (the other person)',
-    'They choose whether to share their spending summary with you.': '"Sie": they (the other person)',
-    'You are already family.': '"Ihr": the two of you (informal plural)',
-    "They're happy for you to set spending limits for them.": '"Sie": they (the other person)',
-    'They are asking to set spending limits for you — you choose after accepting.': '"Sie": they (the other person)',
     "They're in your Photos 'Screenshots' album": '"Sie": they (the screenshots)',
     'transactions from this statement. Adding them fills in your Recent Activity so the app reflects how you actually spent.': '"Sie": them (the transactions)',
     't:challenge_new_invite_hint': '"Sie": they (the other person)',
@@ -83,8 +75,6 @@ const TR_ALLOWED: Record<string, string> = {
     'Student? Invite friends and you each get STASH Pro free — built for getting money-smart early.': 'plural verb: "sen de onlar da" is the subject',
     'You are already friends.': 'plural: the two of you',
     'Friends!': 'plural: the two of you',
-    'You are already family.': 'plural: the two of you',
-    'There is already a pending family request between you.': 'plural: "aranızda", between the two of you',
     'Profile > Invite friends shows your code and a share button. When a friend joins with it you each get free Pro time.': 'plural: the user and the friend each get Pro',
 };
 

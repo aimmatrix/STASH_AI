@@ -218,24 +218,6 @@ const BLOCKS: Record<string, Block> = {
             'See which debt to pay off first',
         ],
     },
-    familyChores: {
-        id: 'familyChores',
-        headline: 'Running family chores is part of Pro.',
-        benefits: [
-            'Set paid chores for your family',
-            'Approve chores and send the reward',
-            'Joining a family and doing chores stays free',
-        ],
-    },
-    familyMonitoring: {
-        id: 'familyMonitoring',
-        headline: 'Family monitoring is part of Pro.',
-        benefits: [
-            "See a linked family member's spending totals and categories",
-            'Set spending limits with alerts',
-            'Only with their agreement, and never single transactions',
-        ],
-    },
     moneyPersonality: {
         id: 'moneyPersonality',
         headline: 'Your Money Profile is part of Pro.',
@@ -279,8 +261,6 @@ const TRIGGER_BLOCK: Record<string, keyof typeof BLOCKS> = {
     bank_linking: 'bankLinking',
     banking: 'bankLinking',
     debtPlanner: 'debtPlanner',
-    familyChores: 'familyChores',
-    familyMonitoring: 'familyMonitoring',
     moneyPersonality: 'moneyPersonality',
 };
 

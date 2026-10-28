@@ -32,13 +32,9 @@ export const OFF_THESIS_FEATURES = [
 export type OffThesisFeature = (typeof OFF_THESIS_FEATURES)[number];
 
 export const UNPROVEN_FEATURES = [
-    // family carries live money (requests, chore rewards) — nav-hidden only,
-    // routes + pushes stay live so nothing is stranded.
-    'family',
     'splitBill',
     'pots',
     'moneyPersonality',
-    'autoSave',
     'getMoney',
 ] as const;
 export type UnprovenFeature = (typeof UNPROVEN_FEATURES)[number];

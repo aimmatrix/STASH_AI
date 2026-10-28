@@ -128,7 +128,6 @@ import { readCapturedReceiptImages, scanReceipt } from '../../lib/receiptScan';
 import { useStashCamera } from '../../components/StashCamera';
 import { AFFILIATE_DISCLOSURE, buildProductUrl, wrapAffiliate } from '../../lib/affiliate';
 import { formatIsolatedAmount } from '../../lib/currencyBidi';
-import { maybeSweepRoundup } from '../../lib/roundupSweep';
 import { makeKeyedSingleFlight } from '../../lib/singleFlight';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../../lib/txnIdempotency';
 import { currencyCodeField, resolveWalletCurrency } from '../../lib/walletCurrency';
@@ -2034,8 +2033,6 @@ export default function Chat() {
             }
             if (error) throw error;
             try { Analytics.transactionLogged({ category: 'Shopping', amount: result.price, currency: context?.currencySymbol ?? '£' }); } catch { /* best-effort */ }
-            // Round-up sweep — this is a real discretionary expense surface too.
-            void maybeSweepRoundup(user.id, result.price, 'Shopping');
             // Before the context refresh: if that throws, the row still landed.
             emitDashboardInvalidate('atlas-planned-expense');
             await fetchContext();

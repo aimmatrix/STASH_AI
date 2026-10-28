@@ -21,7 +21,6 @@ jest.mock('@react-native-community/netinfo', () => ({
     default: { addEventListener: jest.fn(), fetch: jest.fn() },
 }));
 jest.mock('../lib/posthog', () => ({ posthog: { capture: jest.fn() } }));
-jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn() }));
 
 const USER = 'user-1';
 const txn = (localId: string): OfflineTransaction => ({

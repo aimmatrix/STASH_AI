@@ -1026,7 +1026,6 @@ export default function Profile() {
                     <Row ph-label="profile.obligations" label="Bills & obligations" onPress={() => router.push('/obligations')} />
                     <Row label="Debts & overdraft" onPress={() => router.push('/debts' as any)} testID="profile-row-debts" />
                     <Row ph-label="profile.rules" label="Categorisation rules" onPress={() => router.push('/transaction-rules')} />
-                    {isFeatureInNav('autoSave') ? <Row ph-label="profile.auto-save" label="Auto-save & round-ups" onPress={() => router.push('/auto-save' as any)} /> : null}
                     {/* A pilot member has two export rows with opposite gates: the free CSV of their records (Stash Pro card
                         above) and this Pro PDF report. Naming the Pro one says which is which (F12). */}
                     <Row ph-label="profile.export" label={pilotMember ? 'PDF report (Pro)' : 'Export transactions'} onPress={handleExport} accessibilityLabel="Export transactions as PDF" last />

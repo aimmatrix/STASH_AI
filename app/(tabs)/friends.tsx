@@ -64,7 +64,6 @@ import {
     type FriendSheetBalance,
 } from '../../components/friends/FriendActionSheet';
 import { ShareGoalSheet, type ShareGoalSheetRef } from '../../components/friends/ShareGoalSheet';
-import { AddFamilySheet, type AddFamilySheetRef } from '../../components/friends/AddFamilySheet';
 import { isFeatureInNav } from '../../lib/featureGates';
 import { friendsRemoveDialogCopy, useFriendsCopy } from '../../components/friends/friendsCopy';
 import { F, SPACING } from '../../components/friends/friendsTokens';
@@ -110,7 +109,6 @@ export default function FriendsScreen() {
 
     const actionSheet = useRef<FriendActionSheetRef>(null);
     const shareGoalSheet = useRef<ShareGoalSheetRef>(null);
-    const addFamilySheet = useRef<AddFamilySheetRef>(null);
 
     const hasFriends = data.friends.length > 0;
     // Both are only worth deriving while there are friends to annotate.
@@ -383,13 +381,10 @@ export default function FriendsScreen() {
                 onBalanceAction={sheetBalance ? handleBalanceAction : null}
                 onShareGoal={(friend) => shareGoalSheet.current?.open(friend)}
                 onSplitBill={isFeatureInNav('splitBill') ? handleSplitBill : null}
-                onAddFamily={isFeatureInNav('family') ? (friend) => addFamilySheet.current?.open(friend) : null}
                 onRemove={setPendingRemoval}
             />
 
             <ShareGoalSheet ref={shareGoalSheet} copy={c.shareGoal} onResult={showToast} />
-
-            <AddFamilySheet ref={addFamilySheet} copy={c.addFamily} onResult={showToast} />
 
             <RemoveFriendDialog
                 visible={pendingRemoval !== null}

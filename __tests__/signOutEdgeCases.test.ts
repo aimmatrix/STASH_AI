@@ -17,7 +17,6 @@ jest.mock('@react-native-community/netinfo', () => ({
 }));
 jest.mock('../lib/posthog', () => ({ posthog: { capture: jest.fn() } }));
 jest.mock('../lib/analytics', () => ({ track: jest.fn() }));
-jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn() }));
 
 const USER = 'user-1';
 const OTHER = 'user-2';

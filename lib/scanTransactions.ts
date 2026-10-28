@@ -22,7 +22,6 @@ import { registerAdmittedWrites } from './access/admissionWrites';
 import { emitDashboardInvalidate } from './offlineEvents';
 import { flagDuplicates, parseScanResult, parseScanBalance, scanResponseShape, duplicateFetchSinceISO, SCAN_MAX_ROWS, type ScanBalance, type ScanDirection, type ScannedTransaction } from './scanParsing';
 import { advanceSubscriptionIfMatch } from './subscriptionBilling';
-import { maybeSweepRoundupBatch } from './roundupSweep';
 import { deletePickerCacheCopies } from './pickerCache';
 import { classifyScanGateError, mintScanRequestId, parseFreeScanInfo, type FreeScanInfo } from './scanRequest';
 import { supabase } from './supabase';
@@ -699,9 +698,6 @@ export async function applyScannedTransactions(
         void claimReferrerRewardOnce();
         void invalidate(buildKey(userId, 'cashflow'));
         void invalidate(buildKey(userId, 'spending'));
-        // Round-up sweep across the whole batch — one transfer for the summed
-        // spare change. Runs after the wallet settles above; best-effort.
-        void maybeSweepRoundupBatch(userId, sweptExpenses);
         // Nudge next_billing_date forward for any merchant that matches a
         // tracked subscription — fire-and-forget. Skip merchants already handled
         // by the post-scan reconcile flow (they were set to the right cycle).

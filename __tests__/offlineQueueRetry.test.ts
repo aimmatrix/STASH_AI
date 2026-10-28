@@ -46,11 +46,6 @@ jest.mock('@react-native-community/netinfo', () => ({
 jest.mock('../lib/posthog', () => ({ posthog: { capture: jest.fn() } }));
 // Round-ups reach into supabase/wallet/analytics; the queue only fires them on
 // a successful sync and none of that is under test here.
-jest.mock('../lib/roundupSweep', () => ({
-    __esModule: true,
-    maybeSweepRoundup: jest.fn(() => Promise.resolve(null)),
-}));
-
 import {
     enqueue,
     flushQueue,

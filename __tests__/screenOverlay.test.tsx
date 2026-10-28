@@ -173,7 +173,6 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         'app/(tabs)/profile.tsx',
         'app/assistant/[id].tsx',
         'app/money-plan.tsx',
-        'app/family/chore/[id].tsx',
         'app/shopping-lists/[id].tsx',
     ];
 

@@ -115,7 +115,6 @@ import {
     rememberRecentMerchant,
     type RecentMerchant,
 } from '../lib/recentMerchants';
-import { maybeSweepRoundup } from '../lib/roundupSweep';
 import { useSingleFlight } from '../lib/singleFlight';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../lib/txnIdempotency';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
@@ -1112,8 +1111,6 @@ export function QuickExpenseModal({ visible, onClose, suspended = false }: Quick
             void bumpLoggingStreak(user?.id ?? '').catch(() => {});
             noteExpenseLoggedForReview(user?.id, { suppressAsk: expenseSnapshot.splitAfterSave });
             void claimReferrerRewardOnce();
-            // ── Round-up sweep — shared across all expense surfaces, best-effort ──
-            void maybeSweepRoundup(user.id, amountValue, expenseSnapshot.category);
 
             // Solon evaluation is a side effect — fire-and-forget either way.
             evaluateTransactionForSolon(inserted.id).catch((e) => {

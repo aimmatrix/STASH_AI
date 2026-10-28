@@ -51,7 +51,6 @@ jest.mock('@react-native-community/netinfo', () => ({
     },
 }));
 jest.mock('../lib/posthog', () => ({ posthog: { capture: jest.fn() } }));
-jest.mock('../lib/roundupSweep', () => ({ __esModule: true, maybeSweepRoundup: jest.fn(() => Promise.resolve(null)) }));
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {

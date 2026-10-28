@@ -61,38 +61,16 @@ describe('resolveInsightAction', () => {
     ).toBe('open_subscriptions');
   });
 
-  it('maps round-up / auto-save keyword → open_auto_save', () => {
-    expect(
-      resolveInsightAction({ action: 'Turn on round-ups to save effortlessly' }).type,
-    ).toBe('open_auto_save');
-  });
-
-  // C9 (audit 2026-09-29): a bare `pot\b` matched "spot"/"hotspot" and sent a
-  // spending insight to Auto-save. Both sides of the word are bounded now.
+  // Auto-save was retired on 28 Oct 2026: round-up, pot and payday insights
+  // now hand off to Atlas like every other spending insight.
   it.each([
+    'Turn on round-ups to save effortlessly',
+    'Move it into a pot',
+    'Payday sweep opportunity',
     'Spot the pattern in your takeaway spending',
-    'Your biggest hotspot is Friday night',
-    'A sweet spot for eating out is twice a week',
-    'Potential to save on food',
-    'Depot fees are adding up',
-  ])('"%s" is not an auto-save insight', (text) => {
+  ])('"%s" hands off to Atlas', (text) => {
     expect(resolveInsightAction({ action: text }).type).toBe('ask_atlas');
     expect(resolveInsightAction({ title: text, summary: text }).type).toBe('ask_atlas');
-  });
-
-  it.each([
-    'Move it into a pot',
-    'Add money to your Holiday Pot',
-    'Set up pots for your bills',
-    'Round up to your pot',
-  ])('"%s" is an auto-save insight (a real pot)', (text) => {
-    expect(resolveInsightAction({ action: text }).type).toBe('open_auto_save');
-  });
-
-  it('maps "payday" auto-save pattern → open_auto_save', () => {
-    expect(
-      resolveInsightAction({ title: 'Payday sweep opportunity' }).type,
-    ).toBe('open_auto_save');
   });
 
   // 2026-06-24: goal insights no longer deep-link into /goals — they hand off to Atlas.
@@ -234,7 +212,6 @@ describe('resolveInsightAction', () => {
   it('DEFAULT_ACTION_LABEL covers all InsightActionType values', () => {
     const types: InsightActionType[] = [
       'ask_atlas',
-      'open_auto_save',
       'open_subscriptions',
       'open_audit_subscriptions',
       'open_goals',

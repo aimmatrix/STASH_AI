@@ -113,16 +113,6 @@ export function resolveCancelSaveStep(
         proceedLabel: CANCEL_PROCEED,
       };
 
-    case 'not_using':
-      return {
-        id: 'cancel_not_using_autosave',
-        headline: 'One setup most people missed',
-        body: ['Auto-Save quietly moves spare change toward your goals — it is the feature people say made Stash click. Two taps to switch on.'],
-        fix: { label: 'Try Auto-Save', route: '/auto-save' },
-        offer: null,
-        proceedLabel: CANCEL_PROCEED,
-      };
-
     case 'missing_feature':
       return {
         id: 'cancel_missing_feature_compare',
@@ -194,16 +184,6 @@ function resolveDeleteBase(result: ExitSurveyResult): SaveStepSpec | null {
   switch (result.reasonId) {
     // 'privacy': never argue with (or bribe) a privacy concern.
     // 'found_alternative' / 'other': let them go with their words on record.
-    case 'not_using':
-      return {
-        id: 'delete_not_using_autosave',
-        headline: 'One setup most people missed',
-        body: ['Auto-Save quietly moves spare change toward your goals — it is the feature people say made Stash click. Two taps to switch on.'],
-        fix: { label: 'Try Auto-Save', route: '/auto-save' },
-        offer: null,
-        proceedLabel: DELETE_PROCEED,
-      };
-
     case 'too_complicated':
       return {
         id: 'delete_complicated_atlas',

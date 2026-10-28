@@ -6,7 +6,6 @@ import { cancelDailyCheckInReminder } from './notificationService';
 import { rememberRecentMerchant } from './recentMerchants';
 import { claimReferrerRewardOnce } from './referral';
 import { noteExpenseLoggedForReview } from './reviewMoments';
-import { maybeSweepRoundup } from './roundupSweep';
 import { evaluateTransactionForSolon } from './solonTrigger';
 
 /**
@@ -85,7 +84,6 @@ export function afterExpenseLogged(
     quietly(() => markActivatedOnce('transaction_logged'));
     quietly(() => bumpLoggingStreak(userId));
     quietly(() => claimReferrerRewardOnce());
-    quietly(() => maybeSweepRoundup(userId, expense.amount, expense.category));
     quietly(() => evaluateTransactionForSolon(expense.id));
     quietly(() => cancelDailyCheckInReminder());
     // 10th logged expense = a happy moment worth a review ask (delayed past the Undo toast).

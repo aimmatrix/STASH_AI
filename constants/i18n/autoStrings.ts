@@ -35,7 +35,6 @@ import { BULK_TRANSLATIONS } from './bulkStrings';
 import { SUPPLEMENTAL_TRANSLATIONS } from './supplementalStrings';
 import { DIALOG_TRANSLATIONS } from './dialogStrings';
 import { CHECKIN_TRANSLATIONS } from './checkinStrings';
-import { FAMILY_TRANSLATIONS } from './familyStrings';
 import { STATEMENT_TRANSLATIONS } from './statementStrings';
 import { SPLIT_BILL_TRANSLATIONS } from './splitBillStrings';
 import { SHOPPING_TRANSLATIONS } from './shoppingStrings';
@@ -162,11 +161,6 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // its own module so its copy stays greppable.
     const checkin = CHECKIN_TRANSLATIONS[code];
     if (checkin) Object.assign(table, checkin);
-
-    // 7. Merged Family card + pinned-widget group (components/FamilyHubCard.tsx,
-    // DashboardCustomizeModal) — own module, same reason as the two above.
-    const family = FAMILY_TRANSLATIONS[code];
-    if (family) Object.assign(table, family);
 
     // 8. Screenshot-statement-import copy (components/BankImportScreen.tsx) —
     // own module, same reason as the three above.

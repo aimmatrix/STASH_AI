@@ -16,7 +16,7 @@ import { Alert, TextInput as RNTextInput } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { enqueue } from '../lib/offlineQueue';
-import { maybeSweepRoundup } from '../lib/roundupSweep';
+import { claimReferrerRewardOnce } from '../lib/referral';
 import { rememberWalletCurrency } from '../lib/walletCurrency';
 import { __resetExpenseJourneysForTests } from '../lib/expenseJourney';
 import { getPolicyViolations, resetPolicyViolations } from '../lib/analyticsPolicy';
@@ -103,7 +103,6 @@ jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({
 jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn(async () => {}) }));
 jest.mock('../lib/referral', () => ({ claimReferrerRewardOnce: jest.fn(async () => {}) }));
 jest.mock('../lib/reviewMoments', () => ({ noteExpenseLoggedForReview: jest.fn() }));
-jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn(async () => {}) }));
 jest.mock('../lib/singleFlight', () => ({ useSingleFlight: () => (fn: () => unknown) => fn() }));
 jest.mock('../lib/txnIdempotency', () => ({ isDuplicateTxnInsertError: () => false, txnExternalIdForLocalId: (id: string) => `ext-${id}` }));
 jest.mock('../lib/walletName', () => ({ getWalletDisplayName: () => 'Wallet', useWalletDisplayName: () => null }));
@@ -121,7 +120,7 @@ interface Observed {
     supabase: unknown[][];
     queued: Record<string, unknown>[];
     alerts: unknown[][];
-    roundups: unknown[][];
+    referralClaims: unknown[][];
     closes: number;
 }
 
@@ -169,7 +168,7 @@ async function run(kind: Kind, fault: Fault | null): Promise<Observed> {
         await Promise.resolve();
     });
     await act(async () => { await jest.advanceTimersByTimeAsync(5_000); });
-    if (kind === 'online') await waitFor(() => expect(maybeSweepRoundup).toHaveBeenCalled());
+    if (kind === 'online') await waitFor(() => expect(claimReferrerRewardOnce).toHaveBeenCalled());
     else await waitFor(() => expect(enqueue).toHaveBeenCalled());
     await act(async () => { await jest.advanceTimersByTimeAsync(1_000); });
 
@@ -181,7 +180,7 @@ async function run(kind: Kind, fault: Fault | null): Promise<Observed> {
             return product;
         }),
         alerts: alert.mock.calls,
-        roundups: (maybeSweepRoundup as jest.Mock).mock.calls,
+        referralClaims: (claimReferrerRewardOnce as jest.Mock).mock.calls,
         closes: onClose.mock.calls.length,
     };
     alert.mockRestore();
@@ -210,7 +209,7 @@ describe.each(kinds)('a Quick Expense %s save', (kind) => {
         // The baseline really did the save.
         if (kind === 'online') {
             expect(baseline.supabase).toEqual(expect.arrayContaining([['rpc', 'adjust_wallet_balance', { p_user_id: 'u1', p_delta: -4.5 }]]));
-            expect(baseline.roundups).toEqual([['u1', 4.5, expect.any(String)]]);
+            expect(baseline.referralClaims).toEqual([[]]);
             // Write-ahead: the same save was queued first, so an analytics fault cannot cost the row its durability.
             expect(baseline.queued).toEqual([expect.objectContaining({ localId: 'op-1', amount: -4.5, merchant: 'Greggs' })]);
         } else {

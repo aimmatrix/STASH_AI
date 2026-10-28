@@ -214,12 +214,11 @@ describe('where friends get used', () => {
         expect(mockFriendsUsed).not.toHaveBeenCalled();
     });
 
-    it('groups every screen into split bill, goals, challenges or family', () => {
+    it('groups every screen into split bill, goals or challenges', () => {
         expect(friendsUseArea('split_bill_iou')).toBe('split_bill');
         expect(friendsUseArea('goal_share')).toBe('goals');
         expect(friendsUseArea('goal_create')).toBe('goals');
         expect(friendsUseArea('challenge_invite')).toBe('challenges');
-        expect(friendsUseArea('family_add')).toBe('family');
     });
 
     it('is recorded where things are saved or sent, not on picker taps', () => {
@@ -232,7 +231,6 @@ describe('where friends get used', () => {
             ['components/GoalBottomSheet.tsx', "trackFriendsUsed('goal_create'"],
             ['components/InviteFriendsToGoalSheet.tsx', "trackFriendsUsed('goal_invite'"],
             ['components/friends/ShareGoalSheet.tsx', "trackFriendsUsed('goal_share'"],
-            ['components/friends/AddFamilySheet.tsx', "trackFriendsUsed('family_add'"],
         ];
         for (const [file, call] of commits) {
             expect([file, fs.readFileSync(path.join(root, file), 'utf8').includes(call)]).toEqual([file, true]);

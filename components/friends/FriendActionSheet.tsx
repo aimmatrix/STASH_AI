@@ -35,7 +35,7 @@ import BottomSheet, {
     BottomSheetView,
 } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
-import { ChevronRight, DollarSign, Target, Users } from 'lucide-react-native';
+import { ChevronRight, DollarSign, Target } from 'lucide-react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import type { FriendRow as FriendRowData } from '../../hooks/useFriends';
@@ -50,7 +50,6 @@ export interface FriendActionSheetRef {
 export interface FriendActionCopy {
     shareGoal: string;
     splitBill: string;
-    addFamily: string;
     removeFriend: string;
 }
 
@@ -80,11 +79,10 @@ export const FriendActionSheet = forwardRef<
         onShareGoal: (friend: FriendRowData) => void;
         // Null when the feature is gated out of navigation (see lib/featureGates).
         onSplitBill: ((friend: FriendRowData) => void) | null;
-        onAddFamily: ((friend: FriendRowData) => void) | null;
         onRemove: (friend: FriendRowData) => void;
     }
 >(function FriendActionSheet(
-    { copy, balance, onBalanceAction, onShareGoal, onSplitBill, onAddFamily, onRemove },
+    { copy, balance, onBalanceAction, onShareGoal, onSplitBill, onRemove },
     ref,
 ) {
     const sheetRef = useRef<BottomSheet>(null);
@@ -201,13 +199,6 @@ export const FriendActionSheet = forwardRef<
                         label={copy.splitBill}
                         icon={<DollarSign size={21} color={F.textSecondary} strokeWidth={1.8} />}
                         onPress={() => run(onSplitBill)}
-                    />
-                ) : null}
-                {onAddFamily ? (
-                    <ActionItem
-                        label={copy.addFamily}
-                        icon={<Users size={21} color={F.textSecondary} strokeWidth={1.8} />}
-                        onPress={() => run(onAddFamily)}
                     />
                 ) : null}
 

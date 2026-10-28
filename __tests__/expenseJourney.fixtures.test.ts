@@ -26,7 +26,6 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     },
 }));
 jest.mock('@react-native-community/netinfo', () => ({ __esModule: true, default: { addEventListener: jest.fn(() => jest.fn()) } }));
-jest.mock('../lib/roundupSweep', () => ({ __esModule: true, maybeSweepRoundup: jest.fn(() => Promise.resolve(null)) }));
 
 type Journey = typeof import('../lib/expenseJourney');
 type Queue = typeof import('../lib/offlineQueue');
