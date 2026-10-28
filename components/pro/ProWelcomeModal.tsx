@@ -44,6 +44,7 @@ import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { hapticSuccess } from '../../lib/haptics';
+import { SAMPLE_INTERVAL_MS as SHAKE_SAMPLE_INTERVAL_MS } from '../../lib/shakeDetector';
 import type { ProWelcomePlan } from '../../lib/proWelcome';
 import { accent, surface, text as textTokens } from '../../constants/designTokens';
 import { getProFeatures } from '../../lib/proFeatures';
@@ -444,12 +445,14 @@ export function ProWelcomeModal({
 
     // The phone's tilt turns the coin a little and shifts the layers by depth.
     // Accelerometer is already in the shipped native build (lib/shakeDetector.ts).
+    // The update interval is global to the sensor, so use the shake detector's
+    // rate rather than leaving it changed after this screen closes.
     React.useEffect(() => {
-        if (!visible || reduced) return;
+        if (!visible || reduced || Platform.OS === 'web') return;
         let base: { x: number; y: number } | null = null;
         let sub: { remove: () => void } | null = null;
         try {
-            Accelerometer.setUpdateInterval(33);
+            Accelerometer.setUpdateInterval(SHAKE_SAMPLE_INTERVAL_MS);
             sub = Accelerometer.addListener(({ x, y }) => {
                 const sx = Platform.OS === 'android' ? -x : x;
                 const sy = Platform.OS === 'android' ? -y : y;
