@@ -313,3 +313,19 @@ describe('help-me turns, weekly saving figures and prompt scope', () => {
         expect(p).not.toContain('Mum: firm care, a practical instruction or ruling');
     });
 });
+
+describe('smoke diagnostic, 28 Oct: a comparison is not a purchase to approve', () => {
+    it.each([
+        ['Which is better value: a £30 a month gym, or £5 a class if I go twice a week?'],
+        ['Is the £30 gym better value than £5 classes?'],
+        ['iPhone vs Pixel, £800 or £600?'],
+    ])('"%s" gets no purchase check and no badge', (msg) => {
+        expect(deriveAtlasTurn(turn(msg)).purchaseCheck).toBeNull();
+        expect(finalize('The membership is better value if you go twice a week.', turn(msg), 'wait').env.verdict).toBeNull();
+    });
+
+    it('a purchase that mentions an alternative is still checked', () => {
+        expect(deriveAtlasTurn(turn('Should I buy the £20 one or wait?')).purchaseCheck).not.toBeNull();
+        expect(deriveAtlasTurn(turn('Can I get the £30 gym membership?')).purchaseCheck).not.toBeNull();
+    });
+});

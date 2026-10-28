@@ -1071,6 +1071,17 @@ function isRouteAsk(text: string): boolean {
     return text.split(/\s+/).length <= 24 && ROUTE_ASK_RE.test(text) && !/[₦£€$]\s?\d/.test(text);
 }
 
+const COMPARISON_RE = /\b(?:which|what)(?:['’]s|\s+is|\s+would\s+be|\s+one\s+is)?\s+(?:the\s+)?(?:better|cheaper|best|more\s+worth\s+it)\b|\bbetter\s+(?:value|deal|option)\b|\b(?:vs\.?|versus)\b|\bcompared?\s+(?:to|with)\b/i;
+
+/** A question that weighs options against each other. */
+export function isComparisonQuestion(text: string): boolean {
+    return COMPARISON_RE.test(text) && walletAmountsCount(text) >= 1;
+}
+
+function walletAmountsCount(text: string): number {
+    return (text.match(/[₦£€$]\s?\d|\d+(?:[.,]\d+)?\s?(?:k\b|pounds?|quid|euros?|dollars?|naira)/gi) ?? []).length;
+}
+
 function isPressureOnly(text: string): boolean {
     return text.split(/\s+/).length <= 16
         && PRESSURE_RE.test(text)
@@ -1109,6 +1120,9 @@ export function extractPurchase(
     // "₦500 left for the next 5 days": a stretch, not a purchase. Both have
     // their own engines below; a purchase verdict here answered the wrong question.
     if (isSavingQuestion(text) && !(cue && BUY_CUES.has(cue.cue))) return null;
+    // "Which is better value: a £30 gym or £5 a class?": a comparison of options, not a
+    // purchase to approve (smoke, 28 Oct: a "wait" badge sat on a reply that answered it).
+    if (isComparisonQuestion(text)) return null;
     if (isStretchQuestion(text, wallet)) return null;
     const bounds = clauseBounds(text);
     const best = pickBest(text, wallet, cue ? cue.index : null);

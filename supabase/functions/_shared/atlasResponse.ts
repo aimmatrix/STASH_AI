@@ -15,7 +15,7 @@ import { MANUAL_ACTION_DIRECTIONS } from './personaCore.ts';
 import { MEMORY_WORDING_RE, forgetPendingSentence, isForgetClaimSentence, isMemoryClaimSentence, matchExistingRecord, recordsHeldForMemories, type SelectedMemory } from './atlasMemory.ts';
 import { isConfirmation } from './atlasIntent.ts';
 import { V2_KINDS } from './clientCaps.ts';
-import { amountsInText, parseSpendList, purchaseVerdictSentence, savingPlanSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
+import { amountsInText, isComparisonQuestion, parseSpendList, purchaseVerdictSentence, savingPlanSentence, readPlansContext, readPurchaseContext, solonVerdictFor, toAffordabilityResult } from './purchaseCheck.ts';
 import { cardProseConflict, isEnglishReplyDirective } from './affordabilityProse.ts';
 import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
@@ -1021,7 +1021,9 @@ export function isNonDecisionTurn(message: string, intent: string): boolean {
     const kind = solonConversationalTurnKind(message);
     return intent === 'greeting' || kind === 'greeting' || kind === 'thanks' || ALREADY_BOUGHT_RE.test(message) || isToneOnlyComplaint(message)
         // "No nicknames and no jokes, please." is a boundary, never a spending decision (audit 28 Oct).
-        || extractStandingRequests([{ role: 'user', parts: [{ text: message }] }]).length > 0;
+        || extractStandingRequests([{ role: 'user', parts: [{ text: message }] }]).length > 0
+        // "Which is better value, A or B?" weighs options; the answer is the comparison.
+        || isComparisonQuestion(message);
 }
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
