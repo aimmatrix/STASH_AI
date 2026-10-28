@@ -834,7 +834,9 @@ describe('review 2026-10-28', () => {
             const from = at(2026, 10, 1, 0);
             const inputs = inputsFrom(from);
             const today = deriveSafeToSpend(inputs);
-            expect(deriveLastWeekResult(inputs, today, now, deriveYesterday(inputs, today, now), from)?.status).toBe('over');
+            const yesterday = deriveYesterday(inputs, today, now);
+            // The week's total as Sunday showed it (lib/weekAllowanceRecord.ts).
+            expect(deriveLastWeekResult(inputs, today, now, yesterday, from, yesterday!.weekly!.total)?.status).toBe('over');
         });
     });
 
@@ -843,19 +845,28 @@ describe('review 2026-10-28', () => {
         const profile = monthly({ monthly_budget: 0 });
         const week = Array.from({ length: 7 }, (_, j) => row(at(2026, 10, 12 + j, 13), 10));
         const now = at(2026, 10, 19, 12);
-        const result = (cash: number, extra: SafeToSpendTxn[]) => {
+        // Sunday morning, before Sunday's £10: what the dashboard recorded for the week.
+        const sunday = at(2026, 10, 18, 9);
+        const recorded = deriveSafeToSpend({
+            profile, transactions: week.slice(0, 6), totalLocked: 0,
+            walletBalance: 210, liquidCash: 210, homeCurrency: 'GBP', now: sunday,
+        }).weekly!.total;
+        const result = (cash: number, extra: SafeToSpendTxn[], rec: number | null = recorded) => {
             const inputs: SafeToSpendInputs = {
                 profile, transactions: [...week, ...extra], totalLocked: 0,
                 walletBalance: cash, liquidCash: cash, homeCurrency: 'GBP', now,
             };
             const today = deriveSafeToSpend(inputs);
-            return deriveLastWeekResult(inputs, today, now, deriveYesterday(inputs, today, now), at(2026, 10, 1, 0));
+            return deriveLastWeekResult(inputs, today, now, deriveYesterday(inputs, today, now), at(2026, 10, 1, 0), rec);
         };
+        const income = [{ amount: 200, category: 'Income', merchant: 'Employer', created_at: at(2026, 10, 19, 10) }];
         const before = result(200, []);
-        const after = result(400, [{ amount: 200, category: 'Income', merchant: 'Employer', created_at: at(2026, 10, 19, 10) }]);
+        const after = result(400, income);
         expect(before?.status).toBe('kept');
         expect(after?.status).toBe(before?.status);
         expect(after?.amount).toBeCloseTo(before!.amount, 2);
+        // No record: last week's allowance is not known, so nothing is said (review R4).
+        expect(result(400, income, null)).toBeNull();
     });
 
     // P3 complete: a balance typed in on Monday leaves no row, so only the allowance recorded
@@ -884,22 +895,29 @@ describe('review 2026-10-28', () => {
             const today = deriveSafeToSpend(inputs);
             const yesterday = deriveYesterday(inputs, today, monday)!;
             expect(lastWeekStartDay(yesterday, monday)).toBe(weekStartDayOf(sundayResult, sunday));
-            const rec = rememberWeekTotal(rememberWeekTotal(null, weekStartDayOf(sundayResult, sunday), recorded), weekStartDayOf(today, monday), today.weekly!.total);
-            expect(recordedWeekTotal(rec, lastWeekStartDay(yesterday, monday))).toBe(recorded);
+            const rec = rememberWeekTotal(
+                rememberWeekTotal(null, weekStartDayOf(sundayResult, sunday), recorded, 'GBP'),
+                weekStartDayOf(today, monday), today.weekly!.total, 'GBP');
+            expect(recordedWeekTotal(rec, lastWeekStartDay(yesterday, monday), 'GBP')).toBe(recorded);
         });
 
-        it('matches the reconstruction when nothing changed', () => {
-            const plain = mondayResult(200);
+        it('matches yesterday\'s own week when nothing changed', () => {
+            const inputs = inputsAt(monday, 200);
+            const today = deriveSafeToSpend(inputs);
+            const unchanged = lastWeekFromYesterday(today, deriveYesterday(inputs, today, monday), monday);
             const withRecord = mondayResult(200, recorded);
-            expect(withRecord?.status).toBe(plain?.status);
-            expect(withRecord?.amount).toBeCloseTo(plain!.amount, 2);
+            expect(withRecord?.status).toBe(unchanged?.status);
+            expect(withRecord?.amount).toBeCloseTo(unchanged!.amount, 2);
+        });
+
+        it('says nothing without a record (review R4)', () => {
+            expect(mondayResult(200)).toBeNull();
+            expect(mondayResult(200, null)).toBeNull();
         });
 
         it('a balance edited by hand on Monday does not move it', () => {
             const plain = mondayResult(200, recorded);
             expect(plain?.status).toBe('kept');
-            // Without the record the edit leaks into last week (the old gap).
-            expect(mondayResult(400)!.amount).toBeGreaterThan(plain!.amount + 1);
             const edited = mondayResult(400, recorded);
             expect(edited?.status).toBe('kept');
             expect(edited?.amount).toBeCloseTo(plain!.amount, 2);
@@ -918,28 +936,29 @@ describe('review 2026-10-28', () => {
 
 describe('weekAllowanceRecord', () => {
     it('keeps last week when the first total of a new week arrives', () => {
-        const rec = rememberWeekTotal(rememberWeekTotal(null, 100, 50), 107, 60);
-        expect(recordedWeekTotal(rec, 100)).toBe(50);
-        expect(recordedWeekTotal(rec, 107)).toBe(60);
+        const rec = rememberWeekTotal(rememberWeekTotal(null, 100, 50, 'GBP'), 107, 60, 'GBP');
+        expect(recordedWeekTotal(rec, 100, 'GBP')).toBe(50);
+        expect(recordedWeekTotal(rec, 107, 'GBP')).toBe(60);
     });
 
     it('overwrites the same week with the latest total', () => {
-        const rec = rememberWeekTotal(rememberWeekTotal(rememberWeekTotal(null, 93, 40), 100, 50), 100, 55);
-        expect(recordedWeekTotal(rec, 100)).toBe(55);
-        expect(recordedWeekTotal(rec, 93)).toBe(40);
+        const rec = rememberWeekTotal(rememberWeekTotal(rememberWeekTotal(null, 93, 40, 'GBP'), 100, 50, 'GBP'), 100, 55, 'GBP');
+        expect(recordedWeekTotal(rec, 100, 'GBP')).toBe(55);
+        expect(recordedWeekTotal(rec, 93, 'GBP')).toBe(40);
     });
 
     it('drops weeks older than the one before, and a clock set back', () => {
-        const rec = rememberWeekTotal(rememberWeekTotal(rememberWeekTotal(null, 93, 40), 100, 50), 107, 60);
-        expect(recordedWeekTotal(rec, 93)).toBeNull();
-        const back = rememberWeekTotal(rec, 100, 45);
-        expect(recordedWeekTotal(back, 100)).toBe(45);
-        expect(recordedWeekTotal(back, 107)).toBeNull();
+        const rec = rememberWeekTotal(rememberWeekTotal(rememberWeekTotal(null, 93, 40, 'GBP'), 100, 50, 'GBP'), 107, 60, 'GBP');
+        expect(recordedWeekTotal(rec, 93, 'GBP')).toBeNull();
+        const back = rememberWeekTotal(rec, 100, 45, 'GBP');
+        expect(recordedWeekTotal(back, 100, 'GBP')).toBe(45);
+        expect(recordedWeekTotal(back, 107, 'GBP')).toBeNull();
     });
 
     it('ignores junk', () => {
-        expect(recordedWeekTotal({ current: { weekStartDay: 100, total: NaN } }, 100)).toBeNull();
-        expect(recordedWeekTotal(null, 100)).toBeNull();
-        expect(rememberWeekTotal(null, 100, -5)).toEqual({});
+        expect(recordedWeekTotal({ current: { weekStartDay: 100, total: NaN, currency: 'GBP' } }, 100, 'GBP')).toBeNull();
+        expect(recordedWeekTotal(null, 100, 'GBP')).toBeNull();
+        expect(rememberWeekTotal(null, 100, -5, 'GBP')).toEqual({});
+        expect(rememberWeekTotal(null, 100, 5, null)).toEqual({});
     });
 });

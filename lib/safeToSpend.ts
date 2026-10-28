@@ -230,7 +230,7 @@ import { calendarDaysBetween, dayNumberFromKey, localDayNumber } from '../utils/
 import { AUTO_BILLED_MARKER, unloggedDayNumbers } from './unloggedDays';
 import { buildWeeklyFigure, weekDaysElapsed, weekWindow, type WeeklySafeToSpend } from './weeklySafeToSpend';
 import { manualWalletFromProfile } from './walletMath';
-import { commitmentOccurrences, type CommitmentInventory } from './commitmentInventory';
+import { allocatePotFunding, rawCommitmentOccurrences, subscriptionCommitmentId, type CommitmentInventory } from './commitmentInventory';
 import {
     deriveGoalReserve,
     deriveCycleGoalHold,
@@ -277,6 +277,9 @@ export interface UpcomingBillItem {
 }
 
 export interface SafeToSpendSubscription {
+    /** Row id: keys the pot a merged duplicate obligation funds it from
+     *  (lib/commitmentInventory.ts subscriptionFunding). Absent = list index. */
+    id?: string | null;
     amount: number | string | null | undefined;
     /** Used to match a posted charge back to this tracked bill on charge day
      *  (see sumTrackedSubscriptionCharges). Absent = never matchable. */
@@ -646,11 +649,14 @@ function listUpcomingBills(
      * as billingDateMatches) is skipped, and only once.
      */
     settledToday?: ReadonlySet<SafeToSpendSubscription>,
-): UpcomingBillItem[] {
+    /** Pot per subscriptionCommitmentId (CommitmentInventory.subscriptionFunding). */
+    potLinks?: Readonly<Record<string, string>>,
+): FundableBill[] {
     if (!subscriptions?.length || untilExclusive <= from) return [];
 
-    const items: UpcomingBillItem[] = [];
-    for (const sub of subscriptions) {
+    const items: FundableBill[] = [];
+    for (let index = 0; index < subscriptions.length; index++) {
+        const sub = subscriptions[index];
         if (sub.is_active === false || sub.is_sample === true) continue;
         if (homeCurrency && sub.currency_code
             && sub.currency_code.toUpperCase() !== homeCurrency.toUpperCase()) continue;
@@ -660,6 +666,7 @@ function listUpcomingBills(
 
         let due = parseBillingDay(sub.next_billing_date);
         if (!due) continue;
+        const potId = potLinks?.[subscriptionCommitmentId(sub, index)] ?? null;
 
         const rawCycle = String(sub.cycle ?? 'monthly').toLowerCase();
         const cycle = (KNOWN_CYCLES.has(rawCycle) ? rawCycle : 'monthly') as SubscriptionCycle;
@@ -684,7 +691,7 @@ function listUpcomingBills(
                     // Paid today, row not advanced yet: this occurrence is already spend.
                     counted++;
                 } else {
-                    items.push({ name: String(sub.merchant ?? '').trim(), amount, due: localDateISO(due) });
+                    items.push({ name: String(sub.merchant ?? '').trim(), amount, funded: 0, due: localDateISO(due), potId });
                     counted++;
                 }
                 settledSkipAvailable = false;
@@ -695,17 +702,32 @@ function listUpcomingBills(
     return items;
 }
 
-/** The non-subscription commitments due in the window, net of pot funding
- *  (lib/commitmentInventory.ts commitmentOccurrences — the same allocation the
- *  weekly-plan Home uses). */
-function listCommitmentBills(
-    inventory: CommitmentInventory | null | undefined,
+/** A bill occurrence before its pot is applied (lib/commitmentInventory.ts allocatePotFunding). */
+type FundableBill = UpcomingBillItem & { funded: number; potId: string | null };
+
+/**
+ * Every bill due in the window, net of pot funding: the subscriptions' walk
+ * (listUpcomingBills, with the pot a merged duplicate obligation carried) and the
+ * other commitments' occurrences, with each pot spent ONCE across both
+ * (allocatePotFunding — the same allocation the weekly-plan Home runs over its
+ * combined list). Fully pot-covered occurrences are dropped.
+ */
+function listWindowBills(
+    inputs: Pick<SafeToSpendInputs, 'subscriptions' | 'commitments' | 'homeCurrency'>,
     from: Date,
     untilExclusive: Date,
+    settledToday: ReadonlySet<SafeToSpendSubscription>,
 ): UpcomingBillItem[] {
-    if (!inventory?.commitments.length) return [];
-    return commitmentOccurrences(inventory.commitments, inventory.funding, from, untilExclusive)
-        .map(o => ({ name: o.name, amount: o.amount, due: o.due }));
+    const inventory = inputs.commitments;
+    const subscriptionBills = listUpcomingBills(
+        inputs.subscriptions, from, untilExclusive, inputs.homeCurrency, settledToday, inventory?.subscriptionFunding);
+    const commitmentBills: FundableBill[] = inventory?.commitments.length
+        ? rawCommitmentOccurrences(inventory.commitments, from, untilExclusive)
+            .map(o => ({ name: o.name, amount: o.amount, funded: 0, due: o.due, potId: o.potId }))
+        : [];
+    return allocatePotFunding([...subscriptionBills, ...commitmentBills], inventory?.funding ?? {})
+        .filter(b => b.amount > 0)
+        .map(b => ({ name: b.name, amount: b.amount, due: b.due }));
 }
 
 /** The reserve itself: the occurrences listUpcomingBills returns, added in the
@@ -1205,10 +1227,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     if (isStretchMode) {
         const horizonEnd = new Date(todayStart);
         horizonEnd.setDate(horizonEnd.getDate() + Math.max(1, stretchHorizonDays));
-        upcomingBills = [
-            ...listUpcomingBills(inputs.subscriptions, todayStart, horizonEnd, inputs.homeCurrency, settledToday),
-            ...listCommitmentBills(inputs.commitments, todayStart, horizonEnd),
-        ];
+        upcomingBills = listWindowBills(inputs, todayStart, horizonEnd, settledToday);
         upcomingBillsReserve = sumUpcomingBills(upcomingBills);
 
         // The wallet is already NET of pot/goal money (transfer_to_pot removes
@@ -1280,10 +1299,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             projectedBase = Math.max(0, projectedBase - projectedReserve.appliedPerDay);
         }
     } else {
-        upcomingBills = [
-            ...listUpcomingBills(inputs.subscriptions, todayStart, payCycle.nextPayday, inputs.homeCurrency, settledToday),
-            ...listCommitmentBills(inputs.commitments, todayStart, payCycle.nextPayday),
-        ];
+        upcomingBills = listWindowBills(inputs, todayStart, payCycle.nextPayday, settledToday);
         upcomingBillsReserve = sumUpcomingBills(upcomingBills);
 
         const cashKnown = inputs.liquidCash != null && Number.isFinite(Number(inputs.liquidCash));

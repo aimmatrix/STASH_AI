@@ -55,7 +55,6 @@
 // in (forceUnloggedDays), so both sides assume the same days.
 
 import { localDayNumber } from '../utils/calendarDays';
-import { isForeignLinkedTxn } from './transactionFilters';
 import { lastWeekResult, weekWindow, type LastWeekResult } from './weeklySafeToSpend';
 import {
     deriveSafeToSpend,
@@ -157,17 +156,6 @@ export function lastWeekFromYesterday(
     return lastWeekResult(today.weekly, { ...week, left: week.left - assumedSunday });
 }
 
-/** Money that came IN today (income, refunds, transfers in): positive home-currency rows. */
-function inflowToday(inputs: SafeToSpendInputs, now: Date): number {
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    return (inputs.transactions ?? []).reduce((sum, t) => {
-        const amount = Number(t.amount);
-        const when = new Date(t.created_at);
-        if (!(amount > 0) || when < todayStart || when > now || isForeignLinkedTxn(t, inputs.homeCurrency)) return sum;
-        return sum + amount;
-    }, 0);
-}
-
 /** localDayNumber of the first day of the week a result's own "today" falls in. */
 export function weekStartDayOf(result: Pick<SafeToSpendResult, 'isStretchMode' | 'payCycle'>, at: Date): number {
     return localDayNumber(weekWindow(at, result.isStretchMode ? null : result.payCycle).weekStart);
@@ -191,27 +179,25 @@ export function isFirstDayOfWeek(today: Pick<SafeToSpendResult, 'weekly'>): bool
 }
 
 /**
- * The Monday line, end to end (review 2026-10-28 P2s). `yesterday` is the dashboard's one
- * deriveYesterday, reused when it can be. Two things it gets wrong as a statement of fact:
+ * The Monday line, end to end (review 2026-10-28). It states a fact about last week, so it
+ * speaks only from evidence about last week:
  *
- *   • It reads yesterday's cash as today's start of day, so money that arrived today
- *     (Monday's income, a refund) would raise last week's allowance and what it "kept".
- *     Yesterday is then derived again with that money taken back out. A balance typed in
- *     by hand leaves no row, so it is not seen here (an accepted approximation).
- *   • `historyFrom` is where the caller's transaction read starts. Last week (Monday, or
- *     the cycle start if later, to Sunday) must lie inside it, or the spend that is
- *     missing reads as money kept: say nothing rather than guess. The dashboard reads
- *     those missing days first (lib/safeToSpendInputs.ts loadLastWeekResult), so this
- *     only bites when that read fails.
- *
- * `recordedTotal` is last week's allowance as the dashboard last showed it during that week
- * (lib/weekAllowanceRecord.ts). When there is one it is the allowance, and only the spending
- * comes from the reconstruction, so nothing that changed today (a balance typed in by hand,
- * a new bill) can move the result. Without one (the week was never seen, or on another
- * device) the reconstruction above stands.
+ *   • the allowance is `recordedTotal`, the total the dashboard last showed during that
+ *     week, in the current currency (lib/weekAllowanceRecord.ts). Rebuilding it from today
+ *     instead reads today's cash as yesterday's, so a balance typed in by hand on Monday, a
+ *     credit-card refund or a transfer between two current accounts (positive rows that
+ *     never raised the cash) would rewrite what last week kept (review R4). With no record,
+ *     a record in another currency, or one that does not say its currency (review R5),
+ *     there is no line.
+ *   • the spending is last week's transactions, through `yesterday` (deriveYesterday), so a
+ *     purchase logged late for last week still counts against the allowance. `historyFrom`
+ *     is where the caller's transaction read starts: last week (Monday, or the cycle start
+ *     if later, to Sunday) must lie inside it, or the spend that is missing reads as money
+ *     kept. The dashboard reads those missing days first (lib/safeToSpendInputs.ts
+ *     loadLastWeekResult), so this only bites when that read fails.
  */
 export function deriveLastWeekResult(
-    inputs: SafeToSpendInputs,
+    _inputs: SafeToSpendInputs,
     today: TrendToday & Pick<SafeToSpendResult, 'weekly' | 'assumedUnloggedSpend' | 'unloggedDayNumbers'>,
     now: Date,
     yesterday: SafeToSpendResult | undefined,
@@ -222,15 +208,9 @@ export function deriveLastWeekResult(
     // Only the first day of a week says anything: skip the extra work on the others.
     if (!isFirstDayOfWeek(today)) return null;
     if (historyFrom && lastWeekStartDay(yesterday, now) < localDayNumber(historyFrom)) return null;
-    if (recordedTotal != null && Number.isFinite(recordedTotal) && recordedTotal >= 0 && !yesterday.weekly.noAllowance) {
-        const recorded = { ...yesterday.weekly, left: recordedTotal - yesterday.weekly.spent };
-        return lastWeekFromYesterday(today, { weekly: recorded }, now);
-    }
-    const arrived = inflowToday(inputs, now);
-    const basis = arrived > 0 && today.startOfDayLiquid != null
-        ? deriveYesterday(inputs, { ...today, startOfDayLiquid: Math.max(0, today.startOfDayLiquid - arrived) }, now)
-        : yesterday;
-    return lastWeekFromYesterday(today, basis, now);
+    if (recordedTotal == null || !Number.isFinite(recordedTotal) || recordedTotal < 0 || yesterday.weekly.noAllowance) return null;
+    const recorded = { ...yesterday.weekly, left: recordedTotal - yesterday.weekly.spent };
+    return lastWeekFromYesterday(today, { weekly: recorded }, now);
 }
 
 /**

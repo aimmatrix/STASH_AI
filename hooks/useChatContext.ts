@@ -101,7 +101,8 @@ export interface ActiveCardAlert {
 }
 
 interface ChatContext {
-    safeToSpend: number;
+    /** null = unavailable (a bill could not be read or converted): never quoted as a number. */
+    safeToSpend: number | null;
     /** The week the home hero headlines; null with no allowance (lib/weeklySafeToSpend.ts). */
     safeWeek?: WeeklyAiFigures | null;
     pots: Pot[];
@@ -170,7 +171,7 @@ interface ChatContext {
 export function useChatContext(): ChatContext {
     const { user } = useAuth();
     const [loading, setLoading] = useState(true);
-    const [safeToSpend, setSafeToSpend] = useState(0);
+    const [safeToSpend, setSafeToSpend] = useState<number | null>(0);
     // The week the home hero headlines (null with no allowance): shown to the model first.
     const [safeWeek, setSafeWeek] = useState<WeeklyAiFigures | null>(null);
     const [pots, setPots] = useState<Pot[]>([]);
@@ -402,7 +403,7 @@ export function useChatContext(): ChatContext {
                     // same reserved figure the user sees.
                     supabase
                         .from('subscriptions')
-                        .select('merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
+                        .select('id, name, merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
                         .eq('user_id', user.id)
                         .eq('is_active', true),
                 ]);
@@ -430,15 +431,20 @@ export function useChatContext(): ChatContext {
                 // (useDashboardData) and app/assistant/[id].tsx, so Atlas and the
                 // dashboard can never report a different figure.
                 const goalReserveInputs = await loadGoalReserveInputs(user.id);
-                // The dashboard's other bills too (lib/commitmentInventory.ts). This
-                // surface reads fail-open: a failed bill read means subscriptions only.
+                // The dashboard's other bills too (lib/commitmentInventory.ts). A failed
+                // bill read, or a bill with no exchange rate, leaves the figure unknown
+                // (review R2): Atlas is told it is unavailable, never a number computed
+                // as if those bills did not exist.
                 const commitments = await loadCommitmentInventory(supabase, user.id, {
                     homeCurrency: (profile as { currency_code?: string })?.currency_code || 'GBP',
                     subscriptions: activeSubsRows || [],
                     now,
                     getRate: getExchangeRate,
-                }).catch(() => null);
-                const derivedSafe = deriveSafeToSpend({
+                }).catch((err: unknown) => {
+                    console.warn('[chat] bills unavailable, safe-to-spend withheld:', err instanceof Error ? err.message : err);
+                    return null;
+                });
+                const derivedSafe = commitments && deriveSafeToSpend({
                     profile,
                     transactions: transactions || [],
                     totalLocked,
@@ -461,8 +467,8 @@ export function useChatContext(): ChatContext {
                     goalPriorityPrefs: goalReserveInputs.prefs,
                     reserveForTargets: goalReserveInputs.reserveForTargets,
                 });
-                setSafeToSpend(derivedSafe.safeToSpend);
-                setSafeWeek(weeklyAiFigures(derivedSafe.weekly));
+                setSafeToSpend(derivedSafe ? derivedSafe.safeToSpend : null);
+                setSafeWeek(derivedSafe ? weeklyAiFigures(derivedSafe.weekly) : null);
 
                 // Cashflow Hub rollup — 60s cache. Used by Atlas to ground
                 // "where is my money going" / "how can I save more" answers
@@ -693,7 +699,7 @@ NET WORTH:
 - Treat net worth as a long-horizon signal; do NOT alarm the user on a single bad 7-day delta. A 30-day decline >10% is significant enough to surface proactively (urgent_action_needed will already flag it).`;
 
     return `[SYSTEM CONTEXT - DO NOT REFERENCE DIRECTLY]
-${safeWeek ? `Safe-to-Spend This Week (the headline figure on the home screen): ${weeklyAiLine(safeWeek, n => `${currencySymbol}${n.toFixed(2)}`)}\n` : ''}Safe-to-Spend Today: ${currencySymbol}${safeToSpend.toFixed(2)}
+${safeWeek ? `Safe-to-Spend This Week (the headline figure on the home screen): ${weeklyAiLine(safeWeek, n => `${currencySymbol}${n.toFixed(2)}`)}\n` : ''}Safe-to-Spend Today: ${safeToSpend == null ? 'unavailable right now (some bills could not be read); do not state or estimate a figure' : `${currencySymbol}${safeToSpend.toFixed(2)}`}
 ${incomeFraming}
 Spent This Month: ${currencySymbol}${totalSpentThisMonth.toFixed(2)}
 Pots: ${potsString}

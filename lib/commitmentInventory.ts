@@ -30,10 +30,25 @@
 //                       full bill again would take the same money twice.
 //   planned_cashflows   Dated one-off expenses (pendingCashflows decides which
 //                       still count; an unpaid overdue one stays reserved today).
+//                       An onboarding ESTIMATE (lib/plannedCashflows.ts) is not a
+//                       payment date: its date is the last day of the plan window
+//                       it covers. It is reserved by every window that reaches that
+//                       day, including one whose exclusive end IS that day (the
+//                       standard engine's payday / horizon end); a dated bill on
+//                       that day still belongs to the next window (review R1).
 //
 // A non-subscription row that is an exact copy of an active subscription (same
 // name, same amount, same cadence or due within a few days) is dropped: the same
-// bill entered twice. A row that only shares a name is kept — not proven.
+// bill entered twice. A row that only shares a name is kept — not proven. A
+// dropped obligation's sinking-fund pot is NOT dropped with it: the pot funds the
+// surviving subscription (`subscriptionFunding`), whose occurrences then share the
+// one pot allocation with every other bill (review R3).
+//
+// Incomplete data (review R2): a required bill that cannot be converted to the home
+// currency is unknown, not £0. loadCommitmentInventory rejects with
+// CommitmentInventoryIncompleteError rather than return an inventory without it, so
+// no caller can present a fresh figure that silently omits the bill; each caller's
+// existing failed-read path (last complete snapshot, "unavailable", plan error) runs.
 //
 // Overdue (matches lib/billReserves.ts, the runway): an obligation or standalone
 // legacy row whose next_due_date has passed is still outstanding — nothing
@@ -49,7 +64,7 @@
 // recurring rows keep an honest tag (Convert skips tagged rows), so a foreign one
 // is converted.
 
-import { pendingCashflows, type PlannedCashflow } from './plannedCashflows';
+import { isEstimatedCashflow, pendingCashflows, type PlannedCashflow } from './plannedCashflows';
 import { getNextCycleDate, type SubscriptionCycle } from './subscriptionCycle';
 
 export type CommitmentSource = 'subscription' | 'recurring_payment' | 'obligation' | 'planned_cashflow';
@@ -75,6 +90,12 @@ export interface Commitment {
     holdOverdue: boolean;
     /** Sinking-fund pot that pays for this bill, if any. */
     fundingPotId: string | null;
+    /**
+     * An onboarding window estimate (planned_cashflows ESTIMATE): `nextDue` is the
+     * last day of the window it covers, so a window ending exactly there still
+     * reserves it (see the header). Absent = an ordinary dated bill.
+     */
+    windowEstimate?: boolean;
 }
 
 export interface CommitmentOccurrence {
@@ -100,6 +121,11 @@ export interface CommitmentInventory {
     commitments: Commitment[];
     /** Sinking-fund pot balances (home currency) by pot id. */
     funding: Record<string, number>;
+    /**
+     * Pot that funds a subscription, keyed by subscriptionCommitmentId: carried over
+     * from an obligation that was the same bill and was dropped as its duplicate.
+     */
+    subscriptionFunding?: Record<string, string>;
     excluded: { id: string; reason: CommitmentExclusionReason }[];
 }
 
@@ -264,6 +290,11 @@ export function foreignCurrencies(
  * remaining installments. A foreign row is converted with `rates`; one without a
  * rate is returned in `unconverted` (the plan path refuses to guess).
  */
+/** The id a subscriptions row has as a commitment; the engine keys pot links by it too. */
+export function subscriptionCommitmentId(sub: { id?: string | null }, index: number): string {
+    return `subscription:${sub.id ?? index}`;
+}
+
 export function subscriptionCommitments(
     rows: readonly InventorySubscriptionRow[],
     homeCurrency: string,
@@ -276,7 +307,7 @@ export function subscriptionCommitments(
         const raw = Number(sub.amount);
         const due = parseDay(sub.next_billing_date);
         if (!Number.isFinite(raw) || raw <= 0 || !due) return;
-        const id = `subscription:${sub.id ?? index}`;
+        const id = subscriptionCommitmentId(sub, index);
         const amount = convert(raw, sub.currency_code, homeCurrency, rates);
         if (amount == null) { unconverted.push(id); return; }
         const billingDayNum = Number(sub.billing_day);
@@ -302,10 +333,10 @@ export function subscriptionCommitments(
 
 // ─── Reconciliation ──────────────────────────────────────────────────────────
 
-function isDuplicateOfSubscription(c: Commitment, subs: readonly Commitment[]): boolean {
+function duplicatedSubscription(c: Commitment, subs: readonly Commitment[]): Commitment | undefined {
     const key = commitmentKey(c.name);
-    if (!key) return false;
-    return subs.some(s => {
+    if (!key) return undefined;
+    return subs.find(s => {
         if (commitmentKey(s.name) !== key || Math.abs(s.amount - c.amount) >= 0.01) return false;
         if (c.cadence !== 'once') return c.cadence === s.cadence;
         const a = parseDay(c.nextDue);
@@ -389,13 +420,19 @@ export function reconcileCommitments(
             id, source: 'planned_cashflow', name: String(p.label ?? '').trim(), amount,
             cadence: 'once', nextDue: isoDay(due), billingDay: due.getDate(),
             remaining: 1, holdOverdue: true, fundingPotId: null,
+            ...(isEstimatedCashflow(p) ? { windowEstimate: true } : {}),
         });
     }
 
     const commitments: Commitment[] = [];
+    const subscriptionFunding: Record<string, string> = {};
     for (const c of candidates) {
-        if (isDuplicateOfSubscription(c, activeSubs)) excluded.push({ id: c.id, reason: 'duplicate_of_subscription' });
-        else commitments.push(c);
+        const same = duplicatedSubscription(c, activeSubs);
+        if (!same) { commitments.push(c); continue; }
+        excluded.push({ id: c.id, reason: 'duplicate_of_subscription' });
+        // The same bill: its pot now funds the subscription that survives. A second
+        // duplicate naming another pot cannot be told apart, so the first link stays.
+        if (c.fundingPotId && !subscriptionFunding[same.id]) subscriptionFunding[same.id] = c.fundingPotId;
     }
 
     // Pot balances follow the home currency like obligations (see the header).
@@ -405,17 +442,96 @@ export function reconcileCommitments(
         if (Number.isFinite(locked) && locked > 0) funding[pot.id] = locked;
     }
 
-    return { commitments, funding, excluded };
+    return { commitments, funding, subscriptionFunding, excluded };
 }
 
 // ─── Allocation ──────────────────────────────────────────────────────────────
 
+/** An occurrence that a sinking-fund pot may pay for. */
+export interface FundableOccurrence {
+    amount: number;
+    funded: number;
+    due: string;
+    potId: string | null;
+}
+
+/**
+ * Spend each pot once across `items`: earliest due first, ties in list order. Returns
+ * copies in the original order with `funded` set and `amount` net of it; a fully
+ * covered occurrence comes back with amount 0 (callers drop it). The engine runs this
+ * over its subscription and inventory occurrences together, the plan path over its
+ * one combined list, so a pot shared by a subscription and an obligation is spent once.
+ */
+export function allocatePotFunding<T extends FundableOccurrence>(
+    items: readonly T[],
+    funding: Readonly<Record<string, number>>,
+): T[] {
+    const out = items.map(o => ({ ...o }));
+    const left: Record<string, number> = { ...funding };
+    const byDue = out.map((o, order) => ({ o, order }))
+        .sort((a, b) => (a.o.due < b.o.due ? -1 : a.o.due > b.o.due ? 1 : a.order - b.order));
+    for (const { o: occ } of byDue) {
+        if (!occ.potId) continue;
+        const available = left[occ.potId] ?? 0;
+        if (available <= 0) continue;
+        const cover = Math.min(available, occ.amount);
+        left[occ.potId] = Math.round((available - cover) * 100) / 100;
+        occ.funded = Math.round((occ.funded + cover) * 100) / 100;
+        occ.amount = Math.round((occ.amount - cover) * 100) / 100;
+    }
+    return out;
+}
+
+/** A commitment occurrence before pot allocation (the pot it may draw on attached). */
+export type RawCommitmentOccurrence = CommitmentOccurrence & { potId: string | null };
+
+/**
+ * Every occurrence of `commitments` due in [from, untilExclusive), gross: no pot
+ * applied yet. A window estimate is also due in a window whose exclusive end is its
+ * own day (see the header). An overdue bill that holds is placed on `from`.
+ */
+export function rawCommitmentOccurrences(
+    commitments: readonly Commitment[],
+    from: Date,
+    untilExclusive: Date,
+): RawCommitmentOccurrence[] {
+    const start = startOfDay(from);
+    if (untilExclusive <= start) return [];
+    const lastEstimateDay = startOfDay(untilExclusive);
+    const raw: RawCommitmentOccurrence[] = [];
+    const push = (c: Commitment, due: Date) =>
+        raw.push({ commitmentId: c.id, name: c.name, amount: c.amount, funded: 0, due: isoDay(due), potId: c.fundingPotId });
+    for (const c of commitments) {
+        let due = parseDay(c.nextDue);
+        if (!due || !(c.amount > 0)) continue;
+        if (c.cadence === 'once') {
+            if (due < start && c.holdOverdue) due = start;
+            const inWindow = due < untilExclusive || (c.windowEstimate === true && due <= lastEstimateDay);
+            if (due >= start && inWindow && c.remaining > 0) push(c, due);
+            continue;
+        }
+        let counted = 0;
+        if (due < start && c.holdOverdue && c.remaining > 0) {
+            push(c, start);
+            counted++;
+        }
+        for (let guard = 0; due < untilExclusive && counted < c.remaining && guard < WALK_GUARD; guard++) {
+            if (due >= start) {
+                push(c, due);
+                counted++;
+            }
+            due = nextOccurrence(due, c.cadence, c.billingDay);
+        }
+    }
+    return raw;
+}
+
 /**
  * The allocation contract both paths share: every occurrence of `commitments`
- * due in [from, untilExclusive), with a pot's balance covering its bills'
- * earliest occurrences first (one pot shared by several bills is spent once).
- * Fully pot-covered occurrences are dropped; `amount` is what spendable money
- * still has to hold.
+ * due in [from, untilExclusive) (rawCommitmentOccurrences), with a pot's balance
+ * covering its bills' earliest occurrences first (allocatePotFunding: one pot
+ * shared by several bills is spent once). Fully pot-covered occurrences are
+ * dropped; `amount` is what spendable money still has to hold.
  */
 export function commitmentOccurrences(
     commitments: readonly Commitment[],
@@ -423,48 +539,44 @@ export function commitmentOccurrences(
     from: Date,
     untilExclusive: Date,
 ): CommitmentOccurrence[] {
-    const start = startOfDay(from);
-    if (untilExclusive <= start) return [];
-    const raw: (CommitmentOccurrence & { potId: string | null; order: number })[] = [];
-    let order = 0;
-    for (const c of commitments) {
-        let due = parseDay(c.nextDue);
-        if (!due || !(c.amount > 0)) continue;
-        if (c.cadence === 'once') {
-            if (due < start && c.holdOverdue) due = start;
-            if (due >= start && due < untilExclusive && c.remaining > 0) {
-                raw.push({ commitmentId: c.id, name: c.name, amount: c.amount, funded: 0, due: isoDay(due), potId: c.fundingPotId, order: order++ });
-            }
-            continue;
-        }
-        let counted = 0;
-        if (due < start && c.holdOverdue && c.remaining > 0) {
-            raw.push({ commitmentId: c.id, name: c.name, amount: c.amount, funded: 0, due: isoDay(start), potId: c.fundingPotId, order: order++ });
-            counted++;
-        }
-        for (let guard = 0; due < untilExclusive && counted < c.remaining && guard < WALK_GUARD; guard++) {
-            if (due >= start) {
-                raw.push({ commitmentId: c.id, name: c.name, amount: c.amount, funded: 0, due: isoDay(due), potId: c.fundingPotId, order: order++ });
-                counted++;
-            }
-            due = nextOccurrence(due, c.cadence, c.billingDay);
-        }
-    }
-
-    const left: Record<string, number> = { ...funding };
-    const byDue = [...raw].sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : a.order - b.order));
-    for (const occ of byDue) {
-        if (!occ.potId) continue;
-        const available = left[occ.potId] ?? 0;
-        if (available <= 0) continue;
-        const cover = Math.min(available, occ.amount);
-        left[occ.potId] = Math.round((available - cover) * 100) / 100;
-        occ.funded = Math.round(cover * 100) / 100;
-        occ.amount = Math.round((occ.amount - cover) * 100) / 100;
-    }
-    return raw
+    return allocatePotFunding(rawCommitmentOccurrences(commitments, from, untilExclusive), funding)
         .filter(o => o.amount > 0)
-        .map(({ potId: _p, order: _o, ...occ }) => occ);
+        .map(({ potId: _p, ...occ }) => occ);
+}
+
+/** The plan path's subscription commitments with the pots their dropped duplicates carried. */
+export function withSubscriptionFunding(
+    subscriptions: readonly Commitment[],
+    inventory: Pick<CommitmentInventory, 'subscriptionFunding'>,
+): Commitment[] {
+    const links = inventory.subscriptionFunding ?? {};
+    return subscriptions.map(s => (links[s.id] && !s.fundingPotId ? { ...s, fundingPotId: links[s.id] } : s));
+}
+
+/** A required bill could not be put in the home currency: its amount is unknown. */
+export class CommitmentInventoryIncompleteError extends Error {
+    readonly unresolved: string[];
+    constructor(unresolved: string[]) {
+        super(`commitment inventory incomplete: ${unresolved.length} bill(s) need an exchange rate`);
+        this.name = 'CommitmentInventoryIncompleteError';
+        this.unresolved = unresolved;
+    }
+}
+
+/**
+ * The one incomplete-data policy (review R2): throws CommitmentInventoryIncompleteError
+ * when any required bill — an inventory row, or a subscription the caller converts —
+ * was left out for want of an exchange rate. Never returns a partial inventory.
+ */
+export function assertCommitmentsResolved(
+    inventory: Pick<CommitmentInventory, 'excluded'>,
+    unconvertedSubscriptions: readonly string[] = [],
+): void {
+    const unresolved = [
+        ...inventory.excluded.filter(e => e.reason === 'needs_exchange_rate').map(e => e.id),
+        ...unconvertedSubscriptions,
+    ];
+    if (unresolved.length > 0) throw new CommitmentInventoryIncompleteError(unresolved);
 }
 
 // ─── Loading ─────────────────────────────────────────────────────────────────
@@ -502,7 +614,8 @@ export async function fetchCommitmentSources(client: ClientLike, userId: string)
     };
 }
 
-/** Rates for `codes` → home. A failed or missing rate is simply absent. */
+/** Rates for `codes` → home. A failed or missing rate is simply absent (the bill
+ *  that needed it is then flagged needs_exchange_rate, never priced at 0). */
 export async function fetchCommitmentRates(
     codes: readonly string[],
     homeCurrency: string,
@@ -516,7 +629,11 @@ export async function fetchCommitmentRates(
     return rates;
 }
 
-/** fetchCommitmentSources + rates + reconcileCommitments in one call. */
+/**
+ * fetchCommitmentSources + rates + reconcileCommitments in one call. Rejects with
+ * CommitmentInventoryIncompleteError when a required bill's rate is missing or its
+ * lookup failed (assertCommitmentsResolved), like a failed table read.
+ */
 export async function loadCommitmentInventory(
     client: ClientLike,
     userId: string,
@@ -533,5 +650,7 @@ export async function loadCommitmentInventory(
     const rates = codes.length && opts.getRate
         ? await fetchCommitmentRates(codes, opts.homeCurrency, opts.getRate)
         : new Map<string, number>();
-    return reconcileCommitments(sources, opts.subscriptions, { homeCurrency: opts.homeCurrency, rates, now: opts.now });
+    const inventory = reconcileCommitments(sources, opts.subscriptions, { homeCurrency: opts.homeCurrency, rates, now: opts.now });
+    assertCommitmentsResolved(inventory);
+    return inventory;
 }
