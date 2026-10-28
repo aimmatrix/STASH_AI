@@ -1038,30 +1038,107 @@ export function buildVoiceAccessibilityAnnouncement(input: VoiceAccessibilityInp
     return label;
 }
 
-// ── What the user actually heard (audit 28 Oct, finding 7) ──────────────────
+// ── What the user actually heard (audit 28 Oct, finding 7; review 28 Oct) ──
 //
 // The full generated reply enters the call history before playback starts. When
-// the user taps to cut Solon off, the next turn used to assume they had heard all
-// of it ("as I said, …"). The history now keeps what was played and says plainly
-// that the rest was not heard, so the model can repeat or drop it.
+// the user cuts Solon off, or the audio fails, the next turn used to assume they
+// had heard all of it ("as I said, …"). The history now keeps only the sentences
+// that finished playing and says plainly what was not heard.
+//
+// A sentence that had STARTED is not a sentence they heard: "Yes, but only if you
+// get it for twenty pounds" cut after "Yes," loses its condition. Playback has no
+// word timings (progress is a share of the clip's duration), so the sentence in
+// progress is kept as clearly marked unheard, never as heard, and never trimmed
+// to a guessed prefix.
 
 /** Marker the server reads as "the user cut this reply off here". */
 export const INTERRUPTED_REPLY_NOTE = '[They tapped to cut in here, so they did not hear the rest of this reply.]';
 export const UNHEARD_REPLY_NOTE = '[They cut in before hearing this reply.]';
+export const AUDIO_FAILED_NOTE = '[The audio cut out here, so they did not hear the rest of this reply.]';
+export const AUDIO_FAILED_UNHEARD_NOTE = '[The audio failed, so they did not hear this reply.]';
+
+/** The sentence playing at the cut, which they may not have heard (the model must not rely on it). */
+export function partialSentenceNote(sentence: string): string {
+    return `[They cut in during this sentence, so treat it as not heard: "${sentence.replace(/["“”]/g, "'").trim()}"]`;
+}
+
+/** Playback of one reply: sentences that finished, and the one playing now. */
+export interface HeardReply {
+    finished: Record<number, string>;
+    playing: { index: number; sentence: string } | null;
+}
+
+export function startHeardReply(): HeardReply {
+    return { finished: {}, playing: null };
+}
+
+/** onChunkStart: a sentence began playing. It is not heard until it ends. */
+export function heardChunkStarted(r: HeardReply, index: number, sentence: string): HeardReply {
+    return { finished: r.finished, playing: { index, sentence } };
+}
+
+/** onChunkEnd: the pipeline reports a chunk only when it played to the end (never on a cancel). */
+export function heardChunkEnded(r: HeardReply, index: number): HeardReply {
+    if (!r.playing || r.playing.index !== index) return r;
+    return { finished: { ...r.finished, [index]: r.playing.sentence }, playing: null };
+}
+
+export type CutShortReason = 'tap' | 'audio_failed';
 
 /**
- * Replace the LAST model turn with the spoken chunks that actually started
- * playing, plus a note. Chunks are the speakable text (amounts in words), which
- * is exactly what they heard. Never mutates the input; returns it unchanged when
- * the last turn is not a model turn.
+ * Replace the LAST model turn with what was heard of it plus a note. Chunks are
+ * the speakable text (amounts in words), which is exactly what was played. Accepts
+ * a plain list of finished sentences (older callers) or a HeardReply. Never
+ * mutates the input; returns it unchanged when the last turn is not a model turn.
  */
-export function markReplyInterrupted(history: ChatTurn[], heardChunks: readonly string[]): ChatTurn[] {
+export function markReplyInterrupted(
+    history: ChatTurn[],
+    heard: readonly string[] | HeardReply,
+    reason: CutShortReason = 'tap',
+): ChatTurn[] {
     const last = history[history.length - 1];
     if (!last || last.role !== 'model') return history;
-    const heard = heardChunks.map((c) => c.trim()).filter(Boolean).join(' ');
-    const text = heard ? `${heard} ${INTERRUPTED_REPLY_NOTE}` : UNHEARD_REPLY_NOTE;
+    const record: HeardReply = Array.isArray(heard)
+        ? { finished: Object.fromEntries((heard as readonly string[]).map((c, i) => [i, c])), playing: null }
+        : heard as HeardReply;
+    const finished = Object.keys(record.finished).map(Number).sort((a, b) => a - b)
+        .map((i) => record.finished[i]!.trim()).filter(Boolean).join(' ');
+    const playing = reason === 'tap' && record.playing?.sentence.trim() ? partialSentenceNote(record.playing.sentence) : '';
+    let text: string;
+    if (reason === 'audio_failed') {
+        text = finished ? `${finished} ${AUDIO_FAILED_NOTE}` : AUDIO_FAILED_UNHEARD_NOTE;
+    } else if (finished) {
+        text = playing ? `${finished} ${playing} ${INTERRUPTED_REPLY_NOTE}` : `${finished} ${INTERRUPTED_REPLY_NOTE}`;
+    } else {
+        text = playing ? `${UNHEARD_REPLY_NOTE} ${playing}` : UNHEARD_REPLY_NOTE;
+    }
     return [...history.slice(0, -1), { role: 'model', parts: [{ text }] }];
 }
+
+/**
+ * The call screen's record of the reply in flight, as one object so the screen
+ * and the tests drive exactly the same transitions from the TTS pipeline hooks.
+ * `cutShort` returns the history to keep and ends the record (a second cut, or the
+ * playback-end that follows a tap, changes nothing).
+ */
+export function createHeardReplyTracker() {
+    let record: HeardReply | null = null;
+    return {
+        begin(): void { record = startHeardReply(); },
+        end(): void { record = null; },
+        active(): boolean { return record !== null; },
+        onChunkStart(index: number, sentence: string): void { if (record) record = heardChunkStarted(record, index, sentence); },
+        onChunkEnd(index: number): void { if (record) record = heardChunkEnded(record, index); },
+        cutShort(history: ChatTurn[], reason: CutShortReason): ChatTurn[] {
+            if (!record) return history;
+            const out = markReplyInterrupted(history, record, reason);
+            record = null;
+            return out;
+        },
+    };
+}
+
+export type HeardReplyTracker = ReturnType<typeof createHeardReplyTracker>;
 
 // ── Call context freshness ───────────────────────────────────────────────────
 

@@ -14,7 +14,7 @@ const model = (text: string): ChatTurn => ({ role: 'model', parts: [{ text }] })
 describe('heard versus generated', () => {
     const history = [user('Can I buy the £180 jacket?'), model('Not yet: it is £110 more than you can spend before payday. If you can spare £20 a week you would have it in 9 weeks.')];
 
-    it('keeps the chunks that started playing and says the rest was not heard', () => {
+    it('keeps the chunks that finished playing and says the rest was not heard', () => {
         const out = markReplyInterrupted(history, ['Not yet: it is one hundred and ten pounds more than you can spend before payday.']);
         expect(out).toHaveLength(2);
         expect(out[1].parts[0].text).toBe(`Not yet: it is one hundred and ten pounds more than you can spend before payday. ${INTERRUPTED_REPLY_NOTE}`);
@@ -42,7 +42,7 @@ describe('heard versus generated', () => {
         const req = buildAtlasRequest(input, { model: 'gemini-3.8-flash' });
         const body = toGeminiRestBody(req) as { contents: { parts: { text: string }[] }[] };
         expect(body.contents.some((c) => c.parts[0].text.includes(INTERRUPTED_REPLY_NOTE))).toBe(true);
-        expect(req.systemInstruction).toContain('Never say "as I said" about the rest');
+        expect(req.systemInstruction).toContain('Never say "as I said" about anything unheard');
     });
 });
 
@@ -75,20 +75,24 @@ describe('call screen wiring', () => {
 
     it('marks the history BEFORE stopping playback on a tap-to-interrupt', () => {
         const handler = src.slice(src.indexOf('const handleTapInterrupt'), src.indexOf('const handleAvatarPoked'));
-        expect(handler.indexOf('markReplyInterrupted(')).toBeGreaterThan(-1);
-        expect(handler.indexOf('markReplyInterrupted(')).toBeLessThan(handler.indexOf('stopVoicePlayback()'));
+        expect(handler.indexOf("cutShort(historyRef.current, 'tap')")).toBeGreaterThan(-1);
+        expect(handler.indexOf("cutShort(historyRef.current, 'tap')")).toBeLessThan(handler.indexOf('stopVoicePlayback()'));
     });
 
     it('clears the heard record at playback end, not when the first chunk starts (the TTS promise resolves at chunk 0)', () => {
         const speakTurn = src.slice(src.indexOf('const speakTurn = useCallback'), src.indexOf('const processTurn'));
-        expect(speakTurn).not.toMatch(/finally\s*\{[^}]*replyHeardRef\.current = null/);
+        expect(speakTurn).not.toMatch(/finally\s*\{[^}]*replyHeardRef\.current\.end\(\)/);
         const onEnd = src.slice(src.indexOf('const onEnd = () => {'), src.indexOf('playbackEndUnsubRef.current = subscribeVoicePlaybackEnd(onEnd)'));
-        expect(onEnd).toContain('if (opts.trackHeard) replyHeardRef.current = null;');
+        expect(onEnd).toContain('if (opts.trackHeard) replyHeardRef.current.end();');
     });
 
     it('records heard chunks only for brain replies, and refreshes context without awaiting it', () => {
         expect(src).toContain("trackHeard: !isGreeting");
-        expect(src).toContain('if (opts.trackHeard && replyHeardRef.current) replyHeardRef.current[index] = sentence;');
+        expect(src).toContain('if (opts.trackHeard) replyHeardRef.current.onChunkStart(index, sentence);');
+        // A sentence is heard only when it ends; both audio failure paths mark the history.
+        expect(src).toContain('if (opts.trackHeard) replyHeardRef.current.onChunkEnd(index);');
+        expect(src).toContain('onChunkEnd: onChunkEndTracked,');
+        expect(src.match(/cutShort\(historyRef\.current, 'audio_failed'\)/g)).toHaveLength(2);
         const process = src.slice(src.indexOf('const processTurn = useCallback'), src.indexOf('// ── STT phase'));
         expect(process).toContain('refreshCallContext();');
         expect(process).not.toContain('await refreshCallContext');

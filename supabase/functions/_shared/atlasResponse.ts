@@ -21,6 +21,7 @@ import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
 import { isToneOnlyComplaint, solonConversationalTurnKind } from './solonTurnKind.ts';
 import { extractStandingRequests } from './standingRequests.ts';
+import { approvalConflict, firstSentence, guardLanguage, type DecisionFacts } from './solonDecisionGuard.ts';
 export { isToneOnlyComplaint } from './solonTurnKind.ts';
 
 // The 10 canonical app categories. Shared by categorize_transactions, the
@@ -963,47 +964,47 @@ const LOG_INVITE_RE = /\bwhat\s+(?:did|have)\s+you\s+spen[dt]\b|\blog\s+(?:what|
 // ── Solon verdict ────────────────────────────────────────────────────────────
 
 /**
- * A LEXICAL backstop, not a semantic validator. It looks only at the reply's
- * first sentence, in English, and only repairs a reply whose opening plainly
- * says the opposite of the tag the code forced. It deliberately lets through
- * anything it cannot be sure of: questions, hedged or conditional sentences,
- * negations ("Absolutely do not buy it", "Definitely hold off"), figurative
- * openers ("No problem", "No stress") and a refusal word that answers a
- * negatively framed question ("No, that's fine"). A miss is safe (the tag is
- * still forced and the reply is still in character); a false repair would
- * replace a good reply with a stock sentence, so the rules lean to the miss.
- * The caller skips it for translated replies.
+ * A LEXICAL backstop for the reply's first sentence against the tag the code
+ * forced. Under a computed go it repairs a plain English refusal ("Not yet: the
+ * bills need that money.") and lets through negations, figurative openers ("No
+ * problem", "No stress") and a refusal that carries a condition.
  *
- * A qualified approval is valid: "Yes, if you keep it under £20" or "Go ahead,
- * but only up to £20" carry their condition in the same sentence and are never
- * rewritten (an old rewrite turned them into a stock "Only if…" opener). What
- * is blocked is a STAND-ALONE approval on a wait or skip ("Yes, go for it."),
- * whatever condition follows in a later sentence.
+ * Under a wait or skip it repairs an approval, in every app language, unless
+ * the approval carries a condition the computed facts support
+ * (solonDecisionGuard.ts). A hedge word alone is not enough: "Yes, buy it if it
+ * makes you happy" and "Yes, buy it after lunch" are repaired; "Go ahead, but
+ * only up to £20" is kept when £20 is within the ceiling (review, 28 Oct).
+ * A stand-alone approval ("Yes, go for it.") is repaired whatever condition
+ * follows in a later sentence.
  */
 const HEDGE_RE = /\b(?:if|unless|only|but|though|although|however|except|once|until|provided|as long as|up to|below|under|at most|before|after)\b/i;
-const NEGATION_RE = /\b(?:not|never|no|nothing|nope|nah|hold off|wait|skip|pass|leave it|can'?t|cannot|won'?t|wouldn'?t|shouldn'?t|don'?t|doesn'?t|isn'?t|aren'?t|wasn'?t|hardly)\b|n['’]t\b/i;
 const REFUSAL_START_RE = /^\W*(?:no(?!(?:\s*,)?\s+(?:problem|worries|worry|stress|bother|doubt|way|harm|issue)\b)\b|nope\b|nah\b|not (?:yet|now|today|this)\b|skip\b|hold off\b|leave it\b|pass\b|put it back\b|i (?:wouldn['’]?t|would not|don['’]?t|do not|can['’]?t|cannot|won['’]?t|shouldn['’]?t|would hold off|would skip|would pass)\b|(?:don['’]?t|do not|never) (?:buy|get)\b)/i;
 const POSITIVE_RE = /(?<!\bnot\s)(?<!n['’]t\s)(?<!\bnever\s)\b(?:fine|fits|ok|okay|good|affordable|worth it|bargain|safe|go for it|go ahead|no issue|no harm)\b/i;
 const NEGATED_NEGATIVE_RE = /\bnot (?:too|a |an |bad|much|that|really|even close|going to hurt)|\bnothing wrong\b/i;
-const APPROVAL_START_RE = /^\W*(?:yes|yeah|yep|yup|sure|go ahead|go for it|buy it|get it|treat yourself|absolutely|definitely|of course|that(?:['’]s| is)? (?:works|fits|fine|fair|good|okay|ok|affordable))\b/i;
 
 /**
  * What to do when the model's opening disagrees with the tag the code forced:
- *  - 'repair'  the reply says the opposite; word swaps cannot fix that
- *              honestly, so the plain computed sentence replaces it;
- *  - null      nothing to do (including every case it is unsure about, and
- *              every approval that carries its condition in the same sentence).
+ *  - 'repair'  the reply says the opposite, or approves on a condition the
+ *              facts do not support; the plain computed sentence replaces it;
+ *  - null      nothing to do.
+ * Without facts, a non-go is judged as its plain decision with no known
+ * ceiling, so only conditions that need no number (saving the gap; for a wait,
+ * spending less or payday) can pass.
  */
-export function openerConflict(text: string, tag: 'go' | 'wait' | 'skip'): 'repair' | null {
-    const first = text.trim().split(/(?<=[.!?])\s+/)[0] ?? '';
-    if (!first || /[?"“”]/.test(first)) return null;
+export function openerConflict(text: string, tag: 'go' | 'wait' | 'skip', facts?: DecisionFacts | null, language: string | null = 'en'): 'repair' | null {
     if (tag === 'go') {
+        if (guardLanguage(language) !== 'en') return null;
+        const first = firstSentence(text);
+        if (!first || /[?"“”]/.test(first)) return null;
         if (!REFUSAL_START_RE.test(first) || HEDGE_RE.test(first)) return null;
         const rest = first.replace(REFUSAL_START_RE, '');
         return POSITIVE_RE.test(rest) || NEGATED_NEGATIVE_RE.test(rest) ? null : 'repair';
     }
-    if (!APPROVAL_START_RE.test(first) || NEGATION_RE.test(first) || HEDGE_RE.test(first)) return null;
-    return 'repair';
+    const known: DecisionFacts = facts ?? {
+        verdict: tag === 'wait' ? 'yes_if' : 'not_yet', currency: 'GBP', ceiling: null, shortfall: null, impact: null,
+        wait_until: null, next_money_date: null, comfortable_up_to: null,
+    };
+    return approvalConflict(text, tag, known, language);
 }
 
 const ALREADY_BOUGHT_RE = /\b(?:already|just) (?:bought|spent|got|paid|ordered|booked)\b|\bi (?:bought|ordered|booked|paid for)\b/i;
@@ -1349,8 +1350,10 @@ export function finalizeAtlasResponse(
         // mis-tagged "That one is fine" under a computed yes is a good reply, not a conflict.
         const tagConflict = !englishReply && forced != null && modelTag != null && telemetry.solonReplyPath === 'normal' && (
             (modelTag === 'go' && forced !== 'go') || (modelTag === 'skip' && forced === 'go'));
-        // English only: the opener guard reads English words.
-        const conflict = tagConflict ? 'repair' : forced && verdictCheck && englishReply && telemetry.solonReplyPath === 'normal' ? openerConflict(textReply, forced) : null;
+        // The opener guard reads every app language; a condition passes only when
+        // the computed facts support it (solonDecisionGuard.ts).
+        const replyLanguage = englishReply ? 'en' : input.replyLanguage;
+        const conflict = tagConflict ? 'repair' : forced && verdictCheck && telemetry.solonReplyPath === 'normal' ? openerConflict(textReply, forced, verdictCheck, replyLanguage) : null;
         if (conflict === 'repair' && verdictCheck) {
             textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
             telemetry.solonReplyPath = tagConflict ? 'verdict_tag_repair' : 'verdict_prose_repair';

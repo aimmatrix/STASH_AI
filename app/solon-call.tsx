@@ -78,7 +78,7 @@ import {
     buildVoiceAccessibilityAnnouncement,
     earlyContinuationWindowMs,
     mapStateToHaptic,
-    markReplyInterrupted,
+    createHeardReplyTracker,
     nextNoSpeechAction,
     pickCallContext,
     normalizeVoiceErrorSubtitle,
@@ -244,7 +244,8 @@ export default function SolonCall() {
     const ctxUserIdRef = useRef<string | null>(null);
     const ctxRefreshInFlightRef = useRef(false);
     // The spoken chunks of the reply now playing, so a tap-to-interrupt can record what was heard.
-    const replyHeardRef = useRef<string[] | null>(null);
+    // What has been heard of the reply in flight (finished sentences vs the one playing).
+    const replyHeardRef = useRef(createHeardReplyTracker());
     // The in-flight finance-context build, kicked off at mount. Listening starts
     // IMMEDIATELY (no "connecting" wait); the first turn's brain phase awaits
     // this same promise, so it always gets the user's REAL context — never the
@@ -745,7 +746,7 @@ export default function SolonCall() {
             if (ended) return;
             ended = true;
             // The reply finished, or a cut-in already recorded what was heard.
-            if (opts.trackHeard) replyHeardRef.current = null;
+            if (opts.trackHeard) replyHeardRef.current.end();
             if (!opts.checkingFinances) setCheckingFinances(false);
             clearPlaybackEndSub();
             void cancelListening()
@@ -783,8 +784,13 @@ export default function SolonCall() {
             if (index === 0 && characterForTurn !== 'solon') {
                 try { Analytics.characterVoicePlayed({ character: characterForTurn, surface: 'call' }); } catch { /* best-effort */ }
             }
-            if (opts.trackHeard && replyHeardRef.current) replyHeardRef.current[index] = sentence;
+            if (opts.trackHeard) replyHeardRef.current.onChunkStart(index, sentence);
             onChunkStart?.(index, sentence);
+        };
+        // A sentence counts as heard only once it has played to its end.
+        const onChunkEndTracked = (index: number) => {
+            if (opts.trackHeard) replyHeardRef.current.onChunkEnd(index);
+            if (!isPrompt) onSolonChunkEnd(index);
         };
 
         try {
@@ -802,19 +808,23 @@ export default function SolonCall() {
                     skipIf: opts.skipIf,
                     onChunkStart: onChunkStartTracked,
                     onChunkProgress: isPrompt ? undefined : onSolonChunkProgress,
-                    onChunkEnd: isPrompt ? undefined : onSolonChunkEnd,
+                    onChunkEnd: onChunkEndTracked,
                     // A later chunk failed to synthesize, so Solon stopped
                     // mid-sentence. This used to resolve as a clean success and
                     // the call simply went quiet — the user reads that as "it
                     // broke". Say what happened and invite a retry; the normal
                     // playback-end → re-listen still runs, so the mic reopens.
                     onTruncated: () => {
+                        // They heard the finished sentences only.
+                        if (opts.trackHeard) historyRef.current = replyHeardRef.current.cutShort(historyRef.current, 'audio_failed');
                         if (!activeRef.current) return;
                         setCallPrompt(getVoiceString('truncatedReply', languageRef.current));
                     },
                 },
             );
         } catch (err) {
+            // The first sentence never played: none of this reply was heard.
+            if (opts.trackHeard) historyRef.current = replyHeardRef.current.cutShort(historyRef.current, 'audio_failed');
             setCheckingFinances(false);
             clearPlaybackEndSub();
             await cancelListening().catch(() => {});
@@ -878,14 +888,15 @@ export default function SolonCall() {
         const feeling = isGreeting ? null : moodForReply({ text: turn.transcript_out, verdict: turn.verdict });
         if (!isGreeting) fingerGateRef.current.reply({ serverSwearing: turn.swearing, mood: feeling?.mood });
         if (feeling?.cue) cueAvatar(feeling.cue);
-        replyHeardRef.current = isGreeting ? null : [];
+        if (isGreeting) replyHeardRef.current.end();
+        else replyHeardRef.current.begin();
         try {
             // Resolves when the FIRST chunk starts, not at the end: the record is
-            // cleared by speakText's playback-end handler (natural end or cut-in).
+            // ended by speakText's playback-end handler (natural end or cut-in).
             await speakText(turn.transcript_out, { replyLanguage: turn.reply_language, isGreeting, resumeListeningOnEnd: true, mood: feeling?.mood, trackHeard: !isGreeting });
         } catch (error) {
             // Nothing played: no reply is being heard.
-            replyHeardRef.current = null;
+            replyHeardRef.current.end();
             throw error;
         }
     }, [appendUserEntry, attachSolonReply, cueAvatar, speakText]);
@@ -1544,10 +1555,7 @@ export default function SolonCall() {
         setCheckingFinances(false);
         cueAvatar('interrupted');
         // Before playback stops: the history keeps what they heard, not the whole generated reply.
-        if (replyHeardRef.current) {
-            historyRef.current = markReplyInterrupted(historyRef.current, replyHeardRef.current.filter((c): c is string => typeof c === 'string'));
-            replyHeardRef.current = null;
-        }
+        historyRef.current = replyHeardRef.current.cutShort(historyRef.current, 'tap');
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         await cancelListening().catch(() => {});
         await stopVoicePlayback().catch(() => {});

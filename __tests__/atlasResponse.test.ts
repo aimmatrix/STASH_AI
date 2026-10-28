@@ -712,8 +712,9 @@ describe('round1: Solon verdict from the purchase check', () => {
             }
             // A short reaction before the decision is fine.
             expect(path('Ha, tempting. Not today unless you go easy after.', 'Can I buy a £120 jacket today?').path).toBe('normal');
-            // A conditional "Yes" on a skip is left alone (unsure => no repair).
-            expect(openerConflict('Yes, if you go easy after.', 'skip')).toBeNull();
+            // "Go easy after" is the route of a yes_if, not of a not-yet: under a skip the
+            // same conditional "Yes" approves what does not fit (review, 28 Oct).
+            expect(openerConflict('Yes, if you go easy after.', 'skip')).toBe('repair');
         });
         it('still blocks a stand-alone approval on a wait or skip, whatever condition is buried after it', () => {
             expect(openerConflict('Yes, that works.', 'wait')).toBe('repair');
@@ -728,8 +729,10 @@ describe('round1: Solon verdict from the purchase check', () => {
         it('does not repair correct negative, figurative or conditional replies', () => {
             expect(openerConflict('Absolutely do not buy it.', 'skip')).toBeNull();
             expect(openerConflict('Definitely hold off.', 'wait')).toBeNull();
-            expect(openerConflict('Go ahead only if you keep it below £20.', 'wait')).toBeNull();
-            expect(openerConflict('Go ahead only if you keep it below £20.', 'skip')).toBeNull();
+            // A cap is kept only when the computed facts allow it (ceiling £70 here).
+            const facts = { verdict: 'yes_if' as const, currency: 'GBP', ceiling: 70, shortfall: null, impact: 25, wait_until: null, next_money_date: null, comfortable_up_to: 10 };
+            expect(openerConflict('Go ahead only if you keep it below £20.', 'wait', facts)).toBeNull();
+            expect(openerConflict('Go ahead only if you keep it below £20.', 'skip', { ...facts, verdict: 'not_yet' })).toBeNull();
             expect(openerConflict('No problem, that fits easily.', 'go')).toBeNull();
             expect(openerConflict('No stress, it fits.', 'go')).toBeNull();
             expect(openerConflict("No, that's fine, it fits.", 'go')).toBeNull();
@@ -738,7 +741,7 @@ describe('round1: Solon verdict from the purchase check', () => {
             expect(openerConflict("No, I wouldn't skip this one, it fits.", 'go')).toBeNull();
             expect(openerConflict("Not yet, unless you wait until Friday.", 'go')).toBeNull();
             expect(openerConflict('Wait, that actually fits.', 'go')).toBeNull();
-            expect(openerConflict('Sure thing, but only up to £20.', 'wait')).toBeNull();
+            expect(openerConflict('Sure thing, but only up to £20.', 'wait', facts)).toBeNull();
         });
         it('catches plain contradictions of a go', () => {
             expect(openerConflict('Not yet: the bills need that money.', 'go')).toBe('repair');

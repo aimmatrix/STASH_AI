@@ -1,0 +1,268 @@
+// supabase/functions/_shared/solonDecisionGuard.ts
+//
+// Solon's badge comes from the purchase check; the prose comes from the model.
+// This decides whether the reply's opening approves something the check did
+// not approve, in every app language (en, ar, de, fr, es, it, nl, tr).
+//
+// The old English guard let any approval through as soon as its first sentence
+// held a hedge word ("Yes, buy it if it makes you happy", "Yes, buy it after
+// lunch"), and translated replies were judged only by the model's own tag
+// (review, 28 Oct). Here a conditional approval passes only when its condition
+// is one the computed facts support:
+//
+//   not_yet  saving or finding the gap (a named amount at least the shortfall,
+//            unless it is a per-week/day amount), or a cheaper version within
+//            the ceiling;
+//   yes_if   all of the above, plus spending less / keeping days light, waiting
+//            for payday, or a named day that is the computed wait date or next
+//            money date (English dates only).
+//
+// Anything else that opens with an approval under a non-go decision is a
+// conflict and the caller replaces it with the computed sentence. Openers it
+// does not recognize, questions and replies that negate the purchase are left
+// alone: this repairs plain contradictions, it does not grade prose.
+
+import type { CheckResult } from './purchaseCheck.ts';
+import { amountsInText } from './purchaseCheck.ts';
+
+export type GuardLanguage = 'en' | 'ar' | 'de' | 'fr' | 'es' | 'it' | 'nl' | 'tr';
+
+interface Lexicon {
+    /** An approval at the very start of the sentence. */
+    approval: RegExp;
+    /** Words that negate the purchase ("not today", "don't buy"). */
+    negation: RegExp;
+    /** Reassurance idioms that contain a negation word but approve ("no worries"). */
+    reassurance: RegExp;
+    /** Any condition marker. */
+    condition: RegExp;
+    save: RegExp;
+    spendLess: RegExp;
+    payday: RegExp;
+    cap: RegExp;
+    cheaper: RegExp;
+    perPeriod: RegExp;
+}
+
+// Unicode-aware word edges: \b is ASCII-only, so "sí" and "تحت" need these.
+const L = '[\\p{L}\\p{N}]';
+const words = (list: string[], prefix = ''): RegExp =>
+    new RegExp(`(?<!${L})${prefix}(?:${list.join('|')})(?!${L})`, 'iu');
+const stems = (list: string[], prefix = ''): RegExp => new RegExp(`(?<!${L})${prefix}(?:${list.join('|')})`, 'iu');
+const start = (list: string[]): RegExp => new RegExp(`^[\\s\\p{P}\\p{S}]*(?:${list.join('|')})(?!${L})`, 'iu');
+
+const LEXICONS: Record<GuardLanguage, Lexicon> = {
+    en: {
+        approval: start(['yes', 'yeah', 'yep', 'yup', 'sure', 'go ahead', 'go for it', 'buy it', 'get it', 'grab it', 'treat yourself', 'absolutely', 'definitely', 'of course',
+            "that(?:['’]s| is)? (?:works|fits|fine|fair|good|okay|ok|affordable)", 'you can (?:afford|have|buy|get) it']),
+        negation: words(["not (?:yet|now|today|tonight|this week|right now|until|before|on)", "(?:don['’]?t|do not|never) (?:buy|get)", "can['’]?t afford", 'cannot afford', 'hold off',
+            'skip it', "(?:won['’]?t|doesn['’]?t|does not|will not) fit", "(?:wouldn['’]?t|shouldn['’]?t|would not|should not)", "isn['’]?t affordable", 'but not', 'not yet',
+            '(?:absolutely|definitely|certainly|of course|sure|really|probably|honestly) not', 'not (?:this|that) one', 'not for (?:now|me)']),
+        reassurance: /\bno (?:worries|worry|problem|stress|bother|doubt|harm|issue)\b|\bdon['’]?t (?:worry|stress|overthink)\b/gi,
+        condition: words(['if', 'unless', 'only', 'but', 'though', 'although', 'however', 'except', 'once', 'until', 'till', 'provided', 'as long as', 'up to', 'below', 'under',
+            'at most', 'before', 'after', 'when', 'as soon as']),
+        save: stems(['sav(?:e|ed|es|ing)', 'put(?:ting)? [^.]{0,25}?(?:aside|away|by)', 'set(?:ting)? [^.]{0,25}?aside', 'build(?:ing)? up', 'f(?:ind|inding|ound) the (?:other|extra|remaining|rest|missing)',
+            'cover(?:ed|ing)? the (?:gap|difference|rest|shortfall)', 'clos(?:e|ed|ing) the gap']),
+        spendLess: stems(['spend(?:ing)? less', 'cut(?:ting)? back', 'go(?:ing)? easy', 'keep(?:ing)? (?:the )?(?:rest|next|tomorrow|this week|the week|things|it)\\b[^.]*\\b(?:light|lean|tight|low|quiet)',
+            'tight', 'careful', 'light', 'lean', 'leaves? you', 'borrow(?:s|ing)? from']),
+        payday: stems(['pay ?day', '(?:get|are|get) paid', 'your (?:next )?(?:pay|wage|salary|paycheque|paycheck)', 'next money', 'money comes in', 'income (?:lands|arrives|comes)']),
+        cap: words(['under', 'below', 'up to', 'at most', 'max(?:imum)?', 'less than', 'no more than', 'within']),
+        cheaper: stems(['cheaper', 'second-?hand', 'on sale', 'discount', 'a sale', 'pre-?owned', 'used one']),
+        perPeriod: words(['a (?:week|day|month)', 'per (?:week|day|month)', 'weekly', 'daily', 'monthly', 'each (?:week|day|month)', 'every (?:week|day|month)']),
+    },
+    es: {
+        approval: start(['sí', 'si(?=\\s*[,!.])', 'claro', 'adelante', 'dale', 'vale', 'por supuesto', 'desde luego', 'cómpra(?:lo|la|los|las)', 'compra(?:lo|la|los|las)', 'hazlo',
+            'date el gusto', 'puedes (?:comprarl[oa]|permitírtel[oa]|permitirtel[oa])', 'absolutamente', 'perfecto']),
+        negation: words(['no', 'nunca', 'jamás', 'todavía no', 'aún no', 'mejor no', 'espera']),
+        reassurance: /no te preocupes|no pasa nada|no hay problema|sin problema/giu,
+        condition: words(['si', 'cuando', 'después', 'una vez', 'hasta', 'solo', 'sólo', 'pero', 'siempre que', 'mientras', 'antes', 'en cuanto']),
+        save: stems(['ahorr', 'apart', 'guard', 'junt', 'reún', 'reun', 'cubr(?:e|es|as|ir) (?:la diferencia|lo que falta)']),
+        spendLess: stems(['gast\\p{L}* menos', 'recort', 'ajust', 'con cuidado', 'apretad']),
+        payday: stems(['cobr', 'nómina', 'nomina', 'sueldo', 'salario', 'día de pago', 'próximo ingreso', 'te paguen', 'te pagan']),
+        cap: words(['menos de', 'por debajo de', 'hasta', 'como máximo', 'máximo']),
+        cheaper: stems(['más barat', 'mas barat', 'rebaj', 'oferta', 'segunda mano']),
+        perPeriod: words(['a la semana', 'por semana', 'semanal\\p{L}*', 'al día', 'por día', 'al mes', 'por mes', 'cada semana', 'cada día', 'cada mes']),
+    },
+    fr: {
+        approval: start(['oui', 'si(?=\\s*[,!.])', 'bien sûr', 'vas-y', 'allez', 'fonce', "d['’]accord", 'ok', 'absolument', 'carrément', 'achète-(?:le|la|les)',
+            'fais-toi plaisir', "tu peux (?:te l['’]offrir|l['’]acheter)"]),
+        negation: words(['non', 'pas', 'jamais', 'attends', 'plutôt pas']),
+        reassurance: /pas de (?:souci|soucis|problème|stress)|ne t['’]inquiète pas|t['’]inquiète pas/giu,
+        condition: stems(['si ', "s['’]il", "s['’]tu", 'quand', 'après', 'une fois', 'jusqu', 'seulement', 'mais', 'à condition', 'tant que', 'avant', 'dès que', 'lorsque']),
+        save: stems(['économis', 'épargn', 'mett\\p{L}* de côté', 'mets de côté', 'mis de côté', 'combl\\p{L}* (?:l[ae] |la )?(?:écart|différence)']),
+        spendLess: stems(['dépens\\p{L}* moins', 'réduis', 'réduire', 'serr', 'fais attention', 'prudent', 'léger', 'légère']),
+        payday: stems(['paie', 'paye', 'salaire', 'payé', 'prochain revenu', 'virement']),
+        cap: words(['moins de', 'sous', 'en dessous de', "jusqu['’]à", 'au maximum', 'maximum']),
+        cheaper: stems(['moins cher', 'soldes', 'promo', "d['’]occasion"]),
+        perPeriod: words(['par semaine', 'chaque semaine', 'par jour', 'par mois', 'chaque mois', 'hebdomadaire']),
+    },
+    de: {
+        approval: start(['ja', 'klar', 'na klar', 'kauf (?:es|ihn|sie)(?: dir)?', "mach(?: es|['’]s)", 'natürlich', 'auf jeden fall', 'absolut', 'sicher', 'gönn dir', 'leg los',
+            'du kannst (?:es|ihn|sie) (?:dir )?(?:kaufen|leisten)']),
+        negation: words(['nein', 'nicht', 'kein\\p{L}*', 'nie', 'niemals', 'noch nicht', 'warte']),
+        reassurance: /kein(?:e)? (?:problem|sorge|sorgen|stress)|keine angst|mach dir keine sorgen/giu,
+        condition: words(['wenn', 'falls', 'sobald', 'nachdem', 'nach', 'erst', 'nur', 'aber', 'bis', 'solange', 'vor', 'vorausgesetzt']),
+        save: stems(['spar', 'zurückleg', 'beiseite', 'zur seite', 'die lücke']),
+        spendLess: stems(['weniger aus', 'sparsam', 'zurückhalt', 'vorsichtig', 'knapp']),
+        payday: stems(['gehalt', 'zahltag', 'lohn', 'bezahlt', 'nächste\\p{L}* (?:geld|einkommen)']),
+        cap: words(['unter', 'bis zu', 'höchstens', 'maximal', 'weniger als']),
+        cheaper: stems(['günstiger', 'billiger', 'gebraucht', 'im angebot', 'reduziert']),
+        perPeriod: words(['pro woche', 'die woche', 'jede woche', 'wöchentlich', 'pro tag', 'am tag', 'pro monat', 'im monat', 'monatlich']),
+    },
+    it: {
+        approval: start(['sì', 'si(?=\\s*[,!.])', 'certo', 'vai', 'compral[oaie]', 'assolutamente', "d['’]accordo", 'ok', 'perfetto', 'concediti', 'puoi permettert\\p{L}*']),
+        negation: words(['no', 'non', 'mai', 'aspetta', 'meglio di no']),
+        reassurance: /nessun problema|non preoccuparti|non ti preoccupare|tranquill\p{L}*/giu,
+        condition: words(['se', 'quando', 'dopo', 'una volta', 'solo', 'soltanto', 'ma', 'finché', 'purché', 'prima', 'appena']),
+        save: stems(['risparmi', 'mett\\p{L}* da parte', 'accantona', 'copr\\p{L}* la differenza']),
+        spendLess: stems(['spend\\p{L}* meno', 'taglia', 'con attenzione', 'stringi', 'legger']),
+        payday: stems(['stipendio', 'paga', 'busta paga', 'pagato', 'prossim\\p{L}* (?:entrata|incasso)']),
+        cap: words(['meno di', 'sotto', 'fino a', 'al massimo', 'massimo']),
+        cheaper: stems(['più economic', 'meno car', 'in saldo', 'scont', 'usato']),
+        perPeriod: words(['a settimana', 'alla settimana', 'ogni settimana', 'settimanal\\p{L}*', 'al giorno', 'al mese', 'ogni mese']),
+    },
+    nl: {
+        approval: start(['ja', 'zeker', 'doe het', 'doen', 'koop (?:het|hem|ze)', 'natuurlijk', 'absoluut', 'prima', 'tuurlijk', 'ga ervoor', 'gun het jezelf',
+            'je kunt (?:het|hem) (?:kopen|betalen)']),
+        negation: words(['nee', 'niet', 'geen', 'nooit', 'nog niet', 'wacht']),
+        reassurance: /geen (?:zorgen|probleem|stress)|maak je geen zorgen/giu,
+        condition: words(['als', 'wanneer', 'zodra', 'nadat', 'na', 'pas', 'alleen', 'maar', 'tot', 'mits', 'voordat', 'voor']),
+        save: stems(['spaar', 'spaart', 'sparen', 'opzij', 'apart (?:zet|leg)', 'het gat']),
+        spendLess: stems(['minder uit', 'zuinig', 'voorzichtig', 'krap', 'rustig aan']),
+        payday: stems(['salaris', 'loon', 'betaaldag', 'uitbetaald', 'betaald krijgt', 'volgende (?:inkomen|geld)']),
+        cap: words(['onder', 'tot', 'maximaal', 'hooguit', 'minder dan']),
+        cheaper: stems(['goedkoper', 'uitverkoop', 'korting', 'tweedehands']),
+        perPeriod: words(['per week', 'elke week', 'wekelijks', 'per dag', 'per maand', 'elke maand']),
+    },
+    tr: {
+        approval: start(['evet', 'tabii', 'tabi', 'elbette', 'kesinlikle', 'olur', 'tamam', 'al(?:ın|abilirsin)?(?=[\\s,.!])', 'hemen al', 'kendini şımart', 'alabilirsin']),
+        negation: words(['hayır', 'değil', 'yok', 'bekle', 'alma', 'almayın', 'henüz', 'olmaz', 'asla']),
+        reassurance: /sorun yok|merak etme|endişelenme|dert etme/giu,
+        condition: new RegExp(`(?<!${L})(?:eğer|sonra|ancak|yalnızca|sadece|ama|kadar|önce|şartıyla)(?!${L})|\\p{L}+(?:sa|se|san|sen|sanız|seniz)(?!${L})`, 'iu'),
+        save: stems(['biriktir', 'tasarruf', 'kenara', 'ayır', 'farkı kapat']),
+        spendLess: stems(['daha az harca', 'kıs', 'dikkatli', 'idareli']),
+        payday: stems(['maaş', 'maas', 'ödeme günü', 'ücret', 'gelir gel']),
+        cap: stems(['altında', 'en fazla', 'en çok', 'daha az']),
+        cheaper: stems(['daha ucuz', 'indirim', 'ikinci el']),
+        perPeriod: stems(['haftada', 'haftalık', 'her hafta', 'günde', 'günlük', 'ayda', 'aylık']),
+    },
+    ar: {
+        approval: start(['نعم', 'أجل', 'اجل', 'أكيد', 'اكيد', 'بالتأكيد', 'طبعا', 'طبعاً', 'بالطبع', 'تفضل', 'اشتريه', 'اشتريها', 'خذه', 'خذها', 'يمكنك شراؤه', 'يمكنك شراءه', 'ايوه', 'أيوه', 'حسنا', 'حسناً']),
+        negation: words(['لا', 'ليس', 'لن', 'لم', 'انتظر', 'مش'], '[وف]?'),
+        reassurance: /لا (?:تقلق|مشكلة|بأس)/gu,
+        condition: stems(['إذا', 'اذا', 'لو', 'إن', 'بعد', 'عندما', 'حتى', 'فقط', 'لكن', 'بشرط', 'طالما', 'قبل', 'بمجرد'], '[وف]?'),
+        save: stems(['وفر', 'توفير', 'ادخر', 'ادخار', 'تدخر', 'توفر', 'تجمع', 'جمعت'], '[وفب]?'),
+        spendLess: stems(['أنفق أقل', 'انفق اقل', 'قلل', 'تقليل', 'بحذر'], '[وف]?'),
+        payday: stems(['راتب', 'الراتب', 'يوم الدفع', 'دخلك القادم', 'تستلم'], '[وفب]?'),
+        cap: stems(['أقل من', 'اقل من', 'تحت', 'بحد أقصى', 'كحد أقصى'], '[وفب]?'),
+        cheaper: stems(['أرخص', 'ارخص', 'تخفيض', 'مستعمل'], '[وفب]?'),
+        perPeriod: stems(['أسبوعيا', 'أسبوعياً', 'في الأسبوع', 'كل أسبوع', 'يوميا', 'شهريا', 'في الشهر'], '[وف]?'),
+    },
+};
+
+export function guardLanguage(language: string | null | undefined): GuardLanguage | null {
+    const code = String(language ?? 'en').toLowerCase().slice(0, 2);
+    return code in LEXICONS ? code as GuardLanguage : null;
+}
+
+/** The facts a condition is checked against, all from the purchase check. */
+export type DecisionFacts = Pick<CheckResult,
+    'verdict' | 'currency' | 'ceiling' | 'shortfall' | 'impact' | 'wait_until' | 'next_money_date' | 'comfortable_up_to'>;
+
+export function firstSentence(text: string): string {
+    return text.trim().split(/(?<=[.!?؟।])\s+|\n+/u)[0] ?? '';
+}
+
+/** Digit amounts in any of the app's number formats ("1.200,50 €", "70 TL"). */
+function digitAmounts(text: string): number[] {
+    const out: number[] = [];
+    // A date or time is not money: "30 Oct", "4/11", "18:00".
+    const cleaned = text.replace(/\d{1,2}[:/]\d{1,2}/g, ' ');
+    for (const m of cleaned.matchAll(/(?<![\p{L}\d])(\d{1,3}(?:[.,\s]\d{3})+|\d+)(?:[.,](\d{1,2}))?(?![\d])/gu)) {
+        const whole = Number(m[1].replace(/[.,\s]/g, ''));
+        const value = m[2] ? whole + Number(`0.${m[2]}`) : whole;
+        if (Number.isFinite(value)) out.push(value);
+    }
+    return out;
+}
+
+function conditionAmounts(sentence: string, facts: DecisionFacts, lang: GuardLanguage): number[] {
+    if (lang === 'en') {
+        const parsed = amountsInText(sentence, facts.currency);
+        if (parsed.length > 0) return parsed;
+    }
+    return digitAmounts(sentence);
+}
+
+const EN_WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const EN_MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/** English: the sentence names a day that is one of the computed dates (no day named → null). */
+function namesComputedDay(sentence: string, dates: (string | null | undefined)[]): boolean | null {
+    const lower = sentence.toLowerCase();
+    const named = EN_WEEKDAYS.filter(d => new RegExp(`\\b${d.slice(0, 3)}(?:${d.slice(3)})?\\b`).test(lower));
+    const dayMonth = [...lower.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s+(\d{1,2})\b/g)]
+        .map(m => ({ day: Number(m[1] ?? m[4]), month: EN_MONTHS.indexOf((m[2] ?? m[3])!) }));
+    if (named.length === 0 && dayMonth.length === 0) return null;
+    return dates.some((iso) => {
+        if (!iso) return false;
+        const d = new Date(`${iso}T12:00:00Z`);
+        return named.includes(EN_WEEKDAYS[d.getUTCDay()]!)
+            || dayMonth.some(x => x.day === d.getUTCDate() && x.month === d.getUTCMonth());
+    });
+}
+
+const round = (n: number) => Math.round(n);
+
+/**
+ * True when the condition in this approving sentence is one the computed facts
+ * support (see the header). Unknown conditions are not supported.
+ */
+export function conditionSupported(sentence: string, facts: DecisionFacts, lang: GuardLanguage): boolean {
+    const lex = LEXICONS[lang];
+    const yesIf = facts.verdict === 'yes_if';
+    const amounts = conditionAmounts(sentence, facts, lang);
+    const limit = facts.ceiling ?? null;
+    if (lang === 'en' && /\bwait\b/i.test(sentence)) {
+        // "Yes, if you wait until Friday": only the computed date of a yes_if.
+        const day = namesComputedDay(sentence, [facts.wait_until, facts.next_money_date]);
+        if (day === true && yesIf) return true;
+        if (day === false) return false;
+    }
+    if (lex.save.test(sentence)) {
+        // Saving the gap is the computed route; a named lump sum must cover it.
+        if (amounts.length === 0 || lex.perPeriod.test(sentence)) return true;
+        const gap = facts.shortfall ?? (yesIf ? 0 : null);
+        return gap != null && amounts.some(a => round(a) >= round(gap));
+    }
+    if (lex.cap.test(sentence) && amounts.length > 0) {
+        return limit != null && limit > 0 && Math.min(...amounts) <= limit + 0.5;
+    }
+    if (lex.cheaper.test(sentence)) {
+        if (amounts.length > 0) return limit != null && limit > 0 && Math.min(...amounts) <= limit + 0.5;
+        return limit != null && limit > 0;
+    }
+    if (!yesIf) return false;
+    if (lex.spendLess.test(sentence) || lex.payday.test(sentence)) return true;
+    if (lang === 'en') return namesComputedDay(sentence, [facts.wait_until, facts.next_money_date]) === true;
+    return false;
+}
+
+/**
+ * 'repair' when the reply's first sentence approves a purchase the check did
+ * not approve: a plain approval, or one whose condition the facts do not
+ * support. null when the decision is a go, the opener is not an approval, the
+ * purchase is negated, or the condition holds.
+ */
+export function approvalConflict(text: string, tag: 'go' | 'wait' | 'skip', facts: DecisionFacts, language: string | null | undefined): 'repair' | null {
+    if (tag === 'go') return null;
+    const lang = guardLanguage(language);
+    if (!lang) return null;
+    const lex = LEXICONS[lang];
+    const first = firstSentence(text);
+    if (!first || /[?¿؟"“”«»]/u.test(first)) return null;
+    if (!lex.approval.test(first)) return null;
+    if (lex.negation.test(first.replace(lex.reassurance, ' '))) return null;
+    if (!lex.condition.test(first) && !lex.cap.test(first) && !lex.cheaper.test(first)) return 'repair';
+    return conditionSupported(first, facts, lang) ? null : 'repair';
+}
