@@ -2,7 +2,7 @@ import { formatDayKey, formatPence, type DayRow } from '@business';
 
 const W = 600;
 const H = 180;
-const PAD = { top: 14, right: 10, bottom: 24, left: 10 };
+const PAD = { top: 14, right: 10, bottom: 40, left: 10 };
 
 /**
  * Headroom on every forecast day as a step line, with the zero line (where a
@@ -29,7 +29,16 @@ export function HeadroomChart({ days, title }: { days: DayRow[]; title: string }
             <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={summary}>
                 {anyShort && <rect x={PAD.left} y={zeroY} width={W - PAD.left - PAD.right} height={H - PAD.bottom - zeroY} fill="rgba(248,113,113,0.08)" />}
                 <line x1={PAD.left} x2={W - PAD.right} y1={zeroY} y2={zeroY} stroke="rgba(255,255,255,0.28)" strokeDasharray="4 5" />
-                <text x={W - PAD.right} y={zeroY - 5} textAnchor="end" fill="#7d889a" fontSize="12">£0 headroom</text>
+                {/* Label the zero line on whichever side the line is further from, so they never overlap. */}
+                <text
+                    x={Math.abs(y(values[0]) - zeroY) > Math.abs(y(values[values.length - 1]) - zeroY) ? PAD.left : W - PAD.right}
+                    y={zeroY + (min < 0 ? -6 : 14)}
+                    textAnchor={Math.abs(y(values[0]) - zeroY) > Math.abs(y(values[values.length - 1]) - zeroY) ? 'start' : 'end'}
+                    fill="#7d889a"
+                    fontSize="12"
+                >
+                    £0 headroom
+                </text>
                 <path d={path} fill="none" stroke={anyShort ? '#f87171' : '#43e5a0'} strokeWidth="2.5" strokeLinejoin="round" />
                 <circle cx={x(lowestIndex)} cy={y(lowest.headroomPence)} r="5" fill={lowest.headroomPence < 0 ? '#f87171' : '#43e5a0'} />
                 <text x={PAD.left} y={H - 6} fill="#7d889a" fontSize="12">{formatDayKey(days[0].date)}</text>

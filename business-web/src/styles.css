@@ -114,6 +114,7 @@ p { margin: 0; }
 .error { color: var(--red); font-size: 0.92rem; }
 .form-error { background: rgba(248, 113, 113, 0.08); border: 1px solid rgba(248, 113, 113, 0.35); border-radius: 12px; padding: 12px 14px; color: #fecaca; }
 .two { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
+@media (max-width: 480px) { .two { grid-template-columns: 1fr; } }
 .segmented { display: grid; grid-template-columns: 1fr 1fr; background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 12px; padding: 4px; gap: 4px; }
 .segmented label { display: flex; align-items: center; justify-content: center; min-height: 42px; border-radius: 9px; cursor: pointer; color: var(--ink-2); font-weight: 500; }
 .segmented input { position: absolute; opacity: 0; pointer-events: none; }
