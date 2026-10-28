@@ -10,6 +10,7 @@
 import type { CompleteForecast } from './cashEngine';
 import type { ReviewSnapshot } from './briefing';
 import type { Pence } from './money';
+import type { MoneyRecord } from './records';
 import type { BusinessInputs, DayKey, Repeat } from './types';
 
 /** The parts of a saved decision the export needs. */
@@ -82,6 +83,11 @@ export function recordsToCsv(e: RecordsExport): string {
         const notes: string[] = [];
         if (bill && o.reserveId) notes.push(`paid from ${reserveName(o.reserveId)}`);
         if (o.status === 'duplicate') notes.push('owner marked as entered twice');
+        if (o.invoice) {
+            notes.push(`invoice ${o.invoice.number} to ${o.invoice.customer}, issued ${o.invoice.issuedOn}, due ${o.invoice.dueOn}`);
+            if (o.invoice.receivedOn) notes.push(`received ${o.invoice.receivedOn}`);
+            if (o.invoice.remindersSent?.length) notes.push(`reminders ${o.invoice.remindersSent.join(' ')}`);
+        }
         rows.push([
             bill ? 'bill' : 'money coming in',
             t(o.label),
@@ -122,6 +128,19 @@ export function forecastToCsv(f: CompleteForecast): string {
     for (const d of f.days) {
         const items = d.items.map((i) => `${i.label} ${i.direction === 'receipt' ? '+' : '-'}${a(i.amountPence)}${i.fromReservePence > 0 ? ' (from reserve)' : ''}`).join('; ');
         rows.push([d.date, a(d.openingPence), a(d.receiptsPence), a(d.paymentsPence), a(d.closingPence), a(d.reserveRemainingPence), a(f.bufferPence), a(d.headroomPence), formulaSafe(items)]);
+    }
+    return csv(rows);
+}
+
+const MONEY_HEADER = ['date', 'description', 'in_gbp', 'out_gbp', 'kind', 'category', 'cash', 'source'];
+
+/** Money already in and out (records), oldest first, one row each. */
+export function moneyRecordsToCsv(records: MoneyRecord[]): string {
+    const rows: string[][] = [MONEY_HEADER];
+    const sorted = [...records].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    for (const r of sorted) {
+        const amount = penceToCsvAmount(r.amountPence);
+        rows.push([r.date, formulaSafe(r.label), r.direction === 'in' ? amount : '', r.direction === 'out' ? amount : '', r.kind, formulaSafe(r.category), r.cash ? 'yes' : '', r.source]);
     }
     return csv(rows);
 }

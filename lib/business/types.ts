@@ -57,6 +57,25 @@ export interface Obligation {
     distinctFrom?: string[];
     /** Payments only: the reserve this bill is paid from (e.g. the tax bill from the tax reserve). */
     reserveId?: string | null;
+    /**
+     * Receipts only: the invoice behind this money (plan §6, thin invoice
+     * register). Presentation and reminders only — the engine reads dueDate
+     * (the date the owner now expects the money), never the invoice's own due date.
+     */
+    invoice?: InvoiceInfo | null;
+}
+
+export interface InvoiceInfo {
+    customer: string;
+    /** The owner's own invoice number, e.g. 'INV-1042'. */
+    number: string;
+    issuedOn: DayKey;
+    /** The payment date on the invoice. Past this and still expected = overdue. */
+    dueOn: DayKey;
+    /** Days the owner said they sent a reminder. Stash never sends one itself. */
+    remindersSent?: DayKey[];
+    /** The day it was received, once marked received. */
+    receivedOn?: DayKey | null;
 }
 
 export interface Reserve {
