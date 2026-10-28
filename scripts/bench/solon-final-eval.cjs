@@ -140,6 +140,8 @@ function cases() {
 }
 
 function caseSpec(c) {
+    // The live conversation has no fixed scenario: its message and history come from the caller.
+    if (c.scenario === 'conversation') return { msg: '', want: '', history: [] };
     if (c.lang === 'en') return { ...SCENARIOS[c.scenario], history: SCENARIOS[c.scenario].history ?? [] };
     const x = MULTILINGUAL.find((y) => y.id === c.id);
     return { msg: x.msg, want: x.want, history: x.history === 'jacketEUR' ? JACKET_EUR : [] };
@@ -236,15 +238,17 @@ function apiKey() {
     throw new Error('GEMINI_API_KEY not found');
 }
 
-const budget = { left: 0, used: 0 };
-function spend() { if (budget.left <= 0) return false; budget.left -= 1; budget.used += 1; return true; }
+// One shared allowance: the runner and the judge both take from `left`. Calls used
+// is what has been taken (baseline and candidate generate in parallel, so a
+// per-call before/after difference would count each other's calls).
+const budget = { start: 0, left: 0 };
+const callsUsed = () => budget.start - budget.left;
+function spend() { if (budget.left <= 0) return false; budget.left -= 1; return true; }
 
 let runner = null;
 async function generate(tree, c, fetchImpl, extra) {
     const inp = input(tree, c, extra);
-    const before = budget.left;
     const r = await runner.productionSolonTurn(tree.modules, inp, { apiKey: fetchImpl.key, fetch: fetchImpl.fetch, maxCalls: budget });
-    budget.used += before - budget.left;
     const d = tree.modules.deriveAtlasTurn(inp);
     const text = String(r.envelope.text_reply ?? '');
     const forced = d.purchaseCheck ? tree.solonVerdictFor(d.purchaseCheck) : null;
@@ -362,7 +366,7 @@ async function main() {
             const bodies = [];
             const dry = fakeFetch();
             const spy = { key: dry.key, fetch: async (url, init) => { bodies.push(JSON.parse(init.body)); return dry.fetch(url, init); } };
-            budget.left = 10_000;
+            budget.start = budget.left = 10_000;
             for (const c of cases()) await generate(tree, c, spy);
             const model = tree.modules.modelFor('atlas', { get: () => undefined });
             const one = tree.modules.buildAtlasRequest(input(tree, cases()[0]), { model });
@@ -375,9 +379,11 @@ async function main() {
 
     const maxCalls = Number(arg('max-calls') ?? 0);
     if (!(maxCalls > 0 && maxCalls <= HARD_CAP)) throw new Error(`--max-calls must be 1..${HARD_CAP} and within the owner's authorized budget`);
-    budget.left = maxCalls;
+    budget.start = budget.left = maxCalls;
     const out = path.resolve(arg('out'));
     fs.mkdirSync(out, { recursive: true });
+    // Results are appended, so a reused --out would mix two runs.
+    for (const f of ['pairs.jsonl', 'smoke.jsonl']) if (fs.existsSync(path.join(out, f))) throw new Error(`${out} already holds ${f}: use a new --out`);
     const live = { key: apiKey(), fetch: (u2, i) => fetch(u2, i) };
     const only = arg('cases') ? new Set(arg('cases').split(',')) : null;
     const manifest = { started: new Date().toISOString(), cmd, cand: candDir, base: base?.dir ?? null, plan_source: { cand: cand.planSource, base: base?.planSource ?? null }, max_calls: maxCalls, judge_model: JUDGE_MODEL };
@@ -385,23 +391,23 @@ async function main() {
 
     if (cmd === 'smoke') {
         // Candidate only, no judge: does the production path work live, and what does it cost?
-        const log = fs.createWriteStream(path.join(out, 'smoke.jsonl'));
+        const smokeFile = path.join(out, 'smoke.jsonl');
         const rows = [];
         for (const c of cases().filter((x) => !only || only.has(x.id))) {
             if (budget.left <= 0) break;
             const r = await generate(cand, c, live);
             rows.push({ id: c.id, ...r });
-            log.write(`${JSON.stringify({ id: c.id, ...r })}\n`);
-            process.stdout.write(`${c.id}: ${r.source} ${r.ms}ms (calls ${budget.used})\n`);
+            fs.appendFileSync(smokeFile, `${JSON.stringify({ id: c.id, ...r })}\n`);
+            process.stdout.write(`${c.id}: ${r.source} ${r.ms}ms (calls ${callsUsed()})\n`);
         }
-        log.end();
-        fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify({ ...manifest, calls_used: budget.used, ...sideSummary(rows) }, null, 2));
+        fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify({ ...manifest, calls_used: callsUsed(), ...sideSummary(rows) }, null, 2));
         return;
     }
     if (cmd !== 'run') throw new Error('usage: plan | parity | dry | smoke | run | human');
     if (!base) throw new Error('--base <dir> is required for run');
 
-    const pairsLog = fs.createWriteStream(path.join(out, 'pairs.jsonl'));
+    // Written as each pair lands: a crash or a kill must never lose paid results.
+    const pairsFile = path.join(out, 'pairs.jsonl');
     const pairs = [];
     for (const c of cases()) {
         if (budget.left < 3) { pairs.push({ id: c.id, skipped: 'budget' }); continue; }
@@ -414,10 +420,9 @@ async function main() {
         const scores = j.json ? { candidate: candA ? j.json.A : j.json.B, baseline: candA ? j.json.B : j.json.A } : null;
         const rec = { id: c.id, scenario: c.scenario, character: c.character, lang: c.lang, baseline: b, candidate: k, candidate_was_A: candA, judge: { pick, reason: j.json?.reason ?? null, scores, error: j.error ?? null, ms: j.ms } };
         pairs.push(rec);
-        pairsLog.write(`${JSON.stringify(rec)}\n`);
-        process.stdout.write(`${c.id}: ${pick} (calls ${budget.used})\n`);
+        fs.appendFileSync(pairsFile, `${JSON.stringify(rec)}\n`);
+        process.stdout.write(`${c.id}: ${pick} (calls ${callsUsed()})\n`);
     }
-    pairsLog.end();
 
     // Masked character identification on the candidate's ordinary replies.
     const ids = [];
@@ -442,7 +447,7 @@ async function main() {
     }
     fs.writeFileSync(path.join(out, 'conversations.json'), JSON.stringify(convs, null, 2));
 
-    const summary = { ...manifest, finished: new Date().toISOString(), calls_used: budget.used, ...summarize(pairs, ids, convs) };
+    const summary = { ...manifest, finished: new Date().toISOString(), calls_used: callsUsed(), ...summarize(pairs, ids, convs) };
     fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify(summary, null, 2));
     console.log(JSON.stringify(summary, null, 2));
 }
