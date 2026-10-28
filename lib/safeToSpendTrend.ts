@@ -173,9 +173,21 @@ export function weekStartDayOf(result: Pick<SafeToSpendResult, 'isStretchMode' |
     return localDayNumber(weekWindow(at, result.isStretchMode ? null : result.payCycle).weekStart);
 }
 
-/** localDayNumber of last week's first day (Monday, or the cycle start if later), seen from today. */
+/** Last week's first day (Monday, or the cycle start if later), seen from today. */
+export function lastWeekStart(yesterday: Pick<SafeToSpendResult, 'isStretchMode' | 'payCycle'>, now: Date): Date {
+    const sunday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, -1);
+    return weekWindow(sunday, yesterday.isStretchMode ? null : yesterday.payCycle).weekStart;
+}
+
+/** localDayNumber of lastWeekStart. */
 export function lastWeekStartDay(yesterday: Pick<SafeToSpendResult, 'isStretchMode' | 'payCycle'>, now: Date): number {
-    return weekStartDayOf(yesterday, new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, -1));
+    return localDayNumber(lastWeekStart(yesterday, now));
+}
+
+/** True on the first day of a week, the only day the Monday line says anything. */
+export function isFirstDayOfWeek(today: Pick<SafeToSpendResult, 'weekly'>): boolean {
+    const week = today.weekly;
+    return !!week && week.weekDays != null && week.weekDays === week.daysLeft;
 }
 
 /**
@@ -188,7 +200,9 @@ export function lastWeekStartDay(yesterday: Pick<SafeToSpendResult, 'isStretchMo
  *     by hand leaves no row, so it is not seen here (an accepted approximation).
  *   • `historyFrom` is where the caller's transaction read starts. Last week (Monday, or
  *     the cycle start if later, to Sunday) must lie inside it, or the spend that is
- *     missing reads as money kept: say nothing rather than guess.
+ *     missing reads as money kept: say nothing rather than guess. The dashboard reads
+ *     those missing days first (lib/safeToSpendInputs.ts loadLastWeekResult), so this
+ *     only bites when that read fails.
  *
  * `recordedTotal` is last week's allowance as the dashboard last showed it during that week
  * (lib/weekAllowanceRecord.ts). When there is one it is the allowance, and only the spending
@@ -206,8 +220,7 @@ export function deriveLastWeekResult(
 ): LastWeekResult | null {
     if (!yesterday?.weekly) return null;
     // Only the first day of a week says anything: skip the extra work on the others.
-    const week = today.weekly;
-    if (!week || week.weekDays == null || week.weekDays !== week.daysLeft) return null;
+    if (!isFirstDayOfWeek(today)) return null;
     if (historyFrom && lastWeekStartDay(yesterday, now) < localDayNumber(historyFrom)) return null;
     if (recordedTotal != null && Number.isFinite(recordedTotal) && recordedTotal >= 0 && !yesterday.weekly.noAllowance) {
         const recorded = { ...yesterday.weekly, left: recordedTotal - yesterday.weekly.spent };
