@@ -387,6 +387,38 @@ describe('failure policy — mirrors the dashboard (fail closed, goals fail open
 });
 
 
+// Review 2026-10-28 finding 4: the standard engine reserved subscriptions only.
+describe('commitment inventory — every bill table reaches the engine', () => {
+    it('reserves an obligation and a planned expense due before payday', async () => {
+        const { m, result } = await stsFor({
+            obligations: { data: [{ id: 'o1', name: 'Phone', total_amount: 20, currency_code: 'GBP', frequency: 'monthly',
+                next_due_date: '2026-06-23', is_active: true }], error: null },
+            planned_cashflows: { data: [{ id: 'p1', label: 'Deposit', direction: 'expense', source: 'other', amount: 50,
+                currency_code: 'GBP', due_date: '2026-06-24', status: 'planned' }], error: null },
+        });
+        expect(m.selects.recurring_payments).toBeDefined();
+        expect(m.selects.pots).toBeDefined();
+        expect(result.upcomingBillsReserve).toBe(70);
+    });
+
+    it('does not reserve a subscription twice through its legacy companion row', async () => {
+        const { result } = await stsFor({
+            subscriptions: { data: [{ id: 's1', name: 'Netflix', merchant: 'Netflix', amount: 10, cycle: 'monthly', billing_day: 24,
+                next_billing_date: '2026-06-24', is_active: true }], error: null },
+            recurring_payments: { data: [{ id: 'r1', name: 'Netflix', amount: 10, frequency: 'monthly', next_due_date: '2026-06-24',
+                source: 'ai_detected' }], error: null },
+        });
+        expect(result.upcomingBillsReserve).toBe(10);
+    });
+
+    it('fails closed when a bill table cannot be read, and treats a missing table as empty', async () => {
+        const failed = makeClient(okResults({ obligations: { data: null, error: { message: 'boom' } } }));
+        await expect(loadSafeToSpendInputs(failed.client as any, 'u', { now: NOW })).rejects.toThrow(/obligations/);
+        const missing = makeClient(okResults({ obligations: { data: null, error: { message: 'relation "obligations" does not exist', code: '42P01' } } }));
+        await expect(loadSafeToSpendInputs(missing.client as any, 'u', { now: NOW })).resolves.toBeDefined();
+    });
+});
+
 describe('profiles.last_credited_payday (separate, error-tolerant read)', () => {
     // pay_day 1, credited Fri 30 Oct 2026 (nominal Sun 1 Nov), working days then
     // turned OFF; now = Sat 31 Oct. The schedule alone says Sun 1 Nov; the

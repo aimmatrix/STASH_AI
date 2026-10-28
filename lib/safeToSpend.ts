@@ -230,6 +230,7 @@ import { calendarDaysBetween, dayNumberFromKey, localDayNumber } from '../utils/
 import { AUTO_BILLED_MARKER, unloggedDayNumbers } from './unloggedDays';
 import { buildWeeklyFigure, weekDaysElapsed, weekWindow, type WeeklySafeToSpend } from './weeklySafeToSpend';
 import { manualWalletFromProfile } from './walletMath';
+import { commitmentOccurrences, type CommitmentInventory } from './commitmentInventory';
 import {
     deriveGoalReserve,
     deriveCycleGoalHold,
@@ -406,6 +407,14 @@ export interface SafeToSpendInputs {
      * them. Omitted / empty = identical output (see the 2026-10-01 header section).
      */
     plannedDays?: PlannedDay[] | null;
+    /**
+     * Every other known required cost — obligations (net of their sinking-fund
+     * pot), standalone legacy recurring payments and pending planned expenses —
+     * already reconciled against `subscriptions` by lib/commitmentInventory.ts so
+     * nothing is reserved twice. Their occurrences inside the window join the
+     * upcoming-bill reserve after the subscriptions'. Omitted = subscriptions only.
+     */
+    commitments?: CommitmentInventory | null;
 }
 
 /** A day the user planned to spend a given amount on (a `spend_plans` big day). */
@@ -684,6 +693,19 @@ function listUpcomingBills(
         }
     }
     return items;
+}
+
+/** The non-subscription commitments due in the window, net of pot funding
+ *  (lib/commitmentInventory.ts commitmentOccurrences — the same allocation the
+ *  weekly-plan Home uses). */
+function listCommitmentBills(
+    inventory: CommitmentInventory | null | undefined,
+    from: Date,
+    untilExclusive: Date,
+): UpcomingBillItem[] {
+    if (!inventory?.commitments.length) return [];
+    return commitmentOccurrences(inventory.commitments, inventory.funding, from, untilExclusive)
+        .map(o => ({ name: o.name, amount: o.amount, due: o.due }));
 }
 
 /** The reserve itself: the occurrences listUpcomingBills returns, added in the
@@ -1183,7 +1205,10 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     if (isStretchMode) {
         const horizonEnd = new Date(todayStart);
         horizonEnd.setDate(horizonEnd.getDate() + Math.max(1, stretchHorizonDays));
-        upcomingBills = listUpcomingBills(inputs.subscriptions, todayStart, horizonEnd, inputs.homeCurrency, settledToday);
+        upcomingBills = [
+            ...listUpcomingBills(inputs.subscriptions, todayStart, horizonEnd, inputs.homeCurrency, settledToday),
+            ...listCommitmentBills(inputs.commitments, todayStart, horizonEnd),
+        ];
         upcomingBillsReserve = sumUpcomingBills(upcomingBills);
 
         // The wallet is already NET of pot/goal money (transfer_to_pot removes
@@ -1255,7 +1280,10 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             projectedBase = Math.max(0, projectedBase - projectedReserve.appliedPerDay);
         }
     } else {
-        upcomingBills = listUpcomingBills(inputs.subscriptions, todayStart, payCycle.nextPayday, inputs.homeCurrency, settledToday);
+        upcomingBills = [
+            ...listUpcomingBills(inputs.subscriptions, todayStart, payCycle.nextPayday, inputs.homeCurrency, settledToday),
+            ...listCommitmentBills(inputs.commitments, todayStart, payCycle.nextPayday),
+        ];
         upcomingBillsReserve = sumUpcomingBills(upcomingBills);
 
         const cashKnown = inputs.liquidCash != null && Number.isFinite(Number(inputs.liquidCash));
