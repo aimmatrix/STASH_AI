@@ -206,6 +206,11 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/promo-announce-email/index.ts"
 
+[functions.free-ending-email]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/free-ending-email/index.ts"
+
 [functions.review-ask-email]
 enabled = true
 verify_jwt = false

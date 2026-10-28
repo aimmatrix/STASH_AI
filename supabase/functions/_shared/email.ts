@@ -217,6 +217,8 @@ export async function sendRawProductEmail(args: {
      * (the claim IS the dedupe) and the final log refreshes that row.
      */
     claimed?: boolean;
+    /** Where replies go when the From mailbox is not one anybody reads. */
+    replyTo?: string;
 }): Promise<SendResult> {
     const apiKey = optionalEnv('RESEND_API_KEY');
     if (!apiKey) {
@@ -322,6 +324,7 @@ export async function sendRawProductEmail(args: {
                 html,
                 text,
                 ...(Object.keys(headers).length > 0 ? { headers } : {}),
+                ...(args.replyTo ? { reply_to: args.replyTo } : {}),
                 // Lets Resend's dashboard and webhooks group events by touch.
                 tags: [{ name: 'touch', value: resendTagValue(args.touchKey) }],
             }),
