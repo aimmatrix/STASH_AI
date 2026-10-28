@@ -12,8 +12,11 @@ jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native'
 jest.mock('expo-linear-gradient', () => ({ LinearGradient: jest.requireActual('react-native').View }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('../lib/haptics', () => ({ hapticSuccess: () => mockHaptic() }));
+const mockSetInterval = jest.fn();
+// Stand-in for the shake detector's own rate (the real module pulls in native haptics).
+jest.mock('../lib/shakeDetector', () => ({ SAMPLE_INTERVAL_MS: 50 }));
 jest.mock('expo-sensors', () => ({
-    Accelerometer: { setUpdateInterval: jest.fn(), addListener: (cb: unknown) => mockAddListener(cb) },
+    Accelerometer: { setUpdateInterval: (ms: number) => mockSetInterval(ms), addListener: (cb: unknown) => mockAddListener(cb) },
 }));
 jest.mock('react-native-reanimated', () => {
     const React = jest.requireActual('react');
@@ -63,6 +66,8 @@ it('renders the welcome, buzzes once when the ring closes, and stops listening t
     expect(mockHaptic).toHaveBeenCalledTimes(1);
 
     expect(mockAddListener).toHaveBeenCalledTimes(1);
+    // The sensor rate is global; it must stay at the shake detector's rate.
+    expect(mockSetInterval).toHaveBeenCalledWith(50);
     screen.rerender(<ProWelcomeModal {...props} visible={false} />);
     expect(mockRemove).toHaveBeenCalledTimes(1);
 });
