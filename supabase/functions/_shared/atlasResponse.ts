@@ -20,6 +20,7 @@ import { cardProseConflict, isEnglishReplyDirective } from './affordabilityProse
 import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
 import { isToneOnlyComplaint, solonConversationalTurnKind } from './solonTurnKind.ts';
+import { extractStandingRequests } from './standingRequests.ts';
 export { isToneOnlyComplaint } from './solonTurnKind.ts';
 
 // The 10 canonical app categories. Shared by categorize_transactions, the
@@ -1010,7 +1011,9 @@ const ALREADY_BOUGHT_RE = /\b(?:already|just) (?:bought|spent|got|paid|ordered|b
  */
 export function isNonDecisionTurn(message: string, intent: string): boolean {
     const kind = solonConversationalTurnKind(message);
-    return intent === 'greeting' || kind === 'greeting' || kind === 'thanks' || ALREADY_BOUGHT_RE.test(message) || isToneOnlyComplaint(message);
+    return intent === 'greeting' || kind === 'greeting' || kind === 'thanks' || ALREADY_BOUGHT_RE.test(message) || isToneOnlyComplaint(message)
+        // "No nicknames and no jokes, please." is a boundary, never a spending decision (audit 28 Oct).
+        || extractStandingRequests([{ role: 'user', parts: [{ text: message }] }]).length > 0;
 }
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
