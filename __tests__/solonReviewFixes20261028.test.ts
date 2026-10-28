@@ -307,7 +307,10 @@ describe('help-me turns, weekly saving figures and prompt scope', () => {
     it('African Mum is warm practical care, never cold refusal or third-person "Mommy"', () => {
         const p = buildAtlasRequest(turn('Can I buy a £180 jacket today?', { solonCharacter: 'african_mum' }), { model: 'gemini-3.8-flash' }).systemInstruction;
         expect(p).toContain('turn a no into the plan that gets them there');
-        expect(p).toContain('talking about yourself in the third person');
+        expect(p).toContain('referring to yourself in the third person');
+        expect(p).toContain('ridicule when they ask again');
+        // Quoting the banned words primed them (smoke, 28 Oct): the rule is stated without them.
+        expect(p).not.toMatch(/begging|listen to Mommy/i);
         expect(p).toContain('Never mock them for asking again');
         expect(p).not.toContain('Sentences end hard');
         expect(p).not.toContain('Mum: firm care, a practical instruction or ruling');
