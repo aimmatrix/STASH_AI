@@ -31,7 +31,8 @@ import { getPayCycle } from '../utils/payCycle';
 import { fetchLastCreditedPayday, withLastCreditedPayday } from '../lib/lastCreditedPayday';
 import { deriveLiquidCash, deriveSafeToSpend, engineSubscriptionsFilter, hasLiveLinkedCash, type SafeToSpendInputs } from '../lib/safeToSpend';
 import { buildSafeToSpendBreakdown, heroZeroState, type HeroZeroState, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
-import { deriveLastWeekResult, deriveYesterday, ordinaryDayAllowance, yesterdayAllowanceFrom } from '../lib/safeToSpendTrend';
+import { deriveLastWeekResult, deriveYesterday, lastWeekStartDay, ordinaryDayAllowance, weekStartDayOf, yesterdayAllowanceFrom } from '../lib/safeToSpendTrend';
+import { loadWeekTotals, recordedWeekTotal, rememberWeekTotal, saveWeekTotals } from '../lib/weekAllowanceRecord';
 import { isSameLocalDay, msUntilNextLocalMidnight } from '../lib/localDay';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { fetchPlanHistoryTransactions, resolveWalletKnown } from '../lib/safeToSpendInputs';
@@ -1258,7 +1259,14 @@ export function useDashboardData() {
             const yesterdayAllowance = yesterdayAllowanceFrom(yesterdaySts, sts, now);
             // The Monday line states a fact, so it also takes out money that arrived today and
             // stays quiet when last week starts before the transaction read (review 2026-10-28).
-            const lastWeek = deriveLastWeekResult(stsInputs, sts, now, yesterdaySts, new Date(transactionStart));
+            // Its allowance is the one last shown during last week when this device saw it, so
+            // a balance edited today cannot rewrite it (lib/weekAllowanceRecord.ts).
+            const weekTotals = await loadWeekTotals(user.id);
+            const recordedTotal = yesterdaySts ? recordedWeekTotal(weekTotals, lastWeekStartDay(yesterdaySts, now)) : null;
+            const lastWeek = deriveLastWeekResult(stsInputs, sts, now, yesterdaySts, new Date(transactionStart), recordedTotal);
+            if (sts.weekly && !sts.weekly.noAllowance && currentUserIdRef.current === user.id && isCurrent()) {
+                void saveWeekTotals(user.id, rememberWeekTotal(weekTotals, weekStartDayOf(sts, now), sts.weekly.total));
+            }
             // Today's side of the arrow, plan-neutral like yesterday's (2026-10-01).
             const trendAllowance = ordinaryDayAllowance(sts, now);
 

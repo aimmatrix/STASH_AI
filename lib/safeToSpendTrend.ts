@@ -168,6 +168,16 @@ function inflowToday(inputs: SafeToSpendInputs, now: Date): number {
     }, 0);
 }
 
+/** localDayNumber of the first day of the week a result's own "today" falls in. */
+export function weekStartDayOf(result: Pick<SafeToSpendResult, 'isStretchMode' | 'payCycle'>, at: Date): number {
+    return localDayNumber(weekWindow(at, result.isStretchMode ? null : result.payCycle).weekStart);
+}
+
+/** localDayNumber of last week's first day (Monday, or the cycle start if later), seen from today. */
+export function lastWeekStartDay(yesterday: Pick<SafeToSpendResult, 'isStretchMode' | 'payCycle'>, now: Date): number {
+    return weekStartDayOf(yesterday, new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, -1));
+}
+
 /**
  * The Monday line, end to end (review 2026-10-28 P2s). `yesterday` is the dashboard's one
  * deriveYesterday, reused when it can be. Two things it gets wrong as a statement of fact:
@@ -179,6 +189,12 @@ function inflowToday(inputs: SafeToSpendInputs, now: Date): number {
  *   • `historyFrom` is where the caller's transaction read starts. Last week (Monday, or
  *     the cycle start if later, to Sunday) must lie inside it, or the spend that is
  *     missing reads as money kept: say nothing rather than guess.
+ *
+ * `recordedTotal` is last week's allowance as the dashboard last showed it during that week
+ * (lib/weekAllowanceRecord.ts). When there is one it is the allowance, and only the spending
+ * comes from the reconstruction, so nothing that changed today (a balance typed in by hand,
+ * a new bill) can move the result. Without one (the week was never seen, or on another
+ * device) the reconstruction above stands.
  */
 export function deriveLastWeekResult(
     inputs: SafeToSpendInputs,
@@ -186,15 +202,16 @@ export function deriveLastWeekResult(
     now: Date,
     yesterday: SafeToSpendResult | undefined,
     historyFrom?: Date | null,
+    recordedTotal?: number | null,
 ): LastWeekResult | null {
     if (!yesterday?.weekly) return null;
     // Only the first day of a week says anything: skip the extra work on the others.
     const week = today.weekly;
     if (!week || week.weekDays == null || week.weekDays !== week.daysLeft) return null;
-    if (historyFrom) {
-        const yesterdayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, -1);
-        const lastWeekStart = weekWindow(yesterdayEnd, yesterday.isStretchMode ? null : yesterday.payCycle).weekStart;
-        if (localDayNumber(lastWeekStart) < localDayNumber(historyFrom)) return null;
+    if (historyFrom && lastWeekStartDay(yesterday, now) < localDayNumber(historyFrom)) return null;
+    if (recordedTotal != null && Number.isFinite(recordedTotal) && recordedTotal >= 0 && !yesterday.weekly.noAllowance) {
+        const recorded = { ...yesterday.weekly, left: recordedTotal - yesterday.weekly.spent };
+        return lastWeekFromYesterday(today, { weekly: recorded }, now);
     }
     const arrived = inflowToday(inputs, now);
     const basis = arrived > 0 && today.startOfDayLiquid != null
