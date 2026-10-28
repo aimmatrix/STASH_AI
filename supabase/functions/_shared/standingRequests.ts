@@ -42,14 +42,24 @@ const MAX_TURN_CHARS = 4000;
 // Sentence shapes that describe a standing preference rather than a one-off
 // question. Kept deliberately narrow: a false positive quotes a harmless
 // sentence; a wide net quotes half the conversation.
-const REQUEST_PATTERNS: RegExp[] = [
+// The first four shapes RESTRICT delivery (no jokes, no nickname, just the
+// number, be serious). The last two are not restrictions: a name the user gave
+// and a promise they made. pinnableStandingRequests keeps only the restrictions.
+const HUMOUR_WORD = String.raw`(?:jok(?:e|es|ing)|banter|comedy|humou?r|puns?)`;
+const RESTRICTIVE_PATTERNS: RegExp[] = [
     /\b(?:don'?t|do not|stop|quit|never|please don'?t)\s+(?:call(?:ing)?\s+me|say(?:ing)?|us(?:e|ing)|mention(?:ing)?|jok(?:e|ing)|with the|do the|compar(?:e|ing))\b/i,
     /\bno\s+(?:pet\s?names?|nicknames?|jokes?|comedy|banter|emojis?|lectures?|puns?)\b/i,
     /\bjust\s+(?:give|tell)\s+me\s+the\s+(?:numbers?|answer|verdict|facts)\b/i,
     /\b(?:be\s+serious|serious\s+answer|not\s+in\s+the\s+mood|no\s+jokes?\s+(?:today|please|right now))\b/i,
-    /\b(?:call\s+me|my\s+name\s+is|i\s+go\s+by)\s+\S/i,
-    /\b(?:i\s+promise|promise\.|i'?m\s+done\s+with|no\s+more\s+\w+\s+(?:this|until|till)|never\s+again)\b/i,
+    // "keep the jokes out of it", "leave the banter out", "skip the jokes", "no more jokes". A negated form
+    // ("don't leave the jokes out") asks for the opposite and falls through.
+    new RegExp(String.raw`(?<!\b(?:don'?t|do\s+not|never|won'?t|can'?t)\s+(?:ever\s+)?)\b(?:keep|leave)\s+(?:the\s+|your\s+|any\s+|all\s+)?${HUMOUR_WORD}\s+(?:out|away)\b`, 'i'),
+    new RegExp(String.raw`(?<!\b(?:don'?t|do\s+not|never|won'?t|can'?t)\s+(?:ever\s+)?)\bskip\s+(?:the\s+|your\s+|any\s+)?${HUMOUR_WORD}\b`, 'i'),
+    new RegExp(String.raw`\bno\s+more\s+${HUMOUR_WORD}\b`, 'i'),
 ];
+const NAME_PATTERN = /\b(?:call\s+me|my\s+name\s+is|i\s+go\s+by)\s+\S/i;
+const PROMISE_PATTERN = /\b(?:i\s+promise|promise\.|i'?m\s+done\s+with|no\s+more\s+\w+\s+(?:this|until|till)|never\s+again)\b/i;
+const REQUEST_PATTERNS: RegExp[] = [...RESTRICTIVE_PATTERNS, NAME_PATTERN, PROMISE_PATTERN];
 
 // "I hate / I don't like / I can't stand / not a fan of": a standing request,
 // except a dislike AIMED AT SOLON that laughs along ("i hate you lol", "i can't
@@ -93,23 +103,215 @@ function clip(sentence: string): string {
     return sentence.length > MAX_SENTENCE_CHARS ? `${sentence.slice(0, MAX_SENTENCE_CHARS - 1)}…` : sentence;
 }
 
+// ── Taking a request back ────────────────────────────────────────────────────
+//
+// "No jokes" was a standing request for the rest of the conversation, even after
+// the user said "you can joke again", and "you can call me bestie again" left the
+// address ban in force, so the post-generation strip kept deleting a nickname the
+// user had just allowed. A later, plainly affirmative sentence now retires the
+// earlier requests of its kind.
+//
+// A miss is safe (the ban stays and the user can say it again); a false lift
+// would hand back a joke or a nickname somebody asked to be spared. So: any
+// negation anywhere in the sentence ("you can't joke yet", "don't joke again",
+// "I'm not in the mood, but you can joke later") means it is NOT a lift, and the
+// address lift names the nickname ("call me that/bestie again") rather than
+// matching "you can call me Sam", which is a new name, not a lifted ban.
+type RequestKind = 'humour' | 'address';
+
+const NEGATION = /\b(?:don'?t|do\s+not|doesn'?t|never|stop|quit|can'?t|cannot|won'?t|no\s+more|not|no)\b/i;
+
+const HUMOUR_KIND = /\b(?:jok(?:e|es|ing)|comedy|banter|puns?|funny|humou?r|be\s+serious|serious\s+answer|not\s+in\s+the\s+mood)\b/i;
+
+const HUMOUR_LIFT: RegExp[] = [
+    /\b(?:you\s+can|you\s+may|feel\s+free\s+to|go\s+ahead\s+and|it'?s\s+(?:ok|okay|fine|alright)\s+to)\s+(?:jok(?:e|ing)|be\s+funny|banter|tease|have\s+(?:some\s+)?fun|crack\s+(?:a\s+)?jokes?|make\s+(?:a\s+)?jokes?|lighten\s+up|relax)\b/i,
+    /\b(?:jokes?|banter|comedy|humou?r|being\s+funny)\s+(?:is|are|'?s)\s+(?:fine|ok|okay|allowed|welcome|back|good)\b/i,
+    /\b(?:joke|banter|be\s+funny|tease\s+me)\s+(?:again|if\s+you\s+(?:like|want))\b/i,
+    /\b(?:bring|put)\s+(?:the\s+)?(?:jokes?|banter|comedy)\s+back\b/i,
+    /\bback\s+to\s+(?:the\s+)?(?:jokes|banter|joking)\b/i,
+    /\bi'?m\s+(?:in\s+the\s+mood\s+for|up\s+for)\s+(?:jokes|banter|comedy|a\s+laugh)\b/i,
+];
+
+const ADDRESS_LIFT: RegExp[] = [
+    /\b(?:you\s+can|you\s+may|feel\s+free\s+to|it'?s\s+(?:ok|okay|fine|alright)\s+to)\s+call\s+me\s+(?:that|it)\b/i,
+    /\bcall\s+me\s+(?!by\b)\S+(?:\s+\S+)?\s+again\b/i,
+    /\b(?:nicknames?|pet\s?names?)\s+(?:is|are|'?s)\s+(?:fine|ok|okay|allowed|welcome|back|good)\b/i,
+    /\b(?:you\s+can|you\s+may|feel\s+free\s+to)\s+use\s+(?:the\s+)?(?:nicknames?|pet\s?names?)\b/i,
+];
+
+// ── One restriction at a time (review F4, 13 Oct 2026) ───────────────────────
+//
+// A stored request used to be one sentence, and a lift of ANY of its kinds
+// removed all of it: "Don't call me bestie and no jokes." then "You can joke
+// again." dropped the bestie ban too. "You can call me bro again" lifted a ban
+// on "bestie", and "You can joke again tomorrow" lifted the jokes ban today.
+//
+// Now a stored sentence is split into its restriction clauses, each with its
+// kind and, for a nickname ban, the words it bans. A lift retires only the
+// clauses it names; the rest of the sentence stays in force, quoted as the
+// user's own remaining words. A permission for later ("tomorrow", "after
+// payday", "if I hit my goal") or a reported one ("my mate said you can joke
+// again") is not effective now, so it retires nothing.
+
+type Lift = { kind: 'humour' } | { kind: 'address'; term: string | null; anaphoric: boolean };
+
+interface Clause {
+    text: string;
+    kinds: Set<RequestKind>;
+    /** Address clauses only: the nicknames banned, normalised; null = every nickname. */
+    terms: string[] | null;
+}
+
+interface StoredRequest {
+    text: string;
+    clauses: Clause[];
+}
+
+// Where a sentence divides into independent requests: "X and Y", "X, Y", "X but Y".
+const CLAUSE_SPLIT_RE = /\s*(?:[,;:]|\s(?:and|but|also|plus|then)\s)\s*/gi;
+// The permission is for later, or depends on something that has not happened.
+// "joke if you like / when you want" is a permission now.
+const NOT_YET_RE = /\b(?:tomorrow|tmrw|tonight|later|next\s+(?:time|week|month|call|chat)|another\s+time|some\s+other\s+time|soon|in\s+a\s+(?:bit|while|minute|sec|second|few)|this\s+(?:weekend|evening|afternoon)|at\s+the\s+weekend|on\s+(?:the\s+)?(?:weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|after(?:wards)?|once|until|till|unless|(?:if|when|whenever)(?!\s+you\s+(?:like|want|wish|fancy|feel\s+like)\b))\b/i;
+// Someone else's words, reported or quoted: not the user's permission.
+const REPORTED_RE = /\b(?:said|says|saying|told|tells|asked|asks|wrote|texted|messaged|quote|quoting)\b/i;
+const QUOTED_SPAN_RE = /"[^"]*"|(?:^|\s)'[^']*'(?=[\s.,!?]|$)/g;
+
+function normaliseTerm(term: string): string {
+    return term.toLowerCase()
+        .replace(/["'.,!?]/g, ' ')
+        .replace(/\b(?:again|anymore|any\s+more|ever|please|pls|thanks|now|either|too)\b/g, ' ')
+        .replace(/^\s*(?:my|a|an|the)\s+/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+/** The nicknames an address clause bans: "don't call me bestie or babe" → [bestie, babe]; "no nicknames" → null (all). */
+function bannedTerms(clause: string): string[] | null {
+    const m = clause.match(/\bcall(?:ing)?\s+me\s+(?!by\b)(.+)$/i) ?? clause.match(/\bbeing\s+called\s+(.+)$/i);
+    if (!m) return null;
+    const terms = m[1].split(/\s*(?:,|\bor\b|\/|\bnor\b)\s*/i).map(normaliseTerm).filter(Boolean);
+    return terms.length > 0 ? terms : null;
+}
+
+/** A clause that is itself a restriction (not a fragment of the one before it). */
+function isRestrictionPiece(piece: string): boolean {
+    return isAddressBan(piece) || RESTRICTIVE_PATTERNS.some((re) => re.test(piece)) || DISLIKE_PATTERN.test(piece);
+}
+
+function clausesOf(sentence: string): Clause[] {
+    const pieces = sentence.split(CLAUSE_SPLIT_RE).map((p) => p.trim()).filter(Boolean);
+    const groups: string[][] = [];
+    let leading: string[] = [];
+    for (const piece of pieces) {
+        if (isRestrictionPiece(piece)) {
+            groups.push([...leading, piece]);
+            leading = [];
+        } else if (groups.length > 0) {
+            // "don't call me bestie or babe" splits nowhere; "no jokes, I mean it" keeps "I mean it" with "no jokes".
+            groups[groups.length - 1].push(piece);
+        } else {
+            leading.push(piece);
+        }
+    }
+    // A sentence that is a standing request but has no restriction clause (a name, a promise): one clause, as before.
+    if (groups.length === 0) return [{ text: sentence, kinds: requestKinds(sentence), terms: isAddressBan(sentence) ? bannedTerms(sentence) : null }];
+    if (leading.length > 0) groups[groups.length - 1].push(...leading);
+    return groups.map((g) => {
+        const text = g.join(', ');
+        const kinds = requestKinds(text);
+        return { text, kinds, terms: kinds.has('address') ? bannedTerms(g.find((p) => isAddressBan(p)) ?? text) : null };
+    });
+}
+
+/** The permissions a sentence grants NOW. Anything hedged, later, reported, quoted or asked grants nothing. */
+function liftsIn(sentence: string): Lift[] {
+    // "can you joke again?" asks; it does not allow.
+    if (/\?\s*$/.test(sentence) || NOT_YET_RE.test(sentence) || REPORTED_RE.test(sentence)) return [];
+    const own = sentence.replace(QUOTED_SPAN_RE, ' ');
+    const pieces = own.split(CLAUSE_SPLIT_RE).map((p) => p.trim()).filter(Boolean);
+    // A negation anywhere outside a restriction of its own ("don't think you can joke again", "you can't joke yet")
+    // means it is not a lift. "You can joke again, but don't call me bestie" keeps the lift: the negation is the new ban.
+    if (pieces.some((p) => NEGATION.test(p) && !isRestrictionPiece(p))) return [];
+    // The permission is read on the sentence with its own new restrictions taken out, so "go ahead and
+    // crack a joke" stays one phrase and "you can joke again, but no nicknames" lifts only the jokes.
+    let rest = own;
+    for (const p of pieces) if (isRestrictionPiece(p)) rest = rest.replace(p, ' ');
+    const lifts: Lift[] = [];
+    if (HUMOUR_LIFT.some((re) => re.test(rest))) lifts.push({ kind: 'humour' });
+    const named = rest.match(/\bcall\s+me\s+(?!by\b)(\S+(?:\s+\S+)?)\s+again\b/i);
+    if (ADDRESS_LIFT[0].test(rest)) {
+        lifts.push({ kind: 'address', term: null, anaphoric: true });
+    } else if (named) {
+        const term = normaliseTerm(named[1]);
+        lifts.push(/^(?:that|it|this|those)$/.test(term) ? { kind: 'address', term: null, anaphoric: true } : { kind: 'address', term, anaphoric: false });
+    } else if (ADDRESS_LIFT.slice(2).some((re) => re.test(rest))) {
+        lifts.push({ kind: 'address', term: null, anaphoric: false });
+    }
+    return lifts;
+}
+
+/** Retire what a lift names, clause by clause. Returns the requests still in force. */
+function applyLift(found: StoredRequest[], lift: Lift): StoredRequest[] {
+    // "call me that again": the nickname banned most recently.
+    let anaphoricTarget: Clause | null = null;
+    if (lift.kind === 'address' && lift.anaphoric) {
+        for (let i = found.length - 1; i >= 0 && !anaphoricTarget; i--) {
+            const c = [...found[i].clauses].reverse().find((x) => x.kinds.has('address'));
+            if (c) anaphoricTarget = c;
+        }
+    }
+    const retires = (c: Clause): boolean => {
+        if (lift.kind === 'humour') return c.kinds.has('humour') && !c.kinds.has('address');
+        if (!c.kinds.has('address')) return false;
+        if (lift.anaphoric) return c === anaphoricTarget;
+        // "nicknames are fine again": every nickname ban. "call me bro again": only a ban whose ONLY word is bro.
+        if (lift.term == null) return true;
+        return c.terms != null && c.terms.length > 0 && c.terms.every((t) => t === lift.term);
+    };
+    const next: StoredRequest[] = [];
+    for (const req of found) {
+        const kept = req.clauses.filter((c) => !retires(c));
+        if (kept.length === req.clauses.length) next.push(req);
+        else if (kept.length > 0) next.push({ text: remainingText(kept), clauses: kept });
+    }
+    return next;
+}
+
+/** What is left of a sentence after a lift, still in the user's own words. */
+function remainingText(clauses: Clause[]): string {
+    const joined = clauses.map((c) => c.text.replace(/[.!?]+$/, '')).join(', ').trim();
+    const capped = joined.charAt(0).toUpperCase() + joined.slice(1);
+    return /[.!?]$/.test(capped) ? capped : `${capped}.`;
+}
+
+function requestKinds(request: string): Set<RequestKind> {
+    const kinds = new Set<RequestKind>();
+    if (HUMOUR_KIND.test(request)) kinds.add('humour');
+    if (isAddressBan(request)) kinds.add('address');
+    return kinds;
+}
+
 /** The user's standing requests from earlier turns, oldest first, deduped. */
 export function extractStandingRequests(history: HistoryTurn[] | null | undefined): string[] {
     if (!Array.isArray(history)) return [];
-    const found: string[] = [];
-    const seen = new Set<string>();
+    let found: StoredRequest[] = [];
     for (const turn of history) {
         if (turn?.role !== 'user') continue;
         const parts = sentences(turnText(turn));
         parts.forEach((sentence, i) => {
+            // A later "you can joke again" retires the earlier jokes ban (only that); it is not itself quoted.
+            for (const lift of liftsIn(sentence)) found = applyLift(found, lift);
             if (!isStandingRequest(sentence, parts[i + 1])) return;
             const clipped = clip(sentence);
             const key = clipped.toLowerCase();
-            if (seen.has(key)) return;
-            seen.add(key);
-            found.push(clipped);
+            if (found.some((r) => r.text.toLowerCase() === key)) return;
+            found.push({ text: clipped, clauses: clausesOf(clipped) });
         });
     }
+    return capRequests(found.map((r) => r.text));
+}
+
+function capRequests(found: string[]): string[] {
     // Keep the most recent if there are too many: a later request is the one
     // still in force. The exception is an address ban ("don't call me
     // bestie"): it stays in force for the whole conversation, so the most
@@ -131,9 +333,17 @@ function isStandingRequest(sentence: string, next: string | undefined): boolean 
     return !(laughs && DISLIKE_AT_SOLON.test(sentence));
 }
 
+const ADDRESS_NOUN = String.raw`(?:pet\s?names?|nicknames?|terms?\s+of\s+endearment)`;
 const ADDRESS_BAN = [
     /\b(?:don'?t|do not|stop|quit|never|please don'?t)\s+call(?:ing)?\s+me\b/i,
-    /\bno\s+(?:pet\s?names?|nicknames?)\b/i,
+    /\bno\s+(?:more\s+)?(?:pet\s?names?|nicknames?)\b/i,
+    // "never use pet names or nicknames", "don't use pet names", "no more using nicknames"
+    new RegExp(String.raw`\b(?:don'?t|do\s+not|never|please\s+don'?t|no\s+more)\s+(?:(?:ever|again)\s+)?(?:us(?:e|ing)|with)\s+(?:(?:the|any|those|all|these|my)\s+)*${ADDRESS_NOUN}`, 'i'),
+    // "stop with the nicknames", "quit the pet names". "don't stop with the nicknames" wants them, so it is not a ban.
+    new RegExp(String.raw`(?<!\b(?:don'?t|do\s+not|never|won'?t|can'?t|cannot)\s+(?:ever\s+)?)\b(?:stop|quit|drop|ditch)\s+(?:(?:using|with|the|any|those|all|these)\s+)*${ADDRESS_NOUN}`, 'i'),
+    // "call me by my name": a request for no nickname, never a new name and never a permission.
+    /(?<!\b(?:don'?t|do\s+not|never)\s+)\bcall\s+me\s+by\s+my\s+(?:(?:real|actual|own|proper|first|given)\s+)?name\b/i,
+    /(?<!\b(?:don'?t|do\s+not|never)\s+)\b(?:just|only)\s+us(?:e|ing)\s+my\s+(?:(?:real|actual|own|first)\s+)?name\b/i,
     /\b(?:i\s+hate|i\s+don'?t\s+like|i\s+can'?t\s+stand)\s+(?:being\s+called|pet\s?names?|nicknames?)\b/i,
 ];
 
@@ -295,6 +505,20 @@ function isLaughFragment(sentence: string | undefined): boolean {
     return sentence !== undefined && sentence.split(' ').length <= 4 && LAUGHING.test(sentence);
 }
 
+// "you can roast me again", "go ahead and insult me", "resume the roast", "roast me again".
+// Nothing hedged: any negation, or a question ("can you roast me again?"), is not a resume.
+const ROAST_RESUME: RegExp[] = [
+    /\b(?:you\s+can|you\s+may|feel\s+free\s+to|go\s+ahead\s+and)\s+(?:roast|insult|mock)\s+me\b/i,
+    /\b(?:resume|restart|bring\s+back)\s+the\s+roast(?:ing)?\b/i,
+    /\broast\s+me\s+again\b/i,
+    /\bback\s+to\s+(?:the\s+)?roast(?:ing)?\b/i,
+];
+
+function isRoastResume(sentence: string): boolean {
+    if (NEGATION.test(sentence) || /\?\s*$/.test(sentence)) return false;
+    return ROAST_RESUME.some((re) => re.test(sentence));
+}
+
 /**
  * The user's own "stop the roast" sentences from earlier turns (and the
  * current message), oldest first, deduped, at most the last MAX_TAP_OUTS.
@@ -302,12 +526,18 @@ function isLaughFragment(sentence: string | undefined): boolean {
  */
 export function extractTapOuts(history: HistoryTurn[] | null | undefined): string[] {
     if (!Array.isArray(history)) return [];
-    const found: string[] = [];
+    let found: string[] = [];
     const seen = new Set<string>();
     for (const turn of history) {
         if (turn?.role !== 'user') continue;
         const parts = sentences(turnText(turn));
         parts.forEach((sentence, i) => {
+            // "you can roast me again" ends an earlier tap-out. Strictly affirmative, like every lift.
+            if (isRoastResume(sentence)) {
+                found = [];
+                seen.clear();
+                return;
+            }
             // A stop request is a short sentence. A long one is never one, and skipping it keeps a poisoned turn cheap.
             if (sentence.length > MAX_SENTENCE_CHARS || !TAP_OUT_PATTERNS.some((re) => re.test(sentence))) return;
             if (playingAlong(sentence) || isPlayAlongFragment(parts[i + 1])) return;
@@ -347,4 +577,78 @@ export function standingRequestsBlock(
     if (quoted.length === 0) return '';
     const lines = quoted.map((r) => `- "${r.replace(/"/g, '“')}"`).join('\n');
     return `${STANDING_INTRO}${tapOuts.length > 0 ? TAP_OUT_CLAUSE : ''}${STANDING_OUTRO}${lines}`;
+}
+
+// ── Carrying preferences across a trimmed history ───────────────────────────
+//
+// Both clients send only the last 24 turns (12 exchanges). Everything above reads
+// only what it is sent, so a "don't call me bestie" from the start of a long call
+// fell out of the window and the ban, the quote at the end of the prompt and the
+// nickname strip all switched off together (reproduced 2026-10-12).
+//
+// The fix keeps no new state and adds no request field. When a client trims, it
+// puts the user's own surviving restrictions in front of the first turn it keeps:
+//
+//   Earlier in this conversation I asked for the following.
+//   <their sentence>
+//   <their sentence>
+//
+//   <the turn's own text>
+//
+// The extractors above read those lines exactly as they read the original turns,
+// so the server trusts nothing it did not already trust. Only RESTRICTIONS are
+// carried — never a name, a promise, or anything with a digit or currency symbol
+// in it (an old price must not leak into a new purchase) — and a request the user
+// later took back is gone before it is carried.
+//
+// sentences() collapses every newline to a space before it splits, so a carried
+// line only stays a sentence of its own if it ends in . ! or ?; the header and any
+// line that lacks one get a full stop.
+
+export const PINNED_HEADER = 'Earlier in this conversation I asked for the following.';
+const MAX_PINNED_REQUESTS = 6;
+const MAX_PINNED_TAP_OUTS = 2;
+const TRANSIENT_FACT = /[0-9£$€₦₺]/;
+const LAUGH_TOKENS = new RegExp(LAUGHING.source, 'gi');
+
+function isRestrictive(request: string): boolean {
+    return isAddressBan(request)
+        || RESTRICTIVE_PATTERNS.some((re) => re.test(request))
+        || (DISLIKE_PATTERN.test(request) && HUMOUR_KIND.test(request));
+}
+
+/** Standing requests that are safe to carry across a trim: restrictions on delivery, no purchase facts. */
+export function pinnableStandingRequests(history: HistoryTurn[] | null | undefined): string[] {
+    return extractStandingRequests(history).filter((r) => isRestrictive(r) && !TRANSIENT_FACT.test(r));
+}
+
+// A pinned line sits next to its neighbours, and the tap-out check reads the NEXT sentence for
+// laughter; "stop it" followed by "no jokes 😂" would stop being a tap-out. Carry the words, not the emoji.
+function withoutLaughter(sentence: string): string {
+    return sentence.replace(LAUGH_TOKENS, '').replace(/\s+/g, ' ').trim();
+}
+
+/** The lead-in block for a trimmed history ('' when there is nothing to carry). Ends with a blank line. */
+export function pinnedLeadIn(history: HistoryTurn[] | null | undefined): string {
+    const requests = pinnableStandingRequests(history).slice(-MAX_PINNED_REQUESTS);
+    const tapOuts = extractTapOuts(history).filter((t) => !TRANSIENT_FACT.test(t)).slice(-MAX_PINNED_TAP_OUTS);
+    const seen = new Set<string>();
+    const lines: string[] = [];
+    for (const sentence of [...requests, ...tapOuts]) {
+        const stripped = withoutLaughter(sentence);
+        if (!stripped) continue;
+        const line = /[.!?]$/.test(stripped) ? stripped : `${stripped}.`;
+        const key = line.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        lines.push(line);
+    }
+    return lines.length === 0 ? '' : `${PINNED_HEADER}\n${lines.join('\n')}\n\n`;
+}
+
+/** A turn's own text, without a lead-in an earlier trim put in front of it. */
+export function stripPinnedLeadIn(text: string): string {
+    if (typeof text !== 'string' || !text.startsWith(PINNED_HEADER)) return text;
+    const end = text.indexOf('\n\n');
+    return end < 0 ? text : text.slice(end + 2);
 }

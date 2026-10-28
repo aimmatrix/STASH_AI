@@ -16,6 +16,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { useChatPane, usePaneParams } from '../../context/ChatPaneContext';
 import { pushSolonCall } from '@/lib/solonCallRoute';
+import { windowHistory, normalizeHistoryRoles, type ChatTurn } from '@/lib/voiceTurnLogic';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, View, type View as RNView } from 'react-native';
 import { Pressable } from '../../components/Pressable';
@@ -2726,19 +2727,30 @@ export default function Chat() {
                     }
                     return { role: msg.role === 'user' ? 'user' : 'model', parts: [{ text }] };
                 });
-            history = history.slice(persona === 'solon' ? -24 : -12);
             // The proxy caps the whole serialized payload (MAX_TEXT_PAYLOAD_CHARS,
             // 250k) and counts history ITEMS, not bytes — so a wider window also
             // needs a byte trim or a long thread turns into a hard 413. Drop the
             // oldest turns until the history text fits comfortably.
             const MAX_HISTORY_CHARS = 40_000;
-            let historyChars = history.reduce((n, h) => n + h.parts[0].text.length, 0);
-            while (history.length > 2 && historyChars > MAX_HISTORY_CHARS) {
-                historyChars -= history[0].parts[0].text.length;
-                history = history.slice(1);
-            }
-            while (history.length > 0 && history[0].role !== 'user') {
-                history = history.slice(1);
+            if (persona === 'solon') {
+                // Same window as the voice call. windowHistory carries the user's own
+                // "don't call me that" / "no jokes" requests forward when old turns are
+                // dropped, and normalizeHistoryRoles stops a saved message whose reply
+                // never arrived from sending two user turns in a row.
+                history = windowHistory(
+                    normalizeHistoryRoles(history as ChatTurn[]),
+                    { maxTurns: 24, maxChars: MAX_HISTORY_CHARS },
+                );
+            } else {
+                history = history.slice(-12);
+                let historyChars = history.reduce((n, h) => n + h.parts[0].text.length, 0);
+                while (history.length > 2 && historyChars > MAX_HISTORY_CHARS) {
+                    historyChars -= history[0].parts[0].text.length;
+                    history = history.slice(1);
+                }
+                while (history.length > 0 && history[0].role !== 'user') {
+                    history = history.slice(1);
+                }
             }
 
             // The reply wait starts here: from now "Stop waiting" is real. Set only

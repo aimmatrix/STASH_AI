@@ -7,9 +7,12 @@ import {
     ATLAS_RESPONSE_STYLE,
     CONVERSATION_MEMORY,
     GROUP_CHAT_RESPONSE_STYLE,
+    CONVERSATION_FRESHNESS,
+    SOLON_FRESHNESS,
     SOLON_RESPONSE_STYLE,
     TAX_RESPONSE_STYLE,
     normalizeCoachIntensity,
+    solonResponseStyleFor,
 } from '../supabase/functions/_shared/conversationStyle';
 import {
     buildAtlasSystemPrompt,
@@ -130,30 +133,77 @@ describe('conversational AI response style', () => {
         expect(ATLAS_RESPONSE_STYLE).toContain('Do not tack on generic offers');
     });
 
-    it('makes Solon shorter without weakening verdict quality or safety exceptions', () => {
-        expect(SOLON_RESPONSE_STYLE).toContain('lead with the verdict');
-        expect(SOLON_RESPONSE_STYLE).toContain('one or two numbers');
+    it('keeps Solon short, with the length numbers, without weakening honesty or safety exceptions', () => {
+        expect(SOLON_RESPONSE_STYLE).toContain('one or two relevant figures');
         expect(SOLON_RESPONSE_STYLE).toContain('2-4 short spoken sentences');
         expect(SOLON_RESPONSE_STYLE).toContain('80 words or fewer');
-        expect(SOLON_RESPONSE_STYLE).toContain('Do not force a closing question');
+        expect(SOLON_RESPONSE_STYLE).toContain('Do not force a next move, closing question or wrap-up');
+        expect(SOLON_RESPONSE_STYLE).toContain('Any figure you do quote stays exact');
         expect(SOLON_RESPONSE_STYLE).toContain('complex or sensitive money question');
     });
 
-    it('opens every Solon verdict with the decision and never re-asks a known fact', () => {
-        expect(SOLON_RESPONSE_STYLE).toContain('The first sentence of a verdict is the decision in plain words');
+    it('describes Solon as a voice and leaves reply shape to HOW TO ANSWER: no verdict-first script, no quoted openers, no forced next move', () => {
+        for (const gone of ['lead with the verdict', 'first sentence of a verdict', '"Skip it."', '"Go for it."', 'cap it at 20', 'Sit on it till', 'then give one concrete next move', 'A "no" always comes with a way through']) {
+            expect(SOLON_RESPONSE_STYLE).not.toContain(gone);
+        }
+        // It still says when to answer the turn as itself, how to take a complaint, and not to re-ask a known fact.
+        expect(SOLON_RESPONSE_STYLE).toContain('Answer the turn they actually sent');
+        expect(SOLON_RESPONSE_STYLE).toContain('answer that and change how you answer');
         expect(SOLON_RESPONSE_STYLE).toContain('never ask for something the user already told you earlier in this conversation');
-        expect(SOLON_RESPONSE_STYLE).toContain('A "no" always comes with a way through');
+        // A way through only when the facts support one; never invented.
+        expect(SOLON_RESPONSE_STYLE).toContain('only when the facts support one');
+        expect(SOLON_RESPONSE_STYLE).toContain('never invent one');
+        // The sibling voice is candid and dry, a sensible yes is a real yes, and humour is optional.
+        expect(SOLON_RESPONSE_STYLE).toContain('grounded older sibling');
+        expect(SOLON_RESPONSE_STYLE).toContain('many replies need none');
+    });
+
+    // 2026-10-12 second pass: a costume must not read the Solon voice, and no Solon voice reads the shared comic toolkit.
+    describe('Solon style per character', () => {
+        const COSTUMES = ['african_mum', 'desi_aunty', 'posh_banker', 'gen_z_bestie', 'wise_shifu'];
+
+        it('plain Solon, an old row, a null or an unknown value get exactly SOLON_RESPONSE_STYLE', () => {
+            for (const c of ['solon', null, undefined, '', 'hype_man', 'SOLON']) expect(solonResponseStyleFor(c)).toBe(SOLON_RESPONSE_STYLE);
+        });
+
+        it.each(COSTUMES)('%s reads the same rules as Solon but not the Solon older-sibling voice', (c) => {
+            const style = solonResponseStyleFor(c);
+            expect(style).not.toBe(SOLON_RESPONSE_STYLE);
+            expect(style).not.toContain('older sibling');
+            expect(style).not.toContain('dry warmth');
+            expect(style).toContain('belong to the CHARACTER block below');
+            // Everything that is not the voice is identical: length, answer-the-turn, freshness, memory.
+            for (const keep of ['80 words or fewer', 'Answer the turn they actually sent', 'only when the facts support one', 'FRESHNESS (', 'CONVERSATION MEMORY (']) {
+                expect(style).toContain(keep);
+            }
+            expect(style.length).toBeLessThan(SOLON_RESPONSE_STYLE.length);
+        });
+
+        it('Solon reads its own FRESHNESS without the shared comic-technique list; Atlas and group chat keep the shared one unchanged', () => {
+            expect(SOLON_RESPONSE_STYLE).toContain(SOLON_FRESHNESS);
+            expect(SOLON_RESPONSE_STYLE).not.toContain(CONVERSATION_FRESHNESS);
+            for (const toolkit of ['tiny imaginary scene', 'a literal twist', 'Vary the comic technique']) {
+                expect(SOLON_FRESHNESS).not.toContain(toolkit);
+                for (const c of COSTUMES) expect(solonResponseStyleFor(c)).not.toContain(toolkit);
+            }
+            // Repetition-avoidance and distress handling survive; humour is the character's own.
+            expect(SOLON_FRESHNESS).toContain('do not open two replies the same way');
+            expect(SOLON_FRESHNESS).toContain('a joke that is not in your voice is left out');
+            expect(SOLON_FRESHNESS).toContain('Never make hardship or identity the punchline');
+            // Other surfaces are byte-for-byte the shared text.
+            expect(CONVERSATION_FRESHNESS).toContain('Vary the comic technique');
+            expect(ATLAS_RESPONSE_STYLE.endsWith(CONVERSATION_FRESHNESS)).toBe(true);
+            expect(GROUP_CHAT_RESPONSE_STYLE.endsWith(CONVERSATION_FRESHNESS)).toBe(true);
+        });
     });
 
     it('gives Solon a decision playbook and a machine-readable verdict', () => {
-        const solonBlock = atlasPromptSource.slice(
-            atlasPromptSource.indexOf("const staticCore = `${personaIdentity('solon')}"),
-            atlasPromptSource.indexOf('const modeLine = isSolonVoiceCall'),
-        );
+        const solonBlock = buildSolonSystemPrompt(atlasTurn({ persona: 'solon' }));
 
         expect(solonBlock).toContain('READ THE THREAD FIRST');
+        expect(solonBlock).toContain('HOW TO ANSWER');
         expect(solonBlock).toContain('DECISION PLAYBOOK');
-        for (const branch of ['GO (verdict "go")', 'YES-WITH-A-CAP', 'WAIT (verdict "wait")', 'SKIP (verdict "skip")', 'ALREADY BOUGHT', 'RECURRING', 'NO DAILY NUMBER', 'NOT A PURCHASE']) {
+        for (const branch of ['GO (verdict "go")', 'YES ONLY WITH A CONDITION OR CAP', 'WAIT (verdict "wait")', 'SKIP (verdict "skip")', 'ALREADY BOUGHT', 'RECURRING', 'NO DAILY NUMBER', 'NOT A PURCHASE']) {
             expect(solonBlock).toContain(branch);
         }
         // Post-purchase: recovery, never a scolding.
@@ -164,7 +214,19 @@ describe('conversational AI response style', () => {
         expect(solonBlock).toContain("don't pretend they have no money");
         // Envelope carries the tag and the tag must agree with the prose.
         expect(solonBlock).toContain('"verdict": "go" | "wait" | "skip" | null');
-        expect(solonBlock).toContain('MUST agree with the first sentence of text_reply');
+        expect(solonBlock).toContain('leave the reader with the same decision as the tag');
+        // The computed check carries facts (decision, conditions, numbers), never a sentence to write,
+        // and the prompt must not describe a default prose line or seed a literal opener.
+        expect(solonBlock).toContain('facts to carry, not a sentence to write');
+        expect(solonBlock).not.toContain('"meaning" line');
+        expect(solonBlock).not.toContain('"Only if...');
+        expect(solonBlock).toContain('own the rhythm, the order and the emotional stance');
+        // A tone-only complaint gets an acknowledgement and a changed approach, never a verdict.
+        expect(solonBlock).toContain('is about HOW you answer, not about the purchase');
+        // Missing price: ask, do not scold or recite the allowance.
+        expect(solonBlock).toContain('Do not warn, scold or recite their allowance first');
+        // An AI character must not claim a human life.
+        expect(solonBlock).toContain('You are an AI inside the Stash AI app, not a person');
     });
 
     it('clamps the verdict server-side and strips it from Atlas turns', () => {
@@ -203,14 +265,14 @@ describe('conversational AI response style', () => {
             'AI_WHISPER_RESPONSE_STYLE',
             'ATLAS_RESPONSE_STYLE',
             'GROUP_CHAT_RESPONSE_STYLE',
-            'SOLON_RESPONSE_STYLE',
+            'solonResponseStyleFor',
             'TAX_RESPONSE_STYLE',
         ]) {
             expect(chatPromptSource).toContain(contract);
         }
 
         expect(atlasPromptSource).toContain("${roastMode ? '' : ATLAS_RESPONSE_STYLE}");
-        expect(atlasPromptSource).toContain('${SOLON_RESPONSE_STYLE}');
+        expect(atlasPromptSource).toContain('${solonResponseStyleFor(solonCharacter)}');
         expect(proxySource).toContain('${TAX_RESPONSE_STYLE}');
     });
 
