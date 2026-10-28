@@ -31,11 +31,11 @@ import { getPayCycle } from '../utils/payCycle';
 import { fetchLastCreditedPayday, withLastCreditedPayday } from '../lib/lastCreditedPayday';
 import { deriveLiquidCash, deriveSafeToSpend, engineSubscriptionsFilter, hasLiveLinkedCash, type SafeToSpendInputs } from '../lib/safeToSpend';
 import { buildSafeToSpendBreakdown, heroZeroState, type HeroZeroState, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
-import { deriveLastWeekResult, deriveYesterday, lastWeekStartDay, ordinaryDayAllowance, weekStartDayOf, yesterdayAllowanceFrom } from '../lib/safeToSpendTrend';
+import { deriveYesterday, lastWeekStartDay, ordinaryDayAllowance, weekStartDayOf, yesterdayAllowanceFrom } from '../lib/safeToSpendTrend';
 import { loadWeekTotals, recordedWeekTotal, rememberWeekTotal, saveWeekTotals } from '../lib/weekAllowanceRecord';
 import { isSameLocalDay, msUntilNextLocalMidnight } from '../lib/localDay';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
-import { fetchPlanHistoryTransactions, resolveWalletKnown } from '../lib/safeToSpendInputs';
+import { fetchPlanHistoryTransactions, loadLastWeekResult, resolveWalletKnown } from '../lib/safeToSpendInputs';
 import { fetchCommitmentSources, loadCommitmentInventory } from '../lib/commitmentInventory';
 import { loadActiveSpendPlans } from '../lib/spendPlansLoader';
 import {
@@ -1258,12 +1258,16 @@ export function useDashboardData() {
             const yesterdaySts = deriveYesterday(stsInputs, sts, now);
             const yesterdayAllowance = yesterdayAllowanceFrom(yesterdaySts, sts, now);
             // The Monday line states a fact, so it also takes out money that arrived today and
-            // stays quiet when last week starts before the transaction read (review 2026-10-28).
+            // reads any of last week's days that fall before the transaction read, staying
+            // quiet if that read fails (review 2026-10-28).
             // Its allowance is the one last shown during last week when this device saw it, so
             // a balance edited today cannot rewrite it (lib/weekAllowanceRecord.ts).
             const weekTotals = await loadWeekTotals(user.id);
             const recordedTotal = yesterdaySts ? recordedWeekTotal(weekTotals, lastWeekStartDay(yesterdaySts, now)) : null;
-            const lastWeek = deriveLastWeekResult(stsInputs, sts, now, yesterdaySts, new Date(transactionStart), recordedTotal);
+            const lastWeek = await loadLastWeekResult(supabase, user.id, {
+                inputs: stsInputs, today: sts, now, yesterday: yesterdaySts,
+                windowStart: new Date(transactionStart), recordedTotal,
+            });
             if (sts.weekly && !sts.weekly.noAllowance && currentUserIdRef.current === user.id && isCurrent()) {
                 void saveWeekTotals(user.id, rememberWeekTotal(weekTotals, weekStartDayOf(sts, now), sts.weekly.total));
             }

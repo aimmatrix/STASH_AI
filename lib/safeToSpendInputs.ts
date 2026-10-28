@@ -65,6 +65,8 @@ import {
     type SpendPlanRow,
 } from './spendPlans';
 import { localDayNumber } from '../utils/calendarDays';
+import { deriveLastWeekResult, deriveYesterday, isFirstDayOfWeek, lastWeekStart } from './safeToSpendTrend';
+import type { LastWeekResult } from './weeklySafeToSpend';
 
 /** How many manual ledger rows resolveWalletKnown reads to find one that is not auto-billed. */
 const WALLET_PROBE_ROWS = 50;
@@ -368,6 +370,47 @@ export async function fetchPlanHistoryTransactions(
         console.warn('[spend-plans] older transactions read failed:', err instanceof Error ? err.message : err);
         return { transactions: [], complete: false };
     }
+}
+
+/**
+ * The Monday line, with last week fully read (review 2026-10-28 P2). The dashboard's
+ * transaction read starts at this week, the month or the pay cycle, whichever is earliest,
+ * so on the first Monday after a month start a stretch user's last week (Monday to Sunday)
+ * begins before it. The days in between are read here, only on the first day of a week and
+ * only when they are missing, and yesterday is derived again over the whole week.
+ *
+ * If that read fails, deriveLastWeekResult sees the short window and says nothing: a week
+ * with its spending missing would read as money kept. Never throws.
+ */
+export async function loadLastWeekResult(
+    client: SupabaseLike,
+    userId: string,
+    args: {
+        inputs: SafeToSpendInputs;
+        today: Parameters<typeof deriveLastWeekResult>[1];
+        now: Date;
+        yesterday: SafeToSpendResult | undefined;
+        /** Where `inputs.transactions` starts. */
+        windowStart: Date;
+        recordedTotal?: number | null;
+    },
+): Promise<LastWeekResult | null> {
+    const { inputs, today, now, yesterday, windowStart, recordedTotal } = args;
+    if (!yesterday?.weekly || !isFirstDayOfWeek(today)) return null;
+    const weekStart = lastWeekStart(yesterday, now);
+    if (localDayNumber(weekStart) >= localDayNumber(windowStart)) {
+        return deriveLastWeekResult(inputs, today, now, yesterday, windowStart, recordedTotal);
+    }
+    let older: SafeToSpendTxnRow[];
+    try {
+        older = await fetchTransactions(client, userId, weekStart.toISOString(), windowStart.toISOString());
+    } catch (err) {
+        console.warn('[weekly] last week\'s older transactions read failed:', err instanceof Error ? err.message : err);
+        return deriveLastWeekResult(inputs, today, now, yesterday, windowStart, recordedTotal);
+    }
+    // Both lists are newest first and `older` ends where `inputs.transactions` begins.
+    const whole: SafeToSpendInputs = { ...inputs, transactions: [...(inputs.transactions ?? []), ...older] };
+    return deriveLastWeekResult(whole, today, now, deriveYesterday(whole, today, now), weekStart, recordedTotal);
 }
 
 /**
