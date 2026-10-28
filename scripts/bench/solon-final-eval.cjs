@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global __dirname */
 // Solon final-candidate evaluation (28 Oct 2026, after the independent review).
 // Pre-registered in docs/audits/solon-2026-10-28/eval/FINAL-PLAN.md; the gates
 // there are fixed before any call and are not changed after results are seen.
@@ -147,7 +148,7 @@ function caseSpec(c) {
 // ── Trees ───────────────────────────────────────────────────────────────────
 
 let tsLoader = null;
-function useTs(dir) {
+function setTsLoader(dir) {
     const ts = require(path.join(dir, 'node_modules/typescript'));
     tsLoader = (mod, filename) => mod._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
@@ -350,7 +351,7 @@ async function main() {
     const candDir = arg('cand') ? path.resolve(arg('cand')) : null;
     if (cmd === 'human') return human(path.resolve(arg('run')), path.resolve(arg('out')));
     if (!candDir) throw new Error('--cand <dir> is required');
-    useTs(candDir);
+    setTsLoader(candDir);
     runner = req(path.join(candDir, 'scripts/bench/solonEvalCall.ts'));
     const cand = loadTree(candDir);
     const base = arg('base') ? loadTree(path.resolve(arg('base')), cand.modules.plan) : null;
