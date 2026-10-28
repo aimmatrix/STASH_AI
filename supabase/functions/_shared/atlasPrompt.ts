@@ -1108,7 +1108,7 @@ ${enrichedContextJSON}${computedBlocks(input, d)}${solonMemoryBlock(d)}${solonTo
         : turnKind === 'greeting'
             ? 'This is a greeting. Greet them back in a few words in the selected voice, with no self-announcement. Leave money out: no spending agenda, no figures, and no asking what they want to buy; if you ask anything, ask how they are.'
             : turnKind === 'thanks'
-                ? 'This is a thank-you. Answer the thanks itself in a few words in the selected voice (glad it helped, or your character\'s way of saying so). They have not said they bought anything, so no "enjoy it" and nothing about the item; no advice, figures or new question.'
+                ? 'This is a thank-you. Answer the thanks itself in a few words in the selected voice (glad it helped, or your character\'s way of saying so). They have not said they bought anything, so no "enjoy it" and nothing about the item; no advice, figures or new question. Leave out any instruction, reminder or sign-off about money, payday or the plan, and do not name yourself.'
                 : turnKind === 'already_bought'
                     ? 'The purchase is already made: verdict null. Help with what comes next without scolding. The statement is not a fresh app balance: do not imply the app updated, or that a context allowance dropped because of it.'
                     : '';
