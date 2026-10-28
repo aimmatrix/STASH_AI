@@ -2,6 +2,8 @@
 
 Overnight run, 28 October 2026. Brief: [docs/strategy/2026-10-28-stash-business-web-slice-build-brief.md](docs/strategy/2026-10-28-stash-business-web-slice-build-brief.md).
 
+> **Full build with demo data, 28 October (afternoon).** The rest of the plan's first release (§6) is now built, and two demo businesses are filled with about three months of dummy data. See [Full build](#full-build-28-october-afternoon) below.
+
 > **Finishing pass, 28 October (daytime).** Rebased onto origin/main `33de4f19`, then added the weekly briefing with a recorded review, editing and "mark as paid", "Compare purchase dates", and the CSV export for an accountant. Details in [Finishing pass](#finishing-pass-28-october) below. The overnight notes that follow are kept as written, with the "Not done" and "Branch" sections updated.
 
 **All four build steps are done, plus a polish pass.** The barber demo, Overview and "Can I afford this?" work, as do money setup, the explanation, saved decisions, sign-in, business creation and the isolation test. It runs locally only. Nothing was pushed, merged, deployed or emailed. The production Supabase project was not touched.
@@ -22,6 +24,85 @@ Try these:
 - Change the amount to £2,400: **£200 short**, with the first short day and the most you could spend.
 - **Save decision**. Then go to **Money setup**, add a bill and save. The saved decision is now marked **Outdated**.
 - Add "Shop rent £1,200" a second time. The Overview stops giving an answer until you pick **Same one, count it once** or **Both are real**.
+
+## Full build (28 October, afternoon)
+
+### See it
+
+```sh
+cd /Users/ammad/Downloads/Projects/stash-wt-business-slice/business-web && npm run dev
+```
+
+- **http://localhost:5317/demo**: Fade & Co. Barbers (sole trader). Same plan §4 figures as before, so £2,200 uncommitted.
+- **http://localhost:5317/demo/studio**: Northlight Studio (limited company). The plan §4 freelancer: a £1,200 invoice is 9 days late while a £1,800 contractor bill is due, so the month is **£640 short**.
+- Switch between the two from the business name at the top left.
+- The dev server already running from this session is at **http://localhost:5327**.
+- The demo rebuilds itself each day, so its dates stay current. Changes last until the next day, or until you clear site data.
+
+### Demo data (all made up, labelled "Demo" on every screen)
+
+| | Fade & Co. Barbers | Northlight Studio |
+|---|---|---|
+| Money records | ~120 over 92 days: daily card takings (Tue–Sat), weekly cash banked, product sales, rent, wages, supplies, energy, water, insurance, card fees, ads, clippers, owner drawings, tax-savings transfers | ~60: client payments, Figma/Adobe/Google, coworking desk, director's salary, accountant, insurance, contractor, HMRC VAT, dividends, travel, lunches, VAT-savings transfers |
+| Spending review finds | Booking app £45 → £55; a £86.40 supplies charge twice in two days | Adobe £56.98 → £62.99; Google £14 → £16.80; Shutterstock twice |
+| Invoices | 2 paid (one after a reminder), 1 unconfirmed wedding booking | 1 overdue with 1 reminder sent, 1 due in 14 days, 1 unconfirmed, 2 paid |
+| Saved decisions | "Second barber chair" (fits, current) and "Shop sign repaint" (outdated: rent changed since) | "New laptop" (doesn't fit) |
+| Weekly reviews | 3 (7, 14 and 21 days ago) | 2 (8 and 15 days ago) |
+| Business details | Legal name, 5 April year end, not VAT registered, accountant | Ltd name, 31 March year end, VAT registered, accountant |
+| Founding access | Illustrative dates | Illustrative dates |
+
+### What was added (plan §6 first release)
+
+| Plan item | What you'll see | Where | Screenshots (375 / 1280) |
+|---|---|---|---|
+| §6.2 Reviewed money records | **Money in and out**: three-month chart and table (customer takings, costs, what's left, owner pay), costs by category for the last 30 days, every record by month, with All/In/Out and tap to re-file or remove | `/b/<id>/records`; logic `lib/business/records.ts` | [375](morning-screenshots/full-records-375.png) · [1280](morning-screenshots/full-records-1280.png) · [studio 1280](morning-screenshots/full-studio-records-1280.png) |
+| §6.2 Uploads | **Add money records** offers three ways: bank screenshot, statement file (CSV), or by hand (with a "paid in cash" tick). Every import goes through **Check before saving**: rows already recorded are unticked, unreadable lines are listed with their line numbers, categories can be changed, and the statement's closing balance can update the bank balance | `/b/<id>/records/add`; CSV reader `lib/business/statementCsv.ts` | [choose](morning-screenshots/full-add-records-1280.png) · [review 375](morning-screenshots/full-import-review-375.png) · [1280](morning-screenshots/full-import-review-1280.png) · [by hand](morning-screenshots/full-manual-375.png) |
+| §6 Thin invoice register | **Invoices**: owed, overdue, and paid in the last 30 days; grouped Overdue / Waiting / Paid; next number suggested | `/b/<id>/invoices`; logic `lib/business/invoices.ts` | [375](morning-screenshots/full-invoices-375.png) · [1280](morning-screenshots/full-invoices-1280.png) |
+| §4 freelancer / §3 Get paid | **One invoice**: dates and reminders; for an overdue one, **Review payment reminder** gives an editable draft (first one polite, later ones firmer), **Copy reminder**, **Open in my email** and **I've sent it**. "What it means for your cash" shows the lowest point if it arrives on a chosen date versus not at all, then **Count it on…**. **It's been paid** can also add the money to records | `/b/<id>/invoices/<id>` | [overdue](morning-screenshots/full-invoice-overdue-375.png) · [reminder 1280](morning-screenshots/full-invoice-reminder-1280.png) |
+| §3 Control spending | **Spending review**: fixed prices that went up (with the yearly cost), possible double charges (**Both are real** / **Recorded twice, remove one**), and every regular cost | `/b/<id>/costs` | [375](morning-screenshots/full-costs-375.png) · [1280](morning-screenshots/full-costs-1280.png) |
+| §6.1 Business details | Trading name and type (editable now), legal name, year end, VAT status and number, accountant, plus a read-only **Your access** card | `/b/<id>/details` | [375](morning-screenshots/full-details-375.png) · [1280](morning-screenshots/full-details-1280.png) |
+| §6.9 PDF export | **Accountant pack**: one white printable page with details, cash position and assumptions, three months in and out, costs by category, invoices owed, bills due and saved decisions. **Print or save as PDF** uses the browser's print dialog | `/b/<id>/pack`, linked from Export | [375](morning-screenshots/full-pack-375.png) · [1280](morning-screenshots/full-pack-1280.png) |
+| §6.9 CSV | New "Money in and out" CSV. The records CSV now carries invoice number, customer, dates and reminders | Export | [1280](morning-screenshots/full-export-1280.png) |
+| §6.3 Owner withdrawals | A bill can be marked **This is paying myself**. It shows as owner pay, and the Overview row becomes "Bills and owner pay" | Money setup | — |
+| Overview | Two link groups (Decide; Records), invoices and last-30-days lines, a business switcher, a Business details link and the access date | `/b/<id>` | [barber](morning-screenshots/full-barber-overview-1280.png) · [studio 375](morning-screenshots/full-studio-overview-375.png) · [1280](morning-screenshots/full-studio-overview-1280.png) |
+| Weekly plan | When the next step is chasing an overdue invoice, the button is **Review payment reminder** and opens that invoice | `/b/<id>/plan` | [studio](morning-screenshots/full-studio-plan-1280.png) |
+
+The engine is unchanged (`calcVersion` still `business-cash/1.0.0`). Invoices are ordinary receipts: the engine reads the expected date, and an overdue one is left out until it gets a new date.
+
+**Screenshots honesty:** the website does not read real screenshots yet. The scanning service is an edge function, and none were deployed. In the demo a sample reader returns five rows, labelled "Demo: these are sample rows, not a reading of your picture". Signed in, the screen says screenshot reading isn't connected and points to the statement import. The CSV import is real.
+
+**Storage:** new migration `business-web/supabase/migrations/20261028020000_records_invoices_details.sql`, applied to the **local** stack only. It adds the `money_records` table (members-only RLS, all-or-none inserts; removing a record marks it removed and keeps it for the audit trail), invoice columns on `obligations`, and business-detail columns on `businesses`. `save_business_inputs` and `export_business` were rewritten with create-or-replace and keep everything they did before.
+
+### Checks (real exit codes, run unpiped)
+
+| Check | Result |
+|---|---|
+| `npx jest` on the 4 business test files | **exit 0**, 72/72 (21 new in `__tests__/businessRecordsInvoices.test.ts`). The new file also passes with `TZ=America/Los_Angeles` |
+| `npx tsc --noEmit` (root) / `cd business-web && npx tsc --noEmit` | **exit 0** / **exit 0** |
+| `npx eslint lib/business __tests__/businessRecordsInvoices.test.ts` | **exit 0** |
+| `cd business-web && npm run build` | **exit 0**, 360.55 kB JS (104.56 kB gzip) |
+| `npm run test:isolation` (local stack) | **exit 0**, 9/9. New: a second user can't read, add, change or remove another business's money records or details, and their export doesn't carry them |
+| `e2e-full.mjs` (new) at 375 and 1280 | **exit 0** at both, 35 checks. Studio shortfall → overdue invoice → second reminder → new date clears the gap; statement import with "already recorded", an unreadable line and the balance offer; sample screenshot; cash sale; new invoice numbered FC-017; price rise found but energy not flagged; double charge removed; details email check; pack; switcher; no sideways scroll at 320px on 7 new screens; no page errors |
+| `e2e-records-supabase.mjs` (new), local Supabase | **exit 0**: a new account adds a cash sale, imports a statement, adds an invoice, marks it paid and saves details, then reads it all back after a reload |
+| `e2e-demo.mjs` / `e2e-finish.mjs` at 375 and 1280 | **exit 0** at both, after updating 4 assertions that assumed an empty demo (it now starts with decisions, reviews and paid invoices) |
+| `e2e-accounts.mjs`, local Supabase at 375 and 1280, and browser mode | **exit 0**, 17/17 each |
+
+**Dependencies:** none added or changed (`git diff package.json business-web/package.json` is empty).
+
+### Not done in this pass
+
+- **Offline capture and pending sync (§6.2)** and the **installable app (PWA)**.
+- **Real screenshot reading.** It needs the scanning edge function pointed at the business tables, which means deploying one.
+- **Founding access management (§6.10)** is display-only, with demo dates. Payment state, activation and refunds wait on your decisions.
+- **Partial payments**, branded invoice PDFs and sending reminders from Stash. These belong to the plan's next release; reminders are copy-and-send by design.
+- The "Both are real" choice on a double charge is remembered in this browser only.
+- No VoiceOver or keyboard-only walkthrough of the new screens, and no Safari/iOS check. Headless Chrome only, as before.
+
+### New questions for you
+
+1. **Screenshot reading for business:** reuse the personal app's scan function on a separate project, or wait for statement import to prove itself?
+2. **Reminder wording:** the draft first and second reminders are in `lib/business/invoices.ts`. They are sent from the owner's own email. Is that right for the pilot?
+3. **Founding access card:** what should it say for a real founder, and should it appear on the Overview (it's a footer line now)?
 
 ## Finishing pass (28 October)
 
