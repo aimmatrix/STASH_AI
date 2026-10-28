@@ -1,0 +1,8 @@
+// Stash for Business: the pure financial core shared by the business website.
+// Kept apart from personal-app logic (brief: "lib/business/").
+
+export * from './money';
+export * from './types';
+export * from './duplicates';
+export * from './fingerprint';
+export * from './cashEngine';
