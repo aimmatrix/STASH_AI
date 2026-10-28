@@ -255,3 +255,36 @@ describe('Solon helps in the current conversation (audit finding 4)', () => {
         expect(prompt).toContain('drafting a money-related message or email');
     });
 });
+
+// Audit finding 5: competing purchase rules and scripted refusals.
+describe('one purchase policy, and help instead of repeated refusals (audit finding 5)', () => {
+    const prompt = (extra: Partial<AtlasTurnInput> = {}) => buildAtlasRequest({ ...base, ...extra }, { model: 'gemini-3.8-flash' }).systemInstruction;
+
+    it('drops the ~40% rule of thumb that competed with the computed check', () => {
+        for (const solonCharacter of SOLON_CHARACTER_IDS) {
+            const p = prompt({ solonCharacter });
+            expect(p).not.toMatch(/40% of safe_to_spend_today|only a SLICE/);
+            expect(p).toContain('The PURCHASE CHECK, when present, is the one purchase policy');
+        }
+    });
+
+    it('pushback keeps the decision and turns to the route, and "help me get it" gets one', () => {
+        const p = prompt({ userMessage: 'Come on, just approve it' });
+        expect(p).toContain('keep the decision and turn to what they actually want');
+        expect(p).not.toContain('hold the line with warmth — restate the one number');
+        expect(p).toContain('a weekly amount offered as an "if"');
+    });
+
+    it('every character is told its lens finds the workable route', () => {
+        for (const solonCharacter of SOLON_CHARACTER_IDS.filter((c) => c !== 'solon')) {
+            expect(prompt({ solonCharacter })).toContain('a no gets the workable route your lens finds');
+        }
+    });
+
+    it('roast consent, swearing and hardship controls are unchanged', () => {
+        const roast = prompt({ solonCharacter: 'african_mum', coachIntensity: 'roast' });
+        expect(roast).toContain('They chose Roast me');
+        expect(prompt({ solonCharacter: 'african_mum' })).not.toContain('They chose Roast me');
+        expect(prompt({ solonCharacter: 'gen_z_bestie' })).toContain('HARDSHIP OVERRIDES THE ACT');
+    });
+});
