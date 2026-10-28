@@ -73,6 +73,42 @@ Bank linking, screenshot and CSV import, invoice PDFs, Xero, voice and Solon, of
 - After any subagent work, run `git diff package.json`: no unrequested dependency bumps.
 - Do not make founder decisions: release definition, prices, Stripe or page copy, the Supabase project choice. List them as questions instead.
 
+## Overnight run: nobody is awake to answer
+
+This runs unattended. The founder needs something to see in the morning.
+
+**Never stop to ask.** Where the brief leaves a choice to the founder, take the default below, keep going, and record it under "Assumptions to confirm" in `MORNING.md`.
+
+| Open question | Overnight default |
+|---|---|
+| Frontend choice | Whatever the spike picks; decide within half a day |
+| Supabase project | Local Supabase if `supabase start` works. If Docker or the local stack is unavailable, use an in-browser storage adapter behind the same repository interface, so the UI still runs and can switch to Supabase later |
+| Copy and wording | Plain English from the plan; mark it draft |
+| Release, prices, Stripe | Not touched; listed as questions |
+
+**Build in this order, committing after each step** so a crash or a stall still leaves something to show:
+
+1. Cash engine and its seven tests: commit.
+2. A seeded demo business with the plan's barber figures, plus the Overview and "Can I afford this?" screens running on it: commit. **This is the minimum morning demo.**
+3. The money-setup forms, the explanation and saved decisions: commit.
+4. Sign-in, business creation and the isolation test: commit.
+5. Polish only after all four are done.
+
+**When stuck,** spend at most 45 minutes on one problem. Then write it down, take the simplest working route, and move on.
+
+**Shared machine.** Other Claude sessions and Metro may be running. Use a free port (not 8081). Do not kill other processes, do not press `r` in Metro, and do not touch other worktrees or simulators.
+
+### What must exist in the morning
+
+`MORNING.md` at the worktree root, containing:
+
+- One command to run the demo, and the URL.
+- Screenshots of every built screen at 375px and 1280px wide, saved in `morning-screenshots/` and linked from the file.
+- What is done, what is not, and why.
+- The real test and type-check results with their exit codes.
+- Assumptions to confirm, and open founder questions.
+- Branch name and commit list.
+
 ## Done means
 
 - The slice runs locally; checked at 375px and desktop widths.
