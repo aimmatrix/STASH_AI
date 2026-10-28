@@ -165,20 +165,31 @@ export function buildWeeklyFigure(opts: {
         ? (pool + logged) / days
         : (pool + logged + assumed) / (days + elapsed);
     const pastPlanned = opts.rolling ? [] : (opts.pastPlanned ?? []).filter(a => Number.isFinite(a) && a >= 0);
-    const pastPlanDelta = pastPlanned.reduce((sum, a) => sum + (a - rate), 0);
+    // A plan funds its day evenly from every other day of the cycle (spreadPlannedPool),
+    // and the rewound rate already counts the planned spend as ordinary. So the week only
+    // keeps the share of each premium (planned − rate) that days AFTER this week paid
+    // for; the share its own days paid is already inside the rate. Without this a big
+    // day in the cycle's last week raised the week above the money there is (review
+    // 2026-10-28 P1).
+    const daysAfter = Math.max(0, Number(win.cycleDaysAfter) || 0);
+    const otherDays = Math.max(1, days + elapsed - pastPlanned.length);
+    const fundedFromLater = Math.min(1, daysAfter / otherDays);
+    const pastPlanDelta = pastPlanned.reduce((sum, a) => sum + (a - rate), 0) * fundedFromLater;
     const allowed = rate * (elapsed + win.daysLeft) + (Number(opts.planDelta) || 0) + pastPlanDelta;
     const spent = logged + assumed + today;
+    const poolLeft = Math.max(0, pool - today);
 
     // With no pool there is no week to be "over": the spend belongs to the zero
-    // reason ("Budget used up…"), not to a negative headline.
+    // reason ("Budget used up…"), not to a negative headline. And the week can never
+    // offer more than the pool still holds.
     return shapeWeekly({
-        left: noAllowance ? 0 : allowed - spent,
+        left: noAllowance ? 0 : Math.min(allowed - spent, poolLeft),
         spent,
         noAllowance,
         daysLeft: win.daysLeft,
         weekDays: elapsed + win.daysLeft,
         endsAtPayday: win.endsAtPayday,
-        poolLeft: Math.max(0, pool - today),
+        poolLeft,
         cycleDaysAfter: opts.rolling ? null : win.cycleDaysAfter,
     });
 }

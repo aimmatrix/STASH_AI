@@ -31,7 +31,7 @@ import { getPayCycle } from '../utils/payCycle';
 import { fetchLastCreditedPayday, withLastCreditedPayday } from '../lib/lastCreditedPayday';
 import { deriveLiquidCash, deriveSafeToSpend, engineSubscriptionsFilter, hasLiveLinkedCash, type SafeToSpendInputs } from '../lib/safeToSpend';
 import { buildSafeToSpendBreakdown, heroZeroState, type HeroZeroState, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
-import { deriveYesterday, lastWeekFromYesterday, ordinaryDayAllowance, yesterdayAllowanceFrom } from '../lib/safeToSpendTrend';
+import { deriveLastWeekResult, deriveYesterday, ordinaryDayAllowance, yesterdayAllowanceFrom } from '../lib/safeToSpendTrend';
 import { isSameLocalDay, msUntilNextLocalMidnight } from '../lib/localDay';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { fetchPlanHistoryTransactions, resolveWalletKnown } from '../lib/safeToSpendInputs';
@@ -1235,7 +1235,9 @@ export function useDashboardData() {
             // Derived once: on a Monday the same yesterday also says how last week ended.
             const yesterdaySts = deriveYesterday(stsInputs, sts, now);
             const yesterdayAllowance = yesterdayAllowanceFrom(yesterdaySts, sts, now);
-            const lastWeek = lastWeekFromYesterday(sts, yesterdaySts, now);
+            // The Monday line states a fact, so it also takes out money that arrived today and
+            // stays quiet when last week starts before the transaction read (review 2026-10-28).
+            const lastWeek = deriveLastWeekResult(stsInputs, sts, now, yesterdaySts, new Date(transactionStart));
             // Today's side of the arrow, plan-neutral like yesterday's (2026-10-01).
             const trendAllowance = ordinaryDayAllowance(sts, now);
 
