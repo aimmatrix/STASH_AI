@@ -62,7 +62,7 @@ Also fixed, on **Atlas**: since 14 Oct, English users never got the thin-data ca
 | Audit probes re-run | Every reproduced gap closed (see `probes-after.json`) |
 | Independent code review | 5 real bugs found, all fixed with tests; see IMPLEMENTATION.md §Independent review |
 | Deployed baseline (read-only) | `gemini-proxy` v197 (26 Oct); model `gemini-3.8-flash`, no override |
-| **Live evaluation** | 147 of 200 authorized calls. **All 6 hard criteria pass** (no badge contradictions, no false "done", no Atlas handoffs, log card 6/6 vs 0/6 before). Automated judge (no human review): new version preferred in 26 of 42 cases (61.9%). Jacket weakness found and fixed (5ca46f3b); diagnostic re-run 7/7. Input tokens +48%, latency unchanged. See [eval/RESULTS.md](eval/RESULTS.md) |
+| **Live evaluation** | 147 of 200 authorized calls. **All 6 hard criteria pass** (no badge contradictions, no false "done", no Atlas handoffs, log card 6/6 vs 0/6 before). Automated judge (no human review): new version preferred in 26 of 42 cases (61.9%). Jacket weakness found and fixed (5ca46f3b); diagnostic re-run 7/7. Input tokens +48%. Latency unchanged at b2555a5f, but the jacket fix made those 7 replies about 3 s slower (p50 8.0 → 11.1 s). Only those 7 cases ran on the head. See [eval/RESULTS.md](eval/RESULTS.md) |
 
 New test files: `solonAudit20261028.test.ts`, `solonConversationScript.test.ts`, `solonCallHeardAndFresh.test.ts`, `solonMemoryRead.test.ts`.
 

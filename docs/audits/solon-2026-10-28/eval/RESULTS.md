@@ -83,11 +83,16 @@ Jacket for all six characters, plus the correction. The judge was told the
 next-pay date and which reply had a card.
 
 - **Route present on the jacket / correction cases:** candidate **7 / 7**
-  (run-1 candidate: 2 / 7). This is a word check on the replies and doesn't
-  depend on the judge.
+  (run-1 candidate: 3 / 7, two from Solon and one from African Mum with no
+  timeframe; first written here as 2 / 7, corrected after a re-read of the raw
+  replies). The harness has no route check. This count comes from reading the
+  replies by hand and doesn't depend on the judge.
 - **Judge:** candidate 7 / 7. Two things changed at once (the fix and the
   judge's context), so this shows the problem is resolved, not which change
   accounts for how much.
+- **Speed:** candidate p50 11.1 s against 8.0 s for the baseline, and 59
+  against 48 words. With the route and card sentence, these replies take about
+  3 s longer (7 cases only).
 - **Hard criteria:** all 0 on the candidate.
 
 ## What this does not show
