@@ -5,7 +5,7 @@ import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { useExchangeRates } from '../lib/currencyAggregation';
 import { writeWidgetSnapshot } from '../lib/widgetSnapshot';
 import { computeBankNetWorth, type BankNetWorthRow } from '../lib/bankNetWorth';
-import { hydrateRateCache, peekRates } from '../lib/exchangeRates';
+import { getExchangeRate, hydrateRateCache, peekRates } from '../lib/exchangeRates';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
 import { getWeekWindow, weeklyFromMonthly } from '../lib/budgetPeriod';
 import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
@@ -35,6 +35,7 @@ import { deriveLastWeekResult, deriveYesterday, ordinaryDayAllowance, yesterdayA
 import { isSameLocalDay, msUntilNextLocalMidnight } from '../lib/localDay';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { fetchPlanHistoryTransactions, resolveWalletKnown } from '../lib/safeToSpendInputs';
+import { fetchCommitmentSources, loadCommitmentInventory } from '../lib/commitmentInventory';
 import { loadActiveSpendPlans } from '../lib/spendPlansLoader';
 import {
     buildPlanState,
@@ -612,6 +613,14 @@ export function useDashboardData() {
             // user onto the degraded fallback (no pay_day / next_payday / working
             // days = wrong pay cycles). It never rejects: any error is "no marker".
             const creditedMarkerPromise = fetchLastCreditedPayday(supabase, user.id);
+            // Every bill table besides subscriptions (obligations, standalone legacy
+            // recurring payments, planned expenses + pot balances), read with the
+            // other queries and awaited where the engine inputs are built. Same
+            // loader as lib/safeToSpendInputs.ts, so every surface reserves the
+            // same bills. A failed read rejects there (fail closed); the no-op
+            // catch only stops an earlier failure leaving it unhandled.
+            const commitmentSourcesPromise = fetchCommitmentSources(supabase, user.id);
+            commitmentSourcesPromise.catch(() => undefined);
 
             // Profile fetch runs concurrently with profile-independent queries.
             const profilePromise = (async () => {
@@ -677,7 +686,7 @@ export function useDashboardData() {
                 // every surface reserves identically.
                 supabase
                     .from('subscriptions')
-                    .select('merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
+                    .select('id, name, merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
                     .eq('user_id', user.id)
                     // Active rows PLUS a BNPL plan that just finished (audit B5):
                     // billing flips it inactive before its final charge posts.
@@ -929,6 +938,15 @@ export function useDashboardData() {
                 walletBalance,
                 transactions: allTransactions,
             });
+            // Reconciled against the subscriptions above so a bill held in two
+            // tables is reserved once (lib/commitmentInventory.ts).
+            const commitments = await loadCommitmentInventory(supabase, user.id, {
+                homeCurrency: homeCurrency || 'GBP',
+                subscriptions: activeSubsRaw ?? [],
+                now,
+                getRate: getExchangeRate,
+                sources: commitmentSourcesPromise,
+            });
             const stsInputs: SafeToSpendInputs = {
                 profile,
                 transactions: allTransactions,
@@ -940,6 +958,9 @@ export function useDashboardData() {
                 homeCurrency,
                 // Reserve committed subscription/BNPL charges due before payday.
                 subscriptions: activeSubsRaw ?? [],
+                // Obligations (net of their pot), standalone legacy recurring
+                // payments and pending planned expenses (review 2026-10-28 #4).
+                commitments,
                 // Cash constraint (audit F3): budget pace is capped by known
                 // liquid cash (wallet + home-currency linked cash accounts).
                 // null when there's no cash signal at all → no cap. Only

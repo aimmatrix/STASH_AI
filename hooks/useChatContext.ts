@@ -9,6 +9,8 @@ import { getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
 import { weeklyAiFigures, weeklyAiLine, type WeeklyAiFigures } from '../lib/weeklySafeToSpend';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
+import { loadCommitmentInventory } from '../lib/commitmentInventory';
+import { getExchangeRate } from '../lib/exchangeRates';
 import { manualWalletFromProfile } from '../lib/wallet';
 import { formatBalance } from '../lib/banking/trueLayer';
 import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
@@ -428,6 +430,14 @@ export function useChatContext(): ChatContext {
                 // (useDashboardData) and app/assistant/[id].tsx, so Atlas and the
                 // dashboard can never report a different figure.
                 const goalReserveInputs = await loadGoalReserveInputs(user.id);
+                // The dashboard's other bills too (lib/commitmentInventory.ts). This
+                // surface reads fail-open: a failed bill read means subscriptions only.
+                const commitments = await loadCommitmentInventory(supabase, user.id, {
+                    homeCurrency: (profile as { currency_code?: string })?.currency_code || 'GBP',
+                    subscriptions: activeSubsRows || [],
+                    now,
+                    getRate: getExchangeRate,
+                }).catch(() => null);
                 const derivedSafe = deriveSafeToSpend({
                     profile,
                     transactions: transactions || [],
@@ -436,6 +446,7 @@ export function useChatContext(): ChatContext {
                     now,
                     homeCurrency: (profile as { currency_code?: string })?.currency_code,
                     subscriptions: activeSubsRows || [],
+                    commitments,
                     // Same cash cap as the dashboard (audit F3) — wallet +
                     // home-currency linked cash; null = unknown, no cap.
                     liquidCash: deriveLiquidCash({

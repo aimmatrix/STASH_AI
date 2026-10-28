@@ -18,17 +18,28 @@ jest.mock('../lib/plannedCashflowStore', () => ({ fetchPlannedCashflows: jest.fn
 const mockRate: { value: number | null } = { value: null };
 jest.mock('../lib/exchangeRates', () => ({ getExchangeRate: jest.fn(async () => mockRate.value) }));
 
+// Table-aware: each table answers with its own rows (the hook reads the shared
+// commitment inventory — subscriptions, recurring_payments, obligations, pots,
+// planned_cashflows — besides the profile).
+const mockTables: Record<string, Record<string, unknown>[]> = {};
 jest.mock('../lib/supabase', () => ({
     supabase: {
         from: (table: string) => {
+            const result = () => {
+                if (table === 'recurring_payments') return { data: mockRecurring.rows, error: mockRecurring.error };
+                if (table === 'planned_cashflows') return { data: mockPlanned.rows, error: null };
+                return { data: mockTables[table] ?? [], error: null };
+            };
             const builder: Record<string, unknown> = {
                 select: () => builder,
                 update: (values: Record<string, unknown>) => {
                     mockProfile.row = { ...mockProfile.row, ...values };
                     return builder;
                 },
-                eq: () => (table === 'profiles' ? builder : Promise.resolve({ data: mockRecurring.rows, error: mockRecurring.error })),
+                eq: () => builder,
+                or: () => builder,
                 maybeSingle: async () => ({ data: mockProfile.row, error: null }),
+                then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => Promise.resolve(result()).then(res, rej),
             };
             return builder;
         },
@@ -66,6 +77,7 @@ beforeEach(() => {
     mockRecurring.rows = [];
     mockRecurring.error = null;
     mockPlanned.rows = [];
+    for (const t of Object.keys(mockTables)) delete mockTables[t];
     mockNoteReturn.mockClear();
 });
 
@@ -136,6 +148,37 @@ describe('usePlanWeek', () => {
         expect(r.current.nextPayment).toEqual({ name: 'Rent', amount: 600, due });
         expect(r.current.beforeBills).toBe(false);
         expect(r.current.ticks).toHaveLength(2);
+    });
+
+    // Review 2026-10-28 finding 4: the plan Home used to read recurring_payments and
+    // planned cashflows only, so a subscription or an obligation was never reserved.
+    it('reserves a subscription and an obligation it used to skip', async () => {
+        mockTables.subscriptions = [{ id: 's1', name: 'Netflix', merchant: 'Netflix', amount: 11, cycle: 'monthly',
+            next_billing_date: addDaysIso(todayIso(), 5), is_active: true }];
+        mockTables.obligations = [{ id: 'o1', name: 'Phone', total_amount: 25, currency_code: 'GBP', frequency: 'yearly',
+            next_due_date: addDaysIso(todayIso(), 10), is_active: true }];
+        const r = await load();
+        expect(r.current.status).toBe('ready');
+        expect(r.current.left).toBe(1164); // 1200 − 11 − 25
+        expect(r.current.nextPayment).toEqual({ name: 'Netflix', amount: 11, due: addDaysIso(todayIso(), 5) });
+    });
+
+    it('does not reserve a bank-import companion row on top of its subscription', async () => {
+        const due = addDaysIso(todayIso(), 5);
+        mockTables.subscriptions = [{ id: 's1', name: 'Netflix', merchant: 'Netflix', amount: 11, cycle: 'monthly',
+            next_billing_date: due, is_active: true }];
+        mockRecurring.rows = [{ id: 'r1', name: 'Netflix', amount: 11, frequency: 'monthly', next_due_date: due, source: 'ai_detected' }];
+        const r = await load();
+        expect(r.current.left).toBe(1189);
+        expect(r.current.ticks).toHaveLength(1);
+    });
+
+    it('reserves a pot-funded bill only beyond what its pot already holds', async () => {
+        mockTables.obligations = [{ id: 'o1', name: 'Insurance', total_amount: 400, currency_code: 'GBP', frequency: 'yearly',
+            next_due_date: addDaysIso(todayIso(), 10), is_active: true, associated_pot_id: 'pot1' }];
+        mockTables.pots = [{ id: 'pot1', amount_locked: 300, currency_code: 'GBP' }];
+        const r = await load();
+        expect(r.current.left).toBe(1100);
     });
 
     it('reports a shortfall rather than a negative weekly amount', async () => {
