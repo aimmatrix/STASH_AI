@@ -32,7 +32,7 @@ import { actionProposalRule, personaCore, personaIdentity } from './personaCore.
 import { spokenMoneyRule } from './spokenMoney.ts';
 import { solonConversationalTurnKind } from './solonTurnKind.ts';
 import { characterIntensityBlock, normalizeSolonCharacter, solonCharacterIdentity, solonCharacterBlock, solonCharacterTail, solonConditionalFocus, type SolonCharacter } from './solonCharacters.ts';
-import { extractStandingRequests, hasAddressBan, standingRequestsBlock, type HistoryTurn } from './standingRequests.ts';
+import { allowedAddressTerms, extractStandingRequests, hasAddressBan, standingRequestsBlock, type HistoryTurn } from './standingRequests.ts';
 import type { ShoppingContextResolution } from './shoppingPlan.ts';
 import { BUDGET_MEALS_TOOL, isBudgetMealsRequest } from '../gemini-proxy/budgetMeals.ts';
 import { NEARBY_FOOD_TOOL } from '../gemini-proxy/nearby.ts';
@@ -202,6 +202,8 @@ export interface AtlasTurnDerived {
     historyWithCurrent: AtlasHistoryTurn[];
     /** The user asked not to be called pet names; the reply gets stripped too. */
     addressBanned: boolean;
+    /** Nicknames allowed by name under a blanket ban: the reply strip keeps them. */
+    addressAllowed: string[];
     /** The purchase the message asks about, when there is one (not on roast turns). */
     purchase: Purchase | null;
     /** The deterministic verdict for it; null when there is no purchase. */
@@ -336,7 +338,9 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
     const budgetMealsPreferenceUnavailable = regionCode === 'GB' && atlasCurrencyCode === 'GBP' && persona === 'atlas' && atlasHalalOnly == null;
     const budgetMealsOk = regionCode === 'GB' && atlasCurrencyCode === 'GBP' && persona === 'atlas' && !budgetMealsPreferenceUnavailable;
     const historyWithCurrent: AtlasHistoryTurn[] = [...input.history, { role: 'user', parts: [{ text: userMessage }] }];
-    const addressBanned = hasAddressBan(extractStandingRequests(historyWithCurrent));
+    const standing = extractStandingRequests(historyWithCurrent);
+    const addressBanned = hasAddressBan(standing);
+    const addressAllowed = allowedAddressTerms(standing);
     const nearbyToolOk = input.nearbyMode === 'on' && input.hasLocation;
     // Tools only when the turn is about food: every UK turn used to take the
     // tool path (no JSON mode) just because budget meals was available.
@@ -456,6 +460,7 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
         requiredFirstTool,
         historyWithCurrent,
         addressBanned,
+        addressAllowed,
         purchase,
         purchaseCheck,
         affordabilityResultEnabled: caps.has('affordability_result.v1') && !voice,

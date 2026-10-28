@@ -236,7 +236,8 @@ describe('conversational AI response style', () => {
         expect(proxySource).toContain('result = finalized.envelope;');
         // The atlas_chat finaliser clamps Solon's verdict (the purchase check's
         // tag wins when there is one) and strips Atlas's.
-        expect(atlasResponseSource).toContain("env.verdict = forced ?? sanitizeSolonVerdict(env.verdict);");
+        expect(atlasResponseSource).toContain("const modelTag = sanitizeSolonVerdict(env.verdict);");
+        expect(atlasResponseSource).toContain("env.verdict = forced ?? modelTag;");
         expect(atlasResponseSource).toContain("    } else {\n        delete env.verdict;\n    }");
         const validator = atlasResponseSource.slice(
             atlasResponseSource.indexOf('function withValidatedProposal('),

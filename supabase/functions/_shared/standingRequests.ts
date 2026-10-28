@@ -160,6 +160,8 @@ interface Clause {
     kinds: Set<RequestKind>;
     /** Address clauses only: the nicknames banned, normalised; null = every nickname. */
     terms: string[] | null;
+    /** A blanket ban only: nicknames the user has since allowed by name ("call me bestie again"). */
+    allowed?: string[];
 }
 
 interface StoredRequest {
@@ -187,10 +189,24 @@ function normaliseTerm(term: string): string {
 
 /** The nicknames an address clause bans: "don't call me bestie or babe" → [bestie, babe]; "no nicknames" → null (all). */
 function bannedTerms(clause: string): string[] | null {
+    clause = clause.replace(EXCEPT_TAIL_RE, '');
     const m = clause.match(/\bcall(?:ing)?\s+me\s+(?!by\b)(.+)$/i) ?? clause.match(/\bbeing\s+called\s+(.+)$/i);
     if (!m) return null;
     const terms = m[1].split(/\s*(?:,|\bor\b|\/|\bnor\b)\s*/i).map(normaliseTerm).filter(Boolean);
     return terms.length > 0 ? terms : null;
+}
+
+// "No nicknames except bestie": a blanket ban with a named exception. Written by
+// applyLift when a named permission meets a blanket ban (audit 28 Oct: "No
+// nicknames" then "You can call me bestie again" kept every nickname banned,
+// bestie included), and read back the same way after a trim carries it.
+// The exception ends at the clause: "No nicknames except bestie, no jokes" allows bestie only.
+const EXCEPT_TAIL_RE = /\s+(?:except(?:\s+for)?|apart\s+from|other\s+than)\s+([^,;:.!?]+)/i;
+
+function allowedIn(text: string): string[] {
+    const m = text.match(EXCEPT_TAIL_RE);
+    if (!m) return [];
+    return m[1].split(/\s*(?:\bor\b|\band\b|\/)\s*/i).map(normaliseTerm).filter(Boolean);
 }
 
 /** A clause that is itself a restriction (not a fragment of the one before it). */
@@ -214,13 +230,19 @@ function clausesOf(sentence: string): Clause[] {
         }
     }
     // A sentence that is a standing request but has no restriction clause (a name, a promise): one clause, as before.
-    if (groups.length === 0) return [{ text: sentence, kinds: requestKinds(sentence), terms: isAddressBan(sentence) ? bannedTerms(sentence) : null }];
+    if (groups.length === 0) return [withAllowed({ text: sentence, kinds: requestKinds(sentence), terms: isAddressBan(sentence) ? bannedTerms(sentence) : null })];
     if (leading.length > 0) groups[groups.length - 1].push(...leading);
     return groups.map((g) => {
         const text = g.join(', ');
         const kinds = requestKinds(text);
-        return { text, kinds, terms: kinds.has('address') ? bannedTerms(g.find((p) => isAddressBan(p)) ?? text) : null };
+        return withAllowed({ text, kinds, terms: kinds.has('address') ? bannedTerms(g.find((p) => isAddressBan(p)) ?? text) : null });
     });
+}
+
+function withAllowed(clause: Clause): Clause {
+    if (!clause.kinds.has('address') || clause.terms != null) return clause;
+    const allowed = allowedIn(clause.text);
+    return allowed.length > 0 ? { ...clause, allowed } : clause;
 }
 
 /** The permissions a sentence grants NOW. Anything hedged, later, reported, quoted or asked grants nothing. */
@@ -268,8 +290,22 @@ function applyLift(found: StoredRequest[], lift: Lift): StoredRequest[] {
         if (lift.term == null) return true;
         return c.terms != null && c.terms.length > 0 && c.terms.every((t) => t === lift.term);
     };
+    // "call me bestie again" after "no nicknames": bestie only. The blanket ban stays for every other nickname.
+    const excepts = (c: Clause): boolean => lift.kind === 'address' && !lift.anaphoric && lift.term != null
+        && c.kinds.has('address') && c.terms == null;
     const next: StoredRequest[] = [];
     for (const req of found) {
+        if (lift.kind === 'address' && lift.term != null && req.clauses.some(excepts)) {
+            const term = lift.term;
+            const clauses = req.clauses.map((c) => {
+                if (!excepts(c) || c.allowed?.includes(term)) return c;
+                const allowed = [...(c.allowed ?? []), term];
+                const base = c.text.replace(EXCEPT_TAIL_RE, '').replace(/[.!?]+$/, '');
+                return { ...c, allowed, text: `${base} except ${allowed.join(' or ')}` };
+            });
+            next.push({ text: remainingText(clauses), clauses });
+            continue;
+        }
         const kept = req.clauses.filter((c) => !retires(c));
         if (kept.length === req.clauses.length) next.push(req);
         else if (kept.length > 0) next.push({ text: remainingText(kept), clauses: kept });
@@ -349,6 +385,16 @@ const ADDRESS_BAN = [
 
 function isAddressBan(request: string): boolean {
     return ADDRESS_BAN.some((re) => re.test(request));
+}
+
+/**
+ * Nicknames the user allowed by name under a blanket ban ("No nicknames except
+ * bestie"), normalised. The reply strip keeps these and removes the rest.
+ */
+export function allowedAddressTerms(requests: string[]): string[] {
+    const out = new Set<string>();
+    for (const r of requests) if (isAddressBan(r)) for (const t of allowedIn(r)) out.add(t);
+    return [...out];
 }
 
 /** True when one of the standing requests bans nicknames / terms of address. */

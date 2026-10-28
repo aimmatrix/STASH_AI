@@ -658,7 +658,7 @@ export interface AtlasTurnTelemetry {
     solonReplyPath: SolonFinalizerPath | null;
 }
 
-export type SolonFinalizerPath = 'normal' | 'verdict_prose_repair' | 'purchase_fallback_empty' | 'purchase_total_clarification';
+export type SolonFinalizerPath = 'normal' | 'verdict_prose_repair' | 'verdict_tag_repair' | 'purchase_fallback_empty' | 'purchase_total_clarification';
 
 function parseObject(text: string): Record<string, unknown> | null {
     try {
@@ -1315,7 +1315,10 @@ export function finalizeAtlasResponse(
     // the message told the model to say; qualified approvals keep their wording.
     if (d.persona === 'solon') {
         const forced = solonVerdictFor(d.purchaseCheck);
-        env.verdict = forced ?? sanitizeSolonVerdict(env.verdict);
+        // The model's own tag, before code overrides it: the one language-independent
+        // signal of which decision its prose was written for.
+        const modelTag = sanitizeSolonVerdict(env.verdict);
+        env.verdict = forced ?? modelTag;
         // No decision is made without a price: the tag stays null whatever the model wrote.
         if (verdictCheck?.verdict === 'no_price') env.verdict = null;
         if (d.purchase?.price_uncertain && !input.languageDirective) {
@@ -1324,11 +1327,18 @@ export function finalizeAtlasResponse(
         }
         // Small talk and "I already bought it" carry no badge.
         if (!verdictCheck && isNonDecisionTurn(askText(input), d.intent.primary)) env.verdict = null;
-        // English only: the guard reads English words, so a translated reply is left alone.
-        const conflict = forced && verdictCheck && !input.languageDirective && telemetry.solonReplyPath === 'normal' ? openerConflict(textReply, forced) : null;
+        // Translated replies: the English opener check below cannot read them, so the
+        // model's own tag stands in. A tag of the opposite decision ("go" under a computed
+        // not-yet), or a plain "go" under a conditional "wait", means the prose was written
+        // for another decision. English replies are judged on their words instead: a
+        // mis-tagged "That one is fine" under a computed yes is a good reply, not a conflict.
+        const tagConflict = !!input.languageDirective && forced != null && modelTag != null && telemetry.solonReplyPath === 'normal' && (
+            (modelTag === 'go' && forced !== 'go') || (modelTag === 'skip' && forced === 'go'));
+        // English only: the opener guard reads English words.
+        const conflict = tagConflict ? 'repair' : forced && verdictCheck && !input.languageDirective && telemetry.solonReplyPath === 'normal' ? openerConflict(textReply, forced) : null;
         if (conflict === 'repair' && verdictCheck) {
-            textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona });
-            telemetry.solonReplyPath = 'verdict_prose_repair';
+            textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
+            telemetry.solonReplyPath = tagConflict ? 'verdict_tag_repair' : 'verdict_prose_repair';
         }
     } else {
         delete env.verdict;
@@ -1381,7 +1391,7 @@ export function finalizeAtlasResponse(
     envelope = JSON.stringify(env);
     // Last line of defence on terms of address. Deletes only; a reply with
     // nothing to strip comes back byte-identical.
-    envelope = withStrippedAddressTerms(envelope, d.addressBanned);
+    envelope = withStrippedAddressTerms(envelope, d.addressBanned, d.addressAllowed);
     return { envelope, telemetry };
 }
 

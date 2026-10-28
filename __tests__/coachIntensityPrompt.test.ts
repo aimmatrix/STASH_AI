@@ -127,7 +127,8 @@ describe('coach intensity — server-side tone block', () => {
 describe('standing requests — gemini-proxy wiring', () => {
     it('reads the CURRENT message as well as the history, for both the block and the address ban', () => {
         expect(proxySource).toContain("const historyWithCurrent: AtlasHistoryTurn[] = [...input.history, { role: 'user', parts: [{ text: userMessage }] }];");
-        expect(proxySource).toContain('hasAddressBan(extractStandingRequests(historyWithCurrent))');
+        expect(proxySource).toContain('const standing = extractStandingRequests(historyWithCurrent);');
+        expect(proxySource).toContain('const addressBanned = hasAddressBan(standing);');
         expect(proxySource).toContain('standingRequestsBlock(historyWithCurrent, { roastMe })');
         expect(proxySource).not.toContain('standingRequestsBlock(history)');
     });

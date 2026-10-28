@@ -263,7 +263,10 @@ const RECURRING_YES_SHARE = 0.25;
 const SMALL_OVERRUN_SHARE = RECURRING_YES_SHARE;
 /** Item words too generic to say a purchase is "the same thing" as a goal. */
 const GOAL_STOP = new Set(['new', 'the', 'and', 'for', 'fund', 'trip', 'pot', 'goal', 'savings', 'saving', 'my', 'our']);
-/** "Put aside S a week": two days of allowance a week. */
+/**
+ * "If you can spare S a week": two days of allowance a week. A heuristic, not
+ * verified spare money, so it is always offered as an "if" (audit 28 Oct).
+ */
 const WEEKLY_SAVE_DAYS = 2;
 const DAYS_PER_MONTH = 30.4;
 
@@ -1917,7 +1920,7 @@ export function purchaseVerdictSentence(res: CheckResult, currencyCode?: string,
         return t(`${yesIf} you keep spending low until then: you can spend up to {ceiling} {window}.`, { ceiling: f(res.ceiling), window: window() });
     }
     const save = res.weeks_to_save != null && res.weekly_save != null
-        ? ` ${t(res.weeks_to_save === 1 ? "Put aside {amount} a week and you'd have it in {weeks} week." : "Put aside {amount} a week and you'd have it in {weeks} weeks.", { amount: f(res.weekly_save), weeks: res.weeks_to_save })}`
+        ? ` ${t(res.weeks_to_save === 1 ? "If you can spare {amount} a week, you'd have it in {weeks} week." : "If you can spare {amount} a week, you'd have it in {weeks} weeks.", { amount: f(res.weekly_save), weeks: res.weeks_to_save })}`
         : '';
     // Judged as today but measured against the days until next money: say so, not "today".
     const borrowsAhead = (res.window === 'today' || res.window === 'unspecified') && res.ceiling !== res.window_budget;
@@ -2060,7 +2063,7 @@ export function renderPurchaseCheckBlock(res: CheckResult, currencyCode?: string
     if (res.wait_until) add('fits in their daily allowance by', res.wait_until);
     add('short by', f(res.shortfall));
     if (res.weekly_save != null && res.weeks_to_save != null) {
-        add('saving plan', `${f(res.weekly_save)} a week for ${res.weeks_to_save} week${res.weeks_to_save === 1 ? '' : 's'}`);
+        add('possible saving plan (assumes this much is genuinely spare each week: offer it with an "if", never as fact)', `${f(res.weekly_save)} a week for ${res.weeks_to_save} week${res.weeks_to_save === 1 ? '' : 's'}`);
     }
     if (res.estimate) {
         add('estimate from their history (say it is an estimate)', `${quoteData(res.estimate.label)} averages ${f(res.estimate.amount)}`);
