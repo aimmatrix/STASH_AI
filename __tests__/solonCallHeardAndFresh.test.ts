@@ -94,3 +94,18 @@ describe('call screen wiring', () => {
         expect(process).not.toContain('await refreshCallContext');
     });
 });
+
+describe('history trim with carried preferences', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { windowHistory } = require('../lib/voiceTurnLogic');
+    it('keeps the carried preferences inside maxChars', () => {
+        let history: ChatTurn[] = [user("No nicknames, no jokes, and don't call me bestie or babe, please."), model('Understood.')];
+        for (let i = 0; i < 30; i++) history = [...history, user(`Question ${i} ${'x'.repeat(40)}`), model(`Answer ${i} ${'y'.repeat(40)}`)];
+        const maxChars = 600;
+        const out: ChatTurn[] = windowHistory(history, { maxTurns: 24, maxChars });
+        const total = out.reduce((n, t) => n + t.parts.map((p) => p.text).join(' ').length, 0);
+        expect(total).toBeLessThanOrEqual(maxChars);
+        expect(out[0].role).toBe('user');
+        expect(out[0].parts[0].text).toContain('No nicknames');
+    });
+});

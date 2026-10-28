@@ -578,6 +578,14 @@ describe('round1: thin data caveat', () => {
         expect(out.telemetry.thinCaveatAdded).toBe(true);
     });
 
+    it('still appears under the English lock production sends English users (off since 14 Oct, fixed 28 Oct)', () => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { ENGLISH_ONLY_DIRECTIVE } = require('../supabase/functions/_shared/language');
+        const out = finalizeAtlasResponse({ text: reply('Kemi, you can spend up to ₦1,500 today.') },
+            legacy({ userMessage: 'abeg how much I fit spend today?', userSignals: thin, contextJSON: thinCtx, languageDirective: ENGLISH_ONLY_DIRECTIVE }));
+        expect(out.telemetry.thinCaveatAdded).toBe(true);
+    });
+
     it('does not repeat one the model already gave, and stays off greetings, voice and other languages', () => {
         const said = 'You can spend up to ₦1,500 today. This rests on your balance only — what did you spend today?';
         expect(finalEnv({ text: reply(said) }, legacy({ userMessage: 'abeg how much I fit spend today?', userSignals: thin, contextJSON: thinCtx })).text_reply).toBe(said);

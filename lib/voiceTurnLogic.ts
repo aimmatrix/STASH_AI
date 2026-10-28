@@ -248,11 +248,25 @@ export function windowHistory(
 
     // Something was dropped: carry the user's restrictions forward. The lead-in an earlier
     // trim put on the (old) first turn is part of `history`, so it is carried too.
-    const first = kept[0]!;
     const leadIn = pinnedLeadIn(history);
-    const ownText = stripPinnedLeadIn(first.parts[0]?.text ?? '');
-    if (leadIn === '' && ownText === (first.parts[0]?.text ?? '')) return kept;
-    return [{ ...first, parts: [{ text: `${leadIn}${ownText}` }, ...first.parts.slice(1)] }, ...kept.slice(1)];
+    const withLeadIn = (turns: ChatTurn[]): ChatTurn[] => {
+        const first = turns[0]!;
+        const ownText = stripPinnedLeadIn(first.parts[0]?.text ?? '');
+        if (leadIn === '' && ownText === (first.parts[0]?.text ?? '')) return turns;
+        return [{ ...first, parts: [{ text: `${leadIn}${ownText}` }, ...first.parts.slice(1)] }, ...turns.slice(1)];
+    };
+    let out = withLeadIn(kept);
+    // The lead-in counts towards maxChars too: drop the oldest exchange until it fits.
+    if (opts.maxChars !== undefined) {
+        const total = (turns: ChatTurn[]) => turns.reduce((n, turn) => n + turnTextOf(turn).length, 0);
+        while (out.length > 2 && total(out) > opts.maxChars) {
+            kept = kept.slice(1);
+            while (kept.length > 0 && kept[0]!.role === 'model') kept = kept.slice(1);
+            if (kept.length === 0) break;
+            out = withLeadIn(kept);
+        }
+    }
+    return out;
 }
 
 /**

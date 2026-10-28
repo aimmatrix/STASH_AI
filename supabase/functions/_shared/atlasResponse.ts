@@ -1371,7 +1371,7 @@ export function finalizeAtlasResponse(
     // Thin data: a money answer says what it rests on and invites one log.
     // Text only (a spoken add-on would run past the call's length), English
     // only (the sentence is not translated), and only when the reply quotes a figure.
-    if (d.thinDataCaveat && !d.voice && !input.languageDirective && env.type === 'chat'
+    if (d.thinDataCaveat && !d.voice && isEnglishReplyDirective(input.languageDirective) && env.type === 'chat'
         && MONEY_FIGURE_RE.test(textReply) && !THIN_CAVEAT_RE.test(textReply)) {
         const a = input.userSignals?.activity;
         if (a) {
@@ -1382,7 +1382,7 @@ export function finalizeAtlasResponse(
     }
     if (BRAIN_FALLBACK_SENTENCES.includes(textReply.trim())) textReply = localizedCopy(EMPTY_REPLY_TEXT, input.replyLanguage);
     // Atlas memory: say what an affordability verdict left out (English only; other languages rely on the prompt rule).
-    if (d.memory && verdictCheck && !d.voice && !input.languageDirective && env.type === 'chat') {
+    if (d.memory && verdictCheck && !d.voice && isEnglishReplyDirective(input.languageDirective) && env.type === 'chat') {
         const note = memoryCommitmentNote(d.memory.selected, d.memory.todayIso, currency, textReply);
         if (note) textReply = `${textReply.trim()} ${note}`;
     }
@@ -1426,7 +1426,8 @@ export function purchaseFallbackEnvelope(input: AtlasTurnInput): string | null {
             : purchaseVerdictSentence(check, input.currencyCode ?? check.currency, { persona: d.persona, language: input.replyLanguage }),
         action_proposal: null,
     };
-    if (d.memory && !d.voice && !input.languageDirective) {
+    // English notes for English replies; production sends English users an English lock, never ''.
+    if (d.memory && !d.voice && isEnglishReplyDirective(input.languageDirective)) {
         const note = memoryCommitmentNote(d.memory.selected, d.memory.todayIso, input.currencyCode ?? check.currency ?? null, String(env.text_reply));
         if (note) env.text_reply = `${String(env.text_reply).trim()} ${note}`;
     }
