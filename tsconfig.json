@@ -19,6 +19,7 @@
     "supabase/functions/**",
     "docs/archive/**",
     "remotion/**",
-    "agent-build/**"
+    "agent-build/**",
+    "business-web/**"
   ]
 }

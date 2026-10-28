@@ -408,6 +408,8 @@ export interface AffordabilityResult {
     fits: boolean;
     /** True when the forecast was already short before the proposal. */
     alreadyShort: boolean;
+    /** The most that could leave on the proposal's first date without breaching a protection on any later day (before the proposal). */
+    roomOnDatePence: Pence;
     before: CompleteForecast;
     after: CompleteForecast;
     /** The same proposal if confirmed customer receipts arrive two weeks late. */
@@ -454,6 +456,7 @@ export function assessAffordability(inputs: BusinessInputs, today: DayKey, propo
         occurrences,
         fits: after.firstShortfall === null,
         alreadyShort: before.firstShortfall !== null,
+        roomOnDatePence: Math.min(...before.days.filter((d) => dayNumberFromKey(d.date)! >= dateNum!).map((d) => d.headroomPence)),
         before,
         after,
         afterIfPaidLate,

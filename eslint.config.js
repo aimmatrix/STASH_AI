@@ -5,7 +5,7 @@ const expoConfig = require("eslint-config-expo/flat");
 module.exports = defineConfig([
   expoConfig,
   {
-    ignores: ["dist/*", "supabase/functions/**", "app.config.js", "constants/i18n/bulkStrings.ts"],
+    ignores: ["dist/*", "supabase/functions/**", "app.config.js", "constants/i18n/bulkStrings.ts", "business-web/**"],
     rules: {
       // Not relevant for React Native — <Text> renders strings directly, not HTML
       "react/no-unescaped-entities": "off",
