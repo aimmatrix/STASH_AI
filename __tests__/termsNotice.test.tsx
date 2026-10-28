@@ -9,6 +9,7 @@ import { fireEvent, render } from '@testing-library/react-native';
 
 jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
 jest.mock('../components/Pressable', () => ({ Pressable: jest.requireActual('react-native').Pressable }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 jest.mock('../components/ScreenOverlay', () => ({
     ScreenOverlay: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? children : null),
 }));
@@ -69,7 +70,7 @@ describe('TermsUpdatedNotice component', () => {
         return { ...utils, onReadTerms, onDismiss };
     };
 
-    it('says what changed, with one primary action and a link to the Terms', () => {
+    it('lists the three changes, with one primary action and a link to the Terms', () => {
         const { getByText } = setup();
         for (const s of TERMS_NOTICE_UI_STRINGS) expect(getByText(s)).toBeTruthy();
         expect(getByText('Got it')).toBeTruthy();

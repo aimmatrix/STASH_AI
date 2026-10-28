@@ -1,13 +1,14 @@
 // components/TermsUpdatedNotice.tsx
 //
-// "We've updated our Terms": one message, one button. "Got it" (or the backdrop, or
-// Android Back) closes it for good; "Read the Terms" opens the Terms page.
-// lib/termsNotice.ts decides who sees it; the dashboard owns the scheduling and stamp.
-// Rendered through ScreenOverlay (never a native Modal) because it is auto-presented;
-// see components/ScreenOverlay.tsx.
+// "We've updated our Terms": a bottom sheet with the three things that changed, one
+// button and a link. "Got it" (or the backdrop, or Android Back) closes it for good;
+// "Read the Terms" opens the Terms page. lib/termsNotice.ts decides who sees it; the
+// dashboard owns the scheduling and stamp. Rendered through ScreenOverlay (never a
+// native Modal) because it is auto-presented; see components/ScreenOverlay.tsx.
 
-import { FileText } from 'lucide-react-native';
+import { Gift, Plus, ShieldCheck, type LucideIcon } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pressable } from './Pressable';
 import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
@@ -22,48 +23,67 @@ interface Props {
 
 const GREEN = '#10B981';
 
+interface Row {
+    Icon: LucideIcon;
+    highlight: boolean;
+    title: string;
+    detail: string;
+}
+
+const ROWS: Row[] = [
+    { Icon: Gift, highlight: true, title: '14 days of Stash Pro, free', detail: 'No card. Nothing to pay.' },
+    { Icon: Plus, highlight: false, title: 'Then, adding new things needs Pro', detail: 'New expenses, scans, plans, bills and goals.' },
+    { Icon: ShieldCheck, highlight: false, title: 'Your records stay yours', detail: 'See, edit and export them any time.' },
+];
+
 export function TermsUpdatedNotice({ visible, onReadTerms, onDismiss }: Props) {
+    const insets = useSafeAreaInsets();
     return (
         // In-tree overlay, not a native Modal: see components/ScreenOverlay.tsx (dashboard freeze class).
-        <ScreenOverlay visible={visible} animationType="fade" onRequestClose={onDismiss} testID="terms-updated-notice">
+        <ScreenOverlay visible={visible} animationType="slide" onRequestClose={onDismiss} testID="terms-updated-notice">
             <Pressable
                 style={styles.backdrop}
                 onPress={onDismiss}
                 accessibilityRole="button"
                 accessibilityLabel="Got it"
             />
-            <View style={styles.wrap} pointerEvents="box-none">
-                <View style={styles.card}>
-                    <View style={styles.badge}>
-                        <FileText size={26} color="#000000" strokeWidth={2.2} />
-                    </View>
-                    <Text style={styles.title} accessibilityRole="header">We've updated our Terms</Text>
-                    <Text style={styles.body}>
-                        Free accounts now get 14 days of Stash Pro. After that, adding new things needs Pro.
-                    </Text>
-                    <Text style={styles.body}>
-                        Everything you've recorded stays yours to see, edit and export. Nothing is charged unless you subscribe.
-                    </Text>
+            <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 18 }]}>
+                <View style={styles.handle} />
+                <Text style={styles.title} accessibilityRole="header">We've updated our Terms</Text>
+                <Text style={styles.subtitle}>Here's what changed for you.</Text>
 
-                    <Pressable
-                        ph-label="terms-notice.ok"
-                        style={styles.primaryBtn}
-                        onPress={onDismiss}
-                        accessibilityRole="button"
-                        accessibilityLabel="Got it"
-                    >
-                        <Text style={styles.primaryBtnText}>Got it</Text>
-                    </Pressable>
-                    <Pressable
-                        ph-label="terms-notice.read"
-                        style={styles.laterBtn}
-                        onPress={onReadTerms}
-                        accessibilityRole="link"
-                        accessibilityLabel="Read the Terms"
-                    >
-                        <Text style={styles.laterText}>Read the Terms</Text>
-                    </Pressable>
+                <View style={styles.rows}>
+                    {ROWS.map(({ Icon, highlight, title, detail }) => (
+                        <View key={title} style={styles.row}>
+                            <View style={[styles.iconBox, highlight && styles.iconBoxHighlight]}>
+                                <Icon size={22} color={highlight ? '#34D399' : '#D4D4D4'} strokeWidth={2} />
+                            </View>
+                            <View style={styles.rowText}>
+                                <Text style={styles.rowTitle}>{title}</Text>
+                                <Text style={styles.rowDetail}>{detail}</Text>
+                            </View>
+                        </View>
+                    ))}
                 </View>
+
+                <Pressable
+                    ph-label="terms-notice.ok"
+                    style={styles.primaryBtn}
+                    onPress={onDismiss}
+                    accessibilityRole="button"
+                    accessibilityLabel="Got it"
+                >
+                    <Text style={styles.primaryBtnText}>Got it</Text>
+                </Pressable>
+                <Pressable
+                    ph-label="terms-notice.read"
+                    style={styles.linkBtn}
+                    onPress={onReadTerms}
+                    accessibilityRole="link"
+                    accessibilityLabel="Read the Terms"
+                >
+                    <Text style={styles.linkText}>Read the Terms</Text>
+                </Pressable>
             </View>
         </ScreenOverlay>
     );
@@ -72,55 +92,82 @@ export function TermsUpdatedNotice({ visible, onReadTerms, onDismiss }: Props) {
 const styles = StyleSheet.create({
     backdrop: {
         ...StyleSheet.absoluteFillObject,
-        backgroundColor: 'rgba(0,0,0,0.78)',
+        backgroundColor: 'rgba(0,0,0,0.7)',
     },
-    wrap: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-    },
-    card: {
-        width: '100%',
-        maxWidth: 380,
+    sheet: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
         backgroundColor: '#0A0A0A',
-        borderRadius: 28,
-        borderWidth: 1,
+        borderTopWidth: 1,
         borderColor: '#1F1F1F',
-        paddingTop: 28,
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
+        paddingTop: 12,
         paddingHorizontal: 24,
-        paddingBottom: 20,
-        alignItems: 'center',
     },
-    badge: {
-        width: 52,
-        height: 52,
-        borderRadius: 16,
-        backgroundColor: GREEN,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginBottom: 18,
+    handle: {
+        alignSelf: 'center',
+        width: 40,
+        height: 5,
+        borderRadius: 3,
+        backgroundColor: '#2A2A2A',
+        marginBottom: 22,
     },
     title: {
-        fontSize: 22,
-        lineHeight: 28,
+        fontSize: 24,
+        lineHeight: 30,
         fontFamily: 'Inter_700Bold',
         color: '#FFFFFF',
-        textAlign: 'center',
-        marginBottom: 4,
     },
-    body: {
-        marginTop: 8,
+    subtitle: {
+        marginTop: 6,
         fontSize: 15,
         lineHeight: 21,
         fontFamily: 'Inter_400Regular',
         color: '#9CA3AF',
-        textAlign: 'center',
+    },
+    rows: {
+        marginTop: 20,
+        gap: 14,
+    },
+    row: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 14,
+    },
+    iconBox: {
+        width: 40,
+        height: 40,
+        borderRadius: 12,
+        backgroundColor: '#1A1A1A',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    iconBoxHighlight: {
+        backgroundColor: '#0F2A21',
+    },
+    rowText: {
+        flex: 1,
+        gap: 2,
+    },
+    rowTitle: {
+        fontSize: 16,
+        lineHeight: 22,
+        fontFamily: 'Inter_600SemiBold',
+        color: '#FFFFFF',
+    },
+    rowDetail: {
+        fontSize: 14,
+        lineHeight: 20,
+        fontFamily: 'Inter_400Regular',
+        color: '#9CA3AF',
     },
     primaryBtn: {
         width: '100%',
         minHeight: 52,
-        marginTop: 22,
+        marginTop: 28,
         borderRadius: 14,
         backgroundColor: GREEN,
         alignItems: 'center',
@@ -131,17 +178,18 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
         color: '#000000',
     },
-    laterBtn: {
+    linkBtn: {
+        alignSelf: 'center',
         minHeight: 44,
         marginTop: 6,
         paddingHorizontal: 16,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    laterText: {
+    linkText: {
         fontSize: 15,
         fontFamily: 'Inter_400Regular',
-        color: '#8A8A8A',
+        color: '#A3A3A3',
         textDecorationLine: 'underline',
     },
 });
