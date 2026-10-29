@@ -22,7 +22,7 @@ import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
 import { isToneOnlyComplaint, solonConversationalTurnKind } from './solonTurnKind.ts';
 import { extractStandingRequests } from './standingRequests.ts';
-import { approvalConflict, composeDecisionReply, firstSentence, refusesPurchase, guardLanguage, repairWeeklySaving, withoutAskRidicule, type DecisionFacts } from './solonDecisionGuard.ts';
+import { approvalConflict, composeDecisionReply, firstSentence, judgeSentence, refusesPurchase, guardLanguage, repairWeeklySaving, withoutAskRidicule, type DecisionFacts } from './solonDecisionGuard.ts';
 export { isToneOnlyComplaint } from './solonTurnKind.ts';
 
 // The 10 canonical app categories. Shared by categorize_transactions, the
@@ -1370,7 +1370,11 @@ export function finalizeAtlasResponse(
         // not-yet), or a plain "go" under a conditional "wait", means the prose was written
         // for another decision. English replies are judged on their words instead: a
         // mis-tagged "That one is fine" under a computed yes is a good reply, not a conflict.
-        const tagConflict = !englishReply && forced != null && modelTag != null && telemetry.solonReplyPath === 'normal' && (
+        // A "go" tag under a computed "wait" is no conflict when the reply opens with the wait's own route
+        // ("Oui, si tu y vas doucement après"): the guard reads that condition in every app language.
+        const routeOpener = forced === 'wait' && modelTag === 'go' && verdictCheck != null
+            && judgeSentence(firstSentence(textReply), { ...verdictCheck, today: readPurchaseContext(d.enrichedContextJSON).today ?? null }, guardLanguage(input.replyLanguage) ?? 'en').kind === 'route';
+        const tagConflict = !englishReply && forced != null && modelTag != null && telemetry.solonReplyPath === 'normal' && !routeOpener && (
             (modelTag === 'go' && forced !== 'go') || (modelTag === 'skip' && forced === 'go'));
         // The opener guard reads every app language; a condition passes only when
         // the computed facts support it (solonDecisionGuard.ts).

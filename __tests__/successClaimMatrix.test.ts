@@ -220,3 +220,19 @@ describe('success-claim detector: non-English coverage (lexical, first-person an
         expect(out.text).toBe('Revisa los detalles y confirma cuando quieras.');
     });
 });
+
+// Round 6 (29 Oct): "حفظت" ("I saved") was matched inside "محفظتك" ("your wallet"), so any Arabic sentence
+// about the wallet balance was replaced by "I can't change anything in the app from here".
+describe('success-claim detector: Arabic claims are whole words', () => {
+    it.each([
+        'رصيد محفظتك £100، لكن معظمه مخصص مسبقاً.',
+        'محفظتك فيها £100.',
+        'احفظ هذا المبلغ في محفظتك.',
+    ])('not a claim: %s', (sentence) => expect(isSuccessClaimSentence(sentence, { actionTurn: false })).toBe(false));
+    it.each([
+        'سجلت 12 £ للغداء.',
+        'وسجلتها في حسابك.',
+        'حفظت الهدف.',
+        'تم تسجيل المصروف.',
+    ])('a claim: %s', (sentence) => expect(isSuccessClaimSentence(sentence, { actionTurn: false })).toBe(true));
+});

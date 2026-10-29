@@ -117,8 +117,9 @@ const NON_ENGLISH_CLAIM_RES: readonly RegExp[] = [
     /\b(?:is|zijn)\s+(?:nu\s+)?(?:toegevoegd|geregistreerd|genoteerd|aangemaakt|opgeslagen|ingevoerd)(?![\p{L}])/iu,
     // tr (negatives use a different stem: "kaydetmedim")
     /(?<![\p{L}])(?:kaydettim|ekledim|oluşturdum|not\s+ettim|kaydedildi|eklendi|oluşturuldu|kaydettik|ekledik)(?![\p{L}])/iu,
-    // ar ("لم أسجل" uses the present stem and never matches)
-    /(?:سجّلت|سجلت|أضفت|اضفت|أنشأت|انشأت|حفظت|تمّ?\s+(?:تسجيل|إضافة|اضافة|إنشاء|انشاء|حفظ)|تمّت\s+(?:إضافة|اضافة)|تمت\s+(?:إضافة|اضافة))/u,
+    // ar ("لم أسجل" uses the present stem and never matches). Whole words, with an optional "و/ف" in
+    // front and an object pronoun after: "حفظت" is also inside "محفظتك" ("your wallet").
+    /(?<!\p{L})[وف]?(?:سجّلت|سجلت|أضفت|اضفت|أنشأت|انشأت|حفظت)(?:ه|ها|هم|هما)?(?!\p{L})|(?<!\p{L})(?:تمّ?\s+(?:تسجيل|إضافة|اضافة|إنشاء|انشاء|حفظ)|تمّت\s+(?:إضافة|اضافة)|تمت\s+(?:إضافة|اضافة))/u,
 ];
 
 /**
