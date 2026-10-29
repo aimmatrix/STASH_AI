@@ -326,6 +326,23 @@ describe('ActionProposalCard — log_transaction', () => {
         expect(mockNoteReturn).not.toHaveBeenCalled();
     });
 
+    // Full-schema DB run (28 Oct 2026): a card tapped from history after the free Pro ended is refused by the
+    // access trigger inside log_manual_transaction. It must say why, never invite a retry that cannot land.
+    it.each([
+        ['locked', { code: 'PT402', message: 'access_required', hint: 'Subscribe to Stash Pro to add new records.' }],
+        ['this week\'s free expenses used', { code: 'PT402', message: 'access_required', hint: 'allowance_used' }],
+    ])('a log the free-Pro pilot refuses (%s) says it needs Stash Pro, not "Try again"', async (_label, error) => {
+        mockLogManual.mockResolvedValue({ data: null, error });
+        const { getByLabelText, getByText, queryByText, onCompleted } = setup(proposal);
+
+        fireEvent.press(getByLabelText('Confirm'));
+
+        await waitFor(() => expect(getByText('Adding this needs Stash Pro. Nothing was changed.')).toBeTruthy());
+        expect(queryByText("That didn't work. Try again.")).toBeNull();
+        expect(queryByText('Logged to your spending.')).toBeNull();
+        expect(onCompleted).not.toHaveBeenCalled();
+    });
+
     it('a failed log keeps its journey open for "Try again"; leaving the card ends it failed', async () => {
         mockLogManual.mockResolvedValue({ data: null, error: { message: 'boom' } });
         const ui = setup(proposal);
@@ -591,6 +608,15 @@ describe('Atlas plan actions', () => {
         // The supabase mock throws on any table but the ones the card is allowed
         // to use, so a client write to `goals` would have failed this card.
         expect(mockDashboardInvalidate).toHaveBeenCalledWith('atlas-plan-action');
+    });
+    it('a goal the free-Pro pilot refuses says it needs Stash Pro, not "Try again"', async () => {
+        mockPlanAction.mockResolvedValue({ data: null, error: { code: 'PT402', message: 'access_required', hint: 'Subscribe to Stash Pro to add new records.' } });
+        const ui = setup({ kind: 'create_goal', name: 'Jacket', target_amount: 180, target_date: null });
+        fireEvent.press(ui.getByLabelText('Confirm'));
+        await waitFor(() => expect(ui.getByText('Adding this needs Stash Pro. Nothing was changed.')).toBeTruthy());
+        expect(ui.queryByText("That didn't work. Try again.")).toBeNull();
+        expect(ui.queryByText('Goal created.')).toBeNull();
+        expect(ui.onCompleted).not.toHaveBeenCalled();
     });
     it('keeps the same receipt reference on a retry after a lost response', async () => {
         mockPlanAction.mockResolvedValueOnce({ error: { message: 'Network error' } });

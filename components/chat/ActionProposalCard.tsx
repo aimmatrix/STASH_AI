@@ -62,6 +62,7 @@ import { formatMoneyAnyCurrency } from '../../constants/Currencies';
 import { supabase } from '../../lib/supabase';
 import { allowanceEditRefused } from '../../lib/access/accessAllowance';
 import { isAccessRequiredError } from '../../lib/access/admissionWrites';
+import { USER_FACING_MESSAGES } from '../../lib/userFacingError';
 import { noteReturnAction } from '../../lib/access/accessNotes';
 import { canCreatePot, canCreateGoal } from '../../lib/subscription';
 import { useGoalWithdrawals } from '../../hooks/useGoalWithdrawals';
@@ -121,6 +122,12 @@ type Status =
     | { state: 'error'; message: string };
 
 const failed = (): Status => ({ state: 'error', message: translateUiString("That didn't work. Try again.") });
+/**
+ * The free-Pro pilot refused the write (PT402 access_required, inside the same
+ * transaction, so nothing landed). Retrying cannot change that, so the card says
+ * what QuickExpenseModal and userFacingError say, never "Try again".
+ */
+const accessRefused = (): Status => ({ state: 'error', message: translateUiString(USER_FACING_MESSAGES.accessRequired) });
 
 /** The text scale from which the action buttons stack, one to a row (same threshold as the dashboard's plan line). */
 const LARGE_TEXT_SCALE = 1.3;
@@ -166,13 +173,17 @@ export async function logProposedItems(opts: {
     duplicates: number;
     /** Analytics: the first failure's closed code. */
     errorCode?: ErrorCode;
+    /** A row was refused by the free-Pro pilot (access_required): a retry cannot land it. */
+    accessRefused?: true;
 }> {
     let logged = 0;
     let failedCount = 0;
     let duplicates = 0;
     let firstError: ErrorCode | undefined;
+    let refused = false;
     const noteFailure = (err: unknown) => {
         if (firstError === undefined) firstError = classifyExpenseError(err).error_code;
+        if (isAccessRequiredError(err)) refused = true;
     };
     const ctx = opts.analytics?.journeyId ? { journeyId: opts.analytics.journeyId } : undefined;
     for (const item of opts.items) {
@@ -222,7 +233,7 @@ export async function logProposedItems(opts: {
         }
     }
     if (logged > 0) emitDashboardInvalidate('atlas-log');
-    return { logged, failed: failedCount, duplicates, ...(firstError ? { errorCode: firstError } : {}) };
+    return { logged, failed: failedCount, duplicates, ...(firstError ? { errorCode: firstError } : {}), ...(refused ? { accessRefused: true as const } : {}) };
 }
 
 /**
@@ -463,7 +474,7 @@ function MoneyActionProposalCard({
         }
         noteAtlasLogResult(journey, saveTry, result, !mountedRef.current);
         if (result.failed === 0) return { state: 'done' };
-        if (result.logged === 0) return failed();
+        if (result.logged === 0) return result.accessRefused ? accessRefused() : failed();
         return {
             state: 'error',
             message: fillTokens(translateUiString('Logged {done} of {total}. Try again to finish.'), {
@@ -492,7 +503,7 @@ function MoneyActionProposalCard({
         // The memory this came from is already linked to a record: the work is
         // done, so show it as done rather than as a failure.
         const alreadyRecorded = !!error && /already recorded/i.test(String((error as { message?: unknown }).message ?? ''));
-        if (error && !alreadyRecorded) return failed();
+        if (error && !alreadyRecorded) return isAccessRequiredError(error) ? accessRefused() : failed();
         emitDashboardInvalidate('atlas-plan-action');
         const linkedMemory = (proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') ? (proposal.memory_id ?? savedMemoryId) : null;
         if (linkedMemory) emitMemoriesChanged();
