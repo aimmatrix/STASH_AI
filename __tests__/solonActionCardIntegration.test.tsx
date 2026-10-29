@@ -18,6 +18,10 @@ const mockPlanAction = jest.fn();
 const mockLogManual = jest.fn();
 const mockTxnRead = jest.fn();
 const mockTxnReadEqs: unknown[][] = [];
+// Receipt reads of a card rebuilt on reopen (lib/solonCardPersistence.ts).
+const mockTxnIn = jest.fn();
+const mockReceiptRead = jest.fn();
+const mockContributionRead = jest.fn();
 const mockBudgetUpsert = jest.fn();
 const mockBudgetRead = jest.fn();
 const mockProfileRead = jest.fn();
@@ -60,6 +64,7 @@ jest.mock('../lib/supabase', () => ({
                 // select...eq...eq...maybeSingle: the delete/edit re-read.
                 const chain = {
                     eq: (...a: unknown[]) => { mockTxnReadEqs.push(a); return chain; },
+                    in: (...a: unknown[]) => mockTxnIn(...a),
                     maybeSingle: () => mockTxnRead(),
                 };
                 return { insert: (...a: unknown[]) => mockInsert(...a), select: () => chain };
@@ -83,6 +88,15 @@ jest.mock('../lib/supabase', () => ({
                     insert: (...a: unknown[]) => mockPotsInsert(...a),
                     delete: () => ({ eq: (...a: unknown[]) => mockPotsDelete(...a) }),
                 };
+            }
+            if (table === 'atlas_plan_action_receipts' || table === 'goal_contributions') {
+                const read = table === 'goal_contributions' ? mockContributionRead : mockReceiptRead;
+                const eqs: unknown[][] = [];
+                const chain = {
+                    eq: (...a: unknown[]) => { eqs.push(a); return chain; },
+                    maybeSingle: () => read(eqs),
+                };
+                return { select: () => chain };
             }
             throw new Error(`unexpected table ${table}`);
         },
@@ -221,6 +235,9 @@ beforeEach(async () => {
     mockProfileUpdate.mockResolvedValue({ error: null });
     mockDeleteTransaction.mockResolvedValue({});
     mockEditTransactionAmount.mockResolvedValue({});
+    mockTxnIn.mockResolvedValue({ data: [], error: null });
+    mockReceiptRead.mockResolvedValue({ data: null, error: null });
+    mockContributionRead.mockResolvedValue({ data: null, error: null });
 });
 
 
@@ -377,5 +394,91 @@ describe('legacy clients and capability gates', () => {
         expect(gate).toContain('item.actionProposal && user');
         expect(gate).not.toMatch(/persona\s*===\s*'atlas'/);
         expect(screen.slice(at, at + 500)).toContain('onCompleted={() => { void fetchContext(); }}');
+    });
+});
+
+// ── Reopening the chat (review, 29 Oct, finding 5) ───────────────────────────
+import { CARD_CONFIRMED_NOTE, CARD_PENDING_NOTE, goalContributionRequestId, historyTextWithCardState, restoredSolonProposal } from '../lib/solonCardPersistence';
+import { chatHistoryContentFor } from '../lib/api/geminiWrapper';
+import { isProposalApplied } from '../lib/appliedProposals';
+
+describe('a Solon card survives leaving and reopening the chat', () => {
+    /** The chat_history row the send path stores for this reply (chatHistoryContentFor), as the reload reads it back. */
+    function storedRow(text: string, proposal: unknown) {
+        const { env } = throughTheServer(text, proposal, solonTurn('Log £12 for lunch'));
+        return { role: 'assistant', content: chatHistoryContentFor(env) };
+    }
+    function renderRestored(card: ActionProposal, ref = 'solon-msg-1') {
+        return render(<ActionProposalCard proposal={card} userId="user-1" proposalRef={ref} currencyCode="GBP" goals={GOALS} verifyReceipt />);
+    }
+
+    it('the stored row carries the proposal, and the reload rebuilds the same card', () => {
+        const row = storedRow("Twelve pounds for lunch. Check the details and confirm when you're ready.", LOG_LUNCH);
+        expect(restoredSolonProposal(row, 'GBP')).toEqual(parseActionProposal(LOG_LUNCH, 'GBP'));
+        // A plain reply, a user row and a kind Solon never proposes rebuild nothing.
+        expect(restoredSolonProposal({ role: 'assistant', content: 'Nice one.' }, 'GBP')).toBeNull();
+        expect(restoredSolonProposal({ role: 'user', content: row.content }, 'GBP')).toBeNull();
+        expect(restoredSolonProposal({ role: 'assistant', content: JSON.stringify({ type: 'chat', text_reply: 'x', action_proposal: { kind: 'update_budget', monthly_budget: 900 } }) }, 'GBP')).toBeNull();
+    });
+
+    it('an unconfirmed card comes back pending, with Confirm live, after its receipt read finds nothing', async () => {
+        const card = restoredSolonProposal(storedRow('Tap Confirm below to log it.', LOG_LUNCH), 'GBP')!;
+        const { getByLabelText, queryByText } = renderRestored(card);
+        await waitFor(() => expect(mockTxnIn).toHaveBeenCalledWith('external_id', ['local:solon-msg-1']));
+        expect(queryByText('Logged to your spending.')).toBeNull();
+        expect(getByLabelText('Confirm')).toBeTruthy();
+    });
+
+    it('a card confirmed on another device opens as done from the transaction receipt, and stays shut', async () => {
+        mockTxnIn.mockResolvedValue({ data: [{ external_id: 'local:solon-msg-1' }], error: null });
+        const card = restoredSolonProposal(storedRow('Tap Confirm below to log it.', LOG_LUNCH), 'GBP')!;
+        const { findByText, queryByLabelText } = renderRestored(card);
+        expect(await findByText('Logged to your spending.')).toBeTruthy();
+        expect(queryByLabelText('Confirm')).toBeNull();
+        expect(isProposalApplied(appliedProposalKey('user-1', 'solon-msg-1'))).toBe(true);
+        expect(mockLogManual).not.toHaveBeenCalled();
+    });
+
+    it('a goal card reads the plan-action receipt; a contribution reads its request id', async () => {
+        mockReceiptRead.mockResolvedValue({ data: { reference: 'solon-goal-1' }, error: null });
+        const goal = parseActionProposal({ kind: 'create_goal', name: 'Jacket', target_amount: 180, target_date: null }, 'GBP')!;
+        const g = renderRestored(goal, 'solon-goal-1');
+        await waitFor(() => expect(mockReceiptRead).toHaveBeenCalledWith([['user_id', 'user-1'], ['reference', 'solon-goal-1']]));
+        await waitFor(() => expect(g.queryByLabelText('Confirm')).toBeNull());
+        g.unmount();
+
+        const contribute = parseActionProposal({ kind: 'contribute_to_goal', goal_name: 'Holiday', amount: 20 }, 'GBP')!;
+        renderRestored(contribute, 'solon-contrib-1');
+        await waitFor(() => expect(mockContributionRead).toHaveBeenCalledWith([
+            ['contributor_id', 'user-1'], ['request_id', goalContributionRequestId('user-1', 'solon-contrib-1', 'goal-1')],
+        ]));
+    });
+
+    it('a failed receipt read changes nothing (never done on a guess)', async () => {
+        mockTxnIn.mockResolvedValue({ data: null, error: { message: 'network' } });
+        const card = restoredSolonProposal(storedRow('Tap Confirm below to log it.', LOG_LUNCH), 'GBP')!;
+        const { getByLabelText } = renderRestored(card);
+        await waitFor(() => expect(mockTxnIn).toHaveBeenCalled());
+        expect(getByLabelText('Confirm')).toBeTruthy();
+    });
+
+    it('the next turn says whether the card was confirmed, with no figures in the note', () => {
+        expect(historyTextWithCardState('Twelve pounds for lunch.', true, false)).toBe(`Twelve pounds for lunch. ${CARD_PENDING_NOTE}`);
+        expect(historyTextWithCardState('Twelve pounds for lunch.', true, true)).toBe(`Twelve pounds for lunch. ${CARD_CONFIRMED_NOTE}`);
+        expect(historyTextWithCardState('Nice one.', false, false)).toBe('Nice one.');
+        for (const note of [CARD_PENDING_NOTE, CARD_CONFIRMED_NOTE]) expect(note).not.toMatch(/[£$€₦\d]/);
+    });
+
+    it('the chat screen rebuilds Solon cards on every reload path and writes the card state into history', () => {
+        const screen = fs.readFileSync(path.join(__dirname, '../app/assistant/[id].tsx'), 'utf8');
+        const apply = screen.slice(screen.indexOf('const applyClientMeta = useCallback'), screen.indexOf('}, [persona]);', screen.indexOf('const applyClientMeta = useCallback')));
+        expect(apply).toContain("persona !== 'solon'");
+        expect(apply).toContain('restoredSolonProposal(decorated');
+        expect(apply).toContain('restoredCard: true');
+        // Both the first page and older pages go through applyClientMeta.
+        expect(screen).toContain('[...data.map(applyClientMeta), ...localOnly]');
+        expect(screen).toContain('.filter((m: Message) => !existingIds.has(m.id)).map(applyClientMeta)');
+        expect(screen).toContain('verifyReceipt={item.restoredCard === true}');
+        expect(screen).toContain('historyTextWithCardState(text, true, isProposalApplied(appliedProposalKey(user.id, msg.id)))');
     });
 });

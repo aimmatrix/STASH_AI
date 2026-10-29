@@ -49,7 +49,6 @@ import { ShoppingProposalCard } from '../shopping/ShoppingProposalCard';
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { v5 as uuidv5 } from 'uuid';
 import { ActivityIndicator, StyleSheet, useWindowDimensions, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { CalendarDays, Check, Pencil, PiggyBank, Receipt, Target, Trash2, Wallet } from 'lucide-react-native';
@@ -83,8 +82,7 @@ import { planBigDay } from '../../lib/spendPlanStore';
 import { dismissMemorySuggestion, emitMemoriesChanged, noteRecordForMessage, savedMemoryIdForMessage } from '../../lib/atlasMemory';
 import { PLAN_WRITE_STALE } from '../../lib/spendPlans';
 
-/** uuid v5 namespace for deterministic Atlas-proposal request ids (any fixed uuid). */
-const PROPOSAL_REQUEST_NAMESPACE = '6b1f3a7e-2c4d-4e8a-9b0f-5d6c7e8f9a10';
+import { goalContributionRequestId, proposalReceiptState } from '../../lib/solonCardPersistence';
 
 /** Minimal goal shape the card needs to resolve a name to a row. */
 export interface ProposalGoalRef {
@@ -113,6 +111,12 @@ interface ActionProposalCardProps {
     onCompleted?: () => void;
     /** Called when the user dismisses the proposal. */
     onDismiss?: () => void;
+    /**
+     * A card rebuilt from a stored reply (the chat was left and reopened, or opened
+     * on another device): read the write's own receipt once and open as done when
+     * it already happened, even if this device never saw the confirm.
+     */
+    verifyReceipt?: boolean;
 }
 
 type Status =
@@ -368,6 +372,7 @@ function MoneyActionProposalCard({
     goals,
     onCompleted,
     onDismiss,
+    verifyReceipt,
 }: Omit<ActionProposalCardProps, 'proposal'> & { proposal: Exclude<ActionProposal, { kind: 'shopping_list' }> }) {
     // A card confirmed before (this row remounted: a conversation switch or a
     // far scroll) opens as done, never with a live Confirm to tap again.
@@ -424,6 +429,23 @@ function MoneyActionProposalCard({
         const wanted = normalizeName(proposal.goal_name);
         return goals.find((g) => normalizeName(g.name) === wanted) ?? null;
     }, [proposal, goals]);
+
+    // A rebuilt card: the receipt says whether the write already happened. Only ever
+    // moves idle -> done; a read that fails or has no receipt changes nothing.
+    const matchedGoalId = matchedGoal?.id ?? null;
+    useEffect(() => {
+        if (!verifyReceipt) return;
+        let live = true;
+        void (async () => {
+            await hydrateAppliedProposals();
+            if (!live || isProposalApplied(appliedKey)) return;
+            const state = await proposalReceiptState(userId, proposalRef, proposal, { goalId: matchedGoalId });
+            if (!live || state !== 'done') return;
+            markProposalApplied(appliedKey);
+            setStatus((prev) => (prev.state === 'idle' ? { state: 'done' } : prev));
+        })();
+        return () => { live = false; };
+    }, [verifyReceipt, appliedKey, userId, proposalRef, proposal, matchedGoalId]);
 
     // plan_day: the card prices the plan itself from a FRESH engine result, loaded
     // when the card shows and again at the tap. This row is rendered whenever the chat
@@ -529,7 +551,7 @@ function MoneyActionProposalCard({
         // A request id derived from THIS card (user + proposal + goal) makes the
         // write idempotent across double taps, retries and reopening the chat:
         // the server records it at most once (record_personal_goal_saving).
-        const requestId = uuidv5(`goal-contribution:${userId}:${proposalRef}:${matchedGoal.id}`, PROPOSAL_REQUEST_NAMESPACE);
+        const requestId = goalContributionRequestId(userId, proposalRef, matchedGoal.id);
         const res = await saveToGoal(matchedGoal.id, proposal.amount, { name: matchedGoal.name }, { requestId });
         if (!res.success) {
             return {
