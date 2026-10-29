@@ -1191,7 +1191,8 @@ export default function Chat() {
     // The wallet currency, read by the card rebuild below without making every
     // loader depend on the context object.
     const restoreCurrencyRef = useRef<string | null>(null);
-    restoreCurrencyRef.current = context?.currencyCode ?? userCurrencyCode ?? null;
+    const restoreCurrency = context?.currencyCode ?? userCurrencyCode ?? null;
+    useEffect(() => { restoreCurrencyRef.current = restoreCurrency; }, [restoreCurrency]);
     const applyClientMeta = useCallback((m: Message): Message => {
         const meta = clientMetaRef.current.get(m.id);
         const decorated = meta ? { ...m, ...meta } : m;

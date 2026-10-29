@@ -175,7 +175,7 @@ jest.mock('../lib/planDayCard', () => ({
 import ActionProposalCard from '../components/chat/ActionProposalCard';
 import type { ActionProposal } from '../lib/api/geminiWrapper';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { __resetAppliedProposalsForTests, appliedProposalKey, markProposalApplied } from '../lib/appliedProposals';
+import { __resetAppliedProposalsForTests, appliedProposalKey, isProposalApplied, markProposalApplied } from '../lib/appliedProposals';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { pickedDateLabel } from '../lib/planCopy';
@@ -249,7 +249,7 @@ jest.mock('expo-web-browser', () => ({ openAuthSessionAsync: jest.fn(), maybeCom
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '2.3.5', nativeBuildVersion: '154' }));
 import fs from 'fs';
 import path from 'path';
-import { parseActionProposal } from '../lib/api/geminiWrapper';
+import { chatHistoryContentFor, parseActionProposal } from '../lib/api/geminiWrapper';
 import { finalizeAtlasResponse } from '../supabase/functions/_shared/atlasResponse';
 import { deriveAtlasTurn, type AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
 import { ENGLISH_ONLY_DIRECTIVE } from '../supabase/functions/_shared/language';
@@ -399,8 +399,6 @@ describe('legacy clients and capability gates', () => {
 
 // ── Reopening the chat (review, 29 Oct, finding 5) ───────────────────────────
 import { CARD_CONFIRMED_NOTE, CARD_PENDING_NOTE, goalContributionRequestId, historyTextWithCardState, restoredSolonProposal } from '../lib/solonCardPersistence';
-import { chatHistoryContentFor } from '../lib/api/geminiWrapper';
-import { isProposalApplied } from '../lib/appliedProposals';
 
 describe('a Solon card survives leaving and reopening the chat', () => {
     /** The chat_history row the send path stores for this reply (chatHistoryContentFor), as the reload reads it back. */
