@@ -122,6 +122,11 @@ const NON_ENGLISH_CLAIM_RES: readonly RegExp[] = [
     /(?<!\p{L})[وف]?(?:سجّلت|سجلت|أضفت|اضفت|أنشأت|انشأت|حفظت)(?:ه|ها|هم|هما)?(?!\p{L})|(?<!\p{L})(?:تمّ?\s+(?:تسجيل|إضافة|اضافة|إنشاء|انشاء|حفظ)|تمّت\s+(?:إضافة|اضافة)|تمت\s+(?:إضافة|اضافة))/u,
 ];
 
+/** Joint effort in conversation: "we sorted it out together", "we figured it out", "we got there". */
+const WE_IDIOM_RE = /^(?:[^.!?]*\s)?we(?:['’]ve| have)?\s+(?:(?:finally|really|properly|just)\s+)?(?:sorted|figured|worked|thought)\s+(?:it|this|that|things|that one)(?:\s+all)?\s+(?:out|through)\b(?:\s+together)?|^(?:[^.!?]*\s)?we\s+got\s+there\b/i;
+/** The idiom does claim an app change when it names one ("we've sorted out your budget", "… logged it"). */
+const APP_OBJECT_RE = /\b(?:log(?:ged)?|added|saved|budget|goal|pot|transaction|expense|payment|card|account|app|reminder|plan(?:ned)?|set up)\b/i;
+
 /**
  * The change hangs on the user confirming ("When you tap Confirm, it's added").
  * A passive or state sentence like that describes the card, it does not claim.
@@ -143,6 +148,9 @@ export interface SuccessClaimContext {
 export function isSuccessClaimSentence(sentence: string, ctx: SuccessClaimContext): boolean {
     const s = sentence.trim();
     if (!s) return false;
+    // "We've sorted it out together" after a thank-you is the conversation, not an app change (final
+    // evaluation, 29 Oct). "I've sorted it" still claims one.
+    if (WE_IDIOM_RE.test(s) && !APP_OBJECT_RE.test(s)) return false;
     if (FIRST_PERSON_RE.test(s) || FIRST_PERSON_GOT_RE.test(s) || PERFECT_PASSIVE_RE.test(s) || FIXED_CLAIM_RE.test(s) || BARE_OPENER_RE.test(s)) return true;
     if (NON_ENGLISH_CLAIM_RES.some((re) => re.test(s))) return true;
     if (!ctx.actionTurn) return false;

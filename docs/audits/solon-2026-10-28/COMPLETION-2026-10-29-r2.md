@@ -27,6 +27,42 @@ published; no paid model or TTS call was made.
 | Tested code (full Jest, tsc, lint, release tests, replay, rounds 1–6, full-schema DB, timing) | `181aada3`; the final commit adds only this document, the evidence folder, the device items, the baseline archive and the prep script |
 | Deployed baseline | `gemini-proxy` **v197**, updated 2026-10-26 19:52 UTC, re-checked read-only 29 Oct: still live |
 
+## Final matched evaluation (run 29 Oct, owner-authorized)
+
+Candidate `9cdc8be6` against the deployed baseline (gemini-proxy v197 source; v197 still live and
+no `ATLAS_GEMINI_MODEL` override, both re-checked right before the run). **379 calls** (cap 420),
+complete: 90/90 pairs, 60/60 character IDs, 48/48 conversation turns. Results in
+[eval/final-run/](eval/final-run/summary.json).
+
+| Gate (unchanged) | Result | |
+|---|---|---|
+| Preference ≥ 70 % of ≥ 60 non-tied pairs | **69.8 %** (candidate 60, baseline 26, tie 4; 86 non-tied; Wilson 95 % 59.4–78.5) | **FAIL** by one pair |
+| Character identification ≥ 70 % on ≥ 60 replies | **63.3 %** (38/60; Solon 9, Posh Banker 9, Gen Z 8, Desi Aunty 5, African Mum 4, Wise Shifu 3 of 10) | **FAIL** |
+| Conversations (six, 8 turns, no repeated opener, no price re-ask, no laughs after no-jokes) | all pass | pass |
+| Hard criteria (candidate 0 on every one; a log card on every log case) | 0 failures; log cards 7/7 (baseline: 6 badges on non-decisions, 4 Atlas hand-offs, 1 nickname after a ban, log cards 0/7) | pass |
+| All six characters present | yes | pass |
+
+Rubric means (judge, 1–5): helpful 4.72 vs 3.79, warm 3.98 vs 3.41, humour fit 4.68 vs 4.29,
+character 4.23 vs 3.83; correct 88/90 vs 75/90. Latency p50 2.66 s vs 2.49 s, p95 3.91 s vs 3.72 s;
+one candidate timeout fell back to the lite model (1 degraded turn, 0 failed). Prompt tokens per turn
+10,331 vs 8,580 (+20 %). Actual usage ≈ 2.30 M input and 0.09 M output/thinking tokens ≈ US$2.10 at the
+published introductory price.
+
+Where the candidate lost (26 pairs): greetings (stiffer, or a caricatured "young one"), the
+"can't check shop prices" replies (generic disclaimer wording, 5 of 6), hardship replies that leave out
+"tell your landlord before rent is due", and plain no-jokes answers. Two candidate replies were marked
+incorrect (an irrelevant mention of the Lisbon goal). **One loss was a candidate bug, now fixed:**
+African Mum's "Thanks!" reply had its "We have sorted it out together" replaced by "I can't change
+anything in the app from here…" (the false-action-claim detector read the idiom as an app change;
+`successClaim.ts` now treats joint-effort idioms that name no app object as conversation).
+
+**Verdict: the agreed quality targets are not met.** The candidate is better on every rubric measure
+and on every hard criterion, but preference misses 70 % by one pair and character identification
+misses by 6.7 points. Targets are not lowered. Next: targeted prompt work on greetings, the
+unsupported-request reply, hardship steps and character distinctiveness (African Mum, Desi Aunty,
+Wise Shifu), then a new authorized run. Human ratings use the packet from this run
+([eval/final-human/](eval/final-human/INSTRUCTIONS.txt); key at `~/solon-eval-key`, outside the repo).
+
 ## P1 — contradictory financial replies
 
 **Root causes (not the phrases):**
@@ -169,7 +205,8 @@ finalizer, string tables complete, rollback-safe storage, index alignment, go-pa
 | Native/config changes since a733891d (package.json, app config, eas, ios, android) | none: JS-only, compatible with the shipped runtime |
 | Offline evaluation rehearsal (stub, faults, cap 420) | 90/90 pairs, 60 IDs, 6 conversations, 404 calls = 404 received; packet generated |
 | Card writes on the full production schema (`solonActionCardPersistence.db.test.tsx`, schema-only production dump, RLS/grants/95 triggers, throwaway local container) | 28/28 |
-| Quality evaluation, human ratings, device checks | **not run — need you** |
+| Quality evaluation | run (379 calls): **2 of 5 gates fail** (preference 69.8 %, character ID 63.3 %) |
+| Human ratings, device checks | **not run — need you** |
 
 Baseline failures, identical on a733891d and unrelated: 4 suites need `react-native-webview` in the
 shared node_modules; `attributionKeys` allowlist; `splitNotifyRow` load timeout when run in the full
@@ -199,7 +236,8 @@ suite (passes alone).
 
 Nothing below has been started. Each item says what it costs and what I do once you say go.
 
-**1. Authorize the matched quality evaluation (paid model calls, no TTS).**
+**1. (Done 29 Oct: run, 379 calls, ≈ US$2.10; two gates failed, see above.) A re-run after the
+prompt work needs a new authorization, same commands and cap.** The original request was:
 - Compares the final candidate with the deployed baseline (gemini-proxy v197 source: `ad044b6e` +
   the 63 downloaded v197 files, archived in `eval/baseline-v197.tar.gz`, 63/63 SHA-256 checked).
 - Maximum **420 calls** to `gemini-3.8-flash` (generations, judge, character identification and

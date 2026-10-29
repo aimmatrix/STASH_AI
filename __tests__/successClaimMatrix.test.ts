@@ -236,3 +236,18 @@ describe('success-claim detector: Arabic claims are whole words', () => {
         'تم تسجيل المصروف.',
     ])('a claim: %s', (sentence) => expect(isSuccessClaimSentence(sentence, { actionTurn: false })).toBe(true));
 });
+
+// Final evaluation (29 Oct): "Thanks!" → "You are very welcome, my child. We have sorted it out together."
+// came out with "I can't change anything in the app from here" in place of the second sentence.
+describe('success-claim detector: a joint-effort idiom is not an app change', () => {
+    it.each([
+        'We have sorted it out together.',
+        "We've figured it out.",
+        'We got there in the end.',
+    ])('not a claim: %s', (sentence) => expect(isSuccessClaimSentence(sentence, { actionTurn: true })).toBe(false));
+    it.each([
+        "We've sorted out your budget.",
+        "I've sorted it out for you.",
+        'We sorted it out and logged it.',
+    ])('a claim: %s', (sentence) => expect(isSuccessClaimSentence(sentence, { actionTurn: true })).toBe(true));
+});
