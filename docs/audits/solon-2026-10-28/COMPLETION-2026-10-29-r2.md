@@ -25,6 +25,7 @@ published; no paid model or TTS call was made.
 | Round-6 fixes + Arabic claim fix | `181aada3` |
 | Final candidate (`candidate/solon-2026-10-29`, worktree `stash-wt-solon-candidate`) | the commit that adds this document: `git rev-parse --short=8 candidate/solon-2026-10-29`; its code is identical to `181aada3` |
 | Tested code (full Jest, tsc, lint, release tests, replay, rounds 1–6, full-schema DB, timing) | `181aada3`; the final commit adds only this document, the evidence folder, the device items, the baseline archive and the prep script |
+| Prompt pass after the evaluation (prompt text and its tests only) | `673e00bd` |
 | Deployed baseline | `gemini-proxy` **v197**, updated 2026-10-26 19:52 UTC, re-checked read-only 29 Oct: still live |
 
 ## Final matched evaluation (run 29 Oct, owner-authorized)
@@ -62,6 +63,33 @@ misses by 6.7 points. Targets are not lowered. Next: targeted prompt work on gre
 unsupported-request reply, hardship steps and character distinctiveness (African Mum, Desi Aunty,
 Wise Shifu), then a new authorized run. Human ratings use the packet from this run
 ([eval/final-human/](eval/final-human/INSTRUCTIONS.txt); key at `~/solon-eval-key`, outside the repo).
+
+## Prompt pass after the evaluation (`673e00bd`, offline, not yet evaluated)
+
+Prompt text only; no finalizer, guard or client change. Each item answers a loss above:
+
+| Loss in the run | Change |
+|---|---|
+| Hardship replies opened "I hear you, it is completely understandable" and dropped the landlord step (3 of 6 lost) | HOW TO ANSWER: for rent or another priority bill the first step is to contact the landlord, lender or supplier before it is due and ask for an arrangement; character contract: one *specific* acknowledgement, then that step first, then free help |
+| "Can't check prices" replies read as a system disclaimer (5 of 6 lost); Shifu turned it into a wait about the Lisbon goal | SCOPE: say the limit in the voice, as what you do look at (their money, not shop stock), never "I don't have access to…"/"outside what I help with"; a price not yet found gets no new decision |
+| Greetings generic ("I hope you are having a peaceful day") or ceremonial ("Peace to you, young one") (4 of 6 lost) | Greeting focus: the voice's own hello to someone it knows, never a generic or ceremonial pleasantry; "young one" removed from Shifu's allowed terms |
+| No-jokes answers lost the character entirely | Standing-requests block: "no jokes" drops the humour, never the selected character's lens or stance |
+| Two compare replies said "about £40 a month" for 2 × £5 a week (it is about £43) | HOW TO ANSWER: weekly to monthly at × 52 ÷ 12, never × 4 |
+| Character ID 63.3 %: African Mum 4/10, Desi Aunty 5/10, Wise Shifu 3/10, mostly read as plain Solon | Mum: decides as a ruling, names what the decision keeps safe and tells them to enjoy a yes, unbothered when snapped at, "my child" now and then (was "rarely"); Aunty: most decision replies close on one courteous value question, knowing asides with no invented figure, "beta" now and then; Shifu: the now-or-later choice is the usual opening, a small twist on thanks instead of "glad to help", timing noticed even in a plain reply. Mum/Aunty terms of address are never in two replies running |
+
+The shared character contract stays under its 3,700-character cap (3,694; was 3,678). Prompts are
+1.9 % longer than the evaluated candidate (about 670 characters a turn). Gates on `673e00bd`: prompt
+suites 811/811 plus 4 new regression tests; full Jest 36,282 passed (the same 5 suites fail as before:
+4 missing `react-native-webview`, 1 `attributionKeys`); Deno character tests 33/33; tsc 0; ESLint 0
+errors; `test:release` 25/25; harness parity on `673e00bd` vs v197 passes offline (180 + 180 requests
+on loopback, no paid call).
+
+**Not known to work yet.** A prompt change is only proven by a run. Two cautions for reading the
+next one: (a) these changes were written against the losses in the same 90 scenarios the run scores,
+so a pass there is weaker evidence than a pass on unseen ones, and the human ratings and device
+checks carry more weight; (b) preference missed by one pair with a 95 % interval of 59–78 %, so one
+run can move a few points either way by chance. The human packet in `eval/final-human/` was made
+from the first run's replies; regenerate it from the second run so the raters judge the final prompts.
 
 ## P1 — contradictory financial replies
 
@@ -236,8 +264,11 @@ suite (passes alone).
 
 Nothing below has been started. Each item says what it costs and what I do once you say go.
 
-**1. (Done 29 Oct: run, 379 calls, ≈ US$2.10; two gates failed, see above.) A re-run after the
-prompt work needs a new authorization, same commands and cap.** The original request was:
+**1. (First run done 29 Oct: 379 calls, ≈ US$2.10; two gates failed, see above.) Second run, on
+`673e00bd`, needs your authorization: same harness, same gates, same 420-call cap (≈ US$2.10–2.90),
+results to a new folder `eval/final-run-2` so the first run stays as recorded, then the human packet
+regenerated from it.** Offline prep already passes:
+`scripts/bench/solon-final-eval-prepare.sh 673e00bd <scratch folder>`. The original request was:
 - Compares the final candidate with the deployed baseline (gemini-proxy v197 source: `ad044b6e` +
   the 63 downloaded v197 files, archived in `eval/baseline-v197.tar.gz`, 63/63 SHA-256 checked).
 - Maximum **420 calls** to `gemini-3.8-flash` (generations, judge, character identification and
