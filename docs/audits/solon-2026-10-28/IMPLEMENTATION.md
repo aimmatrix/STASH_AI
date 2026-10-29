@@ -1,3 +1,5 @@
+> **Superseded (29 Oct 2026).** Kept as the record of its date. Current status, results and open items are in [COMPLETION-2026-10-29.md](COMPLETION-2026-10-29.md); claims below about the decision guard, card persistence, the evaluation harness and readiness are out of date.
+
 # Solon audit: implementation report (28 October 2026)
 
 Implements the first slice of [README.md](README.md) on branch
