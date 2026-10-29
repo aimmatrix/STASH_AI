@@ -1136,7 +1136,8 @@ export function extractPurchase(
         const split = extractSplit(text);
         const hasLog = bounds.some(([s, e]) => isLogClause(text.slice(s, e)));
         if (amount && split && /\bsplit\b/i.test(text) && !hasLog) cueName = 'split';
-        else if (amount && /\?/.test(text) && !hasLog && !INCOME_CUE.test(text)) cueName = 'priced_question';
+        // Any script's question mark: the Arabic "؟" and the full-width "？" too (review of a733891d).
+        else if (amount && /[?؟？]/u.test(text) && !hasLog && !INCOME_CUE.test(text)) cueName = 'priced_question';
         else if (opts.assumePurchase && amount) cueName = 'assumed';
     }
 

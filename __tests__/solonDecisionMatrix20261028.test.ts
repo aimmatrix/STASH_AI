@@ -101,13 +101,24 @@ function oracle(groups: Part[][], f: Facts): Expected {
 
 const sentence = (opener: string, groups: Part[][]) => `${opener}${groups.map(g => g.map(words).join(' and ')).join(' or ')}.`;
 
+/**
+ * The words a cheaper version keeps behind the computed "Not yet" (review of a733891d): its leading
+ * "Yes,"/"Sure," goes, and a bare "if" clause then ends "that would work".
+ */
+function behindDecision(text: string): string {
+    const m = /^(?:Yes|Sure), (.*)$/.exec(text);
+    if (!m) return text;
+    const rest = m[1][0].toUpperCase() + m[1].slice(1);
+    return /^If /.test(rest) && !rest.includes(',') ? rest.replace(/\.$/, ', that would work.') : rest;
+}
+
 function check(text: string, input: AtlasTurnInput, f: Facts, expected: Expected) {
     const r = finalize(text, input, f.verdict === 'not_yet' ? 'skip' : 'wait');
     expect(r.env.verdict).toBe(f.verdict === 'not_yet' ? 'skip' : 'wait');
     if (expected === 'route') {
         expect([r.path, r.env.text_reply]).toEqual(['normal', text]);
     } else if (expected === 'alternative') {
-        expect([r.path, r.env.text_reply]).toEqual(['verdict_alternative_lead', `${JACKET_LEAD} ${text}`]);
+        expect([r.path, r.env.text_reply]).toEqual(['verdict_alternative_lead', `${JACKET_LEAD} ${behindDecision(text)}`]);
     } else {
         expect(r.path).toBe('verdict_prose_repair');
         expect(r.env.text_reply).not.toContain(text);
@@ -288,10 +299,11 @@ describe('unknown or missing financial context', () => {
         expect(finalize(text, blind, null).env.text_reply).toBe(text);
     });
 
-    it('no price: a figure-free "go for it" gets the computed limit first; a made-up limit is replaced', () => {
+    // Review of a733891d: with no price nothing is decided, so a plain approval is replaced by the computed limit.
+    it('no price: a "go for it" or a made-up limit is replaced by the computed limit', () => {
         const noPrice = turn('Can I buy a jacket today?');
         const a = finalize('Go for it, treat yourself!', noPrice, 'go');
-        expect(a.env.text_reply).toMatch(/^You can spend up to £\d+ today\. Go for it, treat yourself!$/);
+        expect(a.env.text_reply).toMatch(/^You can spend up to £\d+ today\.$/);
         const b = finalize("Yes, as long as it's under £500.", noPrice, 'go');
         expect(b.env.text_reply).not.toContain('£500');
         expect(a.env.verdict).toBeNull();

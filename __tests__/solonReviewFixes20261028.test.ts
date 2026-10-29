@@ -11,6 +11,7 @@ import { buildAtlasRequest, deriveAtlasTurn, type AtlasTurnInput } from '../supa
 import { finalizeAtlasResponse } from '../supabase/functions/_shared/atlasResponse';
 import { approvalConflict, type DecisionFacts } from '../supabase/functions/_shared/solonDecisionGuard';
 import { ENGLISH_ONLY_DIRECTIVE } from '../supabase/functions/_shared/language';
+import { keptBehindDecision } from './helpers/solonDecisionOracle';
 
 const NOW = Date.parse('2026-10-28T12:00:00Z');
 const CTX = JSON.stringify({
@@ -89,7 +90,8 @@ describe('review finding 1: a condition must match the computed facts', () => {
         const r = finalize(text, jacket);
         expect(r.path).toBe('verdict_alternative_lead');
         expect(r.env.text_reply).toMatch(/^Not yet: that's £110 more/);
-        expect(r.env.text_reply.endsWith(text)).toBe(true);
+        expect(keptBehindDecision(text, { text: r.env.text_reply, path: r.path })).toBe(true);
+        expect(r.env.text_reply).not.toMatch(/\. Yes,/);
         expect(r.env.verdict).toBe('skip');
     });
 

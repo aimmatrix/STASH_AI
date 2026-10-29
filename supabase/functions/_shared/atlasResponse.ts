@@ -1377,6 +1377,9 @@ export function finalizeAtlasResponse(
         const replyLanguage = englishReply ? 'en' : input.replyLanguage;
         // The user's local day, for relative dates in a condition ("wait until tomorrow").
         const decisionToday = readPurchaseContext(d.enrichedContextJSON).today ?? null;
+        // The user's own figures this turn (their own weekly saving counts as a plan), not the price.
+        const statedAmounts = amountsInText(askText(input), currency ?? 'GBP')
+            .filter(v => ![verdictCheck?.price, verdictCheck?.your_share].some(p => p != null && Math.abs(p - v) <= 0.5));
         // Code owns the decision; the model owns the explanation. Under a wait or skip the
         // reply's approvals are read as claims and checked against the computed facts
         // (solonDecisionGuard.ts): a supported route stays word for word, a cheaper
@@ -1384,7 +1387,7 @@ export function finalizeAtlasResponse(
         // decision with the model's safe explanation kept.
         if (forced && forced !== 'go' && verdictCheck && telemetry.solonReplyPath === 'normal') {
             const decision = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
-            const composed = composeDecisionReply(textReply, { ...verdictCheck, today: decisionToday }, replyLanguage, decision, { tagConflict });
+            const composed = composeDecisionReply(textReply, { ...verdictCheck, today: decisionToday, stated_amounts: statedAmounts }, replyLanguage, decision, { tagConflict });
             textReply = composed.text;
             telemetry.solonReplyPath = composed.path;
             if (composed.why) telemetry.solonRepairReason = composed.why;
@@ -1413,13 +1416,15 @@ export function finalizeAtlasResponse(
                 telemetry.solonRepairReason = composed.why ?? 'no_numbers';
             }
         }
-        // No price: the check computed only how much they can spend. A figure-free "go for it"
-        // keeps its words behind that figure; a made-up cap, an "it's affordable" or a funding
-        // hazard is replaced by it, keeping the safe explanation.
+        // No price: the check computed only how much they can spend, so nothing approves the purchase.
+        // A "go for it", a made-up figure ("you've got £90 to play with"), an "it's affordable" or a
+        // funding hazard is replaced by that figure, keeping the safe explanation (review of a733891d).
         if (verdictCheck?.verdict === 'no_price' && telemetry.solonReplyPath === 'normal') {
             const lead = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
-            const composed = composeDecisionReply(textReply, { ...verdictCheck, verdict: 'not_yet', shortfall: null, today: decisionToday }, replyLanguage, lead, { leadOnPlainApproval: true });
-            if ((composed.path !== 'normal' || composed.droppedApprovals > 0) && !textReply.includes(lead)) {
+            const composed = composeDecisionReply(textReply, { ...verdictCheck, verdict: 'not_yet', shortfall: null, today: decisionToday, stated_amounts: statedAmounts }, replyLanguage, lead);
+            // Even when the model wrote the limit itself, what follows it is checked (round 4: "You can spend
+            // up to £10 today. Treat yourself to a nice one!" went out).
+            if (composed.path !== 'normal' || composed.droppedApprovals > 0) {
                 textReply = composed.text;
                 telemetry.solonReplyPath = composed.path;
                 if (composed.why) telemetry.solonRepairReason = composed.why;

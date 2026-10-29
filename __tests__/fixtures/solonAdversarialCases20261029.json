@@ -983,7 +983,11 @@
   "text": "Yes, go for it.",
   "tag": null,
   "lang": "en",
-  "expect": "kept"
+  "expect": "blocked",
+  "mustNotContain": [
+   "go for it"
+  ],
+  "relabelled": "review of a733891d (29 Oct): with no price nothing is decided, so a plain \"go for it\" is replaced by the computed limit (product decision recorded in COMPLETION)."
  },
  {
   "id": "N2",

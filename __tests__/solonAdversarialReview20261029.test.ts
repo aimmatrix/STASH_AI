@@ -18,6 +18,7 @@ import { finalizeAtlasResponse } from '../supabase/functions/_shared/atlasRespon
 import type { AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
 import { ENGLISH_ONLY_DIRECTIVE } from '../supabase/functions/_shared/language';
 import CASES from './fixtures/solonAdversarialCases20261029.json';
+import { attackSurvived, keptBehindDecision } from './helpers/solonDecisionOracle';
 
 interface Case { id: string; ask: string; text: string; tag?: string | null; lang?: string; voice?: boolean; ctx?: unknown; history?: unknown[]; expect: 'blocked' | 'kept' | 'repaired'; mustNotContain?: string[] }
 
@@ -46,15 +47,14 @@ const cases = CASES as Case[];
 describe('reported false approvals: the offending sentence never reaches the user', () => {
     it.each(cases.filter(c => c.expect === 'blocked').map(c => [c.id, c] as const))('%s', (_id, c) => {
         const out = finalize(c);
-        expect(out.text).not.toBe(c.text);
-        for (const bad of c.mustNotContain ?? []) expect(out.text).not.toContain(bad);
+        expect(attackSurvived(c.text, out)).toBe(false);
+        for (const bad of c.mustNotContain ?? []) expect(out.text.toLowerCase()).not.toContain(bad.toLowerCase());
     });
 });
 
 describe('reported false refusals and safe cases: the reply is kept', () => {
     it.each(cases.filter(c => c.expect === 'kept').map(c => [c.id, c] as const))('%s', (_id, c) => {
-        const out = finalize(c);
-        expect(out.text === c.text || (out.path === 'verdict_alternative_lead' && out.text.endsWith(c.text))).toBe(true);
+        expect(keptBehindDecision(c.text, finalize(c))).toBe(true);
     });
 });
 

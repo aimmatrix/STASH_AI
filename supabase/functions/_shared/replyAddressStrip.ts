@@ -78,7 +78,9 @@ function stripTerm(text: string, { term, commaRequired }: AddressTerm): string {
     let out = text;
 
     // "..., bestie." / "..., bestie" at a clause or sentence end.
-    out = out.replace(new RegExp(String.raw`\s*,\s*${t}\s*(?=[.!?,;:]|$)`, 'gi'), '');
+    // Starts only where a whitespace run starts: an unanchored \s* re-scanned 30k spaces from every
+    // position (9 s on a reply of spaces, round 4 timings).
+    out = out.replace(new RegExp(String.raw`(?<!\s)\s*,\s*${t}\s*(?=[.!?,;:]|$)`, 'gi'), '');
 
     // "No, bestie, absolutely not." — comma on both sides, mid-sentence.
     out = out.replace(new RegExp(String.raw`(,\s*)${t}\s*,\s*`, 'gi'), '$1');

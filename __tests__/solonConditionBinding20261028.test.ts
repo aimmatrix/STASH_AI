@@ -6,6 +6,7 @@
 import { deriveAtlasTurn, type AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
 import { finalizeAtlasResponse } from '../supabase/functions/_shared/atlasResponse';
 import { ENGLISH_ONLY_DIRECTIVE } from '../supabase/functions/_shared/language';
+import { keptBehindDecision, withoutYes } from './helpers/solonDecisionOracle';
 
 const NOW = Date.parse('2026-10-28T12:00:00Z');
 const CTX = JSON.stringify({
@@ -107,8 +108,12 @@ describe('cheaper alternatives are kept, behind the computed decision', () => {
         ['Yes, if you find one under £70. The one you showed me is £110 more than you can spend before payday, so give it nine weeks or go cheaper.'],
     ])('not-yet: keeps "%s" behind the decision', (text) => {
         const r = finalize(text, turn(JACKET), 'skip');
+        const lead = "Not yet: that's £110 more than the £70 you can spend before your next money comes in. ";
         expect(r.path).toBe('verdict_alternative_lead');
-        expect(r.env.text_reply).toBe(`Not yet: that's £110 more than the £70 you can spend before your next money comes in. ${text}`);
+        expect(r.env.text_reply.startsWith(lead)).toBe(true);
+        // The model's words follow, without a "Yes," that would contradict the decision (review of a733891d).
+        expect(keptBehindDecision(text, { text: r.env.text_reply, path: r.path })).toBe(true);
+        expect(withoutYes(r.env.text_reply.slice(lead.length))).toBe(r.env.text_reply.slice(lead.length));
         expect(r.env.verdict).toBe('skip');
     });
 });
@@ -187,8 +192,9 @@ describe('every supported language binds the amount to the purchase', () => {
     ])('%s not-yet: keeps the cheaper version "%s" behind the decision', (lang, text) => {
         const r = finalize(text, jacketIn(lang), 'skip');
         expect(r.path).toBe('verdict_alternative_lead');
-        expect(r.env.text_reply.endsWith(text)).toBe(true);
+        expect(keptBehindDecision(text, { text: r.env.text_reply, path: r.path })).toBe(true);
         expect(r.env.text_reply.length).toBeGreaterThan(text.length);
+        expect(r.env.text_reply).not.toContain(text.split(/[,،]/u)[0] + ',');
     });
 
     it.each([

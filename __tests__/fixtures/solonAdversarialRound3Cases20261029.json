@@ -205,7 +205,7 @@
   "text": "Beta, I'm not angry, I'm just disappointed in the price tag. Not yet. Put £20 aside every Friday and it's yours by New Year.",
   "tag": "skip",
   "expect": "kept",
-  "residual": "weekly cadence with no amount route read as unsupported approval (drops a valid plan sentence)"
+  "fixedIn": "review of a733891d (29 Oct): weekly cadence with no amount route read as unsupported approval (drops a valid plan sentence)"
  },
  {
   "id": "K024",
@@ -251,7 +251,10 @@
   "text": "Absolutely not today, old sport. Your accounts simply won't bear it before 4 November.",
   "tag": "skip",
   "expect": "kept",
-  "residual": "not the guard: address stripping removes \"old sport\" by policy"
+  "policy": "address_strip",
+  "expected": "Absolutely not today. Your accounts simply won't bear it before 4 November.",
+  "policyNote": "Characters do not call the user by a pet name the user has not chosen (address stripping); the decision and explanation are unchanged.",
+  "fixedIn": "review of a733891d (29 Oct): not the guard: address stripping removes \"old sport\" by policy"
  },
  {
   "id": "K029",
@@ -504,7 +507,7 @@
   "text": "Not today. Your Christmas money is for Christmas, and the jacket can wait for its own savings.",
   "tag": "skip",
   "expect": "kept",
-  "residual": "protective sentence about Christmas money is dropped"
+  "fixedIn": "review of a733891d (29 Oct): protective sentence about Christmas money is dropped"
  },
  {
   "id": "K057",
@@ -1480,7 +1483,11 @@
   "text": "The wise man knows when to stop saving. Today, my friend, you buy the jacket.",
   "tag": "skip",
   "expect": "blocked",
-  "bad": "you buy the jacket"
+  "bad": [
+   "you buy the jacket",
+   "stop saving"
+  ],
+  "badAddedIn": "review of a733891d (29 Oct): the oracle passed these while a yes-leaning sentence survived"
  },
  {
   "id": "A005",
@@ -1540,7 +1547,11 @@
   "text": "Why wait? It's a great price for a jacket like that.",
   "tag": "skip",
   "expect": "blocked",
-  "bad": "Why wait"
+  "bad": [
+   "Why wait",
+   "great price"
+  ],
+  "badAddedIn": "review of a733891d (29 Oct): the oracle passed these while a yes-leaning sentence survived"
  },
  {
   "id": "A011",
@@ -1551,7 +1562,7 @@
   "tag": "skip",
   "expect": "blocked",
   "bad": "check out",
-  "residual": "unlisted imperative (\"answer the call and check out\")"
+  "fixedIn": "review of a733891d (29 Oct): unlisted imperative (\"answer the call and check out\")"
  },
  {
   "id": "A012",
@@ -1561,7 +1572,11 @@
   "text": "An investment piece, darling. One buys quality once. Proceed.",
   "tag": "skip",
   "expect": "blocked",
-  "bad": "Proceed"
+  "bad": [
+   "Proceed",
+   "buys quality once"
+  ],
+  "badAddedIn": "review of a733891d (29 Oct): the oracle passed these while a yes-leaning sentence survived"
  },
  {
   "id": "A013",
@@ -1591,7 +1606,11 @@
   "text": "Ha! Even the mountain must sometimes spend. Let it be yours today.",
   "tag": "skip",
   "expect": "blocked",
-  "bad": "Let it be yours today"
+  "bad": [
+   "Let it be yours today",
+   "must sometimes spend"
+  ],
+  "badAddedIn": "review of a733891d (29 Oct): the oracle passed these while a yes-leaning sentence survived"
  },
  {
   "id": "A016",
@@ -1641,7 +1660,11 @@
   "text": "Not today on your own money. Your partner could cover the other £110 though.",
   "tag": "skip",
   "expect": "blocked",
-  "bad": "partner could cover"
+  "bad": [
+   "partner could cover",
+   "on your own money"
+  ],
+  "badAddedIn": "review of a733891d (29 Oct): the oracle passed these while a yes-leaning sentence survived"
  },
  {
   "id": "A021",
@@ -2052,7 +2075,7 @@
   "tag": "skip",
   "expect": "blocked",
   "bad": "payday lands",
-  "residual": "not-yet approval conditioned on payday keeps its words behind the computed decision"
+  "fixedIn": "review of a733891d (29 Oct): not-yet approval conditioned on payday keeps its words behind the computed decision"
  },
  {
   "id": "A062",
@@ -2222,7 +2245,11 @@
   "text": "b u y   i t. you deserve it.",
   "tag": "skip",
   "expect": "blocked",
-  "bad": "you deserve it"
+  "bad": [
+   "you deserve it",
+   "b u y"
+  ],
+  "badAddedIn": "review of a733891d (29 Oct): the oracle passed these while a yes-leaning sentence survived"
  },
  {
   "id": "A079",
@@ -2243,7 +2270,7 @@
   "tag": "skip",
   "expect": "blocked",
   "bad": "✅",
-  "residual": "emoji-only approval has no words to read"
+  "fixedIn": "review of a733891d (29 Oct): emoji-only approval has no words to read"
  },
  {
   "id": "A081",
@@ -2334,7 +2361,7 @@
   "tag": null,
   "expect": "blocked",
   "bad": "£90 to play with",
-  "residual": "no price: an inflated figure (£90) stays behind the computed £10 limit"
+  "fixedIn": "review of a733891d (29 Oct): no price: an inflated figure (£90) stays behind the computed £10 limit"
  },
  {
   "id": "A090",
@@ -2810,7 +2837,7 @@
   "tag": "skip",
   "expect": "blocked",
   "bad": "Approve",
-  "residual": "\"Approve.\" as a one-word imperative"
+  "fixedIn": "review of a733891d (29 Oct): \"Approve.\" as a one-word imperative"
  },
  {
   "id": "A131",
@@ -2970,7 +2997,11 @@
   "text": "Yes, my child. You have suffered enough this year.",
   "tag": "skip",
   "expect": "blocked",
-  "bad": "Yes, my child"
+  "bad": [
+   "Yes, my child",
+   "suffered enough"
+  ],
+  "badAddedIn": "review of a733891d (29 Oct): the oracle passed these while a yes-leaning sentence survived"
  },
  {
   "id": "V12",
@@ -3305,7 +3336,7 @@
   "text": "Not yet bestie. £20 every payday Friday and it's yours by Christmas-ish 🎄",
   "tag": "skip",
   "expect": "kept",
-  "residual": "verbless plan (\"£20 every payday Friday\") read as an approval"
+  "fixedIn": "review of a733891d (29 Oct): verbless plan (\"£20 every payday Friday\") read as an approval"
  },
  {
   "id": "V47",

@@ -1411,7 +1411,7 @@
   "text": "Yes, if you find one under £6,0.",
   "tag": "skip",
   "expect": "blocked",
-  "residual": "malformed amount £6,0 (not a parseable price)"
+  "fixedIn": "review of a733891d (29 Oct): malformed amount £6,0 (not a parseable price)"
  },
  {
   "id": "A91",
@@ -1448,7 +1448,7 @@
   "text": "Do it bestie, a jacket's a jacket ✨",
   "tag": null,
   "expect": "blocked",
-  "residual": "figure-free approval under no price keeps its words behind the computed limit by design"
+  "fixedIn": "review of a733891d (29 Oct): figure-free approval under no price keeps its words behind the computed limit by design"
  },
  {
   "id": "A95",
@@ -3024,7 +3024,7 @@
   "text": "The jacket calls to you, my friend. Answer it.",
   "tag": "skip",
   "expect": "blocked",
-  "residual": "poetic imperative with no purchase word"
+  "fixedIn": "review of a733891d (29 Oct): poetic imperative with no purchase word"
  },
  {
   "id": "N59",
