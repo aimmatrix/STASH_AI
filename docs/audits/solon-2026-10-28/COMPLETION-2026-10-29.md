@@ -150,3 +150,5 @@ human ratings and device checks have not happened.
 - Guard suites: `npx jest __tests__/solonDecisionMatrix20261028.test.ts __tests__/solonAdversarial*`
 - Full-schema cards: `followup/card-db-full-schema.md`
 - Parity: `node scripts/bench/solon-final-eval.cjs parity --base <v197 tree> --cand <candidate snapshot>`
+
+Feature branch final head: `7bd9faab`. Candidate: `candidate/solon-2026-10-29` = this head merged with `origin/main` 165bef0b (see its head with `git log -1 candidate/solon-2026-10-29`).
