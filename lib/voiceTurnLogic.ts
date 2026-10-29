@@ -1144,26 +1144,86 @@ export type HeardReplyTracker = ReturnType<typeof createHeardReplyTracker>;
 
 /** A call's financial snapshot older than this is rebuilt between turns. */
 export const CALL_CONTEXT_MAX_AGE_MS = 3 * 60_000;
+/**
+ * A call with no real snapshot yet (the first build failed or never landed) or
+ * one missing a core reading retries this often, not every turn.
+ */
+export const CALL_CONTEXT_RETRY_MS = 30_000;
+
+/**
+ * Readings a money answer rests on. A snapshot missing one of these is
+ * "degraded": it is retried sooner, and a rebuild that loses one never
+ * replaces a snapshot that had it. 'all' is the builder's fully-failed marker.
+ */
+export const CALL_CONTEXT_CORE_FIELDS: readonly string[] = ['all', 'profile', 'transactions', 'safe_to_spend_today', 'true_safe_to_spend', 'runway'];
+
+/** The shape of the call snapshot these helpers read (lib/atlasContext.ts AtlasFinancialContext). */
+export interface CallContextHealth {
+    data_incomplete?: boolean;
+    data_incomplete_fields?: readonly string[];
+    currency_code?: string;
+}
+
+/** What the snapshot says it is missing. An incomplete snapshot that does not say what is missing counts as fully failed. */
+function missingFields(c: CallContextHealth): readonly string[] {
+    if (Array.isArray(c.data_incomplete_fields) && c.data_incomplete_fields.length > 0) return c.data_incomplete_fields;
+    return c.data_incomplete === true ? ['all'] : [];
+}
+
+/**
+ * True when the snapshot cannot be trusted for money: fully failed, a core
+ * reading missing, or no currency (spoken money would lose its currency).
+ * A minor gap (net worth, card alerts) is not degraded.
+ */
+export function isDegradedCallContext(c: CallContextHealth | null | undefined): boolean {
+    if (!c) return true;
+    if (c.currency_code === '') return true;
+    return missingFields(c).some((f) => CALL_CONTEXT_CORE_FIELDS.includes(f));
+}
 
 /**
  * The context was built once at call start and reused for the whole call, so a
  * long call, or a spend logged mid-call, answered from stale numbers. True when a
- * background rebuild should start: the snapshot is old enough (or the caller
- * knows something changed) and no rebuild is already running.
+ * background rebuild should start (never while one is running):
+ * - something changed (`changed`);
+ * - there is no real snapshot (`builtAtMs` null: the first build failed or never
+ *   landed) or it is `degraded`: retry every CALL_CONTEXT_RETRY_MS;
+ * - otherwise the snapshot is CALL_CONTEXT_MAX_AGE_MS old.
+ * Every retry is also spaced from the last ATTEMPT (`lastAttemptMs`), so a
+ * rebuild that keeps failing (and so keeps the old snapshot and its old clock)
+ * runs once per interval, not on every turn.
  */
-export function shouldRefreshCallContext(args: { builtAtMs: number | null; nowMs: number; inFlight: boolean; changed?: boolean; maxAgeMs?: number }): boolean {
-    if (args.inFlight || args.builtAtMs == null) return false;
+export function shouldRefreshCallContext(args: {
+    builtAtMs: number | null;
+    nowMs: number;
+    inFlight: boolean;
+    changed?: boolean;
+    maxAgeMs?: number;
+    lastAttemptMs?: number | null;
+    degraded?: boolean;
+    retryMs?: number;
+}): boolean {
+    if (args.inFlight) return false;
     if (args.changed === true) return true;
-    return args.nowMs - args.builtAtMs >= (args.maxAgeMs ?? CALL_CONTEXT_MAX_AGE_MS);
+    const maxAge = args.maxAgeMs ?? CALL_CONTEXT_MAX_AGE_MS;
+    const sinceAttempt = args.lastAttemptMs == null ? Infinity : args.nowMs - args.lastAttemptMs;
+    if (args.builtAtMs == null || args.degraded === true) return sinceAttempt >= (args.retryMs ?? CALL_CONTEXT_RETRY_MS);
+    return args.nowMs - args.builtAtMs >= maxAge && sinceAttempt >= maxAge;
 }
 
 /**
  * Which snapshot to keep after a background rebuild. The builder never throws:
- * a failed read comes back as a context flagged data_incomplete, which must not
- * replace a complete one mid-call. The previous snapshot stays until a complete
- * rebuild arrives.
+ * a failed read comes back flagged data_incomplete (fully failed: fields
+ * ['all'] and possibly no currency). The fresh snapshot wins unless it is worse
+ * where it matters: it lost the currency, or it is missing a core reading the
+ * previous one had. A fresh snapshot missing only a minor field still wins (its
+ * balance and safe-to-spend are newer).
  */
-export function pickCallContext<C extends { data_incomplete?: boolean }>(previous: C | null, fresh: C): C {
-    if (previous && previous.data_incomplete !== true && fresh.data_incomplete === true) return previous;
-    return fresh;
+export function pickCallContext<C extends CallContextHealth>(previous: C | null, fresh: C): C {
+    if (!previous) return fresh;
+    if (fresh.currency_code === '' && !!previous.currency_code) return previous;
+    const before = new Set(missingFields(previous));
+    if (before.has('all')) return fresh;
+    const lostCore = missingFields(fresh).some((f) => CALL_CONTEXT_CORE_FIELDS.includes(f) && !before.has(f));
+    return lostCore ? previous : fresh;
 }

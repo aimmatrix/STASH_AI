@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import {
     CALL_CONTEXT_MAX_AGE_MS, INTERRUPTED_REPLY_NOTE, UNHEARD_REPLY_NOTE,
-    markReplyInterrupted, pickCallContext, shouldRefreshCallContext, type ChatTurn,
+    markReplyInterrupted, pickCallContext, shouldRefreshCallContext, isDegradedCallContext, CALL_CONTEXT_RETRY_MS, type ChatTurn,
 } from '../lib/voiceTurnLogic';
 import { buildAtlasRequest, toGeminiRestBody, type AtlasTurnInput } from '../supabase/functions/_shared/atlasPrompt';
 
@@ -54,8 +54,61 @@ describe('call context freshness', () => {
         expect(shouldRefreshCallContext({ builtAtMs: now - 60_000, nowMs: now, inFlight: false })).toBe(false);
         expect(shouldRefreshCallContext({ builtAtMs: now - CALL_CONTEXT_MAX_AGE_MS, nowMs: now, inFlight: true })).toBe(false);
         expect(shouldRefreshCallContext({ builtAtMs: now - 1000, nowMs: now, inFlight: false, changed: true })).toBe(true);
-        // No real snapshot yet (anonymous fallback): nothing to refresh.
-        expect(shouldRefreshCallContext({ builtAtMs: null, nowMs: now, inFlight: false })).toBe(false);
+        // No real snapshot yet (the first build failed, or the anonymous fallback): retry, spaced out (review 29 Oct).
+        expect(shouldRefreshCallContext({ builtAtMs: null, nowMs: now, inFlight: false })).toBe(true);
+        expect(shouldRefreshCallContext({ builtAtMs: null, nowMs: now, inFlight: false, lastAttemptMs: now - 5_000 })).toBe(false);
+        expect(shouldRefreshCallContext({ builtAtMs: null, nowMs: now, inFlight: false, lastAttemptMs: now - CALL_CONTEXT_RETRY_MS })).toBe(true);
+    });
+
+    it('a rebuild that keeps failing runs once per interval, not every turn', () => {
+        // The snapshot is old and every rebuild is kept out (its clock never resets).
+        const builtAtMs = now - 10 * CALL_CONTEXT_MAX_AGE_MS;
+        expect(shouldRefreshCallContext({ builtAtMs, nowMs: now, inFlight: false, lastAttemptMs: now - 20_000 })).toBe(false);
+        expect(shouldRefreshCallContext({ builtAtMs, nowMs: now, inFlight: false, lastAttemptMs: now - CALL_CONTEXT_MAX_AGE_MS })).toBe(true);
+        // A degraded snapshot retries sooner, but still not every turn.
+        expect(shouldRefreshCallContext({ builtAtMs: now - 40_000, nowMs: now, inFlight: false, degraded: true, lastAttemptMs: now - 40_000 })).toBe(true);
+        expect(shouldRefreshCallContext({ builtAtMs: now - 40_000, nowMs: now, inFlight: false, degraded: true, lastAttemptMs: now - 10_000 })).toBe(false);
+    });
+
+    it('simulated call: a persistently failing minor field rebuilds at most once per max age over ten turns', () => {
+        type Ctx = { wallet_balance: number; currency_code: string; data_incomplete?: boolean; data_incomplete_fields?: string[] };
+        let ctx: Ctx = { wallet_balance: 100, currency_code: 'GBP', data_incomplete: true, data_incomplete_fields: ['net_worth'] };
+        let builtAtMs: number | null = now;
+        let lastAttemptMs: number | null = null;
+        let rebuilds = 0;
+        for (let turn = 1; turn <= 10; turn++) {
+            const t = now + turn * 30_000; // a turn every 30 s for 5 minutes
+            if (shouldRefreshCallContext({ builtAtMs, nowMs: t, inFlight: false, lastAttemptMs, degraded: isDegradedCallContext(ctx) })) {
+                rebuilds++;
+                lastAttemptMs = t;
+                const fresh: Ctx = { wallet_balance: 90, currency_code: 'GBP', data_incomplete: true, data_incomplete_fields: ['net_worth'] };
+                const next = pickCallContext(ctx, fresh);
+                if (next === fresh) builtAtMs = t;
+                ctx = next;
+            }
+        }
+        expect(rebuilds).toBe(1);
+        expect(ctx.wallet_balance).toBe(90);
+    });
+
+    it('simulated call: rebuilds that keep failing completely are kept out and are not retried every turn', () => {
+        type Ctx = { wallet_balance: number; currency_code: string; data_incomplete?: boolean; data_incomplete_fields?: string[] };
+        const good: Ctx = { wallet_balance: 100, currency_code: 'GBP' };
+        let ctx = good;
+        const builtAtMs = now;
+        let lastAttemptMs: number | null = null;
+        let rebuilds = 0;
+        for (let turn = 1; turn <= 10; turn++) {
+            const t = now + turn * 30_000;
+            if (shouldRefreshCallContext({ builtAtMs, nowMs: t, inFlight: false, lastAttemptMs, degraded: isDegradedCallContext(ctx) })) {
+                rebuilds++;
+                lastAttemptMs = t;
+                ctx = pickCallContext(ctx, { wallet_balance: 0, currency_code: '', data_incomplete: true, data_incomplete_fields: ['profile', 'all'] });
+            }
+        }
+        // Before the fix: every turn from the 3-minute mark (turns 6-10, five rebuilds).
+        expect(rebuilds).toBe(1);
+        expect(ctx).toBe(good);
     });
 
     it('a failed rebuild never replaces a complete snapshot', () => {
@@ -67,6 +120,35 @@ describe('call context freshness', () => {
         expect(pickCallContext(good, fresh)).toBe(fresh);
         expect(pickCallContext(failed, failed)).toBe(failed);
         expect(pickCallContext(null, failed)).toBe(failed);
+    });
+
+    it('a fully failed rebuild never replaces a MOSTLY complete snapshot, so spoken money keeps its currency', () => {
+        type Ctx = { wallet_balance: number; currency_code: string; data_incomplete?: boolean; data_incomplete_fields?: string[] };
+        const mostly: Ctx = { wallet_balance: 100, currency_code: 'GBP', data_incomplete: true, data_incomplete_fields: ['net_worth'] };
+        // buildAtlasContext's fully-failed shape: minimalContext(..., [...missing, 'all']), currency possibly ''.
+        const failedNoCurrency: Ctx = { wallet_balance: 0, currency_code: '', data_incomplete: true, data_incomplete_fields: ['profile', 'all'] };
+        const failedWithCurrency: Ctx = { wallet_balance: 0, currency_code: 'GBP', data_incomplete: true, data_incomplete_fields: ['transactions', 'all'] };
+        const lostCore: Ctx = { wallet_balance: 95, currency_code: 'GBP', data_incomplete: true, data_incomplete_fields: ['safe_to_spend_today'] };
+        const minorOnly: Ctx = { wallet_balance: 88, currency_code: 'GBP', data_incomplete: true, data_incomplete_fields: ['card_alerts'] };
+        expect(pickCallContext(mostly, failedNoCurrency)).toBe(mostly);
+        expect(pickCallContext(mostly, failedWithCurrency)).toBe(mostly);
+        expect(pickCallContext(mostly, lostCore)).toBe(mostly);
+        // Newer numbers missing only a minor field win.
+        expect(pickCallContext(mostly, minorOnly)).toBe(minorOnly);
+        // A fully failed snapshot is replaced by anything.
+        expect(pickCallContext(failedNoCurrency, lostCore)).toBe(lostCore);
+        expect(isDegradedCallContext(failedNoCurrency)).toBe(true);
+        expect(isDegradedCallContext(lostCore)).toBe(true);
+        expect(isDegradedCallContext(mostly)).toBe(false);
+        expect(isDegradedCallContext(null)).toBe(true);
+    });
+
+    it('the call screen spaces retries by the last attempt and retries a degraded snapshot', () => {
+        const call = fs.readFileSync(path.join(__dirname, '../app/solon-call.tsx'), 'utf8');
+        const refresh = call.slice(call.indexOf('const refreshCallContext = useCallback'), call.indexOf('const processTurn = useCallback'));
+        expect(refresh.indexOf('ctxRefreshAttemptAtRef.current = Date.now()')).toBeGreaterThan(refresh.indexOf('ctxRefreshInFlightRef.current = true'));
+        expect(call).toContain('lastAttemptMs: ctxRefreshAttemptAtRef.current');
+        expect(call).toContain('degraded: isDegradedCallContext(ctxRef.current)');
     });
 });
 

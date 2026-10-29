@@ -81,6 +81,7 @@ import {
     createHeardReplyTracker,
     nextNoSpeechAction,
     pickCallContext,
+    isDegradedCallContext,
     normalizeVoiceErrorSubtitle,
     reconcileAuthClassification,
     revealSpokenText,
@@ -243,6 +244,9 @@ export default function SolonCall() {
     const ctxBuiltAtRef = useRef<number | null>(null);
     const ctxUserIdRef = useRef<string | null>(null);
     const ctxRefreshInFlightRef = useRef(false);
+    // When the last background rebuild started: a rebuild that keeps failing is
+    // retried once per interval (shouldRefreshCallContext), not on every turn.
+    const ctxRefreshAttemptAtRef = useRef<number | null>(null);
     // The spoken chunks of the reply now playing, so a tap-to-interrupt can record what was heard.
     // What has been heard of the reply in flight (finished sentences vs the one playing).
     const [heardTracker] = useState(createHeardReplyTracker);
@@ -911,6 +915,7 @@ export default function SolonCall() {
         const id = ctxUserIdRef.current;
         if (!id || ctxRefreshInFlightRef.current) return;
         ctxRefreshInFlightRef.current = true;
+        ctxRefreshAttemptAtRef.current = Date.now();
         void withLanguageRequest(async request => {
             assertLanguageRequestCurrent(request);
             if (request.accountId !== id) {
@@ -959,7 +964,15 @@ export default function SolonCall() {
         }
         // A long call refreshes its numbers in the background: this turn answers from
         // the current snapshot, the next from the rebuilt one (no added wait).
-        if (shouldRefreshCallContext({ builtAtMs: ctxBuiltAtRef.current, nowMs: Date.now(), inFlight: ctxRefreshInFlightRef.current })) {
+        // No real snapshot yet (the first build failed or never landed) or one missing a core
+        // reading is retried every 30 s; a healthy one every 3 minutes.
+        if (shouldRefreshCallContext({
+            builtAtMs: ctxBuiltAtRef.current,
+            nowMs: Date.now(),
+            inFlight: ctxRefreshInFlightRef.current,
+            lastAttemptMs: ctxRefreshAttemptAtRef.current,
+            degraded: isDegradedCallContext(ctxRef.current),
+        })) {
             refreshCallContext();
         }
 
