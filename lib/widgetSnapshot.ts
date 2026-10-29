@@ -42,19 +42,27 @@ const BALANCE_HIDDEN_KEY = 'balance_hidden';
 const STALENESS_TOUCH_MS = 6 * 3600_000;
 let lastContentKey: string | null = null;
 let lastWriteAt = 0;
-/** Last successful inputs — lets refreshWidgetSnapshot() re-derive without a
- *  dashboard fetch (the balance-hidden toggle needs the widget to follow the
- *  eye NOW, not on the next derivation — audit B2). */
+/** The newest calculation's inputs: set when writeWidgetSnapshot is CALLED, not
+ *  when its build finishes, so an older build that finishes late can never make
+ *  its inputs current again. refreshWidgetSnapshot() re-derives from these
+ *  without a dashboard fetch (the balance-hidden toggle needs the widget to
+ *  follow the eye NOW, not on the next derivation — audit B2). */
 let lastInputs: WidgetSnapshotInputs | null = null;
 /** Bumped by clearWidgetSnapshot: an in-flight write that started before a
  *  sign-out must not land after the wipe and resurrect the previous account's
  *  figures (audit R6). */
 let writeGeneration = 0;
-/** Bumped whenever the withheld state applyHeroOverride reads changes (the hero
- *  override, the access pilot, unresolved bills). A write built under the old
- *  state re-runs under the new one, so a figure built just before the hero went
- *  "unavailable" cannot land after the widget was invalidated. */
-let withheldVersion = 0;
+// Ordering (weekly safe-to-spend re-review of 82a45baa). Only a new calculation
+// (writeWidgetSnapshot) changes lastInputs; a refresh (the eye, privacy, language,
+// colour, a change in what is withheld) rebuilds lastInputs and never picks a figure.
+// Every build, of either kind, takes the next latestBuild number before its first
+// await, and only the newest build commits: it started last, so it built the newest
+// calculation under the newest state. Anything older is dropped, never retried.
+let latestBuild = 0;
+/** Whether the App Group may still hold a spendable figure: unknown (so true) at
+ *  launch, since an earlier session may have written today's; false once this
+ *  session has committed the unavailable state or wiped the snapshot. */
+let nativeMayShowFigure = true;
 // The reload signal must fire at least once per app launch even when content
 // is unchanged — after an app/extension update or device reboot, WidgetKit
 // may hold a timeline built by the OLD binary, and skipping the reload along
@@ -103,7 +111,6 @@ let accessUnavailableUserId: string | null = null;
 export function setWidgetAccessUnavailable(userId: string | null): void {
     if (accessUnavailableUserId === userId) return;
     accessUnavailableUserId = userId;
-    withheldVersion++;
     void refreshWidgetSnapshot();
 }
 
@@ -115,12 +122,13 @@ let billsUnresolvedUserId: string | null = null;
 export function setWidgetBillsUnresolved(userId: string, unresolved: boolean): void {
     if (unresolved ? billsUnresolvedUserId === userId : billsUnresolvedUserId !== userId) return;
     billsUnresolvedUserId = unresolved ? userId : null;
-    withheldVersion++;
     void refreshWidgetSnapshot();
 }
 
-/** Something the app knows right now says the widget must not show money. */
+/** Something the app knows right now says the widget must not show money: for the
+ *  newest calculation's account, or for any account when there is none yet. */
 function widgetWithheld(): boolean {
+    if (lastInputs) return applyHeroOverride(lastInputs).heroUnavailable === true;
     return accessUnavailableUserId != null || billsUnresolvedUserId != null
         || (heroOverride != null && 'unavailable' in heroOverride.figure);
 }
@@ -441,9 +449,11 @@ export async function buildWidgetSnapshot(
         scoreValue,
         streakDays,
         // Only the daily spending figure is private. Next bill stays readable.
-        nextBillMerchant: bill?.merchant ?? '',
-        nextBillAmount: bill?.amount ?? '',
-        nextBillWhen: bill?.when ?? '',
+        // Withheld: none either, as in the sentinel. Swift draws "Open Stash" over the whole
+        // tile then, and with bills unresolved this may be the very bill it could not read.
+        nextBillMerchant: heroUnavailable ? '' : bill?.merchant ?? '',
+        nextBillAmount: heroUnavailable ? '' : bill?.amount ?? '',
+        nextBillWhen: heroUnavailable ? '' : bill?.when ?? '',
         // Widget chrome in the APP-SELECTED language (audit R4): every label
         // the Swift views draw ships pre-translated in the snapshot, exactly
         // like the values — Swift falls back to English only when a field is
@@ -465,24 +475,29 @@ export async function buildWidgetSnapshot(
     };
 }
 
-/** Write + reload, iOS only, best-effort, content-debounced. */
+/** A new calculation from the dashboard: write + reload, iOS only, best-effort,
+ *  content-debounced. From this call on these inputs are the current figure;
+ *  every earlier calculation still building is obsolete. */
 export async function writeWidgetSnapshot(inputs: WidgetSnapshotInputs): Promise<void> {
     if (Platform.OS !== 'ios') return;
+    lastInputs = inputs;
+    await buildAndCommit(inputs);
+}
+
+/** Build from `inputs` under what is withheld now, and commit only if no other
+ *  build started meanwhile (see latestBuild). */
+async function buildAndCommit(inputs: WidgetSnapshotInputs): Promise<void> {
     const generation = writeGeneration;
-    const withheldAtStart = withheldVersion;
+    const build = ++latestBuild;
     try {
         const snapshot = await buildWidgetSnapshot(applyHeroOverride(inputs));
         // A sign-out wiped the store while we were reading — landing this
         // write would put the previous account's money back on the home
         // screen for up to 48h (audit R6).
         if (generation !== writeGeneration) return;
-        lastInputs = inputs;
-        // The hero went (or stopped being) "unavailable" while this was building:
-        // build again under what applies now rather than land the old answer.
-        if (withheldAtStart !== withheldVersion) {
-            await writeWidgetSnapshot(inputs);
-            return;
-        }
+        // A newer calculation, or a newer build of the current one (the hero went or
+        // stopped being "unavailable", the eye, privacy, language), owns the widget now.
+        if (build !== latestBuild) return;
         commitSnapshot(snapshot);
     } catch {
         // Widgets are a mirror, never a dependency — dashboard flow proceeds.
@@ -511,6 +526,7 @@ function commitSnapshot(snapshot: Record<string, unknown>): void {
     // which the widget's read API sees as nil (review P0-1).
     const storage = new ExtensionStorage(WIDGET_APP_GROUP);
     storage.set(WIDGET_SNAPSHOT_KEY, JSON.stringify(snapshot));
+    nativeMayShowFigure = snapshot.dayKey !== WIDGET_DAY_UNAVAILABLE;
     ExtensionStorage.reloadWidget(WIDGET_KIND);
 }
 
@@ -522,6 +538,7 @@ export function clearWidgetSnapshot(): void {
         writeGeneration++; // invalidate any write already past its guard check
         const storage = new ExtensionStorage(WIDGET_APP_GROUP);
         storage.remove(WIDGET_SNAPSHOT_KEY);
+        nativeMayShowFigure = false;
         // A reveal window granted seconds before sign-out must not outlive it.
         clearWidgetReveal(false);
         ExtensionStorage.reloadWidget(WIDGET_KIND);
@@ -530,7 +547,6 @@ export function clearWidgetSnapshot(): void {
         lastInputs = null;
         heroOverride = null;
         billsUnresolvedUserId = null;
-        withheldVersion++;
     } catch { /* best-effort */ }
 }
 
@@ -545,26 +561,30 @@ export function setWidgetHeroOverride(
     const next = figure ? { userId, figure } : null;
     if (JSON.stringify(next) === JSON.stringify(heroOverride)) return;
     heroOverride = next;
-    withheldVersion++;
     void refreshWidgetSnapshot();
 }
 
-/** Re-derive and write from the last known inputs — for state that changes
- *  OUTSIDE a dashboard derivation (the balance-hidden eye, audit B2). The
- *  hidden flag is read inside buildWidgetSnapshot, so the masked content
- *  differs and the content debounce lets the write through.
+/** Re-derive and write from the newest calculation's inputs — for state that
+ *  changes OUTSIDE a dashboard derivation (the balance-hidden eye, audit B2;
+ *  privacy, language, colour, what is withheld). The hidden flag is read inside
+ *  buildWidgetSnapshot, so the masked content differs and the content debounce
+ *  lets the write through. A refresh never changes which calculation is current.
  *
- *  Before this session's first dashboard-driven write there are no inputs, but
- *  the App Group still holds whatever an EARLIER session wrote, which can carry
- *  today's day key. While the hero withholds the figure that snapshot is replaced
- *  with the unavailable one (review R2, cold launch); otherwise nothing is written. */
+ *  Withholding takes effect at once, before any build: the unavailable snapshot
+ *  needs no inputs. Before this session's first dashboard-driven write the App
+ *  Group still holds whatever an EARLIER session wrote, which can carry today's
+ *  day key (review R2, cold launch); with inputs, the widget may be showing this
+ *  session's figure. Either way the sentinel lands now and, with inputs, the full
+ *  unavailable rebuild (account pages kept for the picker) follows. With nothing
+ *  withheld and no inputs, nothing is written. */
 export async function refreshWidgetSnapshot(): Promise<void> {
-    if (lastInputs) {
-        await writeWidgetSnapshot(lastInputs);
-        return;
+    if (Platform.OS !== 'ios') return;
+    // With inputs, buildAndCommit below takes the next build number before anything can
+    // run, so no build already in flight lands after this; without inputs there is none.
+    if (widgetWithheld() && (!lastInputs || nativeMayShowFigure)) {
+        try {
+            commitSnapshot(buildUnavailableWidgetSnapshot());
+        } catch { /* best-effort, like every widget write */ }
     }
-    if (Platform.OS !== 'ios' || !widgetWithheld()) return;
-    try {
-        commitSnapshot(buildUnavailableWidgetSnapshot());
-    } catch { /* best-effort, like every widget write */ }
+    if (lastInputs) await buildAndCommit(lastInputs);
 }

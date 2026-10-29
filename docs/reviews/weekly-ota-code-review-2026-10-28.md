@@ -1,6 +1,153 @@
 # Weekly safe-to-spend OTA code review — 28 October 2026
 
+## Widget write-ordering fix — branch `fix/weekly-sts-remaining-findings` (after re-review of `82a45baa`)
+
+**Status: the remaining P2 (a superseded widget write could replace the recovered allowance) is fixed in source, regression-tested and independently reviewed (PR #195). With R1–R5, the dashboard cached-allowance fix and the cold-launch invalidation already verified, no reviewed finding remains open in source.** Not published. No OTA was prepared, published or rolled back. JavaScript only; the native snapshot format and the `dayKey: "unavailable"` sentinel are unchanged, so every shipped widget binary reads it as before. It reaches users only through a separately authorised release.
+
+### Cause
+
+`writeWidgetSnapshot` decided which inputs were current when its build *finished*: it assigned `lastInputs = inputs` after the `await`, then re-ran itself on those inputs if the withheld state had changed meanwhile. Neither step asked whether a newer calculation had arrived. In the reported sequence the £50 build finished last, made £50 the current inputs again, saw the bills flag had changed and re-ran under the recovered state, landing "£50.00" with today's day key over the correct £12.00. Refreshes (eye, privacy, language, colour, withheld changes) went through the same function, so a refresh could also make whatever was in `lastInputs` current, and two refreshes could land out of order.
+
+### How calculation ownership and refresh ordering now work (`lib/widgetSnapshot.ts`)
+
+- **A calculation owns the widget from the moment the dashboard hands it over.** `writeWidgetSnapshot` (called only by `hooks/useDashboardData.ts`, after its synchronous current-account and current-pass check) sets `lastInputs` *before* building. Nothing else sets it. A build that finishes late can no longer make its inputs current.
+- **Refreshes never choose a figure.** `refreshWidgetSnapshot` (eye, private widgets, language, hero colour, and every `setWidgetHeroOverride` / `setWidgetAccessUnavailable` / `setWidgetBillsUnresolved` change) rebuilds the newest calculation's inputs and never touches `lastInputs`. Clearing an unavailable flag therefore rebuilds the newest calculation, never an older one.
+- **Only the newest build commits.** Every build, calculation or refresh, takes the next `latestBuild` number synchronously, before its first `await`, and records the sign-out generation. After its `await` it commits only if both are unchanged. The newest build started last, so it built the newest calculation under the newest withheld, eye, privacy and language state. A build that loses is dropped: nothing retries, so no old request can be promoted. `withheldVersion` and the recursive re-run are gone; a change in what is withheld always starts a newer build, which supersedes anything in flight. (A separate calculation revision was in the first version of this PR; the independent review showed it could never change the outcome, since every calculation also takes a build number, and it was removed.)
+- **Invalidation stays immediate and needs no inputs.** When something withholds the figure for the newest calculation's account (or, with no calculation yet, for any account, as before), the refresh commits `buildUnavailableWidgetSnapshot()` synchronously before any build, then, if there are inputs, the full unavailable rebuild (account pages kept for the picker) follows. With inputs, the immediate sentinel is written only while the App Group may still show a figure (`nativeMayShowFigure`: true at launch, false after the session committed the unavailable state or wiped the store), so repeated refreshes while withheld do not double-write. Without inputs the sentinel is written on every refresh, as before (content-debounced; a language change re-translates it).
+- **Sign-out** is unchanged: `clearWidgetSnapshot` bumps the generation, so every in-flight build or refresh of the previous account is dropped, and clears `lastInputs`, the override and the bills latch. **An account switch** without a sign-out: the new account's calculation is a newer build, so the previous account's pending builds are dropped.
+
+**One behaviour change:** in a session that already showed a figure, withholding now writes the sentinel at once and then the full unavailable rebuild (two writes and reloads on that transition, instead of one write a build later). This closes the few-millisecond window in which the old figure stood after the app knew it was withheld.
+
+**The withheld rebuild also carries no next bill now** (found by the independent review). It had kept the next bill's merchant, amount and date. Swift never drew them, because the unavailable day key replaces the whole tile with "Open Stash" (`targets/widget/index.swift:552`), but they were in the App Group, and with bills unresolved that bill may be the one that could not be read or converted. They are now blank, as in the sentinel; they come back with the figure. Nothing visible changes.
+
+### A related ordering bug, one layer up (`hooks/useDashboardData.ts`)
+
+Reviewing the callers found the same shape in the hook: two paths set the widget's bills latch after an `await` on the persisted marker without re-checking that they still own it.
+
+- `markHeroStaleIfNewDay` (15 s guard and hard timeout, no snapshot on screen) now also requires that no snapshot has appeared during the read. Before, a complete pass that landed and released the latch during that read was followed by the late `setWidgetBillsUnresolved(user, true)`.
+- The failed-pass catch now re-checks `isCurrent()` after the read. Before, a pass abandoned by the hard timeout while in that read could re-set the latch after a newer complete pass released it.
+
+Both errors withheld a correct figure ("Open Stash" until the next complete pass); neither could show an obsolete amount. Both are one condition each; nothing else in the hook changed.
+
+### Before / after
+
+| Case | Before (`82a45baa`) | After |
+| --- | --- | --- |
+| Reviewer's repro (`/tmp/sts-review5/__tests__/widget-recovery-race.test.ts`, unchanged) | Fails: expected `£12.00`, received `£50.00` (today's `dayKey`) | Passes: `RECOVERY_RACE_REPRO {"remaining":"£12.00","dayKey":"2026-10-29"}` |
+| Reviewer's cold-launch repro (`cold-widget-review.test.ts`) | Passes | Passes |
+| Calculations finishing out of order, nothing withheld | The last build to finish lands (an older £50 over £12) | The newest calculation lands; older builds write nothing |
+| Old calculation finishing before / after the unavailable rewrite | Warm: the old figure stands until the rewrite's build; then unavailable | Sentinel immediately; the old build writes nothing either way |
+| Newer recovery build still building when the older finishes | Older figure can land | Nothing lands until the newest build of the newest calculation |
+| An older refresh finishing after a newer one (different content) | Lands over the newer one | Dropped |
+| Withheld full rebuild with a tracked bill | Carries `nextBillAmount: "£9.99"` (not drawn) | Bill fields blank; back with the figure |
+| Account switch without sign-out, previous account's build pending | Previous account's £50 lands over the new £7 | Dropped |
+| Hook: late marker read after a newer complete pass released the latch | Latch set again (`setWidgetBillsUnresolved('user-1', true)` after `false`) | Not set |
+
+### Regression tests
+
+New `__tests__/widgetWriteOrdering.test.ts` (20 tests). It uses the real widget module over a capturing native store that survives a module restart, and holds each build open at its streak read with a deferred gate; the helper waits until a build has taken its gate, so order is forced, not timed. It asserts the final native snapshot, every intermediate native write that could carry the obsolete amount, and a later refresh (so an overwritten `lastInputs` would show).
+
+1. The exact sequence: £38.20 → held £50 → bills unresolved → £12 → cleared → £50 released. Stays £12.00, no native write after recovery, a refresh still says £12.00, "50.00" never written.
+2. Out of order, nothing withheld: three calculations finishing oldest-last; and an older build finishing first while the newer still builds (writes nothing).
+3. Old calculation finishing before and after the unavailable rewrite.
+4. The unavailable state toggling (bills latch and Home override) while a calculation builds, ending available and ending withheld.
+5. A newer recovery build still building when the older finishes: neither the old build nor the superseded recovery build writes.
+6. After recovery: eye on/off, private widgets off, language to French and back, explicit refresh (all £12-based); and an older refresh finishing after a newer one that read a different health score (read before the hold, so the two builds really differ).
+7. Repeated refreshes, eye toggles, an override clearing, the access latch releasing, an old build and a new calculation while the bills stay unresolved: every native write is the sentinel or the money-free rebuild; and the withheld rebuild with a tracked bill carries no bill amount.
+8. Cold launch with a prior session's same-day snapshot and no inputs: the sentinel is synchronous; recovery shows the newest calculation; a calculation already building when the hero withholds still gets the immediate sentinel.
+9. Sign-out with a calculation and a refresh pending (next account's figure only; store stays empty if nobody signs in); account switch without sign-out.
+10. Ordinary behaviour: a successful write and reload; identical content debounced; withhold then recover; a cold session that withholds nothing writes nothing.
+
+`__tests__/dashboardBillsUnresolvedStale.test.ts` (now 28 tests) gained two hook tests through the real hook with every timer faked: a hung relaunch whose marker read answers after a newer complete pass, and a failed pass abandoned by the hard timeout during its catch's marker read. The read happens at call time; only its answer is held.
+
+**Run against the unfixed code.**
+
+- New widget suite against `lib/widgetSnapshot.ts` from `82a45baa`: **14 of 20 fail**, including the exact sequence (`£50.00`) and the bill test. The 6 that pass guard behaviour that was already right: the cold sentinel with a build in flight, the two sign-out tests and the three ordinary-behaviour tests.
+- With only the `build !== latestBuild` check removed: 13 fail, including the older-refresh test. With only the bill blanking removed: the bill test fails.
+- Hook suite against `hooks/useDashboardData.ts` from `82a45baa`: **2 of 28 fail** (the two new tests). With only the catch re-check removed, only the catch test fails; with only the snapshot re-check removed, both fail (the hard timeout also runs that path).
+- The existing `widgetColdLaunchInvalidation.test.ts` (16) and `widgetSnapshot.test.ts` (62) pass unchanged. No existing assertion or expected value was changed.
+
+### Validation
+
+Logs are in this session's scratchpad, `/private/tmp/claude-501/-Users-ammad-Downloads-Projects-STASH-AI-main/5ce1c434-b304-4c9e-9bb0-d36326b0b36d/scratchpad/`.
+
+- **Every suite related to the changed modules** (`jest --findRelatedTests lib/widgetSnapshot.ts hooks/useDashboardData.ts`): **169 suites, 2,985/2,985 passed** (`related2.log`, after the review fixes). This includes the widget, dashboard unresolved-bill, cache-owner, plan-change, midnight-staleness, refresh-coalescing and remaining-findings suites, and the account-switch suites that import the hook.
+- **Focused run: 29 suites, 598/598 passed** (`focused2.log`): all `widget*` suites, safe-to-spend, weekly safe-to-spend, weekly recap, commitment inventory, the hero/unavailable/access suites (`homePlanHero`, `allowanceUnavailable`, `accessAllowanceOfflineRestart`, `accessProvider`, `accessAllowanceProvider`), currency (`currencyBidi`, `currencyProviderRefresh`, `walletCurrency`, `offlineQueueCurrency`), `safeToSpendColorHero`, `appSecurityBiometricLock` and the account-switch guards.
+- `npm run test:release`: 3 suites, 25/25 passed (`release.log`).
+- The three widget suites (98 tests) pass in randomised order with seeds 1, 12345 and 987654.
+- Reviewer's repros: both pass (`race-after.log`); before the fix the race failed as recorded (`race-before.log`).
+- `tsc --noEmit` exits 0 with no output (`tsc2.log`).
+- **ESLint on every changed file: 0 errors.** Warning counts are identical to `82a45baa`: the hook 5, `lib/widgetSnapshot.ts` 0; the tests show only the repository's usual `import/first` warnings for jest-mock-before-import.
+- `git diff --check` is clean. A full Jest run was not repeated; the related set covers everything that imports either changed module.
+
+### Remaining limitations (not defects found here)
+
+- **The ordering guarantee is per JS session.** It holds among this session's writes. The widget extension never writes the snapshot, so there is no second writer to order against.
+- **Not fixed here, older than this PR: sign-out while a dashboard pass is finishing.** `clearWidgetSnapshot` drops builds already in flight, but the hook updates its current-account check only at the start of a pass (`getSession`). A pass for account A that read its session before sign-out and reaches its widget write after the wipe, before Home unmounts, writes A's figure under the new generation. The window is the end of one pass during sign-out. It needs a hook-side check against the auth state, a separate change.
+- **Account switch with no `SIGNED_OUT` in between:** `lastInputs` stays the previous account's until the new account's first calculation, so a refresh in that gap (eye, language, access) rebuilds the previous account's figure. Supabase signs out before signing another account in, so this needs a path that skips that event. Older than this PR.
+- **Two hook instances** (`app/siri-action.tsx` mounts a second `useDashboardData`): "newest" means the last calculation handed over by either. Both compute from the live account, so the later one is at least as fresh.
+- **A newest build that throws** leaves the widget on what was last committed; an older build will not fill in. `buildWidgetSnapshot` already catches its storage reads, so this needs a formatting failure. Unchanged in effect from before.
+- **Which account is current is the hook's job.** The widget module treats the latest `writeWidgetSnapshot` call as the newest calculation. The hook makes that call only after a synchronous current-account and current-pass check, and sign-out bumps the generation; both are tested. A future caller that skipped that check could make another account's figure current.
+- **`await refreshWidgetSnapshot()`** resolves when its own build finishes or is dropped. If a newer build superseded it, that one lands a moment later. Only `app/profile/app-security.tsx` awaits it, for sequencing its haptic and analytics.
+- The app-closed and launch-window limits in the cold-launch section below are unchanged.
+
+### Not verified
+
+**Independent review.** A separate review of the diff (no access to this reasoning) tried each required property with concrete interleavings and found no correctness bug in the ordering. It confirmed the 13-of-19 failures against `82a45baa` and both hook guards. Its confirmed minor findings were fixed before merge: one vacuous test (the eye-toggle test held its build before the eye was read; replaced), the redundant calculation revision and refresh bump (removed), and the withheld rebuild's bill fields (blanked). Its speculative, older findings are the first three limitations above. Codex and Bugbot reviews on the PR did not run (usage limits).
+
+Source-level only: Jest with a capturing `ExtensionStorage` mock for the JS-to-native calls, and the real hook with mocked Supabase. No widget was rendered on a simulator, and nothing was tried on a physical or release device: the order WidgetKit reloads arrive in, and the two quick reloads on a withhold transition, were not observed. The production OTA manifest was not checked. Any release follows `docs/deploy/ota-safety.md` and needs its own authorisation.
+
+## Re-review — 29 October 2026, `82a45baa`
+
+*(The P2 below is resolved by the section above. Carried over from the reviewer's copy of this document; only the heading changed, from "Latest re-review".)*
+
+**Result: cold-launch invalidation is fixed, but one asynchronous recovery defect remains.** An older widget write can finish after a newer complete calculation and replace its correct amount with the older amount, carrying today's valid day key.
+
+Reviewed clean worktree `/Users/ammad/Downloads/Projects/stash-wt-sts-findings`, HEAD `82a45baa664d3319e257297e56b5b923aa96018c`, branch `fix/weekly-sts-remaining-findings`, against `b6c69d00`. Local `origin/main` remains `165bef0b`; this widget follow-up is on the fix branch. No application code, merge or deployment was changed by this review.
+
+### [P2] A superseded widget write can replace the recovered allowance
+
+**Location:** `lib/widgetSnapshot.ts:478–483`.
+
+The new `withheldVersion` guard correctly rebuilds an in-flight snapshot if the unavailable state changes. However, it does not establish whether that write's calculation inputs have been superseded by a newer calculation. On completion it unconditionally assigns `lastInputs = inputs`, then recursively rebuilds those same old inputs under the current unavailable state. If recovery has already cleared that state, the old amount is published as current.
+
+**Reproduction using the actual widget module and the new suite's capturing native store / deferred streak-read harness:**
+
+1. Complete a normal widget write.
+2. Start a £50 widget write, holding its asynchronous build open.
+3. Mark this user's bills unresolved and let the unavailable snapshot finish. The widget correctly has no spendable figure.
+4. Complete a newer calculation with £12 available, then clear the unresolved-bills state. Verify the native store now contains **£12.00** with today's day key.
+5. Release the older £50 build.
+6. Actual result: the older write replaces `lastInputs`, rebuilds under the recovered state, and the native store changes to **£50.00**, still with today's valid day key. Expected: it remains **£12.00**.
+
+The tests on the branch cover an old write finishing while the widget remains unavailable, and a single recovery write whose unavailable state changes during its build. They do not cover an old write finishing *after a newer recovery calculation has already been committed*.
+
+**Recommended correction:** track which calculation inputs are current independently of unavailable-state changes. Once a newer calculation supersedes an older request, the older request must neither update `lastInputs` nor commit a snapshot nor recursively retry its obsolete inputs. Refreshes caused by privacy, language or unavailable-state changes should use the newest accepted calculation. Preserve the sign-out/account guards and the immediate cold-start sentinel.
+
+**Regression checks:** the exact sequence above; old writes completing before and after the unavailable rewrite; multiple calculations completing out of order; recovery followed by an eye/language refresh (which must also retain the newer inputs); and sign-out during either build. Verify both the native snapshot and subsequent refresh results so an obsolete `lastInputs` value cannot reintroduce the defect later.
+
+### What now passes
+
+- The original independent cold-launch widget test now passes: the unavailable override writes a neutral snapshot without needing `lastInputs`.
+- The new suite models native storage surviving a fresh JavaScript module and verifies unavailable snapshots contain no allowance/account amounts, use the existing unavailable day-key contract and trigger reload.
+- The dashboard directly sets the unresolved-bills widget state even when it has no cached Home payload to render.
+- Warm-session withholding, the reported dashboard-cache failure, ordinary recovery, sign-out and account-isolation tests pass.
+- The original five calculation/record findings remain passing in the focused suites. The outstanding defect is specifically ordering of widget writes around recovery.
+
+### Validation for `82a45baa`
+
+- **28 focused suites / 646 tests passed** (17.976 seconds). Log: `/tmp/weekly-review7-tests.log`.
+- **Original independent cold-widget regression: passed.** Log: `/tmp/weekly-review7-widget.log`.
+- **New independent recovery-order regression: failed**, expecting £12.00 but receiving £50.00. Test: `/tmp/sts-review5/__tests__/widget-recovery-race.test.ts`; log: `/tmp/weekly-review7-race.log`; temporary configuration: `/tmp/sts-review5/config.cjs`. It reuses the branch's deferred-build/capturing-native-store harness, imports the actual widget implementation, and runs only the additional scenario; the 16 copied suite cases are skipped in this targeted run and passed in the focused run.
+- **TypeScript:** `./node_modules/.bin/tsc --noEmit` exited 0; log: `/tmp/weekly-review7-types.log`.
+- `git diff --check b6c69d00..HEAD` passed; the application worktree remains clean.
+
+Only this review document and temporary probe/log files were written. These are source-level and mocked-native API checks, not a physical-widget test or verification of a served production OTA. No release action was taken.
+
+
 ## Widget cold-launch fix — branch `fix/weekly-sts-remaining-findings` (after re-review of `b6c69d00` / `165bef0b`)
+
+*(Its "no reviewed finding remains open" was premature: the `82a45baa` re-review above found the write-ordering P2, fixed at the top. The `withheldVersion` re-run described here was replaced by calculation ownership.)*
 
 **Status: the remaining P2 (a cold launch could not invalidate the widget's saved allowance) is fixed in source and regression-tested. With the dashboard cached-allowance fix and R1, R3, R4 and R5 already verified, no reviewed finding remains open in source.** Not merged, not published. No OTA was prepared, published or rolled back. The change is JavaScript only, uses the widget contract every shipped binary already reads, and reaches users only through a separately authorised release.
 
