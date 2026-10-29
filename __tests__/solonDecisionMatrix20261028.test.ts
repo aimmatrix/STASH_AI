@@ -312,3 +312,15 @@ describe('the call speaks what the chat shows', () => {
         expect(v.env.text_reply.split(/(?<=[.!?])\s/)[0]).toBe(t.env.text_reply.split(/(?<=[.!?])\s/)[0]);
     });
 });
+
+describe('a repaired reply keeps pointing at its card', () => {
+    it('says what the goal card under a repaired reply is for', () => {
+        const input = turn('Can I buy a £180 jacket today? Help me save for it', { clientCaps: [...CAPS, 'proposal.create_goal'] } as Partial<AtlasTurnInput>);
+        const proposal = { kind: 'create_goal', name: 'Jacket', target_amount: 180 };
+        const r = finalizeAtlasResponse({ path: 'json', text: JSON.stringify({ type: 'chat', text_reply: 'Yes, go for it!', verdict: 'go', action_proposal: proposal }) }, input);
+        const env = JSON.parse(r.envelope);
+        expect(env.action_proposal?.kind).toBe('create_goal');
+        expect(r.telemetry.solonReplyPath).toBe('verdict_prose_repair');
+        expect(env.text_reply).toMatch(/^Not yet: .*confirm when you're ready\.$/);
+    });
+});

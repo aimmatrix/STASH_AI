@@ -1377,6 +1377,11 @@ export function finalizeAtlasResponse(
             telemetry.solonReplyPath = composed.path;
             if (composed.why) telemetry.solonRepairReason = composed.why;
             if (composed.droppedApprovals > 0) telemetry.laterApprovalDropped = composed.droppedApprovals;
+            // A repaired reply still has a card under it: say what the card is for (integration review, 29 Oct).
+            const cardNote = localizedCopy(CARD_CONFIRM_SENTENCE, input.replyLanguage);
+            if (composed.path === 'verdict_prose_repair' && outcome.proposal && !textReply.includes(cardNote) && !/\b(?:confirm|card|below|tap)\b/i.test(textReply)) {
+                textReply = `${textReply.trim()} ${cardNote}`;
+            }
         } else if (forced === 'go' && verdictCheck && telemetry.solonReplyPath === 'normal' && (tagConflict || openerConflict(textReply, forced, verdictCheck, replyLanguage) === 'repair')) {
             textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
             telemetry.solonReplyPath = tagConflict ? 'verdict_tag_repair' : 'verdict_prose_repair';
