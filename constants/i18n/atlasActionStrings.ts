@@ -68,6 +68,7 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans need a payday set.": "تحتاج الخطط إلى تحديد يوم الراتب.",
     "Plans aren't available while you're making your money last.": "الخطط غير متاحة أثناء جعل أموالك تدوم.",
     "Plans only cover the days until payday.": "الخطط تغطي الأيام حتى يوم الراتب فقط.",
+    "This offer has expired, so nothing was changed. Ask again if you still want it.": "انتهت صلاحية هذا العرض، لذلك لم يتغير شيء. اطلب مرة أخرى إذا كنت لا تزال تريده.",
     "There's no room for a bigger day right now.": "لا يوجد مجال ليوم أكبر الآن.",
     "Your numbers just changed. Check the card and tap again.": "تغيّرت أرقامك للتو. راجع البطاقة واضغط مرة أخرى."
   },
@@ -118,6 +119,7 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans need a payday set.": "Pläne brauchen einen festgelegten Zahltag.",
     "Plans aren't available while you're making your money last.": "Pläne sind nicht verfügbar, solange du dein Geld reichen lässt.",
     "Plans only cover the days until payday.": "Pläne gelten nur für die Tage bis zum Zahltag.",
+    "This offer has expired, so nothing was changed. Ask again if you still want it.": "Dieses Angebot ist abgelaufen, daher wurde nichts geändert. Frag noch einmal, wenn du es noch willst.",
     "There's no room for a bigger day right now.": "Für einen größeren Tag ist gerade kein Spielraum.",
     "Your numbers just changed. Check the card and tap again.": "Deine Zahlen haben sich gerade geändert. Prüf die Karte und tippe noch einmal."
   },
@@ -168,6 +170,7 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans need a payday set.": "Les plans nécessitent une date de paie.",
     "Plans aren't available while you're making your money last.": "Les plans ne sont pas disponibles pendant que tu fais durer ton argent.",
     "Plans only cover the days until payday.": "Les plans ne couvrent que les jours jusqu'à la paie.",
+    "This offer has expired, so nothing was changed. Ask again if you still want it.": "Cette proposition a expiré, donc rien n'a été modifié. Redemande si tu la veux toujours.",
     "There's no room for a bigger day right now.": "Il n'y a pas de marge pour un jour plus gros pour l'instant.",
     "Your numbers just changed. Check the card and tap again.": "Tes chiffres viennent de changer. Vérifie la carte et appuie à nouveau."
   },
@@ -218,6 +221,7 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans need a payday set.": "Los planes necesitan un día de pago configurado.",
     "Plans aren't available while you're making your money last.": "Los planes no están disponibles mientras haces que tu dinero dure.",
     "Plans only cover the days until payday.": "Los planes solo cubren los días hasta el día de pago.",
+    "This offer has expired, so nothing was changed. Ask again if you still want it.": "Esta oferta ha caducado, así que no se ha cambiado nada. Pídelo de nuevo si todavía lo quieres.",
     "There's no room for a bigger day right now.": "No hay margen para un día más grande ahora mismo.",
     "Your numbers just changed. Check the card and tap again.": "Tus números acaban de cambiar. Revisa la tarjeta y toca de nuevo."
   },
@@ -268,6 +272,7 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans need a payday set.": "I piani richiedono un giorno di paga impostato.",
     "Plans aren't available while you're making your money last.": "I piani non sono disponibili mentre fai durare i tuoi soldi.",
     "Plans only cover the days until payday.": "I piani coprono solo i giorni fino al giorno di paga.",
+    "This offer has expired, so nothing was changed. Ask again if you still want it.": "Questa proposta è scaduta, quindi non è cambiato nulla. Chiedi di nuovo se la vuoi ancora.",
     "There's no room for a bigger day right now.": "Per ora non c'è margine per un giorno più grande.",
     "Your numbers just changed. Check the card and tap again.": "I tuoi numeri sono appena cambiati. Controlla la carta e tocca di nuovo."
   },
@@ -318,6 +323,7 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans need a payday set.": "Voor plannen moet een salarisdag zijn ingesteld.",
     "Plans aren't available while you're making your money last.": "Plannen zijn niet beschikbaar zolang je je geld langer laat meegaan.",
     "Plans only cover the days until payday.": "Plannen gelden alleen voor de dagen tot salarisdag.",
+    "This offer has expired, so nothing was changed. Ask again if you still want it.": "Dit voorstel is verlopen, dus er is niets veranderd. Vraag het opnieuw als je het nog wilt.",
     "There's no room for a bigger day right now.": "Er is nu geen ruimte voor een duurdere dag.",
     "Your numbers just changed. Check the card and tap again.": "Je cijfers zijn net veranderd. Check de kaart en tik opnieuw."
   },
@@ -368,6 +374,7 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans need a payday set.": "Planlar için bir maaş günü ayarlanmış olmalı.",
     "Plans aren't available while you're making your money last.": "Paranın yetmesini sağlarken planlar kullanılamıyor.",
     "Plans only cover the days until payday.": "Planlar yalnızca maaş gününe kadar olan günleri kapsar.",
+    "This offer has expired, so nothing was changed. Ask again if you still want it.": "Bu teklifin süresi doldu, bu yüzden hiçbir şey değişmedi. Hâlâ istiyorsan yeniden sor.",
     "There's no room for a bigger day right now.": "Şu an daha büyük bir gün için yer yok.",
     "Your numbers just changed. Check the card and tap again.": "Rakamların az önce değişti. Kartı kontrol et ve tekrar dokun."
   }

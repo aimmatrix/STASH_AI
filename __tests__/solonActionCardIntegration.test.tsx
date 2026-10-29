@@ -480,3 +480,75 @@ describe('a Solon card survives leaving and reopening the chat', () => {
         expect(screen).toContain('historyTextWithCardState(text, true, isProposalApplied(appliedProposalKey(user.id, msg.id)))');
     });
 });
+
+// ── A rebuilt card confirmed later (review follow-up, 29 Oct) ────────────────
+import { EXPIRED_CARD_TEXT } from '../lib/proposalTiming';
+
+describe('a card confirmed after the day it was offered', () => {
+    const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    function renderAt(card: ActionProposal, proposedAt: string | undefined, ref = 'solon-old-1') {
+        return render(<ActionProposalCard proposal={card} userId="user-1" proposalRef={ref} currencyCode="GBP" goals={GOALS} verifyReceipt proposedAt={proposedAt} />);
+    }
+
+    it('a log is recorded at the time of the reply that carried it, never at the tap', async () => {
+        const proposedAt = daysAgo(3);
+        const card = parseActionProposal(LOG_LUNCH, 'GBP')!;
+        const { getByLabelText, findByText } = renderAt(card, proposedAt);
+        await waitFor(() => expect(mockTxnIn).toHaveBeenCalled());
+        fireEvent.press(getByLabelText('Confirm'));
+        expect(await findByText('Logged to your spending.')).toBeTruthy();
+        expect(mockLogManual).toHaveBeenCalledTimes(1);
+        expect(mockLogManual).toHaveBeenCalledWith(expect.objectContaining({ p_created_at: proposedAt, p_external_id: 'local:solon-old-1' }));
+    });
+
+    it('every row of a multi-log card carries the same reply time', async () => {
+        const proposedAt = daysAgo(2);
+        const card = parseActionProposal({ kind: 'log_transactions', items: [
+            { amount: 4, description: 'Coffee', category: 'Food', type: 'expense' },
+            { amount: 9, description: 'Bus', category: 'Transport', type: 'expense' },
+        ] }, 'GBP')!;
+        const { getByLabelText, findByText } = renderAt(card, proposedAt, 'solon-old-2');
+        fireEvent.press(getByLabelText(/Log/));
+        await findByText(/Logged/);
+        expect(mockLogManual.mock.calls.map(([a]) => (a as { p_created_at: string }).p_created_at)).toEqual([proposedAt, proposedAt]);
+    });
+
+    it('a live card (no stored reply time) still logs at the tap', async () => {
+        const before = Date.now();
+        const { getByLabelText, findByText } = renderAt(parseActionProposal(LOG_LUNCH, 'GBP')!, undefined, 'solon-live-1');
+        fireEvent.press(getByLabelText('Confirm'));
+        await findByText('Logged to your spending.');
+        const at = Date.parse((mockLogManual.mock.calls[0][0] as { p_created_at: string }).p_created_at);
+        expect(at).toBeGreaterThanOrEqual(before);
+    });
+
+    it('a contribution offered on an earlier day says it expired and moves no money', async () => {
+        const card = parseActionProposal({ kind: 'contribute_to_goal', goal_name: 'Holiday', amount: 20 }, 'GBP')!;
+        const { findByText, queryByLabelText } = renderAt(card, daysAgo(2), 'solon-old-3');
+        expect(await findByText(EXPIRED_CARD_TEXT)).toBeTruthy();
+        expect(queryByLabelText(/Confirm|Add/)).toBeNull();
+        expect(mockSaveToGoal).not.toHaveBeenCalled();
+    });
+
+    it('an expired contribution that was in fact confirmed (receipt found) shows done, not expired', async () => {
+        mockContributionRead.mockResolvedValue({ data: { id: 'c-1' }, error: null });
+        const card = parseActionProposal({ kind: 'contribute_to_goal', goal_name: 'Holiday', amount: 20 }, 'GBP')!;
+        const ui = renderAt(card, daysAgo(2), 'solon-old-4');
+        expect(await ui.findByText('Added to your goal.')).toBeTruthy();
+        expect(ui.queryByText(EXPIRED_CARD_TEXT)).toBeNull();
+        expect(mockSaveToGoal).not.toHaveBeenCalled();
+    });
+
+    it('a goal offered days ago can still be created (a late goal is what they asked for)', async () => {
+        const card = parseActionProposal({ kind: 'create_goal', name: 'Jacket', target_amount: 180, target_date: null }, 'GBP')!;
+        const { findByLabelText, queryByText } = renderAt(card, daysAgo(5), 'solon-old-5');
+        expect(await findByLabelText(/Confirm|Create/)).toBeTruthy();
+        expect(queryByText(EXPIRED_CARD_TEXT)).toBeNull();
+    });
+
+    it('the chat screen hands each card its reply time', () => {
+        const screen = fs.readFileSync(path.join(__dirname, '../app/assistant/[id].tsx'), 'utf8');
+        const at = screen.indexOf('<ActionProposalCard');
+        expect(screen.slice(at, at + 600)).toContain('proposedAt={item.created_at}');
+    });
+});
