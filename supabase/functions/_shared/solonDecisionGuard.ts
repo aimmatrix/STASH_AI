@@ -77,7 +77,9 @@ const start = (list: string[]): RegExp => new RegExp(`^[\\s\\p{P}\\p{S}]*(?:${li
 
 const LEXICONS: Record<GuardLanguage, Lexicon> = {
     en: {
-        approval: start(['yes', 'yeah', 'yep', 'yup', 'sure', 'go ahead', 'go for it', 'buy it', 'get it', 'grab it', 'treat yourself', 'absolutely', 'definitely', 'of course',
+        approval: start(['yes', 'yeah', 'yep', 'yup', 'sure',
+            // "Fine, go for it" after pushback; a bare "Okay, so..." is not an approval.
+            '(?:fine|ok(?:ay)?|alright|all right|fair enough|you win)[,!.]?\\s+(?:then[,]?\\s+)?(?:go (?:ahead|for it)|buy it|get it|grab it|treat yourself|you can)', 'go ahead', 'go for it', 'buy it', 'get it', 'grab it', 'treat yourself', 'absolutely', 'definitely', 'of course',
             "that(?:['’]s| is)? (?:works|fits|fine|fair|good|okay|ok|affordable)", 'you can (?:afford|have|buy|get) it']),
         negation: words(["not (?:yet|now|today|tonight|this week|right now|until|before|on)", "(?:don['’]?t|do not|never) (?:buy|get)", "can['’]?t afford", 'cannot afford', 'hold off',
             'skip it', "(?:won['’]?t|doesn['’]?t|does not|will not) fit", "(?:wouldn['’]?t|shouldn['’]?t|would not|should not)", "isn['’]?t affordable", 'but not', 'not yet',
@@ -85,7 +87,7 @@ const LEXICONS: Record<GuardLanguage, Lexicon> = {
         reassurance: /\bno (?:worries|worry|problem|stress|bother|doubt|harm|issue)\b|\bdon['’]?t (?:worry|stress|overthink)\b/gi,
         condition: words(['if', 'unless', 'only', 'but', 'though', 'although', 'however', 'except', 'once', 'until', 'till', 'provided', 'as long as', 'up to', 'below', 'under',
             'at most', 'before', 'after', 'when', 'as soon as']),
-        save: stems(['sav(?:e|ed|es|ing)', 'put(?:ting)? [^.]{0,25}?(?:aside|away|by)', 'set(?:ting)? [^.]{0,25}?aside', 'build(?:ing)? up', 'f(?:ind|inding|ound) the (?:other|extra|remaining|rest|missing)',
+        save: stems(['sav(?:e|ed|es|ing)', 'put(?:ting)? [^.]{0,25}?(?:aside|away|by|into|towards?)', 'mov(?:e|ing) [^.]{0,25}?(?:into|to) (?:your |the |a )?\\p{L}* ?(?:goal|pot)', 'set(?:ting)? [^.]{0,25}?aside', 'build(?:ing)? up', 'f(?:ind|inding|ound) the (?:other|extra|remaining|rest|missing)',
             'cover(?:ed|ing)? the (?:gap|difference|rest|shortfall)', 'clos(?:e|ed|ing) the gap']),
         spendLess: stems(['spend(?:ing)? less', 'cut(?:ting)? back', 'go(?:ing)? easy', 'keep(?:ing)? (?:the )?(?:rest|next|tomorrow|this week|the week|things|it)\\b[^.]*\\b(?:light|lean|tight|low|quiet)',
             'tight', 'careful', 'light', 'lean', 'leaves? you', 'borrow(?:s|ing)? from']),
@@ -98,7 +100,8 @@ const LEXICONS: Record<GuardLanguage, Lexicon> = {
         neutral: ['you', 'i', 'we', 'it', 's', 'the', 'a', 'an', 'only', 'just', 'still', 'also', 'really', 'can', 'could', 'would', 'will', 'll', 've', 'have', 'has', 'find', 'found',
             'get', 'got', 'grab', 'buy', 'buying', 'bought', 'pay', 'paying', 'paid', 'is', 'are', 'be', 'comes', 'come', 'coming', 'in', 'for', 'at', 'priced', 'costs', 'cost', 'costing',
             'goes', 'go', 'going', 'stay', 'stays', 'keep', 'keeping', 'to', 'of', 'on', 'ahead', 'sure', 'yes', 'yeah', 'pick', 'up', 'pounds', 'quid', 'euros',
-            'dollars', 'naira', 'dirhams', 'gbp', 'eur', 'usd', 'ngn', 'aed', 'spot', 'see'],
+            'dollars', 'naira', 'dirhams', 'gbp', 'eur', 'usd', 'ngn', 'aed', 'spot', 'see', 'your', 'my', 'that', 'this', 'other', 'rest', 'remaining', 'extra',
+            'difference', 'gap', 'shortfall', 'first', 'missing', 'more', 'enough', 'money', 'cash'],
         refs: ['it', 'one', 'ones', 'them', 'this', 'that', 'version', 'model', 'pair', 'option', 'alternative', 'deal', 'price', 'something', 'thing', 'item'],
         saveOn: /^\s*(?:(?:some|a bit|a little|money|cash)\s+)?(?:on|from|by)\b/iu,
     },
@@ -126,7 +129,7 @@ const LEXICONS: Record<GuardLanguage, Lexicon> = {
         negation: words(['non', 'pas', 'jamais', 'attends', 'plutôt pas']),
         reassurance: /pas de (?:souci|soucis|problème|stress)|ne t['’]inquiète pas|t['’]inquiète pas/giu,
         condition: stems(['si ', "s['’]il", "s['’]tu", 'quand', 'après', 'une fois', 'jusqu', 'seulement', 'mais', 'à condition', 'tant que', 'avant', 'dès que', 'lorsque']),
-        save: stems(['économis', 'épargn', 'mett\\p{L}* de côté', 'mets de côté', 'mis de côté', 'combl\\p{L}* (?:l[ae] |la )?(?:écart|différence)']),
+        save: stems(['économis', 'épargn', 'mett\\p{L}*\\s+(?:\\S+\\s+){0,3}?de côté', 'mets\\s+(?:\\S+\\s+){0,3}?de côté', 'mis\\s+(?:\\S+\\s+){0,3}?de côté', 'combl\\p{L}* (?:l[ae] |la )?(?:écart|différence)']),
         spendLess: stems(['dépens\\p{L}* moins', 'réduis', 'réduire', 'serr', 'fais attention', 'prudent', 'léger', 'légère']),
         payday: stems(['paie', 'paye', 'salaire', 'payé', 'prochain revenu', 'virement']),
         cap: words(['moins de', 'sous', 'en dessous de', "jusqu['’]à", 'au maximum', 'maximum']),
@@ -231,7 +234,7 @@ export function guardLanguage(language: string | null | undefined): GuardLanguag
 /** The facts a condition is checked against, all from the purchase check. */
 export type DecisionFacts = Pick<CheckResult,
     'verdict' | 'currency' | 'ceiling' | 'shortfall' | 'impact' | 'wait_until' | 'next_money_date' | 'comfortable_up_to'>
-    & Partial<Pick<CheckResult, 'item'>>;
+    & Partial<Pick<CheckResult, 'item' | 'user_claim'>>;
 
 export function firstSentence(text: string): string {
     return text.trim().split(/(?<=[.!?؟।])\s+|\n+/u)[0] ?? '';
@@ -286,7 +289,6 @@ function namesComputedDay(sentence: string, dates: (string | null | undefined)[]
         && dayMonth.every(x => computed.some(d => x.day === d.getUTCDate() && x.month === d.getUTCMonth()));
 }
 
-const round = (n: number) => Math.round(n);
 const tokens = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const globalOf = (re: RegExp): RegExp => new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
 
@@ -324,114 +326,440 @@ function subjectOf(words: string[], lex: Lexicon, item: string | null | undefine
     return null;
 }
 
-interface ConditionReading {
-    /** A saving amount that covers the gap, a saving plan, or saving with no amount. */
-    save: boolean;
-    /** A price cap or cheaper version of the purchase that the facts allow. */
-    cheaperVersion: boolean;
-    /** A cap on other spending, or saving on something else: a way to spend less. */
-    spendLess: boolean;
+// ── Claims: what an approving sentence makes the purchase depend on ─────────
+//
+// Second review (28 Oct, 4fb856ae): "Yes, buy the jacket if you save £110 for
+// rent" passed because any saving amount at least the gap counted, whatever it
+// was for; and "a second-hand jacket for £20" was refused by an invented floor
+// (a fifth of the price). Neither is a phrase problem. The guard now reads an
+// approving sentence as a small claim and checks the claim against the facts:
+//
+//   1. The words after the approval are split into alternatives ("or") of
+//      joint conditions ("and"). Every alternative must hold on its own; inside
+//      one, every condition must be harmless and at least one must be enough.
+//   2. Each condition is one typed reading, bound to its own amount, currency,
+//      period and purpose:
+//        fund   saving or finding money FOR THIS purchase. Enough when it covers
+//               the gap or is a per-week plan; it must be hypothetical ("if you
+//               save"), never asserted ("you'll save £110 anyway"). Money for
+//               another purpose ("for rent", "towards your holiday goal") or
+//               drawn from money already reserved ("from your rent money", "out
+//               of your savings") funds nothing.
+//        alt    a version of the purchase at a price within the ceiling (no
+//               lower bound: a £20 second-hand jacket is a real option).
+//        cut    spending less on other things. Enough only for a yes_if.
+//        time   waiting or payday. Enough only for a yes_if, and every day named
+//               must be a computed one (English dates).
+//        claim  money the user said they set aside (user_claim). Enough only
+//               while it stays the user's claim ("if that £200 is for this").
+//        bad    anything that misplaces money: another obligation's money,
+//               reserved money, another currency, a negated saving, a wrong day.
+//      Words that are none of these (a preference, "if you still love it")
+//      count for nothing: they neither approve nor block.
+//   3. An approval whose only route is an alternative is kept word for word.
+//      Under a not-yet the reply then leads with the computed decision for the
+//      item they asked about, so the words and the badge say the same thing;
+//      under a yes_if the badge already reads "yes, on a condition".
+//
+// This is still a reading of words, so it is deliberately one-sided: what it
+// cannot read never approves. The caller then states the computed decision and
+// keeps the model's explanation where that explanation makes no money claim.
+
+export type ClaimAssessment =
+    /** Not an approval of the purchase (a refusal, a question, an opener it does not read as yes). */
+    | { kind: 'none' }
+    /** Approves on a route the facts support for the purchase itself. */
+    | { kind: 'route' }
+    /** Approves only a cheaper version that fits: keep it, but lead with the computed decision. */
+    | { kind: 'alternative' }
+    /** Approves on nothing, or on a condition the facts do not support. */
+    | { kind: 'unsupported'; why: string };
+
+type Cond =
+    | { kind: 'fund'; enough: boolean }
+    | { kind: 'alt'; enough: boolean }
+    | { kind: 'cut' }
+    | { kind: 'time'; ok: boolean }
+    | { kind: 'claim' }
+    | { kind: 'bad'; why: string }
+    | { kind: 'other' };
+
+/** Per-language words the claim reading needs on top of the lexicon. */
+interface ClaimWords {
+    and: string[];
+    or: string[];
+    /** An exception clause: the approval holds by default, so it is unconditional. */
+    unless: RegExp;
+    /** A preposition that names what saved money is for ("for rent"). */
+    purpose: RegExp;
+    /** Things money is already committed to. */
+    obligation: RegExp;
+    /** Drawing on money that is already set aside or owed. */
+    reserved: RegExp;
+    /** A negation right before a saving verb ("if you don't save"). */
+    negated: RegExp;
+    /** A hypothetical marker before a saving verb ("if", "once", "when"). */
+    hypothetical: RegExp;
+    /** A saving stated as already done ("you've saved", "your savings"). */
+    existing?: RegExp;
 }
 
-function readConditions(sentence: string, facts: DecisionFacts, lang: GuardLanguage): ConditionReading {
+const CLAIM_WORDS: Record<GuardLanguage, ClaimWords> = {
+    en: {
+        and: ['and', 'plus', 'also', 'then'], or: ['or', 'otherwise', 'alternatively'],
+        unless: /(?<![\p{L}])unless(?![\p{L}])/iu,
+        purpose: /(?<![\p{L}])(?:for|towards?|into|to cover|to pay(?: for)?)(?![\p{L}])/iu,
+        obligation: /(?<![\p{L}])(?:rent|bills?|mortgage|council tax|loan|debt|credit card|card bill|tuition|fees|deposit|utilities|electric(?:ity)?|gas|water|phone bill|insurance|childcare|groceries|food shop|emergency|rainy day|buffer|goal|pot|holiday|savings?|pension|isa|tax)(?![\p{L}])/iu,
+        reserved: /(?<![\p{L}])(?:from|out of|using|use|dip(?:ping)? into|tap(?:ping)? into|raid(?:ing)?|borrow(?:ing)? from|move|moving|take|taking)(?![\p{L}])\s+(?:\S+\s+){0,4}?(?:rent|bills?|mortgage|savings?|pot|goal|emergency|buffer|deposit|tax|pension|isa|holiday (?:fund|money))(?![\p{L}])/iu,
+        negated: /(?<![\p{L}])(?:not|never|without|don['’]?t|do not|won['’]?t|can['’]?t|cannot|no)\s+(?:\S+\s+){0,2}?$/iu,
+        hypothetical: /(?<![\p{L}])(?:if|once|when|after|as soon as|provided|as long as|only if|until|till|suppose|say)(?![\p{L}])/iu,
+        existing: /(?<![\p{L}])(?:you(?:['’]ve| have)(?: already)? (?:got )?(?:saved|put|set)|you(?:['’]ve| have) got [^.]{0,20}?(?:saved|aside|in (?:your )?savings)|your savings|you already (?:saved|put|set)|saved up)(?![\p{L}])/iu,
+    },
+    es: {
+        and: ['y', 'además'], or: ['o', 'u'], unless: /a menos que|salvo que/iu,
+        purpose: /(?<!\p{L})(?:para|hacia)(?!\p{L})/iu,
+        obligation: /(?<!\p{L})(?:alquiler|facturas?|hipoteca|recibos?|deudas?|préstamo|tarjeta|matrícula|meta|objetivo|hucha|ahorros|emergencias?|vacaciones|impuestos)(?!\p{L})/iu,
+        reserved: /(?<!\p{L})(?:de|usa|usando|tira de|saca\p{L}*)\s+(?:\S+\s+){0,3}?(?:alquiler|facturas?|ahorros|hucha|meta|objetivo|emergencias?)(?!\p{L})/iu,
+        negated: /(?<!\p{L})(?:no|nunca|sin)\s+(?:\S+\s+){0,1}?$/iu,
+        hypothetical: /(?<!\p{L})(?:si|cuando|una vez|después|en cuanto|siempre que|hasta)(?!\p{L})/iu,
+    },
+    fr: {
+        and: ['et'], or: ['ou'], unless: /à moins que|sauf si/iu,
+        purpose: /(?<!\p{L})(?:pour|vers)(?!\p{L})/iu,
+        obligation: /(?<!\p{L})(?:loyer|factures?|crédit|prêt|dettes?|carte|frais|objectif|cagnotte|épargne|économies|urgences?|vacances|impôts)(?!\p{L})/iu,
+        reserved: /(?<!\p{L})(?:de|sur|dans|avec|pioche\p{L}*|utilise\p{L}*)\s+(?:\S+\s+){0,3}?(?:loyer|factures?|épargne|économies|cagnotte|objectif|urgences?)(?!\p{L})/iu,
+        negated: /(?<!\p{L})(?:ne|n['’]|pas|jamais|sans)\s*(?:\S+\s+){0,1}?$/iu,
+        hypothetical: /(?<!\p{L})(?:si|s['’]|quand|une fois|après|dès que|lorsque|tant que|à condition)(?!\p{L})/iu,
+    },
+    de: {
+        and: ['und'], or: ['oder'], unless: /es sei denn|außer wenn/iu,
+        purpose: /(?<!\p{L})(?:für|fürs)(?!\p{L})/iu,
+        obligation: /(?<!\p{L})(?:miete|rechnung\p{L}*|kredit|schulden|darlehen|kreditkarte|gebühren|ziel|sparziel|spartopf|ersparnisse|notgroschen|notfälle|urlaub|steuer\p{L}*|nebenkosten)(?!\p{L})/iu,
+        reserved: /(?<!\p{L})(?:aus|von|vom|nimm\p{L}*|greif\p{L}* auf)\s+(?:\S+\s+){0,3}?(?:miete|rechnung\p{L}*|ersparnisse\p{L}*|spartopf|sparziel|notgroschen|rücklagen)(?!\p{L})/iu,
+        negated: /(?<!\p{L})(?:nicht|kein\p{L}*|nie|ohne)\s+(?:\S+\s+){0,1}?$/iu,
+        hypothetical: /(?<!\p{L})(?:wenn|falls|sobald|nachdem|vorausgesetzt|solange|bis)(?!\p{L})/iu,
+    },
+    it: {
+        and: ['e', 'ed'], or: ['o', 'oppure'], unless: /a meno che|salvo che/iu,
+        purpose: /(?<!\p{L})(?:per)(?!\p{L})/iu,
+        obligation: /(?<!\p{L})(?:affitto|bollette?|mutuo|prestito|debiti?|carta|tasse|obiettivo|salvadanaio|risparmi|emergenz\p{L}*|vacanz\p{L}*)(?!\p{L})/iu,
+        reserved: /(?<!\p{L})(?:da|dai|dal|dall['’]|usa\p{L}*|attingi\p{L}*)\s*(?:\S+\s+){0,3}?(?:affitto|bollette?|risparmi|salvadanaio|obiettivo|emergenz\p{L}*)(?!\p{L})/iu,
+        negated: /(?<!\p{L})(?:non|mai|senza)\s+(?:\S+\s+){0,1}?$/iu,
+        hypothetical: /(?<!\p{L})(?:se|quando|una volta|dopo|appena|purché|finché)(?!\p{L})/iu,
+    },
+    nl: {
+        and: ['en'], or: ['of'], unless: /tenzij/iu,
+        purpose: /(?<!\p{L})(?:voor)(?!\p{L})/iu,
+        obligation: /(?<!\p{L})(?:huur|rekening\p{L}*|hypotheek|lening|schulden?|creditcard|kosten|doel|spaarpot|spaargeld|noodfonds|vakantie|belasting\p{L}*)(?!\p{L})/iu,
+        reserved: /(?<!\p{L})(?:uit|van|gebruik\p{L}*)\s+(?:\S+\s+){0,3}?(?:huur|rekening\p{L}*|spaargeld|spaarpot|doel|noodfonds)(?!\p{L})/iu,
+        negated: /(?<!\p{L})(?:niet|geen|nooit|zonder)\s+(?:\S+\s+){0,1}?$/iu,
+        hypothetical: /(?<!\p{L})(?:als|wanneer|zodra|nadat|mits|tot)(?!\p{L})/iu,
+    },
+    tr: {
+        and: ['ve'], or: ['veya', 'ya da', 'yahut'], unless: /(?<!\p{L})meğer(?!\p{L})|olmadıkça/iu,
+        // Turkish puts the purpose after the noun: "kira için".
+        purpose: /(?<!\p{L})için(?!\p{L})/iu,
+        obligation: /(?<!\p{L})(?:kira\p{L}*|fatura\p{L}*|kredi\p{L}*|borc\p{L}*|borç\p{L}*|hedef\p{L}*|birikim\p{L}*|acil\p{L}*|tatil\p{L}*|vergi\p{L}*)(?!\p{L})/iu,
+        reserved: /(?:kira\p{L}*|fatura\p{L}*|birikim\p{L}*|hedef\p{L}*)\s*(?:paran\p{L}*\s+)?(?:\p{L}*dan|\p{L}*den|\p{L}*tan|\p{L}*ten)(?!\p{L})/iu,
+        negated: /(?<!\p{L})(?:değil|yok|olmadan)\s+(?:\S+\s+){0,1}?$/iu,
+        hypothetical: /\p{L}+(?:sa|se|san|sen|sanız|seniz)(?!\p{L})|(?<!\p{L})(?:eğer|sonra|kadar)(?!\p{L})/iu,
+    },
+    ar: {
+        and: ['و'], or: ['أو', 'او'], unless: /إلا إذا|الا اذا|ما لم/u,
+        purpose: /(?<!\p{L})(?:ل|لل|من أجل|لأجل)/u,
+        obligation: /(?:الإيجار|الايجار|إيجار|ايجار|فواتير|الفواتير|قرض|ديون|الدين|هدف|الهدف|مدخرات|المدخرات|الطوارئ|عطلة|ضرائب)/u,
+        reserved: /(?:من|استخدم)\s+(?:\S+\s+){0,3}?(?:الإيجار|الايجار|إيجار|فواتير|الفواتير|مدخرات|مدخراتك|المدخرات|الهدف|الطوارئ)/u,
+        negated: /(?<!\p{L})(?:لا|لم|لن|بدون|دون)\s+(?:\S+\s+){0,1}?$/u,
+        hypothetical: /(?<!\p{L})[وف]?(?:إذا|اذا|لو|إن|عندما|بعد|بمجرد|حتى|بشرط)/u,
+    },
+};
+
+/** Symbols and codes of currencies, to tell a wallet amount from a foreign one. */
+const CURRENCY_MARKS: [RegExp, string][] = [
+    [/£|\bgbp\b|\bpounds?\b|\bquid\b|\bsterling\b|libras?|livres?|sterline|pfund|pond/iu, 'GBP'],
+    [/€|\beur\b|\beuros?\b/iu, 'EUR'],
+    [/\$|\busd\b|\bdollars?\b|bucks/iu, 'USD'],
+    [/₦|\bngn\b|\bnaira\b/iu, 'NGN'],
+    [/₺|\btl\b|\btry\b|\blira\b|\bliralık\b/iu, 'TRY'],
+    [/\baed\b|\bdirhams?\b|درهم/iu, 'AED'],
+];
+
+/** The currency written next to an amount, or null when none is. */
+function currencyAt(sentence: string, a: AmountSpan): string | null {
+    const before = sentence.slice(Math.max(0, a.start - 4), a.start);
+    const after = sentence.slice(a.end, a.end + 10);
+    const near = (re: RegExp) => re.test(before) || new RegExp(`^\\s*(?:${re.source})`, re.flags).test(after);
+    for (const [re, code] of CURRENCY_MARKS) if (near(re)) return code;
+    return null;
+}
+
+const FUND_ENOUGH_TOLERANCE = 0.5;
+
+function splitWords(text: string, list: string[]): string[] {
+    if (list.length === 0) return [text];
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${list.join('|')})(?![\\p{L}\\p{N}])`, 'giu');
+    return text.split(re).filter(s => s.trim().length > 0);
+}
+
+/** One condition's typed reading, or 'other' when it states none the guard knows. */
+function readCondition(
+    seg: string, segStart: number, spans: AmountSpan[], facts: DecisionFacts, lang: GuardLanguage, markerAt: number | null,
+): Cond[] {
     const lex = LEXICONS[lang];
+    const cw = CLAIM_WORDS[lang];
     const yesIf = facts.verdict === 'yes_if';
-    const spans = conditionAmounts(sentence, facts, lang);
     const limit = facts.ceiling ?? null;
-    const impact = facts.impact ?? null;
-    const out: ConditionReading = { save: false, cheaperVersion: false, spendLess: false };
-    const priceFits = (v: number) => limit != null && limit > 0 && v <= limit + 0.5 && (impact == null || v >= impact * 0.2 - 0.5);
-    const perPeriodAt = (a: AmountSpan) => lex.perPeriod.test(sentence.slice(Math.max(0, a.start - 15), a.end + 25));
+    const wallet = String(facts.currency ?? '').toUpperCase();
+    const own = spans.filter(a => a.start >= segStart && a.end <= segStart + seg.length).map(a => ({ ...a, start: a.start - segStart, end: a.end - segStart }));
+    const perPeriodAt = (a: AmountSpan) => lex.perPeriod.test(seg.slice(Math.max(0, a.start - 15), a.end + 25));
+    const foreign = (a: AmountSpan) => {
+        const c = currencyAt(seg, a);
+        return c != null && wallet !== '' && c !== wallet;
+    };
+    const fits = (v: number) => limit != null && limit > 0 && v <= limit + 0.5;
+    const out: Cond[] = [];
 
-    // A cap reads only the amount attached to the cap word.
-    for (const m of sentence.matchAll(globalOf(lex.cap))) {
-        const capStart = m.index!;
-        const capEnd = capStart + m[0].length;
-        const amount = lex.capAmountBefore
-            ? [...spans].reverse().find(a => a.end <= capStart && capStart - a.end <= 12)
-            : spans.find(a => a.start >= capEnd && a.start - capEnd <= 6);
-        if (!amount) continue;
-        const phraseStart = Math.min(capStart, amount.start);
-        const clause = clauseAround(sentence, lex, phraseStart, Math.max(capEnd, amount.end));
-        const about = subjectOf(tokens(sentence.slice(clause.start, phraseStart)).reverse(), lex, facts.item);
-        if (about !== 'other' && !perPeriodAt(amount) && priceFits(amount.value)) out.cheaperVersion = true;
-        else out.spendLess = true;
-    }
+    if (own.some(foreign)) return [{ kind: 'bad', why: 'currency' }];
+    if (cw.reserved.test(seg)) return [{ kind: 'bad', why: 'reserved' }];
 
-    // "A cheaper one", "on sale": about the purchase, and any amount in its clause must fit.
-    for (const m of sentence.matchAll(globalOf(lex.cheaper))) {
-        const at = m.index!;
-        const after = at + m[0].length;
-        const clause = clauseAround(sentence, lex, at, after);
-        const ahead = subjectOf(tokens(sentence.slice(after, clause.end)).slice(0, 2), lex, facts.item);
-        const about = ahead ?? subjectOf(tokens(sentence.slice(clause.start, at)).reverse(), lex, facts.item);
-        if (about === 'other') {
-            out.spendLess = true;
-            continue;
-        }
-        const amount = spans.find(a => a.start >= clause.start && a.end <= clause.end);
-        if (amount ? priceFits(amount.value) : limit != null && limit > 0) out.cheaperVersion = true;
-    }
-
-    // Saving reads the amount attached to the saving verb, in its clause.
-    const save = lex.save.exec(sentence);
+    // Saving or finding money: for this purchase, hypothetical, enough to matter.
+    const save = lex.save.exec(seg);
+    let saveRange: [number, number] | null = null;
     if (save) {
         const at = save.index;
         const after = at + save[0].length;
-        const clause = clauseAround(sentence, lex, at, after);
-        const amount = spans.find(a => a.start >= at && a.end <= clause.end)
-            ?? [...spans].reverse().find(a => a.start >= clause.start && a.end <= at);
-        if (amount) {
-            // A weekly plan is the computed route; repairWeeklySaving checks its figure.
+        const clause = clauseAround(seg, lex, at, after);
+        const amount = own.find(a => a.start >= at && a.end <= clause.end) ?? [...own].reverse().find(a => a.start >= clause.start && a.end <= at);
+        saveRange = [Math.min(at, amount?.start ?? at), Math.max(after, amount?.end ?? after)];
+        // "Save £110 for rent", "put £110 into your jacket goal": what follows "for"/"into"
+        // decides who the money is for, including when the saving phrase itself ends in it.
+        const tail = seg.slice(at + 1);
+        const purposeAt = cw.purpose.exec(tail);
+        const purposeSubject = purposeAt ? subjectOf(tokens(tail.slice(purposeAt.index + purposeAt[0].length)).slice(0, 4), lex, facts.item) : null;
+        // Money for rent or a goal is not money for this, unless "for" names the purchase ("your jacket goal").
+        // German, Dutch, Turkish and Arabic can name the purpose before the verb ("110 € für
+        // die Miete sparst", "kira için biriktirirsen"), so they read the whole condition.
+        const scope = lang === 'de' || lang === 'nl' || lang === 'tr' || lang === 'ar' ? seg : seg.slice(at);
+        const itemIsObligation = !!facts.item && tokens(facts.item).some(w => cw.obligation.test(w));
+        const forObligation = purposeSubject !== 'purchase' && !itemIsObligation && cw.obligation.test(scope);
+        // Hypothetical only when a condition word comes before the saving verb ("if you save", not "you'll save, if...").
+        // Turkish marks it on the verb itself ("biriktirirsen"), so the marker may start where the verb does.
+        const hypothetical = markerAt != null && markerAt <= segStart + at;
+        if (cw.negated.test(seg.slice(0, at))) out.push({ kind: 'bad', why: 'negated_saving' });
+        else if (lex.saveOn?.test(seg.slice(after)) || lex.saveOnBefore?.test(seg.slice(clause.start, at))) out.push({ kind: 'cut' });
+        else if (purposeSubject === 'other' || forObligation) out.push({ kind: 'bad', why: 'other_purpose' });
+        else if (cw.existing?.test(seg) && !hypothetical) out.push(facts.user_claim ? { kind: 'claim' } : { kind: 'bad', why: 'existing_unverified' });
+        else if (!hypothetical) out.push(facts.user_claim ? { kind: 'claim' } : { kind: 'bad', why: 'asserted_saving' });
+        else if (!amount) out.push({ kind: 'fund', enough: true });
+        else if (perPeriodAt(amount)) out.push({ kind: 'fund', enough: true }); // the weekly plan; repairWeeklySaving checks its figure
+        else {
             const gap = facts.shortfall ?? (yesIf ? 0 : null);
-            if (perPeriodAt(amount) || (gap != null && round(amount.value) >= round(gap))) out.save = true;
-        } else if (lex.saveOn?.test(sentence.slice(after)) || lex.saveOnBefore?.test(sentence.slice(clause.start, at))) {
-            out.spendLess = true;
-        } else {
-            out.save = true;
+            out.push({ kind: 'fund', enough: gap != null && amount.value + FUND_ENOUGH_TOLERANCE >= gap });
         }
     }
-    return out;
+    const outsideSave = (a: AmountSpan) => !saveRange || a.end <= saveRange[0] || a.start >= saveRange[1];
+
+    // A price for the purchase: "one under £60", "a second-hand one for £20".
+    for (const m of seg.matchAll(globalOf(lex.cap))) {
+        const capStart = m.index!;
+        const capEnd = capStart + m[0].length;
+        const amount = lex.capAmountBefore
+            ? [...own].reverse().find(a => a.end <= capStart && capStart - a.end <= 12)
+            : own.find(a => a.start >= capEnd && a.start - capEnd <= 6);
+        if (!amount || !outsideSave(amount)) continue;
+        const phraseStart = Math.min(capStart, amount.start);
+        const clause = clauseAround(seg, lex, phraseStart, Math.max(capEnd, amount.end));
+        const about = subjectOf(tokens(seg.slice(clause.start, phraseStart)).reverse(), lex, facts.item);
+        if (about === 'other' || perPeriodAt(amount)) out.push({ kind: 'cut' });
+        else out.push({ kind: 'alt', enough: fits(amount.value) });
+    }
+    for (const m of seg.matchAll(globalOf(lex.cheaper))) {
+        const at = m.index!;
+        const after = at + m[0].length;
+        const clause = clauseAround(seg, lex, at, after);
+        const ahead = subjectOf(tokens(seg.slice(after, clause.end)).slice(0, 2), lex, facts.item);
+        const about = ahead ?? subjectOf(tokens(seg.slice(clause.start, at)).reverse(), lex, facts.item);
+        if (about === 'other') {
+            out.push({ kind: 'cut' });
+            continue;
+        }
+        const amount = own.find(a => a.start >= clause.start && a.end <= clause.end && outsideSave(a));
+        out.push({ kind: 'alt', enough: amount ? !perPeriodAt(amount) && fits(amount.value) : limit != null && limit > 0 });
+    }
+    // "Find one for £20" / "get it for £60": a price for a version of the purchase.
+    if (lang === 'en' && !out.some(c => c.kind === 'alt')) {
+        for (const a of own) {
+            if (!outsideSave(a)) continue;
+            const lead = seg.slice(0, a.start);
+            const m = /\b(?:find|found|get|grab|pick(?:ing)? up|buy|spot|score)\s+((?:\S+\s+){0,4}?)(?:for|at)\s*(?:only\s+|just\s+|about\s+|around\s+)?\S{0,3}$/iu.exec(lead);
+            if (!m) continue;
+            const about = subjectOf(tokens(m[1]).reverse(), lex, facts.item);
+            if (about === 'other') out.push({ kind: 'cut' });
+            else out.push({ kind: 'alt', enough: !perPeriodAt(a) && fits(a.value) });
+        }
+    }
+
+    // Waiting and payday: a yes_if route, on computed days only.
+    const waits = lang === 'en' ? /\bwait\b|\buntil\b|\btill\b/i.test(seg) || lex.payday.test(seg) : lex.payday.test(seg);
+    // A day is a waiting claim when the condition waits, or names nothing else ("Yes, on Friday").
+    // "Put £110 aside by Friday" is a saving with a deadline, not a claim about Friday.
+    if (lang === 'en' && (waits || out.length === 0)) {
+        const day = namesComputedDay(seg, [facts.wait_until, facts.next_money_date]);
+        if (day === false) out.push({ kind: 'bad', why: 'wrong_day' });
+        else if (day === true || waits) out.push({ kind: 'time', ok: true });
+    } else if (waits) out.push({ kind: 'time', ok: true });
+
+    if (lex.spendLess.test(seg)) out.push({ kind: 'cut' });
+    return out.length > 0 ? out : [{ kind: 'other' }];
+}
+
+/** Is this condition enough by itself for the computed decision? */
+function enough(c: Cond, facts: DecisionFacts): boolean {
+    const yesIf = facts.verdict === 'yes_if';
+    switch (c.kind) {
+        case 'fund': case 'alt': return c.enough;
+        case 'claim': return true;
+        case 'cut': return yesIf;
+        case 'time': return yesIf && c.ok;
+        default: return false;
+    }
 }
 
 /**
- * True when the condition in this approving sentence is one the computed facts
- * support (see the header). Unknown conditions are not supported.
+ * Read an approving sentence as a claim and check it against the facts (see
+ * the section header). A sentence that does not open with an approval, asks a
+ * question, quotes someone or negates the purchase is 'none'.
  */
-export function conditionSupported(sentence: string, facts: DecisionFacts, lang: GuardLanguage): boolean {
+export function assessApproval(sentence: string, facts: DecisionFacts, language: string | null | undefined): ClaimAssessment {
+    const lang = guardLanguage(language);
+    if (!lang) return { kind: 'none' };
     const lex = LEXICONS[lang];
-    const yesIf = facts.verdict === 'yes_if';
-    if (lang === 'en' && (/\bwait\b/i.test(sentence) || lex.payday.test(sentence))) {
-        // "Yes, if you wait until Friday": only the computed dates, and only for a yes_if.
-        const day = namesComputedDay(sentence, [facts.wait_until, facts.next_money_date]);
-        if (day === false) return false;
-        if (day === true && yesIf) return true;
+    const cw = CLAIM_WORDS[lang];
+    const first = sentence.trim();
+    if (!first || /[?¿؟"“”«»]/u.test(first)) return { kind: 'none' };
+    const opener = lex.approval.exec(first);
+    if (!opener) return { kind: 'none' };
+    if (lex.negation.test(first.replace(lex.reassurance, ' '))) return { kind: 'none' };
+    if (cw.unless.test(first)) return { kind: 'unsupported', why: 'unless' };
+
+    const spans = conditionAmounts(first, facts, lang);
+    const body = first.slice(opener.index + opener[0].length);
+    const bodyStart = opener.index + opener[0].length;
+    const hypoAt = cw.hypothetical.exec(body);
+    // Alternatives first, then the joint conditions inside each one.
+    let cursor = 0;
+    const groups: Cond[][] = [];
+    for (const alt of splitWords(body, cw.or)) {
+        const altStart = body.indexOf(alt, cursor);
+        cursor = altStart + alt.length;
+        const conds: Cond[] = [];
+        let inner = 0;
+        for (const part of splitWords(alt, cw.and)) {
+            const partStart = alt.indexOf(part, inner);
+            inner = partStart + part.length;
+            const absolute = bodyStart + altStart + partStart;
+            // Hypothetical when a condition word comes before this part ("if you save £110 and ...").
+            conds.push(...readCondition(part, absolute, spans, facts, lang, hypoAt ? bodyStart + hypoAt.index : null));
+        }
+        groups.push(conds);
     }
-    const read = readConditions(sentence, facts, lang);
-    if (read.save || read.cheaperVersion) return true;
-    if (!yesIf) return false;
-    if (read.spendLess || lex.spendLess.test(sentence) || lex.payday.test(sentence)) return true;
-    if (lang === 'en') return namesComputedDay(sentence, [facts.wait_until, facts.next_money_date]) === true;
-    return false;
+    let anyAlternative = false;
+    for (const conds of groups) {
+        const bad = conds.find((c): c is { kind: 'bad'; why: string } => c.kind === 'bad');
+        if (bad) return { kind: 'unsupported', why: bad.why };
+        const sufficient = conds.filter(c => enough(c, facts));
+        if (sufficient.length === 0) {
+            const known = conds.filter(c => c.kind !== 'other');
+            return { kind: 'unsupported', why: known.length === 0 ? 'no_condition' : 'not_enough' };
+        }
+        if (sufficient.every(c => c.kind === 'alt')) anyAlternative = true;
+    }
+    return anyAlternative ? { kind: 'alternative' } : { kind: 'route' };
+}
+
+/** True when the condition in this approving sentence is one the computed facts support. */
+export function conditionSupported(sentence: string, facts: DecisionFacts, lang: GuardLanguage): boolean {
+    const a = assessApproval(sentence, facts, lang);
+    return a.kind === 'route' || a.kind === 'alternative';
 }
 
 /**
  * 'repair' when the reply's first sentence approves a purchase the check did
  * not approve: a plain approval, or one whose condition the facts do not
- * support. null when the decision is a go, the opener is not an approval, the
- * purchase is negated, or the condition holds.
+ * support. null when the decision is a go or the opener is fine.
  */
 export function approvalConflict(text: string, tag: 'go' | 'wait' | 'skip', facts: DecisionFacts, language: string | null | undefined): 'repair' | null {
     if (tag === 'go') return null;
-    const lang = guardLanguage(language);
-    if (!lang) return null;
-    const lex = LEXICONS[lang];
-    const first = firstSentence(text);
-    if (!first || /[?¿؟"“”«»]/u.test(first)) return null;
-    if (!lex.approval.test(first)) return null;
-    if (lex.negation.test(first.replace(lex.reassurance, ' '))) return null;
-    if (!lex.condition.test(first) && !lex.cap.test(first) && !lex.cheaper.test(first)) return 'repair';
-    return conditionSupported(first, facts, lang) ? null : 'repair';
+    return assessApproval(firstSentence(text), facts, language).kind === 'unsupported' ? 'repair' : null;
+}
+
+// ── Composing the reply around the computed decision ────────────────────────
+//
+// The decision is the check's; the explanation is the model's. When the opener
+// approves on something the facts do not support, the computed decision
+// sentence replaces it, and the model's later sentences stay when they make no
+// money claim of their own (no figure, no approval or "it fits", no pointer back
+// to the condition that was removed). That keeps the warmth and the joke
+// without keeping a sentence that was written for the wrong answer. Other
+// languages keep only the computed sentence: their remainder cannot be read.
+
+/** An English approval strong enough to matter mid-reply ("Honestly, just buy it."). */
+const EN_STRONG_APPROVAL = /^[\s\p{P}\p{S}]*(?:(?:honestly|so|just|really|seriously|look|ok(?:ay)?|yes|yeah|sure)[,!]?\s+)*(?:go (?:ahead|for it)|buy it|get it|grab it|treat yourself|you can (?:afford|have|buy|get) it|it(?:['’]s| is) (?:fine|affordable|ok(?:ay)?)|that(?:['’]s| is) (?:fine|affordable))(?![\p{L}])/iu;
+const EN_UNSAFE_REMAINDER = /[\d£$€₦₺]|\b(?:enjoy|treat yourself|deserve|splurge|worth (?:it|every)|go (?:ahead|for it)|grab it|buy it|get it|afford(?:able)?|fits?|fitting|plenty|loads of|room for|no problem|within (?:your )?(?:budget|limit)|easily|comfortably|covered|sorted|yes)\b|^\s*(?:that way|this way|then|doing (?:that|this)|after that|once you|with that|so|and|but|plus|also)\b|\b(?:that|this|the) (?:saving|plan|way|money|amount|deal|condition)\b|\bif you\b/i;
+const MAX_KEPT_SENTENCES = 2;
+
+const sentencesOf = (text: string): string[] => text.trim().split(/(?<=[.!?؟])\s+/u).filter(Boolean);
+
+/** The model's sentences after its opener that are safe beside the computed decision (English only). */
+export function safeExplanation(text: string, language: string | null | undefined): string[] {
+    if (guardLanguage(language) !== 'en') return [];
+    return sentencesOf(text).slice(1).filter(s => !EN_UNSAFE_REMAINDER.test(s) && !EN_STRONG_APPROVAL.test(s)).slice(0, MAX_KEPT_SENTENCES);
+}
+
+export type DecisionPath = 'normal' | 'verdict_prose_repair' | 'verdict_tag_repair' | 'verdict_alternative_lead';
+
+export interface DecisionComposition {
+    text: string;
+    path: DecisionPath;
+    /** Later sentences dropped because they approved on nothing the facts support. */
+    droppedApprovals: number;
+    /** Why the opener was repaired, for telemetry. */
+    why: string | null;
+}
+
+/**
+ * The reply for a non-go decision: the model's words where they agree with the
+ * check, the computed decision where they do not. `decision` is the computed
+ * sentence (purchaseVerdictSentence). `tagConflict` is the translated-reply
+ * signal that the model wrote for another decision.
+ */
+export function composeDecisionReply(
+    text: string, facts: DecisionFacts, language: string | null | undefined, decision: string, opts: { tagConflict?: boolean } = {},
+): DecisionComposition {
+    const opener = assessApproval(firstSentence(text), facts, language);
+    // Under a yes_if the badge already says "yes, on a condition", so a cheaper version is one
+    // more such condition. Under a not-yet a bare "Yes" would contradict the badge.
+    if (opener.kind === 'alternative' && facts.verdict === 'not_yet') {
+        const lead = firstSentence(decision);
+        return { text: text.includes(lead) ? text : `${lead} ${text.trim()}`, path: 'verdict_alternative_lead', droppedApprovals: 0, why: null };
+    }
+    if (opener.kind === 'unsupported' || (opts.tagConflict && opener.kind === 'none')) {
+        const kept = opts.tagConflict ? [] : safeExplanation(text, language);
+        return {
+            text: [decision.trim(), ...kept].join(' '),
+            path: opts.tagConflict ? 'verdict_tag_repair' : 'verdict_prose_repair',
+            droppedApprovals: 0,
+            why: opener.kind === 'unsupported' ? opener.why : 'tag',
+        };
+    }
+    // The opener agrees; a later "Honestly, just buy it." must not undo it (English).
+    if (guardLanguage(language) !== 'en') return { text, path: 'normal', droppedApprovals: 0, why: null };
+    const sentences = sentencesOf(text);
+    // Read a mid-reply approval as an opener: fillers off, then "Yes, ..." so the claim reader sees it.
+    const asOpener = (s: string) => `Yes, ${s.replace(/^(?:[\s\p{P}]*(?:honestly|so|just|really|seriously|look|ok(?:ay)?|yes|yeah|sure)[,!]?\s+)+/iu, '')}`;
+    const kept = sentences.filter((s, i) => i === 0 || !EN_STRONG_APPROVAL.test(s) || assessApproval(asOpener(s), facts, 'en').kind !== 'unsupported');
+    const dropped = sentences.length - kept.length;
+    return { text: dropped > 0 ? kept.join(' ') : text, path: 'normal', droppedApprovals: dropped, why: null };
 }
 
 // ── Weekly saving figures (audit 28 Oct, live run-1) ────────────────────────

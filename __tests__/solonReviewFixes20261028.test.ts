@@ -28,6 +28,17 @@ function turn(userMessage: string, over: Partial<AtlasTurnInput> = {}): AtlasTur
     } as AtlasTurnInput;
 }
 const translated = (lang: string, name: string) => ({ replyLanguage: lang, languageDirective: `\nReply only in ${name}.` });
+// A route quoted in euros, lira or dirhams is only the user's money in a wallet of that
+// currency (second review, 28 Oct), so each language's routes are checked in its own wallet.
+const WALLETS: Record<string, [string, string]> = { es: ['EUR', '€'], fr: ['EUR', '€'], de: ['EUR', '€'], it: ['EUR', '€'], nl: ['EUR', '€'], tr: ['TRY', '₺'], ar: ['AED', 'AED '] };
+function walletTurn(lang: string, name: string): AtlasTurnInput {
+    const [code, sym] = WALLETS[lang];
+    const ctx = JSON.stringify({
+        currency: code, current_date: 'Wednesday, 28 October 2026', wallet_balance: `${sym}100.00`, true_safe_to_spend: `${sym}90.00`,
+        safe_to_spend_today: `${sym}10.00`, daily_allowance: `${sym}10.00`, monthly_income: `${sym}1500.00`, cashflow: { cycle_days_remaining: 7 },
+    });
+    return turn(`Can I buy a ${sym}180 jacket today?`, { ...translated(lang, name), contextJSON: ctx, currencyCode: code, currencySymbol: sym.trim() });
+}
 
 function finalize(text: string, input: AtlasTurnInput, tag: string | null = 'go') {
     const r = finalizeAtlasResponse({ path: 'json', text: JSON.stringify({ type: 'chat', text_reply: text, verdict: tag, action_proposal: null }) }, input);
@@ -60,8 +71,6 @@ describe('review finding 1: a condition must match the computed facts', () => {
     it.each([
         ['Yes, once you have found the other £110.'],
         ['Yes, if you can put £20 a week aside, in about nine weeks.'],
-        ['Go ahead, but only up to £70, so a cheaper one.'],
-        ['Yes, if you find a cheaper one.'],
         ['Not yet: that is £110 more than you can spend before payday.'],
         ['Absolutely not, that is most of your month.'],
         ['Ha, I love the jacket. Not this week, though.'],
@@ -69,6 +78,18 @@ describe('review finding 1: a condition must match the computed facts', () => {
         const r = finalize(text, jacket);
         expect(r.path).toBe('normal');
         expect(r.env.text_reply).toBe(text);
+        expect(r.env.verdict).toBe('skip');
+    });
+
+    // A cheaper version is a real option; the computed decision for the £180 one leads.
+    it.each([
+        ['Go ahead, but only up to £70, so a cheaper one.'],
+        ['Yes, if you find a cheaper one.'],
+    ])('keeps "%s" under a not-yet behind the computed decision', (text) => {
+        const r = finalize(text, jacket);
+        expect(r.path).toBe('verdict_alternative_lead');
+        expect(r.env.text_reply).toMatch(/^Not yet: that's £110 more/);
+        expect(r.env.text_reply.endsWith(text)).toBe(true);
         expect(r.env.verdict).toBe('skip');
     });
 
@@ -98,7 +119,7 @@ describe('review finding 1: a condition must match the computed facts', () => {
         ['tr', 'Turkish', 'Evet, haftada 20 TL biriktirirsen.'],
         ['ar', 'Arabic', 'نعم، إذا وفرت 110 درهم أولاً.'],
     ])('%s: keeps a refusal or a supported route', (lang, name, text) => {
-        const r = finalize(text, turn('Can I buy a £180 jacket today?', translated(lang, name)), 'skip');
+        const r = finalize(text, walletTurn(lang, name), 'skip');
         expect(r.path).toBe('normal');
         expect(r.env.text_reply).toBe(text);
     });
