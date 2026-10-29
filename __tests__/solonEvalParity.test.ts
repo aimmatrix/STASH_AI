@@ -100,11 +100,29 @@ describe('the evaluation runs a turn with the production call plan', () => {
         expect(r.source).toBe('regenerated');
     });
 
-    it('stops at the call cap instead of spending past it', async () => {
+    it('stops at the call cap instead of spending past it, and says so', async () => {
         const r = await productionSolonTurn(modules, input('hey'), { apiKey: 'k', fetch: (async () => ok('{}')) as typeof fetch, maxCalls: { left: 0 } });
         expect(r.attempts[0]!.status).toBe('aborted');
         expect(r.source).toBe('error');
+        expect(r.budgetAborted).toBe(true);
     });
+
+    it('a model that never answers hits the production deadline, counted from the request start', async () => {
+        // A request that only ends when the attempt aborts it, as a hung socket does.
+        const hang = ((_url: unknown, init: any) => new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+        })) as typeof fetch;
+        // 14 s of the 15 s voice budget already spent before the model call: one 2 s attempt
+        // (MIN_RETRY_MS), and no time left for the fallback model.
+        const r = await productionSolonTurn(modules, input('hey', { voiceCall: true }), { apiKey: 'k', fetch: hang, maxCalls: { left: 5 }, preCallMs: 14_000 });
+        expect(timeouts[0]).toBe(2_000 + ABORT_GRACE_MS);
+        expect(r.attempts.map(a => a.status)).toEqual(['timeout']);
+        expect(r.timedOut).toBe(true);
+        expect(r.error).toBe('timeout');
+        expect(r.source).toBe('error');
+        expect(r.ms).toBeGreaterThanOrEqual(1_900);
+        expect(r.ms).toBeLessThan(5_000);
+    }, 10_000);
 });
 
 describe('the proxy and the runner build the call from the same plan', () => {

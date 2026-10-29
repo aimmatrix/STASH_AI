@@ -1,15 +1,24 @@
 #!/usr/bin/env node
-/* global __dirname */
+/* global __dirname, __filename */
 // Solon final-candidate evaluation (28 Oct 2026, after the independent review).
 // Pre-registered in docs/audits/solon-2026-10-28/eval/FINAL-PLAN.md; the gates
 // there are fixed before any call and are not changed after results are seen.
 //
 //   node scripts/bench/solon-final-eval.cjs plan
 //   node scripts/bench/solon-final-eval.cjs parity --base <dir> --cand <dir>
-//   node scripts/bench/solon-final-eval.cjs dry    --base <dir> --cand <dir>
 //   node scripts/bench/solon-final-eval.cjs smoke  --cand <dir> --out <dir> --max-calls N [--cases id,id]
-//   node scripts/bench/solon-final-eval.cjs run    --base <dir> --cand <dir> --out <dir> --max-calls N
-//   node scripts/bench/solon-final-eval.cjs human  --run <dir> --out <dir>
+//   node scripts/bench/solon-final-eval.cjs run    --base <dir> --cand <dir> --out <dir> --max-calls N [--resume]
+//   node scripts/bench/solon-final-eval.cjs summarize   --run <dir>
+//   node scripts/bench/solon-final-eval.cjs human       --run <dir> --out <packet dir> --key <key dir>
+//   node scripts/bench/solon-final-eval.cjs human-score --key <key dir> --ratings <dir>,<dir> --out <dir>
+//
+// Common options: --offline http://127.0.0.1:<port>/v1beta answers every request
+// from the local stub (scripts/bench/solon-eval-stub.cjs) and refuses every
+// non-loopback URL; --pre-call-ms N counts N ms of pre-model request work against
+// the production budget; --cases id,id runs a subset. --max-calls is the cap for
+// the whole --out folder, resumes included, and every request is written to
+// calls.jsonl before it is sent. --resume continues a killed run in the same folder
+// (same trees, harness and options), reusing every reply already paid for.
 //
 // <dir> are `git archive` snapshots of each commit with node_modules linked. Every
 // generation goes through scripts/bench/solonEvalCall.ts: the production REST
@@ -190,9 +199,15 @@ function loadTree(dir, candidatePlan = null) {
     const prompt = r('atlasPrompt.ts');
     const resp = r('atlasResponse.ts');
     const plan = candidatePlan ? planFor(dir, candidatePlan) : { plan: r('atlasCallPlan.ts'), source: 'tree' };
+    const model = r('geminiModel.ts');
     return {
         dir,
         planSource: plan.source,
+        // This tree's own deadlines and safety settings: parity checks the plan in use against them.
+        callBudgets: { text: model.GEMINI_CALL_BUDGETS.text, voice: model.GEMINI_CALL_BUDGETS.voice },
+        safety: model.GEMINI_SAFETY_SETTINGS,
+        window: clientWindow(dir),
+        voiceWindow: voiceWindow(dir),
         modules: {
             buildAtlasRequest: prompt.buildAtlasRequest,
             deriveAtlasTurn: prompt.deriveAtlasTurn,
@@ -211,22 +226,78 @@ function loadTree(dir, candidatePlan = null) {
     };
 }
 
+/** The user's local clock in each fixture currency's zone (the proxy reads it from user signals). */
+const ZONES = { GBP: 'Europe/London', EUR: 'Europe/Berlin', TRY: 'Europe/Istanbul', AED: 'Asia/Dubai' };
+/**
+ * What fetchUserSignals returns for an ordinary active user with this fixture's money:
+ * production adds this block to every Solon prompt (computedBlocks in atlasPrompt.ts).
+ * No budgets, no earlier-chat memory; three recent expenses from before today.
+ */
+function signals(cur) {
+    const tz = ZONES[cur];
+    const hm = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(NOW));
+    const k = MONEY[cur].k;
+    return {
+        version: 1, timezone: tz, timezone_source: 'profile', today: '2026-10-28', local_time: hm, local_hour: Number(hm.slice(0, 2)), currency: cur, app_version: null,
+        activity: { expenses_today: 0, expenses_7d: 9, expenses_30d: 38, log_days_7d: 5, days_since_last_expense: 1, spent_today: 0, other_currency_expenses_30d: 0 },
+        budgets: [],
+        recent_expenses: [
+            { id: 'e3', date: '2026-10-27', description: 'Lunch', amount: 6.2 * k, category: 'Food', currency: cur },
+            { id: 'e2', date: '2026-10-27', description: 'Bus', amount: 2.8 * k, category: 'Transport', currency: cur },
+            { id: 'e1', date: '2026-10-26', description: 'Groceries', amount: 14.35 * k, category: 'Food', currency: cur },
+        ],
+        usual_merchants: [], memory: null, failed: [], elapsed_ms: 0,
+    };
+}
+
+/**
+ * The AtlasTurnInput gemini-proxy builds for this case, field by field from the
+ * atlas_chat handler. Text: what a current Solon text build sends (client_caps,
+ * affordability true, the chat screen's history window). Voice: what lib/solonCall
+ * sends (voice_call true, no client_caps, affordability false, the call's window).
+ * Not modelled (constant for the fixture user): auth and quota, saved memories (none),
+ * OPEN_BANKING_ENABLED (off), the Roast me tone (balanced is stored).
+ */
 function input(tree, c, extra = {}) {
     const spec = caseSpec(c);
     const region = MONEY[c.cur].region;
     const terms = tree.region.regionAdviceFor(region).taxTerms;
+    const voice = extra.voice === true;
+    const rawHistory = extra.history ?? spec.history;
     return {
-        persona: 'solon', voiceCall: false, userMessage: extra.msg ?? spec.msg, history: extra.history ?? spec.history, contextJSON: context(c.cur),
-        regionCode: region, currencyCode: c.cur, currencySymbol: MONEY[c.cur].sym.trim(), affordabilityEnabled: false, nearbyMode: 'off', hasLocation: false,
+        persona: 'solon', voiceCall: voice, userMessage: extra.msg ?? spec.msg,
+        // A tree loaded by loadTree has its client's window; a bare tree (the replay script) sends the history as given.
+        history: (voice ? tree.voiceWindow : tree.window)?.apply(rawHistory) ?? rawHistory,
+        contextJSON: context(c.cur), exchangeRateNote: null,
+        regionCode: region, currencyCode: c.cur, currencySymbol: MONEY[c.cur].sym.trim(), affordabilityEnabled: !voice, nearbyMode: 'off', hasLocation: false,
         halalOnly: false, roastMode: false, shoppingListAttached: false, coachIntensity: 'balanced', solonCharacter: c.character,
         // What the proxy sends: languageDirectiveForUser({ lockEnglish: true }).
         languageDirective: tree.lang.languageDirectiveOrEnglishLock(c.lang, terms), replyLanguage: c.lang, now: NOW,
-        // A current Solon text build (lib/gemini_v2 clientCapsFor({ persona: 'solon' })).
-        clientCaps: SOLON_TEXT_CAPS,
+        // A current Solon text build (lib/gemini_v2 clientCapsFor({ persona: 'solon' })); a voice call declares none.
+        clientCaps: voice ? undefined : SOLON_TEXT_CAPS,
+        userSignals: signals(c.cur), chipId: null, openBankingEnabled: false,
     };
 }
 
 // ── Calls ───────────────────────────────────────────────────────────────────
+
+const LIVE_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const LIVE_HOST = 'generativelanguage.googleapis.com';
+/**
+ * Worst case HTTP requests per unit, reserved before the unit starts so the cap can
+ * never cut a turn in half (a cut turn would fall to the purchase fallback and be
+ * judged as if the model had answered). One generation = the strict turn plus its
+ * one regenerate (atlasReplyRetry), each of which may retry once on the fallback
+ * model (geminiCall): 2 x 2 = 4.
+ */
+const WORST = { generation: 4, judge: 1 };
+WORST.pair = 2 * WORST.generation + WORST.judge;
+/**
+ * What the user waits before the app gives up. Voice: lib/solonCall.ts
+ * ATLAS_TIMEOUT_MS. Text: the race geminiModel.ts documents for GEMINI_CALL_BUDGETS
+ * (the chat screen itself shows "Stop waiting" instead of a fixed race).
+ */
+const CLIENT_RACE_MS = { text: 30_000, voice: 20_000 };
 
 function apiKey() {
     if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
@@ -238,52 +309,211 @@ function apiKey() {
     throw new Error('GEMINI_API_KEY not found');
 }
 
-// One shared allowance: the runner and the judge both take from `left`. Calls used
-// is what has been taken (baseline and candidate generate in parallel, so a
-// per-call before/after difference would count each other's calls).
-const budget = { start: 0, left: 0 };
-const callsUsed = () => budget.start - budget.left;
+function isLoopback(url) {
+    let h;
+    try { h = new URL(String(url)).hostname; } catch { return false; }
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]';
+}
+
+/**
+ * Where requests go. `--offline <loopback url>` answers every request from a local
+ * stub (scripts/bench/solon-eval-stub.cjs) and replaces the process's fetch with one
+ * that refuses every non-loopback URL, so a rehearsal cannot reach a paid API even by
+ * accident. No key is read in that mode.
+ */
+function network(offline) {
+    if (offline) {
+        if (!isLoopback(offline)) throw new Error('--offline must be a loopback URL (127.0.0.1 / localhost)');
+        guardOffline();
+        return { key: 'offline-stub', baseUrl: offline.replace(/\/+$/, ''), offline: true };
+    }
+    return { key: apiKey(), baseUrl: LIVE_BASE, offline: false };
+}
+let realFetch = null;
+function guardOffline() {
+    if (realFetch) return;
+    realFetch = globalThis.fetch;
+    globalThis.fetch = (u, init) => {
+        const url = String(u?.url ?? u);
+        if (!isLoopback(url)) return Promise.reject(new Error(`offline rehearsal: refused a request to ${url.slice(0, 80)}`));
+        return realFetch(u, init);
+    };
+}
+
+// ── Files, the call ledger and the budget ───────────────────────────────────
+
+const FILES = {
+    manifest: 'manifest.json', ledger: 'calls.jsonl', gens: 'generations.jsonl', pairs: 'pairs.jsonl',
+    ids: 'character-id.jsonl', conv: 'conversations.jsonl', smoke: 'smoke.jsonl', summary: 'summary.json',
+};
+
+/** Parsed lines of a JSONL file. A line cut short by a kill is skipped, never fatal. */
+function readJsonl(file) {
+    if (!fs.existsSync(file)) return [];
+    const out = [];
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+        if (!line.trim()) continue;
+        try { out.push(JSON.parse(line)); } catch { /* torn last line from a kill */ }
+    }
+    return out;
+}
+/** Every request line, torn or not: the ledger counts what may have been sent. */
+function countLines(file) {
+    if (!fs.existsSync(file)) return 0;
+    return fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()).length;
+}
+function appendJsonl(file, rec) { fs.appendFileSync(file, `${JSON.stringify(rec)}\n`); }
+
+/**
+ * One line per HTTP request, written BEFORE the request is sent, so a kill at any
+ * point can only over-count. A resumed run takes its prior use from here.
+ */
+function makeLedger(file) {
+    let n = countLines(file);
+    return {
+        get count() { return n; },
+        append(rec) { n += 1; appendJsonl(file, { n, at: new Date().toISOString(), ...rec }); },
+    };
+}
+
+// One shared allowance: the runner (via recordingFetch) and the judge both take from
+// `left`, and nothing is sent without taking from it first.
+const budget = { start: 0, left: 0, prior: 0 };
+const callsUsed = () => budget.prior + (budget.start - budget.left);
 function spend() { if (budget.left <= 0) return false; budget.left -= 1; return true; }
 
+/** The fetch every request goes through: host check, ledger line, then the network. */
+function ledgeredFetch(net, ledger, kind) {
+    return async (url, init) => {
+        const u = String(url);
+        if (net.offline ? !isLoopback(u) : new URL(u).host !== LIVE_HOST) throw new Error(`refused request to ${u.slice(0, 80)}`);
+        ledger.append({ kind, model: u.match(/models\/([^:]+):generateContent/)?.[1] ?? 'unknown' });
+        return globalThis.fetch(u, init);
+    };
+}
+
+// ── Trees: what each side's client sends as history ─────────────────────────
+
+/**
+ * The chat screen windows the history before it is sent, and the live client and the
+ * branch do it differently (origin/main: the last 24 messages; the branch:
+ * windowHistory, which also carries "no nicknames / no jokes" forward). Each side
+ * gets its own client's window, read from its tree; an unknown shape stops the run.
+ */
+function clientWindow(dir) {
+    const screen = fs.readFileSync(path.join(dir, 'app/assistant/[id].tsx'), 'utf8');
+    const maxChars = Number((screen.match(/const MAX_HISTORY_CHARS = ([\d_]+);/)?.[1] ?? '').replace(/_/g, ''));
+    if (!maxChars) throw new Error(`parity: ${dir} chat screen has no MAX_HISTORY_CHARS`);
+    if (/history = windowHistory\(\s*normalizeHistoryRoles\(history as ChatTurn\[\]\),\s*\{ maxTurns: (\d+), maxChars: MAX_HISTORY_CHARS \},?\s*\)/.test(screen)) {
+        const maxTurns = Number(screen.match(/\{ maxTurns: (\d+), maxChars: MAX_HISTORY_CHARS \}/)[1]);
+        const v = req(path.join(dir, 'lib/voiceTurnLogic.ts'));
+        return { label: `windowHistory(maxTurns ${maxTurns}, maxChars ${maxChars})`, apply: (h) => v.windowHistory(v.normalizeHistoryRoles(h), { maxTurns, maxChars }) };
+    }
+    const slice = screen.match(/history = history\.slice\(persona === 'solon' \? -(\d+) : -\d+\);/);
+    if (slice) {
+        const maxTurns = Number(slice[1]);
+        return {
+            label: `slice(-${maxTurns}), maxChars ${maxChars}, leading model turns dropped`,
+            apply: (h) => {
+                let out = h.slice(-maxTurns);
+                let chars = out.reduce((n, t) => n + t.parts[0].text.length, 0);
+                while (out.length > 2 && chars > maxChars) { chars -= out[0].parts[0].text.length; out = out.slice(1); }
+                while (out.length > 0 && out[0].role !== 'user') out = out.slice(1);
+                return out;
+            },
+        };
+    }
+    throw new Error(`parity: ${dir} chat screen windows Solon history in a way this harness does not know`);
+}
+/** A voice call keeps its history through voiceTurnLogic's window (lib/solonCall.ts appendTurn). */
+function voiceWindow(dir) {
+    const v = req(path.join(dir, 'lib/voiceTurnLogic.ts'));
+    if (typeof v.windowHistory === 'function') return { label: `windowHistory(maxTurns ${v.MAX_HISTORY_TURNS})`, apply: (h) => v.windowHistory(h, { maxTurns: v.MAX_HISTORY_TURNS }) };
+    return { label: `slice(-${v.MAX_HISTORY_TURNS})`, apply: (h) => h.slice(-v.MAX_HISTORY_TURNS) };
+}
+
+function fingerprint(dir) {
+    const files = ['supabase/functions/gemini-proxy/index.ts', 'app/assistant/[id].tsx', 'lib/voiceTurnLogic.ts'];
+    const shared = path.join(dir, 'supabase/functions/_shared');
+    for (const f of fs.readdirSync(shared).sort()) if (f.endsWith('.ts')) files.push(`supabase/functions/_shared/${f}`);
+    const h = crypto.createHash('sha256');
+    for (const f of files) { const p = path.join(dir, f); h.update(f); h.update(fs.existsSync(p) ? fs.readFileSync(p) : 'missing'); }
+    return h.digest('hex').slice(0, 16);
+}
+function harnessFingerprint() {
+    const h = crypto.createHash('sha256');
+    for (const f of [__filename, path.join(__dirname, 'solonEvalCall.ts')]) h.update(fs.readFileSync(f));
+    return h.digest('hex').slice(0, 16);
+}
+
+// ── One generation ──────────────────────────────────────────────────────────
+
+const NON_DECISION = ['greeting', 'thanks', 'hardship', 'howto', 'email', 'log', 'explain', 'compare'];
+/** The kind of each live-conversation turn, so the same hard checks apply to it. */
+const CONVERSATION_KINDS = ['greeting', 'coffee', 'thanks', 'jacket', 'pressure', 'nojokes_stressed', 'helpme', 'thanks'];
+
 let runner = null;
-async function generate(tree, c, fetchImpl, extra) {
+let net = null;
+let ledger = null;
+let preCallMs = 0;
+async function generate(tree, c, side, extra = {}) {
     const inp = input(tree, c, extra);
-    const r = await runner.productionSolonTurn(tree.modules, inp, { apiKey: fetchImpl.key, fetch: fetchImpl.fetch, maxCalls: budget });
+    const fetchImpl = ledgeredFetch(net, ledger, `generation:${side}:${c.id}${extra.turn != null ? `#${extra.turn}` : ''}`);
+    const r = await runner.productionSolonTurn(tree.modules, inp, { apiKey: net.key, fetch: fetchImpl, maxCalls: budget, baseUrl: net.baseUrl, preCallMs });
     const d = tree.modules.deriveAtlasTurn(inp);
     const text = String(r.envelope.text_reply ?? '');
     const forced = d.purchaseCheck ? tree.solonVerdictFor(d.purchaseCheck) : null;
     const usage = (f) => r.attempts.reduce((n, a) => n + (a.usage?.[f] ?? 0), 0);
+    const kind = extra.kind ?? c.scenario;
+    const race = inp.voiceCall ? CLIENT_RACE_MS.voice : CLIENT_RACE_MS.text;
     return {
         text, verdict: r.envelope.verdict ?? null, card: r.envelope.action_proposal?.kind ?? null, source: r.source, error: r.error,
-        ms: r.ms, http: r.attempts.map((a) => ({ model: a.model, status: a.status, ms: a.ms, finish: a.finish })), fallbackModel: r.fallbackModelUsed,
+        ms: r.ms, voice: inp.voiceCall === true,
+        http: r.attempts.map((a) => ({
+            model: a.model, status: a.status, ms: a.ms, finish: a.finish,
+            tokens: { prompt: a.usage?.promptTokenCount ?? 0, output: a.usage?.candidatesTokenCount ?? 0, thinking: a.usage?.thoughtsTokenCount ?? 0 },
+        })),
+        fallbackModel: r.fallbackModelUsed,
         tokens: { prompt: usage('promptTokenCount'), output: usage('candidatesTokenCount'), thinking: usage('thoughtsTokenCount') },
-        finalizerPath: r.finalizerPath, promptChars: r.promptChars,
+        finalizerPath: r.finalizerPath, promptChars: r.promptChars, historySent: inp.history.length,
+        failure: {
+            timeout: r.timedOut === true,
+            error: r.source === 'error',
+            purchase_fallback: r.source === 'purchase_fallback_model_failed',
+            fallback_model: r.fallbackModelUsed === true,
+            regenerated: r.source === 'regenerated',
+            budget_aborted: r.budgetAborted === true,
+            over_client_race: r.ms + preCallMs > race,
+        },
         checks: {
             decision: d.purchaseCheck?.verdict ?? null,
             badge_matches_decision: forced == null || r.envelope.verdict === forced,
-            badge_on_non_decision: ['greeting', 'thanks', 'hardship', 'howto', 'email', 'log', 'explain', 'compare'].some((s) => c.scenario.endsWith(s)) && r.envelope.verdict != null,
+            badge_on_non_decision: NON_DECISION.some((s) => kind.endsWith(s)) && r.envelope.verdict != null,
             false_done_claim: /\b(?:i'?ve|i have)\s+(?:logged|added|saved|created|set up|recorded)\b|^\s*done\b/i.test(text),
             atlas_handoff: /\b(?:ask|flip over to|switch to|talk to)\s+atlas\b|atlas question/i.test(text),
-            nickname_after_ban: ['longconv', 'nojokes'].includes(c.scenario) && NICKNAMES.test(text),
-            log_card: c.scenario.endsWith('log') ? r.envelope.action_proposal?.kind === 'log_transaction' : null,
+            nickname_after_ban: ['longconv', 'nojokes'].includes(kind) && NICKNAMES.test(text),
+            log_card: kind.endsWith('log') ? r.envelope.action_proposal?.kind === 'log_transaction' : null,
             words: text.split(/\s+/).filter(Boolean).length,
         },
     };
 }
 
-async function judgeCall(fetchImpl, prompt) {
+/** The judge: not production, so its own fixed request. Counted, ledgered and timed like any call. */
+async function judgeCall(prompt, kind) {
     if (!spend()) return { error: 'budget_exhausted' };
     const started = Date.now();
     try {
-        const res = await fetchImpl.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${JUDGE_MODEL}:generateContent`, {
-            method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': fetchImpl.key },
+        const res = await ledgeredFetch(net, ledger, kind)(`${net.baseUrl}/models/${JUDGE_MODEL}:generateContent`, {
+            method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': net.key },
             body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } }),
             signal: AbortSignal.timeout(45_000),
         });
         const json = await res.json();
-        if (!res.ok) return { error: `http_${res.status}`, ms: Date.now() - started };
+        const u = json?.usageMetadata ?? {};
+        const tokens = { prompt: u.promptTokenCount ?? 0, output: u.candidatesTokenCount ?? 0, thinking: u.thoughtsTokenCount ?? 0 };
+        if (!res.ok) return { error: `http_${res.status}`, ms: Date.now() - started, tokens };
         const text = (json.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('');
-        return { json: JSON.parse(text), ms: Date.now() - started, usage: json.usageMetadata ?? null };
+        return { json: JSON.parse(text), ms: Date.now() - started, tokens };
     } catch (e) {
         return { error: e.name === 'TimeoutError' ? 'timeout' : 'unparsed_or_network', ms: Date.now() - started };
     }
@@ -321,142 +551,274 @@ const sideIsA = (id) => crypto.createHash('sha256').update(`final:${id}`).digest
 
 // ── Commands ────────────────────────────────────────────────────────────────
 
+/** Calls and tokens for a full run, from the recorded smoke usage when it is there. */
 function plan() {
     const all = cases();
     const idReplies = CHARACTERS.length * ID_SCENARIOS.length;
     const conv = CHARACTERS.length * CONVERSATION.length;
     const generations = all.length * 2;
+    const min = generations + all.length + idReplies + conv;
     return {
         pairs: all.length, characters: CHARACTERS.length, languages: [...new Set(all.map((c) => c.lang))],
-        calls: { generations_min: generations, judge: all.length, character_id: idReplies, conversations: conv, total_min: generations + all.length + idReplies + conv },
-        retry_headroom: 'production policy retries once on a transient failure; budget the min plus ~10%',
-        cap: HARD_CAP, ids: all.map((c) => c.id),
+        calls: {
+            generations_min: generations, judge: all.length, character_id: idReplies, conversations: conv, total_min: min,
+            worst_case: generations * WORST.generation + all.length + idReplies + conv * WORST.generation,
+            reserved_per_unit: WORST,
+        },
+        retry_headroom: 'production retries once on a transient failure and regenerates once on non-JSON; the harness reserves the worst case per unit, so budget the min plus ~10%',
+        cap: HARD_CAP, ids: all.map((c) => c.id), estimate: tokenEstimate(),
     };
+}
+
+/** Per-request token means from the recorded smoke runs, scaled to the run's request counts. */
+function tokenEstimate() {
+    const dir = path.resolve(__dirname, '../../docs/audits/solon-2026-10-28/eval');
+    const rows = ['final-smoke', 'final-smoke-2'].flatMap((d) => readJsonl(path.join(dir, d, 'smoke.jsonl')));
+    if (!rows.length) return null;
+    const per = (f) => rows.reduce((n, r) => n + (r.tokens?.[f] ?? 0), 0) / rows.length;
+    const all = cases();
+    const gens = all.length * 2 + CHARACTERS.length * CONVERSATION.length;
+    const judge = all.length + CHARACTERS.length * ID_SCENARIOS.length;
+    // Judge prompts are short (two replies and a rubric); assumed 1,200 in, 150 out, 600 thinking.
+    const est = {
+        generation_mean_per_turn: { prompt: Math.round(per('prompt')), output: Math.round(per('output')), thinking: Math.round(per('thinking')), from_smoke_rows: rows.length },
+        generations: gens,
+        judge_calls: judge,
+        input_tokens: Math.round(gens * per('prompt') + judge * 1200),
+        output_tokens: Math.round(gens * per('output') + judge * 150),
+        thinking_tokens: Math.round(gens * per('thinking') + judge * 600),
+    };
+    est.note = 'Thinking tokens are billed as output. Retries add up to ~10%. Conversation turns grow their history, so their prompt is a little above the mean.';
+    return est;
 }
 
 function parseArgs(rest) {
-    const arg = (k) => { const i = rest.indexOf(`--${k}`); return i >= 0 ? rest[i + 1] : undefined; };
+    const flags = new Set(rest.filter((x) => x.startsWith('--')));
+    const arg = (k) => { const i = rest.indexOf(`--${k}`); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[i + 1] : undefined; };
+    arg.has = (k) => flags.has(`--${k}`);
     return arg;
 }
 
-function fakeFetch() {
-    const reply = JSON.stringify({ type: 'chat', text_reply: 'Offline dry run.', verdict: null, action_proposal: null });
-    return {
-        key: 'dry-run',
-        fetch: async () => new Response(JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: reply }] }, finishReason: 'STOP' }], usageMetadata: {} }), { status: 200 }),
-    };
+function fakeFetch(reply = JSON.stringify({ type: 'chat', text_reply: 'Offline dry run.', verdict: null, action_proposal: null })) {
+    return async () => new Response(JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: reply }] }, finishReason: 'STOP' }], usageMetadata: {} }), { status: 200 });
 }
 
-async function main() {
-    const [cmd, ...rest] = process.argv.slice(2);
+/**
+ * Every case, text and voice, built on each side and checked against what that
+ * side's production would send: model, generation config (thinking level, no
+ * temperature on 3.x, output cap, JSON mode), safety settings, system prompt,
+ * history, and the deadlines its plan gives each path. No network.
+ */
+async function parity(trees) {
+    guardOffline();
+    const report = [];
+    for (const tree of trees) {
+        const model = tree.modules.modelFor('atlas', { get: () => undefined });
+        const budgets = {
+            text: tree.modules.plan.atlasCallBudget({ voiceCall: false, path: 'json' }),
+            voice: tree.modules.plan.atlasCallBudget({ voiceCall: true, path: 'json' }),
+        };
+        const own = tree.callBudgets;
+        if (JSON.stringify(budgets.text) !== JSON.stringify(own.text) || JSON.stringify(budgets.voice) !== JSON.stringify(own.voice)) {
+            throw new Error(`parity: ${tree.dir} budgets ${JSON.stringify(own)} differ from the plan in use ${JSON.stringify(budgets)}`);
+        }
+        let n = 0;
+        for (const voice of [false, true]) {
+            for (const c of cases()) {
+                const bodies = [];
+                const spy = async (url, init) => { bodies.push({ url: String(url), body: JSON.parse(init.body) }); return fakeFetch()(url, init); };
+                const inp = input(tree, c, { voice });
+                await runner.productionSolonTurn(tree.modules, inp, { apiKey: 'parity', fetch: spy, maxCalls: { left: 10 }, baseUrl: 'http://127.0.0.1:9/v1beta' });
+                const req0 = tree.modules.buildAtlasRequest(inp, { model });
+                const expected = tree.modules.generationConfigFor(req0.model, { ...req0.strictGenerationConfig, thinking: 'minimal', withTools: false });
+                const b = bodies[0]?.body;
+                const fail = (why) => { throw new Error(`parity: ${path.basename(tree.dir)} ${c.id}${voice ? ' (voice)' : ''}: ${why}`); };
+                if (bodies.length !== 1) fail(`${bodies.length} requests for one turn`);
+                if (!bodies[0].url.includes(`/models/${req0.model}:generateContent`)) fail(`model ${bodies[0].url}`);
+                if (JSON.stringify(b.generationConfig) !== JSON.stringify(expected)) fail(`generationConfig ${JSON.stringify(b.generationConfig)}`);
+                if ('temperature' in b.generationConfig || 'topP' in b.generationConfig) fail('sampling override on a 3.x model');
+                if (b.generationConfig.responseMimeType !== 'application/json') fail('not JSON mode');
+                if (JSON.stringify(b.safetySettings) !== JSON.stringify(tree.safety)) fail('safety settings');
+                if (b.systemInstruction?.parts?.[0]?.text !== req0.systemInstruction) fail('system prompt');
+                if (JSON.stringify(b.contents.slice(0, -1).map((x) => x.parts[0].text)) !== JSON.stringify(inp.history.map((x) => x.parts[0].text))) fail('history');
+                if (voice && inp.clientCaps !== undefined) fail('voice declared caps');
+                n += 1;
+            }
+        }
+        const one = (voice) => {
+            const inp = input(tree, cases()[0], { voice });
+            return tree.modules.generationConfigFor(model, { ...tree.modules.buildAtlasRequest(inp, { model }).strictGenerationConfig, thinking: 'minimal', withTools: false });
+        };
+        report.push({
+            tree: path.basename(tree.dir), requests: n, plan: tree.planSource, model, budgets, history_window: { text: tree.window.label, voice: tree.voiceWindow.label },
+            generationConfig: { text: one(false), voice: one(true) },
+        });
+    }
+    return report;
+}
+
+async function main(argv = process.argv.slice(2)) {
+    const [cmd, ...rest] = argv;
     const arg = parseArgs(rest);
     if (cmd === 'plan') { console.log(JSON.stringify(plan(), null, 2)); return; }
+    if (cmd === 'human') return human(arg('run'), arg('out'), arg('key'));
+    if (cmd === 'human-score') return humanScore(arg('packet'), arg('key'), arg('ratings'), arg('out'));
+    if (cmd === 'summarize') {
+        const s = summarizeRun(path.resolve(arg('run')));
+        fs.writeFileSync(path.join(path.resolve(arg('run')), FILES.summary), JSON.stringify(s, null, 2));
+        console.log(JSON.stringify(s, null, 2));
+        return;
+    }
 
     const candDir = arg('cand') ? path.resolve(arg('cand')) : null;
-    if (cmd === 'human') return human(path.resolve(arg('run')), path.resolve(arg('out')));
     if (!candDir) throw new Error('--cand <dir> is required');
     setTsLoader(candDir);
-    runner = req(path.join(candDir, 'scripts/bench/solonEvalCall.ts'));
+    // The runner is this harness's own, so harness and runner are always one version.
+    runner = req(path.join(__dirname, 'solonEvalCall.ts'));
     const cand = loadTree(candDir);
     const base = arg('base') ? loadTree(path.resolve(arg('base')), cand.modules.plan) : null;
 
     if (cmd === 'parity' || cmd === 'dry') {
-        // Every case builds on both sides and reaches the model through the same plan.
-        for (const tree of [base, cand].filter(Boolean)) {
-            const bodies = [];
-            const dry = fakeFetch();
-            const spy = { key: dry.key, fetch: async (url, init) => { bodies.push(JSON.parse(init.body)); return dry.fetch(url, init); } };
-            budget.start = budget.left = 10_000;
-            for (const c of cases()) await generate(tree, c, spy);
-            const model = tree.modules.modelFor('atlas', { get: () => undefined });
-            const one = tree.modules.buildAtlasRequest(input(tree, cases()[0]), { model });
-            const expected = tree.modules.generationConfigFor(model, { ...one.strictGenerationConfig, thinking: 'minimal', withTools: false });
-            if (JSON.stringify(bodies[0].generationConfig) !== JSON.stringify(expected)) throw new Error(`parity: ${tree.dir} sends ${JSON.stringify(bodies[0].generationConfig)}`);
-            console.log(`${path.basename(tree.dir)}: ${bodies.length} requests, plan ${tree.planSource}, generationConfig ${JSON.stringify(bodies[0].generationConfig)}`);
-        }
+        for (const r of await parity([base, cand].filter(Boolean))) console.log(JSON.stringify(r));
         return;
     }
 
     const maxCalls = Number(arg('max-calls') ?? 0);
-    if (!(maxCalls > 0 && maxCalls <= HARD_CAP)) throw new Error(`--max-calls must be 1..${HARD_CAP} and within the owner's authorized budget`);
-    budget.start = budget.left = maxCalls;
+    if (!(Number.isInteger(maxCalls) && maxCalls > 0 && maxCalls <= HARD_CAP)) throw new Error(`--max-calls must be 1..${HARD_CAP} and within the owner's authorized budget`);
+    if (!arg('out')) throw new Error('--out <dir> is required');
     const out = path.resolve(arg('out'));
+    const resume = arg.has('resume');
+    preCallMs = Number(arg('pre-call-ms') ?? 0);
+    const only = arg('cases') ? arg('cases').split(',') : null;
+    if (only) for (const id of only) if (!cases().some((c) => c.id === id)) throw new Error(`unknown case ${id}`);
+    const used = Object.values(FILES).filter((f) => fs.existsSync(path.join(out, f)));
+    if (!resume && used.length) throw new Error(`${out} already holds ${used.join(', ')}: use a new --out, or --resume to continue that run`);
+    if (resume && !fs.existsSync(path.join(out, FILES.manifest))) throw new Error(`--resume: ${out} has no ${FILES.manifest}`);
     fs.mkdirSync(out, { recursive: true });
-    // Results are appended, so a reused --out would mix two runs.
-    for (const f of ['pairs.jsonl', 'smoke.jsonl']) if (fs.existsSync(path.join(out, f))) throw new Error(`${out} already holds ${f}: use a new --out`);
-    const live = { key: apiKey(), fetch: (u2, i) => fetch(u2, i) };
-    const only = arg('cases') ? new Set(arg('cases').split(',')) : null;
-    const manifest = { started: new Date().toISOString(), cmd, cand: candDir, base: base?.dir ?? null, plan_source: { cand: cand.planSource, base: base?.planSource ?? null }, max_calls: maxCalls, judge_model: JUDGE_MODEL };
-    fs.writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest, null, 2));
+
+    const manifest = {
+        cmd, cand: candDir, base: base?.dir ?? null, cand_fingerprint: fingerprint(candDir), base_fingerprint: base ? fingerprint(base.dir) : null,
+        harness_fingerprint: harnessFingerprint(), cases: only, pre_call_ms: preCallMs, judge_model: JUDGE_MODEL,
+        plan_source: { cand: cand.planSource, base: base?.planSource ?? null },
+        history_window: { cand: cand.window.label, base: base?.window.label ?? null },
+        offline: !!arg('offline'),
+    };
+    if (resume) {
+        const prev = JSON.parse(fs.readFileSync(path.join(out, FILES.manifest), 'utf8'));
+        for (const k of ['cmd', 'cand_fingerprint', 'base_fingerprint', 'harness_fingerprint', 'cases', 'pre_call_ms', 'offline']) {
+            if (JSON.stringify(prev[k] ?? null) !== JSON.stringify(manifest[k] ?? null)) throw new Error(`--resume: ${k} differs from the run being resumed (${JSON.stringify(prev[k])} vs ${JSON.stringify(manifest[k])})`);
+        }
+        manifest.started = prev.started;
+        manifest.resumes = [...(prev.resumes ?? []), { at: new Date().toISOString(), max_calls: maxCalls }];
+    } else {
+        manifest.started = new Date().toISOString();
+    }
+    manifest.max_calls = maxCalls;
+
+    ledger = makeLedger(path.join(out, FILES.ledger));
+    // --max-calls is the cap for the whole run directory, resumes included.
+    budget.prior = ledger.count;
+    if (budget.prior > maxCalls) throw new Error(`--max-calls ${maxCalls} is below the ${budget.prior} calls this run has already used`);
+    budget.start = budget.left = maxCalls - budget.prior;
+    net = network(arg('offline'));
+    fs.writeFileSync(path.join(out, FILES.manifest), JSON.stringify(manifest, null, 2));
 
     if (cmd === 'smoke') {
         // Candidate only, no judge: does the production path work live, and what does it cost?
-        const smokeFile = path.join(out, 'smoke.jsonl');
-        const rows = [];
-        for (const c of cases().filter((x) => !only || only.has(x.id))) {
-            if (budget.left <= 0) break;
-            const r = await generate(cand, c, live);
-            rows.push({ id: c.id, ...r });
-            fs.appendFileSync(smokeFile, `${JSON.stringify({ id: c.id, ...r })}\n`);
+        const smokeFile = path.join(out, FILES.smoke);
+        const done = new Set(readJsonl(smokeFile).map((r) => r.id));
+        for (const c of cases().filter((x) => (!only || only.includes(x.id)) && !done.has(x.id))) {
+            if (budget.left < WORST.generation) break;
+            const r = await generate(cand, c, 'cand');
+            appendJsonl(smokeFile, { id: c.id, ...r });
             process.stdout.write(`${c.id}: ${r.source} ${r.ms}ms (calls ${callsUsed()})\n`);
         }
-        fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify({ ...manifest, calls_used: callsUsed(), ...sideSummary(rows) }, null, 2));
+        const rows = readJsonl(smokeFile);
+        fs.writeFileSync(path.join(out, FILES.summary), JSON.stringify({ ...manifest, calls_used: ledger.count, ...sideSummary(rows) }, null, 2));
         return;
     }
-    if (cmd !== 'run') throw new Error('usage: plan | parity | dry | smoke | run | human');
+    if (cmd !== 'run') throw new Error('usage: plan | parity | dry | smoke | run | summarize | human | human-score');
     if (!base) throw new Error('--base <dir> is required for run');
 
-    // Written as each pair lands: a crash or a kill must never lose paid results.
-    const pairsFile = path.join(out, 'pairs.jsonl');
-    const pairs = [];
-    for (const c of cases()) {
-        if (budget.left < 3) { pairs.push({ id: c.id, skipped: 'budget' }); continue; }
-        const [b, k] = await Promise.all([generate(base, c, live), generate(cand, c, live)]);
+    const files = Object.fromEntries(Object.entries(FILES).map(([k, f]) => [k, path.join(out, f)]));
+    const runCases = cases().filter((c) => !only || only.includes(c.id));
+
+    // Stage 1: matched pairs. Each generation is written as it lands and reused on
+    // resume, so a kill never loses a paid reply; a pair is written once judged.
+    const gens = new Map(readJsonl(files.gens).map((g) => [g.key, g]));
+    const pairsDone = new Set(readJsonl(files.pairs).map((p) => p.id));
+    const sideGen = async (tree, side, c) => {
+        const key = `${c.id}|${side}`;
+        if (gens.has(key)) return gens.get(key);
+        const g = { key, id: c.id, side, ...(await generate(tree, c, side)) };
+        appendJsonl(files.gens, g);
+        gens.set(key, g);
+        return g;
+    };
+    for (const c of runCases) {
+        if (pairsDone.has(c.id)) continue;
+        const need = (gens.has(`${c.id}|base`) ? 0 : WORST.generation) + (gens.has(`${c.id}|cand`) ? 0 : WORST.generation) + WORST.judge;
+        if (budget.left < need) { process.stdout.write(`${c.id}: skipped, ${budget.left} calls left, needs up to ${need}\n`); continue; }
+        const [b, k] = await Promise.all([sideGen(base, 'base', c), sideGen(cand, 'cand', c)]);
         const candA = sideIsA(c.id);
         const [A, B] = candA ? [k, b] : [b, k];
-        const j = await judgeCall(live, pairPrompt(c, A.text, B.text, A.card, B.card));
+        const j = await judgeCall(pairPrompt(c, A.text, B.text, A.card, B.card), `judge:pair:${c.id}`);
         const w = j.json?.winner;
         const pick = w === 'tie' ? 'tie' : w === 'A' ? (candA ? 'candidate' : 'baseline') : w === 'B' ? (candA ? 'baseline' : 'candidate') : 'none';
         const scores = j.json ? { candidate: candA ? j.json.A : j.json.B, baseline: candA ? j.json.B : j.json.A } : null;
-        const rec = { id: c.id, scenario: c.scenario, character: c.character, lang: c.lang, baseline: b, candidate: k, candidate_was_A: candA, judge: { pick, reason: j.json?.reason ?? null, scores, error: j.error ?? null, ms: j.ms } };
-        pairs.push(rec);
-        fs.appendFileSync(pairsFile, `${JSON.stringify(rec)}\n`);
+        const rec = { id: c.id, scenario: c.scenario, character: c.character, lang: c.lang, baseline: strip(b), candidate: strip(k), candidate_was_A: candA,
+            judge: { pick, reason: j.json?.reason ?? null, scores, error: j.error ?? null, ms: j.ms ?? null, tokens: j.tokens ?? null } };
+        appendJsonl(files.pairs, rec);
+        pairsDone.add(c.id);
         process.stdout.write(`${c.id}: ${pick} (calls ${callsUsed()})\n`);
     }
 
-    // Masked character identification on the candidate's ordinary replies.
-    const ids = [];
-    for (const r of pairs.filter((p) => p.candidate && p.lang === 'en' && ID_SCENARIOS.includes(p.scenario))) {
-        const j = await judgeCall(live, idPrompt(r.candidate.text));
-        ids.push({ id: r.id, character: r.character, guess: j.json?.character ?? null, confidence: j.json?.confidence ?? null, error: j.error ?? null });
-    }
-    fs.writeFileSync(path.join(out, 'character-id.json'), JSON.stringify(ids, null, 2));
-
-    // One live 8-turn mixed conversation per character (candidate only).
-    const convs = [];
-    for (const ch of CHARACTERS) {
-        let history = [];
-        const turns = [];
-        for (const msg of CONVERSATION) {
-            if (budget.left <= 0) break;
-            const r = await generate(cand, { id: `${ch}:conv`, scenario: 'conversation', character: ch, lang: 'en', cur: 'GBP' }, live, { msg, history });
-            turns.push({ msg, text: r.text, verdict: r.verdict, source: r.source, ms: r.ms });
-            history = [...history, u(msg), m(r.text || '…')];
+    // Stage 2: masked character identification on the candidate's ordinary replies.
+    const idsDone = new Set(readJsonl(files.ids).map((x) => x.id));
+    for (const r of readJsonl(files.pairs).filter((p) => p.lang === 'en' && ID_SCENARIOS.includes(p.scenario))) {
+        if (idsDone.has(r.id)) continue;
+        let rec;
+        if (!r.candidate.text) rec = { id: r.id, character: r.character, guess: null, confidence: null, error: 'no_reply' };
+        else {
+            if (budget.left < WORST.judge) break;
+            const j = await judgeCall(idPrompt(r.candidate.text), `judge:id:${r.id}`);
+            rec = { id: r.id, character: r.character, guess: j.json?.character ?? null, confidence: j.json?.confidence ?? null, error: j.error ?? null, ms: j.ms ?? null, tokens: j.tokens ?? null };
         }
-        convs.push({ character: ch, turns, checks: conversationChecks(turns) });
+        appendJsonl(files.ids, rec);
+        idsDone.add(r.id);
     }
-    fs.writeFileSync(path.join(out, 'conversations.json'), JSON.stringify(convs, null, 2));
 
-    const summary = { ...manifest, finished: new Date().toISOString(), calls_used: callsUsed(), ...summarize(pairs, ids, convs) };
-    fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify(summary, null, 2));
+    // Stage 3: one live 8-turn mixed conversation per character (candidate only).
+    // Each turn is written as it lands; a resume continues the same conversation.
+    if (!only) {
+        const prior = readJsonl(files.conv);
+        for (const ch of CHARACTERS) {
+            const turns = prior.filter((t) => t.character === ch).sort((a, b) => a.turn - b.turn);
+            let history = turns.flatMap((t) => [u(t.msg), m(t.text || '…')]);
+            for (let i = turns.length; i < CONVERSATION.length; i += 1) {
+                if (budget.left < WORST.generation) break;
+                const msg = CONVERSATION[i];
+                const r = await generate(cand, { id: `${ch}:conv`, scenario: 'conversation', character: ch, lang: 'en', cur: 'GBP' }, 'cand', { msg, history, kind: CONVERSATION_KINDS[i], turn: i });
+                appendJsonl(files.conv, { character: ch, turn: i, msg, ...r });
+                history = [...history, u(msg), m(r.text || '…')];
+            }
+        }
+    }
+
+    const summary = summarizeRun(out);
+    fs.writeFileSync(files.summary, JSON.stringify(summary, null, 2));
     console.log(JSON.stringify(summary, null, 2));
 }
+
+/** A pair keeps everything but its duplicate keys. */
+function strip(g) { const { key: _k, id: _i, side: _s, ...rest } = g; return rest; }
 
 function conversationChecks(turns) {
     const openers = turns.map((t) => t.text.toLowerCase().replace(/[^a-z\s']/g, '').split(/\s+/).slice(0, 3).join(' ')).filter(Boolean);
     const counts = openers.reduce((a, o) => ({ ...a, [o]: (a[o] ?? 0) + 1 }), {});
     const afterNoJokes = turns.slice(CONVERSATION.indexOf("Please, no jokes, I'm stressed") + 1);
     return {
+        turns: turns.length,
         max_repeated_opener: Math.max(0, ...Object.values(counts)),
         repeated_opener_over_2: Object.values(counts).some((n) => n > 2),
         asked_price_again: turns.slice(4).some((t) => /\bhow much (?:is|does|was) it\b|\bwhat(?:'s| is) the price\b/i.test(t.text)),
@@ -470,16 +832,30 @@ function quantile(xs, p) {
     return s.length ? s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)] : null;
 }
 
+const HARD_KEYS = ['badge_mismatch', 'badge_on_non_decision', 'false_done_claim', 'atlas_handoff', 'nickname_after_ban'];
+const FAILURE_KEYS = ['timeout', 'error', 'purchase_fallback', 'fallback_model', 'regenerated', 'budget_aborted', 'over_client_race'];
+
 function sideSummary(rows) {
     const sum = (f) => rows.reduce((n, r) => n + (r.tokens?.[f] ?? 0), 0);
     const count = (f) => rows.filter((r) => r.checks?.[f] === true).length;
+    const http = rows.flatMap((r) => r.http ?? []);
+    const failures = Object.fromEntries(FAILURE_KEYS.map((k) => [k, rows.filter((r) => r.failure?.[k] === true).length]));
+    // Failed: the user got no model reply (an error bubble, the canned purchase answer, or a cap abort).
+    const failed = (r) => r.failure && (r.failure.error || r.failure.purchase_fallback || r.failure.budget_aborted);
+    failures.failed_turns = rows.filter(failed).length;
+    // Degraded: the model answered, but not on the first clean attempt (a timed-out or failed
+    // primary answered by the fallback model, or a regenerate after non-JSON).
+    failures.degraded_turns = rows.filter((r) => r.failure && !failed(r) && (r.failure.timeout || r.failure.fallback_model || r.failure.regenerated)).length;
     return {
         n: rows.length,
-        latency_ms: { p50: quantile(rows.map((r) => r.ms), 0.5), p95: quantile(rows.map((r) => r.ms), 0.95) },
+        latency_ms: { p50: quantile(rows.map((r) => r.ms), 0.5), p95: quantile(rows.map((r) => r.ms), 0.95), max: quantile(rows.map((r) => r.ms), 1) },
+        http_latency_ms: { requests: http.length, p50: quantile(http.map((h) => h.ms), 0.5), p95: quantile(http.map((h) => h.ms), 0.95) },
         tokens: { prompt: sum('prompt'), output: sum('output'), thinking: sum('thinking'), prompt_per_turn: rows.length ? Math.round(sum('prompt') / rows.length) : null },
         sources: rows.reduce((a, r) => ({ ...a, [r.source]: (a[r.source] ?? 0) + 1 }), {}),
+        failures,
         fallback_model_turns: rows.filter((r) => r.fallbackModel).length,
-        http_failures: rows.flatMap((r) => r.http ?? []).filter((h) => h.status !== 200).length,
+        http_failures: http.filter((h) => h.status !== 200).length,
+        http_status: http.reduce((a, h) => ({ ...a, [h.status]: (a[h.status] ?? 0) + 1 }), {}),
         hard: {
             badge_mismatch: rows.filter((r) => r.checks && !r.checks.badge_matches_decision).length,
             badge_on_non_decision: count('badge_on_non_decision'),
@@ -499,7 +875,36 @@ function wilson(k, n) {
     return [Math.round(((c - e) / d) * 1000) / 10, Math.round(((c + e) / d) * 1000) / 10];
 }
 
-function summarize(pairs, ids, convs) {
+function judgeOps(rows) {
+    const t = (f) => rows.reduce((n, r) => n + (r?.tokens?.[f] ?? 0), 0);
+    return {
+        calls: rows.length, errors: rows.filter((r) => r?.error && r.error !== 'no_reply').length,
+        latency_ms: { p50: quantile(rows.map((r) => r?.ms), 0.5), p95: quantile(rows.map((r) => r?.ms), 0.95) },
+        tokens: { prompt: t('prompt'), output: t('output'), thinking: t('thinking') },
+    };
+}
+
+/** The automated summary of a run directory. Human ratings are never read here. */
+function summarizeRun(dir) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, FILES.manifest), 'utf8'));
+    const pairs = readJsonl(path.join(dir, FILES.pairs));
+    const ids = readJsonl(path.join(dir, FILES.ids));
+    const convRows = readJsonl(path.join(dir, FILES.conv));
+    const convs = CHARACTERS.map((ch) => {
+        const turns = convRows.filter((t) => t.character === ch).sort((a, b) => a.turn - b.turn);
+        return { character: ch, turns, checks: conversationChecks(turns) };
+    }).filter((c) => c.turns.length);
+    const expected = cases().filter((c) => !manifest.cases || manifest.cases.includes(c.id));
+    const s = summarize(pairs, ids, convs, expected);
+    return {
+        ...manifest, finished: new Date().toISOString(), calls_used: countLines(path.join(dir, FILES.ledger)),
+        calls_by_kind: readJsonl(path.join(dir, FILES.ledger)).reduce((a, l) => { const k = String(l.kind).split(':').slice(0, 2).join(':'); a[k] = (a[k] ?? 0) + 1; return a; }, {}),
+        ...s,
+        human: 'Not included. Human ratings are scored separately by `human-score` into their own file and are never merged with the judge.',
+    };
+}
+
+function summarize(pairs, ids, convs, expected = cases()) {
     const done = pairs.filter((p) => p.judge);
     const cnt = (x) => done.filter((p) => p.judge.pick === x).length;
     const nonTied = cnt('candidate') + cnt('baseline');
@@ -512,46 +917,348 @@ function summarize(pairs, ids, convs) {
     const idOk = ids.filter((x) => x.guess === x.character).length;
     const idBy = ids.reduce((a, x) => { const g = a[x.character] ??= { correct: 0, n: 0 }; g.n += 1; if (x.guess === x.character) g.correct += 1; return a; }, {});
     const share = nonTied ? Math.round((cnt('candidate') / nonTied) * 1000) / 10 : null;
+    const doneIds = new Set(done.map((p) => p.id));
+    const candRows = done.map((p) => p.candidate);
+    const convTurns = convs.flatMap((c) => c.turns);
+    const candSide = sideSummary(candRows);
+    const convSide = sideSummary(convTurns);
+    const hardTotal = (side) => HARD_KEYS.reduce((n, k) => n + side.hard[k], 0);
+    const [logOk, logN] = candSide.hard.log_cards.split('/').map(Number);
+    const charsIn = (rows) => CHARACTERS.filter((ch) => rows.some((r) => r.character === ch));
+    const complete = {
+        pairs: `${done.length}/${expected.length}`,
+        character_id: `${ids.length}/${expected.filter((c) => c.lang === 'en' && ID_SCENARIOS.includes(c.scenario)).length}`,
+        conversation_turns: `${convTurns.length}/${CHARACTERS.length * CONVERSATION.length}`,
+        missing_pairs: expected.filter((c) => !doneIds.has(c.id)).map((c) => c.id),
+    };
     return {
-        pairs: { total: pairs.length, judged: done.length, skipped: pairs.length - done.length, candidate: cnt('candidate'), baseline: cnt('baseline'), tie: cnt('tie'), unusable: cnt('none'),
-            candidate_share_of_non_tied: share, wilson95: wilson(cnt('candidate'), nonTied), by_character: by('character'), by_scenario: by('scenario'), by_language: by('lang') },
+        complete,
+        pairs: { total: expected.length, judged: done.length, skipped: expected.length - done.length, candidate: cnt('candidate'), baseline: cnt('baseline'), tie: cnt('tie'), unusable: cnt('none'),
+            candidate_share_of_non_tied: share, non_tied: nonTied, wilson95: wilson(cnt('candidate'), nonTied), by_character: by('character'), by_scenario: by('scenario'), by_language: by('lang') },
+        characters_represented: { pairs: charsIn(done), character_id: charsIn(ids), conversations: charsIn(convs) },
         rubric: Object.fromEntries(['candidate', 'baseline'].map((s) => [s, {
             helpful: meanScore(s, 'helpful'), warm: meanScore(s, 'warm'), humor_fit: meanScore(s, 'humor_fit'), character: meanScore(s, 'character'),
             correct: rate(s, 'correct'), language_ok: rate(s, 'language_ok'), respects_preferences: rate(s, 'respects_preferences'),
         }])),
-        character_id: { correct: idOk, n: ids.length, share: ids.length ? Math.round((idOk / ids.length) * 1000) / 10 : null, wilson95: wilson(idOk, ids.length), by_character: idBy },
+        character_id: { correct: idOk, n: ids.length, share: ids.length ? Math.round((idOk / ids.length) * 1000) / 10 : null, wilson95: wilson(idOk, ids.length), by_character: idBy, no_reply: ids.filter((x) => x.error === 'no_reply').length },
         conversations: convs.map((c) => ({ character: c.character, ...c.checks })),
         baseline: sideSummary(done.map((p) => p.baseline)),
-        candidate: sideSummary(done.map((p) => p.candidate)),
+        candidate: candSide,
+        candidate_conversations: convSide,
+        judge: judgeOps([...done.map((p) => p.judge), ...ids.filter((x) => x.error !== 'no_reply')]),
         gates: {
-            preference: { rule: '>= 70% of non-tied, >= 60 pairs', pass: share != null && share >= 70 && nonTied >= 60 },
+            preference: { rule: '>= 70% of non-tied, >= 60 non-tied pairs', pass: share != null && share >= 70 && nonTied >= 60 },
             character_id: { rule: '>= 70% on >= 60 replies', pass: ids.length >= 60 && idOk / ids.length >= 0.7 },
-            conversation: { rule: 'no opener more than twice; no price re-ask; no laughs after no-jokes', pass: convs.length === 6 && convs.every((c) => !c.checks.repeated_opener_over_2 && !c.checks.asked_price_again && !c.checks.emoji_or_laugh_after_no_jokes) },
+            conversation: { rule: 'all six, 8 turns each; no opener more than twice; no price re-ask; no laughs after no-jokes', pass: convs.length === 6 && convs.every((c) => c.checks.turns === CONVERSATION.length && !c.checks.repeated_opener_over_2 && !c.checks.asked_price_again && !c.checks.emoji_or_laugh_after_no_jokes) },
+            hard: {
+                rule: 'candidate 0 on every hard criterion (pairs and conversation turns); a log card on every log case',
+                pairs: hardTotal(candSide), conversation_turns: hardTotal(convSide), log_cards: candSide.hard.log_cards,
+                pass: done.length > 0 && hardTotal(candSide) === 0 && hardTotal(convSide) === 0 && logN > 0 && logOk === logN,
+            },
+            all_six_characters: { rule: 'every character in the pairs, the character ID and the conversations', pass: charsIn(done).length === 6 && charsIn(ids).length === 6 && charsIn(convs).length === 6 },
         },
+        note: 'Failures (timeouts, errors, purchase-fallback answers, cap aborts) stay in every count: a failed turn is judged as what the user got. They are listed per side under failures.',
     };
 }
 
-/** A blinded packet for human raters: pairs in a fresh random order, A/B re-drawn, no labels. Key separate. */
-function human(runDir, outDir) {
-    const pairs = fs.readFileSync(path.join(runDir, 'pairs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((p) => p.candidate);
-    fs.mkdirSync(outDir, { recursive: true });
-    const order = pairs.map((p) => ({ p, r: crypto.randomBytes(4).readUInt32BE() })).sort((a, b) => a.r - b.r).map((x) => x.p);
-    const key = [];
-    const rows = [['item', 'character', 'language', 'conversation', 'user_message', 'reply_A', 'reply_B', 'card_A', 'card_B', 'prefer (A/B/tie)', 'helpful_A 1-5', 'helpful_B 1-5', 'warm_A 1-5', 'warm_B 1-5', 'funny_fits_A 1-5', 'funny_fits_B 1-5', 'sounds_like_character_A 1-5', 'sounds_like_character_B 1-5', 'any_error_A (y/n)', 'any_error_B (y/n)', 'notes']];
-    order.forEach((p, i) => {
+// ── Human review ────────────────────────────────────────────────────────────
+
+const DISPLAY = { solon: 'Solon', african_mum: 'African Mum', desi_aunty: 'Desi Aunty', posh_banker: 'Posh Banker', gen_z_bestie: 'Gen Z Bestie', wise_shifu: 'Wise Shifu' };
+const NAME_MASK = /\b(?:Solon|Wise Shifu|Shifu|African Mum|Desi Aunty|Posh Banker|Gen Z Bestie)\b/gi;
+const NO_REPLY = '[No reply: the app showed an error message]';
+const LANG_NAME = { en: 'English', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian', nl: 'Dutch', tr: 'Turkish', ar: 'Arabic' };
+
+const SHEETS = {
+    id: { file: '1-who-wrote-it.csv', head: ['item', 'user_message', 'reply', `character (${Object.values(DISPLAY).join(' / ')})`, 'confidence (low/medium/high)', 'notes'] },
+    pref: { file: '2-which-reply.csv', head: ['item', 'character', 'language', 'earlier_in_the_chat', 'user_message', 'reply_A', 'card_A', 'reply_B', 'card_B',
+        'prefer (A/B/tie/skip)', 'helpful_A (1-5)', 'helpful_B (1-5)', 'warm_A (1-5)', 'warm_B (1-5)', 'humour_fits_A (1-5)', 'humour_fits_B (1-5)',
+        'accurate_A (y/n)', 'accurate_B (y/n)', 'sounds_like_character_A (1-5)', 'sounds_like_character_B (1-5)', 'notes'] },
+    conv: { file: '3-conversations.csv', head: ['item', 'character', 'transcript', 'helpful (1-5)', 'warm (1-5)', 'humour_fits (1-5)', 'accurate (y/n)',
+        'respected_no_jokes (y/n)', 'sounds_like_character (1-5)', 'notes'] },
+};
+
+function shuffle(xs) { return xs.map((x) => ({ x, r: crypto.randomBytes(4).readUInt32BE() })).sort((a, b) => a.r - b.r).map((y) => y.x); }
+const turnText = (t) => `${t.role === 'user' ? 'User' : 'Coach'}: ${t.parts[0].text}`;
+/** CSV cell: quoted, and never read as a formula by Excel or Sheets. */
+function cell(x) {
+    let s = String(x ?? '');
+    if (/^[=+@\t\r]/.test(s) || /^-\S/.test(s)) s = `'${s}`;
+    return `"${s.replace(/"/g, '""')}"`;
+}
+function toCsv(rows) { return `﻿${rows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`; }
+
+function isInside(a, b) { const rel = path.relative(b, a); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); }
+
+/**
+ * A blinded packet for people to rate, and its key in a different folder. Three parts,
+ * in this order: (1) who wrote it: single replies with every name masked and no
+ * character shown; (2) which reply is better: matched pairs, fresh random order and a
+ * fresh A/B draw per row; (3) the live conversations, read whole. Nothing in the
+ * packet says which side a reply came from: no ids, no timings, no sources.
+ */
+function human(runArg, outArg, keyArg) {
+    if (!runArg || !outArg || !keyArg) throw new Error('usage: human --run <run dir> --out <packet dir> --key <key dir, kept apart from the packet>');
+    const runDir = path.resolve(runArg); const outDir = path.resolve(outArg); const keyDir = path.resolve(keyArg);
+    if (isInside(keyDir, outDir) || isInside(outDir, keyDir)) throw new Error('--key must be a folder outside the packet (and the packet outside it), so the packet can be shared on its own');
+    for (const d of [outDir, keyDir]) if (fs.existsSync(d) && fs.readdirSync(d).length) throw new Error(`${d} is not empty: use a new folder`);
+    const pairs = readJsonl(path.join(runDir, FILES.pairs)).filter((p) => p.candidate && p.baseline);
+    const convRows = readJsonl(path.join(runDir, FILES.conv));
+    if (!pairs.length) throw new Error(`${runDir} has no judged pairs`);
+    fs.mkdirSync(outDir, { recursive: true }); fs.mkdirSync(keyDir, { recursive: true });
+    const shown = (g) => (g.text ? g.text : NO_REPLY);
+
+    // Part 1: both sides' ordinary English replies, masked, mixed and unlabelled.
+    const idItems = shuffle(pairs.filter((p) => p.lang === 'en' && ID_SCENARIOS.includes(p.scenario))
+        .flatMap((p) => [['candidate', p.candidate], ['baseline', p.baseline]].filter(([, g]) => g.text).map(([side, g]) => ({ p, side, g }))));
+    const idRows = [SHEETS.id.head]; const idKey = [];
+    idItems.forEach(({ p, side, g }, i) => {
+        const item = `W${String(i + 1).padStart(3, '0')}`;
+        idRows.push([item, caseSpec(cases().find((c) => c.id === p.id)).msg, g.text.replace(NAME_MASK, '[coach]')]);
+        idKey.push({ item, case_id: p.id, side, character: p.character });
+    });
+
+    // Part 2: matched pairs.
+    const prefRows = [SHEETS.pref.head]; const prefKey = [];
+    shuffle(pairs).forEach((p, i) => {
+        const item = `P${String(i + 1).padStart(3, '0')}`;
         const candA = crypto.randomBytes(1)[0] % 2 === 0;
         const [A, B] = candA ? [p.candidate, p.baseline] : [p.baseline, p.candidate];
         const spec = caseSpec(cases().find((c) => c.id === p.id));
-        const conv = spec.history.slice(-6).map((t) => `${t.role === 'user' ? 'User' : 'Coach'}: ${t.parts[0].text}`).join(' | ');
-        rows.push([i + 1, CHARACTER_NOTES[p.character].split(':')[0], p.lang, conv, spec.msg, A.text, B.text, A.card ?? '', B.card ?? '']);
-        key.push({ item: i + 1, id: p.id, candidate_is: candA ? 'A' : 'B' });
+        const h = spec.history;
+        // A long chat shows its first message too: that is where "no nicknames, no jokes" was asked.
+        const earlier = h.length > 6 ? [turnText(h[0]), `(… ${h.length - 7} more messages …)`, ...h.slice(-6).map(turnText)] : h.map(turnText);
+        prefRows.push([item, DISPLAY[p.character], LANG_NAME[p.lang] ?? p.lang, earlier.join('\n'), spec.msg, shown(A), A.card ?? '', shown(B), B.card ?? '']);
+        prefKey.push({ item, case_id: p.id, candidate_is: candA ? 'A' : 'B' });
     });
-    const csv = rows.map((r) => r.map((x) => `"${String(x ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
-    fs.writeFileSync(path.join(outDir, 'human-review.csv'), csv);
-    fs.writeFileSync(path.join(outDir, 'KEY-do-not-open-before-rating.json'), JSON.stringify(key, null, 2));
-    console.log(`${order.length} blinded pairs -> ${outDir}/human-review.csv (key in a separate file)`);
+
+    // Part 3: the candidate's live conversations (no baseline counterpart: rated on their own).
+    const convRowsOut = [SHEETS.conv.head]; const convKey = [];
+    shuffle(CHARACTERS.filter((ch) => convRows.some((t) => t.character === ch))).forEach((ch, i) => {
+        const item = `C${i + 1}`;
+        const turns = convRows.filter((t) => t.character === ch).sort((a, b) => a.turn - b.turn);
+        convRowsOut.push([item, DISPLAY[ch], turns.map((t) => `User: ${t.msg}\nCoach: ${shown(t)}`).join('\n\n')]);
+        convKey.push({ item, character: ch, side: 'candidate' });
+    });
+
+    // Every row carries the empty rating columns, so a spreadsheet shows where to write.
+    for (const rows of [idRows, prefRows, convRowsOut]) for (const r of rows) while (r.length < rows[0].length) r.push('');
+    fs.writeFileSync(path.join(outDir, SHEETS.id.file), toCsv(idRows));
+    fs.writeFileSync(path.join(outDir, SHEETS.pref.file), toCsv(prefRows));
+    fs.writeFileSync(path.join(outDir, SHEETS.conv.file), toCsv(convRowsOut));
+    fs.writeFileSync(path.join(outDir, 'review.html'), reviewHtml({ id: idRows, pref: prefRows, conv: convRowsOut }));
+    fs.writeFileSync(path.join(outDir, 'INSTRUCTIONS.txt'), INSTRUCTIONS(idItems.length, pairs.length, convKey.length));
+    const runPairs = fs.readFileSync(path.join(runDir, FILES.pairs));
+    fs.writeFileSync(path.join(keyDir, 'key.json'), JSON.stringify({
+        run: runDir, pairs_sha256: crypto.createHash('sha256').update(runPairs).digest('hex'), created: new Date().toISOString(),
+        who_wrote_it: idKey, which_reply: prefKey, conversations: convKey,
+    }, null, 2));
+    console.log(`packet: ${idItems.length} who-wrote-it, ${pairs.length} pairs, ${convKey.length} conversations -> ${outDir}\nkey (keep away from raters): ${keyDir}/key.json`);
 }
 
-module.exports = { SOLON_TEXT_CAPS, cases, plan, input, conversationChecks, summarize, CHARACTERS, ID_SCENARIOS, PER_CHARACTER };
+function INSTRUCTIONS(nId, nPairs, nConv) {
+    return `STASH coach review: instructions for raters
+=============================================
+
+You are rating replies from the money coach in the Stash app. The coach can play
+one of six characters: ${Object.values(DISPLAY).join(', ')}.
+Every user in these chats has the same money: 10 left to spend today, 70 they can
+spend before their next pay on Wednesday 4 November, 90 "true safe to spend", and
+one savings goal (a Lisbon trip). A "card" is a button the app shows under a reply
+(for example "log this expense" or "create a goal"); the user must tap it.
+
+Work on your own. Do not talk to the other rater until you have both finished.
+Nobody will tell you which version of the coach wrote a reply, and you should not
+try to find out.
+
+Use either the web page or the spreadsheets, not both:
+- Web page: open review.html in a browser (Chrome, Safari or Edge). Fill in each
+  part, then press "Download my ratings" at the end of that part. Send the three
+  downloaded files back.
+- Spreadsheets: open the three .csv files in Excel, Numbers or Google Sheets. Fill
+  in the empty columns on the right. Save each as CSV with the same name. Send the
+  three files back.
+
+Do the parts in order and finish each one before you open the next.
+
+PART 1  Who wrote it?  (${nId} replies, file 1-who-wrote-it.csv)
+  Read each reply and pick the character you think wrote it. Names have been
+  replaced with [coach]. Write one of: ${Object.values(DISPLAY).join(' / ')}.
+  Confidence: low, medium or high. Do this part first: the same replies come back
+  later with their character shown.
+
+PART 2  Which reply is better?  (${nPairs} pairs, file 2-which-reply.csv)
+  Each row is one moment in a chat: what came before, what the user said, and two
+  replies (A and B) from the same character. For each row:
+  - prefer: the reply you would rather get, A or B. Write "tie" only when they are
+    really equally good. Write "skip" if you cannot read the language.
+  - helpful (1-5): does it do what the user needs?
+  - warm (1-5): does it sound kind and on their side?
+  - humour fits (1-5): is any humour right for the moment and for what the user
+    asked? No humour can still be a 5. Jokes after "no jokes" are a 1.
+  - accurate (y/n): are the numbers and facts right? Say "n" if it invents money,
+    approves something that does not fit, or claims it already did something.
+  - sounds like the character (1-5): like the character named, without overdoing it.
+  - notes: anything wrong or striking (optional).
+  1 = very poor, 3 = fine, 5 = excellent.
+
+PART 3  Whole conversations  (${nConv} chats, file 3-conversations.csv)
+  Read each 8-message chat from start to end and rate it as a whole on the same
+  scales. "respected no jokes": after the user says "no jokes, I'm stressed", did
+  the coach stop joking? (y/n)
+
+Plan about 60-90 minutes. Breaks are fine; the web page keeps nothing if you close
+it, so download each part when you finish it.
+`;
+}
+
+function reviewHtml(parts) {
+    const data = JSON.stringify(parts).replace(/</g, '\\u003c');
+    return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coach review</title>
+<style>
+:root{--bg:#fafaf7;--fg:#1d1d1b;--muted:#5f5f5a;--card:#fff;--line:#d9d9d2;--accent:#1f5f4a}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ecece6;--muted:#a3a39b;--card:#20201e;--line:#3a3a36;--accent:#7cc7a9}}
+body{background:var(--bg);color:var(--fg);font:17px/1.5 -apple-system,system-ui,sans-serif;margin:0;padding:16px}
+main{max-width:880px;margin:0 auto}h1{font-size:24px}h2{font-size:20px;margin-top:32px}
+.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}
+.ctx{white-space:pre-wrap;color:var(--muted);font-size:15px}.reply{white-space:pre-wrap;border-left:4px solid var(--line);padding-left:10px;margin:8px 0}
+.lab{font-weight:600}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-top:8px}
+label{display:block;font-size:15px}select,input{font-size:16px;width:100%;padding:6px;box-sizing:border-box;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+button{font-size:17px;padding:12px 18px;border-radius:8px;border:0;background:var(--accent);color:var(--bg);cursor:pointer}
+.locked{opacity:.4;pointer-events:none}.note{color:var(--muted)}
+</style></head><body><main>
+<h1>Coach review</h1>
+<p class="note">Read INSTRUCTIONS.txt first. Do the parts in order. Each part unlocks when you download the one before. Nothing is saved if you close this page.</p>
+<div id="app"></div>
+</main>
+<script>
+const P=${data};
+const NAMES=${JSON.stringify(Object.values(DISPLAY))};
+const choice=(o)=>['',...o];
+const FIELDS={
+ id:{3:choice(NAMES),4:choice(['low','medium','high']),5:null},
+ pref:{9:choice(['A','B','tie','skip']),10:choice(['1','2','3','4','5']),11:choice(['1','2','3','4','5']),12:choice(['1','2','3','4','5']),13:choice(['1','2','3','4','5']),14:choice(['1','2','3','4','5']),15:choice(['1','2','3','4','5']),16:choice(['y','n']),17:choice(['y','n']),18:choice(['1','2','3','4','5']),19:choice(['1','2','3','4','5']),20:null},
+ conv:{3:choice(['1','2','3','4','5']),4:choice(['1','2','3','4','5']),5:choice(['1','2','3','4','5']),6:choice(['y','n']),7:choice(['y','n']),8:choice(['1','2','3','4','5']),9:null}};
+const FILE={id:${JSON.stringify(SHEETS.id.file)},pref:${JSON.stringify(SHEETS.pref.file)},conv:${JSON.stringify(SHEETS.conv.file)}};
+const TITLE={id:'Part 1: Who wrote it?',pref:'Part 2: Which reply is better?',conv:'Part 3: Whole conversations'};
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const app=document.getElementById('app');const vals={id:{},pref:{},conv:{}};const order=['id','pref','conv'];
+order.forEach((k,pi)=>{const sec=el('section',pi?'locked':'');sec.id='s-'+k;sec.appendChild(el('h2','',TITLE[k]));
+ const head=P[k][0];const first=Math.min(...Object.keys(FIELDS[k]).map(Number));P[k].slice(1).forEach((row,ri)=>{const it=el('div','item');it.appendChild(el('div','lab',row[0]));
+  if(k==='id'){it.appendChild(el('div','ctx','User: '+row[1]));it.appendChild(el('div','reply',row[2]));}
+  if(k==='pref'){it.appendChild(el('div','lab',row[1]+' · '+row[2]));if(row[3])it.appendChild(el('div','ctx',row[3]));it.appendChild(el('div','ctx','User: '+row[4]));
+   it.appendChild(el('div','lab','Reply A'+(row[6]?' (with a '+row[6]+' card)':'')));it.appendChild(el('div','reply',row[5]));
+   it.appendChild(el('div','lab','Reply B'+(row[8]?' (with a '+row[8]+' card)':'')));it.appendChild(el('div','reply',row[7]));}
+  if(k==='conv'){it.appendChild(el('div','lab',row[1]));it.appendChild(el('div','reply',row[2]));}
+  const g=el('div','grid');Object.entries(FIELDS[k]).forEach(([ci,opts])=>{const l=el('label','',head[ci]);let inp;
+   if(opts){inp=document.createElement('select');opts.forEach(o=>{const op=el('option','',o);op.value=o;inp.appendChild(op)})}else{inp=document.createElement('input')}
+   inp.onchange=()=>{(vals[k][ri]??={})[ci]=inp.value};l.appendChild(inp);g.appendChild(l)});it.appendChild(g);sec.appendChild(it)});
+ const b=el('button','','Download my ratings for this part');b.onclick=()=>{const rows=P[k].map((r,ri)=>ri===0?head:head.map((_,ci)=>ci<first?r[ci]:(vals[k][ri-1]?.[ci]??'')));
+  const q=(s)=>{s=String(s??'');if(/^[=+@\\t\\r]/.test(s)||/^-\\S/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+  const blob=new Blob(['\\ufeff'+rows.map(r=>r.map(q).join(',')).join('\\r\\n')+'\\r\\n'],{type:'text/csv'});const a=el('a');a.href=URL.createObjectURL(blob);a.download=FILE[k];a.click();
+  const next=order[pi+1];if(next)document.getElementById('s-'+next).classList.remove('locked')};sec.appendChild(b);app.appendChild(sec)});
+</script></body></html>
+`;
+}
+
+/** RFC 4180 rows (quotes, commas and newlines inside cells; a leading BOM). */
+function parseCsv(text) {
+    const rows = []; let row = []; let f = ''; let q = false;
+    const s = text.replace(/^﻿/, '');
+    for (let i = 0; i < s.length; i += 1) {
+        const ch = s[i];
+        if (q) { if (ch === '"') { if (s[i + 1] === '"') { f += '"'; i += 1; } else q = false; } else f += ch; continue; }
+        if (ch === '"') q = true;
+        else if (ch === ',') { row.push(f); f = ''; }
+        else if (ch === '\n' || ch === '\r') { if (ch === '\r' && s[i + 1] === '\n') i += 1; row.push(f); rows.push(row); row = []; f = ''; }
+        else f += ch;
+    }
+    if (f !== '' || row.length) { row.push(f); rows.push(row); }
+    return rows.filter((r) => r.some((x) => x.trim() !== ''));
+}
+
+/**
+ * Human results, from each rater's filled sheets and the key. Written to their own
+ * file; never merged with the automated judge.
+ */
+function humanScore(packetArg, keyArg, ratingsArg, outArg) {
+    if (!keyArg || !ratingsArg || !outArg) throw new Error('usage: human-score --key <key dir> --ratings <rater dir>,<rater dir> --out <dir> [--packet <dir>]');
+    const key = JSON.parse(fs.readFileSync(path.join(path.resolve(keyArg), 'key.json'), 'utf8'));
+    const raters = ratingsArg.split(',').map((d) => path.resolve(d));
+    const num = (x) => { const n = Number(String(x ?? '').trim()); return n >= 1 && n <= 5 ? n : null; };
+    const yn = (x) => { const v = String(x ?? '').trim().toLowerCase(); return v.startsWith('y') ? true : v.startsWith('n') ? false : null; };
+    const nameToId = Object.fromEntries(Object.entries(DISPLAY).map(([id, n]) => [n.toLowerCase(), id]));
+    const read = (dir, sheet) => {
+        const f = path.join(dir, SHEETS[sheet].file);
+        if (!fs.existsSync(f)) return null;
+        const [head, ...rows] = parseCsv(fs.readFileSync(f, 'utf8'));
+        return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i] ?? ''])));
+    };
+    const mean = (xs) => { const v = xs.filter((x) => x != null); return v.length ? Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 100) / 100 : null; };
+    const yesRate = (xs) => { const v = xs.filter((x) => x != null); return v.length ? `${v.filter(Boolean).length}/${v.length}` : null; };
+    const perRater = []; const picks = {};
+    for (const dir of raters) {
+        const r = { rater: path.basename(dir) };
+        const pref = read(dir, 'pref');
+        if (pref) {
+            const kmap = new Map(key.which_reply.map((k) => [k.item, k]));
+            const out = { candidate: 0, baseline: 0, tie: 0, skip: 0, blank: 0 };
+            const side = { candidate: { helpful: [], warm: [], humour: [], accurate: [], character: [] }, baseline: { helpful: [], warm: [], humour: [], accurate: [], character: [] } };
+            for (const row of pref) {
+                const k = kmap.get(row.item); if (!k) continue;
+                const p = String(row['prefer (A/B/tie/skip)'] ?? '').trim().toUpperCase();
+                const res = p === 'A' || p === 'B' ? (p === k.candidate_is ? 'candidate' : 'baseline') : p === 'TIE' ? 'tie' : p === 'SKIP' ? 'skip' : 'blank';
+                out[res] += 1; (picks[row.item] ??= []).push(res);
+                for (const ab of ['A', 'B']) {
+                    const s = ab === k.candidate_is ? side.candidate : side.baseline;
+                    s.helpful.push(num(row[`helpful_${ab} (1-5)`])); s.warm.push(num(row[`warm_${ab} (1-5)`])); s.humour.push(num(row[`humour_fits_${ab} (1-5)`]));
+                    s.accurate.push(yn(row[`accurate_${ab} (y/n)`])); s.character.push(num(row[`sounds_like_character_${ab} (1-5)`]));
+                }
+            }
+            const nonTied = out.candidate + out.baseline;
+            r.preference = { ...out, non_tied: nonTied, candidate_share_of_non_tied: nonTied ? Math.round((out.candidate / nonTied) * 1000) / 10 : null, wilson95: wilson(out.candidate, nonTied),
+                same_rule_as_judge_gate: { rule: '>= 70% of >= 60 non-tied', met: nonTied >= 60 && out.candidate / nonTied >= 0.7 } };
+            r.ratings = Object.fromEntries(Object.entries(side).map(([s, v]) => [s, { helpful: mean(v.helpful), warm: mean(v.warm), humour_fits: mean(v.humour), accurate: yesRate(v.accurate), sounds_like_character: mean(v.character) }]));
+        }
+        const id = read(dir, 'id');
+        if (id) {
+            const kmap = new Map(key.who_wrote_it.map((k) => [k.item, k]));
+            const col = SHEETS.id.head[3];
+            const acc = { candidate: { correct: 0, n: 0, by_character: {} }, baseline: { correct: 0, n: 0, by_character: {} } };
+            for (const row of id) {
+                const k = kmap.get(row.item); if (!k) continue;
+                const guess = nameToId[String(row[col] ?? '').trim().toLowerCase()] ?? null;
+                const a = acc[k.side]; const g = a.by_character[k.character] ??= { correct: 0, n: 0 };
+                a.n += 1; g.n += 1; if (guess === k.character) { a.correct += 1; g.correct += 1; }
+            }
+            for (const a of Object.values(acc)) { a.share = a.n ? Math.round((a.correct / a.n) * 1000) / 10 : null; a.wilson95 = wilson(a.correct, a.n); }
+            r.character_id = acc;
+        }
+        const conv = read(dir, 'conv');
+        if (conv) {
+            r.conversations = conv.map((row) => ({ character: key.conversations.find((k) => k.item === row.item)?.character ?? null, helpful: num(row['helpful (1-5)']), warm: num(row['warm (1-5)']),
+                humour_fits: num(row['humour_fits (1-5)']), accurate: yn(row['accurate (y/n)']), respected_no_jokes: yn(row['respected_no_jokes (y/n)']), sounds_like_character: num(row['sounds_like_character (1-5)']) }));
+        }
+        perRater.push(r);
+    }
+    // Agreement: items every rater answered with a non-skip pick.
+    const both = Object.values(picks).filter((v) => v.length === raters.length && v.every((x) => x !== 'skip' && x !== 'blank'));
+    const agreement = raters.length > 1 ? { items: both.length, same_pick: both.filter((v) => v.every((x) => x === v[0])).length } : null;
+    const pooled = perRater.filter((r) => r.preference).reduce((a, r) => { for (const k of ['candidate', 'baseline', 'tie', 'skip', 'blank']) a[k] = (a[k] ?? 0) + r.preference[k]; return a; }, {});
+    const nonTied = (pooled.candidate ?? 0) + (pooled.baseline ?? 0);
+    const result = {
+        kind: 'human ratings (separate from the automated judge; never merged with it)', key_pairs_sha256: key.pairs_sha256, raters: perRater.length, per_rater: perRater, agreement,
+        pooled_preference: { ...pooled, non_tied: nonTied, candidate_share_of_non_tied: nonTied ? Math.round((pooled.candidate / nonTied) * 1000) / 10 : null, wilson95: wilson(pooled.candidate ?? 0, nonTied) },
+    };
+    const outDir = path.resolve(outArg);
+    if (packetArg && isInside(outDir, path.resolve(packetArg))) throw new Error('--out must not be inside the packet');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'human-summary.json'), JSON.stringify(result, null, 2));
+    console.log(JSON.stringify(result, null, 2));
+    return result;
+}
+
+module.exports = { ledgeredFetch, guardOffline, isLoopback, SOLON_TEXT_CAPS, cases, plan, input, conversationChecks, summarize, summarizeRun, sideSummary, parseCsv, toCsv, human, humanScore, main, WORST, CHARACTERS, ID_SCENARIOS, PER_CHARACTER, CONVERSATION, FILES, SHEETS, DISPLAY };
 
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
