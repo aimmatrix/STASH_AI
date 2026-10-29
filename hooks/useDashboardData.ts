@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { useExchangeRates } from '../lib/currencyAggregation';
-import { writeWidgetSnapshot } from '../lib/widgetSnapshot';
+import { setWidgetBillsUnresolved, writeWidgetSnapshot } from '../lib/widgetSnapshot';
 import { computeBankNetWorth, type BankNetWorthRow } from '../lib/bankNetWorth';
 import { getExchangeRate, hydrateRateCache, peekRates } from '../lib/exchangeRates';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
@@ -529,8 +529,16 @@ export function useDashboardData() {
      */
     const markHeroStaleIfNewDay = useCallback(async () => {
         const base = baseDataRef.current;
-        if (!base || base.heroStale) return;
         const userId = currentUserIdRef.current;
+        if (!base) {
+            // Nothing on screen to flag (a relaunch with no cache whose pass hung), but the
+            // widget may still hold a figure from before those bills went unresolved (review R2).
+            if (userId && (await billsUnresolvedAtFor(userId)) != null && currentUserIdRef.current === userId) {
+                setWidgetBillsUnresolved(userId, true);
+            }
+            return;
+        }
+        if (base.heroStale) return;
         const lastGood = lastFetchedAtRef.current;
         let stale = lastGood != null && !isSameLocalDay(lastGood, Date.now());
         if (!stale) stale = snapshotPredatesBillsUnresolved(base.computedAt, await billsUnresolvedAtFor(userId));
@@ -1591,6 +1599,7 @@ export function useDashboardData() {
             // normal allowance is back, and an earlier unresolved-bills failure no longer applies.
             if (billsUnresolvedRef.current?.userId === user.id) billsUnresolvedRef.current = null;
             void clearBillsUnresolved(user.id);
+            setWidgetBillsUnresolved(user.id, false);
             cacheDashboardData(dashboardPayload, user.id).catch(() => {});
             // What the toast after a logged expense checks before reading the plan state (in memory, per user).
             rememberHomeAllowance({
@@ -1645,6 +1654,14 @@ export function useDashboardData() {
                 billsUnresolvedRef.current = { userId: fetchUserId, at };
                 void recordBillsUnresolved(fetchUserId, at);
             }
+            // The widget may still hold a figure an earlier pass (or app session) wrote before
+            // those bills went unresolved, with today's day key. Withhold it even when there is
+            // no cache for Home to show "Allowance unavailable" over: a later failure that is not
+            // about bills keeps it withheld while the marker stands.
+            if (fetchUserId && (await billsUnresolvedAtFor(fetchUserId)) != null && currentUserIdRef.current === fetchUserId) {
+                setWidgetBillsUnresolved(fetchUserId, true);
+            }
+            if (!isCurrent()) return;
             // On network failure, try to load cached data
             // Only THIS account's own snapshot comes back: the cache records its owner, so a
             // previous user's dashboard is never restored for the next one on a shared phone.

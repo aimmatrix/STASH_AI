@@ -122,7 +122,7 @@ jest.mock('../lib/currencyAggregation', () => ({ useExchangeRates: () => ({ rate
 jest.mock('../lib/bankNetWorth', () => ({
     computeBankNetWorth: jest.fn(() => ({ liquidMajor: 0, creditDebtMajor: 0, needsFx: false, fullyConverted: true })),
 }));
-jest.mock('../lib/widgetSnapshot', () => ({ writeWidgetSnapshot: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../lib/widgetSnapshot', () => ({ writeWidgetSnapshot: jest.fn().mockResolvedValue(undefined), setWidgetBillsUnresolved: jest.fn() }));
 
 import { renderHook, waitFor } from '@testing-library/react-native';
 import { useDashboardData } from '../hooks/useDashboardData';
