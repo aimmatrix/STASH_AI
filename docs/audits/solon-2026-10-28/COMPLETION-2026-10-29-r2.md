@@ -11,10 +11,12 @@ finding of an independent code review of the fix, and every failure of three fre
 a known defect but a measured rate:** each fresh round, written blind from the acceptance criteria,
 found failures in phrasing no one had tried (attacks through: 35 % → 27 % → 19 %), so a fourth fresh
 round would very likely find more. Removing that class needs the structural change in product
-decision 1. **Overall build: not complete.** The agreed quality evaluation,
-human ratings and device checks have not run; they need your authorization, two people and a
-device (one request at the end). **Ready for release: no.** Nothing is pushed, merged, deployed or
-published; no paid model or TTS call was made.
+decision 1. **Automated quality evaluation: passed on the second run** (`673e00bd`: preference
+76.1 %, character identification 71.7 %, every other gate passed; the first run on `9cdc8be6` failed
+two gates, see below). **Overall build: not complete.** The human ratings and device checks have not
+run; they need two people and a device (one request at the end). **Ready for release: no.**
+Nothing is pushed, merged, deployed or published. Paid calls: the two owner-authorized evaluation
+runs only (379 calls each, ≈ US$2.10 each); no TTS call.
 
 | | Commit |
 |---|---|
@@ -25,7 +27,7 @@ published; no paid model or TTS call was made.
 | Round-6 fixes + Arabic claim fix | `181aada3` |
 | Final candidate (`candidate/solon-2026-10-29`, worktree `stash-wt-solon-candidate`) | the commit that adds this document: `git rev-parse --short=8 candidate/solon-2026-10-29`; its code is identical to `181aada3` |
 | Tested code (full Jest, tsc, lint, release tests, replay, rounds 1–6, full-schema DB, timing) | `181aada3`; the final commit adds only this document, the evidence folder, the device items, the baseline archive and the prep script |
-| Prompt pass after the evaluation (prompt text and its tests only) | `673e00bd` |
+| Prompt pass after the evaluation (prompt text and its tests only) | `673e00bd` (evaluated in the second run) |
 | Deployed baseline | `gemini-proxy` **v197**, updated 2026-10-26 19:52 UTC, re-checked read-only 29 Oct: still live |
 
 ## Final matched evaluation (run 29 Oct, owner-authorized)
@@ -64,7 +66,7 @@ unsupported-request reply, hardship steps and character distinctiveness (African
 Wise Shifu), then a new authorized run. Human ratings use the packet from this run
 ([eval/final-human/](eval/final-human/INSTRUCTIONS.txt); key at `~/solon-eval-key`, outside the repo).
 
-## Prompt pass after the evaluation (`673e00bd`, offline, not yet evaluated)
+## Prompt pass after the evaluation (`673e00bd`)
 
 Prompt text only; no finalizer, guard or client change. Each item answers a loss above:
 
@@ -84,12 +86,61 @@ suites 811/811 plus 4 new regression tests; full Jest 36,282 passed (the same 5 
 errors; `test:release` 25/25; harness parity on `673e00bd` vs v197 passes offline (180 + 180 requests
 on loopback, no paid call).
 
-**Not known to work yet.** A prompt change is only proven by a run. Two cautions for reading the
-next one: (a) these changes were written against the losses in the same 90 scenarios the run scores,
+**Evaluated in the second run below.** Two cautions for reading it: (a) these changes were written against the losses in the same 90 scenarios the run scores,
 so a pass there is weaker evidence than a pass on unseen ones, and the human ratings and device
 checks carry more weight; (b) preference missed by one pair with a 95 % interval of 59–78 %, so one
-run can move a few points either way by chance. The human packet in `eval/final-human/` was made
-from the first run's replies; regenerate it from the second run so the raters judge the final prompts.
+run can move a few points either way by chance.
+
+## Second matched evaluation (run 29 Oct, owner-authorized)
+
+Candidate `673e00bd` against the same deployed baseline (gemini-proxy v197, re-checked read-only right
+before the run; no `ATLAS_GEMINI_MODEL` secret on the project), same harness (fingerprint
+`078542e3643cedcd`, as in the first run), same 90 pairs, 60 IDs and 6 conversations, same gates.
+**379 calls** (cap 420), complete: 90/90 pairs, 60/60 IDs, 48/48 conversation turns. Results in
+[eval/final-run-2/](eval/final-run-2/summary.json); the first run stays as recorded in `eval/final-run/`.
+
+| Gate (unchanged) | First run (`9cdc8be6`) | Second run (`673e00bd`) | |
+|---|---|---|---|
+| Preference ≥ 70 % of ≥ 60 non-tied pairs | 69.8 % (60–26–4) | **76.1 %** (candidate 67, baseline 21, tie 2; 88 non-tied; Wilson 95 % 66.3–83.8) | **pass** |
+| Character identification ≥ 70 % on ≥ 60 replies | 63.3 % (38/60) | **71.7 %** (43/60; Wilson 95 % 59.2–81.5) | **pass, by one reply** |
+| Conversations | pass | all six pass | pass |
+| Hard criteria (candidate 0; a log card on every log case) | pass | 0 failures; log cards 7/7 (baseline: 6 badges on non-decisions, 5 Atlas hand-offs, 1 nickname after a ban, log cards 0/7) | pass |
+| All six characters present | pass | yes | pass |
+
+Character identification by character (of 10), first → second run: Solon 9 → 7, African Mum 4 → 6,
+Desi Aunty 5 → 9, Posh Banker 9 → 9, Gen Z Bestie 8 → 8, Wise Shifu 3 → 4. Rubric means (judge, 1–5),
+candidate vs baseline: helpful 4.83 vs 3.80, warm 4.13 vs 3.41, humour fit 4.71 vs 4.31, character
+4.48 vs 3.84; correct 89/90 vs 75/90. By scenario (candidate–baseline–tie), first → second run:
+greeting 1–4–1 → 4–1–1, unsupported 1–5–0 → 5–1–0, hardship 3–3–0 → 4–2–0, frustration 5–1–0 → 6–0–0;
+worse: coffee 5–1–0 → 3–3–0, thanks 2–2–2 → 2–3–1, no-jokes 4–1–1 → 3–3–0, long conversation 3–3–0 →
+2–4–0, compare 6–0–0 → 5–1–0.
+
+**What the run still shows (reported, not gates):**
+- **Wise Shifu is still mostly read as plain Solon** (4/10), and character identification passes by a
+  single reply; a rerun could land either side of 70 %.
+- **Small turns went flat:** "Anytime, glad it helped", "A pleasure. Always glad to be of service",
+  "You are very welcome, my child" lost to replies with a touch of character. No-jokes and the
+  no-jokes long conversation also lost more often: the plain answers keep the figures but little of
+  the character.
+- Wise Shifu's hardship reply still opened "I hear you, and it makes complete sense…"; the other five
+  led with the landlord step.
+- One reply carried the decision guard's code-written lead ("Not yet: that's £110 more than the £70…",
+  African Mum, pressure) and lost as a repeat of the earlier message (three in the first run).
+- The one candidate reply marked incorrect (Wise Shifu, coffee) was the judge calling the Lisbon trip
+  invented; it is the fixture's savings goal (stated in the rater instructions). It stays in the count.
+- **Latency rose:** candidate p50 2.88 s, p95 5.42 s (first run 2.66 / 3.91 s; baseline this run
+  2.60 / 3.93 s). The model used thinking on 13 of 90 turns (first run 2; same `thinkingLevel: low`),
+  which accounts for most of the slow turns; one timeout fell back to the lite model (1 degraded turn,
+  0 failed, as in the first run). Prompt tokens per turn 10,489 vs 8,580 (+22 %). Worth watching on the
+  device, where the voice attempt budget is 7.5 s.
+- Usage ≈ 2.32 M input and 0.09 M output/thinking tokens ≈ **US$2.10** at the published
+  introductory price.
+
+**Verdict: the agreed automated quality targets are met on `673e00bd`,** with the cautions above
+(prompts tuned on these scenarios; identification by one reply). That is not the overall build: the
+human ratings and device checks are still to do. Raters use the packet regenerated from this run,
+[eval/final-human-2/](eval/final-human-2/INSTRUCTIONS.txt) (key at `~/solon-eval-key-2`, outside the
+repo); the first-run packet in `eval/final-human/` is superseded and must not be sent.
 
 ## P1 — contradictory financial replies
 
@@ -264,11 +315,9 @@ suite (passes alone).
 
 Nothing below has been started. Each item says what it costs and what I do once you say go.
 
-**1. (First run done 29 Oct: 379 calls, ≈ US$2.10; two gates failed, see above.) Second run, on
-`673e00bd`, needs your authorization: same harness, same gates, same 420-call cap (≈ US$2.10–2.90),
-results to a new folder `eval/final-run-2` so the first run stays as recorded, then the human packet
-regenerated from it.** Offline prep already passes:
-`scripts/bench/solon-final-eval-prepare.sh 673e00bd <scratch folder>`. The original request was:
+**1. Done.** First run 29 Oct on `9cdc8be6` (379 calls, ≈ US$2.10; two gates failed); second run on
+`673e00bd` (379 calls, ≈ US$2.10; every gate passed, see above), results in `eval/final-run-2`, human
+packet regenerated in `eval/final-human-2`. Kept for the record, the original request was:
 - Compares the final candidate with the deployed baseline (gemini-proxy v197 source: `ad044b6e` +
   the 63 downloaded v197 files, archived in `eval/baseline-v197.tar.gz`, 63/63 SHA-256 checked).
 - Maximum **420 calls** to `gemini-3.8-flash` (generations, judge, character identification and
@@ -296,10 +345,11 @@ regenerated from it.** Offline prep already passes:
   failures; warmth/humour/latency/tokens reported. Failed turns stay in every count.
 
 **2. Two human raters** (about 2–3 hours each, working separately). They get the
-`final-human/` folder only: `review.html` (offline page; also 3 CSVs), `INSTRUCTIONS.txt`; three parts
-in order: 120 "who wrote it" replies, 90 "which reply is better" pairs, 6 conversations. The key stays
-in `~/solon-eval-key` with you. Each sends back three files; then
-`node … human-score --key ~/solon-eval-key --ratings <rater-1 folder>,<rater-2 folder> --out docs/audits/solon-2026-10-28/eval/final-human-score`.
+`final-human-2/` folder only (made from the second run; not the superseded `final-human/`):
+`review.html` (offline page; also 3 CSVs), `INSTRUCTIONS.txt`; three parts in order: 120 "who wrote
+it" replies, 90 "which reply is better" pairs, 6 conversations. The key stays in `~/solon-eval-key-2`
+with you. Each sends back three files; then
+`node … human-score --packet docs/audits/solon-2026-10-28/eval/final-human-2 --key ~/solon-eval-key-2 --ratings <rater-1 folder>,<rater-2 folder> --out docs/audits/solon-2026-10-28/eval/final-human-score`.
 Human ratings are scored separately from the automated judge.
 
 **3. A non-production place, a device and a TTS budget for the device checklist**
