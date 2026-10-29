@@ -533,7 +533,10 @@ export function useDashboardData() {
         if (!base) {
             // Nothing on screen to flag (a relaunch with no cache whose pass hung), but the
             // widget may still hold a figure from before those bills went unresolved (review R2).
-            if (userId && (await billsUnresolvedAtFor(userId)) != null && currentUserIdRef.current === userId) {
+            // Re-checked after the read: a complete pass that landed meanwhile has a snapshot
+            // and already released the hold, which must not come back after it.
+            if (userId && (await billsUnresolvedAtFor(userId)) != null && currentUserIdRef.current === userId
+                && !baseDataRef.current) {
                 setWidgetBillsUnresolved(userId, true);
             }
             return;
@@ -1658,7 +1661,9 @@ export function useDashboardData() {
             // those bills went unresolved, with today's day key. Withhold it even when there is
             // no cache for Home to show "Allowance unavailable" over: a later failure that is not
             // about bills keeps it withheld while the marker stands.
-            if (fetchUserId && (await billsUnresolvedAtFor(fetchUserId)) != null && currentUserIdRef.current === fetchUserId) {
+            // isCurrent() again after the read: a newer pass owns the hold once it has started.
+            if (fetchUserId && (await billsUnresolvedAtFor(fetchUserId)) != null && currentUserIdRef.current === fetchUserId
+                && isCurrent()) {
                 setWidgetBillsUnresolved(fetchUserId, true);
             }
             if (!isCurrent()) return;

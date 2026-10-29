@@ -160,6 +160,7 @@ import {
     recordBillsUnresolved,
     snapshotPredatesBillsUnresolved,
 } from '../lib/billsUnresolvedMarker';
+import * as billsMarker from '../lib/billsUnresolvedMarker';
 import { CommitmentInventoryIncompleteError, CommitmentSourcesReadError, isUnresolvedCommitmentError } from '../lib/commitmentInventory';
 
 const ALL_TIMERS_REAL = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'hrtime'] as const;
@@ -518,6 +519,91 @@ describe('R2 cache: later fallback paths cannot drop the unavailable state', () 
             expect(hook.result.current.data).toBeNull();
             // The persisted marker still says the widget's same-day figure predates the bill.
             await waitFor(() => expect(setWidgetBillsUnresolved).toHaveBeenCalledWith('user-1', true));
+        });
+
+        it('a hung pass\'s late marker read cannot re-withhold the widget after a newer complete pass released it', async () => {
+            const first = renderHook(() => useDashboardData());
+            await waitFor(() => expect(first.result.current.data).not.toBeNull());
+            addUnconvertibleTuition();
+            await act(async () => { await first.result.current.refetch(); });
+            await waitFor(() => expect(first.result.current.data?.heroStale).toBe(true));
+            first.unmount();
+            await clearDashboardCache();
+
+            // The timeout paths' persisted-marker reads answer late: each read happens now (the
+            // marker is still set) but its answer is held until after recovery.
+            const realRead = billsMarker.getBillsUnresolvedAt;
+            const heldReads: (() => void)[] = [];
+            let holding = true;
+            jest.spyOn(billsMarker, 'getBillsUnresolvedAt').mockImplementation((uid) => {
+                const read = realRead(uid);
+                return holding ? new Promise((resolve) => { heldReads.push(() => { void read.then(resolve); }); }) : read;
+            });
+
+            mockHangTables.add('recurring_payments');
+            const hook = renderHook(() => useDashboardData());
+            await act(async () => { jest.advanceTimersByTime(15_000 + 50); });
+            await act(async () => { jest.advanceTimersByTime(DASHBOARD_FETCH_TIMEOUT_MS); });
+            await waitFor(() => expect(heldReads.length).toBeGreaterThan(0));
+
+            // The lock is free: a pass with a usable rate completes and releases the widget.
+            holding = false;
+            mockHangTables.clear();
+            mockRate.impl = async () => 0.8;
+            jest.setSystemTime(MONDAY.getTime() + MIN);
+            await act(async () => { await hook.result.current.refetch(); });
+            await waitFor(() => expect(hook.result.current.data).not.toBeNull());
+            expect(hook.result.current.data!.heroStale).toBeUndefined();
+            expect(setWidgetBillsUnresolved).toHaveBeenLastCalledWith('user-1', false);
+            (setWidgetBillsUnresolved as jest.Mock).mockClear();
+
+            // The abandoned pass's reads finish now. Before: setWidgetBillsUnresolved('user-1', true).
+            await act(async () => {
+                heldReads.splice(0).forEach(release => release());
+                for (let i = 0; i < 10; i += 1) await Promise.resolve();
+            });
+            expect(setWidgetBillsUnresolved).not.toHaveBeenCalledWith('user-1', true);
+        });
+
+        it('a failed pass abandoned mid-catch cannot re-withhold the widget after a newer complete pass', async () => {
+            const first = renderHook(() => useDashboardData());
+            await waitFor(() => expect(first.result.current.data).not.toBeNull());
+            addUnconvertibleTuition();
+            await act(async () => { await first.result.current.refetch(); });
+            await waitFor(() => expect(first.result.current.data?.heroStale).toBe(true));
+            first.unmount();
+            await clearDashboardCache();
+
+            const realRead = billsMarker.getBillsUnresolvedAt;
+            const heldReads: (() => void)[] = [];
+            let holding = true;
+            jest.spyOn(billsMarker, 'getBillsUnresolvedAt').mockImplementation((uid) => {
+                const read = realRead(uid);
+                return holding ? new Promise((resolve) => { heldReads.push(() => { void read.then(resolve); }); }) : read;
+            });
+
+            // An ordinary failure: the catch reads the persisted marker, and that read is slow,
+            // long enough for the hard timeout to abandon the pass.
+            mockTableErrors.transactions = { message: 'Network request failed' };
+            const hook = renderHook(() => useDashboardData());
+            await waitFor(() => expect(heldReads.length).toBeGreaterThan(0));
+            await act(async () => { jest.advanceTimersByTime(DASHBOARD_FETCH_TIMEOUT_MS + 100); });
+
+            holding = false;
+            delete mockTableErrors.transactions;
+            mockRate.impl = async () => 0.8;
+            jest.setSystemTime(MONDAY.getTime() + MIN);
+            await act(async () => { await hook.result.current.refetch(); });
+            await waitFor(() => expect(hook.result.current.data).not.toBeNull());
+            expect(hook.result.current.data!.heroStale).toBeUndefined();
+            expect(setWidgetBillsUnresolved).toHaveBeenLastCalledWith('user-1', false);
+            (setWidgetBillsUnresolved as jest.Mock).mockClear();
+
+            await act(async () => {
+                heldReads.splice(0).forEach(release => release());
+                for (let i = 0; i < 10; i += 1) await Promise.resolve();
+            });
+            expect(setWidgetBillsUnresolved).not.toHaveBeenCalledWith('user-1', true);
         });
     });
 });
