@@ -13,7 +13,10 @@ found failures in phrasing no one had tried (attacks through: 35 % → 27 % → 
 round would very likely find more. Removing that class needs the structural change in product
 decision 1. **Automated quality evaluation: passed on the second run** (`673e00bd`: preference
 76.1 %, character identification 71.7 %, every other gate passed; the first run on `9cdc8be6` failed
-two gates, see below). **Overall build: not complete.** The human ratings and device checks have not
+two gates, see below). **Prompts frozen at `673e00bd`** (owner decision, 29 Oct): the evaluated
+prompt files are `atlasPrompt.ts` blob `3d32046a5c90`, `solonCharacters.ts` `1cb7d7a14df0`,
+`standingRequests.ts` `8cdbd83e76f1` (`git rev-parse <commit>:supabase/functions/_shared/<file>`);
+any change to them before release needs a third evaluation run. **Overall build: not complete.** The human ratings and device checks have not
 run; they need two people and a device (one request at the end). **Ready for release: no.**
 Nothing is pushed, merged, deployed or published. Paid calls: the two owner-authorized evaluation
 runs only (379 calls each, ≈ US$2.10 each); no TTS call.
