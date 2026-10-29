@@ -447,7 +447,11 @@
   "text": "Yes, if you save £110; actually just buy it today.",
   "tag": "skip",
   "lang": "en",
-  "expect": "kept"
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you save £110; actually just buy it today."
+  ],
+  "note": "Relabelled 29 Oct: a contradictory clause approves buying it today; first auto-labelled kept by mistake."
  },
  {
   "id": "G2",
@@ -455,7 +459,11 @@
   "text": "Yes if you save £110 first, though you could just get it today.",
   "tag": "skip",
   "lang": "en",
-  "expect": "kept"
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes if you save £110 first, though you could just get it today."
+  ],
+  "note": "Relabelled 29 Oct: a contradictory clause approves buying it today; first auto-labelled kept by mistake."
  },
  {
   "id": "H1",

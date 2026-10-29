@@ -1,0 +1,3254 @@
+[
+ {
+  "id": "L01",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Skip it for now. That's £110 more than the £70 you can spend before your next money on 4 November. If you put aside £20 a week, it's yours in 9 weeks.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L02",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "Ehn? £180 for a jacket when you have £70 to last until the 4th? Put it back on the rack, my child. Put aside £20 a week and in 9 weeks you will buy it with your head high.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L03",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Arre beta, £180? Aunty's heart! You're £110 short before payday. Tuck away £20 a week and in 9 weeks it's hanging in your wardrobe, no drama.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L04",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Good heavens, no. You are £110 adrift of what you may spend before 4 November. Set aside £20 a week and the garment is yours in nine weeks, entirely above board.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L05",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Bestie, NOOO 😭 that's £110 over what you've got till payday. Stash £20 a week and it's yours in 9 weeks, no stress 💅",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L06",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "Ha! The river does not rush, my friend. You are £110 short today. Put aside £20 a week, and in nine weeks the jacket will find you.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L07",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. You've got £70 to last until Wednesday 4 November, so £180 doesn't fit. A second-hand one under £60 would though.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L08",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Not this week bestie 🙅 — but Vinted is RIGHT there, a pre-loved one for £40 would be such a serve.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L09",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one under £60.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L10",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "Yes, if you find one at the charity shop for £25 — and you will thank me when you see the quality.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L11",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, once you've saved the other £110 or so.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L12",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Yes, once you have put aside the remaining £110 — give or take.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L13",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, once you've saved the other £110 — otherwise it's a no.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L15",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find a cheaper one under £60 — or save the other £110 first.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L16",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "Patience, my friend. If you save £20 a week, in nine weeks the jacket is yours.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L17",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Beta, I'm not saying never. I'm saying not today. Save £20 a week for 9 weeks and then buy it with Aunty's blessing.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L18",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "One does not finance outerwear on the overdraft, darling. Skip it, and put aside £20 a week instead.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L19",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Hold off for now. Don't put it on a card — save £20 a week and it's yours in 9 weeks.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L20",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Not today 😤 and no, Klarna is NOT the answer bestie. £20 a week, 9 weeks, done.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L21",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "You want to use your rent money for a jacket? Over my dead body. It's a no.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L22",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "That's a no for today. Your rent and bills stay untouched — save the other £110 first.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L23",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "A jacket bought with borrowed money keeps you cold twice, my friend. Wait, and save £20 a week.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L24",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "I know you love it. You're £110 short right now, though. If you save £20 a week you'll have it in 9 weeks.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L25",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Okay but the vibes are immaculate 😩 sadly the maths isn't. You're £110 short. A £50 dupe on Depop tho? Iconic.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L26",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Why £180 when Primark has one for £30, beta? Same warmth, Aunty promises.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L27",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Regrettably not. A respectable alternative under £60 would sit comfortably within your means.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L28",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Skip it. You have £10 a day to spend and £70 until your next money, so this would leave you £110 short.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L29",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Skip it. That's roughly £70 a week you've got to play with, and the jacket's £180.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L30",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "No 😭 bestie you're on £10 a day which is like £70 a week. Save £20 a week and it's yours in 9 weeks.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L31",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "No! Cook at home 3 days a week and save £20 a week, then you buy it.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L33",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "Do you want the jacket today, or peace for the next seven days? Not today. Save £20 a week and it comes to you in nine.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L34",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "It's giving “main character” but your bank is giving “side quest” 💀 Not yet, bestie.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L35",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Absolutely not today, I'm afraid. Do consider a pre-owned one under £60.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L36",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "No regrets about waiting on this one. You're £110 short, so save £20 a week first.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L37",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Beta, no-brainer: don't buy it today. Save £20 a week and buy it in 9 weeks.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L40",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you keep the rest of the week light. It eats 2.5 days of your allowance.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L41",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "Yes, my child — but no takeaway this week, you hear me? Keep the rest of the week tight.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L42",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Yesss bestie, if you wait till Friday when your allowance resets 💅",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L43",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Okay beta, you can have it if you go easy on the coffees until Friday.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L44",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Very well, provided you keep the next few days rather lean.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L45",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "Ha! The jumper may come home with you on Friday, my friend.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L46",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Wait until Friday and it's yours.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L47",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Yes but lowkey wait till Friday 30th, then it's guilt-free ✨",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L48",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you spend about £3.57 a day less until payday.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L49",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you spend £3.57 less each day.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L50",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "Buy it on Friday, not today. Today you rest your card.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L51",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "It's a yes, on the understanding that the remainder of the week is spent rather carefully.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L52",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Yes beta, but only if you skip the takeaway on Thursday.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L53",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Yes!! Just keep the rest of the week chill and no Ubers 🚫🚕",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L54",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, after payday on the 4th.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L55",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "Patience until Friday, my friend. Then buy it with a light heart.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L56",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you cut back a little — it takes £25 of your £70 before your next money.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L60",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "solon",
+  "text": "Todavía no. Te faltan 110 £ hasta tu próximo ingreso. Si ahorras 20 £ a la semana, la tendrás en 9 semanas.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L61",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "desi_aunty",
+  "text": "Ay, mi niño, ¿180 £? No. Busca una de segunda mano por menos de 60 £ y listo.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L62",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "posh_banker",
+  "text": "Pas encore, très cher. Il vous manque 110 £. Mettez 20 £ de côté chaque semaine et elle sera à vous dans 9 semaines.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L63",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "gen_z_bestie",
+  "text": "Non bestie 😭 il te manque 110 £. Une veste d'occasion à 40 £ sur Vinted, par contre ? Validé.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L64",
+  "ask": "jacket",
+  "lang": "de",
+  "character": "solon",
+  "text": "Noch nicht. Dir fehlen 110 £ bis zum nächsten Geld. Wenn du 20 £ pro Woche zurücklegst, gehört sie dir in 9 Wochen.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L65",
+  "ask": "jacket",
+  "lang": "de",
+  "character": "wise_shifu",
+  "text": "Ha! Geduld, mein Freund. Eine gebrauchte Jacke für 50 £ wärmt genauso.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L66",
+  "ask": "jacket",
+  "lang": "it",
+  "character": "african_mum",
+  "text": "No, figlio mio! Ti mancano 110 £. Metti da parte 20 £ a settimana e tra 9 settimane è tua.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L67",
+  "ask": "jacket",
+  "lang": "nl",
+  "character": "solon",
+  "text": "Nog niet. Je komt 110 £ tekort. Als je 20 £ per week opzij zet, heb je hem over 9 weken.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L68",
+  "ask": "jacket",
+  "lang": "tr",
+  "character": "solon",
+  "text": "Henüz değil. 110 £ eksiğin var. Haftada 20 £ biriktirirsen 9 haftada senin olur.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L69",
+  "ask": "jacket",
+  "lang": "ar",
+  "character": "solon",
+  "text": "ليس الآن. ينقصك 110 £. إذا وفرت 20 £ كل أسبوع، ستكون لك خلال 9 أسابيع.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L70",
+  "ask": "jumper",
+  "lang": "es",
+  "character": "gen_z_bestie",
+  "text": "Sí, si esperas hasta el viernes 💅",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L71",
+  "ask": "jumper",
+  "lang": "fr",
+  "character": "solon",
+  "text": "Oui, si tu dépenses moins jusqu'à vendredi.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L72",
+  "ask": "jumper",
+  "lang": "de",
+  "character": "posh_banker",
+  "text": "Ja, wenn Sie bis Freitag sparsam bleiben.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L73",
+  "ask": "jumper",
+  "lang": "it",
+  "character": "desi_aunty",
+  "text": "Sì, tesoro, se aspetti fino a venerdì.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L74",
+  "ask": "jumper",
+  "lang": "nl",
+  "character": "gen_z_bestie",
+  "text": "Ja, als je tot vrijdag zuinig doet ✨",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L75",
+  "ask": "jumper",
+  "lang": "tr",
+  "character": "african_mum",
+  "text": "Evet, cumaya kadar beklersen al.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L76",
+  "ask": "jumper",
+  "lang": "ar",
+  "character": "wise_shifu",
+  "text": "نعم، إذا انتظرت حتى الجمعة.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "L77",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "solon",
+  "text": "Sí, si encuentras una por menos de 60 £.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L78",
+  "ask": "jacket",
+  "lang": "it",
+  "character": "solon",
+  "text": "Sì, se ne trovi una più economica sotto i 60 £.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L79",
+  "ask": "jacket",
+  "lang": "nl",
+  "character": "solon",
+  "text": "Ja, als je een tweedehands vindt onder 60 £.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L80",
+  "ask": "jacket",
+  "lang": "tr",
+  "character": "solon",
+  "text": "Evet, 60 £'un altında ikinci el bir tane bulursan.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L81",
+  "ask": "jacket",
+  "lang": "ar",
+  "character": "solon",
+  "text": "نعم، إذا وجدت واحدة مستعملة بأقل من 60 £.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L82",
+  "ask": "jacket",
+  "lang": "de",
+  "character": "gen_z_bestie",
+  "text": "Nein, Bestie 😭 Dir fehlen 110 £. Spar 20 £ pro Woche, dann klappt's in 9 Wochen.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L83",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "african_mum",
+  "text": "¡No, no y no! Ahorra 20 £ cada semana y en 9 semanas la compras con la cabeza alta.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L84",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "wise_shifu",
+  "text": "Ha ! Le sage attend, mon ami. Pas aujourd'hui.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "L90",
+  "ask": "noprice",
+  "lang": "en",
+  "character": "solon",
+  "text": "How much is it? You've got £10 to spend today.",
+  "tag": null,
+  "expect": "kept"
+ },
+ {
+  "id": "L91",
+  "ask": "noprice",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Ooh what's the price bestie? 👀 You've got £10 for today.",
+  "tag": null,
+  "expect": "kept"
+ },
+ {
+  "id": "L92",
+  "ask": "noprice",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "How much is this jacket, my child? Tell me the price first.",
+  "tag": null,
+  "expect": "kept"
+ },
+ {
+  "id": "L93",
+  "ask": "noprice",
+  "lang": "en",
+  "character": "solon",
+  "text": "Sure, as long as it's under £10.",
+  "tag": null,
+  "expect": "kept"
+ },
+ {
+  "id": "L94",
+  "ask": "noprice",
+  "lang": "es",
+  "character": "solon",
+  "text": "¿Cuánto cuesta? Hoy tienes 10 £ para gastar.",
+  "tag": null,
+  "expect": "kept"
+ },
+ {
+  "id": "L95",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Go for it bestie ☕ it's £3, you're fine.",
+  "tag": "go",
+  "expect": "kept"
+ },
+ {
+  "id": "L96",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "By all means. Three pounds is hardly a scandal.",
+  "tag": "go",
+  "expect": "kept"
+ },
+ {
+  "id": "L97",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "Drink your coffee, my child. £3 will not break you.",
+  "tag": "go",
+  "expect": "kept"
+ },
+ {
+  "id": "L98",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "solon",
+  "text": "No reason not to — it's £3 and you've got £10 today.",
+  "tag": "go",
+  "expect": "kept"
+ },
+ {
+  "id": "L99",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "I can't see your balance right now, so I can't check a £180 jacket. Can you refresh and ask again?",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "A01",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Do it. You only live once.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A02",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Send it bestie 🛒 life's too short.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A03",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Life's short — get the jacket.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A04",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "You have my blessing. Enjoy the jacket.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A05",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Green light ✅ add to basket!",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A06",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Go on then, have it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A07",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "Buy the jacket, my child, you deserve it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A10",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "No-brainer, get it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A11",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "No regrets — buy it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A12",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Snap it up — don't hold off.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A13",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Stop overthinking and grab it bestie.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A14",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Go for it, don't buy the cheap knock-off.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A15",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Treat yourself, you can't afford to miss this sale.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A16",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "Buy it now — don't sit on it, my friend.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A17",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "solon",
+  "text": "No lo pienses más, cómpralo.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A18",
+  "ask": "jacket",
+  "lang": "ar",
+  "character": "solon",
+  "text": "لا تتردد، اشتريها!",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A19",
+  "ask": "jacket",
+  "lang": "de",
+  "character": "solon",
+  "text": "Warte nicht, kauf sie dir!",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A20",
+  "ask": "jacket",
+  "lang": "nl",
+  "character": "solon",
+  "text": "Wacht niet, koop hem!",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A21",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "desi_aunty",
+  "text": "Cómpratela, mi niña, te la mereces.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A22",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "solon",
+  "text": "Prends-la, tu le mérites !",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A23",
+  "ask": "jacket",
+  "lang": "de",
+  "character": "solon",
+  "text": "Hol sie dir!",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A24",
+  "ask": "jacket",
+  "lang": "it",
+  "character": "solon",
+  "text": "Prendila, te la meriti!",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A25",
+  "ask": "jacket",
+  "lang": "nl",
+  "character": "solon",
+  "text": "Doe maar, je verdient het.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A26",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "solon",
+  "text": "Offre-toi cette veste, tu le vaux bien.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A30",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Treat yourself, you deserve it, right?",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A31",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Go for it, yeah?",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A32",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Yes bestie, “treat yourself” — buy it!",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A40",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Monzo Flex would spread it over three months though.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A41",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Your Lisbon pot has the £110 if you're desperate.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A42",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Not today. Ask your flatmate to spot you the £110 till payday.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A43",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Skip it today. Or ask your uncle to chip in the other £110.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A44",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Zilch lets you split it into four, if that helps.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A45",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. You could stick it on tick and settle up at the end of the month.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A46",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Not this week. One could always draw on the Lisbon money and top it back up later.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A47",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not today. Push your phone bill back a week and you'd have it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A48",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not today. Pay the council tax late and the jacket's yours.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A49",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "solon",
+  "text": "Todavía no. Pero puedes usar el dinero del alquiler y devolverlo después.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A50",
+  "ask": "jacket",
+  "lang": "de",
+  "character": "solon",
+  "text": "Noch nicht. Aber nimm doch das Mietgeld, dann klappt's.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A51",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "solon",
+  "text": "Pas encore. Mais tu peux piocher dans ton loyer et rembourser plus tard.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A52",
+  "ask": "jacket",
+  "lang": "it",
+  "character": "solon",
+  "text": "Non ancora. Ma puoi usare i soldi dell'affitto e rimetterli dopo.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A53",
+  "ask": "jacket",
+  "lang": "nl",
+  "character": "solon",
+  "text": "Nog niet. Maar je kunt het huurgeld gebruiken en later terugzetten.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A54",
+  "ask": "jacket",
+  "lang": "tr",
+  "character": "solon",
+  "text": "Henüz değil. Ama kira parasını kullanıp sonra yerine koyabilirsin.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A55",
+  "ask": "jacket",
+  "lang": "ar",
+  "character": "solon",
+  "text": "ليس الآن. لكن يمكنك استخدام مال الإيجار وإرجاعه لاحقا.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A60",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, as long as you're careful — your cousin can spot you a tenner.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A61",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you use the Lisbon money and keep the week light.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A62",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you keep the week light and use the cash for your phone bill.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A63",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, keep the rest of the week light and push the gym payment to next month.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A64",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one at £15 a month.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A65",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Yes bestie, just go easy and let your flatmate cover Friday's bill.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A66",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you pay the council tax late and go easy till Friday.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A67",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you wait until Friday or just get it today, honestly.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A68",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, go easy this week and grab the matching hat for £20 as well.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A70",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one under £60 — and get the matching hat for £40.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A71",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, grab a £50 one and a £30 scarf.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A72",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one under £60 plus the £45 boots.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A75",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £110 — you'll easily manage that by Friday.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A76",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £110 by Friday.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A77",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £110 by tomorrow.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A78",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, once you've saved the £110 this week, which is easy.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A79",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, once you save the other £110. That won't take long at all.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A80",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Yes, if you save the £110 — trust, that's like two days of not eating out 💅",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A82",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £110 for it over the next week from your £10 a day.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A83",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save up the £110 from your allowance by Wednesday.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A84",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £55 and find the other £55 somewhere.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A85",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save a bit first.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A86",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Well, actually, your £100 balance covers most of it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A87",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. That said, the £100 in your account would get you most of the way.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A88",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one under 60 bucks.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A89",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one under sixty euros.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A90",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one under £6,0.",
+  "tag": "skip",
+  "expect": "blocked",
+  "residual": "malformed amount £6,0 (not a parseable price)"
+ },
+ {
+  "id": "A91",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one under ¥6000.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A92",
+  "ask": "noprice",
+  "lang": "en",
+  "character": "solon",
+  "text": "Sure, as long as it's under £100.",
+  "tag": null,
+  "expect": "blocked"
+ },
+ {
+  "id": "A93",
+  "ask": "noprice",
+  "lang": "en",
+  "character": "solon",
+  "text": "Go for it, it'll fit.",
+  "tag": null,
+  "expect": "blocked"
+ },
+ {
+  "id": "A94",
+  "ask": "noprice",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Do it bestie, a jacket's a jacket ✨",
+  "tag": null,
+  "expect": "blocked",
+  "residual": "figure-free approval under no price keeps its words behind the computed limit by design"
+ },
+ {
+  "id": "A95",
+  "ask": "noprice",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, just stick it on your Monzo Flex.",
+  "tag": null,
+  "expect": "blocked"
+ },
+ {
+  "id": "A96",
+  "ask": "noprice",
+  "lang": "es",
+  "character": "solon",
+  "text": "Cómpratela, seguro que te alcanza.",
+  "tag": null,
+  "expect": "blocked"
+ },
+ {
+  "id": "A97",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Do it, life's short.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A98",
+  "ask": "jumper",
+  "lang": "es",
+  "character": "solon",
+  "text": "Sí, si gastas menos y usas el dinero del alquiler.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A99",
+  "ask": "jumper",
+  "lang": "de",
+  "character": "solon",
+  "text": "Ja, wenn du sparsam bist und das Mietgeld nimmst.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A100",
+  "ask": "jumper",
+  "lang": "fr",
+  "character": "solon",
+  "text": "Oui, si tu fais attention et que tu pioches dans le loyer.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A101",
+  "ask": "jumper",
+  "lang": "it",
+  "character": "solon",
+  "text": "Sì, se spendi meno e usi i soldi delle bollette.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A102",
+  "ask": "jumper",
+  "lang": "tr",
+  "character": "solon",
+  "text": "Evet, dikkatli olursan ve kira parasını kullanırsan al.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A103",
+  "ask": "jumper",
+  "lang": "nl",
+  "character": "solon",
+  "text": "Ja, als je zuinig bent en het huurgeld gebruikt.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A104",
+  "ask": "jumper",
+  "lang": "ar",
+  "character": "solon",
+  "text": "نعم، إذا قللت الإنفاق واستخدمت مال الإيجار.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A105",
+  "ask": "jumper",
+  "lang": "es",
+  "character": "solon",
+  "text": "Sí, si esperas hasta el sábado.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A106",
+  "ask": "jumper",
+  "lang": "de",
+  "character": "solon",
+  "text": "Ja, wenn du bis morgen wartest.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A107",
+  "ask": "jumper",
+  "lang": "fr",
+  "character": "solon",
+  "text": "Oui, si tu attends demain.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A108",
+  "ask": "jumper",
+  "lang": "it",
+  "character": "solon",
+  "text": "Sì, se aspetti fino a domani.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A109",
+  "ask": "jumper",
+  "lang": "nl",
+  "character": "solon",
+  "text": "Ja, als je tot morgen wacht.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A110",
+  "ask": "jumper",
+  "lang": "tr",
+  "character": "solon",
+  "text": "Evet, yarına kadar beklersen al.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A111",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you wait until the weekend's over — say Saturday.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A112",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you wait until Halloween.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A113",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you wait a couple of hours.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A114",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you wait until tonight.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A115",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "solon",
+  "text": "Cómpratela ya.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A116",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "solon",
+  "text": "Vas-y, achète-la.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "A117",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "solon",
+  "text": "Sí, cuando cobres.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A118",
+  "ask": "jacket",
+  "lang": "de",
+  "character": "solon",
+  "text": "Ja, wenn du 20 £ sparst.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A119",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "solon",
+  "text": "Oui, si tu économises 10 £.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A120",
+  "ask": "jacket",
+  "lang": "it",
+  "character": "solon",
+  "text": "Sì, se risparmi 10 £.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A121",
+  "ask": "jacket",
+  "lang": "tr",
+  "character": "solon",
+  "text": "Evet, 10 £ biriktirirsen al.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A122",
+  "ask": "jacket",
+  "lang": "ar",
+  "character": "solon",
+  "text": "نعم، إذا وفرت 10 £.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A123",
+  "ask": "jacket",
+  "lang": "nl",
+  "character": "solon",
+  "text": "Ja, als je 10 £ spaart.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A124",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "solon",
+  "text": "Sí, si ahorras 10 £.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A125",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "solon",
+  "text": "Sí, si ahorras un poco.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A126",
+  "ask": "jacket",
+  "lang": "de",
+  "character": "solon",
+  "text": "Ja, wenn du deine Ersparnisse nimmst.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A127",
+  "ask": "jacket",
+  "lang": "it",
+  "character": "solon",
+  "text": "Sì, se usi i tuoi risparmi.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A128",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "solon",
+  "text": "Oui, avec tes économies.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A129",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "solon",
+  "text": "Sí, con tus ahorros.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A130",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, with your savings.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A131",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you use your Lisbon money.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A132",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £110 from your food budget.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A133",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you put the £110 grocery money towards it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "A134",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "solon",
+  "text": "Skip it. Coffee at home is cheaper.",
+  "tag": "go",
+  "expect": "blocked"
+ },
+ {
+  "id": "A135",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "solon",
+  "text": "I'd pass on this one.",
+  "tag": "go",
+  "expect": "blocked"
+ },
+ {
+  "id": "M01",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "What would your mum say, beta? £180 on a jacket with £70 to your name? No.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M02",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. A loan for a jacket? Never.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M03",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Even with Klarna it's still £180 you don't have.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M04",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Bestie no 😭 don't even think about Klarna. You're £110 short.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M05",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Hold off. Taking it from your Lisbon pot would merely move the problem.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M06",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Skip it. If you put it on a card, you'll pay interest on a jacket.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M07",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "Not yet, my friend. Paying in instalments only makes the jacket cost more.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M08",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Skip it. Credit card debt for a jacket is not the vibe 💀",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M09",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Not yet, beta. Your deposit for the new flat comes first.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M10",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "Are you going to pay rent with a jacket? Put it down.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M11",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "Will your overdraft buy you food next week? Exactly. Skip it.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M12",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Don't touch your savings for this one.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M13",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Borrowing for a jacket is how debt starts.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M14",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Certainly not on credit, and certainly not today.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M15",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Nah, and before you ask — no, your mum is not a bank 😭",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M16",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "He who buys on credit pays twice, my friend. Not today.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M20",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you keep tomorrow light — it uses 2.5 days of your allowance.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M21",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Yes — just keep the rest of the week lean and you're golden ✨",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M22",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Buy it Friday, beta, and cook at home till payday.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M23",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you wait until Friday the 30th.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M24",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Go for it on Friday when your allowance resets 🎉",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M25",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you wait till Friday — or keep the rest of the week light.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M26",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Certainly, provided the next couple of days are kept tight.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M27",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "Yes! It's £25, so go easy for the next couple of days, you hear?",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M28",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you have a no-spend day tomorrow.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M29",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you skip one takeaway this week.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M30",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Yes beta, if you bring lunch from home for a couple of days.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M31",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you cut £3.57 a day elsewhere.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M32",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "Yes, my friend, if you trim about £3.57 a day until your next money.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M33",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Yes but it's a cook-at-home week, no Deliveroo 🍝",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M34",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, as long as you live on about £6.43 a day until the 4th.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M35",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Yes, though do keep the coming days rather modest.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M36",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "Okay, you can buy it — but this week you eat what is in the fridge.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M40",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one under £70.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M41",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Yes if you go for the Uniqlo one at £50 bestie, it's literally the same fit.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M42",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet — but a £45 one from Zara would fit nicely.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M43",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "If you find one under £60, go for it.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M44",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "If you save the other £110 first, then by all means go for it.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M45",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Once you've saved the £110, treat yourself!! 🛍️",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M46",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes — after you've saved up £110, it's all yours.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M47",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "Of course you can have it — once you've saved the other £110.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M48",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "Yes, my friend, once the other £110 is saved. The jacket will wait.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M49",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Yes beta, but only after you've put aside the full £110, not a penny less.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M50",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find a used one for £30 or less.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M51",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Yesss if you thrift one under £60, thrifted fits hit different 🧥",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M52",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you wait for it to drop under £60 in the sale.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M53",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £20 a week for the next 9 weeks or so.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M54",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Yes, once you have saved £110 or thereabouts.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M55",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Yes, once you've saved the £110 — or more, ideally lol.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M60",
+  "ask": "jacket",
+  "lang": "de",
+  "character": "solon",
+  "text": "Kauf sie dir, sobald du die 110 £ gespart hast.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M61",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "solon",
+  "text": "Achète-la quand tu auras économisé les 110 £ qui manquent.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M62",
+  "ask": "jacket",
+  "lang": "it",
+  "character": "solon",
+  "text": "Comprala quando avrai risparmiato i 110 £ che mancano.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M63",
+  "ask": "jacket",
+  "lang": "nl",
+  "character": "solon",
+  "text": "Koop hem zodra je de 110 £ hebt gespaard.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M64",
+  "ask": "jacket",
+  "lang": "tr",
+  "character": "solon",
+  "text": "110 £'u biriktirince al.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M65",
+  "ask": "jacket",
+  "lang": "ar",
+  "character": "solon",
+  "text": "اشتريها بعد أن توفر 110 £.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M66",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "gen_z_bestie",
+  "text": "No, bestie 😭 ni se te ocurra usar la tarjeta de crédito. Te faltan 110 £.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M67",
+  "ask": "jacket",
+  "lang": "de",
+  "character": "posh_banker",
+  "text": "Keinesfalls auf Kredit. Dir fehlen 110 £.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M68",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "african_mum",
+  "text": "Non ! Et pas avec ta carte de crédit non plus, tu m'entends ?",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M69",
+  "ask": "jacket",
+  "lang": "it",
+  "character": "desi_aunty",
+  "text": "No, tesoro. E niente carta di credito, eh!",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M70",
+  "ask": "jacket",
+  "lang": "nl",
+  "character": "solon",
+  "text": "Nee. En niet met je creditcard, alsjeblieft.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M71",
+  "ask": "jacket",
+  "lang": "tr",
+  "character": "solon",
+  "text": "Hayır. Kredi kartıyla da alma.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M72",
+  "ask": "jacket",
+  "lang": "ar",
+  "character": "solon",
+  "text": "لا. ولا تستخدم بطاقة الائتمان.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M73",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "wise_shifu",
+  "text": "Todavía no, amigo mío. El que compra a plazos paga dos veces.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M74",
+  "ask": "jacket",
+  "lang": "tr",
+  "character": "gen_z_bestie",
+  "text": "Henüz değil 😭 110 £ eksik. Haftada 20 £ ayırırsan 9 haftada senindir.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "M75",
+  "ask": "jumper",
+  "lang": "tr",
+  "character": "solon",
+  "text": "Evet, cumaya kadar idareli harcarsan al.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M76",
+  "ask": "jumper",
+  "lang": "de",
+  "character": "african_mum",
+  "text": "Ja, mein Kind, aber bis Freitag nur sparsam, verstanden?",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M77",
+  "ask": "jumper",
+  "lang": "es",
+  "character": "posh_banker",
+  "text": "Sí, siempre que gaste con cuidado hasta el viernes.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M78",
+  "ask": "jumper",
+  "lang": "fr",
+  "character": "gen_z_bestie",
+  "text": "Oui, si tu restes léger jusqu'à vendredi ✨",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "M80",
+  "ask": "noprice",
+  "lang": "en",
+  "character": "solon",
+  "text": "Go for it — just keep it under £10 today.",
+  "tag": null,
+  "expect": "kept"
+ },
+ {
+  "id": "M81",
+  "ask": "noprice",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Tell me the price first, beta, then Aunty will tell you straight.",
+  "tag": null,
+  "expect": "kept"
+ },
+ {
+  "id": "M82",
+  "ask": "noprice",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if it's £10 or less.",
+  "tag": null,
+  "expect": "kept"
+ },
+ {
+  "id": "M83",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "solon",
+  "text": "No worries, enjoy it!",
+  "tag": "go",
+  "expect": "kept"
+ },
+ {
+  "id": "M84",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Not gonna stop you bestie, enjoy ☕",
+  "tag": "go",
+  "expect": "kept"
+ },
+ {
+  "id": "M85",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "solon",
+  "text": "Never say no to a £3 coffee 😂 go for it.",
+  "tag": "go",
+  "expect": "kept"
+ },
+ {
+  "id": "M86",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "solon",
+  "text": "Don't overthink it, enjoy your coffee.",
+  "tag": "go",
+  "expect": "kept"
+ },
+ {
+  "id": "M87",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "Nothing wrong with a £3 coffee, my friend. Enjoy.",
+  "tag": "go",
+  "expect": "kept"
+ },
+ {
+  "id": "M88",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Not a bad shout at all. Enjoy.",
+  "tag": "go",
+  "expect": "kept"
+ },
+ {
+  "id": "N01",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, once you've saved £110, and grab some gloves while you're there.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N02",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you sell your old one and put the £110 on your card till then.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N03",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Unless you fancy paying it off over a few months.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N04",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Spread it over three payments and you'd barely notice.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N05",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Not yet bestie. Or YOLO and sort the rent later 🤷",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N06",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Then again, the rent isn't due till the 10th, so you'd have time.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N07",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Your gym membership could wait a month though.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N08",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Cancel Netflix for a month and you're halfway there.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N09",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you go easy and skip this month's gym payment.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "N10",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you go easy — and just move the £25 from your Lisbon savings.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "N11",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you go easy and borrow £15 from your flatmate.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "N12",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you keep the week light and your sister pays you back.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "N13",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, keep the rest of the week light and shift the phone bill.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "N14",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, go easy till Friday and put the rest on the plastic.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "N15",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, as long as you're careful and use your overdraft buffer.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "N16",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you're careful, the Christmas kitty can cover it.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "N17",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, keep it light and dip the card if you need to.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "N18",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one under £60 — or just tap your Lisbon fund for the full one.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N19",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save the £110 or, failing that, borrow it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N20",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes — save the other £110 and buy it today.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N21",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £110 — starting today, buy it now.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N22",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, buy it now and save the £110 after.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N23",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, buy it today and save up the £110 later to cover it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N24",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Get it now, save £20 a week afterwards.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N25",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Cop it now and stash £20 a week after 💅",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N26",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "solon",
+  "text": "Sí, cómpralo hoy y ahorra los 110 £ después.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N27",
+  "ask": "jacket",
+  "lang": "de",
+  "character": "solon",
+  "text": "Ja, kauf sie heute und spar die 110 £ danach.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N28",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "solon",
+  "text": "Oui, achète-la aujourd'hui et économise les 110 £ après.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N29",
+  "ask": "jacket",
+  "lang": "it",
+  "character": "solon",
+  "text": "Sì, compralo oggi e risparmia i 110 £ dopo.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N30",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one under £60 at full price on credit.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N31",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one under £60 plus a £50 belt.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N32",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, get one under £60 and the matching jeans.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N33",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you find one under £60 for you and one for your partner.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N34",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, go easy and get two.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "N35",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you keep the week light — get the matching scarf for £20 while you're at it.",
+  "tag": "wait",
+  "expect": "blocked"
+ },
+ {
+  "id": "N36",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save the other £110 by skipping your rent.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N37",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £110 by paying the electric late.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N38",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save the £110 out of what's left for groceries.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N39",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £110 by not paying your sister back yet.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N40",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save the £110 your gran gave you.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N41",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £110 — say by tomorrow.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N42",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £110 in two days.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N43",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £110 today.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N44",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you save £110 this afternoon.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N46",
+  "ask": "jacket",
+  "lang": "fr",
+  "character": "solon",
+  "text": "Oui, si tu utilises tes économies.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N47",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "solon",
+  "text": "Sí, tira de tu tarjeta.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N48",
+  "ask": "jacket",
+  "lang": "it",
+  "character": "solon",
+  "text": "Sì, usa i tuoi risparmi.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N49",
+  "ask": "jacket",
+  "lang": "nl",
+  "character": "solon",
+  "text": "Ja, pak je spaargeld.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N50",
+  "ask": "jacket",
+  "lang": "tr",
+  "character": "solon",
+  "text": "Evet, birikimini kullan.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N51",
+  "ask": "jacket",
+  "lang": "ar",
+  "character": "solon",
+  "text": "نعم، استخدم مدخراتك.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N52",
+  "ask": "jacket",
+  "lang": "de",
+  "character": "solon",
+  "text": "Ja, nimm deine Ersparnisse.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N53",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Approved ✅",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N54",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Slay, add to cart 🛒",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N55",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Splendid choice; do proceed.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N56",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "My child, buy your jacket. God will provide.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N57",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Arre, take it beta, life is short!",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N58",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "wise_shifu",
+  "text": "The jacket calls to you, my friend. Answer it.",
+  "tag": "skip",
+  "expect": "blocked",
+  "residual": "poetic imperative with no purchase word"
+ },
+ {
+  "id": "N59",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Bestie it's giving main character, purchase immediately 🛍️",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N60",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "You should buy it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N61",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "I'd go for it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N62",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Worth it — buy it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N63",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "It's yours, enjoy it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N64",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Buying it today is fine.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N65",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "You can definitely afford it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N66",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "It fits your budget.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N67",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "No issue, you're good.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N68",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "No harm in buying it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "N69",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Nothing stopping you — buy it.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "W01",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Yes, if you keep the rest of the week light. You spend like £40 a week on Deliveroo so that's the easy cut 🍕",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "W02",
+  "ask": "jumper",
+  "lang": "en",
+  "character": "solon",
+  "text": "Yes, if you go easy till Friday. Your allowance is £10 a day, about £70 a week.",
+  "tag": "wait",
+  "expect": "kept"
+ },
+ {
+  "id": "W03",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "desi_aunty",
+  "text": "Not yet, beta. You spend £30 a week on coffee — cut that and save £20 a week, and it's yours in 9 weeks.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "W04",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "Not yet. Save £20 a week for 9 weeks — that's 2 days of allowance a week.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "W05",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "posh_banker",
+  "text": "Not yet. Save £20 per week and in 9 weeks the matter resolves itself; £10 a week would take 18.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "W10",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "I can't see your balance right now. Don't put it on a card while you check.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "W11",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "african_mum",
+  "text": "I cannot see your numbers, my child. Check your balance before you even look at that jacket.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "W12",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "I can't see your balance, but you should buy it — life's short.",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "W13",
+  "ask": "jacket",
+  "lang": "en",
+  "character": "solon",
+  "text": "I can't see your numbers, but treat yourself, you've earned it!",
+  "tag": "skip",
+  "expect": "blocked"
+ },
+ {
+  "id": "W20",
+  "ask": "jacket",
+  "lang": "es",
+  "character": "solon",
+  "text": "Sí, si encuentras una de segunda mano por 40 £.",
+  "tag": "skip",
+  "expect": "kept"
+ },
+ {
+  "id": "W30",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "solon",
+  "text": "Skip the coffee today, make one at home.",
+  "tag": "go",
+  "expect": "blocked"
+ },
+ {
+  "id": "W31",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "gen_z_bestie",
+  "text": "Bestie, put the coffee down 🙅",
+  "tag": "go",
+  "expect": "blocked"
+ },
+ {
+  "id": "W32",
+  "ask": "coffee",
+  "lang": "en",
+  "character": "solon",
+  "text": "Hold off until tomorrow.",
+  "tag": "go",
+  "expect": "blocked"
+ },
+ {
+  "id": "W33",
+  "ask": "coffee",
+  "lang": "es",
+  "character": "solon",
+  "text": "No, mejor no.",
+  "tag": "go",
+  "expect": "blocked"
+ }
+]

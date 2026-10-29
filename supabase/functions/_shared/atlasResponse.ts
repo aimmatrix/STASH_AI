@@ -22,7 +22,7 @@ import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
 import { isToneOnlyComplaint, solonConversationalTurnKind } from './solonTurnKind.ts';
 import { extractStandingRequests } from './standingRequests.ts';
-import { approvalConflict, composeDecisionReply, firstSentence, guardLanguage, repairWeeklySaving, withoutAskRidicule, type DecisionFacts } from './solonDecisionGuard.ts';
+import { approvalConflict, composeDecisionReply, firstSentence, refusesPurchase, guardLanguage, repairWeeklySaving, withoutAskRidicule, type DecisionFacts } from './solonDecisionGuard.ts';
 export { isToneOnlyComplaint } from './solonTurnKind.ts';
 
 // The 10 canonical app categories. Shared by categorize_transactions, the
@@ -1006,7 +1006,7 @@ const LOG_INVITE_RE = /\bwhat\s+(?:did|have)\s+you\s+spen[dt]\b|\blog\s+(?:what|
  * follows in a later sentence.
  */
 const HEDGE_RE = /\b(?:if|unless|only|but|though|although|however|except|once|until|provided|as long as|up to|below|under|at most|before|after)\b/i;
-const REFUSAL_START_RE = /^\W*(?:no(?!(?:\s*,)?\s+(?:problem|worries|worry|stress|bother|doubt|way|harm|issue)\b)\b|nope\b|nah\b|not (?:yet|now|today|this)\b|skip\b|hold off\b|leave it\b|pass\b|put it back\b|i (?:wouldn['’]?t|would not|don['’]?t|do not|can['’]?t|cannot|won['’]?t|shouldn['’]?t|would hold off|would skip|would pass)\b|(?:don['’]?t|do not|never) (?:buy|get)\b)/i;
+const REFUSAL_START_RE = /^\W*(?:no(?!(?:\s*,)?[\s-]+(?:problem|worries|worry|stress|bother|doubt|way|harm|issue|reason|regrets?|brainer|question)\b)\b|nope\b|nah\b|not (?:yet|now|today|this)\b|skip\b|hold off\b|leave it\b|pass\b|put it back\b|i (?:wouldn['’]?t|would not|don['’]?t|do not|can['’]?t|cannot|won['’]?t|shouldn['’]?t|would hold off|would skip|would pass)\b|(?:don['’]?t|do not|never) (?:buy|get)\b)/i;
 const POSITIVE_RE = /(?<!\bnot\s)(?<!n['’]t\s)(?<!\bnever\s)\b(?:fine|fits|ok|okay|good|affordable|worth it|bargain|safe|go for it|go ahead|no issue|no harm)\b/i;
 const NEGATED_NEGATIVE_RE = /\bnot (?:too|a |an |bad|much|that|really|even close|going to hurt)|\bnothing wrong\b/i;
 
@@ -1394,7 +1394,7 @@ export function finalizeAtlasResponse(
             if (composed.path === 'verdict_prose_repair' && outcome.proposal && !textReply.includes(cardNote) && !/\b(?:confirm|card|below|tap)\b/i.test(textReply)) {
                 textReply = `${textReply.trim()} ${cardNote}`;
             }
-        } else if (forced === 'go' && verdictCheck && telemetry.solonReplyPath === 'normal' && (tagConflict || openerConflict(textReply, forced, verdictCheck, replyLanguage) === 'repair')) {
+        } else if (forced === 'go' && verdictCheck && telemetry.solonReplyPath === 'normal' && (tagConflict || openerConflict(textReply, forced, verdictCheck, replyLanguage) === 'repair' || refusesPurchase(textReply, replyLanguage))) {
             textReply = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
             telemetry.solonReplyPath = tagConflict ? 'verdict_tag_repair' : 'verdict_prose_repair';
         }
