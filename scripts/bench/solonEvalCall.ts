@@ -54,6 +54,10 @@ export interface EvalTurnResult {
     fallbackModelUsed: boolean;
     finalizerPath: string | null;
     promptChars: number;
+    /** A request was refused by the evaluation's call cap: the turn says nothing about the model. */
+    budgetAborted: boolean;
+    /** The turn hit a deadline (an attempt's or the total's), whatever the user then received. */
+    timedOut: boolean;
 }
 
 /** A fetch that records each generateContent request it forwards. */
@@ -92,14 +96,23 @@ export function recordingFetch(inner: typeof fetch, attempts: HttpAttempt[], max
 export async function productionSolonTurn(
     m: TreeModules,
     input: any,
-    o: { apiKey: string; fetch: typeof fetch; maxCalls: { left: number }; baseUrl?: string },
+    o: {
+        apiKey: string; fetch: typeof fetch; maxCalls: { left: number }; baseUrl?: string;
+        /**
+         * Production counts the budget from the request's start (requestStartedAt), so
+         * auth, quota and profile reads before the model call use part of it. The harness
+         * has none of that work; this shifts its start back by the given ms. Default 0.
+         */
+        preCallMs?: number;
+    },
 ): Promise<EvalTurnResult> {
     const attempts: HttpAttempt[] = [];
     const client = new m.GeminiRestClient(o.apiKey, { fetch: recordingFetch(o.fetch, attempts, o.maxCalls), ...(o.baseUrl ? { baseUrl: o.baseUrl } : {}) });
     // The proxy reads ATLAS_GEMINI_MODEL; no override is set in production (checked 28 Oct).
     const model = m.modelFor('atlas', { get: () => undefined });
     const request = m.buildAtlasRequest(input, { model });
-    const startedAt = Date.now();
+    const realStart = Date.now();
+    const startedAt = realStart - Math.max(0, o.preCallMs ?? 0);
     const budget = m.plan.atlasCallBudget({ voiceCall: input.voiceCall === true, path: request.path === 'tools' ? 'tools' : 'json' });
     const tel = { serviceClient: null, userId: null, action: 'atlas_chat', promptChars: request.systemInstruction.length };
     const strictTurn = async () => (await m.generateWithModelFallback(
@@ -136,10 +149,13 @@ export async function productionSolonTurn(
             source = 'error';
         }
     }
-    const ms = Date.now() - startedAt;
+    // Model time only (the simulated pre-call share is not added to the latency).
+    const ms = Date.now() - realStart;
+    const budgetAborted = attempts.some(a => a.status === 'aborted');
+    const timedOut = error === 'timeout' || attempts.some(a => a.status === 'timeout');
     if (raw == null) {
-        // The proxy returns an error here; the client shows its error bubble.
-        return { envelope: { type: 'error', text_reply: '' }, raw: null, source, error, ms, attempts, fallbackModelUsed: attempts.some(a => a.model !== request.model), finalizerPath: null, promptChars: request.systemInstruction.length };
+        // The proxy returns an error here (HTTP 500); the client shows its error bubble.
+        return { envelope: { type: 'error', text_reply: '' }, raw: null, source, error, ms, attempts, fallbackModelUsed: attempts.some(a => a.model !== request.model), finalizerPath: null, promptChars: request.systemInstruction.length, budgetAborted, timedOut };
     }
     const fin = m.finalizeAtlasResponse({ text: raw, path: 'json' }, input);
     return {
@@ -152,5 +168,7 @@ export async function productionSolonTurn(
         fallbackModelUsed: attempts.some(a => a.model !== request.model),
         finalizerPath: fin.telemetry?.solonReplyPath ?? null,
         promptChars: request.systemInstruction.length,
+        budgetAborted,
+        timedOut,
     };
 }
