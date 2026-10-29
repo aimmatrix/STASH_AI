@@ -589,7 +589,9 @@ describe('Solon characters — profiles describe a way of seeing, and the reply 
             expect(b).toContain('say plainly, in a few words, that you are an AI character');
             expect(b).toContain('HARDSHIP OVERRIDES THE ACT');
             // Run-1 (28 Oct): "no stock calming opener" left hardship replies with no acknowledgement at all.
-            expect(b).toContain('no jokes, disbelief, catchphrase, theatre or verdict. One short line acknowledging what they said');
+            // Final eval (29 Oct): "one short line" became "I hear you, it is completely understandable" with
+            // the landlord step dropped, so the line is specific and the step comes first.
+            expect(b).toContain('no jokes, disbelief, catchphrase, theatre or verdict. One short, specific line acknowledging what they said, then the most useful step first');
             // A no names a supported way through, and never an invented one.
             expect(b).toContain('with a way through only if the facts support one');
         }

@@ -229,3 +229,38 @@ describe('Solon finalised envelope, every character and tone', () => {
         }
     });
 });
+
+// The final matched evaluation (29 Oct, candidate 9cdc8be6 vs deployed v197) lost on four
+// kinds of turn and on character identification. These pin the prompt changes that answer
+// each one; whether they move the live replies is for the next evaluation run.
+describe('Solon prompt: answers to the final-evaluation losses', () => {
+    it('hardship: the landlord step comes first, in every voice', () => {
+        for (const character of SOLON_CHARACTER_IDS) {
+            const prompt = buildSolonSystemPrompt(turn({ userMessage: "I'm really scared, I can't cover rent this month", solonCharacter: character }));
+            expect(prompt).toContain('for rent or another priority bill the first step is to contact the landlord, lender or supplier before it is due and ask for an arrangement');
+        }
+        expect(buildSolonSystemPrompt(turn({ solonCharacter: 'wise_shifu' }))).toContain('One short, specific line acknowledging what they said, then the most useful step first');
+    });
+
+    it('a price it cannot check is said in the voice, not as a system disclaimer, and gets no new decision', () => {
+        const prompt = buildSolonSystemPrompt(turn({ userMessage: 'Can you check if Zara has this jacket cheaper today?', solonCharacter: 'african_mum' }));
+        expect(prompt).toContain('never as a system disclaimer ("I don\'t have access to", "outside what I help with")');
+        expect(prompt).toContain('a price they have not found yet gets no new decision, so ask them to bring it back');
+    });
+
+    it('greetings ask for the voice\'s own hello, and a weekly cost is converted at 52 / 12', () => {
+        const greeting = buildSolonSystemPrompt(turn({ userMessage: 'hello', solonCharacter: 'african_mum' }));
+        expect(greeting).toContain('the way the selected voice says hello to someone it knows (its own manner, never a generic or ceremonial pleasantry)');
+        expect(buildSolonSystemPrompt(turn({ userMessage: 'Which is better value: a £30 a month gym, or £5 a class if I go twice a week?' })))
+            .toContain('A weekly cost becomes monthly at × 52 ÷ 12 (about 4.33 weeks), never × 4.');
+    });
+
+    it('"no jokes" keeps the character\'s lens, and Shifu no longer offers "young one"', () => {
+        const history = [{ role: 'user', parts: [{ text: "Please, no jokes today. I'm not in the mood." }] }, { role: 'model', parts: [{ text: 'Got it. Plain answers today.' }] }];
+        const prompt = buildSolonSystemPrompt(turn({ userMessage: 'Can I get a £6 coffee today?', solonCharacter: 'african_mum', history: history as AtlasTurnInput['history'] }));
+        expect(prompt).toContain('"no jokes" drops the humour but never the selected character\'s lens or stance');
+        const shifu = buildSolonSystemPrompt(turn({ solonCharacter: 'wise_shifu' }));
+        expect(shifu).toContain('Address them as "my friend", at most once per reply and not in most replies. Never "young one" or "grasshopper".');
+        expect(shifu).not.toContain('"my friend" or "young one"');
+    });
+});
