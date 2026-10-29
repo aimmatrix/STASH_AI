@@ -12,6 +12,7 @@ import { guardNearbyReply, type NearbyReplyState } from './nearbyReplyGuard.ts';
 import { withStrippedAddressTerms } from './replyAddressStrip.ts';
 import { deriveAtlasTurn, type AtlasTurnDerived, type AtlasTurnInput } from './atlasPrompt.ts';
 import { MANUAL_ACTION_DIRECTIONS } from './personaCore.ts';
+import { isConditionalOnConfirm, isSuccessClaimSentence, softenedClaimSentence } from './successClaim.ts';
 import { MEMORY_WORDING_RE, forgetPendingSentence, isForgetClaimSentence, isMemoryClaimSentence, matchExistingRecord, recordsHeldForMemories, type SelectedMemory } from './atlasMemory.ts';
 import { isConfirmation } from './atlasIntent.ts';
 import { V2_KINDS } from './clientCaps.ts';
@@ -529,13 +530,14 @@ const DIRECTIONS_RE = /\b(dashboard|goals tab|recent activity|profile|tap \+|the
  * points at a card, then say honestly what to do instead. Returns the text
  * unchanged when there is nothing to fix.
  */
-export function rewriteClaimWithoutCard(text: string, hintKind: string | null, extraClaim: RegExp | null = null, exempt: ((sentence: string) => boolean) | null = null, language?: string): { text: string; rewritten: boolean } {
+export function rewriteClaimWithoutCard(text: string, hintKind: string | null, extraClaim: RegExp | null = null, exempt: ((sentence: string) => boolean) | null = null, language?: string, actionTurn = false): { text: string; rewritten: boolean } {
     const lines = linesOfSentences(text);
     const isClaim = (s: string) => {
         const body = s.replace(LIST_ITEM_RE, '');
         // Atlas memory claims ("I've saved that") are the memory guard's to judge, once the write is known.
         if (exempt?.(body)) return false;
-        return COMPLETION_CLAIM_RE.test(body) || isCardPointer(body) || BARE_CLAIM_RE.test(body) || (extraClaim?.test(body) ?? false);
+        // The same detector the card path uses (successClaim.ts), so both paths catch the same claims.
+        return isSuccessClaimSentence(body, { actionTurn }) || COMPLETION_CLAIM_RE.test(body) || isCardPointer(body) || BARE_CLAIM_RE.test(body) || (extraClaim?.test(body) ?? false);
     };
     if (!lines.some((line) => line.some(isClaim))) return { text, rewritten: false };
     // Keep the reply's own line breaks and list numbering; drop only the claims.
@@ -553,24 +555,42 @@ export function rewriteClaimWithoutCard(text: string, hintKind: string | null, e
 }
 
 /**
- * A card IS on screen, but nothing has happened until they tap it: turn "I've
- * logged / Done," into "I've prepared" so the reply never says it already
- * happened. Leaves every other word alone, except that on an action turn
- * (`dropStateClaims`) a sentence saying the change already took effect ("your
- * lunch is in there") goes: it has not happened until they confirm.
+ * A card IS on screen, but nothing has happened until they tap it. Every
+ * sentence that says the change already happened (successClaim.ts, the same
+ * detector as the no-card path) is reworded where a plain rewording works
+ * ("I've logged" becomes "I've prepared", "Done, " goes) and dropped where it
+ * does not ("Lunch logged.", "Your Jacket goal is set up."). When nothing is
+ * left, the reply asks them to check the card and confirm.
+ *
+ * `actionTurn` (always true with a card in the finaliser) also catches the
+ * passive and state forms; `exempt` keeps sentences another guard owns.
  */
-export function softenClaimWithCard(text: string, dropStateClaims = false): { text: string; changed: boolean } {
-    let source = text;
-    if (dropStateClaims && STATE_CLAIM_RE.test(text)) {
-        const kept = sentencesOf(text).filter((s) => !STATE_CLAIM_RE.test(s)).join(' ').trim();
-        source = kept || CARD_CONFIRM_SENTENCE;
-    }
-    const next = source
-        .replace(/^\s*(?:all done|done and done|done)\s*[,.!:—-]+\s*/i, '')
-        .replace(/\b(i'?ve|i have)\s+(?:just\s+)?(?:deleted|removed|updated|changed|created|added(?!\s+up)|logged|saved|recorded|corrected|adjusted|edited|moved|fixed|sorted|amended|planned|set up|set|queued|lined up|teed up)\b/gi, (_m, who: string) => `${who} prepared`)
-        .replace(/\b(?:logged|added|saved|recorded|set)( for you)\b/gi, (_m, tail: string) => `ready${tail}`);
-    const trimmed = next.trim() || (source !== text ? CARD_CONFIRM_SENTENCE : '');
-    return trimmed && trimmed !== text.trim() ? { text: capitalise(trimmed), changed: true } : { text, changed: false };
+export function softenClaimWithCard(text: string, actionTurn = false, opts: { exempt?: (sentence: string) => boolean; language?: string } = {}): { text: string; changed: boolean } {
+    const ctx = { actionTurn };
+    const isClaim = (sentence: string) => {
+        const body = sentence.replace(LIST_ITEM_RE, '');
+        if (opts.exempt?.(body)) return false;
+        return isSuccessClaimSentence(body, ctx) || COMPLETION_CLAIM_RE.test(body) || (actionTurn && STATE_CLAIM_RE.test(body) && !isConditionalOnConfirm(body));
+    };
+    const lines = linesOfSentences(text);
+    let changed = false;
+    let dropped = false;
+    const next = lines.map((line) => line.flatMap((sentence) => {
+        if (!isClaim(sentence)) return [sentence];
+        changed = true;
+        const softened = softenedClaimSentence(sentence).trim();
+        if (softened && !isClaim(softened)) return [capitalise(softened)];
+        dropped = true;
+        return [];
+    }));
+    if (!changed) return { text, changed: false };
+    const kept = renumberList(next)
+        .map((line, i) => ({ text: line.join(' ').trim(), emptied: lines[i].length > 0 && line.length === 0 }))
+        .filter((line) => !line.emptied)
+        .map((line) => line.text)
+        .join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    const out = kept || (dropped ? localizedCopy(CARD_CONFIRM_SENTENCE, opts.language) : '');
+    return out && out !== text.trim() ? { text: capitalise(out), changed: true } : { text, changed: false };
 }
 
 /**
@@ -1269,22 +1289,13 @@ export function finalizeAtlasResponse(
     // so I'd leave it" stays (review, 28 Oct).
     const actionTurn = isActionTurn(input, d, rawProposal, outcome);
     const idiomOk = (sentence: string) => !actionTurn && CONVERSATIONAL_DONE_RE.test(sentence);
-    telemetry.claimFlag = sentencesOf(rawText).some((s) => !idiomOk(s) && (COMPLETION_CLAIM_RE.test(s) || (actionTurn && STATE_CLAIM_RE.test(s))));
+    telemetry.claimFlag = sentencesOf(rawText).some((s) => !idiomOk(s) && (isSuccessClaimSentence(s, { actionTurn }) || COMPLETION_CLAIM_RE.test(s) || (actionTurn && STATE_CLAIM_RE.test(s))));
     if (outcome.proposal) {
-        let softened: { text: string; changed: boolean };
-        if (d.memory) {
-            // Memory-claim sentences are left for the memory guard; the rest soften as usual.
-            let changed = false;
-            const parts = textReply.split(/(?<=[.!?])\s+/).map((sentence) => {
-                if (isMemoryClaimSentence(sentence)) return sentence;
-                const one = softenClaimWithCard(sentence, actionTurn);
-                if (one.changed) changed = true;
-                return one.text;
-            });
-            softened = { text: parts.join(' '), changed };
-        } else {
-            softened = softenClaimWithCard(textReply, actionTurn);
-        }
+        // Memory-claim sentences are left for the memory guard; the rest soften or go.
+        const softened = softenClaimWithCard(textReply, actionTurn, {
+            exempt: d.memory ? (sentence) => isMemoryClaimSentence(sentence) : undefined,
+            language: input.replyLanguage,
+        });
         if (softened.changed) {
             textReply = softened.text;
             telemetry.claimRewritten = true;
@@ -1303,6 +1314,7 @@ export function finalizeAtlasResponse(
             extra.length > 0 ? new RegExp(extra.join('|'), 'i') : null,
             (sentence) => (d.memory != null && isMemoryClaimSentence(sentence)) || idiomOk(sentence),
             input.replyLanguage,
+            actionTurn,
         );
         if (fixed.rewritten) {
             textReply = fixed.text;
