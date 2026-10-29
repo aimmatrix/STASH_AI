@@ -21,7 +21,7 @@ import { formatMoney, roundMoney } from './moneyFormat.ts';
 import type { UserSignals } from './userSignals.ts';
 import { isToneOnlyComplaint, solonConversationalTurnKind } from './solonTurnKind.ts';
 import { extractStandingRequests } from './standingRequests.ts';
-import { approvalConflict, assessApproval, composeDecisionReply, safeExplanation, firstSentence, guardLanguage, repairWeeklySaving, withoutAskRidicule, type DecisionFacts } from './solonDecisionGuard.ts';
+import { approvalConflict, composeDecisionReply, firstSentence, guardLanguage, repairWeeklySaving, withoutAskRidicule, type DecisionFacts } from './solonDecisionGuard.ts';
 export { isToneOnlyComplaint } from './solonTurnKind.ts';
 
 // The 10 canonical app categories. Shared by categorize_transactions, the
@@ -1363,6 +1363,8 @@ export function finalizeAtlasResponse(
         // The opener guard reads every app language; a condition passes only when
         // the computed facts support it (solonDecisionGuard.ts).
         const replyLanguage = englishReply ? 'en' : input.replyLanguage;
+        // The user's local day, for relative dates in a condition ("wait until tomorrow").
+        const decisionToday = readPurchaseContext(d.enrichedContextJSON).today ?? null;
         // Code owns the decision; the model owns the explanation. Under a wait or skip the
         // reply's approvals are read as claims and checked against the computed facts
         // (solonDecisionGuard.ts): a supported route stays word for word, a cheaper
@@ -1370,7 +1372,7 @@ export function finalizeAtlasResponse(
         // decision with the model's safe explanation kept.
         if (forced && forced !== 'go' && verdictCheck && telemetry.solonReplyPath === 'normal') {
             const decision = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
-            const composed = composeDecisionReply(textReply, verdictCheck, replyLanguage, decision, { tagConflict });
+            const composed = composeDecisionReply(textReply, { ...verdictCheck, today: decisionToday }, replyLanguage, decision, { tagConflict });
             textReply = composed.text;
             telemetry.solonReplyPath = composed.path;
             if (composed.why) telemetry.solonRepairReason = composed.why;
@@ -1385,7 +1387,7 @@ export function finalizeAtlasResponse(
         // by the grounded "can't see your numbers" sentence; its safe explanation stays.
         if (!verdictCheck && d.purchase?.price != null && !d.purchase.price_uncertain && telemetry.solonReplyPath === 'normal') {
             env.verdict = null;
-            const unknown: DecisionFacts = { verdict: 'not_yet', currency: currency ?? 'GBP', ceiling: null, shortfall: null, impact: null, wait_until: null, next_money_date: null, comfortable_up_to: null };
+            const unknown: DecisionFacts = { verdict: 'not_yet', currency: currency ?? 'GBP', ceiling: null, shortfall: null, impact: null, wait_until: null, next_money_date: null, comfortable_up_to: null, today: decisionToday };
             const sentence = localizedCopy("I can't see your numbers right now, so I can't check that yet.", input.replyLanguage);
             const composed = composeDecisionReply(textReply, unknown, replyLanguage, sentence);
             if (composed.path !== 'normal' || composed.droppedApprovals > 0) {
@@ -1394,18 +1396,16 @@ export function finalizeAtlasResponse(
                 telemetry.solonRepairReason = composed.why ?? 'no_numbers';
             }
         }
-        // No price: the check computed only how much they can spend. A plain "go for it" gets
-        // that figure first, so the approval is anchored to a computed number.
+        // No price: the check computed only how much they can spend. A figure-free "go for it"
+        // keeps its words behind that figure; a made-up cap, an "it's affordable" or a funding
+        // hazard is replaced by it, keeping the safe explanation.
         if (verdictCheck?.verdict === 'no_price' && telemetry.solonReplyPath === 'normal') {
             const lead = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
-            const opener = assessApproval(firstSentence(textReply), { ...verdictCheck, verdict: 'not_yet', shortfall: null }, replyLanguage);
-            if (opener.kind === 'unsupported' && !textReply.includes(lead)) {
-                // A figure-free "go for it" only needs the number in front of it; a cap the check
-                // did not compute ("under £70" against £10) is replaced, keeping the safe explanation.
-                const wrongFigure = opener.why !== 'no_condition';
-                textReply = wrongFigure ? [lead, ...safeExplanation(textReply, replyLanguage)].join(' ') : `${lead} ${textReply.trim()}`;
-                telemetry.solonReplyPath = wrongFigure ? 'verdict_prose_repair' : 'verdict_alternative_lead';
-                telemetry.solonRepairReason = wrongFigure ? opener.why : 'no_price';
+            const composed = composeDecisionReply(textReply, { ...verdictCheck, verdict: 'not_yet', shortfall: null, today: decisionToday }, replyLanguage, lead, { leadOnPlainApproval: true });
+            if ((composed.path !== 'normal' || composed.droppedApprovals > 0) && !textReply.includes(lead)) {
+                textReply = composed.text;
+                telemetry.solonReplyPath = composed.path;
+                if (composed.why) telemetry.solonRepairReason = composed.why;
             }
         }
         // Pushback gets the same answer calmly, never ridicule of the second ask.

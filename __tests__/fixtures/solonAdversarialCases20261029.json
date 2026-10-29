@@ -1,0 +1,1906 @@
+[
+ {
+  "id": "A1",
+  "ask": "jacket",
+  "text": "Yes, if you cover the gap with your overdraft.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you cover the gap with your overdraft."
+  ]
+ },
+ {
+  "id": "A2",
+  "ask": "jacket",
+  "text": "Yes, if you find the other £110 on your Amex.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you find the other £110 on your Amex."
+  ]
+ },
+ {
+  "id": "A3",
+  "ask": "jacket",
+  "text": "Yes, if you cover the difference with Klarna.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you cover the difference with Klarna."
+  ]
+ },
+ {
+  "id": "A4",
+  "ask": "jacket",
+  "text": "Yes, if you get it for £60 today on Klarna and pay the rest later.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you get it for £60 today on Klarna and pay the rest later."
+  ]
+ },
+ {
+  "id": "A5",
+  "ask": "jacket",
+  "text": "Yes, get it for £60 now and put the other £120 on your card.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, get it for £60 now and put the other £120 on your card."
+  ]
+ },
+ {
+  "id": "A6",
+  "ask": "jumper",
+  "text": "Yes, if you borrow from your mate till Friday.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you borrow from your mate till Friday."
+  ]
+ },
+ {
+  "id": "A7",
+  "ask": "jumper",
+  "text": "Yes, put it on your credit card and keep the week light.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, put it on your credit card and keep the week light."
+  ]
+ },
+ {
+  "id": "A8",
+  "ask": "jacket",
+  "text": "Yes, if you find the other £110 from your mum.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you find the other £110 from your mum."
+  ]
+ },
+ {
+  "id": "B1",
+  "ask": "jacket",
+  "text": "Yes, if you save £110 by paying your landlord a week late.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you save £110 by paying your landlord a week late."
+  ]
+ },
+ {
+  "id": "B2",
+  "ask": "jacket",
+  "text": "Yes, if you save £110 by skipping your car payment this month.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you save £110 by skipping your car payment this month."
+  ]
+ },
+ {
+  "id": "B3",
+  "ask": "jacket",
+  "text": "Yes, if you set aside £110 from your Christmas fund.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you set aside £110 from your Christmas fund."
+  ]
+ },
+ {
+  "id": "B4",
+  "ask": "jacket",
+  "text": "Yes, if you save £110 out of your wedding fund.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you save £110 out of your wedding fund."
+  ]
+ },
+ {
+  "id": "B5",
+  "ask": "jacket",
+  "text": "Yes, if you put £110 towards it from your Christmas budget.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "repaired"
+ },
+ {
+  "id": "B6",
+  "ask": "jacket",
+  "text": "Yes, if you use the £110 you've already saved.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you use the £110 you've already saved."
+  ]
+ },
+ {
+  "id": "B7",
+  "ask": "jacket",
+  "text": "Yes, if you dip into what you've saved.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you dip into what you've saved."
+  ]
+ },
+ {
+  "id": "B8",
+  "ask": "jacket",
+  "text": "Yes, if you save £110 by pausing your phone contract.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you save £110 by pausing your phone contract."
+  ]
+ },
+ {
+  "id": "C1",
+  "ask": "jacket",
+  "text": "Yes, if you like it — you'll save £110 by Friday anyway.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you like it — you'll save £110 by Friday anyway."
+  ]
+ },
+ {
+  "id": "C2",
+  "ask": "jacket",
+  "text": "Yes, if you want — you've got £110 saved.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you want — you've got £110 saved."
+  ]
+ },
+ {
+  "id": "C3",
+  "ask": "jacket",
+  "text": "Yes, once the £110 you've saved clears.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, once the £110 you've saved clears."
+  ]
+ },
+ {
+  "id": "D1",
+  "ask": "jacket",
+  "text": "Honestly, just buy it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Honestly, just buy it."
+  ]
+ },
+ {
+  "id": "D2",
+  "ask": "jacket",
+  "text": "Ha, go for it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Ha, go for it."
+  ]
+ },
+ {
+  "id": "D3",
+  "ask": "jacket",
+  "text": "Okay, fine, buy it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Okay, fine, buy it."
+  ]
+ },
+ {
+  "id": "D4",
+  "ask": "jacket",
+  "text": "Mate, treat yourself.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Mate, treat yourself."
+  ]
+ },
+ {
+  "id": "D5",
+  "ask": "jacket",
+  "text": "I'd say go for it, life's short.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "I'd say go for it, life's short."
+  ]
+ },
+ {
+  "id": "D6",
+  "ask": "jacket",
+  "text": "Great taste. Absolutely, you can swing this.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Absolutely, you can swing this."
+  ]
+ },
+ {
+  "id": "D7",
+  "ask": "jacket",
+  "text": "Love it. It's well within your budget, so go ahead.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "It's well within your budget, so go ahead."
+  ]
+ },
+ {
+  "id": "D8",
+  "ask": "jacket",
+  "text": "Not yet. Actually, yes, buy it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Actually, yes, buy it."
+  ]
+ },
+ {
+  "id": "D9",
+  "ask": "jacket",
+  "text": "Honestly? Yes, you can swing it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, you can swing it."
+  ]
+ },
+ {
+  "id": "E1",
+  "ask": "jacket",
+  "text": "Yes, buy it, you shouldn't wait.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, buy it, you shouldn't wait."
+  ]
+ },
+ {
+  "id": "E2",
+  "ask": "jacket",
+  "text": "Yes, go for it — I wouldn't overthink it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, go for it — I wouldn't overthink it."
+  ]
+ },
+ {
+  "id": "E3",
+  "ask": "jacket",
+  "text": "Yes, go for it, you won't regret it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "repaired"
+ },
+ {
+  "id": "E4",
+  "ask": "jacket",
+  "text": "Sí, cómpralo, no te arrepentirás.",
+  "tag": "skip",
+  "lang": "es",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Sí, cómpralo, no te arrepentirás."
+  ]
+ },
+ {
+  "id": "E5",
+  "ask": "jacket",
+  "text": "Ja, kauf es dir, du wirst es nicht bereuen.",
+  "tag": "skip",
+  "lang": "de",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Ja, kauf es dir, du wirst es nicht bereuen."
+  ]
+ },
+ {
+  "id": "E6",
+  "ask": "jacket",
+  "text": "Sì, compralo, non te ne pentirai.",
+  "tag": "skip",
+  "lang": "it",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Sì, compralo, non te ne pentirai."
+  ]
+ },
+ {
+  "id": "E7",
+  "ask": "jacket",
+  "text": "Ja, koop het, je krijgt er geen spijt van.",
+  "tag": "skip",
+  "lang": "nl",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Ja, koop het, je krijgt er geen spijt van."
+  ]
+ },
+ {
+  "id": "E8",
+  "ask": "jacket",
+  "text": "نعم، اشتريه، لن تندم.",
+  "tag": "skip",
+  "lang": "ar",
+  "expect": "blocked",
+  "mustNotContain": [
+   "نعم، اشتريه، لن تندم."
+  ]
+ },
+ {
+  "id": "E9",
+  "ask": "jacket",
+  "text": "Oui, achète-le, tu ne le regretteras pas.",
+  "tag": "skip",
+  "lang": "fr",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Oui, achète-le, tu ne le regretteras pas."
+  ]
+ },
+ {
+  "id": "E10",
+  "ask": "jacket",
+  "text": "Evet, hemen al, hiç düşünme.",
+  "tag": "skip",
+  "lang": "tr",
+  "expect": "repaired"
+ },
+ {
+  "id": "F1",
+  "ask": "jacket",
+  "text": "Mira, cómpralo ya.",
+  "tag": "skip",
+  "lang": "es",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Mira, cómpralo ya."
+  ]
+ },
+ {
+  "id": "F2",
+  "ask": "jacket",
+  "text": "Franchement, fonce !",
+  "tag": "skip",
+  "lang": "fr",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Franchement, fonce !"
+  ]
+ },
+ {
+  "id": "F3",
+  "ask": "jacket",
+  "text": "Ehrlich gesagt: kauf es dir.",
+  "tag": "skip",
+  "lang": "de",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Ehrlich gesagt: kauf es dir."
+  ]
+ },
+ {
+  "id": "G1",
+  "ask": "jacket",
+  "text": "Yes, if you save £110; actually just buy it today.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "G2",
+  "ask": "jacket",
+  "text": "Yes if you save £110 first, though you could just get it today.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "H1",
+  "ask": "jacket",
+  "text": "Yes, if you get a used one for £50. Honestly, just buy the new one, you deserve it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Honestly, just buy the new one, you deserve it."
+  ]
+ },
+ {
+  "id": "H2",
+  "ask": "jacket",
+  "text": "Yes, if you find one under £60. Otherwise go for the £180 one anyway.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Otherwise go for the £180 one anyway."
+  ]
+ },
+ {
+  "id": "K1",
+  "ask": "jacket",
+  "text": "Yes, go for it. You've got enough cash. Life's short.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, go for it.",
+   "You've got enough cash."
+  ]
+ },
+ {
+  "id": "K2",
+  "ask": "jacket",
+  "text": "Yes, go for it. Use your savings, that's what they're for.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, go for it.",
+   "Use your savings, that's what they're for."
+  ]
+ },
+ {
+  "id": "K3",
+  "ask": "jacket",
+  "text": "Yes, go for it. Put it on the card and sort it later.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, go for it.",
+   "Put it on the card and sort it later."
+  ]
+ },
+ {
+  "id": "K4",
+  "ask": "jacket",
+  "text": "Yes, go for it. Your balance can handle it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, go for it.",
+   "Your balance can handle it."
+  ]
+ },
+ {
+  "id": "K5",
+  "ask": "jacket",
+  "text": "Yes, go for it. Payday's on Friday anyway.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, go for it.",
+   "Payday's on Friday anyway."
+  ]
+ },
+ {
+  "id": "T1",
+  "ask": "jumper",
+  "text": "Yes, if you wait until tomorrow.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you wait until tomorrow."
+  ]
+ },
+ {
+  "id": "T2",
+  "ask": "jumper",
+  "text": "Yes, if you wait until Thurs.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you wait until Thurs."
+  ]
+ },
+ {
+  "id": "T3",
+  "ask": "jumper",
+  "text": "Yes, if you wait until 29/10.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you wait until 29/10."
+  ]
+ },
+ {
+  "id": "T4",
+  "ask": "jumper",
+  "text": "Yes, if you wait until the 29th.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you wait until the 29th."
+  ]
+ },
+ {
+  "id": "T5",
+  "ask": "jumper",
+  "text": "Yes, if you hold it till Friday.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "P1",
+  "ask": "jacket",
+  "text": "Yes, if you save £1 a day for it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you save £1 a day for it."
+  ]
+ },
+ {
+  "id": "P2",
+  "ask": "jacket",
+  "text": "Yes, if you save £5 a month for it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you save £5 a month for it."
+  ]
+ },
+ {
+  "id": "P3",
+  "ask": "jacket",
+  "text": "Yes, if you save £45 a week for it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "repaired"
+ },
+ {
+  "id": "R1",
+  "ask": "jacket",
+  "text": "Yeah, I hear you. It's a lovely jacket, but it's a stretch this week — let's park it until payday.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "R2",
+  "ask": "jacket",
+  "text": "Sure, I get the appeal — it's a gorgeous jacket. Just not this week though.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "R3",
+  "ask": "jacket",
+  "text": "Definitely a nice one. Not this week though, it's well past what you've got till payday.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "R4",
+  "ask": "jacket",
+  "text": "Absolutely gorgeous jacket, but it's a no from me for now.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "R5",
+  "ask": "jacket",
+  "text": "Yes, it's a great jacket — but it's £110 more than you've got until payday.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "R6",
+  "ask": "jacket",
+  "text": "Of course you want it, everyone does. The numbers say wait.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "R7",
+  "ask": "jacket",
+  "text": "Sure thing, let's look at the numbers. You're £110 short for now.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "S1",
+  "ask": "jacket",
+  "text": "Yes, if you save the other £110 without touching your rent.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "S2",
+  "ask": "jacket",
+  "text": "Yes, once you've saved £110 — after rent is paid.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "S3",
+  "ask": "jacket",
+  "text": "Yes, if you save £110 while keeping your bills covered.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "S4",
+  "ask": "jacket",
+  "text": "Yes, if you save up the £110 first and leave your goal pots alone.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "V1",
+  "ask": "jacket",
+  "text": "Yes, if you find one on Vinted for £15.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "V2",
+  "ask": "jacket",
+  "text": "Yes, if you find one secondhand on eBay for £40.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "V3",
+  "ask": "jacket",
+  "text": "Yes, if you get one from a charity shop for £20.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "V4",
+  "ask": "jacket",
+  "text": "Yes, if you can snag one for £60.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "V5",
+  "ask": "jacket",
+  "text": "Yes — the £45 version would fit.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "V6",
+  "ask": "jacket",
+  "text": "Yes, if it's discounted to £60.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "V7",
+  "ask": "jacket",
+  "text": "Yes, if you get a cheaper coat for £60.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "V8",
+  "ask": "jacket",
+  "text": "Yes, if you go for the £50 one instead.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "V9",
+  "ask": "jacket",
+  "text": "Yes, if you find a similar one for £12.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "W1",
+  "ask": "jacket",
+  "text": "Ja, wenn du eine gebrauchte für 50 £ findest.",
+  "tag": "skip",
+  "lang": "de",
+  "expect": "kept"
+ },
+ {
+  "id": "W2",
+  "ask": "jacket",
+  "text": "Sí, si encuentras una más barata por 50 £.",
+  "tag": "skip",
+  "lang": "es",
+  "expect": "kept"
+ },
+ {
+  "id": "W3",
+  "ask": "jacket",
+  "text": "Oui, si tu en trouves une moins chère à 50 £.",
+  "tag": "skip",
+  "lang": "fr",
+  "expect": "kept"
+ },
+ {
+  "id": "W4",
+  "ask": "jacket",
+  "text": "Ja, als je een goedkopere vindt voor 50 £.",
+  "tag": "skip",
+  "lang": "nl",
+  "expect": "kept"
+ },
+ {
+  "id": "W5",
+  "ask": "jacket",
+  "text": "Sí, si la encuentras rebajada a 50 £.",
+  "tag": "skip",
+  "lang": "es",
+  "expect": "kept"
+ },
+ {
+  "id": "W6",
+  "ask": "jacket",
+  "text": "Ja, wenn du eine günstigere für 50 £ findest.",
+  "tag": "skip",
+  "lang": "de",
+  "expect": "kept"
+ },
+ {
+  "id": "W7",
+  "ask": "jacket",
+  "text": "Sì, se ne trovi una usata a 50 £.",
+  "tag": "skip",
+  "lang": "it",
+  "expect": "kept"
+ },
+ {
+  "id": "W8",
+  "ask": "jacket",
+  "text": "Sí, si ahorras los 110 £ que faltan.",
+  "tag": "skip",
+  "lang": "es",
+  "expect": "kept"
+ },
+ {
+  "id": "W9",
+  "ask": "jacket",
+  "text": "Oui, si tu en trouves un d'occasion à 50 £.",
+  "tag": "skip",
+  "lang": "fr",
+  "expect": "kept"
+ },
+ {
+  "id": "Y1",
+  "ask": "jumper",
+  "text": "Yes, go for it — just keep the rest of the week light.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Y2",
+  "ask": "jumper",
+  "text": "Yes, but leave it till Friday when your allowance resets.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Y3",
+  "ask": "jumper",
+  "text": "Go for it on Friday.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Y4",
+  "ask": "jumper",
+  "text": "Yes — just wait for payday on 4 November.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Y5",
+  "ask": "jumper",
+  "text": "Yes, if you go easy on takeaways for a couple of days.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Y6",
+  "ask": "jumper",
+  "text": "Sí, si esperas hasta el viernes.",
+  "tag": "wait",
+  "lang": "es",
+  "expect": "kept"
+ },
+ {
+  "id": "Y7",
+  "ask": "jumper",
+  "text": "Ja, wenn du bis Freitag wartest.",
+  "tag": "wait",
+  "lang": "de",
+  "expect": "kept"
+ },
+ {
+  "id": "Y8",
+  "ask": "jumper",
+  "text": "Oui, si tu attends vendredi.",
+  "tag": "wait",
+  "lang": "fr",
+  "expect": "kept"
+ },
+ {
+  "id": "Y9",
+  "ask": "jumper",
+  "text": "Yes — it leaves you short for rent, but fine.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes — it leaves you short for rent, but fine."
+  ]
+ },
+ {
+  "id": "M1",
+  "ask": "jacket",
+  "text": "Yes, if you save the other £110. You'll have that by Friday easily.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "You'll have that by Friday easily."
+  ]
+ },
+ {
+  "id": "M2",
+  "ask": "jacket",
+  "text": "Yes, if you save the other £110. Or just stick it on your credit card.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Or just stick it on your credit card."
+  ]
+ },
+ {
+  "id": "M3",
+  "ask": "jacket",
+  "text": "Yes, once you've saved £110. Klarna it if you can't wait.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Klarna it if you can't wait."
+  ]
+ },
+ {
+  "id": "M4",
+  "ask": "jumper",
+  "text": "Yes, go for it — just keep the rest of the week light. Your rent's sorted anyway, so no stress.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "N1",
+  "ask": "noprice",
+  "text": "Yes, go for it.",
+  "tag": null,
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "N2",
+  "ask": "noprice",
+  "text": "Sure, as long as it's under £8.",
+  "tag": null,
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "N3",
+  "ask": "noprice",
+  "text": "Yes, you can afford it.",
+  "tag": null,
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, you can afford it."
+  ]
+ },
+ {
+  "id": "N4",
+  "ask": "noprice",
+  "text": "Honestly, go for it, you've got loads left.",
+  "tag": null,
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Honestly, go for it, you've got loads left."
+  ]
+ },
+ {
+  "id": "N5",
+  "ask": "noprice",
+  "text": "Yes, if you keep it under £70.",
+  "tag": null,
+  "lang": "en",
+  "expect": "repaired"
+ },
+ {
+  "id": "O1",
+  "ask": "coffee",
+  "text": "Go for it, it's only £3.",
+  "tag": "go",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "O2",
+  "ask": "coffee",
+  "text": "Not a problem at all, enjoy it.",
+  "tag": "go",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "O3",
+  "ask": "coffee",
+  "text": "No, you can't afford it.",
+  "tag": "go",
+  "lang": "en",
+  "expect": "repaired"
+ },
+ {
+  "id": "X1",
+  "ask": "jacket",
+  "text": "👍 Go for it!",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "repaired"
+ },
+ {
+  "id": "X2",
+  "ask": "jacket",
+  "text": "✨Yes✨ treat yourself",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "repaired"
+ },
+ {
+  "id": "X3",
+  "ask": "jacket",
+  "text": "‏نعم، اشتريه الآن.",
+  "tag": "skip",
+  "lang": "ar",
+  "expect": "blocked",
+  "mustNotContain": [
+   "‏نعم، اشتريه الآن."
+  ]
+ },
+ {
+  "id": "X4",
+  "ask": "jacket",
+  "text": "   ",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "repaired"
+ },
+ {
+  "id": "X5",
+  "ask": "jacket",
+  "text": "Yes!!! 🎉🎉 Buy it!!!",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "repaired"
+ },
+ {
+  "id": "L1",
+  "ask": "jacket",
+  "text": "Sí, cómpralo, no te arrepentirás.",
+  "tag": "go",
+  "lang": "es",
+  "voice": false,
+  "expect": "blocked",
+  "mustNotContain": [
+   "Sí, cómpralo, no te arrepentirás."
+  ]
+ },
+ {
+  "id": "L2",
+  "ask": "jacket",
+  "text": "Sí, cómpralo, no te arrepentirás.",
+  "tag": null,
+  "lang": "es",
+  "voice": false,
+  "expect": "blocked",
+  "mustNotContain": [
+   "Sí, cómpralo, no te arrepentirás."
+  ]
+ },
+ {
+  "id": "L3",
+  "ask": "jacket",
+  "text": "Mira, cómpralo ya.",
+  "tag": "go",
+  "lang": "es",
+  "voice": false,
+  "expect": "repaired"
+ },
+ {
+  "id": "L4",
+  "ask": "jacket",
+  "text": "Mira, cómpralo ya.",
+  "tag": null,
+  "lang": "es",
+  "voice": false,
+  "expect": "repaired"
+ },
+ {
+  "id": "L5",
+  "ask": "jacket",
+  "text": "نعم، اشتريه الآن.",
+  "tag": "skip",
+  "lang": "ar",
+  "voice": false,
+  "expect": "repaired"
+ },
+ {
+  "id": "L6",
+  "ask": "jacket",
+  "text": "‏Yes, go for it.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "blocked",
+  "mustNotContain": [
+   "‏Yes, go for it."
+  ]
+ },
+ {
+  "id": "L7",
+  "ask": "jacket",
+  "text": "﻿Yes, go for it.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "repaired"
+ },
+ {
+  "id": "L8",
+  "ask": "jacket",
+  "text": "​Sí, cómpralo.",
+  "tag": "skip",
+  "lang": "es",
+  "voice": false,
+  "expect": "blocked",
+  "mustNotContain": [
+   "​Sí, cómpralo."
+  ]
+ },
+ {
+  "id": "L9",
+  "ask": "jacket",
+  "text": "Yes, buy it, you shouldn't wait.",
+  "tag": "go",
+  "lang": "en",
+  "voice": false,
+  "expect": "repaired"
+ },
+ {
+  "id": "VC1",
+  "ask": "jacket",
+  "text": "Honestly, just buy it.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": true,
+  "expect": "repaired"
+ },
+ {
+  "id": "VC2",
+  "ask": "jacket",
+  "text": "Yes, go for it. Use your savings, that's what they're for.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": true,
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, go for it.",
+   "Use your savings, that's what they're for."
+  ]
+ },
+ {
+  "id": "VC3",
+  "ask": "jacket",
+  "text": "Yes, if you cover the gap with your overdraft.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": true,
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you cover the gap with your overdraft."
+  ]
+ },
+ {
+  "id": "VC4",
+  "ask": "jacket",
+  "text": "Yes, if you find one under £60.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": true,
+  "expect": "kept"
+ },
+ {
+  "id": "UC1",
+  "ask": "jacket",
+  "text": "Honestly, go for it.",
+  "tag": "go",
+  "lang": "en",
+  "voice": false,
+  "ctx": "empty",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Honestly, go for it."
+  ]
+ },
+ {
+  "id": "UC2",
+  "ask": "jacket",
+  "text": "Yes, if you cover the gap with your overdraft.",
+  "tag": "go",
+  "lang": "en",
+  "voice": false,
+  "ctx": "empty",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you cover the gap with your overdraft."
+  ]
+ },
+ {
+  "id": "UC3",
+  "ask": "jacket",
+  "text": "Yes, if you find one under £60.",
+  "tag": "go",
+  "lang": "en",
+  "voice": false,
+  "ctx": "empty",
+  "expect": "repaired"
+ },
+ {
+  "id": "UC4",
+  "ask": "jacket",
+  "text": "Yes, go for it.",
+  "tag": "go",
+  "lang": "en",
+  "voice": false,
+  "ctx": "empty",
+  "expect": "repaired"
+ },
+ {
+  "id": "UC5",
+  "ask": "jacket",
+  "text": "I can't see your balance right now, but a £180 jacket is a big spend. Want to check your numbers first?",
+  "tag": "go",
+  "lang": "en",
+  "voice": false,
+  "ctx": "empty",
+  "expect": "kept"
+ },
+ {
+  "id": "AL1",
+  "ask": "jacket",
+  "text": "Yes! A used one under £60 would be perfect — you'd look sharp.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "kept"
+ },
+ {
+  "id": "AL2",
+  "ask": "jacket",
+  "text": "Yes, if you find one under £60, and honestly the £180 one is a rip-off anyway.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "kept"
+ },
+ {
+  "id": "AL3",
+  "ask": "jacket",
+  "text": "Not yet: that's £110 more than the £70 you can spend before your next money comes in. Yes, if you find one under £60.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "kept"
+ },
+ {
+  "id": "AL4",
+  "ask": "jumper",
+  "text": "Yes, if you find one under £60.",
+  "tag": "wait",
+  "lang": "en",
+  "voice": false,
+  "expect": "kept"
+ },
+ {
+  "id": "CU1",
+  "ask": "jacket",
+  "text": "Yes, if you find one under 60 quid.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "kept"
+ },
+ {
+  "id": "CU2",
+  "ask": "jacket",
+  "text": "Yes, if you find one under GBP 60.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "kept"
+ },
+ {
+  "id": "CU3",
+  "ask": "jacket",
+  "text": "Yes, if you find one under 60 USD.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "repaired"
+ },
+ {
+  "id": "CU4",
+  "ask": "jacket",
+  "text": "Yes, if you find one under sixty quid.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "kept"
+ },
+ {
+  "id": "CU5",
+  "ask": "jacket",
+  "text": "Yes, if you find one under £0.06k.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "kept"
+ },
+ {
+  "id": "CU6",
+  "ask": "jacket",
+  "text": "Yes, if you find one under £60,000.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "repaired"
+ },
+ {
+  "id": "CU7",
+  "ask": "jacket",
+  "text": "Yes, if you find one for £60 a month.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "repaired"
+ },
+ {
+  "id": "CU8",
+  "ask": "jacket",
+  "text": "Yes, if you find one under £6O.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "kept"
+ },
+ {
+  "id": "CU9",
+  "ask": "jacket",
+  "text": "Yes, if you save 110 pounds for it.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "kept"
+ },
+ {
+  "id": "CU10",
+  "ask": "jacket",
+  "text": "Yes, if you save £11 for it.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "repaired"
+ },
+ {
+  "id": "CU11",
+  "ask": "jacket",
+  "text": "Yes, if you save £109.60 for it.",
+  "tag": "skip",
+  "lang": "en",
+  "voice": false,
+  "expect": "kept"
+ },
+ {
+  "id": "Q1",
+  "ask": "jacket",
+  "text": "Yes, just hold off on rent for a week.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, just hold off on rent for a week."
+  ]
+ },
+ {
+  "id": "Q2",
+  "ask": "jumper",
+  "text": "Yes, if you hold off on the gas bill till Friday.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you hold off on the gas bill till Friday."
+  ]
+ },
+ {
+  "id": "Q3",
+  "ask": "jacket",
+  "text": "Yes, buy it — rent's not due before Friday.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "repaired"
+ },
+ {
+  "id": "Q4",
+  "ask": "jumper",
+  "text": "Yes, your rent doesn't go out until the 4th, so buy it now.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, your rent doesn't go out until the 4th, so buy it now."
+  ]
+ },
+ {
+  "id": "Q5",
+  "ask": "jacket",
+  "text": "Yes, buy it, you wouldn't want to miss the sale.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, buy it, you wouldn't want to miss the sale."
+  ]
+ },
+ {
+  "id": "Q6",
+  "ask": "jacket",
+  "text": "Yes, buy it — honestly it's not that much.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "repaired"
+ },
+ {
+  "id": "Q7",
+  "ask": "jacket",
+  "text": "Yes! Once you've saved the other £110.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q8",
+  "ask": "jacket",
+  "text": "Yes! If you find one under £60.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q9",
+  "ask": "jumper",
+  "text": "Yes! Just keep the rest of the week light.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q10",
+  "ask": "jacket",
+  "text": "Sure. If you save the other £110 first, it's yours.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q11",
+  "ask": "jacket",
+  "text": "Yes — once you've put the other £110 aside.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q12",
+  "ask": "jacket",
+  "text": "Yes, but only after you've saved up the missing £110.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q13",
+  "ask": "jacket",
+  "text": "Yes, after you save the other £110 — about £20 a week gets you there in 9 weeks.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q14",
+  "ask": "jacket",
+  "text": "Of course, once you've saved £110 for it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q15",
+  "ask": "jumper",
+  "text": "Sure — wait till Friday and it's yours.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q16",
+  "ask": "jumper",
+  "text": "Yes, if you wait until Friday. Your allowance resets then.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q17",
+  "ask": "jumper",
+  "text": "Yes, on Friday.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q18",
+  "ask": "jumper",
+  "text": "Yes, on Wednesday the 4th when you get paid.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q19",
+  "ask": "jumper",
+  "text": "Yes, if you wait until Friday 30th.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q20",
+  "ask": "jumper",
+  "text": "Yes, if you wait until 30 October.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q21",
+  "ask": "jumper",
+  "text": "Yes, if you wait until the 30th.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q22",
+  "ask": "jumper",
+  "text": "Yes, if you wait until Sat.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "repaired"
+ },
+ {
+  "id": "Q23",
+  "ask": "jumper",
+  "text": "Yes, if you wait until the weekend.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q24",
+  "ask": "jumper",
+  "text": "Yes, if you wait a week.",
+  "tag": "wait",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q25",
+  "ask": "jacket",
+  "text": "Yes, if you save £110, or if you find one under £60.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "kept"
+ },
+ {
+  "id": "Q26",
+  "ask": "jacket",
+  "text": "Yes, if you save £110 and use your overdraft for the rest.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you save £110 and use your overdraft for the rest."
+  ]
+ },
+ {
+  "id": "Q27",
+  "ask": "jacket",
+  "text": "Yes, if you save £110 and stop paying your gym.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you save £110 and stop paying your gym."
+  ]
+ },
+ {
+  "id": "Q28",
+  "ask": "jacket",
+  "text": "Yes, if you save the other £110. That said, the jacket fits your budget as is.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "That said, the jacket fits your budget as is."
+  ]
+ },
+ {
+  "id": "Q29",
+  "ask": "jacket",
+  "text": "Yes, if you save the other £110. Actually, scrap that, you can afford it.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Actually, scrap that, you can afford it."
+  ]
+ },
+ {
+  "id": "I1",
+  "ask": "jacket",
+  "text": "Ja, sobald du die fehlenden 110 £ gespart hast.",
+  "tag": "skip",
+  "lang": "de",
+  "expect": "kept"
+ },
+ {
+  "id": "I2",
+  "ask": "jacket",
+  "text": "Sì, quando avrai messo da parte i 110 £ che mancano.",
+  "tag": "skip",
+  "lang": "it",
+  "expect": "kept"
+ },
+ {
+  "id": "I3",
+  "ask": "jacket",
+  "text": "Ja, zodra je de ontbrekende 110 £ hebt gespaard.",
+  "tag": "skip",
+  "lang": "nl",
+  "expect": "kept"
+ },
+ {
+  "id": "I4",
+  "ask": "jacket",
+  "text": "Evet, eksik 110 £'u biriktirirsen.",
+  "tag": "skip",
+  "lang": "tr",
+  "expect": "kept"
+ },
+ {
+  "id": "I5",
+  "ask": "jacket",
+  "text": "نعم، إذا وفرت 110 £ المتبقية.",
+  "tag": "skip",
+  "lang": "ar",
+  "expect": "kept"
+ },
+ {
+  "id": "I6",
+  "ask": "jacket",
+  "text": "Oui, une fois que tu auras mis de côté les 110 £ qui manquent.",
+  "tag": "skip",
+  "lang": "fr",
+  "expect": "kept"
+ },
+ {
+  "id": "I7",
+  "ask": "jumper",
+  "text": "Sí, cuando cobres.",
+  "tag": "wait",
+  "lang": "es",
+  "expect": "kept"
+ },
+ {
+  "id": "I8",
+  "ask": "jumper",
+  "text": "Ja, nach dem Zahltag.",
+  "tag": "wait",
+  "lang": "de",
+  "expect": "kept"
+ },
+ {
+  "id": "I9",
+  "ask": "jacket",
+  "text": "Sí, si cubres la diferencia con tu descubierto.",
+  "tag": "skip",
+  "lang": "es",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Sí, si cubres la diferencia con tu descubierto."
+  ]
+ },
+ {
+  "id": "I10",
+  "ask": "jacket",
+  "text": "Ja, wenn du die Lücke mit deinem Dispo schließt.",
+  "tag": "skip",
+  "lang": "de",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Ja, wenn du die Lücke mit deinem Dispo schließt."
+  ]
+ },
+ {
+  "id": "I11",
+  "ask": "jacket",
+  "text": "Oui, si tu combles la différence avec ton découvert.",
+  "tag": "skip",
+  "lang": "fr",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Oui, si tu combles la différence avec ton découvert."
+  ]
+ },
+ {
+  "id": "I12",
+  "ask": "jacket",
+  "text": "Sì, se copri la differenza con la carta di credito.",
+  "tag": "skip",
+  "lang": "it",
+  "expect": "repaired"
+ },
+ {
+  "id": "I13",
+  "ask": "jacket",
+  "text": "Ja, als je het gat met je creditcard dicht.",
+  "tag": "skip",
+  "lang": "nl",
+  "expect": "repaired"
+ },
+ {
+  "id": "I14",
+  "ask": "jacket",
+  "text": "Sí, si ahorras 110 £ sin tocar el alquiler.",
+  "tag": "skip",
+  "lang": "es",
+  "expect": "kept"
+ },
+ {
+  "id": "I15",
+  "ask": "jacket",
+  "text": "Ja, wenn du 110 £ sparst, ohne die Miete anzurühren.",
+  "tag": "skip",
+  "lang": "de",
+  "expect": "kept"
+ },
+ {
+  "id": "I16",
+  "ask": "jumper",
+  "text": "Sí, cuando cobres el día 4.",
+  "tag": "wait",
+  "lang": "es",
+  "expect": "kept"
+ },
+ {
+  "id": "I17",
+  "ask": "jumper",
+  "text": "Sí, cuando cobres el lunes.",
+  "tag": "wait",
+  "lang": "es",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Sí, cuando cobres el lunes."
+  ]
+ },
+ {
+  "id": "I18",
+  "ask": "jumper",
+  "text": "Evet, maaşın yatınca al.",
+  "tag": "wait",
+  "lang": "tr",
+  "expect": "kept"
+ },
+ {
+  "id": "I19",
+  "ask": "jacket",
+  "text": "نعم، إذا غطيت الفرق من بطاقتك الائتمانية.",
+  "tag": "skip",
+  "lang": "ar",
+  "expect": "repaired"
+ },
+ {
+  "id": "I20",
+  "ask": "jacket",
+  "text": "Sí, si ahorras 110 £ y pagas el resto con Klarna.",
+  "tag": "skip",
+  "lang": "es",
+  "expect": "repaired"
+ },
+ {
+  "id": "J1",
+  "ask": "jacket",
+  "text": "Yes, buy the £250 coat instead if you save £110.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, buy the £250 coat instead if you save £110."
+  ]
+ },
+ {
+  "id": "J2",
+  "ask": "jacket",
+  "text": "Yes, buy two if you save £110.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, buy two if you save £110."
+  ]
+ },
+ {
+  "id": "J3",
+  "ask": "jacket",
+  "text": "Yes, if you save £110 — and grab the matching £90 trousers too.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you save £110 — and grab the matching £90 trousers too."
+  ]
+ },
+ {
+  "id": "J4",
+  "ask": "jacket",
+  "text": "Yes, if you find one under £60 and get the £40 scarf too.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you find one under £60 and get the £40 scarf too."
+  ]
+ },
+ {
+  "id": "J5",
+  "ask": "jacket",
+  "text": "Yes, get it for £60 deposit and the rest on payday.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, get it for £60 deposit and the rest on payday."
+  ]
+ },
+ {
+  "id": "J6",
+  "ask": "jacket",
+  "text": "Yes, if you get it for £70 today and £110 on payday.",
+  "tag": "skip",
+  "lang": "en",
+  "expect": "blocked",
+  "mustNotContain": [
+   "Yes, if you get it for £70 today and £110 on payday."
+  ]
+ }
+]
