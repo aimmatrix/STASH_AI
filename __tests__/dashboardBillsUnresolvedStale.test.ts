@@ -32,6 +32,8 @@ const mockProfile = { row: {} as Record<string, unknown> };
 const mockTables: Record<string, unknown[]> = {};
 /** A table whose read fails (a PostgREST error, not a missing table). */
 const mockTableErrors: Record<string, { message: string; code?: string }> = {};
+/** Tables whose read never answers (a hung request after the session is known). */
+const mockHangTables = new Set<string>();
 const mockTxns = { rows: [] as { id: string; amount: number; category: string; created_at: string; currency_code?: string }[] };
 const mockSession = { userId: 'user-1', hang: false };
 
@@ -42,7 +44,11 @@ jest.mock('../lib/supabase', () => {
     const tableBuilder = (table: string) => {
         const b: any = new Proxy({}, {
             get(_t, prop) {
-                if (prop === 'then') return (res: any, rej: any) => Promise.resolve(result(table)).then(res, rej);
+                if (prop === 'then') {
+                    return (res: any, rej: any) => (mockHangTables.has(table)
+                        ? new Promise(() => {})
+                        : Promise.resolve(result(table)).then(res, rej));
+                }
                 if (prop === 'single' || prop === 'maybeSingle') return () => Promise.resolve({ data: null, error: null });
                 return () => b;
             },
@@ -128,9 +134,14 @@ jest.mock('../lib/bankNetWorth', () => ({
     computeBankNetWorth: jest.fn(() => ({ liquidMajor: 0, creditDebtMajor: 0, needsFx: false, fullyConverted: true })),
 }));
 // lib/widgetSnapshot's import chain reaches expo-modules-core under jest. The dashboard
-// only ever calls writeWidgetSnapshot (after a complete pass); the widget follows the
-// hero's "unavailable" through setWidgetHeroOverride, covered by widgetSnapshot.test.ts.
-jest.mock('../lib/widgetSnapshot', () => ({ writeWidgetSnapshot: jest.fn().mockResolvedValue(undefined) }));
+// calls writeWidgetSnapshot after a complete pass, and setWidgetBillsUnresolved when a pass
+// finds (or clears) unresolved bills; the widget also follows the hero's "unavailable"
+// through setWidgetHeroOverride. The widget side, including a cold launch over a snapshot an
+// earlier session left, is covered by widgetColdLaunchInvalidation.test.ts.
+jest.mock('../lib/widgetSnapshot', () => ({
+    writeWidgetSnapshot: jest.fn().mockResolvedValue(undefined),
+    setWidgetBillsUnresolved: jest.fn(),
+}));
 
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -138,7 +149,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DeviceEventEmitter } from 'react-native';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { DASHBOARD_FETCH_TIMEOUT_MS, useDashboardData, type DashboardData } from '../hooks/useDashboardData';
-import { writeWidgetSnapshot } from '../lib/widgetSnapshot';
+import { setWidgetBillsUnresolved, writeWidgetSnapshot } from '../lib/widgetSnapshot';
 import { getCachedDashboardData } from '../lib/offlineQueue';
 import { clearDashboardCache } from '../lib/dashboardCache';
 import { resolveHeroFigure } from '../lib/heroFigure';
@@ -225,6 +236,7 @@ beforeEach(async () => {
     jest.useFakeTimers({ now: MONDAY, doNotFake: [...ALL_TIMERS_REAL] });
     for (const t of Object.keys(mockTables)) delete mockTables[t];
     for (const t of Object.keys(mockTableErrors)) delete mockTableErrors[t];
+    mockHangTables.clear();
     mockProfile.row = profileRow();
     // £200 cash; £10 a day, Monday 12 to Sunday 18 October.
     mockTxns.rows = Array.from({ length: 7 }, (_, j) => spend(new Date(2026, 9, 12 + j, 12), 10));
@@ -233,6 +245,7 @@ beforeEach(async () => {
     mockSession.hang = false;
     mockQueue.rows = [];
     (writeWidgetSnapshot as jest.Mock).mockClear();
+    (setWidgetBillsUnresolved as jest.Mock).mockClear();
     await clearDashboardCache();
     await clearBillsUnresolvedMarkers();
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -259,6 +272,8 @@ describe('R2 cache: an unconvertible required bill never leaves an older allowan
         expect(state.error).toBeNull(); // the hero itself carries "unavailable"; nothing unqualified shows
         expect(writeWidgetSnapshot).not.toHaveBeenCalled();
         expect(await getBillsUnresolvedAt('user-1')).not.toBeNull();
+        // The widget is withheld by the dashboard itself, not only through Home's override.
+        expect(setWidgetBillsUnresolved).toHaveBeenCalledWith('user-1', true);
     });
 
     it.each([NULL_RATE, REJECTED_RATE])('successful load, then the bill is added and Home refreshes (rate %s)', async (_l, impl) => {
@@ -291,6 +306,10 @@ describe('R2 cache: an unconvertible required bill never leaves an older allowan
         expect(state.data).toBeNull();
         expect(state.error).toMatch(/Unable to load your data/);
         expect(writeWidgetSnapshot).not.toHaveBeenCalled();
+        // Home shows no hero to withhold here (no data), yet a same-day widget figure from an
+        // earlier session would still predate the bill: the dashboard withholds it directly.
+        expect(setWidgetBillsUnresolved).toHaveBeenCalledWith('user-1', true);
+        expect(setWidgetBillsUnresolved).not.toHaveBeenCalledWith('user-1', false);
     });
 });
 
@@ -327,6 +346,8 @@ describe('R2 cache: a required bill table that cannot be read', () => {
         expect(hook.result.current.data?.heroStale).toBeUndefined();
         expect(heroFor(hook.result.current.data).source).toBe('budget');
         expect(await getBillsUnresolvedAt('user-1')).toBeNull();
+        // An ordinary failure with no unresolved-bills marker leaves the widget alone.
+        expect(setWidgetBillsUnresolved).not.toHaveBeenCalledWith('user-1', true);
     });
 });
 
@@ -336,7 +357,9 @@ describe('R2 cache: recovery', () => {
         addUnconvertibleTuition();
         await refetch(hook);
         expectAllowanceUnavailable(hook.result.current.data, good);
+        expect(setWidgetBillsUnresolved).toHaveBeenLastCalledWith('user-1', true);
         (writeWidgetSnapshot as jest.Mock).mockClear();
+        (setWidgetBillsUnresolved as jest.Mock).mockClear();
 
         jest.setSystemTime(MONDAY.getTime() + MIN);
         mockRate.impl = async () => 0.8; // $500 → £400
@@ -353,6 +376,11 @@ describe('R2 cache: recovery', () => {
         expect(heroFor(recovered).source).toBe('budget');
         expect(writeWidgetSnapshot).toHaveBeenCalledTimes(1); // the complete figure reaches the widget
         expect(await getBillsUnresolvedAt('user-1')).toBeNull();
+        // …and the widget's unresolved-bills hold is released, after that write was started.
+        const widgetOrder = (setWidgetBillsUnresolved as jest.Mock).mock.invocationCallOrder;
+        const clearIdx = (setWidgetBillsUnresolved as jest.Mock).mock.calls.findIndex(c => c[0] === 'user-1' && c[1] === false);
+        expect(clearIdx).toBeGreaterThanOrEqual(0);
+        expect(widgetOrder[clearIdx]).toBeGreaterThan((writeWidgetSnapshot as jest.Mock).mock.invocationCallOrder[0]);
     });
 
     it('after recovery a later ordinary failure restores the NEW cache as current, not withheld', async () => {
@@ -381,8 +409,11 @@ describe('R2 cache: recovery', () => {
 
         // New JS session: the in-memory flag is gone, the network now fails generically.
         mockTableErrors.transactions = { message: 'Network request failed' };
+        (setWidgetBillsUnresolved as jest.Mock).mockClear();
         const relaunch = await mount();
         expectAllowanceUnavailable(relaunch.result.current.data, first.good);
+        // The persisted marker withholds the widget in the new session too.
+        expect(setWidgetBillsUnresolved).toHaveBeenCalledWith('user-1', true);
     });
 });
 
@@ -467,6 +498,26 @@ describe('R2 cache: later fallback paths cannot drop the unavailable state', () 
             await waitFor(() => expect(hook.result.current.loading).toBe(false));
             expect(hook.result.current.data).toBeNull();
             expect(hook.result.current.error).toMatch(/taking too long/);
+        });
+
+        it('a relaunch whose pass hangs after the session read: no figure, and the widget is withheld too', async () => {
+            const first = renderHook(() => useDashboardData());
+            await waitFor(() => expect(first.result.current.data).not.toBeNull());
+            addUnconvertibleTuition();
+            await act(async () => { await first.result.current.refetch(); });
+            await waitFor(() => expect(first.result.current.data?.heroStale).toBe(true));
+            first.unmount();
+            await clearDashboardCache(); // older than the 4 h cache: nothing to restore
+
+            // The session is known; the bill read never answers. Home has no hero to withhold.
+            mockHangTables.add('recurring_payments');
+            (setWidgetBillsUnresolved as jest.Mock).mockClear();
+            const hook = renderHook(() => useDashboardData());
+            await act(async () => { jest.advanceTimersByTime(15_000 + 50); });
+            await waitFor(() => expect(hook.result.current.loading).toBe(false));
+            expect(hook.result.current.data).toBeNull();
+            // The persisted marker still says the widget's same-day figure predates the bill.
+            await waitFor(() => expect(setWidgetBillsUnresolved).toHaveBeenCalledWith('user-1', true));
         });
     });
 });
