@@ -174,3 +174,27 @@ describe('Atlas net-worth system context', () => {
         expect(line).toBe('Net Worth: not available yet');
     });
 });
+
+// Weekly safe-to-spend review R2: when a bill could not be read or converted, the hook
+// withholds the figure (safeToSpend null, no week) instead of computing it without that
+// bill. The prompt must then say it is unavailable, never quote a number.
+describe('Atlas safe-to-spend line when bills are unavailable', () => {
+    const stsLine = (prompt: string) => prompt.split('\n').find((l) => l.startsWith('Safe-to-Spend Today:')) ?? '';
+
+    it('quotes the figure when it is known', () => {
+        expect(stsLine(buildSystemPrompt(makeContext({ safeToSpend: 12.5 })))).toBe('Safe-to-Spend Today: £12.50');
+    });
+
+    it('says unavailable, with no amount, when the hook withheld it', () => {
+        const prompt = buildSystemPrompt(makeContext({ safeToSpend: null, safeWeek: null }));
+        expect(stsLine(prompt)).toMatch(/^Safe-to-Spend Today: unavailable/);
+        expect(stsLine(prompt)).not.toMatch(/£|\d/);
+        expect(prompt).not.toContain('Safe-to-Spend This Week');
+    });
+
+    it('the hook computes no figure from a failed or incomplete bill inventory', () => {
+        const src = require('fs').readFileSync(require('path').join(__dirname, '../hooks/useChatContext.ts'), 'utf8');
+        expect(src).toMatch(/const derivedSafe = commitments && deriveSafeToSpend\(/);
+        expect(src).toMatch(/setSafeToSpend\(derivedSafe \? derivedSafe\.safeToSpend : null\)/);
+    });
+});

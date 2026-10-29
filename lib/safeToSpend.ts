@@ -230,6 +230,7 @@ import { calendarDaysBetween, dayNumberFromKey, localDayNumber } from '../utils/
 import { AUTO_BILLED_MARKER, unloggedDayNumbers } from './unloggedDays';
 import { buildWeeklyFigure, weekDaysElapsed, weekWindow, type WeeklySafeToSpend } from './weeklySafeToSpend';
 import { manualWalletFromProfile } from './walletMath';
+import { allocatePotFunding, rawCommitmentOccurrences, subscriptionCommitmentId, type CommitmentInventory } from './commitmentInventory';
 import {
     deriveGoalReserve,
     deriveCycleGoalHold,
@@ -276,6 +277,9 @@ export interface UpcomingBillItem {
 }
 
 export interface SafeToSpendSubscription {
+    /** Row id: keys the pot a merged duplicate obligation funds it from
+     *  (lib/commitmentInventory.ts subscriptionFunding). Absent = list index. */
+    id?: string | null;
     amount: number | string | null | undefined;
     /** Used to match a posted charge back to this tracked bill on charge day
      *  (see sumTrackedSubscriptionCharges). Absent = never matchable. */
@@ -406,6 +410,14 @@ export interface SafeToSpendInputs {
      * them. Omitted / empty = identical output (see the 2026-10-01 header section).
      */
     plannedDays?: PlannedDay[] | null;
+    /**
+     * Every other known required cost — obligations (net of their sinking-fund
+     * pot), standalone legacy recurring payments and pending planned expenses —
+     * already reconciled against `subscriptions` by lib/commitmentInventory.ts so
+     * nothing is reserved twice. Their occurrences inside the window join the
+     * upcoming-bill reserve after the subscriptions'. Omitted = subscriptions only.
+     */
+    commitments?: CommitmentInventory | null;
 }
 
 /** A day the user planned to spend a given amount on (a `spend_plans` big day). */
@@ -637,11 +649,14 @@ function listUpcomingBills(
      * as billingDateMatches) is skipped, and only once.
      */
     settledToday?: ReadonlySet<SafeToSpendSubscription>,
-): UpcomingBillItem[] {
+    /** Pot per subscriptionCommitmentId (CommitmentInventory.subscriptionFunding). */
+    potLinks?: Readonly<Record<string, string>>,
+): FundableBill[] {
     if (!subscriptions?.length || untilExclusive <= from) return [];
 
-    const items: UpcomingBillItem[] = [];
-    for (const sub of subscriptions) {
+    const items: FundableBill[] = [];
+    for (let index = 0; index < subscriptions.length; index++) {
+        const sub = subscriptions[index];
         if (sub.is_active === false || sub.is_sample === true) continue;
         if (homeCurrency && sub.currency_code
             && sub.currency_code.toUpperCase() !== homeCurrency.toUpperCase()) continue;
@@ -651,6 +666,7 @@ function listUpcomingBills(
 
         let due = parseBillingDay(sub.next_billing_date);
         if (!due) continue;
+        const potId = potLinks?.[subscriptionCommitmentId(sub, index)] ?? null;
 
         const rawCycle = String(sub.cycle ?? 'monthly').toLowerCase();
         const cycle = (KNOWN_CYCLES.has(rawCycle) ? rawCycle : 'monthly') as SubscriptionCycle;
@@ -675,7 +691,7 @@ function listUpcomingBills(
                     // Paid today, row not advanced yet: this occurrence is already spend.
                     counted++;
                 } else {
-                    items.push({ name: String(sub.merchant ?? '').trim(), amount, due: localDateISO(due) });
+                    items.push({ name: String(sub.merchant ?? '').trim(), amount, funded: 0, due: localDateISO(due), potId });
                     counted++;
                 }
                 settledSkipAvailable = false;
@@ -684,6 +700,34 @@ function listUpcomingBills(
         }
     }
     return items;
+}
+
+/** A bill occurrence before its pot is applied (lib/commitmentInventory.ts allocatePotFunding). */
+type FundableBill = UpcomingBillItem & { funded: number; potId: string | null };
+
+/**
+ * Every bill due in the window, net of pot funding: the subscriptions' walk
+ * (listUpcomingBills, with the pot a merged duplicate obligation carried) and the
+ * other commitments' occurrences, with each pot spent ONCE across both
+ * (allocatePotFunding — the same allocation the weekly-plan Home runs over its
+ * combined list). Fully pot-covered occurrences are dropped.
+ */
+function listWindowBills(
+    inputs: Pick<SafeToSpendInputs, 'subscriptions' | 'commitments' | 'homeCurrency'>,
+    from: Date,
+    untilExclusive: Date,
+    settledToday: ReadonlySet<SafeToSpendSubscription>,
+): UpcomingBillItem[] {
+    const inventory = inputs.commitments;
+    const subscriptionBills = listUpcomingBills(
+        inputs.subscriptions, from, untilExclusive, inputs.homeCurrency, settledToday, inventory?.subscriptionFunding);
+    const commitmentBills: FundableBill[] = inventory?.commitments.length
+        ? rawCommitmentOccurrences(inventory.commitments, from, untilExclusive)
+            .map(o => ({ name: o.name, amount: o.amount, funded: 0, due: o.due, potId: o.potId }))
+        : [];
+    return allocatePotFunding([...subscriptionBills, ...commitmentBills], inventory?.funding ?? {})
+        .filter(b => b.amount > 0)
+        .map(b => ({ name: b.name, amount: b.amount, due: b.due }));
 }
 
 /** The reserve itself: the occurrences listUpcomingBills returns, added in the
@@ -1094,8 +1138,13 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     const payCycle = getPayCycle(profile ?? null, now);
     const todayStart = startOfLocalDay(now);
 
+    // A row dated after today (a scheduled or future-dated entry) has not been spent yet,
+    // so it must not drain today or this week. Cut at the END of today, not at `now`, so
+    // a row the server stamped a few seconds ahead of the device clock still counts.
+    const tomorrowStart = new Date(todayStart);
+    tomorrowStart.setDate(tomorrowStart.getDate() + 1);
     const realSpend = (transactions ?? []).filter(t =>
-        countsTowardHomeSpend(t, inputs.homeCurrency),
+        countsTowardHomeSpend(t, inputs.homeCurrency) && new Date(t.created_at) < tomorrowStart,
     );
     const cycleSpent = sumAbsSince(realSpend, payCycle.cycleStart);
     const todayTotalSpending = sumAbsSince(realSpend, todayStart);
@@ -1113,14 +1162,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     const todaySpending = Math.max(0, todayTotalSpending - todaySubCharges.total);
     // Bills whose charge posted TODAY (not a future-dated row) and matched them:
     // sumUpcomingBills must not reserve that occurrence a second time.
-    const settleTomorrow = new Date(todayStart);
-    settleTomorrow.setDate(settleTomorrow.getDate() + 1);
-    const settledToday = new Set(sumTrackedSubscriptionCharges(
-        realSpend.filter(t => { const at = new Date(t.created_at); return at >= todayStart && at < settleTomorrow; }),
-        inputs.subscriptions,
-        inputs.homeCurrency,
-        todayStart,
-    ).matchedSubs);
+    const settledToday = new Set(todaySubCharges.matchedSubs);
 
     const isStretchMode = shouldUseStretchMode({
         pay_frequency: profile?.pay_frequency ?? null,
@@ -1185,7 +1227,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     if (isStretchMode) {
         const horizonEnd = new Date(todayStart);
         horizonEnd.setDate(horizonEnd.getDate() + Math.max(1, stretchHorizonDays));
-        upcomingBills = listUpcomingBills(inputs.subscriptions, todayStart, horizonEnd, inputs.homeCurrency, settledToday);
+        upcomingBills = listWindowBills(inputs, todayStart, horizonEnd, settledToday);
         upcomingBillsReserve = sumUpcomingBills(upcomingBills);
 
         // The wallet is already NET of pot/goal money (transfer_to_pot removes
@@ -1257,7 +1299,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             projectedBase = Math.max(0, projectedBase - projectedReserve.appliedPerDay);
         }
     } else {
-        upcomingBills = listUpcomingBills(inputs.subscriptions, todayStart, payCycle.nextPayday, inputs.homeCurrency, settledToday);
+        upcomingBills = listWindowBills(inputs, todayStart, payCycle.nextPayday, settledToday);
         upcomingBillsReserve = sumUpcomingBills(upcomingBills);
 
         const cashKnown = inputs.liquidCash != null && Number.isFinite(Number(inputs.liquidCash));
@@ -1537,6 +1579,11 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             weekPlanDelta = planSum - allowanceWithoutPlans * weekWin.daysLeft;
         }
     }
+    // Planned days earlier this week: their spend is already counted, so the week keeps
+    // what they were allowed too (buildWeeklyFigure pastPlanned).
+    const weekPastPlanned = !isStretchMode && todayDayNum > weekStartNum
+        ? plannedDaysInWindow(inputs.plannedDays, weekStartNum, todayDayNum - weekStartNum).map(p => p.amount)
+        : [];
     const weekSpreadDays = isStretchMode ? Math.max(1, stretchHorizonDays) : Math.max(1, payCycle.daysRemaining);
     const weekly = buildWeeklyFigure({
         poolNow: allowanceWithoutPlans * weekSpreadDays,
@@ -1548,6 +1595,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         assumedBeforeToday: weekAssumedBeforeToday,
         window: weekWin,
         planDelta: weekPlanDelta,
+        pastPlanned: weekPastPlanned,
     });
 
     return {

@@ -5,7 +5,7 @@ import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { useExchangeRates } from '../lib/currencyAggregation';
 import { writeWidgetSnapshot } from '../lib/widgetSnapshot';
 import { computeBankNetWorth, type BankNetWorthRow } from '../lib/bankNetWorth';
-import { hydrateRateCache, peekRates } from '../lib/exchangeRates';
+import { getExchangeRate, hydrateRateCache, peekRates } from '../lib/exchangeRates';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
 import { getWeekWindow, weeklyFromMonthly } from '../lib/budgetPeriod';
 import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
@@ -31,10 +31,13 @@ import { getPayCycle } from '../utils/payCycle';
 import { fetchLastCreditedPayday, withLastCreditedPayday } from '../lib/lastCreditedPayday';
 import { deriveLiquidCash, deriveSafeToSpend, engineSubscriptionsFilter, hasLiveLinkedCash, type SafeToSpendInputs } from '../lib/safeToSpend';
 import { buildSafeToSpendBreakdown, heroZeroState, type HeroZeroState, type SafeToSpendBreakdown } from '../lib/safeToSpendBreakdown';
-import { deriveYesterdayAllowance, ordinaryDayAllowance } from '../lib/safeToSpendTrend';
+import { deriveYesterday, lastWeekStartDay, ordinaryDayAllowance, weekStartDayOf, yesterdayAllowanceFrom } from '../lib/safeToSpendTrend';
+import { loadWeekTotals, recordedWeekTotal, rememberWeekTotal, saveWeekTotals } from '../lib/weekAllowanceRecord';
 import { isSameLocalDay, msUntilNextLocalMidnight } from '../lib/localDay';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
-import { fetchPlanHistoryTransactions, resolveWalletKnown } from '../lib/safeToSpendInputs';
+import { fetchPlanHistoryTransactions, loadLastWeekResult, resolveWalletKnown } from '../lib/safeToSpendInputs';
+import { CommitmentSourcesReadError, fetchCommitmentSources, isUnresolvedCommitmentError, loadCommitmentInventory } from '../lib/commitmentInventory';
+import { clearBillsUnresolved, getBillsUnresolvedAt, recordBillsUnresolved, snapshotPredatesBillsUnresolved } from '../lib/billsUnresolvedMarker';
 import { loadActiveSpendPlans } from '../lib/spendPlansLoader';
 import {
     buildPlanState,
@@ -48,7 +51,7 @@ import { manualWalletFromProfile } from '../lib/wallet';
 import { accountPageFigure, accountPageStandsAlone, disambiguateAccountLabels, MAIN_ACCOUNT_PAGE_ID, totalPageNaming, weekSpendByAccount, widgetAccountPages, withMainAccountPage } from '../lib/accountPagerPages';
 import { getWalletDisplayName, loadWalletName } from '../lib/walletName';
 import { useInstanceTopic } from '../lib/realtimeTopic';
-import { weekDaysElapsed, weekWindow, type WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
+import { weekDaysElapsed, weekWindow, type LastWeekResult, type WeeklySafeToSpend } from '../lib/weeklySafeToSpend';
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -129,6 +132,9 @@ export interface DashboardData {
      *  (lib/weeklySafeToSpend.ts). Absent on snapshots cached before it existed:
      *  the hero then falls back to the daily figure. */
     weekly?: WeeklySafeToSpend;
+    /** First day of a week only: how last week ended (lib/weeklySafeToSpend.ts lastWeekResult).
+     *  null/absent every other day, and on snapshots cached before it existed. */
+    lastWeek?: LastWeekResult | null;
     /** The wallet's (no bank account) countable spend since Monday, before today and
      *  today. A plan account's week is built from it (lib/weeklySafeToSpend.planWeekFigure).
      *  Absent on snapshots cached before it existed: Home then keeps the plan's daily figure. */
@@ -174,13 +180,20 @@ export type PlanDetail = Omit<PlanState, 'rows' | 'activeComeback' | 'yesterdayB
 
 /**
  * A cached snapshot restored after a failed refresh is only "current" if this device
- * has not changed a plan since it was computed. Otherwise it is applied heroStale
- * ("Allowance unavailable"; a pull to refresh or the next refetch recovers): showing an
- * allowance that ignores the plan the user just saved, as if it were current, is worse
- * than showing none. No plan change on this device (no marker) returns it untouched.
+ * has not changed a plan since it was computed, and no refresh has since found required
+ * bills it could not read or convert (`billsUnresolvedAt`, lib/billsUnresolvedMarker).
+ * Otherwise it is applied heroStale ("Allowance unavailable"; a pull to refresh or the
+ * next refetch recovers): showing an allowance that ignores the plan the user just saved,
+ * or a bill it never reserved, as if it were current, is worse than showing none. With
+ * neither marker it is returned untouched.
  */
-async function flagIfPlansChangedSince(cached: DashboardData, userId: string | null | undefined): Promise<DashboardData> {
+async function flagIfAllowanceOutdated(
+    cached: DashboardData,
+    userId: string | null | undefined,
+    billsUnresolvedAt: number | null,
+): Promise<DashboardData> {
     if (cached.heroStale) return cached;
+    if (snapshotPredatesBillsUnresolved(cached.computedAt, billsUnresolvedAt)) return { ...cached, heroStale: true };
     return (await snapshotPredatesPlanChange(userId, cached.computedAt)) ? { ...cached, heroStale: true } : cached;
 }
 
@@ -441,6 +454,20 @@ export function useDashboardData() {
      * was overwritten by a 1:1 blend and corrected a render later.
      */
     const lastExactBankNetRef = useRef<number | null>(null);
+    /**
+     * The last pass for this user failed because required bills could not be read or
+     * converted (lib/commitmentInventory isUnresolvedCommitmentError), at `at`. Every
+     * snapshot computed before then is applied heroStale, whichever path restores or
+     * keeps it. Mirrored to lib/billsUnresolvedMarker for the next launch; only a
+     * successful pass (every bill resolved) clears it.
+     */
+    const billsUnresolvedRef = useRef<{ userId: string; at: number } | null>(null);
+    const billsUnresolvedAtFor = useCallback(async (userId: string | null | undefined): Promise<number | null> => {
+        if (!userId) return null;
+        const inMemory = billsUnresolvedRef.current;
+        if (inMemory?.userId === userId) return inMemory.at;
+        return getBillsUnresolvedAt(userId);
+    }, []);
 
     const replaceBaseSnapshot = useCallback((
         next: DashboardData,
@@ -495,7 +522,9 @@ export function useDashboardData() {
      *    would report "nothing to flag" exactly when the data is oldest.
      *  - this device changed a plan AFTER the snapshot was computed (lib/planChangedMarker,
      *    compared with its computedAt): the snapshot ignores the plan the user just saved,
-     *    same day, no error. The same rule the restored cache gets (flagIfPlansChangedSince).
+     *    same day, no error. The same rule the restored cache gets (flagIfAllowanceOutdated).
+     *  - a refresh since it was computed found required bills it could not read or convert
+     *    (billsUnresolvedRef): the snapshot reserves nothing for them (review R2).
      * Any successful pass replaces the snapshot with an unflagged one.
      */
     const markHeroStaleIfNewDay = useCallback(async () => {
@@ -504,6 +533,7 @@ export function useDashboardData() {
         const userId = currentUserIdRef.current;
         const lastGood = lastFetchedAtRef.current;
         let stale = lastGood != null && !isSameLocalDay(lastGood, Date.now());
+        if (!stale) stale = snapshotPredatesBillsUnresolved(base.computedAt, await billsUnresolvedAtFor(userId));
         if (!stale) stale = await snapshotPredatesPlanChange(userId, base.computedAt);
         // Re-read after the await: a pass that landed meanwhile replaced the base (and is current),
         // and a different account must never inherit the flag.
@@ -511,7 +541,7 @@ export function useDashboardData() {
         baseDataRef.current = { ...base, heroStale: true };
         overlayGenerationRef.current += 1;
         await applyLatestBaseOverlay();
-    }, [applyLatestBaseOverlay]);
+    }, [applyLatestBaseOverlay, billsUnresolvedAtFor]);
 
     useEffect(() => {
         overlayMountedRef.current = true;
@@ -558,7 +588,7 @@ export function useDashboardData() {
             void getCachedDashboardData(guardUserId).then(async (cached) => {
                 if (fetchSettled || !isCurrent()) return;
                 if (cached && guardUserId && currentUserIdRef.current === guardUserId) {
-                    const restored = await flagIfPlansChangedSince(cached, guardUserId);
+                    const restored = await flagIfAllowanceOutdated(cached, guardUserId, await billsUnresolvedAtFor(guardUserId));
                     if (fetchSettled || !isCurrent() || currentUserIdRef.current !== guardUserId) return;
                     replaceBaseSnapshot(restored);
                     await applyLatestBaseOverlay();
@@ -609,6 +639,14 @@ export function useDashboardData() {
             // user onto the degraded fallback (no pay_day / next_payday / working
             // days = wrong pay cycles). It never rejects: any error is "no marker".
             const creditedMarkerPromise = fetchLastCreditedPayday(supabase, user.id);
+            // Every bill table besides subscriptions (obligations, standalone legacy
+            // recurring payments, planned expenses + pot balances), read with the
+            // other queries and awaited where the engine inputs are built. Same
+            // loader as lib/safeToSpendInputs.ts, so every surface reserves the
+            // same bills. A failed read rejects there (fail closed); the no-op
+            // catch only stops an earlier failure leaving it unhandled.
+            const commitmentSourcesPromise = fetchCommitmentSources(supabase, user.id);
+            commitmentSourcesPromise.catch(() => undefined);
 
             // Profile fetch runs concurrently with profile-independent queries.
             const profilePromise = (async () => {
@@ -674,7 +712,7 @@ export function useDashboardData() {
                 // every surface reserves identically.
                 supabase
                     .from('subscriptions')
-                    .select('merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
+                    .select('id, name, merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
                     .eq('user_id', user.id)
                     // Active rows PLUS a BNPL plan that just finished (audit B5):
                     // billing flips it inactive before its final charge posts.
@@ -771,7 +809,9 @@ export function useDashboardData() {
             if (!profile) throw new Error('profile fetch failed');
             if (txError) throw txError;
             if (potsError) throw potsError;
-            if (subsError) throw subsError;
+            // A failed bills read is a bill the figure cannot cover: tagged, so a restored or
+            // kept snapshot is applied heroStale (isUnresolvedCommitmentError, review R2).
+            if (subsError) throw new CommitmentSourcesReadError('subscriptions', subsError.message);
             if (bankError) throw bankError;
 
             type BankRowLite = {
@@ -926,6 +966,15 @@ export function useDashboardData() {
                 walletBalance,
                 transactions: allTransactions,
             });
+            // Reconciled against the subscriptions above so a bill held in two
+            // tables is reserved once (lib/commitmentInventory.ts).
+            const commitments = await loadCommitmentInventory(supabase, user.id, {
+                homeCurrency: homeCurrency || 'GBP',
+                subscriptions: activeSubsRaw ?? [],
+                now,
+                getRate: getExchangeRate,
+                sources: commitmentSourcesPromise,
+            });
             const stsInputs: SafeToSpendInputs = {
                 profile,
                 transactions: allTransactions,
@@ -937,6 +986,9 @@ export function useDashboardData() {
                 homeCurrency,
                 // Reserve committed subscription/BNPL charges due before payday.
                 subscriptions: activeSubsRaw ?? [],
+                // Obligations (net of their pot), standalone legacy recurring
+                // payments and pending planned expenses (review 2026-10-28 #4).
+                commitments,
                 // Cash constraint (audit F3): budget pace is capped by known
                 // liquid cash (wallet + home-currency linked cash accounts).
                 // null when there's no cash signal at all → no cap. Only
@@ -1229,7 +1281,29 @@ export function useDashboardData() {
             // Yesterday's daily allowance for the hero's trend arrow (audit B7):
             // the SAME engine with the SAME inputs, clock set to the end of
             // yesterday — see lib/safeToSpendTrend.ts for what is approximated.
-            const yesterdayAllowance = deriveYesterdayAllowance(stsInputs, sts, now);
+            // Derived once: on a Monday the same yesterday also says how last week ended.
+            const yesterdaySts = deriveYesterday(stsInputs, sts, now);
+            const yesterdayAllowance = yesterdayAllowanceFrom(yesterdaySts, sts, now);
+            // The Monday line states a fact, so it reads any of last week's days that fall
+            // before the transaction read, staying quiet if that read fails (review 2026-10-28).
+            // Its allowance is the one last shown during last week when this device saw it, in
+            // this currency, so nothing that changed today can rewrite it; with no such record
+            // there is no line (lib/weekAllowanceRecord.ts, review R4/R5).
+            const weekTotals = await loadWeekTotals(user.id);
+            const recordedTotal = yesterdaySts
+                ? recordedWeekTotal(weekTotals, lastWeekStartDay(yesterdaySts, now), homeCurrency || 'GBP')
+                : null;
+            const lastWeek = await loadLastWeekResult(supabase, user.id, {
+                inputs: stsInputs, today: sts, now, yesterday: yesterdaySts,
+                windowStart: new Date(transactionStart), recordedTotal,
+            });
+            if (sts.weekly && !sts.weekly.noAllowance && currentUserIdRef.current === user.id && isCurrent()) {
+                // Re-read before writing: a currency Convert that ran during this pass has
+                // rescaled the saved weeks, and writing back the copy read above would undo it.
+                const weekTotal = sts.weekly.total;
+                void loadWeekTotals(user.id).then(latest => saveWeekTotals(user.id,
+                    rememberWeekTotal(latest, weekStartDayOf(sts, now), weekTotal, homeCurrency || 'GBP')));
+            }
             // Today's side of the arrow, plan-neutral like yesterday's (2026-10-01).
             const trendAllowance = ordinaryDayAllowance(sts, now);
 
@@ -1483,6 +1557,7 @@ export function useDashboardData() {
                 payCycleDaysRemaining: daysRemaining,
                 projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
                 weekly: sts.weekly,
+                lastWeek,
                 mainWeekSpend,
                 isStretchMode,
                 stretchHorizonDays,
@@ -1512,6 +1587,10 @@ export function useDashboardData() {
             // re-apply never double-counts pending rows. isCurrent() drops the
             // reply from a pass that already timed out and was superseded.
             if (currentUserIdRef.current !== user.id || !isCurrent()) return;
+            // Every required bill resolved (loadCommitmentInventory throws otherwise): the
+            // normal allowance is back, and an earlier unresolved-bills failure no longer applies.
+            if (billsUnresolvedRef.current?.userId === user.id) billsUnresolvedRef.current = null;
+            void clearBillsUnresolved(user.id);
             cacheDashboardData(dashboardPayload, user.id).catch(() => {});
             // What the toast after a logged expense checks before reading the plan state (in memory, per user).
             rememberHomeAllowance({
@@ -1558,6 +1637,14 @@ export function useDashboardData() {
 
             if (fetchUserId && currentUserIdRef.current !== fetchUserId) return;
             if (!isCurrent()) return;
+            // Required bills could not be read or converted (review R2). Recorded BEFORE any
+            // restore, so the cache below, the snapshot already on screen and every later
+            // guard/timeout path apply heroStale to any figure computed before now.
+            if (fetchUserId && isUnresolvedCommitmentError(err)) {
+                const at = Date.now();
+                billsUnresolvedRef.current = { userId: fetchUserId, at };
+                void recordBillsUnresolved(fetchUserId, at);
+            }
             // On network failure, try to load cached data
             // Only THIS account's own snapshot comes back: the cache records its owner, so a
             // previous user's dashboard is never restored for the next one on a shared phone.
@@ -1565,9 +1652,10 @@ export function useDashboardData() {
             const cached = await getCachedDashboardData(restoreUserId);
             if (!isCurrent()) return;
             if (cached && restoreUserId && currentUserIdRef.current === restoreUserId) {
-                // A plan saved on this device after the cache was computed makes it stale for the
-                // allowance: apply it heroStale instead of as current (see flagIfPlansChangedSince).
-                const restored = await flagIfPlansChangedSince(cached, restoreUserId);
+                // A plan saved on this device, or a refresh that found unresolved bills, after the
+                // cache was computed makes it stale for the allowance: apply it heroStale instead of
+                // as current (see flagIfAllowanceOutdated). The rest of the dashboard still shows.
+                const restored = await flagIfAllowanceOutdated(cached, restoreUserId, await billsUnresolvedAtFor(restoreUserId));
                 if (!isCurrent() || currentUserIdRef.current !== restoreUserId) return;
                 replaceBaseSnapshot(restored);
                 await applyLatestBaseOverlay();
@@ -1585,7 +1673,7 @@ export function useDashboardData() {
             // wedged the RefreshControl).
             if (reason === 'initial' && isCurrent()) setLoading(false);
         }
-    }, [applyLatestBaseOverlay, markHeroStaleIfNewDay, replaceBaseSnapshot]);
+    }, [applyLatestBaseOverlay, billsUnresolvedAtFor, markHeroStaleIfNewDay, replaceBaseSnapshot]);
 
     /**
      * Serialised entry point for every dashboard refetch.

@@ -17,6 +17,7 @@ import { touchLastActive } from '../lib/lastActive';
 import { recordActiveDay } from '../lib/firstDaysGate';
 import { cancelAllPendingReviewAsks } from '../lib/reviewMoments';
 import { clearPlanChangedMarkers } from '../lib/planChangedMarker';
+import { clearBillsUnresolvedMarkers } from '../lib/billsUnresolvedMarker';
 import { clearDashboardCache } from '../lib/dashboardCache';
 import { syncNotificationStateToProfile } from '../lib/notificationPermission';
 import { posthog } from '../lib/posthog';
@@ -632,6 +633,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     // The "this device changed the plans at …" markers are per user and
                     // must not outlive the sign-out (lib/planChangedMarker).
                     void clearPlanChangedMarkers();
+                    // Same for "a refresh found bills it could not cover" (lib/billsUnresolvedMarker).
+                    void clearBillsUnresolvedMarkers();
                     void clearDashboardCache(); // the offline Home snapshot is the previous account's money
                     try {
                         // A review ask scheduled for the account that just left

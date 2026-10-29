@@ -55,6 +55,8 @@ import {
 import { manualWalletFromProfile } from './walletMath';
 import { loadGoalReserveInputs, type GoalReserveInputsBundle } from './goalReserveLoader';
 import { loadActiveSpendPlans } from './spendPlansLoader';
+import { fetchCommitmentSources, loadCommitmentInventory, type CommitmentInventory } from './commitmentInventory';
+import { getExchangeRate } from './exchangeRates';
 import {
     latestActiveComeback,
     planHistoryNeedFrom,
@@ -63,6 +65,8 @@ import {
     type SpendPlanRow,
 } from './spendPlans';
 import { localDayNumber } from '../utils/calendarDays';
+import { deriveLastWeekResult, deriveYesterday, isFirstDayOfWeek, lastWeekStart } from './safeToSpendTrend';
+import type { LastWeekResult } from './weeklySafeToSpend';
 
 /** How many manual ledger rows resolveWalletKnown reads to find one that is not auto-billed. */
 const WALLET_PROBE_ROWS = 50;
@@ -94,7 +98,7 @@ export const STS_TXN_COLUMNS_LEGACY =
 /** Subscription columns sumUpcomingBills + sumTrackedSubscriptionCharges read.
  *  `merchant` is what makes charge-day smoothing possible. */
 export const STS_SUBSCRIPTION_COLUMNS =
-    'merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid';
+    'id, name, merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid';
 
 /** Profile columns getPayCycle / deriveSafeToSpend / deriveLiquidCash read. */
 export const STS_PROFILE_COLUMNS =
@@ -193,6 +197,9 @@ export function buildSafeToSpendInputs(rows: {
     spendPlans?: SpendPlanRow[] | null;
     /** fetchPlanHistoryTransactions(): the plan state's older rows. Omitted = none needed. */
     planHistory?: PlanHistory;
+    /** loadCommitmentInventory(): obligations, standalone recurring payments and planned
+     *  expenses, reconciled against `subscriptions`. Omitted = subscriptions only. */
+    commitments?: CommitmentInventory | null;
     /** The instant "yesterday" is read at for `yesterdayBigDay`. Default: now. */
     now?: Date;
 }): LoadedSafeToSpendInputs {
@@ -210,6 +217,7 @@ export function buildSafeToSpendInputs(rows: {
         walletBalance,
         homeCurrency,
         subscriptions: rows.subscriptions ?? [],
+        ...(rows.commitments ? { commitments: rows.commitments } : {}),
         liquidCash: deriveLiquidCash({
             profile,
             cashAccounts: visibleBanks,
@@ -365,6 +373,47 @@ export async function fetchPlanHistoryTransactions(
 }
 
 /**
+ * The Monday line, with last week fully read (review 2026-10-28 P2). The dashboard's
+ * transaction read starts at this week, the month or the pay cycle, whichever is earliest,
+ * so on the first Monday after a month start a stretch user's last week (Monday to Sunday)
+ * begins before it. The days in between are read here, only on the first day of a week and
+ * only when they are missing, and yesterday is derived again over the whole week.
+ *
+ * If that read fails, deriveLastWeekResult sees the short window and says nothing: a week
+ * with its spending missing would read as money kept. Never throws.
+ */
+export async function loadLastWeekResult(
+    client: SupabaseLike,
+    userId: string,
+    args: {
+        inputs: SafeToSpendInputs;
+        today: Parameters<typeof deriveLastWeekResult>[1];
+        now: Date;
+        yesterday: SafeToSpendResult | undefined;
+        /** Where `inputs.transactions` starts. */
+        windowStart: Date;
+        recordedTotal?: number | null;
+    },
+): Promise<LastWeekResult | null> {
+    const { inputs, today, now, yesterday, windowStart, recordedTotal } = args;
+    if (!yesterday?.weekly || !isFirstDayOfWeek(today)) return null;
+    const weekStart = lastWeekStart(yesterday, now);
+    if (localDayNumber(weekStart) >= localDayNumber(windowStart)) {
+        return deriveLastWeekResult(inputs, today, now, yesterday, windowStart, recordedTotal);
+    }
+    let older: SafeToSpendTxnRow[];
+    try {
+        older = await fetchTransactions(client, userId, weekStart.toISOString(), windowStart.toISOString());
+    } catch (err) {
+        console.warn('[weekly] last week\'s older transactions read failed:', err instanceof Error ? err.message : err);
+        return deriveLastWeekResult(inputs, today, now, yesterday, windowStart, recordedTotal);
+    }
+    // Both lists are newest first and `older` ends where `inputs.transactions` begins.
+    const whole: SafeToSpendInputs = { ...inputs, transactions: [...(inputs.transactions ?? []), ...older] };
+    return deriveLastWeekResult(whole, today, now, deriveYesterday(whole, today, now), weekStart, recordedTotal);
+}
+
+/**
  * Fetch everything deriveSafeToSpend needs (except `now`), mirroring
  * hooks/useDashboardData.ts: the profile, transactions from the start of the
  * calendar month or pay cycle (whichever is earlier), active subscriptions,
@@ -398,16 +447,29 @@ export async function loadSafeToSpendInputs(
     // A missing table = no plans; any other failure rejects (see the header). The
     // dashboard makes this same call, so both read the same rows.
     const plansPromise = loadActiveSpendPlans(client, userId, now);
+    // Every other bill table (review 2026-10-28 finding 4). Rejects on a failed
+    // read, like the subscriptions read: a missing bill would read as spendable.
+    const commitmentSourcesPromise = fetchCommitmentSources(client, userId);
 
-    const [profile, subsRes, bankRes, goalInputs, spendPlans] = await Promise.all([
+    const [profile, subsRes, bankRes, goalInputs, spendPlans, commitmentSources] = await Promise.all([
         profilePromise,
         subsPromise,
         bankPromise,
         goalsPromise,
         plansPromise,
+        commitmentSourcesPromise,
     ]);
     if (subsRes.error) throw new Error(`safe-to-spend subscriptions read failed: ${subsRes.error.message}`);
     if (bankRes.error) throw new Error(`safe-to-spend bank_accounts read failed: ${bankRes.error.message}`);
+    const subscriptions = (subsRes.data ?? []) as SafeToSpendSubscription[];
+    // No profile currency = no home currency to reserve in; GBP is the app default.
+    const commitments = await loadCommitmentInventory(client, userId, {
+        homeCurrency: profile?.currency_code || 'GBP',
+        subscriptions,
+        now,
+        getRate: getExchangeRate,
+        sources: Promise.resolve(commitmentSources),
+    });
 
     // Round 2: the transaction window depends on the pay cycle. The engine only
     // reads cycleStart → now; the calendar-month bound keeps parity with the
@@ -427,7 +489,8 @@ export async function loadSafeToSpendInputs(
     return buildSafeToSpendInputs({
         profile,
         transactions,
-        subscriptions: (subsRes.data ?? []) as SafeToSpendSubscription[],
+        subscriptions,
+        commitments,
         bankAccounts: (bankRes.data ?? []) as SafeToSpendBankRow[],
         goals: goalInputs.goals,
         goalPriorityPrefs: goalInputs.prefs,

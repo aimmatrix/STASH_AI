@@ -76,7 +76,8 @@ describe('Atlas payload (weeklyPayload, spread into lib/gemini_v2.ts)', () => {
         const assistant = src('app/assistant/[id].tsx');
         expect(assistant).toContain('const safeToSpendWeek = weeklyAiFigures(derivedSafe?.weekly);');
         expect(assistant).toContain('safe_to_spend_week: context!.safeToSpendWeek ?? null,');
-        expect(src('hooks/useChatContext.ts')).toContain('setSafeWeek(weeklyAiFigures(derivedSafe.weekly));');
+        // null when the bills could not be read or converted (review R2): no week is invented.
+        expect(src('hooks/useChatContext.ts')).toContain('setSafeWeek(derivedSafe ? weeklyAiFigures(derivedSafe.weekly) : null);');
     });
 
     it('the server prompt teaches the field: the home screen headline, today stays the purchase-check slice', () => {

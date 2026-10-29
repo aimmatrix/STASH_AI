@@ -162,7 +162,11 @@ describe('A. engine invariants under random plans', () => {
                 { date: keyFromNumber(w.nowNum + w.n + 9), amount: 5 },
             ];
             const r = deriveSafeToSpend({ ...w.inputs, plannedDays: outside });
-            check(isDeepStrictEqual(r, w.planless), 'plans outside the window changed the result', { outside });
+            // A plan for yesterday can still sit in THIS week, and the week keeps what it allowed
+            // (2026-10-28 audit), so the weekly figure is left out; every daily figure must match.
+            const { weekly: _w, ...daily } = r;
+            const { weekly: _pw, ...planlessDaily } = w.planless;
+            check(isDeepStrictEqual(daily, planlessDaily), 'plans outside the window changed the result', { outside });
         });
     });
 

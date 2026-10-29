@@ -5,7 +5,7 @@
 //
 // The SERVER is the source of truth, not the on-device draft: the wallet moves
 // every time a spend is logged, so recomputing from profiles.manual_wallet_balance
-// + recurring_payments on each load keeps the daily circle current.
+// + the shared commitment inventory on each load keeps the daily circle current.
 // The device marker (lib/plan/planHome) only says "this account is a plan
 // account"; it never supplies a number.
 //
@@ -19,11 +19,20 @@ import { noteReturnAction } from '../lib/access/accessNotes';
 import { supabase } from '../lib/supabase';
 import { withDeadline } from '../lib/withDeadline';
 import { getExchangeRate } from '../lib/exchangeRates';
-import { fetchPlannedCashflows } from '../lib/plannedCashflowStore';
+import {
+    assertCommitmentsResolved,
+    commitmentOccurrences,
+    fetchCommitmentRates,
+    fetchCommitmentSources,
+    foreignCurrencies,
+    reconcileCommitments,
+    subscriptionCommitments,
+    withSubscriptionFunding,
+    type InventorySubscriptionRow,
+} from '../lib/commitmentInventory';
 import { isEstimatedCashflow, pendingCashflows, planDate } from '../lib/plannedCashflows';
 import { readPlanHome } from '../lib/plan/planHome';
 import { recoverPlanHome, savePlanHomeToServer } from '../lib/plan/planRecovery';
-import { planRecurringPayments, type PlanRecurringPayment } from '../lib/plan/planRecurringPayments';
 import {
     addDaysIso,
     computePlan,
@@ -33,6 +42,10 @@ import {
 import { tf } from '../components/onboarding/plan/ui/format';
 import { fetchCheckInDaysThisWeek, fetchLastCheckInAt, isToday } from '../lib/balanceCheckIn';
 import type { PlanPayment, PlanResult } from '../components/onboarding/plan/types';
+
+/** The subscriptions columns the shared inventory reads (lib/commitmentInventory.ts). */
+const PLAN_SUBSCRIPTION_COLUMNS =
+    'id, name, merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid';
 
 export type PlanWeekStatus = 'loading' | 'none' | 'ready' | 'expired' | 'error';
 
@@ -184,26 +197,33 @@ export function usePlanWeek(
             }
 
             isPlanAccount = true;
-            const [profileResponse, recurringResponse, planned, lastCheckInAt, checkInDays] = await withDeadline(Promise.all([
+            // The bills come from the same inventory the dashboard's engine reserves
+            // (lib/commitmentInventory.ts): subscriptions, obligations net of their
+            // pot, standalone legacy recurring payments and planned expenses, each
+            // bill once. Any failed bill read fails the card (a missing bill would
+            // read as spendable money).
+            const [profileResponse, subscriptionsResponse, sources, lastCheckInAt, checkInDays] = await withDeadline(Promise.all([
                 supabase
                     .from('profiles')
                     .select('manual_wallet_balance, next_payday, stretch_horizon_days, currency_symbol, currency_code, income_mode')
                     .eq('id', userId)
                     .maybeSingle(),
                 supabase
-                    .from('recurring_payments')
-                    .select('id, name, amount, next_due_date, frequency, currency_code, is_bnpl')
-                    .eq('user_id', userId),
-                fetchPlannedCashflows(userId),
+                    .from('subscriptions')
+                    .select(PLAN_SUBSCRIPTION_COLUMNS)
+                    .eq('user_id', userId)
+                    .eq('is_active', true),
+                fetchCommitmentSources(supabase, userId),
                 // Never throws: a failed read just means no "Updated today".
                 fetchLastCheckInAt(userId),
                 // Never throws: the week count on the "Updated today" line.
                 fetchCheckInDaysThisWeek(userId),
             ]));
             if (profileResponse.error) throw profileResponse.error;
-            if (recurringResponse.error) throw recurringResponse.error;
+            if (subscriptionsResponse.error) throw subscriptionsResponse.error;
             const { data: profile } = profileResponse;
-            const { data: recurring } = recurringResponse;
+            const subscriptions = (subscriptionsResponse.data ?? []) as InventorySubscriptionRow[];
+            const planned = sources.planned;
             if (gen !== genRef.current) return;
 
             const row = profile as ProfileRow | null;
@@ -250,24 +270,26 @@ export function usePlanWeek(
             // foreign storefront, a USD subscription) is converted, not a reason
             // to withhold the whole allowance. Only a missing rate still fails.
             const homeCurrency = (row.currency_code ?? 'GBP').toUpperCase();
-            const recurringRows = (recurring ?? []) as PlanRecurringPayment[];
-            const foreign = [...new Set(recurringRows
-                .map((r) => r.currency_code?.toUpperCase())
-                .filter((c): c is string => !!c && c !== homeCurrency))];
-            const rates = new Map<string, number>();
-            if (foreign.length > 0) {
-                const fetched = await withDeadline(Promise.all(
-                    foreign.map(async (c) => [c, await getExchangeRate(c, homeCurrency)] as const)), 10_000);
-                for (const [c, rate] of fetched) if (rate != null) rates.set(c, rate);
-                if (gen !== genRef.current) return;
-            }
-            const payments: PlanPayment[] = planRecurringPayments(
-                recurringRows, endDate, row.currency_code ?? 'GBP', rates);
-
-            payments.push(...pendingCashflows(planned, row.currency_code ?? 'GBP')
-                .filter(p => p.direction === 'expense')
-                .map(p => ({ id: p.id, name: p.label, amount: Number(p.amount), due: p.due_date,
-                    kind: 'other' as const, source: 'manual' as const })));
+            const foreign = foreignCurrencies(sources, homeCurrency, subscriptions);
+            const rates = foreign.length > 0
+                ? await withDeadline(fetchCommitmentRates(foreign, homeCurrency, getExchangeRate), 10_000)
+                : new Map<string, number>();
+            if (gen !== genRef.current) return;
+            const inventory = reconcileCommitments(sources, subscriptions, { homeCurrency, rates, now: new Date() });
+            const subscriptionBills = subscriptionCommitments(subscriptions, homeCurrency, rates);
+            // The shared incomplete-data policy (lib/commitmentInventory.ts): a bill with
+            // no rate is unknown, so the card fails like a failed read.
+            assertCommitmentsResolved(inventory, subscriptionBills.unconverted);
+            const startDay = planDate(today);
+            const endDay = planDate(endDate);
+            if (!startDay || !endDay) throw new Error('Invalid plan end date');
+            const afterEnd = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate() + 1);
+            // A subscription keeps the pot of an obligation that was the same bill.
+            const payments: PlanPayment[] = commitmentOccurrences(
+                [...withSubscriptionFunding(subscriptionBills.commitments, inventory), ...inventory.commitments],
+                inventory.funding, startDay, afterEnd,
+            ).map((o) => ({ id: `${o.commitmentId}:${o.due}`, name: o.name, amount: o.amount, due: o.due,
+                kind: 'other' as const, source: 'manual' as const }));
             if (payments.some(p => !Number.isFinite(p.amount))) throw new Error('Invalid payment amount');
             const paymentsMode = payments.length > 0 ? 'added' : marker.paymentsMode ?? 'later';
             const vnext = marker.flow === 'vnext';

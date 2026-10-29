@@ -104,6 +104,9 @@ export interface WeeklySafeToSpend {
     progress: number;
     /** Days left in the week including today. */
     daysLeft: number;
+    /** Days the week's allowance covers: the days already gone plus daysLeft. Absent on a
+     *  figure cached before it existed (the ring's colour then reads as it used to). */
+    weekDays?: number;
     /** True when payday, not Sunday, ends the week. */
     endsAtPayday: boolean;
     /** left ÷ daysLeft, never negative: the quiet "about £X a day" line. */
@@ -144,6 +147,10 @@ export function buildWeeklyFigure(opts: {
     window: Pick<WeekWindow, 'daysLeft' | 'endsAtPayday' | 'cycleDaysAfter'>;
     /** What planned days move inside the REST of this week (Σ planned − Σ flat); 0 without plans. */
     planDelta?: number;
+    /** Planned amounts for days of this week ALREADY GONE. Their spend is in
+     *  spentBeforeToday, so the week must also keep what they were allowed (each
+     *  replaces one ordinary day), or a user who spent exactly the plan reads "over". */
+    pastPlanned?: readonly number[];
 }): WeeklySafeToSpend {
     const { window: win } = opts;
     const pool = Math.max(0, Number(opts.poolNow) || 0);
@@ -157,25 +164,39 @@ export function buildWeeklyFigure(opts: {
     const rate = opts.rolling
         ? (pool + logged) / days
         : (pool + logged + assumed) / (days + elapsed);
-    const allowed = rate * (elapsed + win.daysLeft) + (Number(opts.planDelta) || 0);
+    const pastPlanned = opts.rolling ? [] : (opts.pastPlanned ?? []).filter(a => Number.isFinite(a) && a >= 0);
+    // A plan funds its day evenly from every other day of the cycle (spreadPlannedPool),
+    // and the rewound rate already counts the planned spend as ordinary. So the week only
+    // keeps the share of each premium (planned − rate) that days AFTER this week paid
+    // for; the share its own days paid is already inside the rate. Without this a big
+    // day in the cycle's last week raised the week above the money there is (review
+    // 2026-10-28 P1).
+    const daysAfter = Math.max(0, Number(win.cycleDaysAfter) || 0);
+    const otherDays = Math.max(1, days + elapsed - pastPlanned.length);
+    const fundedFromLater = Math.min(1, daysAfter / otherDays);
+    const pastPlanDelta = pastPlanned.reduce((sum, a) => sum + (a - rate), 0) * fundedFromLater;
+    const allowed = rate * (elapsed + win.daysLeft) + (Number(opts.planDelta) || 0) + pastPlanDelta;
     const spent = logged + assumed + today;
+    const poolLeft = Math.max(0, pool - today);
 
     // With no pool there is no week to be "over": the spend belongs to the zero
-    // reason ("Budget used up…"), not to a negative headline.
+    // reason ("Budget used up…"), not to a negative headline. And the week can never
+    // offer more than the pool still holds.
     return shapeWeekly({
-        left: noAllowance ? 0 : allowed - spent,
+        left: noAllowance ? 0 : Math.min(allowed - spent, poolLeft),
         spent,
         noAllowance,
         daysLeft: win.daysLeft,
+        weekDays: elapsed + win.daysLeft,
         endsAtPayday: win.endsAtPayday,
-        poolLeft: Math.max(0, pool - today),
+        poolLeft,
         cycleDaysAfter: opts.rolling ? null : win.cycleDaysAfter,
     });
 }
 
 /** Everything derived from the primitives, so building and adding a spend agree. */
 function shapeWeekly(p: {
-    left: number; spent: number; noAllowance: boolean; daysLeft: number; endsAtPayday: boolean;
+    left: number; spent: number; noAllowance: boolean; daysLeft: number; weekDays?: number; endsAtPayday: boolean;
     poolLeft: number; cycleDaysAfter: number | null;
 }): WeeklySafeToSpend {
     const left = Math.abs(p.left) < PENNY ? 0 : p.left;
@@ -196,6 +217,7 @@ function shapeWeekly(p: {
         total,
         progress,
         daysLeft: p.daysLeft,
+        ...(p.weekDays != null ? { weekDays: p.weekDays } : {}),
         endsAtPayday: p.endsAtPayday,
         perDay,
         nextWeek,
@@ -203,6 +225,59 @@ function shapeWeekly(p: {
         poolLeft: p.poolLeft,
         cycleDaysAfter: p.cycleDaysAfter,
     };
+}
+
+/**
+ * What an on-pace week would have left right now: the allowance's share of the days
+ * still to come (total × days left ÷ days in the week). The ring's COLOUR compares `left`
+ * with this, not with the whole allowance, so a user spending evenly stays calm all week
+ * (audit 2026-10-28: judged against the whole week, an on-pace Saturday read amber every
+ * week). On the week's first day the two are the same, and the pace base is never above
+ * the total, so the colour can only be calmer than before, never harsher. The ring's FILL
+ * still drains against the whole allowance.
+ */
+export function weekPaceBase(week: Pick<WeeklySafeToSpend, 'total' | 'daysLeft' | 'weekDays'>): number {
+    const span = Number(week.weekDays);
+    if (!Number.isFinite(span) || span <= 0) return week.total;
+    return week.total * Math.min(1, Math.max(1, week.daysLeft) / span);
+}
+
+/** The shortest week the Monday line speaks about. */
+const MIN_LAST_WEEK_DAYS = 4;
+
+/** How last week ended, said once on the first day of the next one. */
+export interface LastWeekResult {
+    status: 'kept' | 'over';
+    /** How much was kept, or how far over it went: always positive. */
+    amount: number;
+}
+
+/**
+ * The Monday line (audit 2026-10-28 P1): on the first day of a Monday–Sunday week, how the
+ * week before ended. `lastWeek` is the engine's weekly figure at the last instant of
+ * yesterday (lib/safeToSpendTrend.ts deriveYesterday), so its `left` is that week's whole
+ * allowance less everything spent against it. What was kept is not lost: it stays in the
+ * pool and is spread over the rest of the cycle, which is why this week can be higher.
+ *
+ * null when today is not the first day of a week, when last week ended at payday (a new
+ * cycle starts afresh, so nothing carries), when it had no allowance, and when it ended
+ * within one unit of the currency either way (nothing worth saying).
+ */
+export function lastWeekResult(
+    thisWeek: Pick<WeeklySafeToSpend, 'daysLeft' | 'weekDays'> | null | undefined,
+    lastWeek: Pick<WeeklySafeToSpend, 'left' | 'daysLeft' | 'endsAtPayday' | 'noAllowance' | 'weekDays'> | null | undefined,
+): LastWeekResult | null {
+    if (!thisWeek || !lastWeek || lastWeek.noAllowance) return null;
+    if (thisWeek.weekDays == null || thisWeek.weekDays !== thisWeek.daysLeft) return null;
+    if (lastWeek.endsAtPayday || lastWeek.daysLeft !== 1) return null;
+    // A stub of a week (a cycle that began on Saturday or Sunday) is not what anyone
+    // means by "last week": say nothing unless it covered at least four days.
+    if (lastWeek.weekDays != null && lastWeek.weekDays < MIN_LAST_WEEK_DAYS) return null;
+    const left = Number(lastWeek.left);
+    if (!Number.isFinite(left)) return null;
+    if (left >= 1) return { status: 'kept', amount: left };
+    if (left <= -1) return { status: 'over', amount: -left };
+    return null;
 }
 
 /**

@@ -55,6 +55,7 @@
 // in (forceUnloggedDays), so both sides assume the same days.
 
 import { localDayNumber } from '../utils/calendarDays';
+import { lastWeekResult, weekWindow, type LastWeekResult } from './weeklySafeToSpend';
 import {
     deriveSafeToSpend,
     plannedDaysInWindow,
@@ -103,36 +104,140 @@ export function hasOrdinaryDay(
     return plannedDaysInWindow(plans, localDayNumber(now), days).length < days;
 }
 
-export function deriveYesterdayAllowance(
-    inputs: SafeToSpendInputs,
-    today: Pick<SafeToSpendResult, 'isStretchMode' | 'payCycle' | 'startOfDayLiquid'>
-        & Partial<Pick<SafeToSpendResult, 'unloggedDayNumbers' | 'plannedToday' | 'plansAhead'>>,
-    now: Date,
-): number | undefined {
+type TrendToday = Pick<SafeToSpendResult, 'isStretchMode' | 'payCycle' | 'startOfDayLiquid'>
+    & Partial<Pick<SafeToSpendResult, 'unloggedDayNumbers' | 'plannedToday' | 'plansAhead'>>;
+
+export function deriveYesterdayAllowance(inputs: SafeToSpendInputs, today: TrendToday, now: Date): number | undefined {
     // Stretch mode has no cycle to compare across.
     if (today.isStretchMode) return undefined;
     // Every remaining day today is planned: today has no ordinary day, so there is no like-for-like
     // figure and no arrow (see hasOrdinaryDay).
     if (!hasOrdinaryDay(today, now)) return undefined;
+    return yesterdayAllowanceFrom(deriveYesterday(inputs, today, now), today, now);
+}
+
+/**
+ * The arrow's yesterday side from an already-derived yesterday (deriveYesterday), so the
+ * dashboard derives yesterday once for both the arrow and the Monday result line.
+ */
+export function yesterdayAllowanceFrom(yesterday: SafeToSpendResult | undefined, today: TrendToday, now: Date): number | undefined {
+    // Stretch mode has no cycle to compare across: no arrow (its Monday line still uses yesterday).
+    if (!yesterday || today.isStretchMode || !hasOrdinaryDay(today, now)) return undefined;
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const yesterdayEnd = new Date(todayStart.getTime() - 1);
-    // Yesterday belonged to the previous pay cycle: no like-for-like figure.
-    if (yesterdayEnd < today.payCycle.cycleStart) return undefined;
-
-    const allTxns = inputs.transactions ?? [];
-    // Tracked subscription charges that posted today (see B6 above).
-    const postedToday = new Set(trackedChargeTxnsForDay(allTxns, inputs.subscriptions, inputs.homeCurrency, now));
-    const yesterday = deriveSafeToSpend({
-        ...inputs,
-        now: yesterdayEnd,
-        transactions: allTxns.filter(t => new Date(t.created_at) <= yesterdayEnd || postedToday.has(t)),
-        liquidCash: today.startOfDayLiquid,
-        // Like-for-like: the days today assumes were unlogged, yesterday assumes too.
-        forceUnloggedDays: [...(inputs.forceUnloggedDays ?? []), ...(today.unloggedDayNumbers ?? [])],
-    });
     // Every day yesterday could have been was planned: no ordinary day to compare (hasOrdinaryDay).
     if (!hasOrdinaryDay(yesterday, yesterdayEnd)) return undefined;
     // Plan-neutral on both sides (see the Plans note above). Equal to dailyAllowance
     // when no plan applies, so every no-plan user's arrow is exactly what it was.
     return ordinaryDayAllowance(yesterday, yesterdayEnd);
+}
+
+/**
+ * How last week ended, for the Monday line (lib/weeklySafeToSpend.ts lastWeekResult).
+ * `yesterday` is deriveYesterday's result: inside it Sunday is "today", and the engine
+ * only assumes the usual pace for unlogged days BEFORE today, so an unlogged Sunday would
+ * still hold its whole allowance and every non-logger would read "You kept £29". Today's
+ * result knows Sunday went unlogged, so Sunday's assumed pace is taken off here.
+ */
+export function lastWeekFromYesterday(
+    today: Pick<SafeToSpendResult, 'weekly' | 'assumedUnloggedSpend' | 'unloggedDayNumbers' | 'isStretchMode'>,
+    yesterday: Pick<SafeToSpendResult, 'weekly'> | undefined,
+    now: Date,
+): LastWeekResult | null {
+    const week = yesterday?.weekly;
+    if (!week) return null;
+    // Stretch mode assumes nothing for unlogged days, so a week with nothing logged would
+    // read as its whole allowance kept. Say nothing unless something was spent against it.
+    if (today.isStretchMode && !(week.spent > 0)) return null;
+    const unlogged = today.unloggedDayNumbers ?? [];
+    const sundayNum = localDayNumber(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+    const pace = unlogged.length > 0 ? (Number(today.assumedUnloggedSpend) || 0) / unlogged.length : 0;
+    const assumedSunday = unlogged.includes(sundayNum) ? pace : 0;
+    return lastWeekResult(today.weekly, { ...week, left: week.left - assumedSunday });
+}
+
+/** localDayNumber of the first day of the week a result's own "today" falls in. */
+export function weekStartDayOf(result: Pick<SafeToSpendResult, 'isStretchMode' | 'payCycle'>, at: Date): number {
+    return localDayNumber(weekWindow(at, result.isStretchMode ? null : result.payCycle).weekStart);
+}
+
+/** Last week's first day (Monday, or the cycle start if later), seen from today. */
+export function lastWeekStart(yesterday: Pick<SafeToSpendResult, 'isStretchMode' | 'payCycle'>, now: Date): Date {
+    const sunday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, -1);
+    return weekWindow(sunday, yesterday.isStretchMode ? null : yesterday.payCycle).weekStart;
+}
+
+/** localDayNumber of lastWeekStart. */
+export function lastWeekStartDay(yesterday: Pick<SafeToSpendResult, 'isStretchMode' | 'payCycle'>, now: Date): number {
+    return localDayNumber(lastWeekStart(yesterday, now));
+}
+
+/** True on the first day of a week, the only day the Monday line says anything. */
+export function isFirstDayOfWeek(today: Pick<SafeToSpendResult, 'weekly'>): boolean {
+    const week = today.weekly;
+    return !!week && week.weekDays != null && week.weekDays === week.daysLeft;
+}
+
+/**
+ * The Monday line, end to end (review 2026-10-28). It states a fact about last week, so it
+ * speaks only from evidence about last week:
+ *
+ *   • the allowance is `recordedTotal`, the total the dashboard last showed during that
+ *     week, in the current currency (lib/weekAllowanceRecord.ts). Rebuilding it from today
+ *     instead reads today's cash as yesterday's, so a balance typed in by hand on Monday, a
+ *     credit-card refund or a transfer between two current accounts (positive rows that
+ *     never raised the cash) would rewrite what last week kept (review R4). With no record,
+ *     a record in another currency, or one that does not say its currency (review R5),
+ *     there is no line.
+ *   • the spending is last week's transactions, through `yesterday` (deriveYesterday), so a
+ *     purchase logged late for last week still counts against the allowance. `historyFrom`
+ *     is where the caller's transaction read starts: last week (Monday, or the cycle start
+ *     if later, to Sunday) must lie inside it, or the spend that is missing reads as money
+ *     kept. The dashboard reads those missing days first (lib/safeToSpendInputs.ts
+ *     loadLastWeekResult), so this only bites when that read fails.
+ */
+export function deriveLastWeekResult(
+    _inputs: SafeToSpendInputs,
+    today: TrendToday & Pick<SafeToSpendResult, 'weekly' | 'assumedUnloggedSpend' | 'unloggedDayNumbers'>,
+    now: Date,
+    yesterday: SafeToSpendResult | undefined,
+    historyFrom?: Date | null,
+    recordedTotal?: number | null,
+): LastWeekResult | null {
+    if (!yesterday?.weekly) return null;
+    // Only the first day of a week says anything: skip the extra work on the others.
+    if (!isFirstDayOfWeek(today)) return null;
+    if (historyFrom && lastWeekStartDay(yesterday, now) < localDayNumber(historyFrom)) return null;
+    if (recordedTotal == null || !Number.isFinite(recordedTotal) || recordedTotal < 0 || yesterday.weekly.noAllowance) return null;
+    const recorded = { ...yesterday.weekly, left: recordedTotal - yesterday.weekly.spent };
+    return lastWeekFromYesterday(today, { weekly: recorded }, now);
+}
+
+/**
+ * The whole engine result for yesterday, like-for-like with today (see the header).
+ * On a Monday its `weekly` is how last week ended (lib/weeklySafeToSpend.ts lastWeekResult).
+ * undefined when yesterday was in the previous pay cycle (stretch mode has no pay cycle,
+ * so it always has a yesterday; the arrow ignores it there, the Monday line does not).
+ */
+export function deriveYesterday(inputs: SafeToSpendInputs, today: TrendToday, now: Date): SafeToSpendResult | undefined {
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const yesterdayEnd = new Date(todayStart.getTime() - 1);
+    // Yesterday belonged to the previous pay cycle: no like-for-like figure.
+    if (!today.isStretchMode && yesterdayEnd < today.payCycle.cycleStart) return undefined;
+
+    const allTxns = inputs.transactions ?? [];
+    // Tracked subscription charges that posted today (see B6 above).
+    const postedToday = new Set(trackedChargeTxnsForDay(allTxns, inputs.subscriptions, inputs.homeCurrency, now));
+    return deriveSafeToSpend({
+        ...inputs,
+        now: yesterdayEnd,
+        // The engine ignores rows dated after its own "today", so today's posted bills are
+        // stamped at yesterday's last instant: inside this derivation they are that day's spend.
+        transactions: allTxns.flatMap(t => postedToday.has(t)
+            ? [{ ...t, created_at: yesterdayEnd }]
+            : new Date(t.created_at) <= yesterdayEnd ? [t] : []),
+        liquidCash: today.startOfDayLiquid,
+        // Like-for-like: the days today assumes were unlogged, yesterday assumes too.
+        forceUnloggedDays: [...(inputs.forceUnloggedDays ?? []), ...(today.unloggedDayNumbers ?? [])],
+    });
 }

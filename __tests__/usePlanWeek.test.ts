@@ -14,21 +14,34 @@ const mockRecurring: { rows: Record<string, unknown>[]; error: Error | null } = 
 const mockPlanned = { rows: [] as Record<string, unknown>[] };
 const mockNoteReturn = jest.fn();
 jest.mock('../lib/access/accessNotes', () => ({ noteReturnAction: (...a: unknown[]) => mockNoteReturn(...a) }));
+jest.mock('expo-calendar', () => ({ requestCalendarPermissionsAsync: jest.fn(), getCalendarsAsync: jest.fn(), getEventsAsync: jest.fn(), EntityTypes: { EVENT: 'event' } }));
+jest.mock('../lib/goalReserveLoader', () => ({ loadGoalReserveInputs: jest.fn(async () => ({ goals: [], prefs: new Map() })) }));
 jest.mock('../lib/plannedCashflowStore', () => ({ fetchPlannedCashflows: jest.fn(async () => mockPlanned.rows) }));
 const mockRate: { value: number | null } = { value: null };
 jest.mock('../lib/exchangeRates', () => ({ getExchangeRate: jest.fn(async () => mockRate.value) }));
 
+// Table-aware: each table answers with its own rows (the hook reads the shared
+// commitment inventory — subscriptions, recurring_payments, obligations, pots,
+// planned_cashflows — besides the profile).
+const mockTables: Record<string, Record<string, unknown>[]> = {};
 jest.mock('../lib/supabase', () => ({
     supabase: {
         from: (table: string) => {
+            const result = () => {
+                if (table === 'recurring_payments') return { data: mockRecurring.rows, error: mockRecurring.error };
+                if (table === 'planned_cashflows') return { data: mockPlanned.rows, error: null };
+                return { data: mockTables[table] ?? [], error: null };
+            };
             const builder: Record<string, unknown> = {
                 select: () => builder,
                 update: (values: Record<string, unknown>) => {
                     mockProfile.row = { ...mockProfile.row, ...values };
                     return builder;
                 },
-                eq: () => (table === 'profiles' ? builder : Promise.resolve({ data: mockRecurring.rows, error: mockRecurring.error })),
+                eq: () => builder,
+                or: () => builder,
                 maybeSingle: async () => ({ data: mockProfile.row, error: null }),
+                then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => Promise.resolve(result()).then(res, rej),
             };
             return builder;
         },
@@ -66,6 +79,7 @@ beforeEach(() => {
     mockRecurring.rows = [];
     mockRecurring.error = null;
     mockPlanned.rows = [];
+    for (const t of Object.keys(mockTables)) delete mockTables[t];
     mockNoteReturn.mockClear();
 });
 
@@ -136,6 +150,37 @@ describe('usePlanWeek', () => {
         expect(r.current.nextPayment).toEqual({ name: 'Rent', amount: 600, due });
         expect(r.current.beforeBills).toBe(false);
         expect(r.current.ticks).toHaveLength(2);
+    });
+
+    // Review 2026-10-28 finding 4: the plan Home used to read recurring_payments and
+    // planned cashflows only, so a subscription or an obligation was never reserved.
+    it('reserves a subscription and an obligation it used to skip', async () => {
+        mockTables.subscriptions = [{ id: 's1', name: 'Netflix', merchant: 'Netflix', amount: 11, cycle: 'monthly',
+            next_billing_date: addDaysIso(todayIso(), 5), is_active: true }];
+        mockTables.obligations = [{ id: 'o1', name: 'Phone', total_amount: 25, currency_code: 'GBP', frequency: 'yearly',
+            next_due_date: addDaysIso(todayIso(), 10), is_active: true }];
+        const r = await load();
+        expect(r.current.status).toBe('ready');
+        expect(r.current.left).toBe(1164); // 1200 − 11 − 25
+        expect(r.current.nextPayment).toEqual({ name: 'Netflix', amount: 11, due: addDaysIso(todayIso(), 5) });
+    });
+
+    it('does not reserve a bank-import companion row on top of its subscription', async () => {
+        const due = addDaysIso(todayIso(), 5);
+        mockTables.subscriptions = [{ id: 's1', name: 'Netflix', merchant: 'Netflix', amount: 11, cycle: 'monthly',
+            next_billing_date: due, is_active: true }];
+        mockRecurring.rows = [{ id: 'r1', name: 'Netflix', amount: 11, frequency: 'monthly', next_due_date: due, source: 'ai_detected' }];
+        const r = await load();
+        expect(r.current.left).toBe(1189);
+        expect(r.current.ticks).toHaveLength(1);
+    });
+
+    it('reserves a pot-funded bill only beyond what its pot already holds', async () => {
+        mockTables.obligations = [{ id: 'o1', name: 'Insurance', total_amount: 400, currency_code: 'GBP', frequency: 'yearly',
+            next_due_date: addDaysIso(todayIso(), 10), is_active: true, associated_pot_id: 'pot1' }];
+        mockTables.pots = [{ id: 'pot1', amount_locked: 300, currency_code: 'GBP' }];
+        const r = await load();
+        expect(r.current.left).toBe(1100);
     });
 
     it('reports a shortfall rather than a negative weekly amount', async () => {
@@ -461,4 +506,55 @@ test('a vNext plan says "before remaining bills" until the person adds a bill on
     mockPlanned.rows = [...mockPlanned.rows,
         { id: '2', label: 'Phone', amount: 20, due_date: addDaysIso(todayIso(), 5), source: 'bill', direction: 'expense', currency_code: 'GBP', status: 'planned', origin_key: null }];
     expect((await load()).current.billsUnknown).toBe(false);
+});
+
+// Weekly safe-to-spend review, remaining findings (lib/commitmentInventory.ts).
+describe('review R1/R3: Home and the standard engine reserve the same bills', () => {
+    /** The standard loader (the widget's / Atlas's path) over the same rows, at the same moment. */
+    async function standardDaily(row: Record<string, unknown>, tables: Record<string, unknown[]>) {
+        const { loadSafeToSpendInputs, computeSafeToSpend } = jest.requireActual('../lib/safeToSpendInputs');
+        const client = {
+            from: (table: string) => {
+                const chain: any = {};
+                for (const m of ['select', 'eq', 'gte', 'lt', 'order', 'neq', 'is', 'or', 'in', 'limit']) chain[m] = () => chain;
+                const res = () => (table === 'profiles' ? { data: row, error: null } : { data: tables[table] ?? [], error: null });
+                chain.single = () => Promise.resolve(res());
+                chain.maybeSingle = () => Promise.resolve(res());
+                chain.then = (ok: any, no: any) => Promise.resolve(res()).then(ok, no);
+                return chain;
+            },
+        };
+        const inputs = await loadSafeToSpendInputs(client, 'user-1', { now: new Date() });
+        return computeSafeToSpend(inputs, new Date());
+    }
+
+    it('R1: the onboarding rent estimate dated at the end date is held by both from day one', async () => {
+        const end = addDaysIso(todayIso(), 28);
+        mockPlanned.rows = [{ id: 'rent', label: 'Rent', amount: 500, due_date: end, source: 'rent', direction: 'expense',
+            currency_code: 'GBP', status: 'planned', origin_key: 'weekly-plan:estimate:rent' }];
+        const r = await load();
+        expect(r.current.status).toBe('ready');
+        expect(r.current.left).toBe(700);
+        expect(r.current.daily).toBe(25);
+        const engine = await standardDaily(
+            { ...profile(), pay_frequency: 'irregular', monthly_income: 0, monthly_budget: 0, wallet_balance: 1200 },
+            { planned_cashflows: mockPlanned.rows });
+        expect(engine.upcomingBillsReserve).toBe(500);
+        expect(engine.dailyAllowance).toBeCloseTo(25, 6); // (1200 − 500) ÷ 28, as Home
+    });
+
+    it('R3: a subscription and the obligation that is the same bill keep that bill\'s pot', async () => {
+        const due = addDaysIso(todayIso(), 6);
+        mockTables.subscriptions = [{ id: 's1', name: 'Rent', merchant: 'Rent', amount: 500, cycle: 'monthly', next_billing_date: due, is_active: true }];
+        mockTables.obligations = [{ id: 'o1', name: 'Rent', total_amount: 500, currency_code: 'GBP', frequency: 'monthly',
+            next_due_date: due, is_active: true, associated_pot_id: 'pot1' }];
+        mockTables.pots = [{ id: 'pot1', amount_locked: 400, currency_code: 'GBP' }];
+        const r = await load();
+        expect(r.current.status).toBe('ready');
+        expect(r.current.left).toBe(1100); // 1200 − (500 − 400)
+        const engine = await standardDaily(
+            { ...profile(), pay_frequency: 'irregular', monthly_income: 0, monthly_budget: 0, wallet_balance: 1200 },
+            { subscriptions: mockTables.subscriptions, obligations: mockTables.obligations, pots: mockTables.pots });
+        expect(engine.upcomingBillsReserve).toBe(100);
+    });
 });
