@@ -1,8 +1,143 @@
 # Weekly safe-to-spend OTA code review — 28 October 2026
 
+## R2 cached-allowance fix — branch `fix/weekly-sts-remaining-findings` (after re-review of `75aa1feb`)
+
+**Status: R2 is now fixed end to end in source and regression-tested; with R1, R3, R4 and R5 already fixed, all five findings are closed in source.** Not merged, not published. No OTA was prepared, published or rolled back. This change is JavaScript only and reaches users only through a separately authorised release.
+
+### What was still open
+
+The re-review below (P1) found the inventory rejecting an unconvertible required bill correctly, but the dashboard's failed-refresh path then restored the same-day offline cache, computed before the bill existed, without `heroStale`. It also cleared the error. Its helper (`flagIfPlansChangedSince`) checked only for plan changes. The earlier error-path tests mocked the cache as `null`, so they never reached that path.
+
+### Change
+
+- **Classification** (`lib/commitmentInventory.ts`). There is a new `CommitmentSourcesReadError` for a required bill table that cannot be read. `fetchCommitmentSources` now throws it instead of a plain `Error`; its message is unchanged, and a missing table still counts as empty. A new `isUnresolvedCommitmentError(err)` is true for this error and for `CommitmentInventoryIncompleteError`. The dashboard's own subscriptions read now throws the tagged error too. All other read failures are unchanged. When offline, the profile and transaction reads fail first, so ordinary offline behaviour is not affected.
+- **Marker** (new `lib/billsUnresolvedMarker.ts`, modelled on `lib/planChangedMarker`). It keeps one timestamp per user: "a refresh at T found required bills it could not cover". It is persisted, so a relaunch that is then offline still knows. It is cleared on `SIGNED_OUT` in `context/AuthContext` and by any successful pass. `snapshotPredatesBillsUnresolved(computedAt, T)` returns true when `computedAt ≤ T`; a snapshot with no `computedAt` also counts as older.
+- **Dashboard** (`hooks/useDashboardData.ts`).
+  - When a pass fails with an unresolved-bills error, the catch records T before restoring anything. T is held in memory (`billsUnresolvedRef`, keyed by user) and in the marker.
+  - `flagIfPlansChangedSince` is now `flagIfAllowanceOutdated`. It applies `heroStale` when the snapshot predates either marker. Both cache-restore paths use it: the catch and the 15 s guard.
+  - `markHeroStaleIfNewDay` checks the same marker. It covers the snapshot already on screen when there is no cache, after the hard timeout, and after the 15 s guard.
+  - The offline-queue overlay and the FX recompute build on that flagged snapshot, so they keep the flag. A successful pass is the only way to clear it, and its inventory has resolved every bill by construction.
+  - Everything in this change is keyed by user id, and the existing generation and current-user checks are untouched.
+- **Presentation reused, nothing new drawn.** `heroStale` is the existing "Allowance unavailable / Pull down to retry" hero state. `resolveHeroFigure` maps it to `source: 'unavailable'`, which also hides the pager. Home then sends `{ unavailable: true }` to `setWidgetHeroOverride`, and the widget shows "Open Stash" through the day-key sentinel, which works on every shipped widget binary. Balances, activity and budgets from the cache stay visible.
+
+### Before / after, through the real `useDashboardData` hook
+
+Reviewer's fixture: Monday 19 October, £200 cash, £10 a day 12–18 October, no bill; then a standalone manual USD 500 tuition payment due 25 October with no usable rate.
+
+| Case | Before (`75aa1feb`) | After |
+| --- | --- | --- |
+| Relaunch with the same-day cache, rate `null` or rejected | £56.10 week / £8.01 day shown as current, £0 reserved, no `heroStale`, `error: null` | Same cached payload, **`heroStale: true`**, hero `unavailable` (£0, no pager, widget "Open Stash"), wallet and activity still shown; no widget write |
+| Successful load, then the bill is added and Home refreshes | Cached figure restored as current | Withheld as above |
+| Snapshot already on screen and no persisted cache | Snapshot kept unflagged, with "Unable to load your data…" | **Snapshot flagged `heroStale`**, with the error message kept |
+| A required bill table cannot be read (`recurring_payments`, `obligations`, `planned_cashflows`, `subscriptions`) | Cache restored as current | Withheld |
+| Relaunch, then an ordinary offline failure (in-memory flag gone) | Pre-bill cache restored as current | Withheld (persisted marker) |
+| Queued offline expense, 15 s guard, 20 s hard timeout after the flag | Not reached (never flagged) | Stays withheld; the guard really re-reads the cache, and the restored copy is flagged |
+| First load ever, no cache | `data: null`, error | Unchanged |
+| A failure that is not about bills (transactions read) with a same-day cache | Cache current | **Unchanged**: cache current, no marker written |
+
+**Recovery.** When a valid rate becomes available (0.8, so $500 is £400), the next pass reserves the bill. `upcomingBillsReserve` is £400 and the hero lists `Tuition £400 due 2026-10-25`. £200 of cash cannot cover it, so the daily figure is £0 and the week is not positive. `heroStale` is cleared, the error is null, the marker is removed, and the widget is written once with the complete figure. A later ordinary failure then restores the new cache as current, not withheld. Recovery also works after a hard timeout: the abandoned pass frees the lock and the next pull recovers.
+
+**Account isolation.** One account's marker never withholds another account's figure, and each account's own later failures restore its own cache normally. The owner-checked cache still never serves the previous account's snapshot, flagged or not.
+
+**Widget and assistant.**
+
+- **No fresh widget write.** `writeWidgetSnapshot` runs only after the inventory resolves, and no failing case calls it (asserted).
+- **The widget follows Home.** An existing widget snapshot shows the last complete figure until Home renders the withheld hero. At that point the override replaces it with "Open Stash". This is the supported, no-native-change path.
+- **Native limitation, which needs a native release.** While the app is not running, the widget can still show the last complete figure. That is the figure from before the app learned of the bill, and it lasts until the app next renders Home, or until the day rolls over, when Swift's `isStaleForDay` blanks it. A bill added on another device or by a server job while the app stays closed is not seen on the widget, which is true of every change today. Closing this would need a native widget change (for example a "computed with complete bills" field the Swift side checks, or background refresh). That is out of scope for an OTA.
+- **The assistant is unchanged.** It reads through `loadSafeToSpendInputs`, which rejects, so its explicit "safe-to-spend unavailable" prompt is preserved. It never uses the dashboard cache.
+
+### Tests
+
+New `__tests__/dashboardBillsUnresolvedStale.test.ts` (25 tests) uses the **real** `lib/dashboardCache` over the AsyncStorage mock, not a `null` cache. It covers, in order of the brief:
+
+1. the initial load with a same-day cache;
+2. a successful load, then the bill and a refresh;
+3. an in-memory snapshot with no cache;
+4. null and rejected rates (tests 1 and 2 each run with both);
+5. failed reads of four bill tables, a missing table, and a non-bill failure;
+6. recovery, including after a hard timeout;
+7. the queue overlay, the 15 s guard, the hard timeout and a hung relaunch;
+8. no widget write while inputs are incomplete;
+9. account isolation and cache ownership.
+
+It also covers the marker and classifier units and the sign-out wiring. User-visible state is asserted through `resolveHeroFigure`, the resolver Home and the widget share, not only through the loader rejecting.
+
+**Run against the `75aa1feb` hook**, with only `hooks/useDashboardData.ts` reverted: **17 of 25 fail**. That includes both reported-case tests, which fail on the missing `heroStale`. The 8 that pass are preserved-behaviour guards and units: first load with no cache, a missing table, the non-bill failure, cache ownership, and the marker and classifier units. With the fix: 25 of 25 pass.
+
+**Pots.** A failed `pots` read is not treated as a bill failure on the dashboard. The dashboard's own pots read, which it needs for balances, fails first as an ordinary failure. Pot money is savings, not a bill, and with pots unread the inventory could only over-reserve.
+
+### Validation (`TZ=Europe/London` via each suite's environment)
+
+- **Focused run: 27 suites, 629/629 passed.** These are the 18 suites from the previous review, the new suite, and the dashboard-cache, stale, sign-out, assistant and Siri suites:
+  - `weeklyStsRemainingFindings`, `dashboardStsRemainingFindings`, `commitmentInventory`, `safeToSpendInputsLoader`, `usePlanWeek`, `lastWeekHistory`;
+  - `weeklyStsStress`, `weeklySafeToSpend`, `weeklySafeToSpendPace`, `safeToSpend`, `spendPlansEngine`, `balanceHeaderWeekly`;
+  - `widgetSnapshot`, `chatNetWorthContext`, `weeklyAiContext`, `otaVerifyBundle`, `otaRelease`, `sentryBootstrapGuard`;
+  - `dashboardBillsUnresolvedStale`, `dashboardPlanChangeStale`, `dashboardStaleAcrossMidnight`, `dashboardCacheOwner`, `dashboardCacheOwnerHook`, `offlineDashboardCacheDay`;
+  - `authContextTokenRefresh`, `assistantUnknownSafeToSpend`, `siriSafeToSpend`.
+- **Every suite that imports the changed modules** (`useDashboardData`, `commitmentInventory`, `AuthContext`): 154 suites, 2,939/2,939 passed.
+- `npm run test:release`: 3 suites, 25/25 passed.
+- **Full Jest run: 1,102 suites passed, 1 skipped, 1 failed (33,129 tests passed).** The failure is `__tests__/attributionKeys.test.ts`. It also fails with this change's source files stashed, and it compares the attribution allowlist with the server email senders, which this change does not touch. The same suite was recorded failing on the untouched `1b631870`.
+- `npx tsc --noEmit` exits 0 with no output.
+- **ESLint on the changed files: 0 errors.** The hook's warnings predate this change. The new test shows only the repository's usual `import/first` warnings for jest-mock-before-import.
+- No expected value in an existing test was changed.
+
+### Not verified
+
+This is a source-level check under Jest with the real hook, cache, inventory and hero resolver. It is not a simulator or release-device check of the "Allowance unavailable" hero or the widget's "Open Stash". The production OTA manifest was not checked. Any release follows `docs/deploy/ota-safety.md` and needs its own authorisation.
+
+## Re-review — `75aa1feb` (`fix/weekly-sts-remaining-findings`)
+
+*(Resolved by the section above.)* **Result: four findings are fixed in the tested scenarios; R2 remains incomplete when a cached dashboard exists.** The original direct reproductions now behave correctly, but an additional dashboard-hook test exposes a path that restores an unsafe-looking allowance after the loader correctly rejects an unresolved bill.
+
+Reviewed clean worktree `/Users/ammad/Downloads/Projects/stash-wt-sts-findings`, HEAD `75aa1febadd417bdd2f40d352837eeaa1930b58c`, branch `fix/weekly-sts-remaining-findings`. The substantive fix commit is `be1fb9fb`; the branch also merges current local `origin/main` (`eb2859ea`). This is the fix branch, **not** the release checkout, which still points at `1b631870`. No application changes, merges or deployments were made during this review. Only this review document and temporary test/probe files were written.
+
+### [P1] R2 remains open for a same-day cached allowance
+
+**Location:** `hooks/useDashboardData.ts:1611–1618`, particularly restoring the cache through `flagIfPlansChangedSince` and then calling `setError(null)`. The helper at `:187–189` checks spend-plan changes, not unresolved bill coverage. The new `CommitmentInventoryIncompleteError` from `lib/commitmentInventory.ts` reaches this existing catch path.
+
+The new inventory loader correctly rejects a required bill whose currency cannot be converted. However, if the dashboard has a same-day cached result from before the bill existed, its catch handler restores that result without setting `heroStale`, then clears the error. The displayed allowance still reserves nothing for the newly known bill and is presented as usable. Returning a complete *old* snapshot does not establish that it covers the user's *current* required payments.
+
+This is a remaining part of R2's end-to-end incomplete-data policy, not a failure of the new loader assertion. The implementation notes explicitly list unflagged same-day cache restoration as a limitation; it still prevents closing R2 as fully fixed.
+
+**Reproduction through the real dashboard hook:**
+
+1. Load the existing Monday fixture successfully with £200 wallet, £10 spent on each of 12–18 October, and no required bill. Retain that dashboard payload as the user's same-day cache.
+2. Add a standalone manual USD 500 tuition payment due 25 October to the mocked database rows; make its exchange-rate lookup return null.
+3. Load the real `useDashboardData` hook again, returning the earlier payload from its cache dependency.
+4. The inventory throws as intended, but the hook returns the cached **£56.10 weekly** / **£8.01 daily** allowance, **£0 bill reserve**, **no `heroStale` flag**, and **`error: null`**.
+
+The added external regression assertion that the result must either be unavailable or marked stale fails. The branch's existing error-path tests all mock the cache as null, so they do not cover this normal returning-user path.
+
+**Recommended correction:** when required commitment coverage is unresolved, preserve unrelated cached dashboard content if useful, but explicitly mark its allowance unavailable/stale and ensure all restore paths preserve that state. Apply this to both cached restoration and an already displayed in-memory snapshot. Clear the state only after a successful complete calculation. Avoid clearing the only error indicator while leaving the old spending permission presented as current. Check widget freshness behavior under the same failed refresh as well.
+
+**Required regressions:** successful load followed by a newly added unconvertible bill; first load with same-day cache; refresh with existing in-memory data; null and rejected FX lookups; and recovery when a valid rate becomes available. Assert stale/unavailable presentation as well as the absence of a new widget write.
+
+### Verified fix status
+
+| Finding | Review result | Evidence |
+| --- | --- | --- |
+| R1 — estimate at plan boundary | **Fixed in tested scenarios** | Original standalone probe now reserves £500 and returns £269.23 weekly. Added tests retain real dated-payment boundaries and estimate expiry. |
+| R2 — failed conversion | **Partly fixed; cached path still open, P1** | Original loader probe now rejects with `CommitmentInventoryIncompleteError`; no-cache dashboard tests and assistant unavailable handling pass. The same-day-cache reproduction above fails. |
+| R3 — duplicate bill loses pot funding | **Fixed in tested scenarios** | Original probe reserves £100 rather than £500. Combined duplicate/pot tests cover full funding, weekly occurrences, shared pots and finite BNPL. |
+| R4 — no-record historical recap | **Fixed for the reported fallback** | Without a saved allowance, baseline, refund and transfer probes now return no recap. Saved-record and late-purchase tests pass. |
+| R5 — currencyless stored allowance | **Fixed in tested scenarios** | Records are currency-tagged; mismatched/legacy entries are rejected. Conversion helper and dashboard tests produce $30.625, displayed as $30.63, rather than $7. CurrencyContext calls the conversion helper after balance conversion. |
+
+The earlier month-boundary history read, planned-day cash cap and subscription-settlement tests remain passing. The saved record still represents the last observed allowance on this device, with the previously documented limits around unlogged assumptions; this review does not turn it into a full historical accounting system.
+
+### Validation for `75aa1feb`
+
+- **18 focused suites / 494 tests passed** in one run (12.093 seconds), including the five-finding tests, real dashboard hook tests, weekly-plan hook, chat context, existing weekly engine, widget and release-script tests. Log: `/tmp/weekly-review5-tests.log`.
+- **One additional external regression test failed** on the same-day cached-allowance case. It copies the branch's dashboard test harness, uses the actual dashboard/inventory implementations, and supplies the preceding successful payload through the existing mocked cache dependency. Test: `/tmp/sts-review5/__tests__/cache-review.test.ts`; configuration: `/tmp/sts-review5/config.cjs`; evidence: `/tmp/weekly-review5-cache.log`. The seven copied original test cases are skipped in this targeted run; they passed in the 494-test run.
+- Original direct reproduction script retargeted to this branch: `/tmp/weekly-review5-probes.cjs`. Its R2 call now reports the expected rejection rather than continuing with a zero reserve.
+- `git diff --check origin/main...HEAD` passed. Final HEAD and clean application worktree were verified after testing.
+
+The external test initially required temporary Jest configuration adjustments to reuse the worktree's preset and manual mocks; the final reported failure is the application assertion above, not a test-environment failure. No test files were added to or changed in the application worktree.
+
+This review does not independently verify a production OTA or a release-device installation. The reviewed fixes were found on their feature branch; no release action was performed.
+
 ## Fixes for R1–R5 — branch `fix/weekly-sts-remaining-findings` (off `1b631870`)
 
-**Status: R1–R5 fixed in source and regression-tested. Not merged, not published.** No OTA was prepared, published or rolled back. The fixes change what users see (bill reserves, the Monday line, the unavailable state), so they reach users only through a separately authorised release from main.
+**Status (first pass, `be1fb9fb`): R1, R3, R4 and R5 fixed; R2's cached-dashboard path was still open (see the re-review above, fixed in the section at the top). Not merged, not published.** No OTA was prepared, published or rolled back. The fixes change what users see (bill reserves, the Monday line, the unavailable state), so they reach users only through a separately authorised release from main.
 
 Worktree: `/Users/ammad/Downloads/Projects/stash-wt-sts-findings`, base `1b631870` (the reviewed release commit, equal to `origin/main` when work started). The month-boundary history read from PR #190 is unchanged: on Monday the missing previous-week days are still read, and a failed read still means no Monday line.
 
@@ -11,7 +146,7 @@ Worktree: `/Users/ammad/Downloads/Projects/stash-wt-sts-findings`, base `1b63187
 | Finding | Status | Before (`1b631870`) | After |
 | --- | --- | --- | --- |
 | R1 — end-date onboarding estimate | **Fixed** | £0 reserved, £538.46 a week | £500 reserved, £269.23 a week |
-| R2 — bill with no exchange rate | **Fixed** (one shared fail-closed policy) | Loader resolves with the bill excluded; £0 reserved; fresh dashboard figure and widget write | Loader rejects with `CommitmentInventoryIncompleteError`; no fresh figure anywhere |
+| R2 — bill with no exchange rate | **Fixed** (one shared fail-closed policy; cached/in-memory half fixed after the `75aa1feb` re-review) | Loader resolves with the bill excluded; £0 reserved; fresh dashboard figure and widget write | Loader rejects with `CommitmentInventoryIncompleteError`; no fresh figure anywhere, and an older cached or on-screen allowance is withheld (`heroStale`) |
 | R3 — duplicate bill loses pot funding | **Fixed** | £500 more reserved | £100 more reserved |
 | R4 — no-record Monday recap | **Fixed** (the fallback is removed, not adjusted) | £24.50 kept, then £10.50 over after a £100 card refund or a paired transfer | No line without a saved allowance; with one, £24.50 kept in every case |
 | R5 — saved allowance has no currency | **Fixed** | $7 kept | Convert: $30.625, shown as $30.63; relabel or untagged record: no line |
@@ -55,7 +190,7 @@ Worktree: `/Users/ammad/Downloads/Projects/stash-wt-sts-findings`, base `1b63187
   - What is new: while the device is online but the rate service is down or failing for more than 15 minutes, a user with any foreign recurring row loses fresh dashboard figures. With no same-day snapshot they see the error message.
   - Before this change, that bill was silently priced at £0.
   - A last-known-rate fallback, or a narrower "hero unavailable, rest of dashboard live" state, is the follow-up.
-- A restored same-day cache is shown without a stale flag, as for any other failed read.
+- ~~A restored same-day cache is shown without a stale flag, as for any other failed read.~~ Fixed after the `75aa1feb` re-review: it is now withheld (`heroStale`); see the section at the top.
 - Any unconverted required bill fails the load, even one due after the current window.
 - **Separate, pre-existing gap, not changed here:** the standard engine skips foreign-currency *subscriptions* entirely (`listUpcomingBills`, documented). Weekly-plan Home converts them. This differs from R2's reproduction, which uses a recurring payment. Recorded as a follow-up.
 
@@ -166,10 +301,10 @@ The changes are JavaScript only: no `app.json`, `eas.json`, native or widget Swi
 ### Follow-ups recorded, not done here
 
 - Standard engine: convert foreign-currency subscriptions, matching weekly-plan Home, or fail them closed like R2, instead of skipping them.
-- A narrower "safe-to-spend unavailable" hero state, so that a missing exchange rate does not take the whole dashboard onto its failed-read path.
+- A narrower "safe-to-spend unavailable" hero state for the no-cache case, so that a missing exchange rate does not take the whole dashboard onto its failed-read path. With a cache or an on-screen snapshot this now exists (`heroStale`); a first load with no cache still shows the error.
 - Server-side persistence of each completed week's allowance, so that the Monday line works on a new device and after storage loss.
 
-## Latest re-review — `1b631870` (PR #190)
+## Previous re-review — `1b631870` (PR #190)
 
 **Result: no new actionable defect identified in the missing-history change; the five previously reported issues remain open or partially fixed.** This commit completes the historical transaction fetch for the original month-boundary finding. It does not address R1–R5 from the two preceding re-reviews.
 
