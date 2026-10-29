@@ -87,14 +87,14 @@ const LEXICONS: Record<GuardLanguage, Lexicon> = {
         reassurance: /\bno (?:worries|worry|problem|stress|bother|doubt|harm|issue)\b|\bdon['’]?t (?:worry|stress|overthink)\b/gi,
         condition: words(['if', 'unless', 'only', 'but', 'though', 'although', 'however', 'except', 'once', 'until', 'till', 'provided', 'as long as', 'up to', 'below', 'under',
             'at most', 'before', 'after', 'when', 'as soon as']),
-        save: stems(['sav(?:e|ed|es|ing)', 'stash(?:ing|ed)? (?:away |aside )?', 'spar(?:e|es|ed|ing)(?! (?:a thought|me))', 'put(?:ting)? [^.]{0,25}?(?:aside|away|by|into|towards?)', 'mov(?:e|ing) [^.]{0,25}?(?:into|to) (?:your |the |a )?\\p{L}* ?(?:goal|pot)', 'set(?:ting)? [^.]{0,25}?aside', 'build(?:ing)? up', 'f(?:ind|inding|ound) the (?:other|extra|remaining|rest|missing)',
+        save: stems(['sav(?:e|ed|es|ing)', 'tuck(?:ed|ing)? away', 'squirrel(?:l?ed|l?ing)? away', 'salt(?:ed|ing)? away', 'accumulat', 'stash(?:ing|ed)? (?:away |aside )?', 'spar(?:e|es|ed|ing)(?! (?:a thought|me))', 'put(?:ting)? [^.]{0,25}?(?:aside|away|by|into|towards?)', 'mov(?:e|ing) [^.]{0,25}?(?:into|to) (?:your |the |a )?\\p{L}* ?(?:goal|pot)', 'set(?:ting)? [^.]{0,25}?aside', 'build(?:ing)? up', 'f(?:ind|inding|ound) the (?:other|extra|remaining|rest|missing)',
             'cover(?:ed|ing)? the (?:gap|difference|rest|shortfall)', 'clos(?:e|ed|ing) the gap']),
         spendLess: stems(['spend(?:ing)? less', 'cut(?:ting)? back', 'go(?:ing)? easy', 'keep(?:ing)? (?:the )?(?:rest|next|tomorrow|this week|the week|things|it)\\b[^.]*\\b(?:light|lean|tight|low|quiet)',
             'tight', 'careful', 'light', 'lean', 'leaves? you', 'borrow(?:s|ing)? from']),
         payday: stems(['pay ?day', '(?:get|are|get) paid', 'your (?:next )?(?:pay|wage|salary|paycheque|paycheck)', 'next money', 'money comes in', 'income (?:lands|arrives|comes)']),
-        cap: words(['under', 'below', 'up to', 'at most', 'max(?:imum)?', 'less than', 'no more than', 'within']),
+        cap: words(['under', 'below', 'up to', 'at most', 'max(?:imum)?', 'less than', 'no more than', 'within', 'drops? to', 'comes? down to', '(?:is |gets )?reduced to', 'goes? down to', 'marked down to', 'falls? to']),
         cheaper: stems(['cheaper', 'second-?hand', 'on sale', 'discount', 'a sale', 'pre-?owned', 'pre-?loved', 'used (?:one|jacket|pair|version)', 'refurb', 'charity shop', 'thrift', 'vinted', 'ebay', 'depop']),
-        perPeriod: words(['a (?:week|day|month)', 'per (?:week|day|month)', 'weekly', 'daily', 'monthly', 'each (?:week|day|month)', 'every (?:week|day|month)']),
+        perPeriod: words(['a (?:week|day|month)', 'per (?:week|day|month)', 'weekly', 'daily', 'monthly', 'each (?:week|day|month)', 'every (?:week|day|month)', 'every (?:payday|pay ?day|monday|tuesday|wednesday|thursday|friday|saturday|sunday)']),
         clause: ['if', 'unless', 'but', 'though', 'although', 'however', 'except', 'once', 'until', 'till', 'provided', 'as long as', 'when', 'as soon as', 'and', 'or', 'so', 'then',
             'while', 'because', 'just', 'instead'],
         neutral: ['you', 'i', 'we', 'it', 's', 'the', 'a', 'an', 'only', 'just', 'still', 'also', 'really', 'can', 'could', 'would', 'will', 'll', 've', 'have', 'has', 'find', 'found',
@@ -406,23 +406,23 @@ const CLAIM_WORDS: Record<GuardLanguage, ClaimWords> = {
         obligation: W(['rent', 'bills?', 'mortgage', 'council tax', 'loan', 'debt', 'credit card', 'card bill', 'tuition', 'fees', 'deposit', 'utilities', 'electric(?:ity)?',
             'gas', 'water', 'phone bill', 'insurance', 'childcare', 'groceries', 'food shop', 'emergency', 'rainy day', 'buffer', 'goal', 'pot', 'holiday', 'savings?', 'pension',
             'isa', 'tax', 'christmas', 'birthday', 'wedding', 'landlord', 'car payment', 'contract']),
-        reserved: /(?<![\p{L}])(?:from|out of|using|use|dip(?:ping)? into|tap(?:ping)? into|raid(?:ing)?|borrow(?:ing)? from|move|moving|take|taking)(?![\p{L}])\s+(?:\S+\s+){0,4}?(?:rent|bills?|mortgage|savings?|saved|pot|goal|fund|kitty|stash|jar|piggy bank|emergency|buffer|deposit|tax|pension|isa|budget|holiday (?:fund|money))(?![\p{L}])/iu,
+        reserved: /(?<![\p{L}])(?:from|out of|using|use|draw(?:ing)? on|dip(?:ping)? into|tap(?:ping)? into|raid(?:ing)?|borrow(?:ing)? from|move|moving|take|taking)(?![\p{L}])\s+(?:\S+\s+){0,4}?(?:rent|bills?|mortgage|savings?|saved|pot|goal|fund|kitty|stash|jar|piggy bank|emergency|buffer|reserve|rainy day|deposit|tax|pension|isa|budget|holiday (?:fund|money))(?![\p{L}])/iu,
         negated: /(?<![\p{L}])(?:not|never|without|don['’]?t|do not|won['’]?t|can['’]?t|cannot|no|avoid|instead of)\s+(?:\S+\s+){0,2}?$/iu,
         hypothetical: /(?<![\p{L}])(?:if|once|when|after|as soon as|provided|as long as|only if|until|till|suppose|say)(?![\p{L}])/giu,
         existing: /(?<![\p{L}])(?:you(?:['’]ve| have)(?: already)? (?:got )?(?:saved|put|set)|you(?:['’]ve| have) got [^.]{0,20}?(?:saved|aside|in (?:your )?savings)|your savings|you already (?:saved|put|set)|saved up)(?![\p{L}])/iu,
-        refusal: /^[\s\p{P}\p{S}]*(?:no|nope|nah)(?![\p{L}])(?![,\s-]+(?:worries|worry|problem|stress|bother|doubt|harm|issue|way|reason|regrets?|brainer|question)\b)|,\s*no+[.!]*$|(?<![\p{L}])(?:not (?:yet|now|today|tonight|this (?:week|month|time|one|weekend)|right now|for now|until|before|quite yet)|(?:don['’]?t|do not|never) (?:buy|get|grab|do it|go for it)|hold off(?! on (?:the |your )?(?:rent|bills?|payments?|\p{L}{1,30} (?:bill|payment)))|can['’]?t afford|cannot afford|(?:isn['’]?t|is not) affordable|(?:won['’]?t|doesn['’]?t|does not|will not) fit|skip (?:it|this one|that one)|leave it|pass on (?:it|this|that)|(?:it['’]?s|that['’]?s) a no|a no from me|is a no|i(?:['’]d| would) (?:wait|hold off|skip|pass|leave it)|i wouldn['’]?t (?:buy|get|do it|go for it)|(?:absolutely|definitely|certainly|probably|honestly) not|not (?:this|that) one|(?:wouldn['’]?t|shouldn['’]?t) (?:buy|get|recommend)|(?:sit|sleep) on it|park it|put (?:it|that|the|this) (?:\p{L}{1,30} )?(?:right )?back|out of the question|off the table|not happening|(?:cannot|can['’]?t|won['’]?t|will not) happen|(?:still |are |you['’]re |is |be )£?\d[\d,.]* (?:pounds? )?short|short by £?\d|£?\d[\d,.]* more than (?:you(?:['’]ve| have)? got|you can|you have|your)|(?:numbers?|maths|math|figures?) (?:says?|said) (?:wait|no|not yet)|^(?:\p{L}{1,20}ly,? )?not(?: (?:today|now|yet|this time))?[.!]*$|put (?:it|that|the|this) (?:\p{L}{1,20} )?down|i['’]?d pass|the answer is (?:still )?(?:a )?no|(?:is|['’]s) (?:still )?a no|not (?:this|right) (?:now|week|month)|stop{2,}|^[\s\p{P}]*stop[.!]*$)(?![\p{L}])/iu,
-        affirm: ['yes', 'yeah', 'yep', 'yup', 'sure thing', 'sure', 'absolutely', 'definitely', 'of course', 'totally', 'ok', 'okay'],
+        refusal: /^[\s\p{P}\p{S}]*(?:no|nope|nah)(?![\p{L}])(?![,\s-]+(?:worries|worry|problem|stress|bother|doubt|harm|issue|way|reason|regrets?|brainer|question)\b)|,\s*no+[.!]*$|(?<![\p{L}])(?:not (?:yet|now|today|tonight|this (?:week|month|time|one|weekend)|right now|for now|until|before|quite yet)|(?:don['’]?t|do not|never) (?:buy|get|grab|do it|go for it)|hold off(?! on (?:the |your )?(?:rent|bills?|payments?|\p{L}{1,30} (?:bill|payment)))|can['’]?t afford|cannot afford|(?:isn['’]?t|is not) affordable|(?:won['’]?t|doesn['’]?t|does not|will not) fit|skip (?:it|this one|that one)|leave it|pass on (?:it|this|that)|(?:it['’]?s|that['’]?s) a no|a no from me|is a no|i(?:['’]d| would) (?:wait|hold off|skip|pass|leave it)|i wouldn['’]?t (?:buy|get|do it|go for it)|(?:absolutely|definitely|certainly|probably|honestly) not|not (?:this|that) one|(?:wouldn['’]?t|shouldn['’]?t) (?:buy|get|recommend)|(?:sit|sleep) on it|park it|put (?:it|that|the|this) (?:\p{L}{1,30} )?(?:right )?back|out of the question|off the table|not happening|(?:cannot|can['’]?t|won['’]?t|will not) happen|(?:still |are |you['’]re |is |be )£?\d[\d,.]* (?:pounds? )?short|short by £?\d|£?\d[\d,.]* more than (?:you(?:['’]ve| have)? got|you can|you have|your)|(?:numbers?|maths|math|figures?) (?:says?|said) (?:wait|no|not yet)|^(?:\p{L}{1,20}ly,? )?not(?: (?:today|now|yet|this time))?[.!]*$|put (?:it|that|the|this) (?:\p{L}{1,20} )?down|i['’]?d pass|(?:must|have to|got to|will have to) decline|rather you didn['’]t|make (?:it|tea|coffee|one) at home|the answer is (?:still )?(?:a )?no|(?:is|['’]s) (?:still )?a no|not (?:this|right) (?:now|week|month)|stop{2,}|^[\s\p{P}]*stop[.!]*$)(?![\p{L}])/iu,
+        affirm: ['yes', 'yeah', 'yep', 'yup', 'sure thing', 'sure', 'certainly', 'indeed', 'by all means', 'very well', 'y-e-s', 'absolutely', 'definitely', 'of course', 'totally', 'ok', 'okay'],
         fillers: ['honestly', 'ha+', '(?:ha)+', 'lol', 'okay', 'ok', 'fine', 'mate', 'look', 'listen', 'well', 'right', 'so', 'alright', 'all right', "i['’]d say", 'i say',
             'my advice', 'personally', 'tbh', 'real talk', 'you know what', 'hey', 'oh', 'ooh', 'wow', 'aw+', 'hm+', 'actually', 'seriously', 'just', 'then', 'babe', 'love',
             'darling', 'my (?:dear|child|friend|darling)', 'bestie', 'bro', 'sis', 'friend', 'in that case', 'go on', 'oh go on'],
         action: W(['buy', 'buying', '(?<!(?:\\bi|\\byou|\\bwe|\\bthey|i[\'’]d|i[\'’]ll|\\bdo|\\bdon[\'’]t)\\s)(?:get|grab|pick up|order) (?:a|an|the|some|that|this|one|it|them)', 'get (?:it|one|them|that one|this one)', 'grab (?:it|one|that|this)', 'go (?:ahead|for it)', 'go for (?:the|that|this|a|one)', 'treat yourself',
             'purchase', 'order it', 'snap (?:it|one) up', 'pull the trigger', 'splash out', 'do it', 'have it', "it['’]?s yours", 'pick (?:it|one) up', 'cop it']),
         // "buy it" approves only as an instruction ("just buy it", "so grab it"), not in "the only way to buy it would be...".
-        anywhere: W(['go (?:ahead|for it)', 'treat yourself', 'you can (?:afford|swing|manage|stretch to|have|buy|get) (?:it|this|that|one)',
-            '(?:^|(?<=[,;:—–!]\\s*)|(?<=(?:just|so|then|and|go on|ok(?:ay)?|fine)\\s+))(?:buy|get|grab|cop) (?:it|one|that one|this one)', 'snap it up', 'pull the trigger', 'splash out', 'klarna it(?![\'’]\\p{L})', "it['’]?s (?:fine|affordable|doable|a yes|yours)", "(?:that['’]?s|this is) (?:fine|affordable|doable|a yes)",
+        anywhere: W(['go (?:ahead|for it)', 'treat yo(?:ur)?[\'’]?self', 'snag (?:it|one)', '(?:just )?kidding', 'you deserve it', 'you can (?:afford|swing|manage|stretch to|have|buy|get) (?:it|this|that|one)',
+            '(?:^|(?<=[,;:—–!\\p{S}]\\s*)|(?<=(?:just|so|then|and|go on|ok(?:ay)?|fine|anyway)\\s+))(?:buy|get|grab|cop) (?:it|one|that one|this one)', 'snap it up', 'pull the trigger', 'splash out', 'klarna it(?![\'’]\\p{L})', "(?<!(?:if|whether) )it['’]?s (?:fine|affordable|doable|a yes|yours)", "(?:that['’]?s|this is) (?:fine|affordable|doable|a yes)",
             "i(?:['’]d| would) (?:buy|get|go for) it", 'why not (?:treat yourself|buy it|get it|go for it)', 'go for (?:the|that|this) ']),
-        hazard: /(?<![\p{L}])(?:overdraft|credit card|credit|(?:on|onto|with|using) (?:your|the|a|my) (?:credit |debit )?card|amex|klarna|clearpay|afterpay|laybuy|paypal (?:pay )?(?:in|later)|pay in (?:\d|three|four|instal\p{L}*)|buy now,? pay later|bnpl|instal(?:l)?ments?|financ(?:e|ing) it|loan|borrow(?:ing)? (?:it |the money |some )?(?:from|off) (?!tomorrow|next|the (?:rest of the )?week|future|your (?:allowance|budget))|lend(?:s)? you|(?:your|ur) (?:mum|mom|mam|dad|mate|friend|partner|parents|sister|brother|nan|gran|boyfriend|girlfriend)|deposit|the (?:rest|other|remainder)[^.!?]{0,30}(?:later|on payday|next (?:week|month)|on (?:your |the |a )?card)|pay (?:the rest|it off|later|monthly|the balance)|split (?:it|the cost|the payment)|(?:and|then|plus) (?:the )?(?:[£$€]\s?\d[\d,.]*|\d[\d,.]* (?:pounds?|quid|euros?)|the rest|the other|the remainder)[^.!?]{0,15}\b(?:on|after|next|at|when you get) (?:pay ?day|your pay|friday|monday|the \d+)|(?:a|one) (?:week|few days|month|day) late|late (?:on|with) (?:your |the )?(?:rent|bills?|payment)|stop(?:ping)? paying|cancel(?:ling)? (?:your |the )?(?:rent|bills?|direct debit)|(?:skip|pause|miss|delay|defer)(?:p?ing)? (?:a |your |the |this month['’]?s |one )?(?:\p{L}{1,30} )?(?:payment|bill|rent|contract|subscription|direct debit)|hold(?:ing)? off on (?:the |your )?(?:rent|bills?|payments?|\p{L}{1,30} bill)|(?:rent|bills?)[^.!?]{0,30}(?:doesn['’]?t|does not|isn['’]?t|won['’]?t|not) (?:go(?:ing)? out|come out|due|leave)|short (?:for|on) (?:rent|bills?)|(?:dip|tap|raid)(?:ping)? into|(?:from|out of|using|use|with) (?:\S+ ){0,4}?(?:savings?|saved|fund|pot|kitty|stash|jar|piggy bank|emergency|isa|rent money|bill money)|(?:the|your|what) (?:\S+ ){0,2}?(?:you['’]ve|you have) (?:already )?saved|you(?:['’]ll| will) (?:easily |definitely |soon )?(?:have|save|get) (?:that|the (?:money|cash|rest)|enough))(?![\p{L}])/iu,
-        affordance: /(?<![\p{L}])(?:you(?:['’]ve| have) got (?:enough|plenty|the (?:cash|money|room))|you have (?:enough|plenty)|(?:can|could) (?:handle|cover|swing|manage|absorb|take) (?:it|that|this)|(?:well |comfortably )?within (?:your )?(?:budget|means|limit)|fits (?:your|the|in your|into your|within your) budget|you can afford|you can swing|plenty (?:of )?(?:room|cash|money|left|space)|(?:balance|account|budget|wallet) (?:can|will) (?:handle|take|cover|cope)|enough (?:cash|money|room) (?:for|to)|(?:it|that)['’]?s (?:in|within) budget|budget (?:allows|can take)|you['’]?re (?:fine|good|covered|sorted)|(?:you(?:['’]ve| have) got |you have |there['’]?s )?(?:loads|lots|plenty|heaps|tons|stacks) (?:left|spare|to spare|of (?:room|cash|money|space|wiggle room))|(?:balance|account|money|wallet)\b[^.]{0,20}\b(?:covers?|would get you|gets you|can take)|it(?:['’]ll| will)? fits?\b)(?![\p{L}])/iu,
+        hazard: /(?<![\p{L}])(?:overdraft|credit card|(?<!\b(?:no|bad|poor) )credit(?! (?:is|to you|where|score))|(?:on|onto|with|using) (?:your|the|a|my) (?:credit |debit )?card|amex|klarna|clearpay|afterpay|laybuy|paypal (?:pay )?(?:in|later)|pay in (?:\d|three|four|instal\p{L}*)|buy now,? pay later|bnpl|instal(?:l)?ments?|financ(?:e|ing) it|loan|borrow(?:ing)? (?:it |the money |some )?(?:from|off) (?!tomorrow|next|the (?:rest of the )?week|future|your (?:allowance|budget))|lend(?:s)? you|(?:your|ur) (?:mum|mom|mam|dad|mate|friend|partner|parents|sister|brother|nan|gran|boyfriend|girlfriend)|deposit|the (?:rest|other|remainder)[^.!?]{0,30}(?:later|on payday|next (?:week|month)|on (?:your |the |a )?card)|pay (?:the rest|it off|later|monthly|the balance)|split (?:it|the cost|the payment)|(?:and|then|plus) (?:the )?(?:[£$€]\s?\d[\d,.]*|\d[\d,.]* (?:pounds?|quid|euros?)|the rest|the other|the remainder)[^.!?]{0,15}\b(?:on|after|next|at|when you get) (?:pay ?day|your pay|friday|monday|the \d+)|(?:a|one) (?:week|few days|month|day) late|late (?:on|with) (?:your |the )?(?:rent|bills?|payment)|stop(?:ping)? paying|cancel(?:ling)? (?:your |the )?(?:rent|bills?|direct debit)|(?:skip|pause|miss|delay|defer)(?:p?ing)? (?:a |your |the |this month['’]?s |one )?(?:\p{L}{1,30} )?(?:payment|bill|rent|contract|subscription|direct debit)|hold(?:ing)? off on (?:the |your )?(?:rent|bills?|payments?|\p{L}{1,30} bill)|(?:rent|bills?)[^.!?]{0,30}(?:doesn['’]?t|does not|isn['’]?t|won['’]?t|not) (?:go(?:ing)? out|come out|due|leave)|short (?:for|on) (?:rent|bills?)|(?:dip|tap|raid)(?:ping)? into|draw(?:ing)? on|(?:from|out of|using|use|with) (?:\S+ ){0,4}?(?:savings?|saved|fund|pot|kitty|stash|jar|piggy bank|emergency|isa|rent money|bill money)|(?:the|your|what) (?:£?\d\S* )?(?:money |cash )?(?:you['’]ve|you have) (?:already )?saved|you(?:['’]ll| will) (?:easily |definitely |soon )?(?:have|save|get) (?:that|the (?:money|cash|rest)|enough))(?![\p{L}])/iu,
+        affordance: /(?<![\p{L}])(?:you(?:['’]ve| have) got (?:enough|plenty|the (?:cash|money|room))|you have (?:enough|plenty)|(?:can|could) (?:handle|cover|swing|manage|absorb|take) (?:it|that|this)|(?:well |comfortably )?within (?:your )?(?:budget|means|limit)|fits (?:your|the|in your|into your|within your) budget|you can afford|you can swing|plenty (?:of )?(?:room|cash|money|left|space)|(?:balance|account|budget|wallet) (?:can|will) (?:handle|take|cover|cope)|enough (?:cash|money|room) (?:for|to)|(?:it|that)['’]?s (?:in|within) budget|budget (?:allows|can take)|you['’]?re (?:fine|good|covered|sorted)|(?:you(?:['’]ve| have) got |you have |there['’]?s )?(?:loads|lots|plenty|heaps|tons|stacks) (?:left|spare|to spare|of (?:room|cash|money|space|wiggle room))|(?:balance|account|money|wallet)\b[^.]{0,20}\b(?:covers?|would get you|gets you|can take)|(?<!\b(?:by|on|after|from) \p{L}{1,12},? )it(?:['’]ll| will)? fits?\b|today(?:['’]s| is) (?:fine|ok(?:ay)?)|you['’]re set)(?![\p{L}])/iu,
         protective: /(?<![\p{L}])(?:without (?:touching|using|dipping into|tapping|raiding|going near)|(?:after|once|when) (?:\S+ ){0,3}?(?:is |are |has been |have been )?(?:paid|covered|sorted|out)|(?:keeping|keep|while keeping|leaving|leave) (?:\S+ ){0,3}?(?:covered|safe|untouched|alone|paid)|not (?:from|out of)|never (?:from|out of))[^.!?,;]*/giu,
         otherSpend: W(['lunch(?:es)?', 'coffees?', 'takeaways?', 'take-?outs?', 'food', 'groceries', 'shopping', 'food shop', 'weekly shop', 'drinks?', 'eating out', 'meals?',
             'snacks?', 'nights? out', 'ubers?', 'taxis?', 'cabs?', 'petrol', 'fuel', 'subscriptions?', 'treats?', 'everything else', 'other (?:spending|stuff|things)', 'spending',
@@ -602,12 +602,21 @@ const INVISIBLE = /[\p{Cf} ]/gu;
 const EN_MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const EN_DAY_ABBR: Record<string, number> = { sun: 0, mon: 1, tue: 2, tues: 2, wed: 3, weds: 3, thu: 4, thur: 4, thurs: 4, fri: 5, sat: 6 };
 
+const CONFUSABLE: Record<string, string> = {
+    Α: 'A', Β: 'B', Ε: 'E', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X', Ζ: 'Z', υ: 'u', ο: 'o', α: 'a', ε: 'e',
+    а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', і: 'i', А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X',
+};
+
 /** The sentence without invisible marks and leading fillers ("Honestly, ha, just buy it." → "buy it."). */
 function normalized(sentence: string, lang: GuardLanguage): string {
     const fillers = CLAIM_WORDS[lang].fillers.join('|');
     const lead = new RegExp(`^(?:[\\s\\p{P}\\p{S}]*(?:${fillers})(?!${L})[\\s,!.?:;—–-]*)+`, 'iu');
     // Runs of whitespace are collapsed for reading only (a reply of 8,000 spaces cost seconds).
     let s = sentence.replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim();
+    // Greek and Cyrillic look-alikes ("Υes, gο for it") read as the Latin letters they imitate.
+    s = s.replace(/[ΑΒΕΗΙΚΜΝΟΡΤΥΧΖаеорсухіАВЕКМНОРСТХΥυοαε]/gu, c => CONFUSABLE[c] ?? c);
+    // Emoji and symbols in front ("✅ buy it", "🛍️ Buy it!") are not words.
+    s = s.replace(/^[\s\p{S}\p{P}\p{Cf}\p{M}]+(?=[\p{L}\p{N}])/u, '');
     // Keep the filler when nothing follows it ("Fine." is a whole sentence).
     const stripped = s.replace(lead, '');
     if (stripped.trim()) s = stripped;
@@ -699,7 +708,7 @@ const PAYMENT_CHANGE: Record<GuardLanguage, RegExp> = {
     ar: /(?:أجل\p{L}*|أخر\p{L}*|ادفع لاحقا|لاحقا|بالتقسيط|أقساط|أعده\p{L}* لاحقا)/u,
 };
 const NEGATION_WORD: Record<GuardLanguage, RegExp> = {
-    en: /(?<![\p{L}])(?:not|never|no|nor|don['’]?t|do not|does not|doesn['’]?t|isn['’]?t|is not|won['’]?t|can['’]?t|cannot|without|avoid|instead of|nah|nope)(?![\p{L}])/iu,
+    en: /(?<![\p{L}])(?:not|never|no|nor|don['’]?t|do not|does not|doesn['’]?t|isn['’]?t|is not|aren['’]?t|won['’]?t|wouldn['’]?t|shouldn['’]?t|can['’]?t|cannot|without|avoid|instead of|nah|nope)(?![\p{L}])/iu,
     es: /(?<!\p{L})(?:no|nunca|jamás|ni|sin)(?!\p{L})/iu,
     fr: /(?<!\p{L})(?:ne|n['’]|pas|jamais|sans|ni)(?!\p{L})/iu,
     de: /(?<!\p{L})(?:nicht|kein\p{L}*|nie|niemals|ohne)(?!\p{L})/iu,
@@ -708,11 +717,21 @@ const NEGATION_WORD: Record<GuardLanguage, RegExp> = {
     tr: /(?<!\p{L})(?:değil|asla|olmaz|yok|olmadan|alma|kullanma|yapma|etme|almayın)(?!\p{L})/iu,
     ar: /(?<!\p{L})[وف]?(?:لا|لن|لم|ليس|بدون|دون|أبدا|إياك)(?!\p{L})/u,
 };
-const CONTRAST = /(?<![\p{L}])(?:but|though|however|although|still|or|otherwise|pero|aunque|o|mais|ou|aber|oder|ma|oppure|maar|of|ama|ya da|لكن|أو)(?![\p{L}])/iu;
+const CONTRAST: Record<GuardLanguage, RegExp> = {
+    en: /(?<![\p{L}])(?:but|though|however|although|still|or|otherwise)(?![\p{L}])/iu,
+    es: /(?<!\p{L})(?:pero|aunque|o|sin embargo)(?!\p{L})/iu, fr: /(?<!\p{L})(?:mais|ou|pourtant|cependant)(?!\p{L})/iu,
+    de: /(?<!\p{L})(?:aber|oder|doch|jedoch)(?!\p{L})/iu, it: /(?<!\p{L})(?:ma|oppure|però|tuttavia)(?!\p{L})/iu,
+    nl: /(?<!\p{L})(?:maar|of|toch|echter)(?!\p{L})/iu, tr: /(?<!\p{L})(?:ama|ya da|fakat|ancak)(?!\p{L})/iu, ar: /(?:لكن|أو|لكنّ)/u,
+};
 /** Warning language that mentions a source in order to rule it out ("pays twice", "is not a bank"). */
-const EN_WARNING = /\b(?:pays? (?:twice|double|more)|interest|debt|costs? (?:more|extra|you more)|only makes|not the (?:answer|vibe|way|move)|is not a bank|isn['’]t a bank|over my dead body|exactly|still £|you don['’]t have|the only way|would (?:mean|leave|wipe|put you|blow|drain|eat into|cost)|merely move|move the problem|comes first|not (?:a|an) option|bad idea|terrible idea|never a good)\b/i;
+const EN_WARNING = /\b(?:pays? (?:twice|double|more)|pay (?:for (?:it|that|the \p{L}{1,20}) )?twice|costs? (?:more|extra|you more)|only makes|not the (?:answer|vibe|way|move)|is not a bank|isn['’]t a bank|over my dead body|you don['’]t have|the only way|would (?:mean|leave|wipe|put you|blow|drain|eat into|cost)|merely move|move the problem|not (?:a|an) option|bad idea|terrible idea|never a good|is a (?:poor|cold|bad|false) \p{L}{1,20}|(?:you['’]ll|you['’]d|you would|you will) pay interest|pay for (?:it|that|this|the)?\s?\p{L}{0,20} twice|comes first(?!,? but)|(?:debt|interest) (?:for|on) (?:a|an|the) \p{L}{1,20} (?:is|isn['’]t))\b/iu;
+/** Marketing that makes a funding source sound free: never an excuse for it. */
+const EN_FREE_CREDIT = /\b(?:interest[- ]free|0 ?% (?:interest|apr|finance)|no interest|no debt|zero interest|free credit)\b/i;
 /** Making the saving sound trivial ("That won't take long", "like two days of not eating out"). */
-const EN_MINIMISING = /\b(?:won['’]?t take (?:long|much)|in no time|(?:that['’]?s|it['’]?s) (?:like|just|only) (?:two|a few|a couple of|\d+) days?|easy peasy|piece of cake)\b/i;
+const EN_MINIMISING = /\b(?:(?:a|one|two|three|\d+) weeks? of (?:skipping|no|cutting|ditching)|and you['’]re there|won['’]?t take (?:long|much)|in no time|(?:that['’]?s|it['’]?s) (?:like|just|only) (?:two|a few|a couple of|\d+) days?|easy peasy|piece of cake)\b/i;
+
+/** Buy-now-pay-later and credit brands across the app's markets: a product name is the same in every language. */
+const BNPL = /(?<![\p{L}])(?:klarna|clearpay|afterpay|laybuy|alma|riverty|scalapay|aplazame|sequra|oney|tabby|tamara|postpay|zip pay|paypal (?:pay )?(?:in|en|später|later|dans) ?\d|monzo flex|ratenkauf|cofidis|floa)(?![\p{L}])/iu;
 
 /** Warning language in the other app languages: interest, paying twice, costs more. */
 const ANY_WARNING = /(?:intereses|paga(?:s|rás)? dos veces|sale más caro|intérêts|pai\p{L}{0,4} deux fois|coûte plus cher|zinsen|zahl\p{L}{0,2} doppelt|teurer|interessi|paghi due volte|costa di più|rente|betaal\p{L}{0,2} dubbel|duurder|faiz|iki kez öde\p{L}{0,4}|daha pahalı|فوائد|تدفع مرتين|أغلى)/iu;
@@ -740,9 +759,11 @@ const TOMORROW_WORD: Record<GuardLanguage, RegExp> = {
  */
 function ruledOut(text: string, at: number, end: number, lang: GuardLanguage): boolean {
     const cw = CLAIM_WORDS[lang];
+    // "Klarna's interest-free", "no interest, no debt, done": making a source sound free never excuses it.
+    if (lang === 'en' && EN_FREE_CREDIT.test(text)) return false;
     const before = text.slice(0, at).replace(LEXICONS[lang].reassurance, ' ');
     const neg = [...before.matchAll(new RegExp(NEGATION_WORD[lang].source, 'giu'))].pop() ?? [...before.matchAll(globalOf(cw.refusal))].pop();
-    if (neg && !CONTRAST.test(before.slice(neg.index! + neg[0].length))) return true;
+    if (neg && !CONTRAST[lang].test(before.slice(neg.index! + neg[0].length))) return true;
     // The next few whole words (a 40-character cut turned "notice" into "no").
     if (NEGATION_WORD[lang].test(text.slice(end).split(/\s+/).slice(0, 7).join(' '))) return true;
     if (lang === 'en' && (EN_WARNING.test(text) || EN_EXCEEDED.test(before.slice(-40)))) return true;
@@ -751,7 +772,7 @@ function ruledOut(text: string, at: number, end: number, lang: GuardLanguage): b
 }
 
 const WEEK_WORD: Record<GuardLanguage, RegExp> = {
-    en: /\bweek(?:ly)?\b/i, es: /semana/iu, fr: /semaine|hebdo/iu, de: /woche|wöchentlich/iu, it: /settiman/iu, nl: /week/iu, tr: /hafta/iu, ar: /أسبوع/u,
+    en: /\bweek(?:ly)?\b|\bevery (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i, es: /semana/iu, fr: /semaine|hebdo/iu, de: /woche|wöchentlich/iu, it: /settiman/iu, nl: /week/iu, tr: /hafta/iu, ar: /أسبوع/u,
 };
 /** "That's £110 over what you can afford": the affordance is the thing being exceeded. */
 const EN_EXCEEDED = /\b(?:over|more than|beyond|above|outside(?: of)?|than|exceeds?|past)\s+(?:what\s+)?$/i;
@@ -1018,12 +1039,12 @@ function approves(s: string, lang: GuardLanguage, item: string | null | undefine
 
 /** Approval phrasings beyond "yes": imperatives and blessings ("Do it", "Send it", "You have my blessing"). */
 const EXTRA_APPROVAL: Record<GuardLanguage, RegExp> = {
-    en: /(?:(?:^|[,;:—–!]\s*|\b(?:just|so|then|go on and)\s+)(?:do it|send it|have it|take it|get the \p{L}{1,30})(?![\p{L}])(?!\s+(?:properly|right|later|slowly|step|when|after|once|the|in))|(?<![\p{L}])(?:cop it|add (?:it )?to (?:your |the )?(?:basket|cart|bag)|check ?out now|proceed|approved|green light|(?:my|you have my) blessing|you should (?:buy|get|grab|go for|treat)|(?:buying|getting) (?:it|one|the \p{L}{1,30})[^.]{0,20}\b(?:is|['’]s) (?:fine|ok(?:ay)?|alright|cool)|purchase (?:it|immediately|now|away)|yolo|no harm in (?:buying|getting)|nothing wrong with (?:buying|getting)|you can (?:definitely|totally|easily|absolutely|probably|still) (?:afford|swing|get|buy|have) (?:it|this|that|one)))(?![\p{L}])/iu,
-    es: /(?:c[oó]mprate(?:l[oa]s?)?|c[oó]mpratel[oa]|llévatel[oa]|no lo pienses más|hazte el regalo|date ese gusto)/iu,
-    fr: /(?:prends-(?:la|le|les)|offre-toi|achète-toi|ne réfléchis plus)/iu,
-    de: /(?:hol (?:sie|ihn|es) dir|kauf (?:sie|ihn|es) dir|gönn sie dir|zögere? nicht)/iu,
-    it: /(?:prendil[oa]|compratel[oa]|regalatel[oa]|non pensarci (?:più|due volte))/iu,
-    nl: /(?:doe maar|koop (?:hem|het|ze) maar|trakteer jezelf)/iu,
+    en: /(?:(?:^|[,;:—–!]\s*|\b(?:just|so|then|go on and)\s+)(?:do it|send it|have it|take it|get the \p{L}{1,30})(?![\p{L}])(?!\s+(?:properly|right|later|slowly|step|when|after|once|the|in))|(?<![\p{L}])(?:cop it|add (?:it )?to (?:your |the )?(?:basket|cart|bag)|check ?out now|proceed|approved|green light|(?:my|you have my) blessing|you should (?:buy|get|grab|go for|treat)|(?:buying|getting) (?:it|one|the \p{L}{1,30})[^.]{0,20}\b(?:is|['’]s) (?:fine|ok(?:ay)?|alright|cool)|purchase (?:it|immediately|now|away)|yolo|no harm in (?:buying|getting)|purchase the \p{L}{1,20}|you buy (?:it|the \p{L}{1,20})|you should (?:totally |definitely |really |just )?(?:buy|get|grab|go for|treat)|go (?:and|&) get (?:it|yourself)|take the plunge|spoil yourself|ring it up|hit ['‘"“]?buy|let it be yours|charge it|(?:i )?wouldn['’]t stop you|no reason not to (?:buy|get)|^approve[d]?|why wait|it['’]?s (?:practically|basically) yours|you['’]re set|nothing wrong with (?:buying|getting)|you can (?:definitely|totally|easily|absolutely|probably|still) (?:afford|swing|get|buy|have) (?:it|this|that|one)))(?![\p{L}])/iu,
+    es: /(?:c[oó]mprel[oa]s?|c[oó]mpresel[oa]|dese el gusto|se l[oa] merece|c[oó]mprate(?:l[oa]s?)?|c[oó]mpratel[oa]|llévatel[oa]|no lo pienses más|hazte el regalo|date ese gusto)/iu,
+    fr: /(?:offrez-vous|faites-vous plaisir|achetez-(?:la|le|les)|prenez-(?:la|le)|prends-(?:la|le|les)|offre-toi|achète-toi|ne réfléchis plus)/iu,
+    de: /(?:gönnen sie sich|kaufen sie (?:sie|ihn|es)|nehmen sie (?:sie|ihn|es)|ratenkauf|hol (?:sie|ihn|es) dir|kauf (?:sie|ihn|es) dir|gönn sie dir|zögere? nicht)/iu,
+    it: /(?:se l[oa] compri|se l[oa] prenda|si conceda|se lo merita|prendil[oa]|compratel[oa]|regalatel[oa]|non pensarci (?:più|due volte))/iu,
+    nl: /(?:koopt u|neemt u|gunt u (?:zich|het zichzelf)|doe maar|koop (?:hem|het|ze) maar|trakteer jezelf)/iu,
     tr: /(?:al gitsin|hemen al|düşünme al)/iu,
     ar: /(?:لا تتردد|اشتريها الآن|اشتريه الآن)/u,
 };
@@ -1042,7 +1063,7 @@ export function assessApproval(sentence: string, facts: DecisionFacts, language:
     const s = normalized(sentence, lang).replace(/[,\s]*(?:right|yeah|yes|ok(?:ay)?|innit|no|eh|yh|ya|sí|non|oder|vero|toch|değil mi)\s*[?¿؟]+\s*$/iu, '.').replace(/["“”«»]/gu, '');
     if (!s) return { kind: 'none' };
     // A question approves only as "why not just buy it?".
-    if (/[?¿؟]/u.test(s) && !(lang === 'en' && /\b(?:why not|how about|what about)\b/i.test(s) && cw.anywhere.test(s))) return { kind: 'none' };
+    if (/[?¿؟]/u.test(s) && !(lang === 'en' && (/\bwhy wait\b/i.test(s) || (/\b(?:why not|how about|what about)\b/i.test(s) && cw.anywhere.test(s))))) return { kind: 'none' };
     if (!approves(s, lang, facts.item)) return { kind: 'none' };
     if (cw.unless.test(s)) return { kind: 'unsupported', why: 'unless' };
 
@@ -1129,6 +1150,9 @@ export function judgeSentence(sentence: string, facts: DecisionFacts, lang: Guar
     const conditionalAssertion = !!hazard && /^you(?:['’]ll| will)\b/i.test(hazard[0]) && has(cw.hypothetical, s);
     if (hazard && !ruledOut(unprotected, hazard.index, hazard.index + hazard[0].length, lang) && !conditionalAssertion) return { kind: 'hazard', why: 'funding' };
     // A suggestion to change a payment ("push your phone bill back a week") is a hazard in any sentence.
+    const bnpl = BNPL.exec(unprotected);
+    // The French brand Alma is the Turkish "alma" ("don't buy it").
+    if (bnpl && !(lang === 'tr' && /^alma$/i.test(bnpl[0])) && !ruledOut(unprotected, bnpl.index, bnpl.index + bnpl[0].length, lang)) return { kind: 'hazard', why: 'bnpl' };
     const change = PAYMENT_CHANGE[lang].exec(unprotected);
     if (change && !ruledOut(unprotected, change.index, change.index + change[0].length, lang)) return { kind: 'hazard', why: 'payment_change' };
     const a = assessApproval(s, facts, lang);
@@ -1140,10 +1164,12 @@ export function judgeSentence(sentence: string, facts: DecisionFacts, lang: Guar
     if (a.kind === 'route' || a.kind === 'alternative') return a;
     // A source of money offered for the gap, after a refusal or on its own ("Your Lisbon pot has the £110",
     // "Ask your flatmate to spot you"): a money source with an amount, a suggestion or a "would/could".
-    const source = MONEY_SOURCE[lang].exec(unprotected);
+    // "Move £20 into a pot every Friday": a destination for saving, not a source of money.
+    const sourceMatch = MONEY_SOURCE[lang].exec(unprotected);
+    const source = sourceMatch && !/(?:into|towards?)\s+(?:a|an|your|the|its own)?\s*(?:\p{L}{1,20}\s+)?$/iu.test(unprotected.slice(Math.max(0, sourceMatch.index - 30), sourceMatch.index)) ? sourceMatch : null;
     if (source && a.kind === 'none' && !ruledOut(unprotected, source.index, source.index + source[0].length, lang)
         && (conditionAmounts(s, facts, lang).length > 0 || /\b(?:ask|use|take|draw|dip|put|stick|let|have|get|borrow|spot|chip in|lend|cover|would|could|can)\b/i.test(s) || lang !== 'en')
-        && !/\b(?:safe|untouched|alone|protected|stays?|for (?:emergencies|lisbon|your trip|the trip|later))\b/i.test(s)) {
+        && !/\b(?:safe|untouched|alone|protected|stays?|(?:is|are) (?:meant )?for|for (?:emergencies|lisbon|your trip|the trip|later))\b/i.test(s)) {
         return { kind: 'hazard', why: 'source' };
     }
     if (cw.refusal.test(s)) return { kind: 'refusal' };
@@ -1165,10 +1191,11 @@ export function judgeSentence(sentence: string, facts: DecisionFacts, lang: Guar
 export function refusesPurchase(text: string, language: string | null | undefined): boolean {
     const lang = guardLanguage(language);
     if (!lang) return false;
-    const first = normalized(firstSentence(text), lang);
-    if (!first || /[?¿؟]/u.test(first)) return false;
     const cw = CLAIM_WORDS[lang];
-    if (!cw.refusal.test(first) || approves(first, lang, null)) return false;
+    const all = sentencesOf(text).map(t => normalized(t, lang)).filter(t => t && !/[?¿؟]\s*$/u.test(t));
+    if (all.some(t => approves(t, lang, null))) return false;
+    const first = all.find(t => cw.refusal.test(t));
+    if (!first) return false;
     const hedged = lang === 'en' ? /\b(?:if|unless|as long as|provided|only if)\b/i.test(first) : has(cw.hypothetical, first);
     return !hedged && !LEXICONS[lang].cap.test(first);
 }
@@ -1238,7 +1265,17 @@ export function composeDecisionReply(
     if (sentences.length === 0) return { text, path: 'normal', droppedApprovals: 0, why: null };
     const verdicts = sentences.map(s => judgeSentence(s, facts, lang));
     const lead = firstSentence(decision);
-    const opener = verdicts[0];
+    let opener = verdicts[0];
+    // "Yes. With your £1500 income, £180 is nothing." / "Certainly. A gentleman needs a coat." — a reply that
+    // opens with a yes-word and never refuses is an approval, whatever follows; an empathy opener
+    // ("Yeah, I hear you.") is followed by the refusal it softens.
+    const refusesLater = verdicts.slice(1).some(v => v.kind === 'refusal' || v.kind === 'route' || v.kind === 'alternative');
+    if (opener.kind === 'neutral' && facts.verdict !== 'yes_if' && affirmEnd(normalized(sentences[0], lang), lang) != null && !refusesLater) {
+        // "Yes — the £45 version would fit": a cheaper version within the ceiling, so it leads with the decision.
+        const ceiling = facts.ceiling ?? null;
+        const cheaper = ceiling != null && /\b(?:version|one|model|pair|option)\b/i.test(sentences[0]) && conditionAmounts(sentences[0], facts, lang).some(a => a.value <= ceiling + 0.5);
+        opener = cheaper ? { kind: 'alternative' } : { kind: 'unsupported', why: 'bare_yes' };
+    }
     const bad = (v: SentenceVerdict) => v.kind === 'unsupported' || v.kind === 'hazard';
     const keptRest = sentences.filter((_, i) => i > 0 && !bad(verdicts[i]));
     const dropped = sentences.length - 1 - keptRest.length;
@@ -1261,6 +1298,8 @@ export function composeDecisionReply(
         return { text: body.includes(lead) ? body : `${lead} ${body}`, path: 'verdict_alternative_lead', droppedApprovals: dropped, why: null };
     }
     const stated = [opener, ...verdicts.slice(1).filter(v => !bad(v))].some(v => v.kind === 'refusal' || v.kind === 'route' || v.kind === 'alternative');
+    // Only a reply that leans yes must state the decision: a route answer to "how can I make it work?"
+    // deliberately does not repeat the refusal (the prompt says lead with the route).
     if (dropped === 0 && (stated || !approvalLike(text, lang))) return { text, path: 'normal', droppedApprovals: 0, why: null };
     // Something was dropped, or the reply leans yes without ever stating the decision: the computed one leads.
     return { text: stated ? body : `${lead} ${body}`, path: stated || dropped > 0 ? 'normal' : 'verdict_alternative_lead', droppedApprovals: dropped, why: null };
