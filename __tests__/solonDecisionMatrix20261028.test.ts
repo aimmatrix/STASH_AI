@@ -315,7 +315,7 @@ describe('the call speaks what the chat shows', () => {
 
 describe('a repaired reply keeps pointing at its card', () => {
     it('says what the goal card under a repaired reply is for', () => {
-        const input = turn('Can I buy a £180 jacket today? Help me save for it', { clientCaps: [...CAPS, 'proposal.create_goal'] } as Partial<AtlasTurnInput>);
+        const input = turn('Can I buy a £180 jacket today? Help me save for it', { clientCaps: [...CAPS, 'proposal.create_goal', 'proposal.solon.v1'] } as Partial<AtlasTurnInput>);
         const proposal = { kind: 'create_goal', name: 'Jacket', target_amount: 180 };
         const r = finalizeAtlasResponse({ path: 'json', text: JSON.stringify({ type: 'chat', text_reply: 'Yes, go for it!', verdict: 'go', action_proposal: proposal }) }, input);
         const env = JSON.parse(r.envelope);
