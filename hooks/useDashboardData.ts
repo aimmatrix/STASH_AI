@@ -36,7 +36,8 @@ import { loadWeekTotals, recordedWeekTotal, rememberWeekTotal, saveWeekTotals } 
 import { isSameLocalDay, msUntilNextLocalMidnight } from '../lib/localDay';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { fetchPlanHistoryTransactions, loadLastWeekResult, resolveWalletKnown } from '../lib/safeToSpendInputs';
-import { fetchCommitmentSources, loadCommitmentInventory } from '../lib/commitmentInventory';
+import { CommitmentSourcesReadError, fetchCommitmentSources, isUnresolvedCommitmentError, loadCommitmentInventory } from '../lib/commitmentInventory';
+import { clearBillsUnresolved, getBillsUnresolvedAt, recordBillsUnresolved, snapshotPredatesBillsUnresolved } from '../lib/billsUnresolvedMarker';
 import { loadActiveSpendPlans } from '../lib/spendPlansLoader';
 import {
     buildPlanState,
@@ -179,13 +180,20 @@ export type PlanDetail = Omit<PlanState, 'rows' | 'activeComeback' | 'yesterdayB
 
 /**
  * A cached snapshot restored after a failed refresh is only "current" if this device
- * has not changed a plan since it was computed. Otherwise it is applied heroStale
- * ("Allowance unavailable"; a pull to refresh or the next refetch recovers): showing an
- * allowance that ignores the plan the user just saved, as if it were current, is worse
- * than showing none. No plan change on this device (no marker) returns it untouched.
+ * has not changed a plan since it was computed, and no refresh has since found required
+ * bills it could not read or convert (`billsUnresolvedAt`, lib/billsUnresolvedMarker).
+ * Otherwise it is applied heroStale ("Allowance unavailable"; a pull to refresh or the
+ * next refetch recovers): showing an allowance that ignores the plan the user just saved,
+ * or a bill it never reserved, as if it were current, is worse than showing none. With
+ * neither marker it is returned untouched.
  */
-async function flagIfPlansChangedSince(cached: DashboardData, userId: string | null | undefined): Promise<DashboardData> {
+async function flagIfAllowanceOutdated(
+    cached: DashboardData,
+    userId: string | null | undefined,
+    billsUnresolvedAt: number | null,
+): Promise<DashboardData> {
     if (cached.heroStale) return cached;
+    if (snapshotPredatesBillsUnresolved(cached.computedAt, billsUnresolvedAt)) return { ...cached, heroStale: true };
     return (await snapshotPredatesPlanChange(userId, cached.computedAt)) ? { ...cached, heroStale: true } : cached;
 }
 
@@ -446,6 +454,20 @@ export function useDashboardData() {
      * was overwritten by a 1:1 blend and corrected a render later.
      */
     const lastExactBankNetRef = useRef<number | null>(null);
+    /**
+     * The last pass for this user failed because required bills could not be read or
+     * converted (lib/commitmentInventory isUnresolvedCommitmentError), at `at`. Every
+     * snapshot computed before then is applied heroStale, whichever path restores or
+     * keeps it. Mirrored to lib/billsUnresolvedMarker for the next launch; only a
+     * successful pass (every bill resolved) clears it.
+     */
+    const billsUnresolvedRef = useRef<{ userId: string; at: number } | null>(null);
+    const billsUnresolvedAtFor = useCallback(async (userId: string | null | undefined): Promise<number | null> => {
+        if (!userId) return null;
+        const inMemory = billsUnresolvedRef.current;
+        if (inMemory?.userId === userId) return inMemory.at;
+        return getBillsUnresolvedAt(userId);
+    }, []);
 
     const replaceBaseSnapshot = useCallback((
         next: DashboardData,
@@ -500,7 +522,9 @@ export function useDashboardData() {
      *    would report "nothing to flag" exactly when the data is oldest.
      *  - this device changed a plan AFTER the snapshot was computed (lib/planChangedMarker,
      *    compared with its computedAt): the snapshot ignores the plan the user just saved,
-     *    same day, no error. The same rule the restored cache gets (flagIfPlansChangedSince).
+     *    same day, no error. The same rule the restored cache gets (flagIfAllowanceOutdated).
+     *  - a refresh since it was computed found required bills it could not read or convert
+     *    (billsUnresolvedRef): the snapshot reserves nothing for them (review R2).
      * Any successful pass replaces the snapshot with an unflagged one.
      */
     const markHeroStaleIfNewDay = useCallback(async () => {
@@ -509,6 +533,7 @@ export function useDashboardData() {
         const userId = currentUserIdRef.current;
         const lastGood = lastFetchedAtRef.current;
         let stale = lastGood != null && !isSameLocalDay(lastGood, Date.now());
+        if (!stale) stale = snapshotPredatesBillsUnresolved(base.computedAt, await billsUnresolvedAtFor(userId));
         if (!stale) stale = await snapshotPredatesPlanChange(userId, base.computedAt);
         // Re-read after the await: a pass that landed meanwhile replaced the base (and is current),
         // and a different account must never inherit the flag.
@@ -516,7 +541,7 @@ export function useDashboardData() {
         baseDataRef.current = { ...base, heroStale: true };
         overlayGenerationRef.current += 1;
         await applyLatestBaseOverlay();
-    }, [applyLatestBaseOverlay]);
+    }, [applyLatestBaseOverlay, billsUnresolvedAtFor]);
 
     useEffect(() => {
         overlayMountedRef.current = true;
@@ -563,7 +588,7 @@ export function useDashboardData() {
             void getCachedDashboardData(guardUserId).then(async (cached) => {
                 if (fetchSettled || !isCurrent()) return;
                 if (cached && guardUserId && currentUserIdRef.current === guardUserId) {
-                    const restored = await flagIfPlansChangedSince(cached, guardUserId);
+                    const restored = await flagIfAllowanceOutdated(cached, guardUserId, await billsUnresolvedAtFor(guardUserId));
                     if (fetchSettled || !isCurrent() || currentUserIdRef.current !== guardUserId) return;
                     replaceBaseSnapshot(restored);
                     await applyLatestBaseOverlay();
@@ -784,7 +809,9 @@ export function useDashboardData() {
             if (!profile) throw new Error('profile fetch failed');
             if (txError) throw txError;
             if (potsError) throw potsError;
-            if (subsError) throw subsError;
+            // A failed bills read is a bill the figure cannot cover: tagged, so a restored or
+            // kept snapshot is applied heroStale (isUnresolvedCommitmentError, review R2).
+            if (subsError) throw new CommitmentSourcesReadError('subscriptions', subsError.message);
             if (bankError) throw bankError;
 
             type BankRowLite = {
@@ -1560,6 +1587,10 @@ export function useDashboardData() {
             // re-apply never double-counts pending rows. isCurrent() drops the
             // reply from a pass that already timed out and was superseded.
             if (currentUserIdRef.current !== user.id || !isCurrent()) return;
+            // Every required bill resolved (loadCommitmentInventory throws otherwise): the
+            // normal allowance is back, and an earlier unresolved-bills failure no longer applies.
+            if (billsUnresolvedRef.current?.userId === user.id) billsUnresolvedRef.current = null;
+            void clearBillsUnresolved(user.id);
             cacheDashboardData(dashboardPayload, user.id).catch(() => {});
             // What the toast after a logged expense checks before reading the plan state (in memory, per user).
             rememberHomeAllowance({
@@ -1606,6 +1637,14 @@ export function useDashboardData() {
 
             if (fetchUserId && currentUserIdRef.current !== fetchUserId) return;
             if (!isCurrent()) return;
+            // Required bills could not be read or converted (review R2). Recorded BEFORE any
+            // restore, so the cache below, the snapshot already on screen and every later
+            // guard/timeout path apply heroStale to any figure computed before now.
+            if (fetchUserId && isUnresolvedCommitmentError(err)) {
+                const at = Date.now();
+                billsUnresolvedRef.current = { userId: fetchUserId, at };
+                void recordBillsUnresolved(fetchUserId, at);
+            }
             // On network failure, try to load cached data
             // Only THIS account's own snapshot comes back: the cache records its owner, so a
             // previous user's dashboard is never restored for the next one on a shared phone.
@@ -1613,9 +1652,10 @@ export function useDashboardData() {
             const cached = await getCachedDashboardData(restoreUserId);
             if (!isCurrent()) return;
             if (cached && restoreUserId && currentUserIdRef.current === restoreUserId) {
-                // A plan saved on this device after the cache was computed makes it stale for the
-                // allowance: apply it heroStale instead of as current (see flagIfPlansChangedSince).
-                const restored = await flagIfPlansChangedSince(cached, restoreUserId);
+                // A plan saved on this device, or a refresh that found unresolved bills, after the
+                // cache was computed makes it stale for the allowance: apply it heroStale instead of
+                // as current (see flagIfAllowanceOutdated). The rest of the dashboard still shows.
+                const restored = await flagIfAllowanceOutdated(cached, restoreUserId, await billsUnresolvedAtFor(restoreUserId));
                 if (!isCurrent() || currentUserIdRef.current !== restoreUserId) return;
                 replaceBaseSnapshot(restored);
                 await applyLatestBaseOverlay();
@@ -1633,7 +1673,7 @@ export function useDashboardData() {
             // wedged the RefreshControl).
             if (reason === 'initial' && isCurrent()) setLoading(false);
         }
-    }, [applyLatestBaseOverlay, markHeroStaleIfNewDay, replaceBaseSnapshot]);
+    }, [applyLatestBaseOverlay, billsUnresolvedAtFor, markHeroStaleIfNewDay, replaceBaseSnapshot]);
 
     /**
      * Serialised entry point for every dashboard refetch.

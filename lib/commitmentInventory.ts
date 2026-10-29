@@ -563,6 +563,24 @@ export class CommitmentInventoryIncompleteError extends Error {
     }
 }
 
+/** A required bill table could not be read (fetchCommitmentSources, or the dashboard's
+ *  subscriptions read). Like an unconvertible bill, the figure cannot cover it. */
+export class CommitmentSourcesReadError extends Error {
+    readonly table: string;
+    constructor(table: string, message: string | undefined) {
+        super(`commitment inventory ${table} read failed: ${message ?? 'unknown error'}`);
+        this.name = 'CommitmentSourcesReadError';
+        this.table = table;
+    }
+}
+
+/** True when a failure means the required bills are unresolved (unreadable or
+ *  unconvertible), as opposed to the rest of a refresh failing. A snapshot computed
+ *  before such a failure cannot be shown as the current allowance (review R2). */
+export function isUnresolvedCommitmentError(err: unknown): boolean {
+    return err instanceof CommitmentInventoryIncompleteError || err instanceof CommitmentSourcesReadError;
+}
+
 /**
  * The one incomplete-data policy (review R2): throws CommitmentInventoryIncompleteError
  * when any required bill — an inventory row, or a subscription the caller converts —
@@ -603,7 +621,7 @@ export async function fetchCommitmentSources(client: ClientLike, userId: string)
         client.from('planned_cashflows').select('*').eq('user_id', userId),
     ]);
     const read = <T,>(res: { data?: unknown; error?: { code?: string; message?: string } | null }, table: string): T[] => {
-        if (res.error && !isMissingTable(res.error)) throw new Error(`commitment inventory ${table} read failed: ${res.error.message}`);
+        if (res.error && !isMissingTable(res.error)) throw new CommitmentSourcesReadError(table, res.error.message);
         return ((res.error ? [] : res.data) ?? []) as T[];
     };
     return {
