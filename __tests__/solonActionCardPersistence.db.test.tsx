@@ -238,11 +238,11 @@ async function resetAccount(id: string, email: string) {
 const LUNCH: ActionProposal = { kind: 'log_transaction', amount: 12, description: 'Lunch', category: 'Food', type: 'expense', date: null } as ActionProposal;
 const GOAL: ActionProposal = { kind: 'create_goal', name: 'Jacket', target_amount: 180, target_date: null } as ActionProposal;
 
-function renderCard(proposal: ActionProposal, ref: string, opts: { userId?: string; currencyCode?: string } = {}) {
+function renderCard(proposal: ActionProposal, ref: string, opts: { userId?: string; currencyCode?: string; proposedAt?: string } = {}) {
     const onCompleted = jest.fn();
     const onDismiss = jest.fn();
     const utils = render(
-        <ActionProposalCard proposal={proposal} userId={opts.userId ?? USER} proposalRef={ref} currencyCode={opts.currencyCode ?? 'GBP'} goals={[]} onCompleted={onCompleted} onDismiss={onDismiss} />,
+        <ActionProposalCard proposal={proposal} userId={opts.userId ?? USER} proposalRef={ref} currencyCode={opts.currencyCode ?? 'GBP'} goals={[]} onCompleted={onCompleted} onDismiss={onDismiss} proposedAt={opts.proposedAt} />,
     );
     return { ...utils, onCompleted, onDismiss };
 }
@@ -295,6 +295,16 @@ suite('Solon action cards write to a real database', () => {
         expect(await txns()).toEqual([{ amount: -12, merchant: 'Lunch', category: 'Food', type: 'expense', external_id: 'local:solon-db-1' }]);
         expect(await wallet()).toBe(88);
         expect(onCompleted).toHaveBeenCalledTimes(1);
+    });
+
+    it('a card confirmed days after its reply records the row at the reply time, not the tap (review follow-up 29 Oct)', async () => {
+        const proposedAt = new Date(Date.now() - 3 * 86_400_000).toISOString();
+        const { getByLabelText, getByText } = renderCard(LUNCH, 'solon-db-late', { proposedAt });
+        fireEvent.press(getByLabelText('Confirm'));
+        await waitFor(() => expect(getByText('Logged to your spending.')).toBeTruthy());
+        const [row] = await db("select created_at from transactions where user_id = $1 and external_id = 'local:solon-db-late'", [USER]);
+        expect(new Date(row.created_at as string).toISOString()).toBe(proposedAt);
+        expect(await wallet()).toBe(88);
     });
 
     it('a double tap commits one row', async () => {

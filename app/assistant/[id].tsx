@@ -5094,6 +5094,7 @@ export default function Chat() {
                         currencyCode={context?.currencyCode ?? userCurrencyCode}
                         goals={goalRefs}
                         verifyReceipt={item.restoredCard === true}
+                        proposedAt={item.created_at}
                         onCompleted={() => { void fetchContext(); }}
                     />
                 )}

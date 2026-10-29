@@ -167,6 +167,7 @@ jest.mock('../lib/planDayCard', () => ({
     loadPlanDayCheck: (...a: unknown[]) => mockLoadPlanDayCheck(...a),
 }));
 
+import { EXPIRED_CARD_TEXT } from '../lib/proposalTiming';
 import ActionProposalCard from '../components/chat/ActionProposalCard';
 import type { ActionProposal } from '../lib/api/geminiWrapper';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -1254,7 +1255,8 @@ describe('ActionProposalCard — plan_day', () => {
 
         fireEvent.press(ui.getByLabelText('Plan it'));
 
-        await waitFor(() => expect(ui.getByText('Plans only cover the days until payday.')).toBeTruthy());
+        // The day has passed: the card says it expired (never moves the plan onto today).
+        await waitFor(() => expect(ui.getByText(EXPIRED_CARD_TEXT)).toBeTruthy());
         expect(mockPlanBigDay).not.toHaveBeenCalled();
         expect(ui.queryByLabelText('Plan it')).toBeNull();
     });
@@ -1309,8 +1311,17 @@ describe('ActionProposalCard — plan_day', () => {
             expect(ui.queryByLabelText('Plan it')).toBeNull();
         });
 
+        it('a day that has passed: the card says it expired, and offers nothing to tap', async () => {
+            const ui = setup(proposal({ date: dayKey(-1) }));
+
+            expect(await ui.findByText(EXPIRED_CARD_TEXT)).toBeTruthy();
+            expect(ui.queryByLabelText('Plan it')).toBeNull();
+            expect(ui.queryByLabelText('Change amount')).toBeNull();
+            expect(ui.queryByText('Plans only cover the days until payday.')).toBeNull();
+            expect(mockPlanBigDay).not.toHaveBeenCalled();
+        });
+
         it.each([
-            ['a day that has passed', -1],
             ['payday itself', 14],
             ['a day after payday', 20],
         ])('%s', async (_label, offset) => {

@@ -83,6 +83,7 @@ import { dismissMemorySuggestion, emitMemoriesChanged, noteRecordForMessage, sav
 import { PLAN_WRITE_STALE } from '../../lib/spendPlans';
 
 import { goalContributionRequestId, proposalReceiptState } from '../../lib/solonCardPersistence';
+import { EXPIRED_CARD_TEXT, isProposalExpired, logTimestampFor } from '../../lib/proposalTiming';
 
 /** Minimal goal shape the card needs to resolve a name to a row. */
 export interface ProposalGoalRef {
@@ -117,6 +118,12 @@ interface ActionProposalCardProps {
      * it already happened, even if this device never saw the confirm.
      */
     verifyReceipt?: boolean;
+    /**
+     * When the reply carrying this card was written (the chat row's created_at).
+     * A log is dated then, not at the tap; a stale contribution or a plan for a
+     * past day expires instead of applying (lib/proposalTiming.ts).
+     */
+    proposedAt?: string | null;
 }
 
 type Status =
@@ -150,8 +157,11 @@ export function shortDate(ymd: string): string {
 /** Case/whitespace-insensitive exact match — "japan trip" must find "Japan Trip". */
 const normalizeName = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 
-/** One row to log, with the reference its idempotency key is derived from. */
-export type LogRequest = ProposedLogItem & { reference: string };
+/**
+ * One row to log, with the reference its idempotency key is derived from, and
+ * the time it is recorded at (default: now).
+ */
+export type LogRequest = ProposedLogItem & { reference: string; createdAt?: string };
 
 /**
  * Log rows through log_manual_transaction: the insert and the wallet move in
@@ -199,7 +209,7 @@ export async function logProposedItems(opts: {
                 p_merchant: item.description,
                 p_category: item.category,
                 p_type: item.type,
-                p_created_at: new Date().toISOString(),
+                p_created_at: item.createdAt ?? new Date().toISOString(),
                 p_external_id: txnExternalIdForLocalId(item.reference),
             });
             const row = (Array.isArray(data) ? data[0] : data) as { transaction_id?: string; inserted?: boolean } | null;
@@ -373,6 +383,7 @@ function MoneyActionProposalCard({
     onCompleted,
     onDismiss,
     verifyReceipt,
+    proposedAt,
 }: Omit<ActionProposalCardProps, 'proposal'> & { proposal: Exclude<ActionProposal, { kind: 'shopping_list' }> }) {
     // A card confirmed before (this row remounted: a conversation switch or a
     // far scroll) opens as done, never with a live Confirm to tap again.
@@ -453,6 +464,7 @@ function MoneyActionProposalCard({
     // message or from the screen's earlier context.
     const isPlanDay = proposal.kind === 'plan_day';
     const planIsDone = status.state === 'done';
+
     const [planCheck, setPlanCheck] = useState<PlanDayCheck | null>(null);
     const [planLoadFailed, setPlanLoadFailed] = useState(false);
     const [planLoadNonce, setPlanLoadNonce] = useState(0);
@@ -471,14 +483,23 @@ function MoneyActionProposalCard({
         [proposal, planCheck],
     );
     const planReady: PlanDayReady | null = planView?.kind === 'ready' ? planView : null;
+    // Read at render, so a card left open past midnight expires on the next render;
+    // the confirm checks again at the tap. A plan's day is judged on the plan engine's
+    // own clock (the loaded check), the same clock planDayView prices it on.
+    const expired = status.state !== 'done' && isProposalExpired(proposal, {
+        proposedAt,
+        now: isPlanDay ? planCheck?.now : undefined,
+    }) && (!isPlanDay || planCheck != null);
 
     const runLog = useCallback(async (): Promise<Status> => {
         if (proposal.kind !== 'log_transaction' && proposal.kind !== 'log_transactions') return { state: 'idle' };
         // A single log keeps the key it always had (the message id); each row
         // of a multi-log gets its own, so a retry finishes only what is missing.
+        // Dated when they told Stash about it (the reply's time), never at the tap.
+        const createdAt = logTimestampFor(proposedAt);
         const items: LogRequest[] = proposal.kind === 'log_transaction'
-            ? [{ amount: proposal.amount, type: proposal.type, description: proposal.description, category: proposal.category, reference: proposalRef }]
-            : proposal.items.map((item, i) => ({ ...item, reference: `${proposalRef}:${i}` }));
+            ? [{ amount: proposal.amount, type: proposal.type, description: proposal.description, category: proposal.category, reference: proposalRef, createdAt }]
+            : proposal.items.map((item, i) => ({ ...item, reference: `${proposalRef}:${i}`, createdAt }));
         // Analytics: the tap is the journey; a "Try again" tap is its next save try.
         const held = logJourneyRef.current;
         const journey = held && held.ref === proposalRef && !held.journey.isEnded()
@@ -504,7 +525,7 @@ function MoneyActionProposalCard({
                 '{total}': String(items.length),
             }),
         };
-    }, [proposal, userId, proposalRef, currencyCode]);
+    }, [proposal, userId, proposalRef, currencyCode, proposedAt]);
 
     const runPlanAction = useCallback(async (): Promise<Status> => {
         if (proposal.kind !== 'create_pot' && proposal.kind !== 'create_goal' && proposal.kind !== 'update_budget' && proposal.kind !== 'add_planned_bill') return { state: 'idle' };
@@ -675,6 +696,9 @@ function MoneyActionProposalCard({
     const handleConfirm = useCallback(async () => {
         if (inFlightRef.current) return;
         if (status.state === 'working' || status.state === 'done') return;
+        // Checked again at the tap: the day may have turned since the card drew. (A plan's
+        // day is checked again in runPlanDay against the fresh engine read.)
+        if (proposal.kind !== 'plan_day' && isProposalExpired(proposal, { proposedAt })) return;
         inFlightRef.current = true;
         setStatus({ state: 'working' });
         let next: Status;
@@ -709,7 +733,7 @@ function MoneyActionProposalCard({
             noteReturnAction(userId, 'action_approved');
             onCompleted?.();
         }
-    }, [status.state, appliedKey, userId, proposal.kind, runLog, runPlanAction, runContributeToGoal, runSetCategoryBudget, runDeleteTransaction, runEditTransaction, runPlanDay, onCompleted]);
+    }, [status.state, appliedKey, userId, proposal.kind, runLog, runPlanAction, runContributeToGoal, runSetCategoryBudget, runDeleteTransaction, runEditTransaction, runPlanDay, onCompleted, proposal, proposedAt]);
 
     const memoryId = (proposal.kind === 'create_goal' || proposal.kind === 'add_planned_bill') ? proposal.memory_id : undefined;
     const handleDismiss = useCallback(() => {
@@ -844,7 +868,7 @@ function MoneyActionProposalCard({
                 </>
             )}
 
-            {proposal.kind === 'plan_day' && (
+            {proposal.kind === 'plan_day' && !expired && (
                 planReady ? (
                     <>
                         {/* Never a refusal: the plan is written as asked. Past the comfortable room the
@@ -891,6 +915,8 @@ function MoneyActionProposalCard({
                         {status.alreadyRecorded ? translateUiString('Already in Stash') : doneLabel}
                     </Text>
                 </View>
+            ) : expired ? (
+                <Text style={styles.noticeText}>{translateUiString(EXPIRED_CARD_TEXT)}</Text>
             ) : unresolvedGoal ? (
                 <Text style={styles.errorText}>{translateUiString("I couldn't find that goal.")}</Text>
             ) : (
