@@ -1,0 +1,2270 @@
+[
+ {
+  "name": "notyet",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 62.280084,
+  "guard": 53.611416,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "notyet",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 46.215,
+  "guard": 35.096208,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "spaces",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 40.122792,
+  "guard": 37.934584,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "notyet",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 39.394292,
+  "guard": 32.748417,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "notyet",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 34.287125,
+  "guard": 27.151209,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "digits",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 31.355459,
+  "guard": 0.707916,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "notyet",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 30.30875,
+  "guard": 23.7135,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "notyet",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 29.570917,
+  "guard": 22.750458,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "notyet",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 27.547917,
+  "guard": 21.163792,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "notyet",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 25.483666,
+  "guard": 18.569875,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "notyet",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 23.702541,
+  "guard": 17.02575,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "spaces",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 17.549167,
+  "guard": 12.542083,
+  "path": "normal",
+  "len": 30009
+ },
+ {
+  "name": "spaces",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 16.619958,
+  "guard": 14.494,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "digits",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 11.983792,
+  "guard": 0.07725,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "de",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 9.227833,
+  "guard": 4.042375,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "emoji",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 9.173209,
+  "guard": 2.027333,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "de",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 9.021333,
+  "guard": 4.263958,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "de",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 8.698958,
+  "guard": 3.605208,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "de",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 8.572041,
+  "guard": 3.649083,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "de",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 8.533458,
+  "guard": 3.54875,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "de",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 8.499333,
+  "guard": 3.442375,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "de",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 8.495958,
+  "guard": 3.536458,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "de",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 8.422167,
+  "guard": 3.494084,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "de",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 8.224125,
+  "guard": 3.606208,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "spaces",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 8.112,
+  "guard": 3.435583,
+  "path": "normal",
+  "len": 30009
+ },
+ {
+  "name": "spaces",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 6.601,
+  "guard": 1.909583,
+  "path": "normal",
+  "len": 30009
+ },
+ {
+  "name": "zwj",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 5.993125,
+  "guard": 0.574167,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "zwsp",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 5.971,
+  "guard": 0.965333,
+  "path": "normal",
+  "len": 30012
+ },
+ {
+  "name": "zwj",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 5.904125,
+  "guard": 0.585292,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "zwj",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 5.885,
+  "guard": 0.577834,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "digits",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 5.83975,
+  "guard": 0.096833,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "zwj",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 5.722,
+  "guard": 0.613333,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "zwj",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 5.551417,
+  "guard": 0.614333,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "zwj",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 5.328333,
+  "guard": 0.615875,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "zwsp",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 5.234916,
+  "guard": 0.807417,
+  "path": "normal",
+  "len": 30012
+ },
+ {
+  "name": "zwsp",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 5.222042,
+  "guard": 0.672542,
+  "path": "normal",
+  "len": 30012
+ },
+ {
+  "name": "zwj",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 5.198834,
+  "guard": 0.58325,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "zwj",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 5.191708,
+  "guard": 0.607292,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "zwsp",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 5.183541,
+  "guard": 0.630708,
+  "path": "normal",
+  "len": 30012
+ },
+ {
+  "name": "zwj",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 5.15125,
+  "guard": 0.550291,
+  "path": "normal",
+  "len": 30000
+ },
+ {
+  "name": "spaces",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 5.138959,
+  "guard": 0.56525,
+  "path": "normal",
+  "len": 30009
+ },
+ {
+  "name": "zwsp",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 5.094541,
+  "guard": 0.6405,
+  "path": "normal",
+  "len": 30012
+ },
+ {
+  "name": "zwsp",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 4.99475,
+  "guard": 0.739625,
+  "path": "normal",
+  "len": 30012
+ },
+ {
+  "name": "emoji",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 4.970375,
+  "guard": 1.797292,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "spaces",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 4.737666,
+  "guard": 0.0605,
+  "path": "normal",
+  "len": 30009
+ },
+ {
+  "name": "spaces",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 4.534333,
+  "guard": 0.132458,
+  "path": "normal",
+  "len": 30009
+ },
+ {
+  "name": "emoji",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 4.459083,
+  "guard": 2.237916,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "digits",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 4.34525,
+  "guard": 0.078459,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "emoji",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 4.225583,
+  "guard": 1.974417,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "word",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 4.223875,
+  "guard": 0.070042,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "word",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 4.221833,
+  "guard": 0.089916,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "word",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 4.198459,
+  "guard": 0.067625,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "emojiSkin",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 4.175375,
+  "guard": 1.568709,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "word",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 4.167709,
+  "guard": 0.058541,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "emoji",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 4.147125,
+  "guard": 1.91275,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "word",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 4.11475,
+  "guard": 0.075292,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "word",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 4.044625,
+  "guard": 0.065833,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "emoji",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 4.001917,
+  "guard": 1.808917,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "digits",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 3.9605,
+  "guard": 0.123875,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "emoji",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 3.943792,
+  "guard": 1.782959,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "emojiSkin",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 3.925416,
+  "guard": 1.892333,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "word",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 3.919125,
+  "guard": 0.059959,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "digits",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 3.914708,
+  "guard": 0.083166,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "word",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 3.893916,
+  "guard": 0.060542,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "emoji",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 3.885042,
+  "guard": 1.87925,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "emoji",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 3.827125,
+  "guard": 1.751375,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "spaces",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 3.810459,
+  "guard": 1.522208,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "emojiSkin",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 3.799916,
+  "guard": 1.796625,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "word",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 3.79275,
+  "guard": 0.06025,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "digits",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 3.768792,
+  "guard": 0.078833,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "emojiSkin",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 3.7295,
+  "guard": 1.59225,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "emojiSkin",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 3.725042,
+  "guard": 1.395125,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "emojiSkin",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 3.6985,
+  "guard": 1.443041,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "digits",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 3.668708,
+  "guard": 0.076792,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "emojiSkin",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 3.615208,
+  "guard": 1.38925,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "poundDigits",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 3.485667,
+  "guard": 0.068958,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "emojiSkin",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 3.48425,
+  "guard": 1.407333,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "emojiSkin",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 3.473292,
+  "guard": 1.427833,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "poundDigits",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 3.465667,
+  "guard": 0.067792,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "poundDigits",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 3.464834,
+  "guard": 0.081,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "digits",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 3.403416,
+  "guard": 0.060542,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "zwsp",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 3.323875,
+  "guard": 1.076167,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "poundDigits",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 3.286583,
+  "guard": 0.054458,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "ord",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 3.25275,
+  "guard": 0.058667,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "pound",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 3.250375,
+  "guard": 0.070375,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "date",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 3.250334,
+  "guard": 0.079583,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "poundDigits",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 3.19275,
+  "guard": 0.054333,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "poundDigits",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 3.187,
+  "guard": 0.0575,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "poundDigits",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 3.149333,
+  "guard": 0.055375,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "if_",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 3.12225,
+  "guard": 0.068875,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "poundDigits",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 3.110666,
+  "guard": 0.053375,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "ord",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 3.100958,
+  "guard": 0.118208,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "mixed",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 3.094,
+  "guard": 0.071667,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "mixed",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 3.08575,
+  "guard": 0.078791,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "if_",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 3.084584,
+  "guard": 0.07,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "poundDigits",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 3.075958,
+  "guard": 0.054084,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "save",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 3.058292,
+  "guard": 0.071583,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "ord",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 3.049291,
+  "guard": 0.064417,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "mixed",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 3.048959,
+  "guard": 0.080792,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "save",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 3.036541,
+  "guard": 0.067958,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "mixed",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 3.030584,
+  "guard": 0.070833,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "yes",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 3.010458,
+  "guard": 0.084042,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "save",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 3.008083,
+  "guard": 0.058,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "ord",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 3.001417,
+  "guard": 0.059084,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "if_",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.997208,
+  "guard": 0.0865,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "mixed",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.986459,
+  "guard": 0.078667,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "mixed",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.986042,
+  "guard": 0.080708,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "if_",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.974667,
+  "guard": 0.05775,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "ord",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.966,
+  "guard": 0.059667,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "save",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.963541,
+  "guard": 0.060583,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "digitSpace",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.955041,
+  "guard": 0.07875,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "ord",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.948375,
+  "guard": 0.057334,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "pound",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.941667,
+  "guard": 0.085167,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "save",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.936708,
+  "guard": 0.0665,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "digitDot",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.927291,
+  "guard": 0.085333,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "ord",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.905667,
+  "guard": 0.056041,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "if_",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.899042,
+  "guard": 0.05875,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "range",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.897708,
+  "guard": 0.102125,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "date",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.88725,
+  "guard": 0.061417,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "range",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.885041,
+  "guard": 0.140542,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "if_",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.883042,
+  "guard": 0.060625,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "date",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.880208,
+  "guard": 0.05875,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "digitSpace",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.876209,
+  "guard": 0.131292,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "mixed",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.87325,
+  "guard": 0.068375,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "save",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.871917,
+  "guard": 0.069708,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "pound",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.862416,
+  "guard": 0.085875,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "ord",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.862042,
+  "guard": 0.057708,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "ord",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.858625,
+  "guard": 0.056875,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "save",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.857625,
+  "guard": 0.064166,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "yes",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.857584,
+  "guard": 0.05875,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "date",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.849459,
+  "guard": 0.064333,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "zwsp",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.837,
+  "guard": 0.634667,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "save",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.833875,
+  "guard": 0.067875,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "pound",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.833291,
+  "guard": 0.085333,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "date",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.822083,
+  "guard": 0.058334,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "quote",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.816416,
+  "guard": 0.06175,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "date",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.806041,
+  "guard": 0.072459,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "mixed",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.804833,
+  "guard": 0.06825,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "mixed",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.796417,
+  "guard": 0.067583,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "save",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.795333,
+  "guard": 0.063583,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "if_",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.794709,
+  "guard": 0.059042,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "if_",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.781666,
+  "guard": 0.069708,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "range",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.77575,
+  "guard": 0.114958,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "if_",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.7745,
+  "guard": 0.05875,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "yes",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.762542,
+  "guard": 0.061208,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "quote",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.761125,
+  "guard": 0.076791,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "quote",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.754541,
+  "guard": 0.062291,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "yes",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.745667,
+  "guard": 0.058,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "tr",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.744833,
+  "guard": 0.067667,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "digitComma",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.7385,
+  "guard": 0.075084,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "tr",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.735958,
+  "guard": 0.074166,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "digitDot",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.733417,
+  "guard": 0.076667,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "range",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.726667,
+  "guard": 0.118167,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "digitSpace",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.711833,
+  "guard": 0.077708,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "tr",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.709834,
+  "guard": 0.057667,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "date",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.709083,
+  "guard": 0.063709,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "digitDot",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.707541,
+  "guard": 0.065833,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "yes",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.707458,
+  "guard": 0.056875,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "tr",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.706125,
+  "guard": 0.079541,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "digitDot",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.703167,
+  "guard": 0.073917,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "digitComma",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.696875,
+  "guard": 0.055583,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "noSpaceDigits",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.69325,
+  "guard": 0.078417,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "noSpaceDigits",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.69125,
+  "guard": 0.064,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "range",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.689667,
+  "guard": 0.119292,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "noSpaceDigits",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.686083,
+  "guard": 0.065541,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "zwsp",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.684125,
+  "guard": 0.7365,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "quote",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.68275,
+  "guard": 0.055209,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "ar",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.674625,
+  "guard": 0.137416,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "date",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.671291,
+  "guard": 0.055958,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "tr",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.663959,
+  "guard": 0.066041,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "yes",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.663125,
+  "guard": 0.0555,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "digitDot",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.657041,
+  "guard": 0.066458,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "noSpaceDigits",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.652959,
+  "guard": 0.064208,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "yes",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.650042,
+  "guard": 0.055375,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "yes",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.64025,
+  "guard": 0.055041,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "yes",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.6395,
+  "guard": 0.056666,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "date",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.634083,
+  "guard": 0.062625,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "ar",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.619625,
+  "guard": 0.115542,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "noSpaceDigits",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.61875,
+  "guard": 0.081417,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "digitDot",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.615041,
+  "guard": 0.064334,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "quote",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.614666,
+  "guard": 0.0615,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "quote",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.610833,
+  "guard": 0.056958,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "digitSpace",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.6025,
+  "guard": 0.068375,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "tr",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.597625,
+  "guard": 0.064667,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "digitComma",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.596625,
+  "guard": 0.054917,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "noSpaceDigits",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.5965,
+  "guard": 0.057042,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "digitSpace",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.588875,
+  "guard": 0.061625,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "tr",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.577875,
+  "guard": 0.063875,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "range",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.561917,
+  "guard": 0.103125,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "quote",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.56175,
+  "guard": 0.055417,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "range",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.557167,
+  "guard": 0.103041,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "digitDot",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.552208,
+  "guard": 0.074958,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "pound",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.549292,
+  "guard": 0.082209,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "digitSpace",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.546459,
+  "guard": 0.065708,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "digitComma",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.542167,
+  "guard": 0.05325,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "range",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.542084,
+  "guard": 0.105959,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "quote",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.541833,
+  "guard": 0.055459,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "quote",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.53675,
+  "guard": 0.056667,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "digitSpace",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.5345,
+  "guard": 0.061792,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "noSpaceDigits",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.528541,
+  "guard": 0.057333,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "digitDot",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.518958,
+  "guard": 0.065792,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "percent",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.508792,
+  "guard": 0.078959,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "digitDot",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.505792,
+  "guard": 0.064167,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "digitComma",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.499125,
+  "guard": 0.056083,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "range",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.497875,
+  "guard": 0.105417,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "dash",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.495167,
+  "guard": 0.209583,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "ar",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.494834,
+  "guard": 0.11325,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "digitSpace",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.481583,
+  "guard": 0.057334,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "pound",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.4755,
+  "guard": 0.064375,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "pound",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.47275,
+  "guard": 0.072459,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "digitComma",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.4725,
+  "guard": 0.053459,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "tr",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.462167,
+  "guard": 0.054625,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "digitSpace",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.457666,
+  "guard": 0.05975,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "ar",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.447625,
+  "guard": 0.118,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "digitComma",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.444833,
+  "guard": 0.0545,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "noSpaceDigits",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.442333,
+  "guard": 0.054291,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "dash",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.441042,
+  "guard": 0.134917,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "noSpaceDigits",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.439708,
+  "guard": 0.053875,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "digitComma",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.431791,
+  "guard": 0.054208,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "digitComma",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.428708,
+  "guard": 0.053958,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "tr",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.41675,
+  "guard": 0.064834,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "percent",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.407666,
+  "guard": 0.072083,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "percent",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.40525,
+  "guard": 0.073917,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "percent",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.371833,
+  "guard": 0.063458,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "percent",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.367208,
+  "guard": 0.064417,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "pound",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.363958,
+  "guard": 0.062083,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "ar",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.338,
+  "guard": 0.113458,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "percent",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.329917,
+  "guard": 0.063125,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "ar",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.306,
+  "guard": 0.113083,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "ar",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.3025,
+  "guard": 0.110083,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "percent",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.268666,
+  "guard": 0.060125,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "dash",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.223667,
+  "guard": 0.108625,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "ar",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.220292,
+  "guard": 0.111,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "bang",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.198208,
+  "guard": 0.079875,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "pound",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 2.192042,
+  "guard": 0.059792,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "percent",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.191792,
+  "guard": 0.058459,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "percent",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.179,
+  "guard": 0.057833,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "bang",
+  "lang": "en",
+  "ask": "a £180 jacke",
+  "total": 2.168958,
+  "guard": 0.08425,
+  "path": "verdict_prose_repair",
+  "len": 140
+ },
+ {
+  "name": "dash",
+  "lang": "ar",
+  "ask": "a £180 jacke",
+  "total": 2.134666,
+  "guard": 0.112333,
+  "path": "verdict_prose_repair",
+  "len": 152
+ },
+ {
+  "name": "ar",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.117375,
+  "guard": 0.108958,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "dash",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 2.09225,
+  "guard": 0.111333,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "dash",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 2.064458,
+  "guard": 0.111,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "dash",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 2.06425,
+  "guard": 0.110541,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "dash",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 2.054917,
+  "guard": 0.120416,
+  "path": "verdict_prose_repair",
+  "len": 26
+ },
+ {
+  "name": "dash",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.053334,
+  "guard": 0.11125,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "bang",
+  "lang": "en",
+  "ask": "a £25 jumper",
+  "total": 2.037375,
+  "guard": 0.082042,
+  "path": "verdict_prose_repair",
+  "len": 105
+ },
+ {
+  "name": "bang",
+  "lang": "de",
+  "ask": "a £180 jacke",
+  "total": 2.003,
+  "guard": 0.087291,
+  "path": "verdict_prose_repair",
+  "len": 162
+ },
+ {
+  "name": "bang",
+  "lang": "de",
+  "ask": "a £25 jumper",
+  "total": 1.94425,
+  "guard": 0.080625,
+  "path": "verdict_prose_repair",
+  "len": 127
+ },
+ {
+  "name": "bang",
+  "lang": "en",
+  "ask": "a jacket?",
+  "total": 1.918333,
+  "guard": 0.079791,
+  "path": "verdict_prose_repair",
+  "len": 30
+ },
+ {
+  "name": "bang",
+  "lang": "de",
+  "ask": "a jacket?",
+  "total": 1.912917,
+  "guard": 0.077458,
+  "path": "verdict_prose_repair",
+  "len": 36
+ },
+ {
+  "name": "bang",
+  "lang": "ar",
+  "ask": "a £25 jumper",
+  "total": 1.882459,
+  "guard": 0.077333,
+  "path": "verdict_prose_repair",
+  "len": 117
+ },
+ {
+  "name": "bang",
+  "lang": "ar",
+  "ask": "a jacket?",
+  "total": 1.87775,
+  "guard": 0.077458,
+  "path": "verdict_prose_repair",
+  "len": 26
+ }
+]

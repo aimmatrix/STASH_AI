@@ -1,3 +1,7 @@
+> **Superseded (29 Oct, later):** an independent review of a733891d found two more correctness issues;
+> see [COMPLETION-2026-10-29-r2.md](COMPLETION-2026-10-29-r2.md) for the current status. This file is
+> kept as written.
+
 # Solon: completion status (29 Oct 2026)
 
 **Status: implementation complete, validation pending.** Everything that can be

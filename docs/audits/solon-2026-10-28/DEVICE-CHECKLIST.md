@@ -95,3 +95,30 @@ is a "not yet").
     Solon cards (new `proposal.solon.v1` capability) and never a "logged" claim.
 23. **Long call, flaky network.** Spoken amounts keep "£" after a failed
     context rebuild; the rebuild retries every 30 s, not every turn.
+
+## Added 29 Oct (review of a733891d)
+
+24. **Partly logged card, next turn.** "Log £4 coffee, £9 lunch and £30 petrol"
+    (three rows). Turn the network off just after tapping Confirm so only part
+    lands (or use a proxy that drops the third request). The card says "Logged
+    N of 3. Try again to finish." Then ask Solon "did that save?": the reply says
+    only part saved and points at the card's Try again; it never says nothing or
+    everything saved, and offers no new card. Tap Try again: exactly three rows
+    in Transactions, none twice.*
+25. **Lost response.** Confirm a log card and kill the app (swipe away) before
+    the spinner ends. Reopen the chat: if the row landed, the card shows done
+    and Solon treats it as saved; if not, the card is back to Confirm.
+26. **Receipts unreadable.** Reopen a chat with an unconfirmed card while
+    offline: the card says "Couldn't check if this was saved." with Check again
+    and Not now (no Confirm). Back online, Check again shows the real state.
+27. **Another device, partial.** Partly log a three-row card on device A; open
+    the chat on device B: the card shows "Logged N of 3" with Try again, and
+    finishing it there adds only the missing row.
+28. **Decision text after a correct lead-in.** On the £180 "not yet", ask "but
+    payday is the 4th, so yes?", "I've got £90 though", and send "👍?". No
+    reply approves, names a figure other than the app's, or keeps a thumbs-up
+    after "Not yet". Ask for something under £60: the cheaper option is kept
+    after the computed "Not yet" without a leading "Yes".*
+29. **Spoken repair.** In a call, repeat item 28's first two asks: what is said
+    matches what the chat shows (one finalized reply), with no leading "Yes"
+    after "Not yet".
