@@ -70,7 +70,7 @@ import {
 } from '../_shared/geminiModel.ts';
 import { ATLAS_RETRY_HEADROOM_MS, ATLAS_STRICT_MIN_MS, atlasCallBudget, atlasCallPolicy, atlasStrictModelOpts, parsesAsJsonObject } from '../_shared/atlasCallPlan.ts';
 import { generateWithModelFallback, type AttemptRun, type GeminiCallResult, type GenAiClient, type ModelCallPolicy } from '../_shared/geminiCall.ts';
-import { jsonTextReply, roastFloorDecision, shouldRetryBlockedRoast, strictReplyWithSalvage } from '../_shared/atlasReplyRetry.ts';
+import { balancedRetryTurn, jsonTextReply, roastFloorDecision, shouldRetryBlockedRoast, strictReplyWithSalvage } from '../_shared/atlasReplyRetry.ts';
 import { GeminiRestClient } from '../_shared/geminiRest.ts';
 import { clientBuildMeta, geminiResponseText, mergeMeta, type AiCallOutcome } from '../_shared/aiTelemetry.ts';
 import { fetchUserSignals, renderWhisperFacts, summarizeSignalsForTelemetry, type UserSignals, type UserSignalsDb } from '../_shared/userSignals.ts';
@@ -1884,6 +1884,13 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 const memoryTurnStartedAt = new Date().toISOString();
                 const memoryLoad: Promise<{ v1: MemoryContext | null; v2: MemoryContextV2 | null }> | null = memoryPayload?.turnRef
                     ? (async () => {
+                        // Solon on Roast me never reads saved memories (isSolonMemoryReadTurn), in
+                        // any prompt this turn builds: the roast, its balanced-voice retry and the
+                        // fallback model. The stored style is only known once the profile read
+                        // settles, so the Solon gate is re-checked with it before any row loads.
+                        if (persona === 'solon' && !isSolonMemoryReadTurn({ ...memoryEligibility, solonCoachIntensity: await getProfileCoachIntensity() })) {
+                            return { v1: null, v2: null };
+                        }
                         const db = authContext.serviceClient as unknown as MemoryDb;
                         const v2 = await loadMemoryContextV2(db, {
                             userId: authContext.user.id,
@@ -2288,7 +2295,8 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 // side effect (free try, salvage) for a second call to repeat.
                 // extraMeta tags this call's ai_calls row.
                 const answerInBalancedVoice = async (extraMeta?: Record<string, unknown>): Promise<string> => {
-                    const balancedRequest = buildAtlasRequest({ ...atlasTurn, coachIntensity: 'balanced' }, { model: atlasModel });
+                    // balancedRetryTurn: the voice changes, the Roast me rule does not (no saved memories).
+                    const balancedRequest = buildAtlasRequest(balancedRetryTurn(atlasTurn), { model: atlasModel });
                     return (await runAtlasModel(
                         atlasStrictModelOpts(balancedRequest),
                         (model) => model.startChat({ history }).sendMessage(userMessage),
