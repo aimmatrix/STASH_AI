@@ -373,6 +373,19 @@ unreadable receipts, another device, decision text after a correct lead-in, spok
   load the schema, deploy the functions to the branch only, build the client, and run the checklist
   with you on the device.
 
+**Status 29 Oct ~12:50 UTC (owner chose the preview branch):** branch `solon-device-check`, ref
+`uwlwxlvszlvlzgbvucqj` (id `8a5c4c20…`), created at US$0.01344/hour; delete it when the checks are
+done. Its automatic migration replay failed as expected (empty schema), so production's schema-only
+dump taken at 12:39 UTC was loaded instead (0 errors) with production's `auth.users` triggers; object
+counts match production exactly (169 tables, 217 policies, 95 triggers, 448 functions, 81 anon table
+grants, RLS on every table). No data, no cron jobs; the triggers that call out read their URL from an
+empty config table, so the branch sends no email or push. The branch starts with copies of every
+production function; the candidate's `gemini-proxy` (v198 on the branch, 66/66 files identical to this
+tree), `tts-stream` (v58) and `whisper-stt` (v55) were deployed to it. Production stayed at 197/57/54.
+Still needed: the owner sets `GEMINI_API_KEY`, `ELEVENLABS_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`
+on the branch (no RevenueCat key: Pro comes from `profiles.is_pro` on the branch), signs up a test
+account in a development build pointed at the branch, and Pro is set on that branch account.
+
 **4. Product decisions** (section above): the guard's residual risk vs the structural change (1);
 no-price approvals replaced (2); the £90 "true safe" figure (3); other-language no-price questions
 (4); the carried-over decisions (5); a native check of the new card strings (6).
