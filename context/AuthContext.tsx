@@ -31,6 +31,7 @@ import { resetSolonSwearingStore } from '../hooks/useSolonSwearing';
 import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
+import { noteSignedOut } from '../lib/signOutEpoch';
 import { clearWidgetBot } from '../lib/widgetBot';
 import { clearStrategicAuditStorage } from '../lib/auditStorage';
 import { clearAllStatementScanData } from '../lib/statementScanStore';
@@ -585,6 +586,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 authEventSeen = true;
 
                 if (_event === 'SIGNED_OUT') {
+                    // First, before any wipe below: a dashboard pass already reading this
+                    // account must not write the widget or the offline cache back after it.
+                    noteSignedOut();
                     void clearAllPendingRedemptions();
                     void clearUnseenReferralGrant(); // not account-scoped in storage
                     // Leaving an anonymous session is the hand-off to sign-up,
