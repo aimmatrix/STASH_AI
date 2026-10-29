@@ -1387,7 +1387,9 @@ export function finalizeAtlasResponse(
         // decision with the model's safe explanation kept.
         if (forced && forced !== 'go' && verdictCheck && telemetry.solonReplyPath === 'normal') {
             const decision = purchaseVerdictSentence(verdictCheck, currency ?? undefined, { persona: d.persona, language: input.replyLanguage });
-            const composed = composeDecisionReply(textReply, { ...verdictCheck, today: decisionToday, stated_amounts: statedAmounts }, replyLanguage, decision, { tagConflict });
+            const composed = composeDecisionReply(textReply, { ...verdictCheck, today: decisionToday, stated_amounts: statedAmounts }, replyLanguage, decision, {
+                tagConflict, planSentence: savingPlanSentence(verdictCheck, currency ?? undefined, input.replyLanguage),
+            });
             textReply = composed.text;
             telemetry.solonReplyPath = composed.path;
             if (composed.why) telemetry.solonRepairReason = composed.why;
