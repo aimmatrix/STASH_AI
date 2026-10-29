@@ -1,16 +1,21 @@
 # Solon device checklist (not yet run)
 
-Status 28 Oct late: still not run. Simulators reach production gemini-proxy
-v197 and the production database, so they cannot exercise this branch's server
-code. That needs a non-production deploy, or an authorized one. Card writes are
-now proven against the real SQL in a throwaway database
-(`__tests__/solonActionCardPersistence.db.test.tsx`), not on a device.
+Status 29 Oct: still not run, and it cannot be run yet. The simulators and
+store builds reach production `gemini-proxy` v197 and the production database,
+so they would test the old server code (and card confirms would write real
+rows). Running it needs this branch's server in a non-production place plus a
+build of this branch's client; both are in the owner checklist in
+[COMPLETION-2026-10-29.md](COMPLETION-2026-10-29.md).
 
-Everything here was checked only offline (unit, integration and source tests).
-Run it on a compatible release device before any OTA, with the server changes
-deployed to a non-production function or after a deploy is authorized. Use the
-demo or a test account, never a customer account. Note the build, OTA group and
-function version on each run.
+What is already proven without a device: card writes against the full
+production schema with RLS and triggers (28/28,
+`__tests__/solonActionCardPersistence.db.test.tsx`), playback heard-history and
+the first-chunk failure through the real playback module
+(`__tests__/solonCallPlaybackHeard.test.ts`, `__tests__/ttsPipeline.test.ts`).
+What is not: real audio, real network loss, real taps, real reopen.
+
+Use the demo or a test account, never a customer account. Record the build,
+OTA group and function version on each run.
 
 Setup: Solon chat and a Solon call, balanced style, English, then repeat the
 starred items in Spanish. A context where today's room is small (a £180 jacket
@@ -52,9 +57,11 @@ is a "not yet").
     answer restates the decision and its condition; it never says "as I said".
 12. **Interrupt in a later sentence.** Same, tapping during the second
     sentence. The repeat covers the cut sentence, not the finished one.
-13. **Playback failure.** (Known, 28 Oct late: if the FIRST sentence fails while
-    the second is still synthesizing, the call stays silent until that request
-    returns, up to 30 s, before the error and re-listen. Time it.) Throttle the
+13. **Playback failure.** (Fixed 29 Oct, 89340296: a failed FIRST sentence now
+    reports at once and the later request is aborted. Block or slow the second
+    sentence's request so the first fails: the error line shows within about a
+    second, the mic re-listens after about 800 ms, nothing plays late, and the
+    next turn sounds normal.) Throttle the
     network (Network Link Conditioner, Very Bad Network) during a long reply. If audio stops early, the "cut short"
     notice appears and the next reply does not assume the rest was heard.
 14. **Stale context.** Stay on the call for over three minutes, log an expense
@@ -70,3 +77,21 @@ is a "not yet").
 17. A build without the Solon capabilities (store build before 2.3.5) still
     gets plain replies with no cards and no "logged" claim, once the server is
     deployed.
+
+## Added 29 Oct
+
+18. **Decision text.** On a "not yet", ask for a route, push back, and say you
+    already bought it. The first sentence and the badge always agree; a cheaper
+    option appears after the computed "Not yet"; nothing suggests a card, BNPL,
+    borrowing or a pot. Repeat with Gen Z Bestie and African Mum.*
+19. **Card after reopening.** Get a log card, leave the chat without
+    confirming, reopen: the card is back and pending. Confirm: one row, dated at
+    the reply. Confirm a card on another device, reopen here: it shows done.
+20. **Expired card.** A contribution card from yesterday shows "This offer has
+    expired" and offers nothing to tap.
+21. **Roast me and memories.** With a saved memory and Roast me on, ask a
+    purchase: no memory is mentioned, including when the roast is retried.
+22. **Shipped builds after the server deploy.** A store 2.3.5 build gets no
+    Solon cards (new `proposal.solon.v1` capability) and never a "logged" claim.
+23. **Long call, flaky network.** Spoken amounts keep "£" after a failed
+    context rebuild; the rebuild retries every 30 s, not every turn.
