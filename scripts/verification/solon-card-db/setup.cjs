@@ -10,7 +10,8 @@
 // The two write functions come from the repo's own migrations, unchanged. The
 // tables are reduced to the columns those functions touch (no RLS, no
 // triggers), so this proves the card's payloads against the real SQL, not the
-// live schema.
+// live schema. For the production schema (RLS, grants, triggers) use
+// full-schema.sh in this folder and SOLON_TEST_DB_FULL=1.
 const fs = require('fs');
 const path = require('path');
 
