@@ -329,7 +329,10 @@ describe("Roast me — every reader of profiles.coach_intensity maps 'roast' out
     it('the proxy reads the stored value once for Solon and maps it everywhere else', () => {
         // One Solon-capable read: the atlas_chat turn. It hands the STORED value to the prompt builders,
         // which take the Atlas branch through coachLevelFor and the Solon branch through solonToneFor.
-        expect(proxy.match(/await getProfileCoachIntensity\(\)/g)).toHaveLength(2); // the level helper + the atlas_chat turn
+        // The level helper, the atlas_chat turn, and the Solon memory-read gate (review 29 Oct: Roast me never
+        // loads saved memories). All three share the one cached profile read (coachIntensityPromise).
+        expect(proxy.match(/await getProfileCoachIntensity\(\)/g)).toHaveLength(3);
+        expect(proxy).toContain("isSolonMemoryReadTurn({ ...memoryEligibility, solonCoachIntensity: await getProfileCoachIntensity() })");
         expect(proxy).toContain('const getProfileCoachLevel = async (): Promise<CoachLevel> => coachLevelFor(await getProfileCoachIntensity());');
         expect(proxy).toContain('const coachIntensity = await getProfileCoachIntensity();');
         // The six other readers (whisper chat, monthly audit, report, ai_insights, find_money, check-in advice) get the mapped level.
