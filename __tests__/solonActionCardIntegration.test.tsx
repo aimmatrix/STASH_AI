@@ -175,7 +175,7 @@ jest.mock('../lib/planDayCard', () => ({
 import ActionProposalCard from '../components/chat/ActionProposalCard';
 import type { ActionProposal } from '../lib/api/geminiWrapper';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { __resetAppliedProposalsForTests, appliedProposalKey, isProposalApplied, markProposalApplied } from '../lib/appliedProposals';
+import { __resetAppliedProposalsForTests, appliedProposalKey, beginProposalWrite, isProposalApplied, markProposalApplied, settleProposalWrite } from '../lib/appliedProposals';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { pickedDateLabel } from '../lib/planCopy';
@@ -398,7 +398,18 @@ describe('legacy clients and capability gates', () => {
 });
 
 // ── Reopening the chat (review, 29 Oct, finding 5) ───────────────────────────
-import { CARD_CONFIRMED_NOTE, CARD_PENDING_NOTE, goalContributionRequestId, historyTextWithCardState, restoredSolonProposal } from '../lib/solonCardPersistence';
+import {
+    CARD_CONFIRMED_NOTE,
+    CARD_IN_FLIGHT_NOTE,
+    CARD_PENDING_NOTE,
+    CARD_UNKNOWN_NOTE,
+    goalContributionRequestId,
+    historyTextWithCardState,
+    partialCardNote,
+    restoredSolonProposal,
+    solonCardStatesForHistory,
+    solonCardStatesForMessages,
+} from '../lib/solonCardPersistence';
 
 describe('a Solon card survives leaving and reopening the chat', () => {
     /** The chat_history row the send path stores for this reply (chatHistoryContentFor), as the reload reads it back. */
@@ -452,12 +463,15 @@ describe('a Solon card survives leaving and reopening the chat', () => {
         ]));
     });
 
-    it('a failed receipt read changes nothing (never done on a guess)', async () => {
+    it('a failed receipt read shows neither done nor a fresh Confirm (review P2, 29 Oct)', async () => {
         mockTxnIn.mockResolvedValue({ data: null, error: { message: 'network' } });
         const card = restoredSolonProposal(storedRow('Tap Confirm below to log it.', LOG_LUNCH), 'GBP')!;
-        const { getByLabelText } = renderRestored(card);
-        await waitFor(() => expect(mockTxnIn).toHaveBeenCalled());
-        expect(getByLabelText('Confirm')).toBeTruthy();
+        const { findByText, queryByLabelText, queryByText } = renderRestored(card);
+        expect(await findByText("Couldn't check if this was saved.")).toBeTruthy();
+        expect(queryByLabelText('Confirm')).toBeNull();
+        expect(queryByText('Logged to your spending.')).toBeNull();
+        expect(queryByLabelText('Check again')).toBeTruthy();
+        expect(isProposalApplied(appliedProposalKey('user-1', 'solon-msg-1'))).toBe(false);
     });
 
     it('the next turn says whether the card was confirmed, with no figures in the note', () => {
@@ -477,7 +491,8 @@ describe('a Solon card survives leaving and reopening the chat', () => {
         expect(screen).toContain('[...data.map(applyClientMeta), ...localOnly]');
         expect(screen).toContain('.filter((m: Message) => !existingIds.has(m.id)).map(applyClientMeta)');
         expect(screen).toContain('verifyReceipt={item.restoredCard === true}');
-        expect(screen).toContain('historyTextWithCardState(text, true, isProposalApplied(appliedProposalKey(user.id, msg.id)))');
+        expect(screen).toContain('await solonCardStatesForMessages(user.id, sendable.slice(-24), goalRefsRef.current)');
+        expect(screen).toContain("historyTextWithCardState(text, true, cardStates.get(msg.id) ?? { state: 'unknown' })");
     });
 });
 
@@ -539,6 +554,23 @@ describe('a card confirmed after the day it was offered', () => {
         expect(mockSaveToGoal).not.toHaveBeenCalled();
     });
 
+    it('an expired contribution whose write may have landed says it could not check, never "nothing was changed"', async () => {
+        // A write was started on this device and its answer was lost; the receipt cannot be read.
+        const key = appliedProposalKey('user-1', 'solon-old-6');
+        await beginProposalWrite(key);
+        settleProposalWrite(key);
+        mockContributionRead.mockResolvedValue({ data: null, error: { message: 'offline' } });
+        const card = parseActionProposal({ kind: 'contribute_to_goal', goal_name: 'Holiday', amount: 20 }, 'GBP')!;
+        const ui = renderAt(card, daysAgo(2), 'solon-old-6');
+        expect(await ui.findByText("Couldn't check if this was saved.")).toBeTruthy();
+        expect(ui.queryByText(EXPIRED_CARD_TEXT)).toBeNull();
+        // Online again, the receipt says nothing landed: now "nothing was changed" is true.
+        mockContributionRead.mockResolvedValue({ data: null, error: null });
+        fireEvent.press(ui.getByLabelText('Check again'));
+        expect(await ui.findByText(EXPIRED_CARD_TEXT)).toBeTruthy();
+        expect(mockSaveToGoal).not.toHaveBeenCalled();
+    });
+
     it('a goal offered days ago can still be created (a late goal is what they asked for)', async () => {
         const card = parseActionProposal({ kind: 'create_goal', name: 'Jacket', target_amount: 180, target_date: null }, 'GBP')!;
         const { findByLabelText, queryByText } = renderAt(card, daysAgo(5), 'solon-old-5');
@@ -550,5 +582,255 @@ describe('a card confirmed after the day it was offered', () => {
         const screen = fs.readFileSync(path.join(__dirname, '../app/assistant/[id].tsx'), 'utf8');
         const at = screen.indexOf('<ActionProposalCard');
         expect(screen.slice(at, at + 600)).toContain('proposedAt={item.created_at}');
+    });
+});
+
+// ── What the next turn is told after a partial, lost or unknowable write (review P2, 29 Oct) ──
+
+describe('the next turn after a card write: the card and the history agree', () => {
+    const REPLY = 'Three things to log.';
+    const THREE = parseActionProposal({ kind: 'log_transactions', items: [
+        { amount: 4, description: 'Coffee', category: 'Food', type: 'expense' },
+        { amount: 9, description: 'Bus', category: 'Transport', type: 'expense' },
+        { amount: 15, description: 'Lunch', category: 'Food', type: 'expense' },
+    ] }, 'GBP')!;
+
+    /**
+     * A transactions table keyed by external_id, behind both the write RPC and the
+     * receipt read: 'ok' commits and answers, 'fail' commits nothing, 'lost' commits
+     * and the response never arrives. An existing key never inserts a second row.
+     */
+    let table: Map<string, Record<string, unknown>>;
+    let receiptsDown: boolean;
+    function fakeDb(behaviour: (externalId: string, call: number) => 'ok' | 'fail' | 'lost' = () => 'ok') {
+        let call = 0;
+        mockLogManual.mockImplementation(async (args: Record<string, unknown>) => {
+            const id = String(args.p_external_id);
+            const mode = behaviour(id, call++);
+            if (mode === 'fail') return { data: null, error: { message: 'insert failed' } };
+            const existed = table.has(id);
+            if (!existed) table.set(id, args);
+            if (mode === 'lost') return { data: null, error: { message: 'Network request failed' } };
+            return { data: { transaction_id: `txn-${id}`, inserted: !existed, new_wallet_balance: 0 }, error: null };
+        });
+        mockTxnIn.mockImplementation(async (_column: string, ids: string[]) => (receiptsDown
+            ? { data: null, error: { message: 'network' } }
+            : { data: ids.filter((id) => table.has(id)).map((external_id) => ({ external_id })), error: null }));
+    }
+    beforeEach(() => {
+        table = new Map();
+        receiptsDown = false;
+        fakeDb();
+    });
+
+    /** The history text the chat screen sends for these Solon replies (its exact calls). */
+    async function nextTurn(messages: { id: string; proposal: ActionProposal; restored?: boolean }[]) {
+        const rows = messages.map((m) => ({ id: m.id, role: 'assistant', actionProposal: m.proposal, restoredCard: m.restored }));
+        const states = await solonCardStatesForMessages('user-1', rows, GOALS);
+        return rows.map((m) => historyTextWithCardState(REPLY, true, states.get(m.id) ?? { state: 'unknown' }));
+    }
+    const noteOf = (text: string) => text.slice(REPLY.length).trim();
+    function renderCard(proposal: ActionProposal, ref: string, restored = false) {
+        const onCompleted = jest.fn();
+        return { ...render(<ActionProposalCard proposal={proposal} userId="user-1" proposalRef={ref} currencyCode="GBP" goals={GOALS} onCompleted={onCompleted} verifyReceipt={restored} />), onCompleted };
+    }
+
+    it('1. two of three saved: the card offers to finish; the history names the saved items by position, no figures', async () => {
+        fakeDb((id) => (id.endsWith(':2') ? 'fail' : 'ok'));
+        const ui = renderCard(THREE, 'solon-batch-1');
+        fireEvent.press(ui.getByLabelText('Log all'));
+        expect(await ui.findByText('Logged 2 of 3. Try again to finish.')).toBeTruthy();
+        expect(ui.getByLabelText('Log all')).toBeTruthy();
+        expect(ui.queryByText('Logged to your spending.')).toBeNull();
+        expect(ui.onCompleted).not.toHaveBeenCalled();
+
+        const [text] = await nextTurn([{ id: 'solon-batch-1', proposal: THREE }]);
+        expect(noteOf(text)).toBe(partialCardNote(['saved', 'saved', 'not_saved']));
+        expect(noteOf(text)).toBe('[Card: only part of this was saved. Saved: the first and second items. Not saved: the third item. Do not offer the saved items again; the user can finish the rest with Try again on this card.]');
+        expect(text).not.toContain('Nothing was saved');
+        expect(text).not.toContain(CARD_CONFIRMED_NOTE);
+        expect(noteOf(text)).not.toMatch(/[£$€₦\d]/);
+
+        // The receipts unreadable on the next turn: what this device saw saved stays saved, the rest is "not known".
+        receiptsDown = true;
+        const [offline] = await nextTurn([{ id: 'solon-batch-1', proposal: THREE }]);
+        expect(noteOf(offline)).toBe(partialCardNote(['saved', 'saved', 'unknown']));
+        expect(noteOf(offline)).toContain('Not known: the third item.');
+    });
+
+    it('2. a committed write whose response was lost: the card shows done from the receipts; the history says confirmed', async () => {
+        fakeDb(() => 'lost');
+        const ui = renderCard(THREE, 'solon-lost-1');
+        fireEvent.press(ui.getByLabelText('Log all'));
+        expect(await ui.findByText('Logged to your spending.')).toBeTruthy();
+        expect(ui.queryByLabelText('Log all')).toBeNull();
+        expect(ui.onCompleted).toHaveBeenCalledTimes(1);
+        expect(isProposalApplied(appliedProposalKey('user-1', 'solon-lost-1'))).toBe(true);
+        expect(table.size).toBe(3);
+        expect(await nextTurn([{ id: 'solon-lost-1', proposal: THREE }])).toEqual([`${REPLY} ${CARD_CONFIRMED_NOTE}`]);
+    });
+
+    it('2b. a lost response while the receipts are also unreadable: "unknown", never "nothing saved"; the retry finishes on the same keys', async () => {
+        fakeDb((_id, call) => (call < 3 ? 'lost' : 'ok'));
+        receiptsDown = true;
+        const ui = renderCard(THREE, 'solon-lost-2');
+        fireEvent.press(ui.getByLabelText('Log all'));
+        expect(await ui.findByText("That didn't work. Try again.")).toBeTruthy();
+        const [text] = await nextTurn([{ id: 'solon-lost-2', proposal: THREE }]);
+        expect(noteOf(text)).toBe(CARD_UNKNOWN_NOTE);
+        expect(text).not.toContain(CARD_PENDING_NOTE);
+
+        receiptsDown = false;
+        fireEvent.press(ui.getByLabelText('Log all'));
+        expect(await ui.findByText('Logged to your spending.')).toBeTruthy();
+        const ids = mockLogManual.mock.calls.map(([a]) => (a as { p_external_id: string }).p_external_id);
+        expect(ids.slice(3)).toEqual(ids.slice(0, 3));
+        expect(table.size).toBe(3);
+        expect(mockAfterExpenseLogged).not.toHaveBeenCalled(); // every row was already there: no effect runs twice
+        expect(await nextTurn([{ id: 'solon-lost-2', proposal: THREE }])).toEqual([`${REPLY} ${CARD_CONFIRMED_NOTE}`]);
+    });
+
+    it('2c. the app died mid-write (attempt recorded, no outcome): the receipts decide; unreadable ones mean unknown', async () => {
+        const single = parseActionProposal(LOG_LUNCH, 'GBP')!;
+        await beginProposalWrite(appliedProposalKey('user-1', 'solon-died-1'));
+        table.set('local:solon-died-1', {}); // the write committed before the app went away
+        __resetAppliedProposalsForTests(); // cold start: memory gone, the device's storage kept
+
+        receiptsDown = true;
+        expect((await nextTurn([{ id: 'solon-died-1', proposal: single }])).map(noteOf)).toEqual([CARD_UNKNOWN_NOTE]);
+        receiptsDown = false;
+        expect((await nextTurn([{ id: 'solon-died-1', proposal: single }])).map(noteOf)).toEqual([CARD_CONFIRMED_NOTE]);
+    });
+
+    it('3. retry completion: the same card logs only the missing row, on the same keys; the history becomes confirmed', async () => {
+        fakeDb((id, call) => (id.endsWith(':2') && call < 3 ? 'fail' : 'ok'));
+        const ui = renderCard(THREE, 'solon-retry-1');
+        fireEvent.press(ui.getByLabelText('Log all'));
+        expect(await ui.findByText('Logged 2 of 3. Try again to finish.')).toBeTruthy();
+        fireEvent.press(ui.getByLabelText('Log all'));
+        expect(await ui.findByText('Logged to your spending.')).toBeTruthy();
+
+        const ids = mockLogManual.mock.calls.map(([a]) => (a as { p_external_id: string }).p_external_id);
+        expect(ids.slice(0, 3)).toEqual(['local:solon-retry-1:0', 'local:solon-retry-1:1', 'local:solon-retry-1:2']);
+        expect(ids.slice(3)).toEqual(ids.slice(0, 3));
+        expect(table.size).toBe(3); // no duplicate row
+        expect(mockAfterExpenseLogged).toHaveBeenCalledTimes(3); // once per row, never for a replay
+        expect(ui.onCompleted).toHaveBeenCalledTimes(1);
+        expect(await nextTurn([{ id: 'solon-retry-1', proposal: THREE }])).toEqual([`${REPLY} ${CARD_CONFIRMED_NOTE}`]);
+    });
+
+    it('4. reopened on another device, partly saved: the receipts rebuild "2 of 3" with retry, and the history says partial', async () => {
+        table.set('local:solon-other-1:0', {});
+        table.set('local:solon-other-1:1', {});
+        const ui = renderCard(THREE, 'solon-other-1', true);
+        expect(await ui.findByText('Logged 2 of 3. Try again to finish.')).toBeTruthy();
+        expect(ui.getByLabelText('Log all')).toBeTruthy();
+        const [text] = await nextTurn([{ id: 'solon-other-1', proposal: THREE, restored: true }]);
+        expect(noteOf(text)).toBe(partialCardNote(['saved', 'saved', 'not_saved']));
+
+        fireEvent.press(ui.getByLabelText('Log all'));
+        expect(await ui.findByText('Logged to your spending.')).toBeTruthy();
+        expect(table.size).toBe(3);
+        expect(mockAfterExpenseLogged).toHaveBeenCalledTimes(1); // only the missing row was new
+        expect(await nextTurn([{ id: 'solon-other-1', proposal: THREE, restored: true }])).toEqual([`${REPLY} ${CARD_CONFIRMED_NOTE}`]);
+    });
+
+    it('4b. reopened on another device, fully saved: done on the card, confirmed in the history, nothing written', async () => {
+        for (const i of [0, 1, 2]) table.set(`local:solon-other-2:${i}`, {});
+        const ui = renderCard(THREE, 'solon-other-2', true);
+        expect(await ui.findByText('Logged to your spending.')).toBeTruthy();
+        expect(ui.queryByLabelText('Log all')).toBeNull();
+        expect(await nextTurn([{ id: 'solon-other-2', proposal: THREE, restored: true }])).toEqual([`${REPLY} ${CARD_CONFIRMED_NOTE}`]);
+        expect(mockLogManual).not.toHaveBeenCalled();
+    });
+
+    it('5. the receipt read fails: the card is neither done nor fresh, the history says unknown; "Check again" recovers', async () => {
+        receiptsDown = true;
+        const ui = renderCard(THREE, 'solon-down-1', true);
+        expect(await ui.findByText("Couldn't check if this was saved.")).toBeTruthy();
+        expect(ui.queryByLabelText('Log all')).toBeNull();
+        expect(ui.queryByText('Logged to your spending.')).toBeNull();
+        const [text] = await nextTurn([{ id: 'solon-down-1', proposal: THREE, restored: true }]);
+        expect(noteOf(text)).toBe(CARD_UNKNOWN_NOTE);
+        expect(text).not.toContain('Nothing was saved');
+
+        receiptsDown = false;
+        fireEvent.press(ui.getByLabelText('Check again'));
+        expect(await ui.findByLabelText('Log all')).toBeTruthy();
+        expect(ui.queryByText("Couldn't check if this was saved.")).toBeNull();
+        expect(await nextTurn([{ id: 'solon-down-1', proposal: THREE, restored: true }])).toEqual([`${REPLY} ${CARD_PENDING_NOTE}`]);
+        expect(mockLogManual).not.toHaveBeenCalled();
+    });
+
+    it('6. a card never tapped: "not confirmed yet, nothing was saved" is still what the model is told', async () => {
+        // Rebuilt from storage: the receipts are read and find nothing.
+        const restored = renderCard(THREE, 'solon-fresh-1', true);
+        await waitFor(() => expect(mockTxnIn).toHaveBeenCalled());
+        expect(restored.getByLabelText('Log all')).toBeTruthy();
+        expect(await nextTurn([{ id: 'solon-fresh-1', proposal: THREE, restored: true }])).toEqual([`${REPLY} ${CARD_PENDING_NOTE}`]);
+        restored.unmount();
+
+        // Shown live on this device and never started: the device itself is the evidence, no read needed.
+        mockTxnIn.mockClear();
+        const live = renderCard(THREE, 'solon-fresh-2');
+        expect(live.getByLabelText('Log all')).toBeTruthy();
+        expect(await nextTurn([{ id: 'solon-fresh-2', proposal: THREE }])).toEqual([`${REPLY} ${CARD_PENDING_NOTE}`]);
+        expect(mockTxnIn).not.toHaveBeenCalled();
+    });
+
+    it('a write still running when the next message is sent: "still saving", neither saved nor nothing', async () => {
+        let release: (v: unknown) => void = () => undefined;
+        mockLogManual.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+        const single = parseActionProposal(LOG_LUNCH, 'GBP')!;
+        const ui = renderCard(single, 'solon-flight-1');
+        fireEvent.press(ui.getByLabelText('Confirm'));
+        await waitFor(() => expect(mockLogManual).toHaveBeenCalledTimes(1));
+        expect((await nextTurn([{ id: 'solon-flight-1', proposal: single }])).map(noteOf)).toEqual([CARD_IN_FLIGHT_NOTE]);
+        await act(async () => { release({ data: { transaction_id: 't-1', inserted: true }, error: null }); });
+        expect(await ui.findByText('Logged to your spending.')).toBeTruthy();
+        expect((await nextTurn([{ id: 'solon-flight-1', proposal: single }])).map(noteOf)).toEqual([CARD_CONFIRMED_NOTE]);
+    });
+
+    it('legacy device state: the old applied list still reads as confirmed; unreadable attempt records are ignored', async () => {
+        await AsyncStorage.setItem('atlas_applied_proposals_v1', JSON.stringify(['user-1:solon-legacy-1', 42]));
+        await AsyncStorage.setItem('atlas_card_attempts_v1', '{not json');
+        __resetAppliedProposalsForTests();
+        const single = parseActionProposal(LOG_LUNCH, 'GBP')!;
+        const ui = renderCard(single, 'solon-legacy-1', true);
+        expect(await ui.findByText('Logged to your spending.')).toBeTruthy();
+        expect(await nextTurn([
+            { id: 'solon-legacy-1', proposal: single, restored: true },
+            { id: 'solon-legacy-2', proposal: single },
+        ])).toEqual([`${REPLY} ${CARD_CONFIRMED_NOTE}`, `${REPLY} ${CARD_PENDING_NOTE}`]);
+        expect(mockTxnIn).not.toHaveBeenCalled(); // the applied list is enough; a live untouched card needs no read
+    });
+
+    it('a plan has no receipt: only a card this device showed and never started is "not confirmed"', async () => {
+        const plan = parseActionProposal({ kind: 'plan_day', date: '2026-10-31', amount: 40, label: 'Party' }, 'GBP')!;
+        const states = await solonCardStatesForHistory('user-1', [
+            { ref: 'solon-plan-live', proposal: plan, restored: false },
+            { ref: 'solon-plan-restored', proposal: plan, restored: true },
+        ]);
+        expect(states.get('solon-plan-live')).toEqual({ state: 'unconfirmed' });
+        expect(states.get('solon-plan-restored')).toEqual({ state: 'unknown' });
+    });
+
+    it('a goal card whose receipt read hangs is "unknown" after the timeout, never "nothing saved"', async () => {
+        mockReceiptRead.mockImplementation(() => new Promise(() => undefined));
+        const goal = parseActionProposal({ kind: 'create_goal', name: 'Jacket', target_amount: 180, target_date: null }, 'GBP')!;
+        const states = await solonCardStatesForHistory('user-1', [{ ref: 'solon-goal-slow', proposal: goal, restored: true }], { timeoutMs: 20 });
+        expect(states.get('solon-goal-slow')).toEqual({ state: 'unknown' });
+    });
+
+    it('no note carries a digit or a currency sign, whatever the positions', () => {
+        const notes = [
+            CARD_CONFIRMED_NOTE, CARD_PENDING_NOTE, CARD_IN_FLIGHT_NOTE, CARD_UNKNOWN_NOTE,
+            partialCardNote(['saved', 'not_saved']),
+            partialCardNote(['saved', 'unknown', 'not_saved', 'saved', 'saved', 'saved', 'saved', 'unknown']),
+        ];
+        for (const note of notes) expect(note).not.toMatch(/[£$€₦\d]/);
+        expect(partialCardNote(['saved', 'unknown', 'not_saved', 'saved'])).toBe(
+            '[Card: only part of this was saved. Saved: the first and fourth items. Not saved: the third item. Not known: the second item. Do not offer the saved items again; the user can finish the rest with Try again on this card.]',
+        );
     });
 });

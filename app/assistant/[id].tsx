@@ -17,8 +17,7 @@ import { router } from 'expo-router';
 import { useChatPane, usePaneParams } from '../../context/ChatPaneContext';
 import { pushSolonCall } from '@/lib/solonCallRoute';
 import { windowHistory, normalizeHistoryRoles, type ChatTurn } from '@/lib/voiceTurnLogic';
-import { historyTextWithCardState, restoredSolonProposal } from '@/lib/solonCardPersistence';
-import { appliedProposalKey, hydrateAppliedProposals, isProposalApplied } from '@/lib/appliedProposals';
+import { historyTextWithCardState, restoredSolonProposal, solonCardStatesForMessages, type CardWriteState } from '@/lib/solonCardPersistence';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, View, type View as RNView } from 'react-native';
 import { Pressable } from '../../components/Pressable';
@@ -1188,6 +1187,9 @@ export default function Chat() {
      * ids live here and are resolved locally by exact name.
      */
     const [goalRefs, setGoalRefs] = useState<ProposalGoalRef[]>([]);
+    // Read by the send path (a stale closure there) to resolve a contribution card's goal.
+    const goalRefsRef = useRef<ProposalGoalRef[]>([]);
+    useEffect(() => { goalRefsRef.current = goalRefs; }, [goalRefs]);
     // The wallet currency, read by the card rebuild below without making every
     // loader depend on the context object.
     const restoreCurrencyRef = useRef<string | null>(null);
@@ -2731,12 +2733,17 @@ export default function Chat() {
             // Atlas, whose prompt is already ~55k chars; 24 for Solon, matching the
             // voice call's MAX_HISTORY_TURNS, so a dislike or a price stated ten
             // turns ago is still in the model's memory (CONVERSATION MEMORY rules).
-            // A Solon turn that carried a card says whether it was confirmed, so the
-            // model never offers a confirmed card again (a second row) and never
-            // talks as if a pending one were saved.
-            if (persona === 'solon') await hydrateAppliedProposals();
-            let history = [...messages].reverse()
-                .filter(m => !m.id.startsWith('opener-') && !m.sendFailed)
+            // A Solon turn that carried a card says what is known about it (confirmed,
+            // saving, partly saved, not confirmed, or unknown), from the device's own
+            // records and, where those can't vouch for it, the write's receipts. So the
+            // model never offers a saved card again (a second row) and never says
+            // "nothing was saved" without evidence (lib/solonCardPersistence.ts).
+            const sendable = [...messages].reverse().filter(m => !m.id.startsWith('opener-') && !m.sendFailed);
+            const cardStates: Map<string, CardWriteState> = persona === 'solon' && user
+                // Only the turns that can be sent (the 24-turn window): older cards are not in the history.
+                ? await solonCardStatesForMessages(user.id, sendable.slice(-24), goalRefsRef.current)
+                : new Map();
+            let history = sendable
                 .map(msg => {
                     let text = msg.content;
                     if (msg.role === 'assistant') {
@@ -2745,7 +2752,7 @@ export default function Chat() {
                             if (parsed.text_reply) text = parsed.text_reply;
                         } catch { /* plain-text message from before the upgrade */ }
                         if (persona === 'solon' && msg.actionProposal && user) {
-                            text = historyTextWithCardState(text, true, isProposalApplied(appliedProposalKey(user.id, msg.id)));
+                            text = historyTextWithCardState(text, true, cardStates.get(msg.id) ?? { state: 'unknown' });
                         }
                     }
                     return { role: msg.role === 'user' ? 'user' : 'model', parts: [{ text }] };

@@ -17,6 +17,9 @@
 // "Not now" are generic too (the card names today's plan "Today", even in the
 // morning — it once said "Tonight"), and a feature module may not re-translate a
 // generic source (__tests__/i18nFeatureModuleGenericKeys.test.ts).
+//
+// Card receipts (2026-10-29): "Couldn't check if this was saved." and "Check again"
+// are the reopened card whose save receipts could not be read.
 
 import type { LanguageCode } from './languages.ts';
 
@@ -70,7 +73,9 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans only cover the days until payday.": "الخطط تغطي الأيام حتى يوم الراتب فقط.",
     "This offer has expired, so nothing was changed. Ask again if you still want it.": "انتهت صلاحية هذا العرض، لذلك لم يتغير شيء. اطلب مرة أخرى إذا كنت لا تزال تريده.",
     "There's no room for a bigger day right now.": "لا يوجد مجال ليوم أكبر الآن.",
-    "Your numbers just changed. Check the card and tap again.": "تغيّرت أرقامك للتو. راجع البطاقة واضغط مرة أخرى."
+    "Your numbers just changed. Check the card and tap again.": "تغيّرت أرقامك للتو. راجع البطاقة واضغط مرة أخرى.",
+    "Couldn't check if this was saved.": "تعذّر التحقق مما إذا تم حفظ هذا.",
+    "Check again": "تحقّق مرة أخرى"
   },
   "de": {
     "I couldn't find that transaction.": "Ich konnte diese Transaktion nicht finden.",
@@ -121,7 +126,9 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans only cover the days until payday.": "Pläne gelten nur für die Tage bis zum Zahltag.",
     "This offer has expired, so nothing was changed. Ask again if you still want it.": "Dieses Angebot ist abgelaufen, daher wurde nichts geändert. Frag noch einmal, wenn du es noch willst.",
     "There's no room for a bigger day right now.": "Für einen größeren Tag ist gerade kein Spielraum.",
-    "Your numbers just changed. Check the card and tap again.": "Deine Zahlen haben sich gerade geändert. Prüf die Karte und tippe noch einmal."
+    "Your numbers just changed. Check the card and tap again.": "Deine Zahlen haben sich gerade geändert. Prüf die Karte und tippe noch einmal.",
+    "Couldn't check if this was saved.": "Konnte nicht prüfen, ob das gespeichert wurde.",
+    "Check again": "Erneut prüfen"
   },
   "fr": {
     "I couldn't find that transaction.": "Je n'ai pas trouvé cette transaction.",
@@ -172,7 +179,9 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans only cover the days until payday.": "Les plans ne couvrent que les jours jusqu'à la paie.",
     "This offer has expired, so nothing was changed. Ask again if you still want it.": "Cette proposition a expiré, donc rien n'a été modifié. Redemande si tu la veux toujours.",
     "There's no room for a bigger day right now.": "Il n'y a pas de marge pour un jour plus gros pour l'instant.",
-    "Your numbers just changed. Check the card and tap again.": "Tes chiffres viennent de changer. Vérifie la carte et appuie à nouveau."
+    "Your numbers just changed. Check the card and tap again.": "Tes chiffres viennent de changer. Vérifie la carte et appuie à nouveau.",
+    "Couldn't check if this was saved.": "Impossible de vérifier si c'est enregistré.",
+    "Check again": "Vérifier à nouveau"
   },
   "es": {
     "I couldn't find that transaction.": "No encontré esa transacción.",
@@ -223,7 +232,9 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans only cover the days until payday.": "Los planes solo cubren los días hasta el día de pago.",
     "This offer has expired, so nothing was changed. Ask again if you still want it.": "Esta oferta ha caducado, así que no se ha cambiado nada. Pídelo de nuevo si todavía lo quieres.",
     "There's no room for a bigger day right now.": "No hay margen para un día más grande ahora mismo.",
-    "Your numbers just changed. Check the card and tap again.": "Tus números acaban de cambiar. Revisa la tarjeta y toca de nuevo."
+    "Your numbers just changed. Check the card and tap again.": "Tus números acaban de cambiar. Revisa la tarjeta y toca de nuevo.",
+    "Couldn't check if this was saved.": "No se pudo comprobar si se guardó.",
+    "Check again": "Comprobar de nuevo"
   },
   "it": {
     "I couldn't find that transaction.": "Non ho trovato quella transazione.",
@@ -274,7 +285,9 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans only cover the days until payday.": "I piani coprono solo i giorni fino al giorno di paga.",
     "This offer has expired, so nothing was changed. Ask again if you still want it.": "Questa proposta è scaduta, quindi non è cambiato nulla. Chiedi di nuovo se la vuoi ancora.",
     "There's no room for a bigger day right now.": "Per ora non c'è margine per un giorno più grande.",
-    "Your numbers just changed. Check the card and tap again.": "I tuoi numeri sono appena cambiati. Controlla la carta e tocca di nuovo."
+    "Your numbers just changed. Check the card and tap again.": "I tuoi numeri sono appena cambiati. Controlla la carta e tocca di nuovo.",
+    "Couldn't check if this was saved.": "Non è stato possibile verificare se è stato salvato.",
+    "Check again": "Controlla di nuovo"
   },
   "nl": {
     "I couldn't find that transaction.": "Ik kon die transactie niet vinden.",
@@ -325,7 +338,9 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans only cover the days until payday.": "Plannen gelden alleen voor de dagen tot salarisdag.",
     "This offer has expired, so nothing was changed. Ask again if you still want it.": "Dit voorstel is verlopen, dus er is niets veranderd. Vraag het opnieuw als je het nog wilt.",
     "There's no room for a bigger day right now.": "Er is nu geen ruimte voor een duurdere dag.",
-    "Your numbers just changed. Check the card and tap again.": "Je cijfers zijn net veranderd. Check de kaart en tik opnieuw."
+    "Your numbers just changed. Check the card and tap again.": "Je cijfers zijn net veranderd. Check de kaart en tik opnieuw.",
+    "Couldn't check if this was saved.": "Kon niet controleren of dit is opgeslagen.",
+    "Check again": "Opnieuw controleren"
   },
   "tr": {
     "I couldn't find that transaction.": "O işlemi bulamadım.",
@@ -376,6 +391,8 @@ export const ATLAS_ACTION_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Plans only cover the days until payday.": "Planlar yalnızca maaş gününe kadar olan günleri kapsar.",
     "This offer has expired, so nothing was changed. Ask again if you still want it.": "Bu teklifin süresi doldu, bu yüzden hiçbir şey değişmedi. Hâlâ istiyorsan yeniden sor.",
     "There's no room for a bigger day right now.": "Şu an daha büyük bir gün için yer yok.",
-    "Your numbers just changed. Check the card and tap again.": "Rakamların az önce değişti. Kartı kontrol et ve tekrar dokun."
+    "Your numbers just changed. Check the card and tap again.": "Rakamların az önce değişti. Kartı kontrol et ve tekrar dokun.",
+    "Couldn't check if this was saved.": "Bunun kaydedilip kaydedilmediği kontrol edilemedi.",
+    "Check again": "Tekrar kontrol et"
   }
 };
