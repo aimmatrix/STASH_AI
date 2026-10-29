@@ -6,10 +6,10 @@
 // after a newer £12 recovery therefore made £50 the current inputs again and, the bills
 // having just been cleared, re-ran and landed "£50.00" with today's day key.
 //
-// Now a calculation becomes current when the dashboard hands it over; every build carries
-// that calculation's revision and its own build number, and only the newest build of the
-// newest calculation commits. Nothing retries. Refreshes (eye, privacy, language, what is
-// withheld) rebuild the newest calculation and never choose a figure themselves.
+// Now a calculation becomes current when the dashboard hands it over; every build takes a
+// build number before its first await, and only the newest build commits. Nothing retries.
+// Refreshes (eye, privacy, language, what is withheld) rebuild the newest calculation and
+// never choose a figure themselves.
 //
 // Every build reads the logging streak once; a held gate keeps that build in flight until
 // the test releases it, so the order things finish in is forced, not timed.
@@ -341,7 +341,10 @@ describe('6. presentation refreshes after recovery keep the newer calculation', 
         await w.refreshWidgetSnapshot(); // context/LanguageContext
         expect(stored().dayKey).toBe(today());
         expect(stored().safeRemaining).toContain('12');
-        expect(raw()).not.toContain('50');
+        // Money fields only: updatedAt is a timestamp that can contain "50".
+        const { updatedAt: _t, ...french } = stored();
+        expect(JSON.stringify(french)).not.toMatch(/50[.,]00/);
+        expect(stored().safeRemaining).not.toContain('50');
 
         setActiveTranslationLanguage('en');
         await w.refreshWidgetSnapshot();
@@ -349,20 +352,24 @@ describe('6. presentation refreshes after recovery keep the newer calculation', 
         expectNeverWritten('50.00', 0);
     });
 
-    it('an older eye-toggle refresh finishing after a newer one cannot unmask the figure', async () => {
+    it('an older refresh finishing after a newer one cannot replace what the newer one read', async () => {
         const w = launch();
         await recovered(w);
-        const visible = await startHeld(() => w.refreshWidgetSnapshot()); // read "visible"
-        await AsyncStorage.setItem('balance_hidden', 'true');
+        // The health score is read before the streak, where the build is held, so the
+        // older refresh really built different content from the newer one.
+        await AsyncStorage.setItem('@stashai:last_health_score', '70');
+        const older = await startHeld(() => w.refreshWidgetSnapshot());
+        await AsyncStorage.setItem('@stashai:last_health_score', '20');
         await w.refreshWidgetSnapshot();
-        expect(stored().safeRemaining).toBe('••••');
-        const maskedAt = mockNative.sets.length;
+        expect(stored().scoreValue).toBe(20);
+        const newerAt = mockNative.sets.length;
 
-        visible.release();
-        await visible.done;
+        older.release();
+        await older.done;
         await flush();
-        expect(stored().safeRemaining).toBe('••••');
-        expect(writes(maskedAt)).toEqual([]);
+        expect(stored().scoreValue).toBe(20);
+        expect(writes(newerAt)).toEqual([]);
+        expectShowing('£12.00');
     });
 });
 
@@ -389,6 +396,24 @@ describe('7. repeated refreshes while the bills stay unresolved', () => {
 
         for (const value of writes(invalidatedAt)) expectNoMoney(value);
         expectNoMoney(raw());
+    });
+
+    it('the withheld rebuild carries no bill amount either', async () => {
+        const w = launch();
+        const due = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+        const subscriptions = [{ merchant: 'Netflix', amount: 9.99, next_billing_date: due }];
+        await w.writeWidgetSnapshot(inputs(38.2, { subscriptions }));
+        expect(stored().nextBillAmount).toContain('9.99');
+
+        w.setWidgetBillsUnresolved('user-1', true);
+        await flush();
+        expectNoMoney(raw());
+        expect(stored().nextBillMerchant).toBe('');
+        expect(stored().nextBillAmount).toBe('');
+
+        w.setWidgetBillsUnresolved('user-1', false);
+        await flush();
+        expect(stored().nextBillAmount).toContain('9.99'); // back with the figure
     });
 });
 

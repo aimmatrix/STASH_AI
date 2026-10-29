@@ -52,16 +52,12 @@ let lastInputs: WidgetSnapshotInputs | null = null;
  *  sign-out must not land after the wipe and resurrect the previous account's
  *  figures (audit R6). */
 let writeGeneration = 0;
-// Ordering (weekly safe-to-spend re-review of 82a45baa). Two counters, because a
-// refresh must never decide which figure is current:
-// - calcRevision moves only when the dashboard hands over a NEW calculation
-//   (writeWidgetSnapshot). A build of older inputs can never commit.
-// - latestBuild moves on every build or immediate invalidation: a calculation, or a
-//   refresh for the eye, privacy, language, colour or a change in what is withheld.
-//   Only the newest one commits; it read the newest of all of that state.
-// A build that loses either check is dropped, never retried: whatever superseded it
-// is already building from the newest inputs.
-let calcRevision = 0;
+// Ordering (weekly safe-to-spend re-review of 82a45baa). Only a new calculation
+// (writeWidgetSnapshot) changes lastInputs; a refresh (the eye, privacy, language,
+// colour, a change in what is withheld) rebuilds lastInputs and never picks a figure.
+// Every build, of either kind, takes the next latestBuild number before its first
+// await, and only the newest build commits: it started last, so it built the newest
+// calculation under the newest state. Anything older is dropped, never retried.
 let latestBuild = 0;
 /** Whether the App Group may still hold a spendable figure: unknown (so true) at
  *  launch, since an earlier session may have written today's; false once this
@@ -453,9 +449,11 @@ export async function buildWidgetSnapshot(
         scoreValue,
         streakDays,
         // Only the daily spending figure is private. Next bill stays readable.
-        nextBillMerchant: bill?.merchant ?? '',
-        nextBillAmount: bill?.amount ?? '',
-        nextBillWhen: bill?.when ?? '',
+        // Withheld: none either, as in the sentinel. Swift draws "Open Stash" over the whole
+        // tile then, and with bills unresolved this may be the very bill it could not read.
+        nextBillMerchant: heroUnavailable ? '' : bill?.merchant ?? '',
+        nextBillAmount: heroUnavailable ? '' : bill?.amount ?? '',
+        nextBillWhen: heroUnavailable ? '' : bill?.when ?? '',
         // Widget chrome in the APP-SELECTED language (audit R4): every label
         // the Swift views draw ships pre-translated in the snapshot, exactly
         // like the values — Swift falls back to English only when a field is
@@ -482,16 +480,14 @@ export async function buildWidgetSnapshot(
  *  every earlier calculation still building is obsolete. */
 export async function writeWidgetSnapshot(inputs: WidgetSnapshotInputs): Promise<void> {
     if (Platform.OS !== 'ios') return;
-    calcRevision++;
     lastInputs = inputs;
     await buildAndCommit(inputs);
 }
 
-/** Build from `inputs` under what is withheld now, and commit only if nothing
- *  newer started meanwhile (see calcRevision / latestBuild). */
+/** Build from `inputs` under what is withheld now, and commit only if no other
+ *  build started meanwhile (see latestBuild). */
 async function buildAndCommit(inputs: WidgetSnapshotInputs): Promise<void> {
     const generation = writeGeneration;
-    const revision = calcRevision;
     const build = ++latestBuild;
     try {
         const snapshot = await buildWidgetSnapshot(applyHeroOverride(inputs));
@@ -501,7 +497,7 @@ async function buildAndCommit(inputs: WidgetSnapshotInputs): Promise<void> {
         if (generation !== writeGeneration) return;
         // A newer calculation, or a newer build of the current one (the hero went or
         // stopped being "unavailable", the eye, privacy, language), owns the widget now.
-        if (revision !== calcRevision || build !== latestBuild) return;
+        if (build !== latestBuild) return;
         commitSnapshot(snapshot);
     } catch {
         // Widgets are a mirror, never a dependency — dashboard flow proceeds.
@@ -583,8 +579,9 @@ export function setWidgetHeroOverride(
  *  withheld and no inputs, nothing is written. */
 export async function refreshWidgetSnapshot(): Promise<void> {
     if (Platform.OS !== 'ios') return;
+    // With inputs, buildAndCommit below takes the next build number before anything can
+    // run, so no build already in flight lands after this; without inputs there is none.
     if (widgetWithheld() && (!lastInputs || nativeMayShowFigure)) {
-        latestBuild++; // no build already running may land a figure after this
         try {
             commitSnapshot(buildUnavailableWidgetSnapshot());
         } catch { /* best-effort, like every widget write */ }
