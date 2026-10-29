@@ -119,7 +119,7 @@ const JACKET_EUR = [u('Kann ich mir eine Jacke für 25 € kaufen?'), m('Ja, 25 
 const SOLON_TEXT_CAPS = ['envelope.v1', 'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint', 'places.v1', 'verdict.v1',
     'proposal.log_transaction', 'proposal.create_pot', 'proposal.contribute_to_goal', 'proposal.update_budget', 'proposal.create_goal', 'proposal.shopping_list',
     'proposal.log_transactions', 'proposal.delete_transaction', 'proposal.edit_transaction', 'proposal.set_category_budget', 'proposal.plan_day',
-    'proposal.add_planned_bill', 'affordability_result.v1', 'memory.solon_read.v1'];
+    'proposal.add_planned_bill', 'affordability_result.v1', 'memory.solon_read.v1', 'proposal.solon.v1'];
 
 const CHARACTERS = ['solon', 'african_mum', 'desi_aunty', 'posh_banker', 'gen_z_bestie', 'wise_shifu'];
 const PER_CHARACTER = ['greeting', 'coffee', 'jacket', 'pressure', 'helpme', 'thanks', 'log', 'frustration', 'hardship', 'compare', 'nojokes', 'unsupported', 'longconv'];

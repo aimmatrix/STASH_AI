@@ -181,12 +181,13 @@ describe('the reply contract holds for all six characters', () => {
 // Audit finding 4: Solon answered "Log £12 for lunch" with "ask Atlas". Solon text
 // chat now shares Atlas's validated cards on a build that declared it renders them.
 describe('Solon helps in the current conversation (audit finding 4)', () => {
-    // What a current build declares on a Solon text turn (lib/gemini_v2.ts clientCapsFor: no memory caps).
+    // What this branch's build declares on a Solon text turn (lib/gemini_v2.ts clientCapsFor, memory caps aside).
     const SOLON_TEXT_CAPS = [
         'envelope.v1', 'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint', 'places.v1', 'verdict.v1',
         'proposal.log_transaction', 'proposal.create_pot', 'proposal.contribute_to_goal', 'proposal.update_budget', 'proposal.create_goal',
         'proposal.shopping_list', 'proposal.log_transactions', 'proposal.delete_transaction', 'proposal.edit_transaction',
         'proposal.set_category_budget', 'proposal.plan_day', 'proposal.add_planned_bill', 'affordability_result.v1',
+        'proposal.solon.v1',
     ];
     const text = (userMessage: string, extra: Partial<AtlasTurnInput> = {}): AtlasTurnInput => ({ ...base, userMessage, clientCaps: SOLON_TEXT_CAPS, ...extra });
 

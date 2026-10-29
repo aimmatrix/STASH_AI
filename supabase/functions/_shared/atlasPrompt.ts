@@ -36,7 +36,7 @@ import { allowedAddressTerms, extractStandingRequests, hasAddressBan, standingRe
 import type { ShoppingContextResolution } from './shoppingPlan.ts';
 import { BUDGET_MEALS_TOOL, isBudgetMealsRequest } from '../gemini-proxy/budgetMeals.ts';
 import { NEARBY_FOOD_TOOL } from '../gemini-proxy/nearby.ts';
-import { inferLegacyCaps, proposalKindsFor, sanitizeCaps, type ProposalKind } from './clientCaps.ts';
+import { SOLON_PROPOSALS_CAP, inferLegacyCaps, proposalKindsFor, sanitizeCaps, type ProposalKind } from './clientCaps.ts';
 import { withSafeUserName } from './promptName.ts';
 import { classifyAtlasIntent, hasCurrencyIntent, isBudgetSettingRequest, type AtlasIntent } from './atlasIntent.ts';
 import {
@@ -291,12 +291,16 @@ export function deriveAtlasTurn(input: AtlasTurnInput): AtlasTurnDerived {
         nearby_supported: input.nearbyMode !== 'off',
         shopping_list_id: input.shoppingListAttached ? 'attached' : null,
     });
-    // Voice and roast turns never carry a proposal. Solon text chat shares Atlas's
-    // validated cards for the everyday asks (audit 28 Oct): only on a build that
-    // declared what it renders, never on an inferred legacy set.
-    const allowedKinds = roastMode || voice ? []
+    // Voice and roast turns never carry a proposal: Atlas Roast me, and Solon on
+    // the Roast me coaching style (review, 29 Oct: the same rule for both). Solon
+    // text chat shares Atlas's validated cards for the everyday asks (audit 28
+    // Oct) only on a build that declares proposal.solon.v1: shipped builds send
+    // the full Atlas proposal caps on Solon turns but cannot keep a Solon card
+    // across a reopen, so they keep today's behaviour (no Solon cards).
+    const solonRoast = persona === 'solon' && solonToneFor(input.coachIntensity) === 'roast';
+    const allowedKinds = roastMode || voice || solonRoast ? []
         : persona === 'atlas' ? proposalKindsFor(caps)
-            : declared ? proposalKindsFor(caps).filter((k) => (SOLON_PROPOSAL_KINDS as readonly string[]).includes(k)) : [];
+            : declared && caps.has(SOLON_PROPOSALS_CAP) ? proposalKindsFor(caps).filter((k) => (SOLON_PROPOSAL_KINDS as readonly string[]).includes(k)) : [];
 
     const intent = classifyAtlasIntent({
         message: userMessage,

@@ -339,8 +339,12 @@ describe('capabilities in the prompt', () => {
     it('offers no proposal to voice or roast turns, and Solon text only its everyday kinds (audit 28 Oct)', () => {
         expect(deriveAtlasTurn(turnFor(ng, 'text', { clientCaps: MAIN_V2_CAPS, roastMode: true })).allowedKinds).toEqual([]);
         expect(deriveAtlasTurn(turnFor(ng, 'voice', { clientCaps: MAIN_V2_CAPS })).allowedKinds).toEqual([]);
-        const solon = deriveAtlasTurn(turnFor(ng, 'text', { persona: 'solon', clientCaps: MAIN_V2_CAPS })).allowedKinds;
+        const solon = deriveAtlasTurn(turnFor(ng, 'text', { persona: 'solon', clientCaps: [...MAIN_V2_CAPS, 'proposal.solon.v1'] })).allowedKinds;
         expect(solon.length).toBeGreaterThan(0);
+        // Shipped builds declare the Atlas proposal caps on Solon turns but not proposal.solon.v1 (review 29 Oct).
+        expect(deriveAtlasTurn(turnFor(ng, 'text', { persona: 'solon', clientCaps: MAIN_V2_CAPS })).allowedKinds).toEqual([]);
+        // Solon on Roast me: no proposals, the same rule as Atlas Roast me.
+        expect(deriveAtlasTurn(turnFor(ng, 'text', { persona: 'solon', coachIntensity: 'roast', clientCaps: [...MAIN_V2_CAPS, 'proposal.solon.v1'] })).allowedKinds).toEqual([]);
         expect(solon.every((k) => (SOLON_PROPOSAL_KINDS as readonly string[]).includes(k))).toBe(true);
         expect(deriveAtlasTurn(turnFor(ng, 'text', { persona: 'solon' })).allowedKinds).toEqual([]);
     });

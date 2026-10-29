@@ -389,11 +389,16 @@ describe('capability gate and downgrade', () => {
         expect(g3.action_proposal).toEqual({ kind: 'update_budget', monthly_budget: 900 });
     });
 
-    it('keeps voice and roast turns card-free even for a v2 client; Solon text keeps an everyday card (audit 28 Oct)', () => {
+    it('keeps voice and roast turns card-free even for a v2 client; Solon text keeps an everyday card only with proposal.solon.v1 (review 29 Oct)', () => {
         const card = reply('Tap Confirm below.', { kind: 'log_transaction', amount: 12, description: 'Lunch' });
-        expect(finalEnv({ text: card }, v2({ persona: 'solon' })).action_proposal).toMatchObject({ kind: 'log_transaction', amount: 12 });
-        expect(finalEnv({ text: reply('Tap Confirm below.', { kind: 'update_budget', monthly_budget: 900 }) }, v2({ persona: 'solon' })).action_proposal).toBeNull();
-        expect(finalEnv({ text: card }, v2({ persona: 'solon', voiceCall: true })).action_proposal).toBeNull();
+        const solonCards = [...MAIN_V2_CAPS, 'proposal.solon.v1'];
+        expect(finalEnv({ text: card }, v2({ persona: 'solon', clientCaps: solonCards })).action_proposal).toMatchObject({ kind: 'log_transaction', amount: 12 });
+        // A shipped build sends the Atlas proposal caps on Solon turns too: it gets no Solon card.
+        expect(finalEnv({ text: card }, v2({ persona: 'solon' })).action_proposal).toBeNull();
+        // Solon on Roast me gets none, like Atlas Roast me.
+        expect(finalEnv({ text: card }, v2({ persona: 'solon', clientCaps: solonCards, coachIntensity: 'roast' })).action_proposal).toBeNull();
+        expect(finalEnv({ text: reply('Tap Confirm below.', { kind: 'update_budget', monthly_budget: 900 }) }, v2({ persona: 'solon', clientCaps: solonCards })).action_proposal).toBeNull();
+        expect(finalEnv({ text: card }, v2({ persona: 'solon', voiceCall: true, clientCaps: solonCards })).action_proposal).toBeNull();
         expect(finalEnv({ text: card }, v2({ roastMode: true })).action_proposal).toBeNull();
     });
 });
@@ -1044,7 +1049,8 @@ describe('plan_day capability gate', () => {
 
     it('keeps voice and roast turns card-free even for a client with the cap; Solon text may plan a day (audit 28 Oct)', () => {
         const card = reply('Tap Confirm below.', plan());
-        expect(finalEnv({ text: card }, planner({ persona: 'solon' })).action_proposal).toMatchObject({ kind: 'plan_day' });
+        expect(finalEnv({ text: card }, planner({ persona: 'solon', clientCaps: [...(planner().clientCaps as string[]), 'proposal.solon.v1'] })).action_proposal).toMatchObject({ kind: 'plan_day' });
+        expect(finalEnv({ text: card }, planner({ persona: 'solon' })).action_proposal).toBeNull();
         expect(finalEnv({ text: card }, planner({ persona: 'solon', voiceCall: true })).action_proposal).toBeNull();
         expect(finalEnv({ text: card }, planner({ roastMode: true })).action_proposal).toBeNull();
     });

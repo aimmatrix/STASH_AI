@@ -308,6 +308,12 @@ const ATLAS_MEMORY_CAP = 'memory.v1';
 const ATLAS_MEMORY_V2_CAP = 'memory.v2';
 /** Solon text reads the user's saved memories; the server never writes on a Solon turn. */
 export const SOLON_MEMORY_READ_CAP = 'memory.solon_read.v1';
+/**
+ * Solon text chat renders action cards and keeps an unconfirmed one across a
+ * reopen (the proposal is saved with the message). Builds without it get no
+ * Solon cards even though they send the Atlas proposal caps (review, 29 Oct).
+ */
+export const SOLON_PROPOSALS_CAP = 'proposal.solon.v1';
 export const ATLAS_CLIENT_CAPS: readonly string[] = [
     'envelope.v1',
     'type.chat', 'type.simulation', 'type.cascade', 'type.affordability', 'type.complaint',
@@ -338,7 +344,8 @@ export function clientCapsFor(turn: { persona: AssistantPersona; roastMode?: boo
     const memoryEligible = turn.persona === 'atlas' && turn.roastMode !== true;
     const caps = ATLAS_CLIENT_CAPS.filter((cap) => (cap !== ATLAS_MEMORY_CAP && cap !== ATLAS_MEMORY_V2_CAP) || memoryEligible);
     // Solon text READS saved memories (never writes them): owner decision, 28 Oct 2026.
-    return turn.persona === 'solon' && turn.roastMode !== true ? [...caps, SOLON_MEMORY_READ_CAP] : caps;
+    // Solon cards are declared on every Solon text turn; the server withholds them on Roast me.
+    return turn.persona === 'solon' && turn.roastMode !== true ? [...caps, SOLON_MEMORY_READ_CAP, SOLON_PROPOSALS_CAP] : caps;
 }
 
 /** Sent by the AI Whisper on `chat`: it reads a {text, action} JSON reply. */

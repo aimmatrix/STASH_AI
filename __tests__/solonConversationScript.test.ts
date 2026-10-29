@@ -8,7 +8,7 @@ import { SOLON_CHARACTER_IDS } from '../supabase/functions/_shared/solonCharacte
 import { extractStandingRequests } from '../supabase/functions/_shared/standingRequests';
 import { appendTurn, type ChatTurn } from '../lib/voiceTurnLogic';
 
-const CAPS = ['envelope.v1', 'type.chat', 'verdict.v1', 'proposal.log_transaction', 'proposal.log_transactions', 'proposal.create_goal', 'proposal.create_pot', 'proposal.contribute_to_goal', 'proposal.plan_day'];
+const CAPS = ['envelope.v1', 'type.chat', 'verdict.v1', 'proposal.log_transaction', 'proposal.log_transactions', 'proposal.create_goal', 'proposal.create_pot', 'proposal.contribute_to_goal', 'proposal.plan_day', 'proposal.solon.v1'];
 const CONTEXT = JSON.stringify({ currency: 'GBP', current_date: '2026-10-28', wallet_balance: '£100', true_safe_to_spend: '£90', safe_to_spend_today: '£10', daily_allowance: '£10', monthly_income: '£1500', cashflow: { cycle_days_remaining: 7 } });
 
 interface Step {
