@@ -117,6 +117,17 @@ interface SuggestNote {
 /** A suggestion older than this is rebuilt before it fills the form. */
 const SUGGESTION_TTL_MS = 10 * 60 * 1000;
 
+/** Lines keyed by their own text (a repeat gets #2, #3…), so a list that
+ *  changes shape never hands one line's view to another. */
+function keyedLines(texts: readonly string[]): { key: string; text: string }[] {
+    const seen = new Map<string, number>();
+    return texts.map((text) => {
+        const n = (seen.get(text) ?? 0) + 1;
+        seen.set(text, n);
+        return { key: n === 1 ? text : `${text}#${n}`, text };
+    });
+}
+
 /** '2026-11-06' → '6 Nov' in the reader's language. */
 function shortDate(isoDay: string): string {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDay);
@@ -357,7 +368,7 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
     // The form as it is when a suggestion lands: anything typed while it loaded
     // is what the plan's reasons compare against.
     const draftLimitsRef = useRef(draftLimits);
-    draftLimitsRef.current = draftLimits;
+    useEffect(() => { draftLimitsRef.current = draftLimits; }, [draftLimits]);
     const change = useMemo(() => budgetChange(savedLimits, draftLimits), [savedLimits, draftLimits]);
     const dirty = loadState === 'ready' && change.changed.length > 0;
     const { spendable: spendableBudget, savings: savingsBudget, total: totalBudget } = splitBudgetBySpendable(draftLimits);
@@ -651,6 +662,8 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
     const noteWindowText = !plan && suggestNote?.windowNote ? note([suggestNote.windowNote]) : null;
     const windowWarning = !!plan?.window.shortfall || (plan?.window.left != null && plan.window.left < 1);
     const checkTexts = (plan?.checks ?? suggestNote?.checks ?? []).map((part) => note([part]));
+    const checkLines = keyedLines(checkTexts);
+    const evidenceLines = keyedLines((plan?.evidence ?? []).map((part) => note([part])));
     // An exchange rate that failed to load can come back: offer the retry where it is named.
     const canRetryRates = !!plan?.unresolved.some((u) => u.reason === 'needs_exchange_rate')
         || !!suggestNote?.parts.some((p) => p.text === BUDGET_PLAN_NOTES.billsUnreadable || p.text === BUILD_FROM_SPENDING_NOTES.failed);
@@ -863,8 +876,8 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
                                                 {checkTexts.length > 0 && (
                                                     <View style={styles.checkBlock}>
                                                         <Text style={styles.checkHeading} accessibilityRole="header">Check before saving</Text>
-                                                        {checkTexts.map((text, index) => (
-                                                            <Text key={index} style={styles.checkText} translate={false}>{`• ${text}`}</Text>
+                                                        {checkLines.map(({ key, text }) => (
+                                                            <Text key={key} style={styles.checkText} translate={false}>{`• ${text}`}</Text>
                                                         ))}
                                                         {canRetryRates && (
                                                             <Pressable
@@ -890,8 +903,8 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
                                                         expanded={workedOutOpen}
                                                         onExpandedChange={setWorkedOutOpen}
                                                     >
-                                                        {plan.evidence.map((part, index) => (
-                                                            <Text key={index} style={styles.evidenceText} translate={false}>{note([part])}</Text>
+                                                        {evidenceLines.map(({ key, text }) => (
+                                                            <Text key={key} style={styles.evidenceText} translate={false}>{text}</Text>
                                                         ))}
                                                     </Disclosure>
                                                 )}
@@ -949,8 +962,8 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
                                                                 ))}
                                                             </View>
                                                         )}
-                                                        {checkTexts.map((text, index) => (
-                                                            <Text key={index} style={styles.adviceText} translate={false}>{`• ${text}`}</Text>
+                                                        {checkLines.map(({ key, text }) => (
+                                                            <Text key={key} style={styles.adviceText} translate={false}>{`• ${text}`}</Text>
                                                         ))}
                                                     </View>
                                                 ) : null}

@@ -520,9 +520,10 @@ export function matchCommitmentCharges(
 
     // 3. The payee a matched bill replaced.
     const timeOf = new Map(payees.flatMap(p => p.entries.map(e => [e.id, e.time] as const)));
+    const billById = new Map(recurringBills.map(b => [b.id, b]));
     for (const m of [...matches]) {
         if (!BILL_LIKE.has(m.category)) continue;
-        const c = recurringBills.find(b => b.id === m.commitmentId)!;
+        const c = billById.get(m.commitmentId)!;
         const first = m.transactionIds.reduce((t, id) => Math.min(t, timeOf.get(id) ?? Infinity), Infinity);
         let previous: { payee: Payee; entries: PayeeEntry[]; last: number } | null = null;
         for (const payee of payees) {
