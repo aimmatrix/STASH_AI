@@ -29,6 +29,8 @@ let mockTables: Record<string, unknown> = {};
 let mockSaved: { category_name: string; monthly_limit: number }[] = [];
 let mockTransactionsPending: Promise<void> | null = null;
 let mockOnline = true;
+/** A table whose reads fail (a dropped connection mid-check). */
+let mockFailTable: string | null = null;
 const mockUpsert = jest.fn();
 const mockCalls: string[] = [];
 
@@ -57,7 +59,9 @@ jest.mock('../lib/supabase', () => {
                         delete: () => ({ eq: () => ({ in: () => Promise.resolve({ error: null }) }) }),
                     };
                 }
-                return chain(table, () => ({ data: mockTables[table] ?? [], error: null }));
+                return chain(table, () => (mockFailTable === table
+                    ? { data: null, error: { message: 'unavailable' } }
+                    : { data: mockTables[table] ?? [], error: null }));
             },
             rpc: jest.fn(),
         },
@@ -125,6 +129,7 @@ beforeEach(() => {
     ];
     mockTransactionsPending = null;
     mockOnline = true;
+    mockFailTable = null;
     mockCalls.length = 0;
 });
 
@@ -244,4 +249,125 @@ test('essentials over income: the gap and what makes it up, no suggestion to app
     expect(screen.getByText('Housing £1,000.00')).toBeTruthy();
     expect(screen.getByText('Bills £150.00')).toBeTruthy();
     expect(screen.queryByText('Use these limits')).toBeNull();
+});
+
+// ─── Code review 2026-10-31, finding 4: an applied suggestion is checked at save ──
+
+const reads = () => mockCalls.filter(t => t === 'obligations').length;
+const savedRow = (category: string) =>
+    (mockUpsert.mock.calls[0][0] as { category_name: string; monthly_limit: number }[]).find(r => r.category_name === category)?.monthly_limit;
+async function applySuggestionToForm() {
+    renderEditor();
+    await openSuggestions();
+    expect(await screen.findByText('£50.00 → £150.00')).toBeTruthy();
+    fireEvent.press(screen.getByText('Use these limits'));
+    expect(field('Bills').props.value).toBe('150');
+}
+const councilTax = (amount: number) => {
+    const tables = mockTables as { obligations: { id: string; total_amount: number }[] };
+    tables.obligations = tables.obligations.map(o => (o.id === 'o2' ? { ...o, total_amount: amount } : o));
+};
+
+test('past its ten minutes, Save rebuilds the applied plan from fresh data, then saves it unchanged', async () => {
+    const props = renderEditor();
+    await openSuggestions();
+    expect(await screen.findByText('£50.00 → £150.00')).toBeTruthy();
+    fireEvent.press(screen.getByText('Use these limits'));
+    const before = reads();
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60 * 1000);
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    await waitFor(() => expect(props.onClose).toHaveBeenCalled());
+    expect(reads()).toBe(before + 1);
+    expect(savedRow('Bills')).toBe(150);
+    expect(savedRow('Housing')).toBe(1000);
+});
+
+test('a bill that changed between preview and save: the difference is shown, nothing saved until reviewed', async () => {
+    await applySuggestionToForm();
+    councilTax(150);
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    expect(await screen.findByText('These suggestions have changed')).toBeTruthy();
+    expect(screen.getByText('£150.00 → £180.00')).toBeTruthy();
+    // Not silently replaced, not saved.
+    expect(field('Bills').props.value).toBe('150');
+    expect(mockUpsert).not.toHaveBeenCalled();
+
+    fireEvent.press(screen.getByText('Use updated limits'));
+    expect(field('Bills').props.value).toBe('180');
+    expect(screen.queryByText('These suggestions have changed')).toBeNull();
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
+    expect(savedRow('Bills')).toBe(180);
+});
+
+test('a line typed over after applying stays as typed; only the suggested lines are compared', async () => {
+    await applySuggestionToForm();
+    fireEvent.changeText(field('Housing'), '950');
+    councilTax(150);
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    expect(await screen.findByText('£150.00 → £180.00')).toBeTruthy();
+    expect(screen.queryByText(/→ £1,000\.00/)).toBeNull();
+    fireEvent.press(screen.getByText('Use updated limits'));
+    expect(field('Housing').props.value).toBe('950');
+    expect(field('Bills').props.value).toBe('180');
+});
+
+test('keeping the reviewed limits saves them as they are', async () => {
+    await applySuggestionToForm();
+    councilTax(150);
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    expect(await screen.findByText('These suggestions have changed')).toBeTruthy();
+    fireEvent.press(screen.getByText('Keep mine'));
+    const before = reads();
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
+    expect(reads()).toBe(before);
+    expect(savedRow('Bills')).toBe(150);
+});
+
+test('a check that cannot load keeps the form, says so, and offers a retry or saving without it', async () => {
+    await applySuggestionToForm();
+    mockFailTable = 'obligations';
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    expect(await screen.findByText(/We couldn't check these suggestions against your latest bills and balances\./)).toBeTruthy();
+    expect(mockUpsert).not.toHaveBeenCalled();
+    expect(field('Bills').props.value).toBe('150');
+
+    // Save again retries the check; once it loads, it saves.
+    mockFailTable = null;
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
+    expect(savedRow('Bills')).toBe(150);
+});
+
+test('saving without checking is the user\'s explicit choice after a failed check', async () => {
+    const props = renderEditor();
+    await openSuggestions();
+    expect(await screen.findByText('£50.00 → £150.00')).toBeTruthy();
+    fireEvent.press(screen.getByText('Use these limits'));
+    mockFailTable = 'obligations';
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    fireEvent.press(await screen.findByText('Save without checking'));
+    await waitFor(() => expect(props.onClose).toHaveBeenCalled());
+    expect(savedRow('Bills')).toBe(150);
+});
+
+test('ordinary editing is not held up: once every suggested line is typed over, Save saves directly', async () => {
+    await applySuggestionToForm();
+    fireEvent.changeText(field('Housing'), '990');
+    fireEvent.changeText(field('Bills'), '160');
+    const before = reads();
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
+    expect(reads()).toBe(before);
+    expect(savedRow('Bills')).toBe(160);
+});
+
+test('without an applied suggestion, Save never reloads the bills', async () => {
+    renderEditor();
+    await waitFor(() => expect(field('Food').props.value).toBe('200'));
+    fireEvent.changeText(field('Food'), '260');
+    fireEvent.press(screen.getByLabelText('Save budget'));
+    await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
+    expect(reads()).toBe(0);
 });

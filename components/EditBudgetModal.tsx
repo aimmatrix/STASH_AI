@@ -6,7 +6,7 @@ import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { Disclosure } from './ui/Disclosure';
 import { CATEGORIES } from '../constants/Categories';
-import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { currencyMinorUnitFactor, formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { noteReturnAction } from '../lib/access/accessNotes';
 import { useNetwork } from '../context/NetworkContext';
@@ -104,7 +104,30 @@ interface Suggestion {
     /** When it was built and from which saved plan/income, so a stale one is rebuilt before use. */
     builtAt: number;
     basis: string;
+    /** The form the plan started from: a check at save rebuilds from the same start. */
+    startingBudgets: Record<string, number>;
 }
+/**
+ * A suggestion that went into the form, kept until it is saved (code review
+ * 2026-10-31, finding 4). Bills, balances, income or goals can change while the
+ * editor is open, so Save builds the plan again from fresh data first, and any
+ * line still holding the suggested amount is compared with the new one.
+ */
+interface AppliedSuggestion {
+    startingBudgets: Record<string, number>;
+    /** Every category's suggested limit. */
+    limits: Record<string, number>;
+    /** What it changed: while one of these still holds its suggested amount the
+     *  plan is in the form and Save checks it. Typed over, it is the user's own. */
+    changed: string[];
+}
+/** Save's check of an applied suggestion. */
+type SaveCheck =
+    | { kind: 'checking' }
+    /** Could not rebuild: the form stays, Save tries again or saves without it. */
+    | { kind: 'failed' }
+    /** The rebuilt plan differs: shown, nothing saved until the user picks. */
+    | { kind: 'review'; lines: { category: string; from: number; to: number }[]; notice: string | null; refreshed: AppliedSuggestion | null };
 /** Advice that ISN'T a suggestion (no history, over income, failed), plus what to check. */
 interface SuggestNote {
     parts: NotePart[];
@@ -180,6 +203,8 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
     const [suggestNote, setSuggestNote] = useState<SuggestNote | null>(null);
     const [suggestionApplied, setSuggestionApplied] = useState(false);
     const [workedOutOpen, setWorkedOutOpen] = useState(false);
+    const [applied, setApplied] = useState<AppliedSuggestion | null>(null);
+    const [saveCheck, setSaveCheck] = useState<SaveCheck | null>(null);
     // Bumped by every build and by Cancel: a result for an older request is dropped.
     const suggestRequestRef = useRef(0);
 
@@ -324,6 +349,8 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
             setSuggestionApplied(false);
             setWorkedOutOpen(false);
             setBuilding(false);
+            setApplied(null);
+            setSaveCheck(null);
             loadCategoryBudgets();
             loadSpend();
         }
@@ -396,6 +423,8 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
     // ── Edit ─────────────────────────────────────────────────────────────────
     const handleLimitChange = (category: string, text: string) => {
         setDrafts((prev) => ({ ...prev, [category]: sanitizeDraftInput(text) }));
+        // A review of the old form no longer describes this one: Save checks again.
+        setSaveCheck((check) => (check?.kind === 'checking' ? check : null));
     };
 
     // ── Suggest limits from spending ─────────────────────────────────────────
@@ -413,6 +442,27 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
     const basisKey = JSON.stringify([savedLimits, monthlyIncome, currencyCode,
         goals.map((g) => [g.target_amount, g.current_amount, g.target_date, g.currency_code ?? null, !!g.is_shared])]);
 
+    /** Load everything fresh, then plan from the form `startFrom` gives once it
+     *  has loaded. Throws on a failed read. */
+    const buildPlan = async (userId: string, startFrom: () => Record<string, number>) => {
+        const now = new Date();
+        const [inputs, monthlyGoalsNeed] = await Promise.all([
+            loadBudgetBuildInputs(supabase, userId, { now, homeCurrency: currencyCode, getRate: getExchangeRate }),
+            personalGoalsMonthlyNeed(goals, currencyCode, now.toISOString(), convertMajorDebt),
+        ]);
+        const startingBudgets = startFrom();
+        const plan = planBudgetFromSpending({
+            inputs,
+            currentBudgets: startingBudgets,
+            monthlyIncome,
+            monthlyGoalsNeed,
+            currencySymbol,
+            categories: CATEGORY_NAMES,
+            formatDate: shortDate,
+        });
+        return { plan, startingBudgets };
+    };
+
     const handleSuggest = async () => {
         if (!user || building || !isOnline) return;
         const session = sessionRef.current;
@@ -426,21 +476,9 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
         setWorkedOutOpen(false);
         const startingBasis = basisKey;
         try {
-            const now = new Date();
-            const [inputs, monthlyGoalsNeed] = await Promise.all([
-                loadBudgetBuildInputs(supabase, user.id, { now, homeCurrency: currencyCode, getRate: getExchangeRate }),
-                personalGoalsMonthlyNeed(goals, currencyCode, now.toISOString(), convertMajorDebt),
-            ]);
+            // The form as it is when the data lands: anything typed meanwhile counts.
+            const { plan, startingBudgets } = await buildPlan(user.id, () => draftLimitsRef.current);
             if (!isCurrent()) return;
-            const plan = planBudgetFromSpending({
-                inputs,
-                currentBudgets: draftLimitsRef.current,
-                monthlyIncome,
-                monthlyGoalsNeed,
-                currencySymbol,
-                categories: CATEGORY_NAMES,
-                formatDate: shortDate,
-            });
             if (plan.status !== 'ready' || !plan.limits) {
                 // Never suggest an impossible plan by pretending essentials cost
                 // less than they do: keep the form and explain the gap.
@@ -452,7 +490,7 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
                 });
                 return;
             }
-            setSuggestion({ limits: plan.limits, plan, builtAt: Date.now(), basis: startingBasis });
+            setSuggestion({ limits: plan.limits, plan, builtAt: Date.now(), basis: startingBasis, startingBudgets });
         } catch (e) {
             if (!isCurrent()) return;
             console.error('[EditBudget] suggest from spending failed', e);
@@ -484,6 +522,13 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
             return;
         }
         setDrafts((prev) => applySuggestion(prev, suggestionLines(draftsToLimits(prev, currencyCode).limits, suggestion.limits, CATEGORY_NAMES), currencyCode));
+        // Where it came from stays with the form until it is saved (see AppliedSuggestion).
+        setApplied({
+            startingBudgets: suggestion.startingBudgets,
+            limits: suggestion.limits,
+            changed: suggestionPreview.map((line) => line.category),
+        });
+        setSaveCheck(null);
         setSuggestion(null);
         setSuggestionApplied(true);
         // The focused button has gone: say what happened (iOS has no live region).
@@ -491,7 +536,69 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
     };
 
     // ── Save ─────────────────────────────────────────────────────────────────
-    const handleSaveAll = async () => {
+    // Half a minor unit: the same amount, whatever the currency.
+    const sameMoney = (a: number, b: number) => Math.abs(a - b) < 0.5 / currencyMinorUnitFactor(currencyCode);
+    /** Categories whose field still holds the applied suggestion's amount. */
+    const holdingSuggestion = (from: AppliedSuggestion, limits: Record<string, number>) =>
+        CATEGORY_NAMES.filter((name) => sameMoney(limits[name] ?? 0, from.limits[name] ?? 0));
+
+    /**
+     * Before saving a suggestion: the same plan again from fresh bills, balances,
+     * income and goals. True = save. A difference in a line that still holds the
+     * suggested amount is shown for review instead (lines typed over are the
+     * user's own and never compared); a failed rebuild keeps the form.
+     */
+    const checkAppliedSuggestion = async (userId: string, from: AppliedSuggestion, session: number): Promise<boolean> => {
+        setSaveCheck({ kind: 'checking' });
+        let plan: BudgetPlan;
+        try {
+            ({ plan } = await buildPlan(userId, () => from.startingBudgets));
+        } catch (e) {
+            if (session !== sessionRef.current) return false;
+            console.warn('[EditBudget] suggestion check before save failed', e);
+            setSaveCheck({ kind: 'failed' });
+            return false;
+        }
+        if (session !== sessionRef.current) return false;
+        if (plan.status !== 'ready' || !plan.limits) {
+            // It no longer fits (over income, say): say why; nothing to swap in.
+            setSaveCheck({ kind: 'review', lines: [], notice: plan.adviceParts.length > 0 ? fillBuildNote(plan.adviceParts, translateUiString) : null, refreshed: null });
+            return false;
+        }
+        const fresh = plan.limits;
+        const lines = holdingSuggestion(from, draftLimits)
+            .filter((name) => !sameMoney(fresh[name] ?? 0, draftLimits[name] ?? 0))
+            .map((name) => ({ category: name, from: draftLimits[name] ?? 0, to: fresh[name] ?? 0 }));
+        if (lines.length > 0) {
+            setSaveCheck({ kind: 'review', lines, notice: null, refreshed: { ...from, limits: fresh } });
+            AccessibilityInfo.announceForAccessibility(translateUiString('These suggestions have changed'));
+            return false;
+        }
+        setSaveCheck(null);
+        return true;
+    };
+
+    // The changed lines go in; any line typed over since stays as typed.
+    const handleUseUpdated = () => {
+        if (saveCheck?.kind !== 'review' || !saveCheck.refreshed) return;
+        const { lines, refreshed } = saveCheck;
+        setDrafts((prev) => {
+            const now = draftsToLimits(prev, currencyCode).limits;
+            return applySuggestion(prev, lines.filter((line) => sameMoney(now[line.category] ?? 0, line.from)), currencyCode);
+        });
+        setApplied(refreshed);
+        setSaveCheck(null);
+        AccessibilityInfo.announceForAccessibility(translateUiString('Limits updated. Check them, then tap Save budget.'));
+    };
+
+    // Reviewed and kept: the form is the user's own now, Save saves it as it is.
+    const handleKeepReviewed = () => {
+        setApplied(null);
+        setSaveCheck(null);
+        AccessibilityInfo.announceForAccessibility(translateUiString('Tap Save budget to save your limits.'));
+    };
+
+    const handleSaveAll = async (opts: { skipCheck?: boolean } = {}) => {
         // A ref, not state: two taps inside one frame both see saving=false.
         if (savingRef.current || !user || loadState !== 'ready') return;
         Keyboard.dismiss();
@@ -509,6 +616,11 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
         setSaveProblem(null);
         const session = sessionRef.current;
         try {
+            // A suggestion still in the form is checked against fresh data first.
+            const pendingSuggestion = !opts.skipCheck && applied
+                && applied.changed.some((name) => holdingSuggestion(applied, draftLimits).includes(name));
+            if (pendingSuggestion && !(await checkAppliedSuggestion(user.id, applied, session))) return;
+            if (opts.skipCheck) setSaveCheck(null);
             const result = await saveBudgetLimits({
                 client: supabase as unknown as BudgetSaveClient,
                 userId: user.id,
@@ -520,6 +632,7 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
             if (result.status === 'saved') {
                 setLegacyCategoryNames([]);
                 setSavedLimits(draftLimits);
+                setApplied(null);
                 // A saved budget change is a plan update (meaningful return, EXPERIMENT.md).
                 noteReturnAction(user.id, 'plan_updated');
                 // Refetch the dashboard so the new per-category limits show
@@ -623,6 +736,8 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
                             ]}
                             value={drafts[categoryName] ?? ''}
                             onChangeText={(text) => handleLimitChange(categoryName, text)}
+                            // Save is checking this form against fresh data: hold it still.
+                            editable={saveCheck?.kind !== 'checking'}
                             placeholder="0"
                             placeholderTextColor="#4B5563"
                             keyboardType="decimal-pad"
@@ -1005,6 +1120,59 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
                         {/* Always on screen — the keyboard avoider lifts it above
                             the keyboard, so Save budget is reachable mid-edit. */}
                         <View style={[styles.footer, keyboardVisible && styles.footerKeyboard]}>
+                            {saveCheck?.kind === 'checking' && (
+                                <Text style={styles.footerNote} accessibilityLiveRegion="polite">Checking your spending, bills and balances…</Text>
+                            )}
+                            {saveCheck?.kind === 'failed' && (
+                                <View style={styles.saveCheckCard} accessibilityLiveRegion="polite">
+                                    <Text style={styles.adviceText}>
+                                        We couldn&apos;t check these suggestions against your latest bills and balances. Your limits are still here. Tap Save budget to try again.
+                                    </Text>
+                                    <Pressable
+                                        onPress={() => handleSaveAll({ skipCheck: true })}
+                                        style={styles.textLink}
+                                        accessibilityRole="button"
+                                    >
+                                        <Text style={styles.textLinkLabel}>Save without checking</Text>
+                                    </Pressable>
+                                </View>
+                            )}
+                            {saveCheck?.kind === 'review' && (
+                                <View style={styles.saveCheckCard} accessibilityLiveRegion="polite">
+                                    <Text style={styles.previewHeading} accessibilityRole="header">These suggestions have changed</Text>
+                                    <Text style={styles.adviceText}>Your bills, balance, income or goals changed since you added them. Nothing is saved yet.</Text>
+                                    {saveCheck.notice ? <Text style={styles.adviceText} translate={false}>{saveCheck.notice}</Text> : null}
+                                    {saveCheck.lines.map((line) => (
+                                        <View
+                                            key={line.category}
+                                            style={styles.previewRow}
+                                            accessible
+                                            accessibilityLabel={`${translateUiString(line.category)}: ${money(line.from)} → ${money(line.to)} ${translateUiString('a month')}`}
+                                        >
+                                            <Text style={styles.previewName}>{line.category}</Text>
+                                            <Text style={styles.previewAmounts} translate={false}>{`${money(line.from)} → ${money(line.to)}`}</Text>
+                                        </View>
+                                    ))}
+                                    <View style={styles.previewActions}>
+                                        {saveCheck.refreshed && saveCheck.lines.length > 0 && (
+                                            <Pressable
+                                                onPress={handleUseUpdated}
+                                                style={({ pressed }) => [styles.outlineBtn, styles.flexBtn, pressed && styles.pressed]}
+                                                accessibilityRole="button"
+                                            >
+                                                <Text style={styles.outlineBtnText}>Use updated limits</Text>
+                                            </Pressable>
+                                        )}
+                                        <Pressable
+                                            onPress={handleKeepReviewed}
+                                            style={({ pressed }) => [styles.neutralBtn, styles.flexBtn, pressed && styles.pressed]}
+                                            accessibilityRole="button"
+                                        >
+                                            <Text style={styles.neutralBtnText}>Keep mine</Text>
+                                        </Pressable>
+                                    </View>
+                                </View>
+                            )}
                             {saveProblem === 'failed' && (
                                 <Text style={styles.saveError} accessibilityLiveRegion="polite">
                                     Your budget wasn&apos;t saved. Your changes are still here. Tap Save budget to try again.
@@ -1028,7 +1196,7 @@ export function EditBudgetModal({ visible, onClose, currencySymbol, currencyCode
                                     pressed && styles.saveBtnPressed,
                                     saving && styles.disabled,
                                 ]}
-                                onPress={handleSaveAll}
+                                onPress={() => handleSaveAll()}
                                 disabled={saving}
                                 accessibilityRole="button"
                                 accessibilityLabel="Save budget"
@@ -1533,6 +1701,14 @@ const styles = StyleSheet.create({
     },
     footerKeyboard: {
         paddingBottom: 12,
+    },
+    saveCheckCard: {
+        backgroundColor: 'rgba(245,158,11,0.09)',
+        borderWidth: 1,
+        borderColor: 'rgba(245,158,11,0.28)',
+        borderRadius: 12,
+        padding: 12,
+        gap: 8,
     },
     footerNote: {
         fontSize: 12.5,
